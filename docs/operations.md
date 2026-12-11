@@ -1073,8 +1073,11 @@ own run and the supervisor's pid, so the heartbeat renews exactly that lease,
 and refuses when the owner's lease is still live. The `-wip` on the PR is what
 keeps a returning owner off it (`frontier/frontier-gate.ts`'s `adoptedBy`), and one
 comment says who adopted it from whom, the owner's stop kind and how long it
-has been down. A failed or unparseable unattended read adopts nothing. The
-iteration ends an adoption as it ends any case (`case.ts done`, `blocked`,
+has been down. A failed or unparseable unattended read adopts nothing and
+hands nothing back. That includes a starting loop: while a live supervisor has
+no record yet it could be any loop, so the CLI exits 3 with nothing on stdout
+rather than print an empty list, which would read as every owner back (#287).
+The iteration ends an adoption as it ends any case (`case.ts done`, `blocked`,
 `handoff`, `drop`), each of which also releases the lease; when the owner is
 no longer unattended the gate hands the PR over as `handback: <loop> is back`
 and `case.ts handback` comments once and drops the claim with no push. An
@@ -3998,7 +4001,11 @@ bun ~/ralph/loop/loop-state.ts unattended --json
 `unattended` lists the loops that died rather than decided to stop — a
 `failed` ending, or a dead supervisor with none — and have stayed down past 30
 minutes (`RALPH_UNATTENDED_AFTER_SECONDS` overrides), as `loop`, `stopKind` and
-`downSince`. It sees only the worktrees of the clone it runs in.
+`downSince`. It sees only the worktrees of the clone it runs in. While a live
+supervisor has no record yet — a fresh start before its first `record` — it
+cannot name anybody, so it exits 3 with nothing on stdout and a line on stderr
+instead of printing an empty list; pr-medic's gate reads that as a failed read
+(adopts nothing, hands nothing back) and `push.ts` refuses (#287).
 
 Use the timeline to correlate stages and the failure record to distinguish a
 runner denial, provider outage, timeout, or model-level stop. Absence of a signal

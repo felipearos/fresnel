@@ -54,7 +54,9 @@ import {
   type Snapshot,
   type SupervisorScan,
   type UnattendedLoop,
+  unattendedAnswer,
   unattendedLoops,
+  UNATTENDED_UNKNOWN_STATUS,
 } from "./loop-state";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
@@ -1257,9 +1259,10 @@ describe("which loops are unattended", () => {
     expect(unattendedLoops([report], clock, THRESHOLD)).toEqual([]);
   });
 
-  it("names nothing while a live supervisor has no record to name it", () => {
+  it("answers unknown while a live supervisor has no record to name it", () => {
     // A fresh start before its first `record` could be the live owner of the
-    // old failed worktree beside it.
+    // old failed worktree beside it. An empty list would say every loop is
+    // attended, which pr-medic reads as an adopted PR's owner being back.
     const old = loopReport({ worktree: "/home/faros/loggd-old", state: failedAt(600) });
     const starting = loopReport({
       supervisor: "alive",
@@ -1267,7 +1270,22 @@ describe("which loops are unattended", () => {
       state: null,
       stateProblem: "missing",
     });
-    expect(unattendedLoops([old, starting], clock, THRESHOLD)).toEqual([]);
+    expect(unattendedLoops([old, starting], clock, THRESHOLD)).toBeNull();
+  });
+
+  it("answers an unknown read with a non-zero exit and nothing on stdout", () => {
+    const unknown = unattendedAnswer(null, true);
+    expect(unknown.status).toBe(UNATTENDED_UNKNOWN_STATUS);
+    expect(unknown.status).not.toBe(0);
+    expect(unknown.stdout).toBe("");
+    expect(unknown.stderr).toContain("no record yet");
+
+    const loops = [{ loop: "ralph", stopKind: "failed" as const, downSince: minutesAgo(45) }];
+    const known = unattendedAnswer(loops, true);
+    expect(known.status).toBe(0);
+    expect(JSON.parse(known.stdout)).toEqual(loops);
+    expect(JSON.parse(unattendedAnswer([], true).stdout)).toEqual([]);
+    expect(unattendedAnswer(loops, false).stdout).toBe(`ralph: failed since ${minutesAgo(45)}\n`);
   });
 
   it("defaults the threshold to 30 minutes", () => {
