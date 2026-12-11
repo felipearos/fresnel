@@ -519,8 +519,8 @@ gate is writing its poll and its wiring (the name, the default interval, the
 `gateMain` call), never a wait.
 
 No role's gate imports another role's gate (#314), with one exception: the
-triager's gate wraps the coder's poll. No other module imports the coder's
-gate (`frontier/frontier-gate.ts`), and every intake gate a role declares in
+triager's gate wraps the coder's gate. No other source module (tests aside)
+imports the coder's gate (`frontier/frontier-gate.ts`), and every intake gate a role declares in
 `roles/roles.ts` runs through the gate runner with no wait of its own.
 `loop/gate-imports.test.ts` pins all three, reading the roles from their
 descriptors so a role added later is covered. What gates and other modules

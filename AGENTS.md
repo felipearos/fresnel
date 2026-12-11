@@ -60,7 +60,7 @@ folder by what it does; tests sit beside their sources.
   helpers every module imports from it; #315, #326: a gate is a poll and its
   wiring) with `gate-contract.ts`, the shared suite every gate on it passes,
   and `gate-imports.test.ts`, which pins that no gate imports another (the
-  triager's wrapping the coder's poll is the one exception),
+  triager's wrapping the coder's is the one exception),
   `loop-state.ts`, `observe.ts`, `timeline.ts`, `speed.ts` (the
   claim-to-hand-off ledger, #578), `push-notification.ts`, `inspect.sh`.
   Durable state the dashboard reads over a process boundary.
@@ -116,8 +116,8 @@ folder by what it does; tests sit beside their sources.
   project's children run under.
 - `ci-doctor/`, `pr-medic/`, `triage/`, `clerk/`, `verifier/`, `sentinel/`, `reviewer/` —
   each role's own gate, stores and rails. No role's gate imports another
-  role's gate, but the triager's wrapping the coder's poll, and no other
-  module imports the coder's gate (`loop/gate-imports.test.ts` pins it, #314,
+  role's gate, but the triager's wrapping the coder's, and no other
+  source module imports the coder's gate (`loop/gate-imports.test.ts` pins it, #314,
   #326): what two roles share sits in a module that is not a gate, such as
   `loop/gate-runner.ts` (the wait helpers),
   `ci-doctor/gh.ts` (the doctor's `gh` runner), `ci-doctor/wait-policy.ts`

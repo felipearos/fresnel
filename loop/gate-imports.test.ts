@@ -34,8 +34,9 @@ const GATE_RUNNER = "loop/gate-runner.ts";
 /**
  * The runner's wait helpers. A gate that imports or defines one carries a wait
  * of its own beside the runner's. `pollSeconds` is not here: it is how a gate
- * reads its interval from argv. `parseInterval` is the coder's strict reading
- * of the same argv, so a gate may import it, but not define its own.
+ * reads its interval from argv. `parseInterval` is the strict reading of the
+ * same argv (the coder's gate uses it), so any gate may import it, but not
+ * define its own.
  */
 const WAIT_HELPERS = [
   "sleepInSlices",
@@ -104,6 +105,21 @@ function namesImportedFrom(from: string, source: string, module: string): string
     );
 }
 
+/** The local names a source binds a whole module to (`import * as runner from "…"`). */
+function namespacesOf(from: string, source: string, module: string): string[] {
+  return [...source.matchAll(/\bimport\s+\*\s+as\s+(\w+)\s+from\s+["'](\.{1,2}\/[^"']+)["']/g)]
+    .filter((match) => importedModules(from, `from "${match[2] ?? ""}"`)[0] === module)
+    .map((match) => match[1] ?? "");
+}
+
+/** The names a source reaches in one module: imported by name, or used through a namespace import of it. */
+function namesUsedFrom(from: string, source: string, module: string): string[] {
+  const viaNamespace = namespacesOf(from, source, module).flatMap((ns) =>
+    [...source.matchAll(new RegExp(`\\b${ns}\\.(\\w+)`, "g"))].map((match) => match[1] ?? ""),
+  );
+  return [...namesImportedFrom(from, source, module), ...viaNamespace];
+}
+
 /** The top-level-style declarations a source makes: functions, consts, lets, classes. */
 function declaredNames(source: string): string[] {
   return [
@@ -118,7 +134,11 @@ function exportedNames(source: string): string[] {
   const reexported = [...source.matchAll(/^export\s*(?:type\s*)?\{([^}]*)\}/gm)].flatMap((match) =>
     (match[1] ?? "").split(",").map((name) => name.replace(/\btype\b/, "").trim().split(/\s+as\s+/).pop() ?? ""),
   );
-  return [...exported, ...reexported];
+  // `export * from "../loop/gate-runner"` hands out every wait helper at once.
+  const starred = [...source.matchAll(/^export\s*\*\s*from\s+["'](\.{1,2}\/[^"']+)["']/gm)].some(
+    (match) => importedModules(CODER_GATE, `from "${match[1] ?? ""}"`)[0] === GATE_RUNNER,
+  );
+  return [...exported, ...reexported, ...(starred ? [...WAIT_HELPERS, "formatDuration"] : [])];
 }
 
 /** May gate `from` import gate `to`? Only the triager's gate, and only the coder's. */
@@ -149,15 +169,16 @@ function runnerViolations(gates: readonly string[], read: (path: string) => stri
   return gates.flatMap((gate) => {
     const source = read(gate);
     const found: string[] = [];
-    const throughRunner = namesImportedFrom(gate, source, GATE_RUNNER).includes("gateMain");
+    const throughRunner = namesUsedFrom(gate, source, GATE_RUNNER).includes("gateMain");
     // The triager's gate wraps the coder's, which runs on the runner.
     const wrapsCoder = gate === TRIAGE_GATE && namesImportedFrom(gate, source, CODER_GATE).includes("runFrontierGate");
     if (!throughRunner && !wrapsCoder) found.push(`${gate} does not run through the gate runner`);
     // Whatever module it comes from: a wait helper copied elsewhere is still a wait.
     const imported = [...source.matchAll(/\bimport\s+(?:type\s+)?\{([^}]*)\}\s*from/g)]
       .flatMap((match) => (match[1] ?? "").split(",").map((name) => name.replace(/\btype\b/, "").trim().split(/\s+as\s+/)[0] ?? ""));
+    const viaNamespace = namesUsedFrom(gate, source, GATE_RUNNER);
     for (const name of WAIT_HELPERS) {
-      if (imported.includes(name) && !ARGV_READERS.includes(name)) found.push(`${gate} imports ${name}`);
+      if ((imported.includes(name) || viaNamespace.includes(name)) && !ARGV_READERS.includes(name)) found.push(`${gate} imports ${name}`);
       if (declaredNames(source).includes(name)) found.push(`${gate} defines ${name}`);
     }
     return found;
@@ -240,6 +261,8 @@ describe("gate imports (#314, #326)", () => {
       "reviewer/gate.ts": 'import { gateMain } from "../loop/gate-runner";\nimport { hasPendingControl } from "../loop/control-inbox";\n',
       // A gate other than the triager's that wraps the coder's is not running through the runner.
       "pr-medic/gate.ts": 'import { runFrontierGate } from "../frontier/frontier-gate";\n',
+      // Through the runner by namespace, and a wait reached the same way.
+      "ci-doctor/gate.ts": 'import * as runner from "../loop/gate-runner";\nawait runner.sleepInSlices(1, 1, () => null);\nawait runner.gateMain(gate, argv, world);\n',
     };
     expect(runnerViolations(Object.keys(planted), (path) => planted[path] ?? "")).toEqual([
       "verifier/gate.ts does not run through the gate runner",
@@ -249,6 +272,7 @@ describe("gate imports (#314, #326)", () => {
       "sentinel/gate.ts defines controlSliceSeconds",
       "reviewer/gate.ts imports hasPendingControl",
       "pr-medic/gate.ts does not run through the gate runner",
+      "ci-doctor/gate.ts imports sleepInSlices",
     ]);
   });
 
@@ -273,5 +297,9 @@ describe("gate imports (#314, #326)", () => {
     const planted = 'export function runFrontierGate() {}\nexport {\n  formatDuration,\n  type Foo as sleepInSlices,\n} from "../loop/gate-runner";\nexport function parseInterval(raw: string) {\n  return Number(raw);\n}\n';
     const exported = exportedNames(planted);
     expect([...WAIT_HELPERS, "formatDuration"].filter((name) => exported.includes(name)).sort()).toEqual(["formatDuration", "parseInterval", "sleepInSlices"]);
+    // The one-line pass-through re-exports them all.
+    const starred = exportedNames('export function runFrontierGate() {}\nexport * from "../loop/gate-runner";\n');
+    for (const name of [...WAIT_HELPERS, "formatDuration"]) expect(starred).toContain(name);
+    expect(exportedNames('export * from "./next-tasks";\n')).not.toContain("sleepInSlices");
   });
 });
