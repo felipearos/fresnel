@@ -7,9 +7,10 @@
  * broke is a turn the gate could have answered with no model at all. So the
  * gate answers one poll, and the wait is the gate runner's
  * (`loop/gate-runner.ts`, #315/#319): it honours the control inbox, stops
- * when its supervisor is gone, and prints every line `ralph.sh` matches, so
- * the sentinel's wait cannot drift from the other roles'. The supervisor
- * spawns an iteration only on work. An unreachable reporter is "nothing to
+ * when its supervisor is gone, prints every line for the operator and writes
+ * the outcome file `ralph.sh` reads, so the sentinel's wait cannot drift from
+ * the other roles'. The supervisor spawns an iteration only on a work
+ * outcome. An unreachable reporter is "nothing to
  * do this poll", never a spawn and never a throw out of the poll.
  *
  * Work is described by fields as well as by the case line: intake `reporter`
@@ -796,7 +797,8 @@ async function main(): Promise<void> {
   const fresh = (): Promise<PollDeps> =>
     withLiveRules(live, deps, (config) => wire(root, process.env, config), (line) => console.log(`${PREFIX}: ${line}`));
 
-  // The wait, the control hand-back and every line `ralph.sh` matches are the
+  // The wait, the control hand-back, every printed line and the outcome file
+  // `ralph.sh` reads are the
   // runner's (#315/#319); the gate only answers one poll, on freshly read rules.
   await gateMain(
     {

@@ -301,13 +301,15 @@ export interface RoleDescriptor {
    *
    * A role declares a command rather than inheriting `frontier/frontier-gate.ts`
    * because what counts as "there is work" differs: a doctor's gate asks
-   * Buildkite, not the backlog. The contract does not differ — exit 0 with a
-   * `work available — …` line, block or wait otherwise, honour the control
+   * Buildkite, not the backlog. The contract does not differ — exit 0 with an
+   * outcome file that says work, block or wait otherwise, honour the control
    * inbox, never spawn on an unreadable probe — which is why the supervisor
    * reads any of them the same way. A gate on the gate runner
-   * (`loop/gate-runner.ts`) reports its outcome through the runner, which also
+   * (`loop/gate-runner.ts`) reports its outcome through the runner, which
    * writes it as fields to `RALPH_GATE_OUTCOME_FILE` when the supervisor names
-   * one (#316); the supervisor falls back to the last line when it finds none.
+   * one (#316). That file and the exit status are the whole verdict (#325):
+   * the gate's printed lines are for the operator, and exit 0 with no usable
+   * file is no verdict, retried and then stopped as a broken gate.
    */
   intakeGate: string;
   /**
