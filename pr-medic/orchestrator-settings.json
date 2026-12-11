@@ -17,11 +17,27 @@
     "`claude-executor-settings.json` gives. Like that file's path rules it is a",
     "tripwire, not a boundary: `git -C . push` or `/usr/bin/git push` would go",
     "round it. What it catches is the habit: a session that reaches for the",
-    "push every coder makes is refused and pointed back at the fence."
+    "push every coder makes is refused and pointed back at the fence.",
+    "",
+    "It is also denied every route to merging, approving or closing a pull",
+    "request (#277): `gh pr merge` (auto-merge is `gh pr merge --auto`),",
+    "`gh pr close`, `gh pr review --approve` / `-a`, the Mergify queue",
+    "comment (`@mergifyio queue` / `requeue`), and the `gh api` spellings of a",
+    "merge, an auto-merge, an enqueue and an approving review. Its prompt's",
+    "first guardrail says it never does any of them; these rules make that",
+    "true for the habitual spellings. A rule with a `*` inside it has one",
+    "spelling: `x:*` is a prefix form and only ever ends a pattern."
   ],
   "permissions": {
     "deny": [
       "Bash(git push *)", "Bash(git push:*)",
+      "Bash(gh pr merge *)", "Bash(gh pr merge:*)",
+      "Bash(gh pr close *)", "Bash(gh pr close:*)",
+      "Bash(gh pr review *--approve*)", "Bash(gh pr review * -a)", "Bash(gh pr review * -a *)",
+      "Bash(*@mergifyio queue*)", "Bash(*@mergifyio requeue*)",
+      "Bash(gh api *pulls/*/merge*)", "Bash(gh api *event=APPROVE*)",
+      "Bash(gh api *mergePullRequest*)", "Bash(gh api *enablePullRequestAutoMerge*)",
+      "Bash(gh api *enqueuePullRequest*)",
       "Bash(doppler *)", "Bash(doppler:*)",
       "Bash(* ~/.doppler/*)",
       "Read(~/.doppler/**)",

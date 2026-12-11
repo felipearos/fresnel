@@ -482,6 +482,19 @@ if [ "${RALPH_MERGE:-loop}" = human ]; then
   fi
 fi
 
+# The ci-doctor enqueues its own pull request with the project's queue command
+# and never runs `gh pr merge` (#277). Its rails file cannot say that by
+# itself: under `mergeMethod: "github-queue"` the queue command IS `gh pr
+# merge`, and under `direct` the merge is the loop's. So the deny is added here,
+# where the method is known, for the Mergify queue (the default, read as an
+# empty method). The pr-medic's own file denies it outright.
+if [ "${RALPH_LOOP_ROLE:-}" = ci-doctor ] && [ "$RALPH_RUNNER_ORCHESTRATOR" = claude ] \
+   && [ "${RALPH_MERGE:-loop}" != human ]; then
+  case "${RALPH_MERGE_METHOD:-}" in
+    ""|mergify) RALPH_CLAUDE_MODEL_ARGS+=(--disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr merge *)") ;;
+  esac
+fi
+
 # The role's own session arguments, kept: an iteration of another kind swaps
 # `RALPH_CLAUDE_MODEL_ARGS` for its own and the next iteration starts from these.
 RALPH_CLAUDE_ROLE_ARGS=("${RALPH_CLAUDE_MODEL_ARGS[@]}")
