@@ -452,6 +452,70 @@ describe('the gated supervisor', () => {
     expect(heldRecord(work)).toMatchObject({ kind: 'frontier-ticket', ticket: 1, released: false, reholds: 3 });
   }, 30_000);
 
+  it('stops for a human instead of spending a session each time the verdict changes back', () => {
+    const work = scratchWorktree();
+    const OFFERS_2 = 'frontier-gate: work available — frontier ticket #2';
+    // Two refuted tickets taking turns at the head of the frontier (#290):
+    // each change clears the other's record, so every refusal is a fresh hold.
+    const run = runSupervisor(work, ['20'], {
+      RALPH_WAIT_FOR_WORK: '1',
+      FAKE_GATE_SEQUENCE: Array.from({ length: 12 }, (_, i) => (i % 2 === 0 ? OFFERS_1 : OFFERS_2)).join('|'),
+      FAKE_SIGIL: '<ralph>ALL_BLOCKED</ralph>',
+    });
+    // Four sessions: #1 and #2 hold free, #1's return holds but counts
+    // (streak 1), #2's return counts again (streak 2) and halts.
+    expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(4);
+    expect(run.stdout.match(/holding at the gate until its verdict changes/g)).toHaveLength(2);
+    expect(run.stdout).toContain(
+      '3 refuted verdicts in a row with no work between, the last frontier ticket #1; holding on it, and the disagreement counts.',
+    );
+    expect(run.stdout).toContain('disagree persistently');
+    expect(eventsOf(run.argv)).toContain('gate-disagreement');
+    // The record holds the last refuted verdict, so a restarted loop still holds on it.
+    expect(heldRecord(work)).toMatchObject({ kind: 'frontier-ticket', ticket: 2, released: false });
+  }, 30_000);
+
+  it('starts the run of refuted verdicts again once work flows', () => {
+    const work = scratchWorktree();
+    const OFFERS_2 = 'frontier-gate: work available — frontier ticket #2';
+    const run = runSupervisor(work, ['5'], {
+      RALPH_WAIT_FOR_WORK: '1',
+      FAKE_GATE_SEQUENCE: [OFFERS_1, OFFERS_2, OFFERS_1, OFFERS_2, OFFERS_1].join('|'),
+      // Two refusals, one session that did work, then two more: four holds,
+      // none counted, because the work reset the run.
+      FAKE_SIGIL_SEQUENCE: [
+        '<ralph>ALL_BLOCKED</ralph>', '<ralph>ALL_BLOCKED</ralph>', '<ralph>DONE</ralph>',
+        '<ralph>ALL_BLOCKED</ralph>', '<ralph>ALL_BLOCKED</ralph>',
+      ].join('|'),
+    });
+    expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(5);
+    expect(run.stdout.match(/holding at the gate until its verdict changes/g)).toHaveLength(4);
+    expect(run.stdout).not.toContain('refuted verdicts in a row');
+    expect(run.stdout).not.toContain('disagree persistently');
+  }, 30_000);
+
+  it('keeps the bound when a retry-later iteration falls between the refusals', () => {
+    const work = scratchWorktree();
+    const OFFERS_3 = 'frontier-gate: work available — frontier ticket #3';
+    const OFFERS_2 = 'frontier-gate: work available — frontier ticket #2';
+    const run = runSupervisor(work, ['20'], {
+      RALPH_WAIT_FOR_WORK: '1',
+      RALPH_BACKOFF_BASE_SECONDS: '1',
+      RALPH_BACKOFF_POLL_SECONDS: '1',
+      FAKE_GATE_SEQUENCE: [OFFERS_1, OFFERS_2, OFFERS_1, OFFERS_3, OFFERS_2, OFFERS_3, OFFERS_1, OFFERS_3].join('|'),
+      FAKE_SIGIL_SEQUENCE: [
+        '<ralph>ALL_BLOCKED</ralph>', '<ralph>ALL_BLOCKED</ralph>', '<ralph>ALL_BLOCKED</ralph>',
+        '<ralph>RETRY_LATER</ralph>', '<ralph>ALL_BLOCKED</ralph>', '<ralph>RETRY_LATER</ralph>',
+        '<ralph>ALL_BLOCKED</ralph>', '<ralph>RETRY_LATER</ralph>',
+      ].join('|'),
+    });
+    // The third refusal counts (streak 1); the retry-later resets the streak,
+    // but the fourth refusal is past the free holds by two and halts.
+    expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(5);
+    expect(run.stdout).toContain('4 refuted verdicts in a row with no work between');
+    expect(run.stdout).toContain('disagree persistently');
+  }, 30_000);
+
   it('after the budget hand-back, keeps holding without another push or session', () => {
     const work = scratchWorktree();
     const first = '2026-11-01T00:00:00.000Z';
