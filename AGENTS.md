@@ -61,7 +61,9 @@ folder by what it does; tests sit beside their sources.
 - `frontier/` — `next-tasks.ts`, `frontier-gate.ts`: pick the next ticket; the
   `--take-one` claim lock and `<loop>-wip` labels fence loops from each other.
 - `claims/` — `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,
-  the agent pause a lease drains behind, #90), `claim-race.ts`, the park and
+  the agent pause a lease drains behind, #90), `claim-race.ts`,
+  `resume-holder.ts` (whether another loop holds the ticket Resume work
+  would put this loop back on, #281), the park and
   blocker stores, and `gate-verdict-store.ts` (the verdict a holding gate
   waits on after an iteration refuted it, #771): leases and locks the loops on
   one host share (stored in git's common directory).
