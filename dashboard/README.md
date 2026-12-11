@@ -1659,7 +1659,8 @@ them, and refuses the writes.
   references, merge and close, oldest first) and **Code** (the patch from
   `GET /api/pull/diff?number=N`, read only when that tab opens, file by file
   with review threads on their lines). Both routes are local-only and served
-  by `pull-detail-routes.ts` over `pull-detail-adapter.ts`, whose
+  through the route registry by the PR feature group, `pull-detail-group.ts`,
+  over `pull-detail-adapter.ts`, whose
   `PULL_DETAIL_SURFACE` is four read-only argv: `gh pr view --json …`,
   `gh pr diff --color never`, and `gh api --method GET --paginate --slurp`
   for the issue timeline and the review comments, each with the PR number
@@ -3296,3 +3297,22 @@ dropped before any segment is decoded, and a fall-through the caller tells
 apart from an answer. Its `@ts-expect-error` lines are the compile-time
 fixture: a world missing a row, or a handler answering the wrong body, does
 not typecheck.
+
+The local server is one world of that registry (#350). `local-world.ts`
+builds its `RouteWorld` from feature groups, one module per feature beside
+that feature's adapter or route module (`pull-detail-group.ts`,
+`jav-group.ts`, `server-group.ts` for the rows `server.ts` answers itself,
+`remote-only-group.ts`, …), so each later migration edits its own file. A
+group gives each of its rows one decision: a handler, `NOT_SERVED` (allowed
+only on rows the hosted function alone serves), or the temporary
+`FALL_THROUGH`, "still on the chain". Every row is still on the chain except
+the PR tab's two reads. `createProjectHandler` asks the registry first, but
+only on a path a handler decides, so a path still on the chain never sees the
+dispatcher's 405 or a decoding error; everything else falls back to the
+existing `handle*Route` chain. A handler answers its row's body type, or a
+refusal (`{ status, error }`) sent as a JSON `{ error }`. A group whose
+dependency is missing (no `pulls` for the project) falls through, as the
+chain skipped that route. `local-world.test.ts` pins that every row is
+decided by exactly one group, and its `@ts-expect-error` shows the real
+mapping fails to compile with a row missing; `pull-detail-group.test.ts`
+asks the composed `createHandler` for both PR reads.

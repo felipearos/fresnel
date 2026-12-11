@@ -495,7 +495,7 @@ const ROWS = [
   // neither in the snapshot nor relayed.
   localOnly("project", "GET", "/api/labels"),
   // One PR in full and its patch, for the side panel's PR tab
-  // (pull-detail-routes.ts): read with this machine's gh, on demand, and the
+  // (pull-detail-group.ts): read with this machine's gh, on demand, and the
   // patch is the project's code, so neither is collected nor relayed.
   answers<PullDetailView>()(localOnly("project", "GET", "/api/pull")),
   answers<PullDiffView>()(localOnly("project", "GET", "/api/pull/diff")),

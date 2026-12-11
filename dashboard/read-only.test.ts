@@ -197,6 +197,7 @@ const ALLOWED: Record<string, string[]> = {
     "./learnings-file-adapter",
     "./learnings-file-routes",
     "./lifecycle-routes",
+    "./local-world",
     "./onboarding",
     "./onboarding-routes",
     "./project-sleep-adapter",
@@ -207,7 +208,6 @@ const ALLOWED: Record<string, string[]> = {
     "./connectors-routes",
     "./projects",
     "./pull-detail-adapter",
-    "./pull-detail-routes",
     "./ticket-detail-adapter",
     "./ticket-detail-routes",
     "./records-routes",
@@ -363,7 +363,6 @@ const ALLOWED: Record<string, string[]> = {
   // The side panel's PR tab: four read-only `gh` argv shapes through the
   // executor, and a GET-only route over them.
   "pull-detail-adapter.ts": ["./adapter", "./contracts", "./executor"],
-  "pull-detail-routes.ts": ["./pull-detail-adapter"],
   // The ticket tab: one read-only `tracker/tracker.ts view --json` through the executor.
   "ticket-detail-adapter.ts": ["node:path", "./contracts", "./executor", "./pull-detail-adapter"],
   "ticket-detail-routes.ts": ["./ticket-detail-adapter"],
