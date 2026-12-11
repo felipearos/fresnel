@@ -1057,6 +1057,15 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // The account choice, pinned by `runners/claude-account.test.ts`, run for real.
     `  *claude-account.ts) exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
     'esac',
+    // FAKE_GATE_SCRIPT=<path> runs that script, for real, in place of the
+    // coder's gate (#316): a gate on the real runner, asked by the real
+    // supervisor, with the gate's own arguments. FAKE_GATE_SCRIPT_NO_OUTCOME
+    // runs it as a supervisor from before #316 would, with no outcome path.
+    'if [ -n "${FAKE_GATE_SCRIPT:-}" ] && [ "${1##*/}" = frontier-gate.ts ]; then',
+    '  shift',
+    '  [ -n "${FAKE_GATE_SCRIPT_NO_OUTCOME:-}" ] && unset RALPH_GATE_OUTCOME_FILE',
+    `  exec ${JSON.stringify(REAL_BUN)} "$FAKE_GATE_SCRIPT" "$@"`,
+    'fi',
     // Whether the supervisor asked the blocking gate to sweep too (#775).
     `[ -n "\${RALPH_PARK_SWEEP_IN_GATE:-}" ] && printf 'gate park-sweep-in-gate=%s\\n' "$RALPH_PARK_SWEEP_IN_GATE" >> ${JSON.stringify(argvFile)}`,
     // Every gate call records whether the gate-scoped credential reached it:
