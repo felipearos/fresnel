@@ -7,7 +7,8 @@ iteration, then stop and report.
 
 Your case is not a backlog ticket. The intake gate (`verifier/gate.ts`) picks
 one check-in — a merged pull request and the ticket it closes — and hands it
-over in the `RALPH_INTAKE_*` variables; **`$RALPH_INTAKE_CASE` names it**.
+over in the `RALPH_INTAKE_*` variables; **`$RALPH_INTAKE_PR` and
+`$RALPH_INTAKE_OFFSET_HOURS` name it**, and `$RALPH_INTAKE_CASE` in a sentence.
 
 The harness that runs you lives at **`$RALPH_HOME`**; the project is the
 current worktree, **`$RALPH_PROJECT`**. Everything you leave behind goes under
@@ -48,12 +49,16 @@ current worktree, **`$RALPH_PROJECT`**. Everything you leave behind goes under
 The gate has already leased the check-in, read the pull request's changed
 files and the other pull requests in the same deploy, and read Sentry's
 health and traffic since the deploy. It stored all of that on the check-in.
-`$RALPH_INTAKE_CASE` names the check-in, for example
-`verifier check-in +1h of PR #574 (#563), deploy dpl_…`. The Sentry token is
-the gate's alone, so never try to read Sentry yourself: what the gate stored
-is the evidence.
+`$RALPH_INTAKE_PR` and `$RALPH_INTAKE_OFFSET_HOURS` name the check-in: the
+merged pull request's number and the check-in's offset in hours since the
+deploy (`574` and `1`). `$RALPH_INTAKE_CASE` names it in a sentence, for
+example `verifier check-in +1h of PR #574 (#563), deploy dpl_…`; a supervisor
+started before the fields existed hands over only that sentence.
+`verifier/checkin.ts` reads the variables first and the sentence when they are
+absent, so you pass it neither. The Sentry token is the gate's alone, so
+never try to read Sentry yourself: what the gate stored is the evidence.
 
-If `$RALPH_INTAKE_CASE` is empty or names no verifier check-in, change
+If those variables and `$RALPH_INTAKE_CASE` name no verifier check-in, change
 nothing, journal that you found none, and end with `<ralph>ALL_BLOCKED</ralph>`.
 
 Otherwise, look at the evidence:

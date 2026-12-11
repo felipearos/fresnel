@@ -1,9 +1,9 @@
 // @vitest-environment node
 /**
  * The verifier's gate contract (felipearos/ralph#561): the lines `ralph.sh`
- * reads, the `--once` verdict, and the blocking wait that honours the control
- * inbox and a supervisor that is gone, against loggd's fixture with a
- * verifier rostered beside its loops. And the watches it opens
+ * reads, the `--once` verdict and the answer it gives the gate runner, against
+ * loggd's fixture with a verifier rostered beside its loops; the blocking wait
+ * is the runner's, and `gate-contract.test.ts` holds it to the shared suite. And the watches it opens
  * (felipearos/ralph#563): one per qualifying merged PR whose production
  * deploy landed, once, with no write to the tracker. And the check-ins it
  * hands over (felipearos/ralph#565): leased to one gate, with the evidence it
@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { writeInboxCommand } from "../loop/control-inbox";
+import { outcomeFileText, outcomeLine, runnerWaitingLine } from "../loop/gate-runner";
 import { parseProjectConfig, verifierRules, type VerifierMode, type VerifierRules } from "../loop/project-config";
 import type { PushInput } from "../loop/push-notification";
 import { subprocessSuite } from "../test-support/test-timeouts";
@@ -26,7 +26,7 @@ import { run as runCheckin } from "./checkin";
 import type { Fetch } from "./credentials";
 import { vercelLandedDeploy, type Gh, type LandedDeploy } from "./deploys";
 import type { ActDeps } from "./act";
-import { CONTROL_PENDING_LINE, DISABLED_WHY, parseCase, poll, verdictLine, waitingLine, type PollDeps } from "./gate";
+import { answerOf, caseText, DISABLED_WHY, parseCase, poll, type PollDeps } from "./gate";
 import type { Git } from "./revert";
 import type { GatheredHealth, GatheredTraffic } from "./sentry";
 import type { SentryIssue } from "./verdict";
@@ -99,28 +99,69 @@ describe("the lines the supervisor reads", () => {
   const CONTROL_LINE = /^[A-Za-z0-9_.-]+: control command waiting/;
 
   it("never read as a case when there is none", () => {
-    const line = verdictLine({ work: false, why: "nothing merged" });
+    const line = outcomeLine("verifier-gate", { kind: "nothing", reason: "nothing merged" });
     expect(line).toBe("verifier-gate: nothing to do — nothing merged");
     expect(CASE_LINE.test(line)).toBe(false);
   });
 
   it("carry a case the supervisor can read off them", () => {
-    expect(CASE_LINE.exec(verdictLine({ work: true, why: "1 check-in due" }))?.[1]).toBe("1 check-in due");
+    expect(CASE_LINE.exec(outcomeLine("verifier-gate", { kind: "work", case: "1 check-in due" }))?.[1]).toBe("1 check-in due");
   });
 
   it("hand back to the control checkpoint in the shape ralph.sh matches", () => {
-    expect(CONTROL_LINE.test(CONTROL_PENDING_LINE)).toBe(true);
-    expect(CASE_LINE.test(CONTROL_PENDING_LINE)).toBe(false);
+    const line = outcomeLine("verifier-gate", { kind: "control" });
+    expect(line).toBe("verifier-gate: control command waiting — handing back to the supervisor");
+    expect(CONTROL_LINE.test(line)).toBe(true);
+    expect(CASE_LINE.test(line)).toBe(false);
   });
 
   it("prove an idle verifier is alive rather than dead", () => {
     const now = Date.parse("2026-10-29T10:00:00Z");
-    const line = waitingLine(
-      { work: false, why: "nothing merged" },
-      { poll: 3, waitingSince: new Date(now - 900_000), now: new Date(now), waitSeconds: 300 },
-    );
+    const line = runnerWaitingLine("verifier-gate", "nothing merged", {
+      poll: 3,
+      waitingSince: new Date(now - 900_000),
+      now: new Date(now),
+      waitSeconds: 300,
+    });
     expect(line).toBe("verifier-gate: nothing merged at 2026-10-29T10:00:00Z — waiting 300s (poll 3, idle 15m)");
     expect(CASE_LINE.test(line)).toBe(false);
+  });
+});
+
+describe("a poll's answer to the gate runner", () => {
+  const watch = (pr: number) => ({ pr, ticketRef: "#7", deployId: "dpl_1" }) as Parameters<typeof caseText>[0];
+  const checkIn = (offsetHours: number) => ({ offsetHours }) as Parameters<typeof caseText>[1];
+
+  it("hands a check-in over with its PR and offset as intake fields, watching nothing", () => {
+    const why = caseText(watch(12), checkIn(1));
+    const answer = answerOf({ work: true, why });
+    expect(answer).toEqual({ kind: "work", case: why, fields: { intake: { pr: "12", offset_hours: "1" } } });
+    if (answer.kind !== "work") throw new Error("not work");
+    expect(answer.fields?.watchPr).toBeUndefined();
+    expect(answer.fields?.ticket).toBeUndefined();
+    const text = outcomeFileText("verifier-gate", { ...answer, kind: "work" }) ?? "";
+    expect(text).toContain("fields=yes\n");
+    expect(text).toContain("intake.pr=12\n");
+    expect(text).toContain("intake.offset_hours=1\n");
+    expect(text).not.toContain("watch_pr=");
+  });
+
+  it("keeps a fractional offset as written", () => {
+    const why = caseText(watch(34), checkIn(0.5));
+    const answer = answerOf({ work: true, why });
+    expect(answer).toEqual({ kind: "work", case: why, fields: { intake: { pr: "34", offset_hours: "0.5" } } });
+    expect(outcomeFileText("verifier-gate", { kind: "work", case: why, fields: { intake: { pr: "34", offset_hours: "0.5" } } })).toContain(
+      "intake.offset_hours=0.5\n",
+    );
+  });
+
+  it("still hands over a case it cannot parse, with no fields", () => {
+    expect(answerOf({ work: true, why: "1 check-in due" })).toEqual({ kind: "work", case: "1 check-in due" });
+  });
+
+  it("waits on an idle verdict with the same reason", () => {
+    expect(answerOf({ work: false, why: "nothing merged" })).toEqual({ kind: "idle", reason: "nothing merged" });
+    expect(answerOf({ work: false, why: DISABLED_WHY })).toEqual({ kind: "idle", reason: DISABLED_WHY });
   });
 });
 
@@ -689,7 +730,12 @@ describe("report mode", () => {
     expect(verdict).toEqual({ work: false, why: DISABLED_WHY });
     expect(DISABLED_WHY).toMatch(/^disabled in config — /);
     expect(
-      waitingLine(verdict, { poll: 2, waitingSince: new Date(T0 + HOUR), now: new Date(T0 + 2 * HOUR), waitSeconds: 300 }),
+      runnerWaitingLine("verifier-gate", verdict.why, {
+        poll: 2,
+        waitingSince: new Date(T0 + HOUR),
+        now: new Date(T0 + 2 * HOUR),
+        waitSeconds: 300,
+      }),
     ).toBe(`verifier-gate: ${DISABLED_WHY} at 2026-10-29T12:00:00Z — waiting 300s (poll 2, idle 1h00m)`);
     expect(sc.tracker.writes).toHaveLength(writes);
     expect(sc.pushes).toEqual([]);
@@ -1403,61 +1449,5 @@ describe("the gate CLI", () => {
     const run = spawnSync(BUN, [GATE, "--once"], { cwd: project, encoding: "utf8", env: gateEnv(project) });
     expect(run.status).toBe(2);
     expect(run.stderr).toContain("no 'verifier' block");
-  });
-
-  it("stops when its supervisor is gone, rather than polling for nobody", () => {
-    const dead = spawnSync("true");
-    const project = watchedProject();
-    const run = spawnSync(BUN, [GATE, "3600"], {
-      cwd: project,
-      encoding: "utf8",
-      env: gateEnv(project, { RALPH_SUPERVISOR_PID: String(dead.pid), RALPH_CONTROL_POLL_SECONDS: "1" }),
-      timeout: 20_000,
-    });
-    expect(run.status).toBe(0);
-    const lines = run.stdout.trim().split("\n");
-    expect(lines[0]).toMatch(/^verifier-gate: .* — waiting 3600s \(poll 1, idle 0s\)$/);
-    expect(lines.at(-1)).toBe(`verifier-gate: supervisor ${dead.pid} is gone — stopping.`);
-  });
-
-  it("hands back to the supervisor when an operator command is waiting", async () => {
-    const project = watchedProject();
-    const child = spawn(BUN, [GATE, "3600"], {
-      cwd: project,
-      env: gateEnv(project, { RALPH_SUPERVISOR_PID: String(process.pid), RALPH_CONTROL_POLL_SECONDS: "1" }),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let out = "";
-    child.stdout.setEncoding("utf8");
-    const waiting = new Promise<void>((resolve) => {
-      child.stdout.on("data", (chunk: string) => {
-        out += chunk;
-        if (out.includes("waiting 3600s")) resolve();
-      });
-    });
-    const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
-    try {
-      // Raced against the exit, so a gate that dies before it waits fails here
-      // rather than at the suite's timeout.
-      await Promise.race([
-        waiting,
-        exited.then((code) => {
-          throw new Error(`the gate exited ${code} before it waited: ${out}`);
-        }),
-      ]);
-      writeInboxCommand(project, {
-        version: 1,
-        id: "stop-sent-1",
-        command: "stop",
-        loop: "sent",
-        why: "operator",
-        stop: "blocked",
-        issuedAt: new Date().toISOString(),
-      });
-      expect(await exited).toBe(0);
-    } finally {
-      child.kill("SIGKILL");
-    }
-    expect(out.trim().split("\n").at(-1)).toBe(CONTROL_PENDING_LINE);
   });
 });
