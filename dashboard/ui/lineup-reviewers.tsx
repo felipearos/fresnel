@@ -26,6 +26,7 @@ import {
   removeReviewer,
   reviewersOf,
   updateReviewer,
+  axesOf,
   type ReviewerEntry,
   type ReviewerPatch,
 } from "./lineup-reviewers-model";
@@ -169,8 +170,10 @@ function ReviewerRow({
   const joined = (entry.fallback ?? []).join(", ");
   const [fallbackText, setFallbackText] = useState(joined);
   useEffect(() => setFallbackText(joined), [joined]);
-  const toggleAxis = (axis: string) =>
-    onPatch({ axes: entry.axes.includes(axis) ? entry.axes.filter((item) => item !== axis) : [...entry.axes, axis] });
+  const toggleAxis = (axis: string) => {
+    const axes = axesOf(entry);
+    onPatch({ axes: axes.includes(axis) ? axes.filter((item) => item !== axis) : [...axes, axis] });
+  };
 
   return (
     <div className="grid gap-2 px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_9.5rem_minmax(0,1.4fr)_7.5rem_auto]">
@@ -228,7 +231,7 @@ function ReviewerRow({
         <span className="text-muted-foreground">Reviews for</span>
         {REVIEW_AXES.map((axis) => (
           <label key={axis} className="inline-flex items-center gap-1.5">
-            <input type="checkbox" checked={entry.axes.includes(axis)} onChange={() => toggleAxis(axis)} />
+            <input type="checkbox" checked={axesOf(entry).includes(axis)} onChange={() => toggleAxis(axis)} />
             {axis}
           </label>
         ))}

@@ -54,7 +54,8 @@ describe("reviewerPanel", () => {
   it("warns when the store could not be read, and still draws the rules", () => {
     const panel = reviewerPanel(view([], { pulls: null, problem: "exit 2" }), NOW, REPO);
     expect(panel?.problem).toBe("The reviewer's pull store could not be read: exit 2");
-    expect(panel?.today).toBe("0 of 40 reviews today (UTC)");
+    // Unknown is not zero: no count beside the warning.
+    expect(panel?.today).toBeNull();
     expect(panel?.headline).toBe(OBSERVE_HEADLINE);
   });
 

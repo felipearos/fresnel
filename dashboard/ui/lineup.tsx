@@ -545,7 +545,21 @@ export function LineupEditor({
     if (!read || !draft) return;
     setSave({ kind: "idle" });
     setDiscardArmed(false);
-    const next = withReviewers(draft, blockKey, entries, read.schema.stages);
+    let next = withReviewers(draft, blockKey, entries, read.schema.stages);
+    // Removing the panel of a loop whose block only the panel's add created
+    // leaves a copy of the default's stages: drop it, as a reverted stage
+    // edit does, so undoing the only change leaves nothing to save.
+    if (entries === null && blockKey === loop && !isObject(read.config[loop]) && isObject(next[loop])) {
+      const live = (preview?.resolved ?? read.resolved).stages;
+      const cellsUnchanged = read.schema.stages.every((name) => {
+        const saved = stageValues(read.config, loop, name, read.resolved.stages[name], read.schema);
+        return changedCount(stageChanges(next, saved, loop, name, live[name], read.schema)) === 0;
+      });
+      if (cellsUnchanged) {
+        next = { ...next };
+        delete next[loop];
+      }
+    }
     setDraft(JSON.stringify(next) === JSON.stringify(read.config) ? clone(read.config) : next);
   };
 
@@ -739,8 +753,11 @@ export function LineupEditor({
 
         <ReviewersSection
           blocks={[
-            ...(loop === "default" ? [] : [{ key: loop, title: "This loop", inherits: "it inherits the default's panel" }]),
-            { key: "default", title: "Default", inherits: "the built-in panel runs" },
+            // The reviewer resolves its panel from the loop's block, then the
+            // project's `@reviewer` (not shown here), then the default the page
+            // shows, then the file's default, then the built-in panel.
+            ...(loop === "default" ? [] : [{ key: loop, title: "This loop", inherits: "it uses the project's @reviewer panel if one is set, else the default's" }]),
+            { key: "default", title: "Default", inherits: "the file's default panel runs if it names one, else the built-in panel" },
           ]}
           draft={draft}
           schema={schema}

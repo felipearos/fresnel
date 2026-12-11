@@ -139,7 +139,7 @@ describe("the demo fleet at scale", () => {
     const { json } = demo();
     const reviewer = await json<ReviewerPanelView>("/api/p/kitchen-sink/reviewer");
     expect(reviewer).toMatchObject({ rostered: true, problem: null });
-    expect(reviewer.rules!.mode).toBe("observe");
+    expect(reviewer.rules!.mode).toBe("comment");
     expect(reviewer.pulls!.pulls.length).toBeGreaterThan(0);
     expect(reviewer.pulls!.today.reviews).toBeLessThan(reviewer.rules!.maxPerDay);
     expect(await json<ReviewerPanelView>("/api/p/storefront/reviewer")).toEqual({ rostered: false, rules: null, pulls: null, problem: null });

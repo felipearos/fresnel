@@ -176,7 +176,7 @@ describe("the showcase project", () => {
   it("lists a reviewed pull request posted, observed, skipped and failed, under today's cap", () => {
     const { pulls, rules } = facts.reviewer!;
     const rows = pulls.pulls;
-    expect(rules.mode).toBe("observe");
+    expect(rules.mode).toBe("comment");
     expect(rows.some((row) => row.state === "posted" && row.posted !== null && row.posted.reviewId !== null && row.runs !== null && row.runs.every((run) => run.ok))).toBe(true);
     expect(rows.some((row) => row.state === "observed" && row.posted !== null && row.posted.reviewId === null)).toBe(true);
     expect(rows.some((row) => row.state === "skipped" && row.skipped !== null)).toBe(true);

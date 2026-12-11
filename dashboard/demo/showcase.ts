@@ -35,7 +35,6 @@ import {
   type Phase,
   type PullRowView,
   type PullStatusView,
-  REVIEWER_RULE_DEFAULTS,
   type ReviewerPullRow,
   type ReviewerRules,
   type ReviewerRunView,
@@ -56,6 +55,7 @@ import { SHOWCASE_PLUGINS } from "./doctor";
 import { SHOWCASE_ID } from "./page-context";
 import { HOST, HOUR, LEASE_MS, MINUTE, NAME_EPOCH_MS, PHASE_LABELS, journalName, type DemoAlert } from "./sim";
 import type { DemoProjectFacts } from "./world";
+import { SHOWCASE_REVIEWER_RULES } from "./settings-pages";
 
 const DAY = 24 * HOUR;
 const BASE = "main";
@@ -1135,7 +1135,9 @@ function sentinelOf(nowMs: number, ago: (ms: number) => string): NonNullable<Dem
 /* -------------------------------------------------------------- reviewer */
 
 function reviewerOf(nowMs: number, ago: (ms: number) => string): NonNullable<DemoProjectFacts["reviewer"]> {
-  const rules: ReviewerRules = { ...REVIEWER_RULE_DEFAULTS, settleMinutes: 10, maxPerDay: 30 };
+  // The rules the showcase's Reviewer sheet shows, so the two agree.
+  const { skipAuthors, skipBranchPrefixes, ...rest } = SHOWCASE_REVIEWER_RULES;
+  const rules: ReviewerRules = { ...rest, skipAuthors: [...skipAuthors], skipBranchPrefixes: [...skipBranchPrefixes] };
   const run = (name: string, runner: string, model: string, findings: number, over: Partial<ReviewerRunView> = {}): ReviewerRunView => ({ name, runner, model, ok: true, why: null, findings, ...over });
   const panel = (claude: number, codex: number): ReviewerRunView[] => [run("claude", "claude", "claude-opus-5-5", claude), run("codex", "codex", "gpt-5-codex", codex)];
   // A fake 40-character sha per PR: the panel shortens it.
@@ -1159,9 +1161,9 @@ function reviewerOf(nowMs: number, ago: (ms: number) => string): NonNullable<Dem
     row(7121, "Retry the export when the worker is killed", "ada", "seen", 1),
     row(7120, "Paginate the audit log", "bo", "reviewing", 4),
     row(7119, "Drop the legacy CSV importer", "cleo", "drafted", 9, { runs: panel(2, 1) }),
-    // Posted in comment mode before the reviewer was set to observe.
     row(7118, "Cache the workspace lookup per request", "ada", "posted", 35, { mode: "comment", posted: posted(7118, 35, 880_412, 3, 1), runs: panel(3, 2) }),
-    row(7117, "Validate webhook signatures before parsing", "bo", "observed", 80, { posted: posted(7117, 80, null, 2, 0), runs: panel(1, 1) }),
+    // Recorded in observe mode, before the reviewer was switched to comment.
+    row(7117, "Validate webhook signatures before parsing", "bo", "observed", 80, { mode: "observe", posted: posted(7117, 80, null, 2, 0), runs: panel(1, 1) }),
     row(7116, "Fix typos in the onboarding guide", "dex", "skipped", 130, { skipped: "docs-only diff" }),
     row(7115, "Move the billing job to the queue", "cleo", "failed", 210, {
       attempts: 3,

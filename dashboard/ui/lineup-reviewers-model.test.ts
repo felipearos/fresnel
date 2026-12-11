@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { JsonObject } from "../../lineup/contracts";
 import {
   addReviewer,
+  axesOf,
   changedPanels,
   isReviewersProblem,
   moveReviewer,
@@ -51,6 +52,19 @@ describe("reading a block's panel", () => {
     expect(reviewersOf({ reviewers: [7, { name: 3, runner: "claude", axes: ["correctness", 1] }] })).toEqual([
       { name: "", runner: "claude", model: "", axes: ["correctness"] },
     ]);
+  });
+
+  it("leaves an absent axes absent through every edit, reading it as the resolver does", () => {
+    // `axes` is optional in models.json; writing [] over it would be refused.
+    const bare = { name: "claude", runner: "claude", model: "claude-opus-5-5", effort: "high" };
+    const block = { reviewers: [bare, { ...bare, name: "second" }] };
+    const entries = reviewersOf(block)!;
+    expect(entries[0]).toEqual(bare);
+    expect(axesOf(entries[0]!)).toEqual(["correctness"]);
+    const edited = updateReviewer(moveReviewer(entries, 1, -1), 0, { model: "claude-sonnet-5-5" });
+    const written = withReviewers({ default: block }, "default", edited).default as JsonObject;
+    expect(written.reviewers).toEqual([{ ...bare, name: "second", model: "claude-sonnet-5-5" }, bare]);
+    expect(updateReviewer(entries, 0, { axes: ["correctness", "standards"] })[0]!.axes).toEqual(["correctness", "standards"]);
   });
 });
 

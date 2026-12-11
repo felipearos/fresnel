@@ -339,8 +339,9 @@ const ROWS = [
   // the rules and the issue store's titles and counts, never a draft's body or
   // the reporter's evidence.
   snapshot("project", "/api/sentinel", "sentinel"),
-  // The Reviewer panel likewise (#293): the rules and the pull store's
-  // numbers, titles and verdicts, never a review's body.
+  // The Reviewer panel likewise (#293): the rules (the skip lists' bot and
+  // author logins among them) and the pull store's numbers, titles, verdicts
+  // and each reviewer's one-line reason, never a finding's or a review's body.
   snapshot("project", "/api/reviewer", "reviewer"),
   // The Evals tab (#801): a summary of every run — scores, verdicts, the
   // analyst's notes — and never a diff, so any project's may be relayed.

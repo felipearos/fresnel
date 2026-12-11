@@ -142,7 +142,8 @@ export function reviewerPanel(view: ReviewerPanelView, now: Date, repoUrl: strin
   // cannot tell whether there is a reviewer, so it says so rather than vanishing.
   if (!view.rostered && view.problem === null) return null;
   const rules = view.rules;
-  const today = rules === null ? null : `${view.pulls?.today.reviews ?? 0} of ${rules.maxPerDay} reviews today (UTC)`;
+  // No count is shown when the store could not be read: unknown is not zero.
+  const today = rules === null || view.pulls === null ? null : `${view.pulls.today.reviews} of ${rules.maxPerDay} reviews today (UTC)`;
   // Off outranks the mode, as on the sentinel's card: a switched-off reviewer posts nothing in either.
   const headline = rules === null ? null : !rules.enabled ? OFF_CARD : rules.mode === "observe" ? OBSERVE_HEADLINE : COMMENT_HEADLINE;
   if (view.pulls === null) {

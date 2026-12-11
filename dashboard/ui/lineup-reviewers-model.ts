@@ -17,6 +17,10 @@ import type { JsonObject } from "../../lineup/contracts";
 export const REVIEW_AXES = ["correctness", "standards"] as const;
 export type ReviewAxis = (typeof REVIEW_AXES)[number];
 export const MAX_REVIEWERS = 6;
+/** The axes `models.ts` gives an entry that names none. */
+export const DEFAULT_AXES: readonly string[] = ["correctness"];
+/** The axes an entry runs on, as the resolver reads it. */
+export const axesOf = (entry: ReviewerEntry): readonly string[] => entry.axes ?? DEFAULT_AXES;
 export const MAX_REVIEWER_FALLBACK = 2;
 
 export interface ReviewerEntry {
@@ -24,7 +28,8 @@ export interface ReviewerEntry {
   runner: string;
   model: string;
   effort?: string;
-  axes: string[];
+  /** Absent means the resolver's default, `DEFAULT_AXES`: left absent so an edit elsewhere never writes it. */
+  axes?: string[];
   fallback?: string[];
 }
 
@@ -54,7 +59,7 @@ function ordered(entry: ReviewerEntry): ReviewerEntry {
     runner: entry.runner,
     model: entry.model,
     ...(entry.effort !== undefined ? { effort: entry.effort } : {}),
-    axes: [...entry.axes],
+    ...(entry.axes !== undefined ? { axes: [...entry.axes] } : {}),
     ...(entry.fallback !== undefined ? { fallback: [...entry.fallback] } : {}),
   };
 }
@@ -73,8 +78,9 @@ export function reviewersOf(block: JsonObject): ReviewerEntry[] | null {
       name: typeof raw.name === "string" ? raw.name : "",
       runner: typeof raw.runner === "string" ? raw.runner : "",
       model: typeof raw.model === "string" ? raw.model : "",
-      axes: strings(raw.axes),
     };
+    // An absent `axes` stays absent: the resolver reads it as correctness, and an empty list would be refused.
+    if (raw.axes !== undefined) entry.axes = strings(raw.axes);
     if (typeof raw.effort === "string") entry.effort = raw.effort;
     if (Array.isArray(raw.fallback)) entry.fallback = strings(raw.fallback);
     return ordered(entry);
@@ -152,7 +158,7 @@ export function moveReviewer(entries: readonly ReviewerEntry[], index: number, d
 export function updateReviewer(entries: readonly ReviewerEntry[], index: number, patch: ReviewerPatch): ReviewerEntry[] {
   return entries.map((entry, at) => {
     if (at !== index) return ordered(entry);
-    const next: ReviewerEntry = { ...entry, axes: [...entry.axes] };
+    const next: ReviewerEntry = { ...entry, ...(entry.axes !== undefined ? { axes: [...entry.axes] } : {}) };
     if (patch.name !== undefined) next.name = patch.name;
     if (patch.runner !== undefined) next.runner = patch.runner;
     if (patch.model !== undefined) next.model = patch.model;
