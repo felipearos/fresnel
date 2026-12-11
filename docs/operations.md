@@ -3302,8 +3302,11 @@ The tool is the one place the rules live:
   changed is restored and the tool exits 6; a created issue is not restorable,
   which is why its op marker goes above the first heading rather than inside
   the last section. A throttled or unrunnable check reverts nothing and is
-  reported as unverified. Then the `<loop>-wip` comes off, the lease is
-  released, and the marker comment lands.
+  reported as unverified. Then the `<loop>-wip` comes off every ticket of the
+  unit (a batch-mate the plan already unlabelled is left alone), every lease
+  the unit's claim wrote is released (`claims/claim-lease.ts release <unit>
+  --unit`, the tickets read from the lease store under this run and loop), and
+  the marker comment lands.
 
 A refusal writes nothing at all. Exit codes: 0 applied, 1 a write failed,
 3 refused, 6 reverted, 64 usage, 75 rate limited.
@@ -4118,6 +4121,16 @@ obstructs on the asking loop's own lease (both `run` and `loop` must match),
 an expired lease is still offered even with no label on the issue, and a store
 that will not parse falls back to offering the ticket rather than fencing every
 loop off every candidate.
+
+A run holds one **unit** at a time, not one ticket (#282). A triager's routing
+batch is claimed one ticket after another, and each lease records the ticket
+the unit is named by; claiming the next unit ends the run's other leases, but
+never those of the unit it is claiming, and the heartbeat renews every lease of
+the unit the run is working. `bun ~/ralph/claims/claim-lease.ts release <n>`
+drops this run's lease on `<n>`; with `--unit` it drops every lease of the unit
+`<n>` names, which is how `triage-apply.ts` releases a whole batch. Both wait a
+bounded while (about 10 seconds) for the claim lock a `--take-one` may be
+holding, then fail with "the lease store was locked; try again".
 
 A role also declares its **intake**: which command the supervisor runs to decide
 whether to spend an iteration, and which of the frontier's buckets that
