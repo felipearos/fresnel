@@ -6,11 +6,11 @@
  * the 405. Without an adapter both rows are not served, so the server answers
  * its generic 404.
  */
-import type { ChatContext } from "./chat-group";
+import type { LocalContext } from "./local-world";
 import type { JavAdapter } from "./jav-adapter";
 import { NOT_SERVED, type RouteWorld } from "./route-table";
 
-type JavRows = Pick<RouteWorld<ChatContext>, "GET /api/jav" | "POST /api/jav/save">;
+type JavRows = Pick<RouteWorld<LocalContext>, "GET /api/jav" | "POST /api/jav/save">;
 
 export function javGroup(jav: JavAdapter | undefined): JavRows {
   if (jav === undefined) return { "GET /api/jav": NOT_SERVED, "POST /api/jav/save": NOT_SERVED };

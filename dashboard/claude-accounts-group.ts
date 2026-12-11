@@ -19,7 +19,7 @@
  * `ControlRouteError` refusal it names. Without an adapter the rows are not
  * served, so the server answers its generic 404.
  */
-import type { ChatContext } from "./chat-group";
+import type { LocalContext } from "./local-world";
 import {
   CLAUDE_ACCOUNT_NAME_PATTERN,
   CLAUDE_ACCOUNTS_PROJECT_TARGET,
@@ -31,7 +31,7 @@ import { ControlRouteError, invalid, readBody } from "./command-requests";
 import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
 import { NOT_SERVED, type RouteWorld } from "./route-table";
 
-type ClaudeAccountsRows = Pick<RouteWorld<ChatContext>, "GET /api/claude-accounts" | "POST /api/claude-accounts">;
+type ClaudeAccountsRows = Pick<RouteWorld<LocalContext>, "GET /api/claude-accounts" | "POST /api/claude-accounts">;
 
 const ACTIONS = ["add", "remove", "clear-limit", "login", "assign", "assign-env", "unassign"] as const;
 /** A loop name as a target: one token, no flag look-alike. */

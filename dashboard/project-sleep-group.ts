@@ -24,14 +24,14 @@
  * refusal it names. Without an adapter the rows are not served, so the server
  * answers its generic 404.
  */
-import type { ChatContext } from "./chat-group";
+import type { LocalContext } from "./local-world";
 import { PROJECT_SLEEP_WHY_MAX } from "./contracts";
 import { ControlRouteError, invalid, optionalText, readBody } from "./command-requests";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import { NOT_SERVED, type RouteWorld } from "./route-table";
 import { parseWakeTime } from "./ui/wake-time";
 
-type ProjectSleepRows = Pick<RouteWorld<ChatContext>, "GET /api/sleep" | "POST /api/sleep">;
+type ProjectSleepRows = Pick<RouteWorld<LocalContext>, "GET /api/sleep" | "POST /api/sleep">;
 
 export type ProjectSleepRequest = { asleep: true; why: string | null; until: string | null } | { asleep: false };
 

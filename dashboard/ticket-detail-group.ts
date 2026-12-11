@@ -8,11 +8,11 @@
  * read a 502 carrying its problem. Without an adapter the row is not served,
  * so the server answers its generic 404.
  */
-import type { ChatContext } from "./chat-group";
+import type { LocalContext } from "./local-world";
 import { NOT_SERVED, type RouteWorld } from "./route-table";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
 
-type TicketDetailRows = Pick<RouteWorld<ChatContext>, "GET /api/ticket">;
+type TicketDetailRows = Pick<RouteWorld<LocalContext>, "GET /api/ticket">;
 
 const NUMBER = /^[1-9][0-9]{0,8}$/;
 

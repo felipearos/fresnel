@@ -20,14 +20,14 @@
  * `ControlRouteError` refusal it names. Without its dependencies the row is
  * not served, so the server answers its generic 404.
  */
-import type { ChatContext } from "./chat-group";
+import type { LocalContext } from "./local-world";
 import { DOCTOR_ACTIONS, type Dashboard, type DoctorAction } from "./contracts";
 import { ControlRouteError, invalid, optionalText, readBody } from "./command-requests";
 import { targetFor, type ControlTarget } from "./control-group";
 import { DOCTOR_SURFACE, type DoctorAdapter, type DoctorRequest } from "./doctor-adapter";
 import { NOT_SERVED, type RouteWorld } from "./route-table";
 
-type DoctorRows = Pick<RouteWorld<ChatContext>, "POST /api/doctor">;
+type DoctorRows = Pick<RouteWorld<LocalContext>, "POST /api/doctor">;
 
 export type DoctorFactory = (target: ControlTarget) => DoctorAdapter;
 

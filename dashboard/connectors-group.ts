@@ -14,14 +14,14 @@
  * The dispatcher owns the path and the 405. Without an adapter the four rows
  * are not served, so the server answers its generic 404.
  */
-import type { ChatContext } from "./chat-group";
+import type { LocalContext } from "./local-world";
 import { ControlRouteError, invalid, readBody } from "./command-requests";
 import { STORABLE_CONNECTOR_IDS, type ConnectorTokenRequest, type StorableConnectorId } from "./contracts";
 import type { ConnectorsAdapter } from "./connectors-adapter";
 import { NOT_SERVED, type RouteRefusal, type RouteWorld } from "./route-table";
 
 type ConnectorsRows = Pick<
-  RouteWorld<ChatContext>,
+  RouteWorld<LocalContext>,
   "GET /api/connectors" | "POST /api/connectors/test" | "POST /api/connectors/save" | "POST /api/connectors/remove"
 >;
 

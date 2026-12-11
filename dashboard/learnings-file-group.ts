@@ -12,12 +12,12 @@
  * `ControlRouteError` refusal it names. Without an adapter the row is not
  * served, so the server answers its generic 404.
  */
-import type { ChatContext } from "./chat-group";
+import type { LocalContext } from "./local-world";
 import { ControlRouteError, invalid, optionalText, readBody } from "./command-requests";
 import type { LearningScopeName, LearningsFileAdapter } from "./learnings-file-adapter";
 import { NOT_SERVED, type RouteWorld } from "./route-table";
 
-type LearningsFileRows = Pick<RouteWorld<ChatContext>, "POST /api/learnings/file">;
+type LearningsFileRows = Pick<RouteWorld<LocalContext>, "POST /api/learnings/file">;
 
 /** The shape `<!-- learning: … -->` allows; anything else never reaches the CLI. */
 const SLUG = /^[a-z0-9][a-z0-9-]{0,60}$/;
