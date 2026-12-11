@@ -145,7 +145,7 @@ describe("the summary review", () => {
     expect(body).toContain("`src/sync/queue.ts:42` · follow-up ticket #12");
     expect(body).toContain(finding.body);
     expect(body).toContain("Found by claude (`claude-opus-5-5`) · opencode (`opencode-go/deepseek-v4.1-flash`) — reviewers agree.");
-    // A finding with no line is placed by its file alone, and P1 comes first.
+    // A finding with no line is placed by its file alone, and findings keep the draft's order (P1 first there).
     expect(body).toContain("\n`src/b.ts`\n");
     expect(body.indexOf(finding.title)).toBeLessThan(body.indexOf(p3.title));
     expect(body.split("\n")).toContain(markerFor(findingKey(finding)));

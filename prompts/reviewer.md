@@ -107,8 +107,9 @@ what it got wrong:
   diff does not touch, or that names a file or line that does not exist —
   check with `git show <head>:<path>` and `gh pr diff <n>`, and drop it.
 - `line` must be a line of the file **at the head** that the diff adds or
-  changes when the finding has one; a finding off the diff is listed in the
-  review's body instead of inline, which is fine.
+  changes when the finding has one. Every finding is listed in one summary
+  review as `path:line`, never inline, so it opens no thread and holds no
+  merge; a P1 is also filed as a follow-up ticket.
 
 Edit the editable copy (it is `{ "findings": [ … ] }`, each entry
 `severity`, `path`, `line`, `title`, `body`, `reviewers`) and record it:

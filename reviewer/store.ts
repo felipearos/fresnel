@@ -99,7 +99,7 @@ export interface PostedReview {
   /** GitHub's review id, or null when nothing new needed posting. */
   reviewId: number | null;
   inline: number;
-  /** Findings outside the diff, listed in the review's body. */
+  /** Findings listed in the review's body: every finding since #347, which posts none inline. */
   outside: number;
 }
 
