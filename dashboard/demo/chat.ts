@@ -1,5 +1,5 @@
 /**
- * The demo's unblocker chat (#105): `chat-routes.ts`'s start, view, events,
+ * The demo's unblocker chat (#105): `chat-group.ts`'s start, view, events,
  * turn and close answered in the browser over canned, context-aware turns, so
  * the chat panel works end to end with no model behind it.
  *
@@ -88,7 +88,7 @@ export function demoLookAround(facts: DemoProjectFacts, loopName: string, nowMs:
 const unknownChat = (): Response => json({ error: "UnknownChat", message: "no such chat: it ended, or the dashboard restarted" }, 404);
 const unknownLoop = (loop: string): Response => json({ error: "UnknownLoop", message: `no loop '${loop}' in the roster` }, 404);
 
-/** `chat-routes.ts`'s `parseCreate`, refusal for refusal: null when the body has no `create`. */
+/** `chat-group.ts`'s `parseCreate`, refusal for refusal: null when the body has no `create`. */
 function demoCreate(fields: Record<string, unknown>): { app: string; slot: ConnectorSlot } | null {
   if (fields.create === undefined) return null;
   if (fields.loop !== undefined || fields.ticket !== undefined) throw invalid("'create' opens a fresh chat of its own: send it without 'loop' or 'ticket'");

@@ -4274,9 +4274,9 @@ export type ProposeProjectResult =
 /* ---------------------------------------------------------- unblocker chat */
 
 /**
- * The unblocker chat's wire shapes (spec #251), as `chat-routes.ts` serves
+ * The unblocker chat's wire shapes (spec #251), as `chat-group.ts` serves
  * them and the chat panel (`ui/chat-model.ts`) reads them. A mirror of
- * `chat.ts`, `chat-routes.ts` and `chat-handback.ts`, which import the harness
+ * `chat.ts`, `chat-group.ts` and `chat-handback.ts`, which import the harness
  * and so cannot be read by the page; `contract-parity.test.ts` fences the two.
  */
 export const CHAT_MODES = ["ask", "fix"] as const;
