@@ -48,7 +48,7 @@
  *
  * Usage:
  *   sentinel/gate.ts <poll-seconds>  wait until an issue qualifies, then exit 0
- *   sentinel/gate.ts --once          one poll; 0 work, 1 none
+ *   sentinel/gate.ts --once          one poll; 0 work, 1 none, 2 broken
  */
 import { gateMain, pollSeconds, realWorld, type PollAnswer } from "../loop/gate-runner";
 import { projectRoot } from "../loop/paths";

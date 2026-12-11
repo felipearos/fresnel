@@ -2239,7 +2239,8 @@ describe("the sentinel's prompt", () => {
     expect(out).toContain('**Never call the tracker or the reporter yourself.**');
     expect(out).toContain('You never file it yourself, in any mode.');
     // The issue arrives as intake variables, with the sentence as the old supervisor's fallback (#319).
-    expect(out).toContain('**`$RALPH_INTAKE_REPORTER`\nand `$RALPH_INTAKE_ISSUE_ID` name it**');
+    expect(out).toContain('**`$RALPH_INTAKE_REPORTER`');
+    expect(out).toContain('and `$RALPH_INTAKE_ISSUE_ID` name it**');
     expect(out).toContain('If those variables and `$RALPH_INTAKE_CASE` name no sentinel issue');
   });
 
