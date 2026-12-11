@@ -117,9 +117,10 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
         void send<null>("/api/chat/<id>", undefined, { params: { id: answer.value.id }, project: project.current });
         return;
       }
-      // A cancelled start shows nothing: it only stops waiting.
-      if (answer.kind === "cancelled") dispatch({ type: "settled" });
-      else if (answer.kind === "refused") dispatch({ type: "refused", error: answer.error });
+      // The start sends no abort signal, so a cancel here is the browser's own
+      // abort: shown as a refusal, which offers a new start, since clearing the
+      // wait alone would leave the sheet with no chat and nothing to retry.
+      if (answer.kind !== "answered") dispatch({ type: "refused", error: answer.error });
       else dispatch({ type: "started", chat: answer.value });
     })();
   }, [open, id, body, refused, endOnUnmount]);
@@ -135,8 +136,12 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
       while (!controller.signal.aborted) {
         try {
           const answer = settleCommand(await readChat<ChatEventsPage>(project.current, chatPaths.events(id, after), controller.signal));
-          // A cancelled read is this effect's own abort: the stream is done.
-          if (answer.kind === "cancelled") return;
+          // A cancelled read ends the stream only when this effect aborted it;
+          // one the browser aborted by itself reconnects, as any failed read does.
+          if (answer.kind === "cancelled") {
+            if (controller.signal.aborted) return;
+            throw new Error(noticeText(answer.error));
+          }
           if (answer.kind === "refused") {
             if (answer.error.status === 404) {
               dispatch({ type: "connection", connection: "gone" });

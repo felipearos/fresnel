@@ -407,7 +407,7 @@ export const switchedOff = (result: RulesSaveResult | null): result is SwitchedO
  * answer and the failure text the settle step wrote (#337). The text is
  * required with a null answer, so no builder words an empty answer itself.
  */
-export type Settled<T> = [value: T, failure?: null] | [value: null, failure: string];
+export type SettledStep<T> = [value: T, failure?: null] | [value: null, failure: string];
 
 /**
  * A two-step disconnect (the PR, then the stored secret) as its notice reads
@@ -416,8 +416,24 @@ export type Settled<T> = [value: T, failure?: null] | [value: null, failure: str
  */
 export type TwoStep<T, R> = [result: null, removal: null, failure: string] | [result: T, removal: R | null, failure?: string | null];
 
+/**
+ * A token removal's answer, or null when it is neither shape the route
+ * answers: the settle step then words it as an unreadable answer, never as
+ * a notice reading a field that is not there.
+ */
+export function removalAnswer(value: unknown): ConnectorRemoveResult | null {
+  if (typeof value !== "object" || value === null) return null;
+  const answer = value as { removed?: unknown; message?: unknown };
+  return typeof answer.removed === "boolean" || typeof answer.message === "string" ? (value as ConnectorRemoveResult) : null;
+}
+
+/** A tracker credential removal's answer, or null when it does not say whether one was removed. */
+export function trackerRemovalAnswer(value: unknown): TrackerRemoveResult | null {
+  return typeof value === "object" && value !== null && typeof (value as { removed?: unknown }).removed === "boolean" ? (value as TrackerRemoveResult) : null;
+}
+
 /** What a disconnect says when the sentinel was not switched off: the stored token is kept. */
-export function keptNotice(...[result, failure]: Settled<RulesSaveResult>): SaveNotice {
+export function keptNotice(...[result, failure]: SettledStep<RulesSaveResult>): SaveNotice {
   const kept = "so the stored token is kept.";
   if (result === null) return { tone: "bad", text: `The sentinel could not be switched off (${failure}), ${kept}` };
   switch (result.outcome) {
@@ -431,7 +447,7 @@ export function keptNotice(...[result, failure]: Settled<RulesSaveResult>): Save
 }
 
 /** What a disconnect says once the sentinel is switched off: the PR or commit, then what became of the stored token. */
-export function disconnectNotice(off: SwitchedOff, ...[removal, failure]: Settled<ConnectorRemoveResult>): SaveNotice {
+export function disconnectNotice(off: SwitchedOff, ...[removal, failure]: SettledStep<ConnectorRemoveResult>): SaveNotice {
   const lead = off.outcome === "proposed" ? "Opened the PR switching the sentinel off." : "The sentinel is switched off on the base branch.";
   const url = off.outcome === "proposed" ? { url: off.pr.url } : {};
   if (removal === null || !("removed" in removal)) {
@@ -538,7 +554,7 @@ export function trackerDisconnectNotice(
 }
 
 /** What a Doppler disconnect says: the PR alone, there is no token. */
-export function dopplerDisconnectNotice(...[result, failure]: Settled<ProposeProjectResult>): SaveNotice {
+export function dopplerDisconnectNotice(...[result, failure]: SettledStep<ProposeProjectResult>): SaveNotice {
   if (result === null) return { tone: "bad", text: `The PR taking Doppler out could not be opened: ${failure}` };
   switch (result.outcome) {
     case "proposed":
@@ -683,7 +699,7 @@ export const TOKEN_REMOVED = "Removed the stored token.";
 export const TOKEN_NOT_STORED = "No token is stored on this host: it comes from the secrets manager; remove it there.";
 
 /** What a Vercel or Buildkite disconnect says: the stored token removed, none stored here, or why not. */
-export function tokenRemoveNotice(...[removal, failure]: Settled<ConnectorRemoveResult>): SaveNotice {
+export function tokenRemoveNotice(...[removal, failure]: SettledStep<ConnectorRemoveResult>): SaveNotice {
   if (removal === null || !("removed" in removal)) {
     const why = removal === null ? failure : removal.message;
     return { tone: "bad", text: `The stored token was not removed: ${why}` };
@@ -733,12 +749,6 @@ export function chatDisconnectNotice(name: string, ...[result, removal, failure]
   }
 }
 
-/** What a Slack disconnect says (`chatDisconnectNotice` by Slack's name). */
-export const slackDisconnectNotice = (...step: TwoStep<ProposeProjectResult, ConnectorRemoveResult>): SaveNotice => chatDisconnectNotice("Slack", ...step);
-
-/** What a Discord disconnect says (`chatDisconnectNotice` by Discord's name). */
-export const discordDisconnectNotice = (...step: TwoStep<ProposeProjectResult, ConnectorRemoveResult>): SaveNotice => chatDisconnectNotice("Discord", ...step);
-
 /**
  * GitHub Actions reads through this host's `gh` login and stores nothing
  * here, so its Disconnect sends no request: it only says where to log out.
@@ -747,7 +757,7 @@ export const GITHUB_ACTIONS_LOGOUT = "GitHub Actions stores nothing here: discon
 export const GITHUB_ACTIONS_DISCONNECT_NOTICE: SaveNotice = { tone: "warn", text: GITHUB_ACTIONS_LOGOUT };
 
 /** What a 1Password disconnect says: the PR alone, there is no token. */
-export function onePasswordDisconnectNotice(...[result, failure]: Settled<ProposeProjectResult>): SaveNotice {
+export function onePasswordDisconnectNotice(...[result, failure]: SettledStep<ProposeProjectResult>): SaveNotice {
   if (result === null) return { tone: "bad", text: `The PR taking 1Password out could not be opened: ${failure}` };
   switch (result.outcome) {
     case "proposed":

@@ -13,7 +13,8 @@
  * and regex literals cannot hide or fake a hit. Outside the command module and
  * the settle step's home it reports:
  *
- * - a cancel check: `<x>.kind` compared with the string literal Aborted (either
+ * - a cancel check: `<x>.kind` (or `<x>["kind"]`, or a destructured `kind`)
+ *   compared with the string literal Aborted (either
  *   operand order, loose or strict, equal or not), or a `case "Aborted":`
  *   clause;
  * - hand-written empty-answer wording in a string, template or JSX text;
@@ -102,9 +103,12 @@ const isAbortedLiteral = (expression: ts.Expression): boolean => {
   return (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) && value.text === "Aborted";
 };
 
+/** `<x>.kind`, `<x>["kind"]`, or a bare `kind` (destructured from an error): every way a view reads the kind. */
 const isKindAccess = (expression: ts.Expression): boolean => {
   const value = unwrap(expression);
-  return ts.isPropertyAccessExpression(value) && value.name.text === "kind";
+  if (ts.isPropertyAccessExpression(value)) return value.name.text === "kind";
+  if (ts.isElementAccessExpression(value)) return ts.isStringLiteralLike(value.argumentExpression) && value.argumentExpression.text === "kind";
+  return ts.isIdentifier(value) && value.text === "kind";
 };
 
 /** Every cancel check in a source: `<x>.kind` compared with "Aborted", or a `case "Aborted":` clause. */
@@ -158,6 +162,11 @@ describe("form draft guard fixtures: each check fires", () => {
   it("reports a negated, loose or wrapped cancel check", () => {
     expect(cancels(`if (error.kind !== "Aborted") show(error);`)).toHaveLength(1);
     expect(cancels(`if (error.kind == 'Aborted') return;\nif ((error as E).kind != \`Aborted\`) show();`, "fixture.ts")).toHaveLength(2);
+  });
+
+  it("reports an element-access or destructured kind compared with Aborted", () => {
+    expect(cancels(`if (error["kind"] === "Aborted") return;`)).toHaveLength(1);
+    expect(cancels(`const { kind } = result.error;\nif (kind === "Aborted") return;`)).toHaveLength(1);
   });
 
   it("reports a case \"Aborted\": clause", () => {
