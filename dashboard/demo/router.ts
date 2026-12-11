@@ -108,6 +108,7 @@ import {
   matchRoute,
   type RouteAnswer,
   type RouteMatch,
+  type RouteRaw,
   type RouteRefusal,
   type RouteRow,
 } from "../route-table";
@@ -383,12 +384,13 @@ const notInDemo = (row: Pick<RouteRow, "method" | "path">): Response =>
 const notFound = (): Response => json({ error: "not found" }, 404);
 const noLoop = (name: string): Response => json({ error: `no loop '${name}'` }, 404);
 
-/** A handler's answer as the live route answers it: a refusal's `{ error }`, text or a stream as is, anything else (`null` too) the JSON `json()` spells. */
-function responseOf(answer: RouteAnswer<unknown> | RouteRefusal): Response {
+/** A handler's answer as the live route answers it: a raw `Response` as it is, a refusal's `{ error }`, text or a stream as is, anything else (`null` too) the JSON `json()` spells. */
+function responseOf(answer: RouteAnswer<unknown> | RouteRefusal | RouteRaw): Response {
   const withHeaders = (response: Response, headers: Record<string, string> | undefined): Response => {
     for (const [name, value] of Object.entries(headers ?? {})) response.headers.set(name, value);
     return response;
   };
+  if ("raw" in answer) return answer.raw;
   if ("error" in answer) return withHeaders(json({ error: answer.error }, answer.status), answer.headers);
   const { body } = answer;
   const status = answer.status ?? 200;
