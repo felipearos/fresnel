@@ -32,9 +32,16 @@
  * `ciDoctor.retry` ceilings either way. It does write the store — the lease, the scan and the budget are all store writes —
  * because the store is the doctor's own scratch record, not the project.
  *
+ * The wait is the gate runner's (`loop/gate-runner.ts`, #315/#320): it
+ * honours the control inbox, hands back for a secret re-read, stops when its
+ * supervisor is gone, and prints every line `ralph.sh` matches, so the
+ * doctor's wait cannot drift from the other roles'. This file answers one
+ * poll: the verdict, the wait it chose (jittered, or what a throttled read
+ * asked for) and the retry line worth printing.
+ *
  * Usage:
  *   ci-doctor/gate.ts <poll-seconds>   wait until there is a case, then exit 0
- *   ci-doctor/gate.ts --once           report the verdict now; 0 case, 1 none
+ *   ci-doctor/gate.ts --once           report the verdict now; 0 case, 1 none, 2 broken
  */
 import { execFile } from "node:child_process";
 
@@ -67,7 +74,6 @@ import { classifyRateLimit } from "../frontier/github-rate-limit";
 import { runGhForLogs } from "../ci/gh-actions-log";
 import type { Gh as SyncGh } from "../ci/pr-wait";
 import { roleDescriptor } from "../roles/roles";
-import { hasPendingControl } from "../loop/control-inbox";
 import { projectRoot } from "../loop/paths";
 import {
   CI_READ_GH_CALLS,
@@ -83,16 +89,7 @@ import { loopsWithRole } from "../models/roster";
 import { actionsSource, isActionsProject } from "./actions-source";
 import { retryOnce, type RetryDeps, type RetryResult } from "./retry";
 import { GitFacts, NO_ACTIONS_CHECKS, defaultScanOptions, gitIn, scan } from "./scan";
-import {
-  controlSliceSeconds,
-  formatDuration,
-  gateResume,
-  secretRereadDue,
-  secretRereadLine,
-  sleepInSlices,
-  supervisorGone,
-  supervisorPidFrom,
-} from "../frontier/frontier-gate";
+import { gateMain, realWorld, type GateDefinition, type PollAnswer, type PollContext, type WorkFields } from "../loop/gate-runner";
 /**
  * Deliberately `frontier/frontier-gate.ts`'s `shepherdable` rather than a second
  * implementation: a doctor that read pull-request ownership differently from
@@ -173,6 +170,12 @@ export interface Verdict {
   key: string | null;
   rateLimited?: boolean;
   retryAfterSeconds?: number | null;
+  /**
+   * What the supervisor reads off the outcome file (#316): the PR its backoff
+   * watches and whether this loop already holds the work. Absent on a store
+   * case (regression, parked ticket, flake), which carries neither mark.
+   */
+  fields?: WorkFields;
 }
 
 // `weigh` and `subjectOf` live in `./store`, beside the `cost72h` and the key
@@ -266,7 +269,14 @@ export function decide(probes: Probes): Verdict {
 
   if (probes.prs !== null) {
     const own = shepherdable(probes.prs, probes.loop);
-    if (own !== null) return { work: true, why: `${display(probes.loop)} PR #${own.number} to shepherd`, key: null };
+    if (own !== null) {
+      return {
+        work: true,
+        why: `${display(probes.loop)} PR #${own.number} to shepherd`,
+        key: null,
+        fields: { watchPr: own.number, held: true },
+      };
+    }
   } else {
     caveats.push("open PRs unreadable");
   }
@@ -285,6 +295,7 @@ export function decide(probes: Probes): Verdict {
       work: true,
       why: `issue #${claim.number} carries this loop's unfinished claim — an iteration resumes it under §0's recovery`,
       key: null,
+      fields: { held: true },
     };
   }
 
@@ -945,36 +956,21 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
 
 const PREFIX = "ci-doctor-gate";
 
-/** The line `ralph.sh` reads a case off. Its prefix is role-agnostic there. */
-export const verdictLine = (verdict: Verdict): string =>
-  `${PREFIX}: ${verdict.work ? "work available" : "nothing to do"} — ${verdict.why}`;
-
-export const workLine = (verdict: Verdict): string => `${PREFIX}: work available — ${verdict.why}`;
-
 /** What the retry did, on the supervisor log. Never carries a token. */
 export const retryLine = (result: RetryResult): string => `${PREFIX}: retry ${result.outcome} — ${result.why}`;
 
-/** Matched by `ralph.sh`, which goes back to its control checkpoint instead of spawning. */
-export const CONTROL_PENDING_LINE = `${PREFIX}: control command waiting — handing back to the supervisor`;
-
-export function waitingLine(
-  verdict: Verdict,
-  state: { poll: number; waitingSince: Date; now: Date; waitSeconds: number },
-): string {
-  const idle = Math.max(0, Math.round((state.now.getTime() - state.waitingSince.getTime()) / 1000));
-  const at = state.now.toISOString().replace(/\.\d+Z$/, "Z");
-  return `${PREFIX}: ${verdict.why} at ${at} — waiting ${state.waitSeconds}s (poll ${state.poll}, idle ${formatDuration(idle)})`;
-}
-
-/** The doctor's poll interval: what the project configured, else the supervisor's, else 300s. */
-export function pollSeconds(config: unknown, argv: string | undefined): number {
+/**
+ * The poll interval the project configured (`ciDoctor.pollSeconds`), or null.
+ * It beats the interval on argv, which `ralph.sh` always passes, so the
+ * caller puts it before the runner's; argv then beats the role descriptor.
+ */
+export function configuredPollSeconds(config: unknown): number | null {
   const configured = (config as { ciDoctor?: { pollSeconds?: unknown } } | null)?.ciDoctor?.pollSeconds;
-  if (typeof configured === "number" && Number.isFinite(configured) && configured >= 1) return Math.floor(configured);
   // `loop/project-config.ts` validates the block (#158), so a config this harness
   // loaded has a whole `pollSeconds` of at least 1; this reads it leniently
   // because `main` hands it in as `unknown`.
-  if (argv !== undefined && /^\d+$/.test(argv) && Number(argv) >= 1) return Number(argv);
-  return DEFAULT_POLL_SECONDS;
+  if (typeof configured === "number" && Number.isFinite(configured) && configured >= 1) return Math.floor(configured);
+  return null;
 }
 
 /**
@@ -1034,7 +1030,7 @@ function projectCi(root: string, env: NodeJS.ProcessEnv): { required: string[]; 
     if (baseBranch === "") baseBranch = loaded.baseBranch;
     if (required.length === 0) required = [...loaded.requiredChecks];
   } catch {
-    // Read leniently, as `pollSeconds` does: a project without a readable
+    // Read leniently, as `configuredPollSeconds` does: a project without a readable
     // config still gets the ceilings `retry.ts` clamps to.
   }
   // One fallback for the scan and the retry: an env-only project (no readable
@@ -1222,75 +1218,88 @@ function deps(root: string, loop: string): PollDeps {
   };
 }
 
+export interface CiDoctorGateOptions {
+  /** One read-and-decide; the real one is `poll(deps, cached)`. */
+  poll: (cached: Cached) => Promise<Polled>;
+  /** `ciDoctor.pollSeconds` from the project config, or null. */
+  configured: number | null;
+  /** The jitter's source; injectable so a test can pin the wait. */
+  random?: () => number;
+}
+
+/**
+ * The doctor's gate on the runner (#320). Its poll keeps what the runner
+ * knows nothing about: the read cache one poll hands the next, and the last
+ * retry line printed.
+ */
+export function ciDoctorGate(options: CiDoctorGateOptions): GateDefinition {
+  const random = options.random ?? Math.random;
+  let cached = noCache();
+  let lastRetry: string | null = null;
+  return {
+    name: PREFIX,
+    defaultPollSeconds: options.configured ?? DEFAULT_POLL_SECONDS,
+    poll: async (context: PollContext): Promise<PollAnswer> => {
+      // The config's interval wins over argv's: `ralph.sh` always passes one.
+      const interval = options.configured ?? context.intervalSeconds;
+      let polled: Polled;
+      try {
+        polled = await options.poll(cached);
+      } catch (error) {
+        // A single ask reports it broken (exit 2), as it always has.
+        if (context.once) throw error;
+        // In a wait the runner would log this too, but wait its argv interval:
+        // without the configured interval and the jitter that keeps doctors
+        // off each other's beat. So the doctor names the wait it always does.
+        const message = error instanceof Error ? error.message : String(error);
+        const first = message.split("\n").find((text) => text.trim() !== "")?.trim() ?? "";
+        return { kind: "idle", reason: `the poll failed: ${first}`, waitSeconds: jittered(interval, random) };
+      }
+      cached = polled.cached;
+      const line = polled.retried === null ? null : retryLine(polled.retried);
+      const lines: string[] = [];
+      if (context.once) {
+        if (line !== null) lines.push(line);
+      } else {
+        // `none` is the steady state and would be a line every poll; the four
+        // outcomes that are not say something an operator reading the log wants.
+        // Only when the answer CHANGES. `none` was the steady state before the
+        // fences were reordered and `busy` is one now — a quiet host with nothing
+        // to retry says `none` for ever, a busy one says `busy` for ever — and
+        // either repeated every five minutes buries the lines that matter.
+        if (line !== null && line !== lastRetry) lines.push(line);
+        lastRetry = line;
+      }
+      const { verdict } = polled;
+      if (verdict.work) return { kind: "work", case: verdict.why, fields: verdict.fields ?? {}, lines };
+      const waitSeconds =
+        verdict.rateLimited === true
+          ? throttleWaitSeconds(verdict.retryAfterSeconds ?? null)
+          : jittered(interval, random);
+      return { kind: "idle", reason: verdict.why, waitSeconds, lines };
+    },
+  };
+}
+
 async function main(): Promise<void> {
   // Anchored like `frontier/frontier-gate.ts`, and for its reason: unanchored, every
   // `gh` and `git` probe answers for whatever directory this was invoked from.
   process.chdir(projectRoot());
   const root = process.cwd();
-  const argv = process.argv.slice(2);
   const loop = process.env.RALPH_LOOP_NAME?.trim() || "ralph";
   const wired = deps(root, loop);
-
-  if (argv.includes("--once")) {
-    const { verdict, retried } = await poll(wired, noCache());
-    if (retried !== null) console.log(retryLine(retried));
-    console.log(verdictLine(verdict));
-    process.exitCode = verdict.work ? 0 : 1;
-    return;
-  }
-
   let config: unknown = null;
   try {
     config = loadProjectConfig(root);
   } catch {
+    // An unreadable config is no configured interval, not a stopped gate.
     config = null;
   }
-  const interval = pollSeconds(config, argv[0]);
-  const { waitingSince, firstPoll } = gateResume(process.env, new Date());
-  const supervisorPid = supervisorPidFrom(process.env, process.ppid);
-  const slice = controlSliceSeconds(process.env.RALPH_CONTROL_POLL_SECONDS);
-  let cached = noCache();
-  let lastRetry: string | null = null;
-
-  for (let count = firstPoll; ; count++) {
-    const polled = await poll(wired, cached);
-    cached = polled.cached;
-    // `none` is the steady state and would be a line every poll; the four
-    // outcomes that are not say something an operator reading the log wants.
-    // Only when the answer CHANGES. `none` was the steady state before the
-    // fences were reordered and `busy` is one now — a quiet host with nothing
-    // to retry says `none` for ever, a busy one says `busy` for ever — and
-    // either repeated every five minutes buries the lines that matter.
-    const line = polled.retried === null ? null : retryLine(polled.retried);
-    if (line !== null && line !== lastRetry) console.log(line);
-    lastRetry = line;
-    if (polled.verdict.work) {
-      console.log(workLine(polled.verdict));
-      return;
-    }
-    const wait =
-      polled.verdict.rateLimited === true
-        ? throttleWaitSeconds(polled.verdict.retryAfterSeconds ?? null)
-        : jittered(interval);
-    console.log(waitingLine(polled.verdict, { poll: count, waitingSince, now: new Date(), waitSeconds: wait }));
-    // No sleep here: the supervisor re-reads its unread secrets (#759), then runs the gate again.
-    if (secretRereadDue(process.env, count)) {
-      console.log(secretRereadLine(PREFIX, wait, count));
-      return;
-    }
-    const woke = await sleepInSlices(wait, slice, () => {
-      if (supervisorGone(supervisorPid)) return "orphaned" as const;
-      return hasPendingControl(root) ? ("control" as const) : null;
-    });
-    if (woke === "orphaned") {
-      console.log(`${PREFIX}: supervisor ${supervisorPid} is gone — stopping.`);
-      return;
-    }
-    if (woke === "control") {
-      console.log(CONTROL_PENDING_LINE);
-      return;
-    }
-  }
+  await gateMain(
+    ciDoctorGate({ poll: (cached) => poll(wired, cached), configured: configuredPollSeconds(config) }),
+    process.argv.slice(2),
+    realWorld(root),
+  );
 }
 
 if (import.meta.main) {
