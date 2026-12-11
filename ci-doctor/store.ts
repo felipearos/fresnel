@@ -5,10 +5,22 @@
  * It lives in Git's common directory (`<git-common-dir>/ralph/ci-health.json`),
  * beside the claim and host lease stores, so every loop on the project reads
  * the same file, and it is locked with the same `withStore` pattern as
- * `claims/host-lease.ts`. It is a CACHE: deleted or unreadable, it starts empty and
- * the next scan rebuilds it from a full-window scan of Buildkite. Decisions
- * that must survive a lost store are written to GitHub by later stages, not
- * kept only here.
+ * `claims/host-lease.ts`.
+ *
+ * Most of it is a CACHE: `builds`, `failures`, `cases`, `cursor`, `jobsSeen`,
+ * `main`, `retries`, `reverts`, `metrics`, `backfill` and the rest are rebuilt
+ * by the next full-window scan of Buildkite, so deleted or unreadable they
+ * start empty. Decisions that must survive a lost store are written to GitHub
+ * by later stages, not kept only here.
+ *
+ * Two fields are CLAIMS, not cache: `leases` (the doctors' case leases,
+ * `ci-doctor/case-lease.ts`) and `medicAdoptions` (pr-medic). A scan cannot
+ * rebuild who is working a case, and an emptied lease would hand that case to
+ * a second doctor mid-diagnosis. So they are also kept in a sibling claims
+ * file (`ci-health.claims.json`, `claimsPathOf`) that survives losing the
+ * cache. The cache's copy is a mirror for readers that read the file raw
+ * (`dashboard/ci-health.ts`), and the fallback when the claims file is
+ * missing (a store written before it existed) or corrupt.
  *
  * Shape (spec felipearos/ralph#132 §2, plus two fields the scan needs):
  *
@@ -526,11 +538,54 @@ export function storePathFromGit(cwd = process.cwd()): string {
 }
 
 /**
- * The store, or an empty one when the file is missing, unparseable or of
- * another version. It is a cache: a bad file is rebuilt, never a reason to
- * stop a loop.
+ * Where the claims kept beside the cache at `path` live: `ci-health.json` →
+ * `ci-health.claims.json`. A sibling, so it shares the cache's directory and
+ * `withStore`'s lock without a path of its own to configure.
+ */
+export function claimsPathOf(path: string): string {
+  return path.endsWith(".json") ? `${path.slice(0, -".json".length)}.claims.json` : `${path}.claims.json`;
+}
+
+interface ClaimsFile {
+  version: 1;
+  leases: Record<string, Lease>;
+  medicAdoptions?: CiHealthStore["medicAdoptions"];
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The claims file, or null when it is missing, unparseable or of another shape. */
+function readClaims(path: string): ClaimsFile | null {
+  try {
+    const value = JSON.parse(readFileSync(claimsPathOf(path), "utf8")) as Partial<ClaimsFile> | null;
+    if (value?.version !== 1 || !isPlainObject(value.leases)) return null;
+    return value as ClaimsFile;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The store: the cache, or an empty one when its file is missing,
+ * unparseable or of another version — a bad cache is rebuilt by the next
+ * scan, never a reason to stop a loop. The claims (`leases`,
+ * `medicAdoptions`) then come from the claims file, which survives losing the
+ * cache; when that file is missing or corrupt, the cache's mirror stands in,
+ * which is also how a store written before the claims file existed migrates.
  */
 export function readStore(path: string): CiHealthStore {
+  const store = readCache(path);
+  const claims = readClaims(path);
+  if (claims) {
+    store.leases = claims.leases;
+    if (claims.medicAdoptions !== undefined) store.medicAdoptions = claims.medicAdoptions;
+    else delete store.medicAdoptions;
+  }
+  return store;
+}
+
+function readCache(path: string): CiHealthStore {
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
@@ -546,11 +601,22 @@ export function readStore(path: string): CiHealthStore {
   }
 }
 
+function writeAtomically(path: string, value: unknown): void {
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
+  renameSync(temp, path);
+}
+
+/**
+ * Claims first, then the cache: a crash between the two leaves the claims
+ * newer than the mirror, and `readStore` reads the claims.
+ */
 function writeStore(path: string, store: CiHealthStore): void {
   mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(store, null, 2)}\n`);
-  renameSync(temp, path);
+  const claims: ClaimsFile = { version: 1, leases: store.leases };
+  if (store.medicAdoptions !== undefined) claims.medicAdoptions = store.medicAdoptions;
+  writeAtomically(claimsPathOf(path), claims);
+  writeAtomically(path, store);
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
