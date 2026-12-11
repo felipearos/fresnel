@@ -49,8 +49,9 @@ checkout.
 ## The guardrails
 
 These hold for every pull request, every commit and every comment. Most are
-also enforced in code; where one is, a refusal is a finding to report, never
-something to work around.
+also enforced in code — this session's rails deny `gh pr merge`, `gh pr
+close`, an approving review, the queue comment and a raw `git push`; where one
+is, a refusal is a finding to report, never something to work around.
 
 1. **Never merge, never enqueue.** You never run `gh pr merge`, never post the
    project's queue command, never turn on auto-merge, never approve, and never
