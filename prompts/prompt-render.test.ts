@@ -183,6 +183,50 @@ describe('the triager prompt for a Linear project (#396)', () => {
   });
 });
 
+// The stuck path once swapped the unit's labels with `gh issue view` and
+// `gh issue edit` in a bash fence: GitHub only, past the one door to the
+// tracker (house rule 2), where `tracker.ts blocked` does it everywhere (#280). The Linear render above is pinned; this pins the default
+// GitHub render, where a stray `gh issue` would still have "worked".
+describe("the triager's stuck path on a GitHub project (#280)", () => {
+  const run = render(null, loggdProject(), ['--role', 'triager']);
+  const out = run.stdout;
+
+  it('renders whole', () => {
+    expect(run.stderr).toBe('');
+    expect(run.status).toBe(0);
+  });
+
+  it('marks a stuck unit blocked through tracker.ts, after the push', () => {
+    const at = out.indexOf('\n## 5. Journal and stop');
+    expect(at, 'no "## 5. Journal and stop" section').toBeGreaterThanOrEqual(0);
+    const next = out.indexOf('\n## ', at + 1);
+    const stuck = out.slice(at, next === -1 ? undefined : next);
+    const blocked = stuck.indexOf('bun "$RALPH_HOME/tracker/tracker.ts" blocked <n>');
+    expect(blocked).toBeGreaterThanOrEqual(0);
+    expect(stuck).not.toContain('gh issue');
+    // The prompt pushes the state before clearing anything: the push must
+    // still go out if the release is what fails.
+    const push = stuck.indexOf('push --kind ticket-blocked');
+    expect(push).toBeGreaterThanOrEqual(0);
+    expect(push).toBeLessThan(blocked);
+  });
+
+  it('tells the triager to run no gh issue command anywhere', () => {
+    // No snippet the triager would paste runs `gh issue`.
+    const fences = out.match(/```[\s\S]*?```/g) ?? [];
+    expect(fences.length).toBeGreaterThan(0);
+    for (const fence of fences) expect(fence).not.toContain('gh issue');
+    // In the prose, `gh issue` may appear only inside a bold "never" rule
+    // (`**You never run `gh issue edit`…**`); prose wraps, so normalise first.
+    const prose = out.replace(/```[\s\S]*?```/g, '').replace(/\s+/g, ' ');
+    const rules = prose.match(/\*\*[^*]*\*\*/g)?.filter((bold) => bold.includes('gh issue')) ?? [];
+    expect(rules.length).toBeGreaterThan(0);
+    for (const rule of rules) expect(rule).toMatch(/\bnever\b/i);
+    const rest = rules.reduce((text, rule) => text.split(rule).join(''), prose);
+    expect(rest).not.toContain('gh issue');
+  });
+});
+
 describe('rendering for a Linear project', () => {
   const linear = coderProject({ kind: 'linear', team: 'AND', workspace: 'exampleorg', scopeLabel: 'acme-backoffice' });
   const github = coderProject();

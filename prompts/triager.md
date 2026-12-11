@@ -556,8 +556,8 @@ Findings are yours to act on: fix the criteria and review again, or write down
 why the finding does not hold. Then re-check the claim — if the unit gained an
 assignee, a coder's `-wip` or a closing PR while you were deciding, abandon it
 gracefully: say so in a `gave-up` plan whose only ops are the comment and the
-label, which is also what releases your claim, and end `DONE`. Releasing by hand
-is the stuck path's exception (§5) and not this one's.
+label, which is also what releases your claim, and end `DONE`. Never release
+it by hand: even the stuck path (§5) releases through `tracker.ts blocked`.
 
 ## 4. Write — only through `triage-apply.ts`
 
