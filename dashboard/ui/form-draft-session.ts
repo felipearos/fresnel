@@ -101,6 +101,12 @@ export function createFormDraftSession<View, Form, Body, Answer>(
   let base: Form | null = null;
   // The draft a landed save sent: until the next read, a draft equal to it is saved, not dirty.
   let sentDraft: Form | null = null;
+  // The same draft, kept through a failed re-read: the wait ends there (so the
+  // form does not read as saved forever), but the next good read must still
+  // see this draft as the one just saved. In "pr" mode that read's rules are
+  // still the base branch's, and without this the PR's rules would stay in the
+  // form as unsaved edits (#329).
+  let followDraft: Form | null = null;
   let busy: null | string = null;
   let outcome: Outcome | null = null;
   const listeners = new Set<() => void>();
@@ -152,7 +158,7 @@ export function createFormDraftSession<View, Form, Body, Answer>(
       const follow =
         draft === null ||
         (base !== null && fields.changedCount(draft, base) === 0) ||
-        (sentDraft !== null && fields.changedCount(draft, sentDraft) === 0);
+        (followDraft !== null && fields.changedCount(draft, followDraft) === 0);
       if (follow || draft === null) draft = next;
       else {
         const kept: Form = { ...draft };
@@ -161,6 +167,7 @@ export function createFormDraftSession<View, Form, Body, Answer>(
       }
       base = next;
       sentDraft = null;
+      followDraft = null;
       changed();
     },
     readFailed() {
@@ -190,7 +197,10 @@ export function createFormDraftSession<View, Form, Body, Answer>(
       }
       const submitted = draft;
       const landed = await send("saved", "save", body, fields.settle);
-      if (landed) sentDraft = submitted;
+      if (landed) {
+        sentDraft = submitted;
+        followDraft = submitted;
+      }
       changed();
       // Whatever the answer, the read may be stale: a refused or cancelled save can still have landed upstream.
       deps.refresh();

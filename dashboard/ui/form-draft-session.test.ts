@@ -202,6 +202,30 @@ describe("dirty around a save", () => {
     expect(snap.dirty).toBe(1);
   });
 
+  it("still follows the next good read after a failed re-read, when the draft is the one saved", async () => {
+    // "pr" mode: the save opened a PR, so the next good read still holds the base branch's rules.
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "mine", b: "two" });
+    await saveWith(h, COMMITTED);
+    h.session.readFailed();
+    h.session.read(VIEW);
+    const snap = h.session.snapshot();
+    expect(snap.draft).toEqual(VIEW);
+    expect(snap.dirty).toBe(0);
+  });
+
+  it("keeps edits made after a failed re-read when the next good read lands", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "mine", b: "two" });
+    await saveWith(h, COMMITTED);
+    h.session.readFailed();
+    h.session.edit({ on: true, a: "later", b: "two" });
+    h.session.read(VIEW);
+    expect(h.session.snapshot().draft).toEqual({ on: true, a: "later", b: "two" });
+  });
+
   it("does nothing harmful on a failed read before any read", () => {
     const h = harness();
     h.session.readFailed();

@@ -11,10 +11,10 @@
  * checks are `verifier-model.ts`'s copy of the harness's, so Save is only
  * offered for rules the save would accept.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, CircleAlert, ExternalLink, Info, RotateCcw } from "lucide-react";
 
-import { VERIFIER_RULE_DEFAULTS, type ProposeVerifierResult, type VerifierMode } from "../contracts";
+import { VERIFIER_RULE_DEFAULTS, type VerifierMode } from "../contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -25,22 +25,18 @@ import {
   VERIFIER_PRESETS,
   applyVerifierPreset,
   fieldProblems,
-  formFromView,
-  formProblems,
-  rulesFromForm,
-  saveNotice,
   switchRules,
-  verifierChangedCount,
+  verifierFields,
   verifierPresetOf,
   verifierPresetSummary,
-  type SaveNotice,
+  verifierSwitchSettle,
   type VerifierForm,
 } from "./verifier-model";
-import { agentSwitch, killSwitchCopy, rulesSaveCopy, switchNotice } from "./rules-save-model";
+import { agentSwitch, killSwitchCopy, rulesSaveCopy } from "./rules-save-model";
 import { DirtyNote, FixNote, KillSwitch, ModeCards, RulesLoading, SaveBanner, SensitivityControl, SensitivityLoading, UnitField, type ModeOption } from "./rules-ui";
 import { ConnectPanel } from "./connect-panel";
 import { CommandNotice, LocalOnlyNote, useCommand } from "./command";
-import type { CommandError } from "./command-model";
+import { useFormDraft } from "./form-draft";
 import { useVerifier, useRulesOnlyRefresh } from "./use-reads";
 import { DisabledTip } from "./tip";
 
@@ -50,9 +46,6 @@ const MODES: readonly ModeOption[] = [
   { value: "act", label: "Act", hint: "Acts on verdicts, including reverting a merge that broke production.", danger: true },
 ];
 
-/** What the banner at the top shows: the last save's or switch's answer. */
-type Result = { kind: "none" } | { kind: "notice"; notice: SaveNotice } | { kind: "refused"; verb: string; error: CommandError };
-
 export function VerifierSettings({ loop = null, onDirtyChange }: { loop?: string | null; onDirtyChange?: (dirty: number) => void } = {}) {
   // The read goes through the store (#614); the proposal goes through the command module (#621).
   const verifier = useVerifier();
@@ -61,38 +54,21 @@ export function VerifierSettings({ loop = null, onDirtyChange }: { loop?: string
   const read = verifier.read.state === "loading" ? null : verifier.read.data;
   // Only a read that never landed replaces the form: a failed re-read after a save keeps it.
   const loadError = verifier.read.state === "error" && verifier.read.data === null ? verifier.read.message : null;
-  const [draft, setDraft] = useState<VerifierForm | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [switching, setSwitching] = useState(false);
-  const [result, setResult] = useState<Result>({ kind: "none" });
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const proposing = useCommand("/api/agents/verifier");
-
-  // The draft follows each new read only where that loses nothing: a draft
-  // still equal to the last read, or to the rules a save just sent, is
-  // replaced; one with edits since keeps them and takes only `enabled` from
-  // the read, so a kill switch flipped meanwhile neither wipes the edits nor is
-  // undone by their later Save. Judged against what was sent, not a flag, so
-  // a re-read that fails (and never fires this) cannot leave a later read
-  // free to replace edits made after it.
-  const lastBase = useRef<VerifierForm | null>(null);
-  const sentDraft = useRef<VerifierForm | null>(null);
-  useEffect(() => {
-    if (!read) return;
-    const next = formFromView(read.rules);
-    const before = lastBase.current;
-    const saved = sentDraft.current;
-    setDraft((prev) =>
-      prev === null || (before !== null && verifierChangedCount(prev, before) === 0) || (saved !== null && verifierChangedCount(prev, saved) === 0)
-        ? next
-        : { ...prev, enabled: next.enabled },
-    );
-    lastBase.current = next;
-    sentDraft.current = null;
-  }, [read]);
-
-  const base = read ? formFromView(read.rules) : null;
-  const dirty = draft && base && read?.configured ? verifierChangedCount(draft, base) : 0;
+  // A save can change both the sheet's read and the agent card's rules-only read.
+  const reread = () => {
+    verifier.reload();
+    refreshCard();
+  };
+  // The draft's life (seed, rebase, dirty count, save, settle) is the session's.
+  const { state, session } = useFormDraft(verifierFields, verifier.read, proposing, reread);
+  const { draft, base, outcome } = state;
+  // While the Connect panel stands in for the form, the form has nothing unsaved; the panel reports its own.
+  const dirty = read?.configured ? state.dirty : 0;
+  const saving = state.busy === "save";
+  const switching = state.busy === "switched";
+  const busy = state.busy !== null;
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   if (loadError) {
@@ -151,81 +127,29 @@ export function VerifierSettings({ loop = null, onDirtyChange }: { loop?: string
   const preset = verifierPresetOf(draft);
   // A problem in a folded field opens the fold: an error nobody can see is no help.
   const advancedProblem = ["windowHours", "checkIns", "rateFactor", "minEvents", "minUsers"].some((key) => key in problems);
-  const edit = (next: VerifierForm) => {
-    setDraft(next);
-    if (!saving && !switching) setResult({ kind: "none" });
-  };
+  const edit = (next: VerifierForm) => session.edit(next);
   const editRevert = (patch: Partial<VerifierForm["revert"]>) => edit({ ...draft, revert: { ...draft.revert, ...patch } });
   const editFollow = (patch: Partial<VerifierForm["follow"]>) => edit({ ...draft, follow: { ...draft.follow, ...patch } });
-  const reread = () => {
-    verifier.reload();
-    refreshCard();
-  };
-
-  const commit = async () => {
-    const rules = rulesFromForm(draft);
-    if (rules === null) {
-      // Save is offered only without field problems; should the two checks ever part, say so rather than do nothing.
-      setResult({ kind: "notice", notice: { tone: "bad", text: `Not saved: ${formProblems(draft).join("; ")}` } });
-      return;
-    }
-    const submitted = draft;
-    setSaving(true);
-    const sent = await proposing.send<Partial<ProposeVerifierResult>>({ rules });
-    setSaving(false);
-    if (!sent.ok) {
-      setResult(sent.error.kind === "Aborted" ? { kind: "none" } : { kind: "refused", verb: "saved", error: sent.error });
-      return;
-    }
-    const body = sent.value;
-    if (body === null || body.outcome === undefined) {
-      setResult({ kind: "notice", notice: { tone: "bad", text: "Not saved: the save answered nothing" } });
-      return;
-    }
-    setResult({ kind: "notice", notice: saveNotice(body as ProposeVerifierResult) });
-    // Re-read, so committed rules show as the base branch's, and a PR just
-    // opened shows as pending so the next save is not offered as if none were.
-    // The saved draft is done with: the read replaces it.
-    if (body.outcome !== "refused") {
-      sentDraft.current = submitted;
-      reread();
-    }
-  };
-
   // The switch saves at once (#789), through the same route as the rules: the
   // base branch's rules with only `enabled` changed, never the form's draft.
   const flip = async (enabled: boolean) => {
     const rules = switchRules(read.rules, enabled);
     if (rules === null) {
-      setResult({ kind: "notice", notice: { tone: "bad", text: "Not switched: the verifier rules on " + read.baseBranch + " would be refused; fix them first" } });
+      session.refused("switched", { tone: "bad", text: "Not switched: the verifier rules on " + read.baseBranch + " would be refused; fix them first" });
       return;
     }
-    setSwitching(true);
-    const sent = await proposing.send<Partial<ProposeVerifierResult>>({ rules });
-    setSwitching(false);
-    if (!sent.ok) {
-      setResult(sent.error.kind === "Aborted" ? { kind: "none" } : { kind: "refused", verb: "switched", error: sent.error });
-      return;
-    }
-    const body = sent.value;
-    if (body === null || body.outcome === undefined) {
-      setResult({ kind: "notice", notice: { tone: "bad", text: "Not switched: the save answered nothing" } });
-      return;
-    }
-    setResult({ kind: "notice", notice: switchNotice(body as ProposeVerifierResult, "verifier", enabled) });
-    if (body.outcome !== "refused") reread();
+    await session.sendOther("switched", { rules }, verifierSwitchSettle(enabled));
   };
 
-  const busy = saving || switching;
   return (
     <div className="space-y-6">
-      {result.kind === "notice" && <SaveBanner notice={result.notice} />}
-      {result.kind === "refused" && (
+      {outcome?.kind === "notice" && <SaveBanner notice={outcome.notice} />}
+      {outcome?.kind === "refused" && (
         <Alert variant="destructive" className="bg-transparent">
           <CircleAlert />
-          <AlertTitle>Not {result.verb}</AlertTitle>
+          <AlertTitle>Not {outcome.verb}</AlertTitle>
           <AlertDescription>
-            <CommandNotice error={result.error} />
+            <CommandNotice error={outcome.error} />
           </AlertDescription>
         </Alert>
       )}
@@ -370,7 +294,7 @@ export function VerifierSettings({ loop = null, onDirtyChange }: { loop?: string
 
       <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t bg-background px-4 py-3">
         <DisabledTip why={proposing.why} disabled={dirty === 0 || problemCount > 0 || busy || proposing.disabled}>
-          <Button size="sm" disabled={dirty === 0 || problemCount > 0 || busy || proposing.disabled} onClick={commit}>
+          <Button size="sm" disabled={dirty === 0 || problemCount > 0 || busy || proposing.disabled} onClick={() => void session.save()}>
             {saving ? copy.busy : copy.button}
           </Button>
         </DisabledTip>
@@ -379,10 +303,7 @@ export function VerifierSettings({ loop = null, onDirtyChange }: { loop?: string
           size="sm"
           variant="ghost"
           disabled={dirty === 0 || busy}
-          onClick={() => {
-            setDraft(base);
-            setResult({ kind: "none" });
-          }}
+          onClick={() => session.reset()}
         >
           <RotateCcw />
           Reset

@@ -14,8 +14,10 @@ import {
   type ProposeVerifierResult,
   type VerifierRules,
   type VerifierRulesView,
+  type VerifierView,
 } from "../contracts";
-import { changedFields, count, rulesSaveNotice, type SaveNotice, type Sensitivity } from "./rules-save-model";
+import type { FormFields } from "./form-draft-session";
+import { changedFields, count, rulesSaveNotice, switchNotice, type SaveNotice, type Sensitivity } from "./rules-save-model";
 
 export type { SaveNotice } from "./rules-save-model";
 
@@ -241,3 +243,30 @@ export function verifierChangedCount(form: VerifierForm, base: VerifierForm): nu
   const a = flat(form);
   return changedFields(a, flat(base), Object.keys(a) as (keyof typeof a)[]).length;
 }
+
+/** A save's settle: it landed unless refused, and the sheet says so in `notice`'s words. */
+const settled = (notice: (body: ProposeVerifierResult) => SaveNotice) => (body: ProposeVerifierResult) => ({
+  landed: body.outcome !== "refused",
+  notice: notice(body),
+});
+
+/** The verifier rules form's fields for the form draft session (#328, #329). */
+export const verifierFields: FormFields<VerifierView, VerifierForm, { rules: VerifierRules }, ProposeVerifierResult> = {
+  fromView: (view) => formFromView(view.rules),
+  changedCount: verifierChangedCount,
+  problems: formProblems,
+  body(form) {
+    const rules = rulesFromForm(form);
+    return rules === null ? null : { rules };
+  },
+  notSaved: (form) => ({ tone: "bad", text: `Not saved: ${formProblems(form).join("; ")}` }),
+  // An answer without an outcome is not one the sheet can read: the session refuses it as empty.
+  answer: (value) =>
+    typeof value === "object" && value !== null && (value as { outcome?: unknown }).outcome !== undefined ? (value as ProposeVerifierResult) : null,
+  settle: settled(saveNotice),
+  // The kill switch saves on its own, so a new read's On/Off wins even over an edited draft.
+  follows: "enabled",
+};
+
+/** The switch's settle: a rules save's landing rule, in the switch's words. */
+export const verifierSwitchSettle = (enabled: boolean) => settled((body) => switchNotice(body, "verifier", enabled));

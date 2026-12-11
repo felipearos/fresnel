@@ -8,8 +8,9 @@
  * says it differently) is two rules. `sentinel-form-parity.test.ts` runs both
  * over the same cases.
  */
-import { SENTINEL_MODES, SENTINEL_RULE_DEFAULTS, type ProposeSentinelResult, type SentinelRules, type SentinelRulesView } from "../contracts";
-import { changedFields, count, rulesSaveNotice, type SaveNotice, type Sensitivity } from "./rules-save-model";
+import { SENTINEL_MODES, SENTINEL_RULE_DEFAULTS, type ProposeSentinelResult, type SentinelRules, type SentinelRulesView, type SentinelView } from "../contracts";
+import type { FormFields } from "./form-draft-session";
+import { changedFields, count, rulesSaveNotice, switchNotice, type SaveNotice, type Sensitivity } from "./rules-save-model";
 
 export type { SaveNotice } from "./rules-save-model";
 
@@ -162,3 +163,30 @@ export function sentinelChangedCount(form: SentinelForm, base: SentinelForm): nu
   const { enabled: _b, ...b } = formValues(base);
   return changedFields(a, b, Object.keys(a) as (keyof typeof a)[]).length;
 }
+
+/** A save's settle: it landed unless refused, and the sheet says so in `notice`'s words. */
+const settled = (notice: (body: ProposeSentinelResult) => SaveNotice) => (body: ProposeSentinelResult) => ({
+  landed: body.outcome !== "refused",
+  notice: notice(body),
+});
+
+/** The sentinel rules form's fields for the form draft session (#328, #329). */
+export const sentinelFields: FormFields<SentinelView, SentinelForm, { rules: SentinelRules }, ProposeSentinelResult> = {
+  fromView: (view) => formFromView(view.rules),
+  changedCount: sentinelChangedCount,
+  problems: formProblems,
+  body(form) {
+    const rules = rulesFromForm(form);
+    return rules === null ? null : { rules };
+  },
+  notSaved: (form) => ({ tone: "bad", text: `Not saved: ${formProblems(form).join("; ")}` }),
+  // An answer without an outcome is not one the sheet can read: the session refuses it as empty.
+  answer: (value) =>
+    typeof value === "object" && value !== null && (value as { outcome?: unknown }).outcome !== undefined ? (value as ProposeSentinelResult) : null,
+  settle: settled(saveNotice),
+  // The kill switch saves on its own, so a new read's On/Off wins even over an edited draft.
+  follows: "enabled",
+};
+
+/** The switch's settle: a rules save's landing rule, in the switch's words. */
+export const sentinelSwitchSettle = (enabled: boolean) => settled((body) => switchNotice(body, "sentinel", enabled));
