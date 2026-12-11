@@ -134,8 +134,12 @@ const SENTINEL_ROUTE = "/api/agents/sentinel";
 const CONNECTOR_ROUTE = "/api/settings/connector";
 const TRACKER_REMOVE_ROUTE = "/api/setup/tracker/remove";
 
-/** A settled disconnect step as the model's notice builders read it: the value, or the failure text. */
-function stepParts<T>(settled: Exclude<Settled<T>, { kind: "cancelled" }>): [T | null, string | null] {
+/**
+ * A settled disconnect step as the model's notice builders read it: the value,
+ * or the failure text. A cancelled second step is a failure too, so the notice
+ * still says what the first step did.
+ */
+function stepParts<T>(settled: Settled<T>): [T | null, string | null] {
   return settled.kind === "answered" ? [settled.value, null] : [null, noticeText(settled.error)];
 }
 
@@ -241,9 +245,10 @@ function SentryConnect({ onBack, onChanged }: { onBack: () => void; onChanged: (
         setNotice(next.notice);
       } else {
         const setup = settleCommand(await test.send<RulesSaveResult>(sentinelConnectBody(form), {}, SENTINEL_ROUTE));
-        if (setup.kind === "refused") {
+        // The token is stored already: a cancelled setup PR is not opened either, and the notice says so.
+        if (setup.kind !== "answered") {
           setNotice(setupNotOpened(noticeText(setup.error), true));
-        } else if (setup.kind === "answered") {
+        } else {
           setNotice(setupNotice(setup.value));
         }
       }
@@ -405,9 +410,10 @@ function PostHogConnect({ onBack, onChanged }: { onBack: () => void; onChanged: 
         setNotice(next.notice);
       } else {
         const setup = settleCommand(await test.send<RulesSaveResult>(postHogConnectBody(form), {}, SENTINEL_ROUTE));
-        if (setup.kind === "refused") {
+        // The token is stored already: a cancelled setup PR is not opened either, and the notice says so.
+        if (setup.kind !== "answered") {
           setNotice(setupNotOpened(noticeText(setup.error), true));
-        } else if (setup.kind === "answered") {
+        } else {
           setNotice(setupNotice(setup.value, "PostHog"));
         }
       }
@@ -707,9 +713,10 @@ function TokenAdd<K extends string>({
         // `form` is the one this Connect sent: the clear above lands on the next render.
         const setupBody = typeof configBody === "function" ? configBody(form) : configBody;
         const setup = settleCommand(await test.send<ProposeProjectResult>(setupBody, {}, CONNECTOR_ROUTE));
-        if (setup.kind === "refused") {
+        // The token is stored already: a cancelled setup PR is not opened either, and the notice says so.
+        if (setup.kind !== "answered") {
           setNotice(setupNotOpened(noticeText(setup.error), true));
-        } else if (setup.kind === "answered") {
+        } else {
           setNotice(configNotice(name, setup.value, { stored: true }));
         }
       }
@@ -917,7 +924,6 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
       onNotice(keptNotice(result, offFailure));
     } else {
       const removed = settleCommand(await remove.send<ConnectorRemoveResult>({ connector }));
-      if (removed.kind === "cancelled") return;
       onNotice(disconnectNotice(result, ...stepParts(removed)));
     }
   };
@@ -930,7 +936,6 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
       return;
     }
     const removed = settleCommand(await remove.send<TrackerRemoveResult>({}, {}, TRACKER_REMOVE_ROUTE));
-    if (removed.kind === "cancelled") return;
     onNotice(trackerDisconnectNotice(card.name, result, ...stepParts(removed)));
   };
   const doppler = async () => {
@@ -953,7 +958,6 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
       return;
     }
     const removed = settleCommand(await remove.send<ConnectorRemoveResult>({ connector }));
-    if (removed.kind === "cancelled") return;
     onNotice(chatDisconnectNotice(card.name, result, ...stepParts(removed)));
   };
   const onePassword = async () => {

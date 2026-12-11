@@ -108,7 +108,7 @@ export interface FormDraftSession<View, Form, Body, Answer> {
 
 /** What one command's answer settles to, before a form reads it. */
 export type Settled<T> =
-  | { kind: "cancelled" }
+  | { kind: "cancelled"; error: CommandError }
   | { kind: "refused"; error: CommandError }
   | { kind: "answered"; value: T };
 
@@ -116,10 +116,11 @@ export type Settled<T> =
  * The settle every one-off command shares (#335), so each connector form reads
  * a cancel, a refusal and an empty answer the same way instead of by hand. A
  * cancelled send is the operator's own doing: nothing to show. A 2xx with no
- * value is a failure, never read as a command that happened.
+ * value is a failure, never read as a command that happened. A cancel keeps
+ * its error so a step that follows a landed one can still say it was not done.
  */
 export function settleCommand<T>(result: Result<T | null, CommandError>): Settled<T> {
-  if (!result.ok) return result.error.kind === "Aborted" ? { kind: "cancelled" } : { kind: "refused", error: result.error };
+  if (!result.ok) return result.error.kind === "Aborted" ? { kind: "cancelled", error: result.error } : { kind: "refused", error: result.error };
   if (result.value === null) return { kind: "refused", error: EMPTY_ANSWER };
   return { kind: "answered", value: result.value };
 }

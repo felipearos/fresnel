@@ -140,7 +140,6 @@ export function TrackerConnect({
     const request = connectRequest(withKey);
     if (request === null) return null;
     const answer = settleCommand(await send<TrackerConnectReport>("/api/setup/tracker/test", request));
-    // A cancel is the operator's own doing: no failure to show.
     if (answer.kind === "refused") setFailure(answer.error);
     return answer.kind === "answered" ? answer.value : null;
   };
@@ -455,7 +454,6 @@ export function DopplerConnect({ value, onChange }: { value: DopplerScope; onCha
   const ask = async (project?: string): Promise<DopplerReport | null> => {
     setFailure(null);
     const answer = settleCommand(await send<DopplerReport>("/api/setup/secrets/test", { runner: "doppler", ...(project ? { project } : {}) }));
-    // A cancel is the operator's own doing: no failure to show.
     if (answer.kind === "refused") setFailure(answer.error);
     return answer.kind === "answered" ? answer.value : null;
   };
@@ -594,8 +592,7 @@ export function OnePasswordConnect({ value, onChange }: { value: OnePasswordScop
     const answer = settleCommand(await send<OnePasswordReport>("/api/setup/secrets/test", { runner: "1password" }));
     setBusy(false);
     if (answer.kind !== "answered") {
-      // A cancel is the operator's own doing: no failure to show.
-      if (answer.kind === "refused") setFailure(answer.error);
+        if (answer.kind === "refused") setFailure(answer.error);
       return;
     }
     const listed = answer.value;

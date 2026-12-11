@@ -721,7 +721,7 @@ describe("what save() resolves to", () => {
 describe("settleCommand", () => {
   it("settles a cancelled send to nothing to show", () => {
     const aborted: CommandError = { kind: "Aborted", message: "the request was cancelled", status: null };
-    expect(settleCommand<string>({ ok: false, error: aborted })).toEqual({ kind: "cancelled" });
+    expect(settleCommand<string>({ ok: false, error: aborted })).toEqual({ kind: "cancelled", error: aborted });
   });
 
   it("keeps the error object of any other refusal", () => {

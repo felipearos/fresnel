@@ -2855,7 +2855,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   per-connector forms (`ui/connector-forms.tsx`) and the connect panel settle
   every test, save, setup PR and disconnect through it and keep their own
   field state; a setup PR that fails after the token was stored still says so
-  (`setupNotOpened` in `ui/add-connector-model.ts`).
+  (`setupNotOpened` in `ui/add-connector-model.ts`). A cancel shows nothing,
+  except on a step that follows one which landed (a setup PR after a stored
+  token, a disconnect's removal after its PR): there it reads as that step's
+  failure, so the notice still says what landed.
 - `ui/shell-parts.tsx` — the small display helpers both the shell and the
   controls draw with (tones, the status and role badges, the observer's
   reading, ages), kept apart so `ui/controls.tsx` never imports `ui/app.tsx`
