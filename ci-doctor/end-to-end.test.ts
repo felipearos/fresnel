@@ -51,12 +51,13 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { writeProjectConfig } from "../dashboard/fixtures";
-import { provenance, shepherdable } from "../frontier/frontier-gate";
+import { provenance, shepherdable } from "../frontier/pull-requests";
 import { buildTickets, classify, roleUnits, type RawIssue } from "../frontier/next-tasks";
 import { requiredLabelsFor } from "../loop/preflight";
 import { parseProjectConfig, rosterEntries, validateProjectConfig } from "../loop/project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { noCache, poll, type Gh, type PollDeps, type Ran } from "./gate";
+import { noCache, poll, type PollDeps } from "./gate";
+import type { Gh, Ran } from "./gh";
 import { DEFAULT_FIX_SCOPE, DEFAULT_NEVER_TOUCH } from "../executor-guard/diff-guard";
 import { neverTouchOf } from "./revert";
 import { readStore, withStore, type Case, type CiHealthStore } from "./store";

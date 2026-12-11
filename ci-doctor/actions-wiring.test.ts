@@ -3,7 +3,7 @@
  * #52: the ci-doctor wired for a project whose CI is GitHub Actions. A
  * candidate flake found by scanning Actions runs is re-run as one Actions job,
  * under the same `ciDoctor.retry` ceilings a Buildkite retry spends; and the
- * gate's `retryDepsFrom` picks that wiring from the required checks alone, with
+ * `retry-wiring.ts`'s `retryDepsFrom` picks that wiring from the required checks alone, with
  * no token of ours.
  *
  * `retryDepsFrom` asks git where the store lives (`storePathFromGit`).
@@ -18,7 +18,8 @@ import { subprocessSuite } from "../test-support/test-timeouts";
 import { fakeActions } from "./actions-fake";
 import { actionsSource, isActionsProject } from "./actions-source";
 import { checkIncidents } from "./classify";
-import { retryDepsFrom, scanOnce, scannedJobNames } from "./gate";
+import { scanOnce, scannedJobNames } from "./gate";
+import { retryDepsFrom } from "./retry-wiring";
 import { retryOnce, type RetryDeps } from "./retry";
 import type { Gh } from "../ci/pr-wait";
 import { NO_ACTIONS_CHECKS, defaultScanOptions, main as scanMain, scan } from "./scan";

@@ -65,6 +65,9 @@ folder by what it does; tests sit beside their sources.
   `--take-one` claim lock and `<loop>-wip` labels fence loops from each other.
   The coder's gate is one poll (`coderPoll`) on the gate runner, which the
   triager's gate (`triage/gate.ts`) wraps with its hand-off pass (#323).
+  `pull-requests.ts` (the provenance pattern and the shepherdable pull
+  request) and `plan.ts` (where the plan lives) are what other modules read
+  instead of the coder's gate (#314).
 - `claims/` — `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,
   the agent pause a lease drains behind, #90), `claim-race.ts`,
   `resume-holder.ts` (whether another loop holds the ticket Resume work
@@ -109,7 +112,12 @@ folder by what it does; tests sit beside their sources.
   `dotenv-run.sh` / `onepassword-run.sh`, the wrappers a dotenv or 1Password
   project's children run under.
 - `ci-doctor/`, `pr-medic/`, `triage/`, `clerk/`, `verifier/`, `sentinel/`, `reviewer/` —
-  each role's own gate, stores and rails.
+  each role's own gate, stores and rails. No role's gate imports another
+  role's gate but the coder's (`loop/gate-imports.test.ts` pins it, #314):
+  what two roles share sits in a module that is not a gate, such as
+  `ci-doctor/gh.ts` (the doctor's `gh` runner), `ci-doctor/wait-policy.ts`
+  and `ci-doctor/retry-wiring.ts` (the jittered wait and the CI retry the
+  pr-medic's gate shares) and the bounded `gh` in `tracker/command.ts`.
 - `plugins/` — the plugin host and `plugin-doctor.ts`; the `slack` and
   `discord` (#165) notify plugins, which can be on together.
 - `automations/` — `automations.ts` (scheduled loop actions and agent

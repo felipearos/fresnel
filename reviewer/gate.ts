@@ -41,14 +41,13 @@
  *   reviewer/gate.ts <poll-seconds>  wait until a head is due, then exit 0
  *   reviewer/gate.ts --once          one poll; 0 work, 1 none
  */
-import { execFile } from "node:child_process";
-
 import { formatDuration, gateMain, pollSeconds, realWorld, type PollAnswer } from "../loop/gate-runner";
 import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, reviewerRules, type ProjectConfig, type ReviewerRules } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { roleDescriptor } from "../roles/roles";
+import { boundedGh } from "../tracker/command";
 import { createTracker } from "../tracker/index";
 import type { Tracker } from "../tracker/types";
 import {
@@ -451,19 +450,6 @@ export const DEFAULT_POLL_SECONDS = roleDescriptor("reviewer").pollSeconds;
 /** A poll's verdict as the gate runner reads it: work hands the case over, anything else waits. */
 const answerOf = (verdict: Verdict): PollAnswer =>
   verdict.work ? { kind: "work", case: verdict.why } : { kind: "idle", reason: verdict.why };
-
-/** A bounded `gh` that can take stdin: a hung call fails the poll rather than hanging it. */
-export function boundedGh(root: string, timeoutMs = 60_000): Gh {
-  return (args, input) =>
-    new Promise((resolve, reject) => {
-      const child = execFile("gh", args, { cwd: root, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
-        if (error) reject(new Error(`gh ${args.slice(0, 3).join(" ")} failed: ${firstLine(String(stderr)) || error.message}`));
-        else resolve(String(stdout));
-      });
-      if (input !== undefined) child.stdin?.end(input);
-      else child.stdin?.end();
-    });
-}
 
 export function wire(root: string, env: NodeJS.ProcessEnv = process.env, config: ProjectConfig = loadProjectConfig(root)): PollDeps {
   return {

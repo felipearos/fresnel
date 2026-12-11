@@ -50,8 +50,7 @@ import { projectRoot } from "../loop/paths";
 
 import { takeCaseLease } from "./case-lease";
 import { CHECK_CASE_PREFIX } from "./classify";
-import { write } from "./gh";
-import type { Gh, Ran } from "./gate";
+import { write, type Gh, type Ran } from "./gh";
 import { failureSignature, readStore, storePathFromGit, subjectOf, withStore, type Case, type CiHealthStore } from "./store";
 
 /** The registry label every case issue carries — the list the gate reads. */
@@ -942,7 +941,7 @@ const realRelease: CaseIssueIo["release"] = async (issue) => {
  * release wirings there would be three chances for the two callers to drift —
  * most dangerously on `realRelease`'s polled lock, whose single-attempt
  * version leaves a claim behind on a ticket about to be offered. (`revert.ts`
- * substitutes `gate.ts`'s `ghRunner` for the `gh` field, because it shares one
+ * substitutes `gh.ts`'s `ghRunner` for the `gh` field, because it shares one
  * runner with its own reads; the two are the same `execFile` call with the
  * same 32 MB buffer.)
  *

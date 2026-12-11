@@ -34,7 +34,8 @@ import {
   type RawIssue,
   type Ticket,
 } from "../frontier/next-tasks";
-import { parsePlanFences, planLocation } from "../frontier/frontier-gate";
+import { parsePlanFences } from "../frontier/next-tasks";
+import { planLocation } from "../frontier/plan";
 import type { JavRoster } from "../models/jav";
 import { harnessPath, projectRoot } from "../loop/paths";
 import { loadProjectConfig, triageRules, type ProjectConfig } from "../loop/project-config";
