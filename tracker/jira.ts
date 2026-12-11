@@ -270,15 +270,16 @@ export function createJiraTracker(options: JiraTrackerOptions): Tracker {
   };
 
   /**
-   * Removes the claim labels `drop` picks from those the issue carries, then
-   * adds `label`. `done` drops every `-wip`; handoff and blocked only the
-   * caller's own (#274).
+   * Adds `label`, then removes the claim labels `drop` picks from those the
+   * issue carries. `done` drops every `-wip`; handoff and blocked only the
+   * caller's own (#274). Add first (#279): writes are not retried, so a failed
+   * second write leaves both labels (still fenced), never neither.
    */
   const swapWip = async (number: number, label: string, drop: (carried: string[]) => string[]): Promise<void> => {
     const carried = (await fieldsOf(number, ["labels"])).labels ?? [];
     const wip = drop(carried);
+    await addLabels(number, [label], carried);
     await removeLabels(number, wip, carried);
-    await addLabels(number, [label], carried.filter((name) => !wip.includes(name)));
   };
 
   const display = (user: JiraUser | null | undefined): string[] => (user ? [user.displayName] : []);
