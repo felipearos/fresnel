@@ -5,8 +5,13 @@
  * the session did not push. The reader is injected, so the polling is under
  * test against sequences of real `gh pr view` shapes.
  */
-import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { fileScratchDir } from "../test-support/test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import {
   absentRequired,
   isConflicting,
@@ -17,6 +22,8 @@ import {
   parseSnapshot,
   readSnapshot,
   relevantChecks,
+  requiredFromBase,
+  resolveRequired,
   wait,
   type Gh,
   type Options,
@@ -24,6 +31,8 @@ import {
   type Read,
 } from "./pr-wait";
 import { MAX_CONSECUTIVE_FAILURES } from "./merge-wait";
+
+subprocessSuite("git");
 
 const run = (name: string, status: string, conclusion: string | null = null) => ({
   __typename: "CheckRun",
@@ -757,5 +766,112 @@ describe("arguments", () => {
     expect(parseArgs(["7", "--interval", "-1"])).toMatch(/--interval/);
     expect(parseArgs(["7", "8"])).toMatch(/one pull request/);
     expect(parseArgs(["7", "--missing-polls", "nope"])).toMatch(/--missing-polls/);
+  });
+});
+
+describe("the required list from the base branch (#372)", () => {
+  // One scratch repository, one remote-tracking ref per case: never this
+  // checkout's own origin/main.
+  const root = fileScratchDir("ralph-pr-wait-base-");
+  const fixture = JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "loggd", ".ralph", "config.json"), "utf8")) as Record<
+    string,
+    unknown
+  >;
+  const git = (...args: string[]): string =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  const configPath = join(root, ".ralph", "config.json");
+  const commitAs = (branch: string, config: string | null): void => {
+    if (config === null) rmSync(configPath, { force: true });
+    else {
+      mkdirSync(join(root, ".ralph"), { recursive: true });
+      writeFileSync(configPath, config);
+    }
+    git("add", "-A");
+    git("commit", "--allow-empty", "-q", "-m", branch);
+    git("update-ref", `refs/remotes/origin/${branch}`, "HEAD");
+  };
+  git("init", "-q");
+  commitAs("main", JSON.stringify({ ...fixture, requiredChecks: ["buildkite/software-factory"] }, null, 2));
+  commitAs("two", JSON.stringify({ ...fixture, requiredChecks: ["a", "b"] }, null, 2));
+  commitAs("bad", "{ \"nope\": ");
+  commitAs("none", null);
+
+  const stderr = () => vi.spyOn(console, "error").mockImplementation(() => {});
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("waits on the base's list and says it differs from the startup one", () => {
+    const errors = stderr();
+    expect(requiredFromBase({ RALPH_BASE_BRANCH: "main", RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual([
+      "buildkite/software-factory",
+    ]);
+    expect(errors).toHaveBeenCalledTimes(1);
+    const line = String(errors.mock.calls[0]![0]);
+    expect(line).toMatch(/^pr-wait:/);
+    expect(line).toContain("buildkite/software-factory");
+    expect(line).toContain("[test]");
+  });
+
+  it("says nothing when the names match in another order", () => {
+    const errors = stderr();
+    expect(requiredFromBase({ RALPH_BASE_BRANCH: "two", RALPH_REQUIRED_CHECKS: "b\na\n" }, root)).toEqual(["a", "b"]);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("keeps the startup list, silently, with no base branch", () => {
+    const errors = stderr();
+    expect(requiredFromBase({ RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual(["test"]);
+    expect(requiredFromBase({ RALPH_BASE_BRANCH: "  ", RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual(["test"]);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("keeps the startup list, with one line, when the base has no config", () => {
+    const errors = stderr();
+    expect(requiredFromBase({ RALPH_BASE_BRANCH: "none", RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual(["test"]);
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(String(errors.mock.calls[0]![0])).toMatch(/^pr-wait: .*origin\/none/);
+  });
+
+  it("keeps the startup list, with one line, when the base's config is malformed", () => {
+    const errors = stderr();
+    expect(requiredFromBase({ RALPH_BASE_BRANCH: "bad", RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual(["test"]);
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(String(errors.mock.calls[0]![0])).toMatch(/^pr-wait:/);
+  });
+
+  it("lets --required win over the base's list", () => {
+    stderr();
+    const env = { RALPH_BASE_BRANCH: "main", RALPH_REQUIRED_CHECKS: "test" };
+    const named = parseArgs(["7", "--required", "name"]) as Options;
+    expect(named.requiredGiven).toBe(true);
+    expect(resolveRequired(named, env, root)).toEqual(["name"]);
+    const unnamed = parseArgs(["7"]) as Options;
+    expect(unnamed.requiredGiven).toBeFalsy();
+    expect(resolveRequired(unnamed, env, root)).toEqual(["buildkite/software-factory"]);
+  });
+
+  it("parses arguments as before with a base branch set: parseArgs reads no git", () => {
+    const previous = { base: process.env.RALPH_BASE_BRANCH, checks: process.env.RALPH_REQUIRED_CHECKS };
+    process.env.RALPH_BASE_BRANCH = "main";
+    process.env.RALPH_REQUIRED_CHECKS = "buildkite/loggd\nVercel\n";
+    try {
+      expect(parseArgs(["7"])).toMatchObject({ pr: "7", mode: "ci", required: ["buildkite/loggd", "Vercel"] });
+      expect(parseArgs(["7", "--required", "only"])).toMatchObject({ required: ["only"], requiredGiven: true });
+      expect(parseArgs(["7", "--missing-polls", "3"])).toMatchObject({ missingPolls: 3 });
+      expect(parseArgs([])).toMatch(/which pull request/);
+    } finally {
+      for (const [key, value] of [
+        ["RALPH_BASE_BRANCH", previous.base],
+        ["RALPH_REQUIRED_CHECKS", previous.checks],
+      ] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 });
