@@ -1003,7 +1003,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
   },
   reviewer: {
     role: "reviewer",
-    summary: "reviews open pull requests with a panel of reviewers and posts their findings as advisory inline comments",
+    summary: "reviews open pull requests with a panel of reviewers and posts their findings as one advisory summary comment, filing each P1 as a ticket",
     // The session runs the panel and merges what it found. The panel is not a
     // stage — a stage names one runner and model, and the point of this role
     // is several (`models/models.ts` `reviewers`, loggd#3618) — so the
