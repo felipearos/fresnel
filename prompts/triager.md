@@ -772,8 +772,8 @@ wip="$(gh issue view <n> --json labels -q '.labels[].name | select(endswith("-wi
 gh issue edit <n> --add-label "$RALPH_LOOP_NAME-blocked"
 ```
 
-On a Linear or Jira project (§1b) one command does both, whichever `-wip` the
-issue carries: `bun "$RALPH_HOME/tracker/tracker.ts" blocked <n>`.
+On a Linear or Jira project (§1b) one command does both, removing this loop's
+own `-wip` (never another loop's, #274): `bun "$RALPH_HOME/tracker/tracker.ts" blocked <n>`.
 
 Never leave a `-wip` on a unit you have finished with. The frontier reads any
 `*-wip` as in flight, so a released unit still wearing one is hidden from every

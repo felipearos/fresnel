@@ -70,7 +70,7 @@ export interface ContractSetup {
 
 const SEED: Seed = {
   self: "felipe",
-  labels: ["ready-for-agent", "spec", "ralph-wip", "ralph-blocked", "ralph-done", "rafa-wip"],
+  labels: ["ready-for-agent", "spec", "ralph-wip", "ralph-blocked", "ralph-done", "rafa-wip", "remo-wip", "rafa-blocked", "rafa-done"],
   issues: [
     { number: 1, title: "Spec: the thing", body: "spec body", labels: ["spec"], author: "felipe" },
     {
@@ -270,7 +270,7 @@ export function trackerContract(name: string, setup: ContractSetup): void {
     it("hands a ticket to a person: wip gone, done on, still open", async () => {
       const tracker = await fresh();
       await tracker.claim(2, "ralph-wip");
-      await tracker.handoff(2, "ralph-done");
+      await tracker.handoff(2, "ralph-done", "ralph-wip");
       const issue = await tracker.issue(2);
       expect(issue.state).toBe("open");
       expect(issue.labels.sort()).toEqual(["ralph-done", "ready-for-agent"]);
@@ -279,11 +279,36 @@ export function trackerContract(name: string, setup: ContractSetup): void {
     it("parks a stuck ticket: wip gone, blocked on, still open", async () => {
       const tracker = await fresh();
       await tracker.claim(2, "ralph-wip");
-      const transition = await tracker.blocked(2, "ralph-blocked");
+      const transition = await tracker.blocked(2, "ralph-blocked", "ralph-wip");
       const issue = await tracker.issue(2);
       expect(issue.state).toBe("open");
       expect(issue.labels.sort()).toEqual(["ralph-blocked", "ready-for-agent"]);
       expect(transition.movedTo).toBeNull();
+    });
+
+    // Another loop's -wip on the same ticket is its live claim on a duplicate
+    // (#274): a hand-off or a block drops only the caller's own.
+    it("parks a stuck ticket without touching another loop's claim", async () => {
+      const tracker = await fresh();
+      await tracker.addLabels(2, ["rafa-wip", "remo-wip"]);
+      await tracker.blocked(2, "rafa-blocked", "rafa-wip");
+      expect((await tracker.issue(2)).labels.sort()).toEqual(["rafa-blocked", "ready-for-agent", "remo-wip"]);
+    });
+
+    it("hands a ticket to a person without touching another loop's claim", async () => {
+      const tracker = await fresh();
+      await tracker.addLabels(2, ["rafa-wip", "remo-wip"]);
+      await tracker.handoff(2, "rafa-done", "rafa-wip");
+      const issue = await tracker.issue(2);
+      expect(issue.state).toBe("open");
+      expect(issue.labels.sort()).toEqual(["rafa-done", "ready-for-agent", "remo-wip"]);
+    });
+
+    it("parks a ticket that does not carry the caller's claim", async () => {
+      const tracker = await fresh();
+      await tracker.addLabels(2, ["remo-wip"]);
+      await tracker.blocked(2, "rafa-blocked", "rafa-wip");
+      expect((await tracker.issue(2)).labels.sort()).toEqual(["rafa-blocked", "ready-for-agent", "remo-wip"]);
     });
 
     it("creates an issue with its labels and, where the tracker has states, its state", async () => {

@@ -20,10 +20,10 @@
  *                                           open one issue; prints `<ref>\t<url>`
  *   bun tracker.ts label add|remove <n> <label>...
  *   bun tracker.ts claimed [--loop <name>]  open issues carrying <loop>-wip, one number per line
- *   bun tracker.ts done <n> [--loop <name>] [--pr <url>]     close it, drop its *-wip, add <loop>-done
- *   bun tracker.ts handoff <n> [--loop <name>] [--pr <url>]  leave it open for a person to merge: drop its *-wip and
+ *   bun tracker.ts done <n> [--loop <name>] [--pr <url>]     close it, drop every *-wip, add <loop>-done
+ *   bun tracker.ts handoff <n> [--loop <name>] [--pr <url>]  leave it open for a person to merge: drop <loop>-wip and
  *                                                            ready-for-agent, add <loop>-done, move it to the review state
- *   bun tracker.ts blocked <n> [--loop <name>]  drop its *-wip, add <loop>-blocked; then park it as
+ *   bun tracker.ts blocked <n> [--loop <name>]  drop <loop>-wip, add <loop>-blocked; then park it as
  *                                           .ralph/logs/block-park.json says, if the session wrote one (#776)
  *   bun tracker.ts ref <n>                  #184, AND-184, OA-410
  *   bun tracker.ts pr-ref <n> [--criteria]  the line a PR body carries for the ticket
@@ -408,8 +408,8 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
           command === "done"
             ? await t.done(number, doneLabelFor(loop))
             : command === "handoff"
-              ? await t.handoff(number, doneLabelFor(loop))
-              : await t.blocked(number, stuckLabelFor(loop));
+              ? await t.handoff(number, doneLabelFor(loop), wipLabelFor(loop))
+              : await t.blocked(number, stuckLabelFor(loop), wipLabelFor(loop));
         // A handed-off ticket stays open until a person merges, so it must
         // leave the queue: once the merge lands the open PR no longer fences
         // it, and a Jira or Linear ticket the merge does not close would be

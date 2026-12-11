@@ -1386,11 +1386,11 @@ the rest.
 
 Clear the claim, mark it blocked, journal, and stop.
 
-Clear the `-wip` **the issue actually carries**: historical state or a manual
-repair may not match the current iteration, and assuming your own could leave
-the issue wearing a live claim while the frontier reports it as in flight
-rather than as needing triage. One command removes every `-wip` it carries and
-adds the blocked label:
+Clear **this loop's own** `-wip`, and only it. Unlike a merge (§5.7), a block
+finishes nothing: another loop's `-wip` on the same ticket is that loop's live
+claim on a duplicate, and erasing it hides its work from the frontier, Release
+and the dashboard (#274). One command removes `$RALPH_LOOP_NAME-wip` if the
+issue carries it and adds the blocked label:
 
 ```bash
 bun "$RALPH_HOME/tracker/tracker.ts" blocked <n>
