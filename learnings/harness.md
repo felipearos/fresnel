@@ -10,6 +10,7 @@ how learnings are split.
 - **Seen:** rita, PR #361, 2026-12-11. RALPH_REQUIRED_CHECKS was `test`, but the base's .ralph/config.json requires `buildkite/software-factory`. The CI wait timed out and then reported missing-check.
 - **Workaround:** write retry-blocker.json, end RETRY_LATER, and restart the loop so it rereads requiredChecks.
 - **Fix:** https://github.com/felipearos/fresnel/issues/372
+- **Seen again:** 2026-12-11
 
 ### An intended screenshot change parks the ticket: the read token can't fetch artifacts (2026-10-08)
 <!-- learning: bk-read-token-no-artifacts -->
