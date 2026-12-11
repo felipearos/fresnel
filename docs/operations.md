@@ -82,6 +82,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `displayName` | used in journal commit subjects |
 | `secrets.runner` | `doppler` (explicit `project`/`config` scope), `dotenv` (a `file` on the host; see "Environment"), `1password` (a `vault` and `item`; see "Environment") or `none` |
 | `secrets.withhold` | names stripped from every child after injection — a deny list |
+| `prodExplain` | optional; `{ secret, config?, plansPerHour? }`. Turns on the host-side `prod-explain` broker (`tools/prod-explain.ts`, #346), which runs a production `EXPLAIN (ANALYZE, BUFFERS)` for a loop and hands back only the plan. `secret` names the read-only connection string (an uppercase name), read by the broker through the project's own `secrets` source; it must also be listed in `secrets.withhold`, so no loop is ever handed it. `config` is a Doppler config to read it from instead of `secrets.config` (production in `prd` while the loops run on `dev`), valid only with `secrets.runner` `doppler`. `plansPerHour` is the per-loop rate limit, an integer from 1 to 600 (default 30). Absent: the broker is off. Never exported to a loop |
 | `refuseFiles` | files whose presence refuses startup (they would shadow the env) |
 | `envCheck` | argv run inside the project, under the injected env, before every child; `[]` for none |
 | `requiredChecks`, `gates` | the project's merge checks and local gate commands |

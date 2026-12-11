@@ -217,6 +217,14 @@ export interface ProjectConfig {
    */
   executorGuard?: { refuse?: string[]; requireTargets?: string[] };
   /**
+   * Where the host-side `prod-explain` broker (`tools/prod-explain.ts`, #346)
+   * reads the read-only production connection string from, and how many plans
+   * one loop may ask it for each hour. `null` when the block is absent: the
+   * broker is off. Never exported to a loop — the loop asks the broker for a
+   * plan and never holds the URL.
+   */
+  prodExplain: ProdExplainConfig | null;
+  /**
    * The rules a `ci-doctor` loop works under, each optional and each defaulting
    * to the harness's own value: `fixScope` and `neverTouch` are the globs its
    * diff guard holds it to, `testTimeoutCeilingMs` and `hookTimeoutCeilingMs`
@@ -857,6 +865,20 @@ export type SecretsConfig =
   | { runner: "1password"; vault: string; item: string; withhold: string[] }
   | { runner: "none"; withhold: string[] };
 
+/**
+ * The `prodExplain` block: `secret` names the read-only connection string,
+ * read through the project's own `secrets` source; `config` a Doppler config
+ * to read it from instead of `secrets.config` (production lives in `prd`
+ * while the loops run on `dev`), `null` for the project's own; `plansPerHour`
+ * the per-loop rate limit.
+ */
+export type ProdExplainConfig = { secret: string; config: string | null; plansPerHour: number };
+
+export const PROD_EXPLAIN_DEFAULT_PLANS_PER_HOUR = 30;
+const PROD_EXPLAIN_MAX_PLANS_PER_HOUR = 600;
+const PROD_EXPLAIN_KEYS = ["secret", "config", "plansPerHour"];
+const SECRET_NAME = /^[A-Z_][A-Z0-9_]*$/;
+
 export class ProjectConfigError extends Error {
   constructor(
     message: string,
@@ -906,7 +928,7 @@ export type MergeMethod = (typeof MERGE_METHODS)[number];
  */
 export const RETIRED_QODO_KEY = "qodo";
 
-export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "reviewer", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", RETIRED_QODO_KEY] as const;
+export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "reviewer", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", "prodExplain", RETIRED_QODO_KEY] as const;
 
 /**
  * A loop name: one lowercase word. It becomes a label (`<loop>-wip`), a branch
@@ -998,6 +1020,42 @@ function harnessPathProblem(value: unknown): string | null {
  */
 function defaultLearningsFile(journalDir: string): string {
   return `learnings/${basename(journalDir)}.md`;
+}
+
+/**
+ * Every problem with a `prodExplain` block. The secret must be withheld: the
+ * broker exists so no loop holds the production URL, and a name missing from
+ * `secrets.withhold` would be injected into every loop's environment.
+ */
+function prodExplainProblems(block: unknown, secrets: unknown): string[] {
+  if (!isObject(block)) return ["'prodExplain' must be an object with 'secret' and optionally 'config' and 'plansPerHour'"];
+  const problems: string[] = [];
+  for (const key of Object.keys(block)) {
+    if (!PROD_EXPLAIN_KEYS.includes(key)) problems.push(`unknown key 'prodExplain.${key}'`);
+  }
+  const secret = block.secret;
+  if (!(typeof secret === "string" && SECRET_NAME.test(secret))) {
+    problems.push("'prodExplain.secret' must be a secret name (uppercase letters, digits and '_')");
+  } else {
+    const withhold = isObject(secrets) && Array.isArray(secrets.withhold) ? secrets.withhold : [];
+    if (!withhold.includes(secret)) {
+      problems.push(`prodExplain.secret '${secret}' must be listed in secrets.withhold, so no loop is ever handed it`);
+    }
+  }
+  if ("config" in block) {
+    if (!(isText(block.config) && !/\s/.test(block.config))) {
+      problems.push("'prodExplain.config' must be a Doppler config name (non-empty, no whitespace)");
+    } else if (!(isObject(secrets) && secrets.runner === "doppler")) {
+      problems.push("'prodExplain.config' is only valid when 'secrets.runner' is 'doppler'");
+    }
+  }
+  if ("plansPerHour" in block) {
+    const rate = block.plansPerHour;
+    if (!(typeof rate === "number" && Number.isInteger(rate) && rate >= 1 && rate <= PROD_EXPLAIN_MAX_PLANS_PER_HOUR)) {
+      problems.push(`'prodExplain.plansPerHour' must be an integer from 1 to ${PROD_EXPLAIN_MAX_PLANS_PER_HOUR}`);
+    }
+  }
+  return problems;
 }
 
 /** Every problem with `raw`, in document order. Empty means valid. */
@@ -1289,6 +1347,8 @@ export function validateProjectConfig(raw: unknown): string[] {
       }
     }
   }
+
+  if ("prodExplain" in raw) problems.push(...prodExplainProblems(raw.prodExplain, raw.secrets));
 
   if ("ciDoctor" in raw) problems.push(...ciDoctorProblems(raw.ciDoctor, raw.loops));
 
@@ -3273,7 +3333,18 @@ export function parseProjectConfig(text: string, source = CONFIG_RELATIVE_PATH):
       ? { screenshots: resolveScreenshots((raw as { screenshots: Record<string, unknown> }).screenshots) }
       : {}),
     worktreeSetup: resolveWorktreeSetup((raw as { worktreeSetup?: unknown }).worktreeSetup),
+    prodExplain: resolveProdExplain((raw as { prodExplain?: unknown }).prodExplain),
   } as ProjectConfig;
+}
+
+/** A validated `prodExplain` block with its defaults filled in; `null` when absent. */
+function resolveProdExplain(block: unknown): ProdExplainConfig | null {
+  if (!isObject(block)) return null;
+  return {
+    secret: block.secret as string,
+    config: typeof block.config === "string" ? block.config : null,
+    plansPerHour: typeof block.plansPerHour === "number" ? block.plansPerHour : PROD_EXPLAIN_DEFAULT_PLANS_PER_HOUR,
+  };
 }
 
 /** The project's config, read from `<root>/.ralph/config.json`. */
