@@ -3241,3 +3241,16 @@ place: the `executor:` dependency it hands `composeServer`. `compose.ts`, the
 composition, takes the port's `Executor` type alone, binds each executor it is
 given once, and names it after that only as an adapter factory's `exec:`. The route, lifecycle, dispatch, doctor and
 reconcile suites script their executor with `recording-executor.ts` too.
+
+`route-coverage.test.ts` also records how every row of `ROUTE_TABLE`
+(remote-only rows too) answers GET, POST and DELETE on the local server over
+stub dependencies: the status, the `allow` and `content-type` headers, and
+the `error` name of a JSON refusal, never its message. The baseline,
+`route-baseline.json`, pins the layer the route registry's dispatcher takes
+over — method checks, `allow`, body and query validation, not-found answers —
+and every run fails naming the row, method and fact that changed. It is
+generated from the table, never typed by hand: regenerate it with
+`ROUTE_BASELINE=update bun x vitest run dashboard/route-coverage.test.ts`; a
+plain run never rewrites it, and fails when it is missing. It is temporary
+scaffolding for the route registry migration (#296), deleted when that
+migration's contract step lands.
