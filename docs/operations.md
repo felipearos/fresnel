@@ -2792,6 +2792,11 @@ their running jobs, read twice in a row, instead of waiting for the checks:
 new builds queue up in Buildkite with their checks pending, and they run once
 the agents resume. `release`, a drain timeout or an error resumes only the
 agents this lease paused; an agent someone else had paused stays paused.
+A lease cleared as lapsed (a grant that ran out before its turn ended, or a
+wait that woke past its drain deadline) keeps the agents it paused in the
+store (`orphanFences`) for its own `release`, or its wait's exit, to resume
+(#285); a later lease that finds any of them still paused takes them over and
+resumes them when it ends. A stopped supervisor's, and any past their pause's own timeout, are dropped and left to Buildkite.
 Each pause carries a Buildkite-side timeout of the drain plus the grant plus
 an hour, so a supervisor that dies mid-lease cannot leave CI paused for longer
 than that. If the pause does not take on every agent (no agent on the queues,
