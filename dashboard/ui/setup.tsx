@@ -25,7 +25,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -36,21 +36,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import type { ProjectSetupView, SetupDefaultsView, SetupPrView, SetupSubmitResult, SetupValidation } from "../contracts";
-import { CommandNotice, LocalOnlyNote, send, useCommandAvailability } from "./command";
-import type { CommandError } from "./command-model";
+import type { ProjectSetupView, SetupDefaultsView, SetupPrView, SetupValidation } from "../contracts";
+import { CommandNotice, LocalOnlyNote, send, useCommand } from "./command";
+import { useFormDraft } from "./form-draft";
 import { FormSection } from "./form-section";
 import {
-  configFromForm,
   EMPTY_TRACKER,
-  formFromConfig,
   gateChips,
   listChips,
-  mergesWithoutCi,
   setupFiles,
   setupPanel,
-  trackerBlock,
-  trackerHold,
   type SetupForm,
   type TrackerDraft,
 } from "./onboarding-model";
@@ -70,6 +65,11 @@ import {
   repoFieldsToAsk,
   sectionAnchor,
   sectionStatuses,
+  settleCheck,
+  setupBody,
+  setupFields,
+  submitLanded,
+  submitProblems,
   toggleCheck,
   type Detected,
   type PendingStep,
@@ -78,6 +78,9 @@ import {
   type SectionStatus,
 } from "./setup-form-model";
 import { useSetupDefaults } from "./use-reads";
+
+/** The session's refresh for the setup form: a submit makes no read of this form's stale. */
+const keepDefaults = (): void => {};
 
 /** How long after the last edit the config is checked again. */
 const VALIDATE_AFTER_MS = 600;
@@ -474,90 +477,81 @@ function LoopsSection({
 }
 
 function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; baseBranch: string; onSubmitted: () => void }) {
-  const [view, setView] = useState<SetupDefaultsView | null>(null);
-  const [form, setForm] = useState<SetupForm | null>(null);
+  // The defaults are read from the checkout, and the PR opened from it: the
+  // remote page offers neither, and the hook reads nothing there.
+  const { read: defaultsRead } = useSetupDefaults();
+  // Opening the PR needs the machine's checkout, so the remote page is not offered it.
+  const setup = useCommand("/api/setup");
+  // No outcome of a submit changes what the checkout's defaults detect, so a
+  // submit re-reads nothing here: the page's status read follows onSubmitted.
+  // The session seeds the draft from the defaults and sends the submit; the form only edits it.
+  const { state, session } = useFormDraft(setupFields, defaultsRead, setup, keepDefaults);
+  const form = state.draft;
+  // The newest read's defaults; a failed read keeps the data it had.
+  const view = defaultsRead.state === "loading" ? null : defaultsRead.data;
+  const loadError = defaultsRead.state === "error" && form === null ? defaultsRead.message : null;
   // The last check's problems; null until one answers.
   const [problems, setProblems] = useState<string[] | null>(null);
   // Which candidate the last check answered for, and whether the check itself
   // failed: a result only counts while the form still holds that candidate.
   const [checked, setChecked] = useState<{ candidate: string; failed: boolean } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [failure, setFailure] = useState<CommandError | null>(null);
-  // Opening the PR needs the machine's checkout, so the remote page is not offered it.
-  const setup = useCommandAvailability("/api/setup");
-  // Where the tickets live; GitHub until the operator connects Linear or Jira.
-  const [tracker, setTracker] = useState<TrackerDraft>(EMPTY_TRACKER);
+  // Whether the tracker's token was saved: set by Connect, not part of the draft.
   const [trackerSaved, setTrackerSaved] = useState(false);
   // Bumped by "Check again", so a problem fixed outside the form (an ignore rule) can be re-checked.
   const [recheck, setRecheck] = useState(0);
+  const submitting = state.busy === "save";
+  const outcome = state.outcome;
+
+  // The submit's outcome: a landed one hands off, a config the server rejects
+  // comes back as its problems (shown where the check's go, until a later
+  // check of a newer candidate replaces them), any other is the failure notice.
+  useEffect(() => {
+    if (submitLanded(outcome)) onSubmitted();
+    const rejected = submitProblems(outcome);
+    if (rejected !== null) setProblems(rejected);
+    // Keyed on the outcome object alone: each settle is a new one, and onSubmitted is the parent's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outcome]);
+  const failure = outcome !== null && outcome.kind === "refused" && submitProblems(outcome) === null ? outcome.error : null;
+  // The session's not-sent notice; the button's holds keep it out of reach, but it must not be silent.
+  const notSent = outcome !== null && outcome.kind === "notice" && outcome.notice.tone === "bad" ? outcome.notice : null;
   const failureRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (failure !== null) failureRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-  }, [failure]);
-
-  // The defaults are read from the checkout, and the PR opened from it: the
-  // remote page offers neither, and the hook reads nothing there.
-  const { read: defaultsRead } = useSetupDefaults();
-  const loaded = defaultsRead.state === "ready" ? defaultsRead.data : null;
-  const loadError = defaultsRead.state === "error" ? defaultsRead.message : null;
-  useEffect(() => {
-    // Seeded when the read's data object changes, not on every snapshot: the
-    // operator's edits in the form must survive a re-render.
-    if (loaded === null) return;
-    setView(loaded);
-    setForm(formFromConfig(loaded.config, { checksRead: loaded.checksRead ?? true }));
-  }, [loaded]);
+    if (failure !== null || notSent !== null) failureRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  }, [failure, notSent]);
 
   const defaults = view?.config ?? null;
   const detected = view?.detected ?? ALL_DETECTED;
-  const trackerWaits = trackerHold(tracker, trackerSaved);
-
-  // A tracker still being connected is left off the candidate: its blank
-  // team would only repeat what the checklist already says is left.
-  const body = (forValidation: boolean) => ({
-    config: configFromForm(defaults!, form!, forValidation && trackerWaits !== null ? null : trackerBlock(tracker)),
-    ...(mergesWithoutCi(form!) ? { acknowledgeNoRequiredChecks: true } : {}),
-  });
+  const tracker = form?.tracker ?? EMPTY_TRACKER;
 
   // Check the config a moment after the last edit; an older answer that comes
   // back after a newer request is dropped.
   const asked = useRef(0);
-  const candidate = defaults === null || form === null ? null : JSON.stringify(body(true));
+  const candidate = view === null || form === null ? null : JSON.stringify(setupBody(form, view, { forValidation: true, trackerSaved }));
   useEffect(() => {
     if (candidate === null || setup.disabled) return;
     const ask = ++asked.current;
     const timer = setTimeout(() => {
       void send<SetupValidation>("/api/setup/validate", JSON.parse(candidate)).then((answer) => {
         if (ask !== asked.current) return;
-        // An empty 2xx is not an answer validate gives; it is not read as a clean check.
-        if (!answer.ok || answer.value === null) {
-          // The last answer was about another candidate: its problems no longer hold this one back.
-          setProblems(null);
-          setChecked({ candidate, failed: true });
-          return;
-        }
-        setChecked({ candidate, failed: false });
-        setProblems(answer.value.problems);
+        // A failed check drops the last problems: they were about another candidate.
+        const settled = settleCheck(answer, Date.now());
+        setChecked({ candidate, failed: settled.failed });
+        setProblems(settled.problems);
       });
     }, VALIDATE_AFTER_MS);
     return () => clearTimeout(timer);
   }, [candidate, recheck, setup.disabled]);
 
-  const submit = async () => {
-    setSubmitting(true);
-    setFailure(null);
-    const answer = await send<SetupSubmitResult>("/api/setup", body(false));
-    setSubmitting(false);
-    if (answer.ok) {
-      onSubmitted();
-      return;
-    }
-    // A config the server rejects comes back as its problems, shown where they belong.
-    if (answer.error.problems !== undefined) setProblems(answer.error.problems);
-    else setFailure(answer.error);
+  const edit = (patch: Partial<SetupForm>) => {
+    const current = session.snapshot().draft;
+    if (current !== null) session.edit({ ...current, ...patch });
   };
-
-  const edit = (patch: Partial<SetupForm>) => setForm((previous) => (previous === null ? previous : { ...previous, ...patch }));
+  const editTracker: Dispatch<SetStateAction<TrackerDraft>> = (action) => {
+    const current = session.snapshot().draft;
+    if (current === null) return;
+    session.edit({ ...current, tracker: typeof action === "function" ? action(current.tracker) : action });
+  };
 
   const statuses =
     form === null ? null : sectionStatuses({ form, detected, tracker, trackerSaved, problems });
@@ -612,7 +606,7 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
             <AlertTitle>Could not read the defaults</AlertTitle>
             <AlertDescription>{loadError}</AlertDescription>
           </Alert>
-        ) : form === null ? (
+        ) : form === null || view === null ? (
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 aria-hidden className="size-4 animate-spin" />
             Reading git, gh and package.json…
@@ -622,12 +616,12 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
             className="grid gap-5"
             onSubmit={(event) => {
               event.preventDefault();
-              void submit();
+              void session.save();
             }}
           >
             <RepositorySection form={form} detected={detected} edit={edit} problems={problems} />
             <LoopsSection form={form} view={view} baseBranch={base} edit={edit} problems={problems} />
-            <TrackerSlotSection draft={tracker} onDraft={setTracker} saved={trackerSaved} onSaved={setTrackerSaved} repo={form.repo}>
+            <TrackerSlotSection draft={tracker} onDraft={editTracker} saved={trackerSaved} onSaved={setTrackerSaved} repo={form.repo}>
               <SectionProblems problems={problems} id="tracker" />
             </TrackerSlotSection>
             <SecretsSlotSection form={form} edit={edit} envFiles={view?.envFiles ?? []}>
@@ -660,13 +654,28 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
                 </AlertDescription>
               </Alert>
             )}
-            {failure !== null && (
+            {(failure !== null || notSent !== null) && (
               <div ref={failureRef}>
                 <Alert variant="destructive">
                   <AlertTitle>Setup did not go through</AlertTitle>
                   <AlertDescription className="whitespace-pre-wrap break-words">
                     <div>
-                      <CommandNotice error={failure} />
+                      {failure !== null ? (
+                        <CommandNotice error={failure} />
+                      ) : (
+                        notSent !== null && (
+                          <>
+                            <span>{notSent.text}</span>
+                            {(notSent.items ?? []).length > 0 && (
+                              <ul className="list-disc pl-4">
+                                {(notSent.items ?? []).map((item) => (
+                                  <li key={item}>{item}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </>
+                        )
+                      )}
                     </div>
                   </AlertDescription>
                 </Alert>

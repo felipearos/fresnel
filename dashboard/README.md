@@ -2826,19 +2826,23 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   node-tested in `form-draft-session.test.ts`; `ui/form-draft.ts` binds it to
   the command hook and the read hooks and holds no rule of its own. Today the
   reviewer (#328), sentinel and verifier (#329) rules forms, the host time
-  zone form (#331) and the difficulty routing form (#330, `javFields`) run on
-  it, each through its form model's `*Fields`, and so does the lineup editor
+  zone form (#331), the difficulty routing form (#330, `javFields`) and the
+  project setup form (#334, `setupFields`) run on it, each through its form
+  model's `*Fields`, and so does the lineup editor
   (#333), whose `kept` draft comes from `ui/lineup-drafts.ts` (edits kept
   across visits to the sheet), whose `rebase` (`ui/lineup-form-model.ts`)
   takes a newer read's value for every top-level block the draft did not
   edit, so a save never undoes another writer's change to a block it did not
   touch, and whose preview reads its answer through the session's
-  `settleAnswer` only; the other forms follow under #327. The sentinel and
-  verifier sheets show the connect panel instead of the form when the project
-  has no rules block, and report no unsaved changes while they do. A form with
-  no always-follow field (the time zone, and the routing, whose switch is
-  saved with the draft) omits `follows`, so an edited draft keeps every field
-  through a read.
+  `settleAnswer` only; the other forms follow under #327. The setup form's
+  config check is not a save: it uses only the session's settle step
+  (`settleCheck`); a landed submit keeps the draft it sent (`afterSave`),
+  since the defaults read never reflects the config the PR carries. The
+  sentinel and verifier sheets show the connect panel instead of the form when
+  the project has no rules block, and report no unsaved changes while they do.
+  A form with no always-follow field (the time zone, and the routing, whose
+  switch is saved with the draft) omits `follows`, so an edited draft keeps
+  every field through a read.
   Moving a form onto it changes two things on purpose: an empty or unreadable
   answer is a refusal carrying the command module's `EMPTY_ANSWER`, and the
   reads refresh after every sent save, landed or not. The project settings
