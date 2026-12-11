@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### The sentinel job's script tests time out at 5000ms when the host is busy (2026-12-10)
+<!-- learning: sentinel-script-tests-time-out-under-host-load -->
+- **Seen:** PR #4534, Buildkite builds 6322 and 6323 (2026-12-10). The `sentinel` job (`test:ci-conformance`) went red twice on a diff that touches only `book-route-gate-conformance.test.ts`. Build 6322 had one timeout in `scripts/unit-test-selection.test.ts`. Build 6323 had 18 across `buildkite-affected-scopes`, `github-affected-scopes`, `unit-test-selection` and `vercel-ignored-build-step`. Every one was "Test timed out in 5000ms", with no assertion failures.
+- **Workaround:** a red that is only these timeouts is a flake, not a strike. Re-run CI once. If it is red again, end RETRY_LATER without re-running, and let a later iteration re-run once the host is quiet.
+- **Fix:** https://github.com/felipearos/loggd/issues/4535
+
 ### A merge-queue build registered as a pull-request build fails migration-apply (2026-12-10)
 <!-- learning: queue-build-registered-as-pr-build -->
 - **Seen:** PR #4400 dequeued 2026-12-10 09:23Z, Buildkite build 6074 (branch mergify/merge-queue/b9cec41f2a, draft PR #4408): only `migration-apply` failed, with "migrate agent: refused this job (a pull-request build)". The build carried BUILDKITE_PULL_REQUEST set, so the agent's environment hook refused it. Queue builds 6048, 6053 and 6065 the same morning passed that hook, which points to Buildkite creating the build from the draft PR's webhook instead of the branch push.
