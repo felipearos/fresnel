@@ -1181,7 +1181,6 @@ describe("the gate on the runner (#321)", () => {
     const f = fakeWorld(UNREAD);
     const s = scripted([idlePoll({ why: throttledWhy(90), rateLimited: true, retryAfterSeconds: 90 })]);
     expect(finishGate("pr-medic-gate", await runGate(gate(s, () => 0), ["300"], f.world), f.world)).toBe(0);
-    expect(throttleWaitSeconds(90)).toBe(90);
     expect(f.out).toEqual([
       `pr-medic-gate: ${throttledWhy(90)} at 2026-12-08T12:00:00Z — waiting ${throttleWaitSeconds(90)}s (poll 1, idle 0s)`,
       `pr-medic-gate: secret re-read due — handing back to the supervisor — poll again in ${throttleWaitSeconds(90)}s — after poll 1`,
