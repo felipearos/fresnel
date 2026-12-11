@@ -105,6 +105,26 @@ describe("dispatchRoute", () => {
     };
     expect(await dispatchRoute(world, request("GET", "/api/pull"))).toMatchObject({ kind: "answer", status: 404 });
   });
+
+  it("answers a refusal as `{ error }` on a named row, whatever the row's body type", async () => {
+    const world: RouteWorld<{ who: string }> = {
+      ...worldOf(NOT_SERVED),
+      "GET /api/pull": () => ({ status: 400, error: "number must be a pull request number" }),
+      "GET /api/pull/diff": async () => ({ status: 502, headers: { "x-why": "gh" }, error: "gh failed" }),
+    };
+    expect(await dispatchRoute(world, request("GET", "/api/pull"))).toEqual({
+      kind: "answer",
+      status: 400,
+      headers: {},
+      body: { error: "number must be a pull request number" },
+    });
+    expect(await dispatchRoute(world, request("GET", "/api/pull/diff"))).toEqual({
+      kind: "answer",
+      status: 502,
+      headers: { "x-why": "gh" },
+      body: { error: "gh failed" },
+    });
+  });
 });
 
 describe("RouteWorld at compile time", () => {
