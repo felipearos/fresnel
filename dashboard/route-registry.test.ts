@@ -144,6 +144,23 @@ describe("dispatchRoute", () => {
       body: { error: "UnknownLoop", message: "no loop 'ghost' in the roster" },
     });
   });
+
+  it("answers a refusal's message beside its error, and no message key without one", async () => {
+    const world: RouteWorld<{ who: string }> = {
+      ...worldOf(NOT_SERVED),
+      "GET /api/pull": () => ({ status: 400, error: "invalid", message: "number must be a pull request number" }),
+      "GET /api/pull/diff": () => ({ status: 400, error: "invalid" }),
+    };
+    expect(await dispatchRoute(world, request("GET", "/api/pull"))).toEqual({
+      kind: "answer",
+      status: 400,
+      headers: {},
+      body: { error: "invalid", message: "number must be a pull request number" },
+    });
+    const bare = await dispatchRoute(world, request("GET", "/api/pull/diff"));
+    expect(bare).toEqual({ kind: "answer", status: 400, headers: {}, body: { error: "invalid" } });
+    expect(Object.keys((bare as { body: object }).body)).toEqual(["error"]);
+  });
 });
 
 describe("RouteWorld at compile time", () => {

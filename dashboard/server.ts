@@ -95,7 +95,7 @@ import { unknownHealth } from "./health";
 import { outputResponse, type Emit, type Follower } from "./iteration-output";
 import { JavError, type JavAdapter } from "./jav-adapter";
 import { handleJavRoute } from "./jav-routes";
-import type { ProjectSleepAdapter } from "./project-sleep-adapter";
+import { createProjectSleepAdapter, type ProjectSleepAdapter } from "./project-sleep-adapter";
 import type { AutomationsAdapter } from "./automations-adapter";
 import { handleAutomationsRoute } from "./automations-routes";
 import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
@@ -103,7 +103,7 @@ import { handleClaudeAccountsRoute } from "./claude-accounts-routes";
 import type { ConnectorsAdapter } from "./connectors-adapter";
 import { handleConnectorsRoute } from "./connectors-routes";
 import { handleProjectSleepRoute } from "./project-sleep-routes";
-import type { LearningsFileAdapter } from "./learnings-file-adapter";
+import { createLearningsFileAdapter, type LearningsFileAdapter } from "./learnings-file-adapter";
 import { handleLearningsFileRoute } from "./learnings-file-routes";
 import type { EvalsAdapter } from "./evals-adapter";
 import { handleEvalsRoute } from "./evals-routes";
@@ -1261,6 +1261,8 @@ async function main(): Promise<void> {
       return built;
     },
     ralphAdapter: createRalphAdapter,
+    projectSleepAdapter: createProjectSleepAdapter,
+    learningsFileAdapter: createLearningsFileAdapter,
     factories: processFactories,
   });
   const server = Bun.serve({

@@ -9,11 +9,14 @@
  * preview it starts, where Vite's hot module replacement does the job.
  *
  * The loops are a canned runtime snapshot, rebuilt on every request so its
- * timestamps stay relative to it and the page always looks live. The loop
- * reads (`/api/loops`, `/api/dashboard`, a loop's panel, ownership, frontier)
- * are answered by the real server, composed over that snapshot with no
- * process behind it, so every panel is what `aggregateDashboard` derives.
- * The control buttons act on an in-memory copy of the snapshot's facts.
+ * timestamps stay relative to it and the page always looks live. Every row
+ * of the route registry has one decision (`preview-decisions.ts`): canned,
+ * composed or not previewed. The loop reads (`/api/loops`, `/api/dashboard`,
+ * a loop's panel, ownership, frontier), the records, project sleep and filing
+ * a learning are answered by the real server, composed over that snapshot and
+ * canned adapters with no process behind it, so every panel is what
+ * `aggregateDashboard` derives. The control buttons act on an in-memory copy
+ * of the snapshot's facts.
  * The lineup editor reads the harness's real `models.json`, but a save only
  * validates: it never writes.
  *
@@ -40,7 +43,6 @@ import type {
   LearningsRead,
   ControlCommand,
   ControlResult,
-  ControlsView,
   ControlView,
   Dashboard,
   DoctorCheckView,
@@ -60,8 +62,6 @@ import type {
   ProjectSetupView,
   ProjectSleepView,
   ProjectHealthView,
-  ProjectsHealthView,
-  ProjectsView,
   ProjectView,
   RestartResult,
   ResumeWorkResult,
@@ -79,7 +79,7 @@ import type {
   UsageBarView,
   UsageReport,
 } from "./contracts";
-import { PHASES, type Phase, type ProposeProjectResult } from "./contracts";
+import { PHASES, type Phase } from "./contracts";
 import { composeServer, type ServerDeps } from "./compose";
 import { ONBOARDING_SURFACE } from "./onboarding-adapter";
 import type { ProjectEntry } from "./projects";
@@ -89,18 +89,15 @@ import { outputResponse, type Emit, type Follower } from "./iteration-output";
 import { createPreviewChat } from "./preview-chat";
 import { previewProjects, type PreviewKit } from "./preview-projects";
 import { projectHealth, type HealthLoop } from "./health";
-import { isShellPath, OUTPUT_PATH, SCOPED_API_PATH, SCOPED_PAGE_PATH } from "./routes";
+import { isShellPath, SCOPED_API_PATH, SCOPED_PAGE_PATH } from "./routes";
 import { isLineupPath } from "./server";
 import type { RecordsAdapter } from "./records-adapter";
-import { handleRecordsRoute, isRecordsPath } from "./records-routes";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
-import { handleProjectSleepRoute } from "./project-sleep-routes";
 import { canonicalTimeZone } from "./host-settings";
-import { HOST_SETTINGS_PATH, parseHostSettingsRequest } from "./host-settings-routes";
-import { handleLearningsFileRoute } from "./learnings-file-routes";
 import { RALPH_HOME } from "../loop/paths";
-import { ControlRouteError, invalid, parseProjectEdit, readBody, type DispatchRequest } from "./command-requests";
-import { matchRoute, type RouteRow } from "./route-table";
+import { ControlRouteError, invalid, parseHostSettingsRequest, parseProjectEdit, readBody, type DispatchRequest } from "./command-requests";
+import { dispatchRoute, routeIdOf, type RouteRefusal, type RouteRequest } from "./route-table";
+import { COMPOSED, decisionKind, notPreviewed, previewWorld, type PreviewDecisions } from "./preview-decisions";
 import { createSnapshotHub, streamResponse, type SnapshotHub } from "./snapshot-stream";
 
 const PORT = Number(process.env.RALPH_PREVIEW_PORT ?? 8792);
@@ -1703,7 +1700,7 @@ const chat = createPreviewChat({
   },
 });
 
-/** Answers a call the preview must never make: the four reads it forwards reach none of these. */
+/** Answers a call the preview must never make: the rows it forwards reach none of these. */
 const unreachable = (what: string) => (): never => {
   throw new Error(`the preview runs no ${what}`);
 };
@@ -1739,7 +1736,7 @@ function worldFor(projectId: string | undefined, roots: readonly string[]): Prev
 
 /**
  * The real server's composition over the canned snapshot, with no process
- * behind any of it. The preview forwards only its loop reads here, so the
+ * behind any of it. The preview forwards only its composed rows here, so the
  * snapshot goes through the same `aggregateDashboard` and projections a live
  * project does; every adapter that would spawn something refuses instead.
  *
@@ -1805,6 +1802,15 @@ export function previewServerDeps(): ServerDeps {
         ServerDeps["ralphAdapter"]
       >;
     },
+    // Held in memory, one per project: the Sleep toggle can be tried and nothing is written.
+    projectSleepAdapter: ({ root }) => sleepOf(root),
+    // File ticket answers a made-up issue after a beat, so its pending state shows; nothing is filed.
+    learningsFileAdapter: () => ({
+      file: async (slug) => {
+        await new Promise((done) => setTimeout(done, 600));
+        return { slug, url: `https://github.com/felipearos/loggd/issues/${3000 + (slug.length % 97)}`, problem: null };
+      },
+    }),
     factories: {
       interrupt: unreachable("interrupt"),
       // The preview's UsageBar refuses to run, so there is no reading to remember.
@@ -1822,10 +1828,66 @@ export function previewServerDeps(): ServerDeps {
   };
 }
 
-/** The loop reads the composed server answers — four fixed paths and a loop's panel; nothing else may fall through to it. */
-const COMPOSED_READS = new Set(["/api/loops", "/api/dashboard", "/api/ownership", "/api/frontier"]);
-const isComposedRead = (pathname: string): boolean =>
-  COMPOSED_READS.has(pathname) || /^\/api\/loops\/[^/]+$/.test(pathname);
+/** What a canned handler is handed: the request, for its body and abort signal, and the project it is asked under. */
+export interface PreviewContext {
+  request: Request;
+  world: PreviewWorld;
+}
+
+/* Why a row is not previewed: one sentence per cause, shared by the rows it covers. */
+const LINEUP_HANDOFF = "answered before the registry by the lineup editor's hand-off, over the harness's real models.json";
+const ADD_AGENT_WRITE = "part of the Add agent flow, which writes a real checkout, its config PR or its tracker labels";
+const ROLE_CONFIG_WRITE = "a role's config is written to a real checkout through a config PR";
+const CONFIG_WRITE = "writes a real project's config through a config PR";
+const EVAL_WRITE = "runs trials or edits a real checkout's eval cases and experiment logs";
+const HOST_PROCESS = "runs a process on the real host";
+const HOST_WRITE = "writes the real host's project registry or disk";
+const CREDENTIAL_WRITE = "tests or saves a real credential or sign-in on this host";
+const AUTOMATIONS_WRITE = "the automations are the real host's, written through automations.ts";
+const REMOTE_ONLY_WRITE = "remote-only: the hosted function's intake login";
+
+/** The canned refusal a `ControlRouteError` is answered with; any other error propagates, as production's does. */
+function refusalOf(error: unknown): RouteRefusal {
+  if (error instanceof ControlRouteError) return { status: error.status, error: error.name, message: error.message };
+  throw error;
+}
+
+/**
+ * A lifecycle command's body through its row's own parser, so a malformed
+ * request gets production's 400 before any loop lookup; then the loop it names.
+ */
+async function commandOf({ row, context }: RouteRequest<PreviewContext>): Promise<{ loop: FakeLoop; body: DispatchRequest } | RouteRefusal> {
+  // Unreachable: only command rows are handed here.
+  if (row.kind !== "command") return { status: 404, error: "not found" };
+  let body: DispatchRequest;
+  try {
+    // Every command parser returns at least `loop`; only control's carries the rest.
+    body = row.parse(await readBody(context.request)) as DispatchRequest;
+  } catch (error) {
+    return refusalOf(error);
+  }
+  const loop = context.world.loops.get(body.loop);
+  if (!loop) return { status: 404, error: "UnknownLoop", message: `no loop '${body.loop}' in the roster` };
+  return { loop, body };
+}
+
+/** A path loop the canned world does not have: the 404 the per-loop routes always answered. */
+const NO_SUCH_LOOP: RouteRefusal = { status: 404, error: "not found", message: "no such loop" };
+
+/** A streamed `Response` as a row's answer: its status, headers and body stream. */
+const streamed = (response: Response): { status: number; headers: Record<string, string>; body: ReadableStream<Uint8Array> | null } => ({
+  status: response.status,
+  headers: Object.fromEntries(response.headers.entries()),
+  body: response.body,
+});
+
+/** A dispatched answer as a `Response`: JSON through `json` (pretty-printed, no-store), a string, stream or no body as it is. */
+function respond(status: number, headers: Record<string, string>, body: unknown): Response {
+  if (body === null || typeof body === "string" || body instanceof ReadableStream) return new Response(body, { status, headers });
+  const response = json(body, status);
+  for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
+  return response;
+}
 
 export interface PreviewRouterDeps {
   /** The current build, read on every request because the live rebuild swaps it. */
@@ -1849,6 +1911,20 @@ function cannedSleep(): ProjectSleepAdapter {
     sleep: async (why, until) => (view = view.asleep ? view : { asleep: true, since: new Date().toISOString(), why, by: "dashboard", until, problem: null }),
     wake: async () => (view = awake),
   };
+}
+
+/**
+ * One in-memory sleep per project, keyed by the registered path the
+ * composition hands the sleep factory: putting one to sleep leaves the others
+ * awake, and every composed server (one per router) sees the same state.
+ */
+const sleepsByRoot = new Map<string, ProjectSleepAdapter>();
+function sleepOf(root: string): ProjectSleepAdapter {
+  const known = sleepsByRoot.get(root);
+  if (known !== undefined) return known;
+  const made = cannedSleep();
+  sleepsByRoot.set(root, made);
+  return made;
 }
 
 /**
@@ -1887,25 +1963,32 @@ function worldHealth(world: PreviewWorld): ProjectHealthView {
   return projectHealth(world.project.id, loops, new Date().toISOString());
 }
 
-/** The preview's request handler, with nothing built, watched or served behind it. */
-export function createPreviewRouter(deps: PreviewRouterDeps): (request: Request) => Promise<Response> {
+/** The preview's request handler, with nothing built, watched or served behind it; `decisions` is its answer to every registry row. */
+export function createPreviewRouter(
+  deps: PreviewRouterDeps,
+): ((request: Request) => Promise<Response>) & { readonly decisions: PreviewDecisions<PreviewContext> } {
   const composed = composeServer(previewServerDeps());
-  // One in-memory sleep per project, so putting one to sleep leaves the others awake.
-  const sleeps = new Map(WORLDS.map((world) => [world.project.id, cannedSleep()]));
   // The host settings, held in memory like the sleep: the preview writes no
   // file under the operator's real config home.
   let hostSettings: HostSettingsView = { version: 1, timeZone: null };
   // Asked as the project's scoped path on loopback: the page may be opened on
   // a Tailscale address the composed server's Host check does not know, and
-  // the preview's own front layer has already checked the scope.
-  const forward = (world: PreviewWorld, pathname: string, request: Request, search = ""): Promise<Response> =>
-    composed.fetch(
+  // the preview's own front layer has already checked the scope. A write
+  // carries its body and content type, and no Origin: the composed server's
+  // same-site check is the preview's front layer's to make, not this hop's.
+  const forward = async (world: PreviewWorld, pathname: string, request: Request, search = ""): Promise<Response> => {
+    const write = request.method !== "GET" && request.method !== "HEAD";
+    const type = request.headers.get("content-type");
+    return composed.fetch(
       new Request(`http://127.0.0.1/api/p/${encodeURIComponent(world.project.id)}${pathname.slice("/api".length)}${search}`, {
         method: request.method,
+        ...(write ? { body: await request.arrayBuffer() } : {}),
+        ...(write && type !== null ? { headers: { "content-type": type } } : {}),
       }),
     );
-  // A failed composed read is the server's error, not a dashboard: the records
-  // routes must report it rather than read `{ error }` as loops.
+  };
+  // A failed composed read is the server's error, not a dashboard: the change
+  // stream must report it rather than read `{ error }` as loops.
   const dashboard = async (world: PreviewWorld): Promise<Dashboard> => {
     const response = await forward(world, "/api/dashboard", new Request("http://127.0.0.1/"));
     if (!response.ok) throw new Error(`the composed /api/dashboard answered ${response.status}: ${await response.text()}`);
@@ -1915,47 +1998,283 @@ export function createPreviewRouter(deps: PreviewRouterDeps): (request: Request)
   // composed read; each made on its first `/api/stream` and nudged, with every
   // other router's, by the mutations.
   const hubs = new Map<string, SnapshotHub>();
-  return async (request) => {
-    const url = new URL(request.url);
-    // The host's settings are the machine's, not a project's: unscoped.
-    if (url.pathname === HOST_SETTINGS_PATH) {
-      if (request.method === "GET") return json(hostSettings);
-      if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "GET, POST" } });
+  const hubOf = (world: PreviewWorld): SnapshotHub => {
+    const project = world.project.id;
+    const known = hubs.get(project);
+    if (known !== undefined) return known;
+    const made = createSnapshotHub({ compute: () => dashboard(world), watchTargets: () => [], debounceMs: 50, minIntervalMs: 250 });
+    previewHubs.add(made);
+    made.onClose(() => {
+      previewHubs.delete(made);
+      if (hubs.get(project) === made) hubs.delete(project);
+    });
+    hubs.set(project, made);
+    return made;
+  };
+
+  const decisions: PreviewDecisions<PreviewContext> = {
+    /* ---- the project list and the host's settings: global, canned */
+    "GET /api/projects": () => ({ body: { projects: WORLDS.map((world) => world.project) } }),
+    // As the real server: the selected project is left out, its full snapshot is already polled.
+    "GET /api/projects/health": ({ search }) => {
+      const selected = search.get("selected");
+      return { body: { selected, projects: WORLDS.filter((world) => world.project.id !== selected).map(worldHealth) } };
+    },
+    "POST /api/projects": notPreviewed(HOST_WRITE),
+    "POST /api/projects/remove": notPreviewed(HOST_WRITE),
+    "POST /api/projects/pick-folder": notPreviewed(HOST_PROCESS),
+    "GET /api/github/repos": notPreviewed("lists real GitHub repositories through gh"),
+    "GET /api/projects/sources": notPreviewed("scans the real host's folders for git checkouts"),
+    // Held in memory, so the time-zone setting can be tried without writing the real config home.
+    "GET /api/host-settings": () => ({ body: hostSettings }),
+    "POST /api/host-settings": async ({ context }) => {
       try {
-        const asked = parseHostSettingsRequest(await readBody(request));
+        const asked = parseHostSettingsRequest(await readBody(context.request));
         const timeZone = asked.timeZone === null ? null : canonicalTimeZone(asked.timeZone);
         if (asked.timeZone !== null && timeZone === null) throw invalid(`'${asked.timeZone}' is not a known time zone`);
         hostSettings = { version: 1, timeZone };
-        return json(hostSettings);
+        return { body: hostSettings };
       } catch (error) {
-        if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
-        throw error;
+        return refusalOf(error);
       }
+    },
+    "GET /api/automations": notPreviewed("the automations and their runs are the real host's, read through automations.ts"),
+    "POST /api/automations": notPreviewed(AUTOMATIONS_WRITE),
+    "POST /api/automations/remove": notPreviewed(AUTOMATIONS_WRITE),
+    "POST /api/automations/enabled": notPreviewed(AUTOMATIONS_WRITE),
+    "POST /api/automations/run": notPreviewed(AUTOMATIONS_WRITE),
+
+    /* ---- the loop reads: the real server's, over the canned snapshot */
+    "GET /api/loops": COMPOSED,
+    "GET /api/dashboard": COMPOSED,
+    "GET /api/ownership": COMPOSED,
+    "GET /api/frontier": COMPOSED,
+    "GET /api/loops/<loop>": COMPOSED,
+    // The records: the composed server reads them off `cannedRecords`, so a read mark sticks.
+    "GET /api/notifications": COMPOSED,
+    "POST /api/notifications/read": COMPOSED,
+    "GET /api/loops/<loop>/history": COMPOSED,
+    "GET /api/loops/<loop>/notifications": COMPOSED,
+    // The change stream reads the same composed snapshot the page does, so a
+    // pressed Approve reaches the sidebar the way it would on the machine.
+    "GET /api/stream": ({ context }) => streamed(streamResponse(hubOf(context.world), context.request.signal)),
+
+    /* ---- the canned loops' own reads */
+    // Every loop's control view at once, as the server's batched route (#615).
+    "GET /api/controls": ({ context }) => ({
+      body: { loops: Object.fromEntries([...context.world.loops].map(([name, loop]) => [name, loop.control])) },
+    }),
+    "GET /api/loops/<loop>/control": ({ params, context }) => {
+      const loop = context.world.loops.get(params.loop ?? "");
+      return loop === undefined ? NO_SUCH_LOOP : { body: loop.control };
+    },
+    "GET /api/loops/<loop>/checkout": ({ params, context }) => {
+      const loop = context.world.loops.get(params.loop ?? "");
+      return loop === undefined ? NO_SUCH_LOOP : { body: { loop: loop.name, checkout: checkout(loop) } };
+    },
+    "GET /api/loops/<loop>/output": ({ params, context }) => {
+      if (!context.world.loops.get(params.loop ?? "")) return NO_SUCH_LOOP;
+      return streamed(outputResponse(cannedOutput, context.request.signal));
+    },
+    "GET /api/usage": () => ({ body: usageReport() }),
+    "GET /api/setup": ({ context }) => ({ body: { project: context.world.project.id, status: "ready", baseBranch: "main", pr: null } }),
+    "GET /api/setup/defaults": notPreviewed("only under RALPH_PREVIEW_SETUP=1, when the project shows as not set up"),
+    "POST /api/setup": notPreviewed(CONFIG_WRITE),
+
+    /* ---- the five lifecycle commands: production's parsers, the in-memory loops */
+    "POST /api/control": async (request) => {
+      const asked = await commandOf(request);
+      if ("error" in asked) return asked;
+      return { body: control(asked.loop, asked.body.action, asked.body.issue ?? null, asked.body.phase ?? null) };
+    },
+    "POST /api/start": async (request) => {
+      const asked = await commandOf(request);
+      return "error" in asked ? asked : { body: start(asked.loop) };
+    },
+    "POST /api/restart": async (request) => {
+      const asked = await commandOf(request);
+      return "error" in asked ? asked : { body: restart(asked.loop) };
+    },
+    "POST /api/stop-now": async (request) => {
+      const asked = await commandOf(request);
+      return "error" in asked ? asked : { body: stopNow(asked.loop) };
+    },
+    "POST /api/resume-work": async (request) => {
+      const asked = await commandOf(request);
+      return "error" in asked ? asked : { body: resumeWork(asked.loop) };
+    },
+
+    // A Settings proposal (9B) answers a made-up PR after the production
+    // parser accepts it, so the remote page's relayed proposal shows its
+    // outcome; nothing is pushed.
+    "POST /api/settings/project": async ({ context }) => {
+      try {
+        parseProjectEdit(await readBody(context.request));
+      } catch (error) {
+        return refusalOf(error);
+      }
+      return {
+        body: {
+          outcome: "proposed",
+          pr: { url: "https://github.com/example-org/acme-app/pull/1", branch: "ralph-roster/project-settings-preview", state: "open" },
+          warnings: [],
+        },
+      };
+    },
+    "POST /api/doctor": async ({ context }) => {
+      const body = (await context.request.json()) as { loop: string; action?: string; check?: string; repair?: string };
+      return { body: cannedDoctor(body.loop, body) };
+    },
+
+    /* ---- held in memory or canned behind the composed server's own routes */
+    // The Sleep project toggle: the composed route over `sleepOf`'s in-memory sleep.
+    "GET /api/sleep": COMPOSED,
+    "POST /api/sleep": COMPOSED,
+    // File ticket: the composed route over a canned filer that answers a made-up issue after a beat.
+    "POST /api/learnings/file": COMPOSED,
+
+    /* ---- the unblocker chat: in memory (`preview-chat.ts`) */
+    ...chat.rows,
+
+    /* ---- the lineup editor's rows, handed off before dispatch */
+    "GET /api/lineup": notPreviewed(LINEUP_HANDOFF),
+    "GET /api/roots": notPreviewed(LINEUP_HANDOFF),
+    "GET /api/lineup/catalog": notPreviewed(LINEUP_HANDOFF),
+    "GET /api/lineup/updates": notPreviewed(LINEUP_HANDOFF),
+    "POST /api/lineup/preview": notPreviewed(LINEUP_HANDOFF),
+    "POST /api/lineup/edit": notPreviewed(LINEUP_HANDOFF),
+    "POST /api/lineup/save": notPreviewed(LINEUP_HANDOFF),
+    "POST /api/lineup/updates/answer": notPreviewed(LINEUP_HANDOFF),
+
+    /* ---- the agents: a real checkout's roster and its Add agent flow */
+    "GET /api/agents": notPreviewed("the agent roster is the real server's; the preview has no Add agent flow"),
+    "POST /api/agents": notPreviewed(ADD_AGENT_WRITE),
+    "POST /api/agents/start": notPreviewed(HOST_PROCESS),
+    "GET /api/agents/guide": notPreviewed("part of the Add agent flow, local server only"),
+    "GET /api/agents/preflight": notPreviewed("part of the Add agent flow, local server only"),
+    "GET /api/agents/progress": notPreviewed("part of the Add agent flow, local server only"),
+    "GET /api/agents/verifier": notPreviewed("the verifier role's config is read from a real checkout"),
+    "POST /api/agents/verifier": notPreviewed(ROLE_CONFIG_WRITE),
+    "GET /api/agents/sentinel": notPreviewed("the sentinel role's config is read from a real checkout"),
+    "POST /api/agents/sentinel": notPreviewed(ROLE_CONFIG_WRITE),
+    "GET /api/agents/reviewer": notPreviewed("the reviewer role's config is read from a real checkout"),
+    "POST /api/agents/reviewer": notPreviewed(ROLE_CONFIG_WRITE),
+    "POST /api/agents/delete": notPreviewed(ADD_AGENT_WRITE),
+    "POST /api/agents/merge": notPreviewed(ADD_AGENT_WRITE),
+    "POST /api/agents/labels": notPreviewed(ADD_AGENT_WRITE),
+    "POST /api/agents/roster-pr": notPreviewed(ADD_AGENT_WRITE),
+    "POST /api/agents/checkout": notPreviewed(ADD_AGENT_WRITE),
+    "POST /api/agents/setup": notPreviewed(ADD_AGENT_WRITE),
+
+    /* ---- a real checkout's config and its Settings */
+    "GET /api/jav": notPreviewed("the jav editor reads a real project's config"),
+    "POST /api/jav/save": notPreviewed(CONFIG_WRITE),
+    "GET /api/settings": notPreviewed("the Settings overview reads a real checkout's config and worktrees"),
+    "GET /api/settings/prompts": notPreviewed("the Prompts section reads a real checkout's fragments and renders its prompts"),
+    "GET /api/settings/gates/run": notPreviewed("a gate run executes on the real host, local server only"),
+    "POST /api/settings/gates/run": notPreviewed(HOST_PROCESS),
+    "POST /api/settings/gates/stop": notPreviewed(HOST_PROCESS),
+    "GET /api/settings/suggestions": notPreviewed("the suggestions read a real checkout's package.json and the repository's checks"),
+    "POST /api/settings/worktrees": notPreviewed(HOST_WRITE),
+    "GET /api/settings/worktrees/check": notPreviewed("a folder is judged against the real host's registry and disk"),
+    "POST /api/settings/worktrees/cleanup": notPreviewed(HOST_WRITE),
+    "POST /api/setup/validate": notPreviewed(HOST_PROCESS),
+    "POST /api/setup/tracker/test": notPreviewed(CREDENTIAL_WRITE),
+    "POST /api/setup/tracker/save": notPreviewed(CREDENTIAL_WRITE),
+    "POST /api/setup/tracker/remove": notPreviewed(CREDENTIAL_WRITE),
+    "POST /api/setup/secrets/test": notPreviewed(CREDENTIAL_WRITE),
+    "GET /api/sentinel": notPreviewed("the Sentinel panel reads a real checkout's config and the sentinel's issue store"),
+    "GET /api/reviewer": notPreviewed("the Reviewer panel reads a real checkout's config and the reviewer's pull store"),
+
+    /* ---- the host's credentials */
+    "GET /api/claude-accounts": notPreviewed("the host's Claude accounts are read off the real machine"),
+    "POST /api/claude-accounts": notPreviewed(CREDENTIAL_WRITE),
+    "GET /api/connectors": notPreviewed("reads this host's real credentials and sign-ins"),
+    "POST /api/connectors/test": notPreviewed(CREDENTIAL_WRITE),
+    "POST /api/connectors/save": notPreviewed(CREDENTIAL_WRITE),
+    "POST /api/connectors/remove": notPreviewed(CREDENTIAL_WRITE),
+    "POST /api/settings/connector": notPreviewed(CREDENTIAL_WRITE),
+
+    /* ---- the evals: a real checkout's experiments */
+    "GET /api/evals": notPreviewed("the Evals tab reads a real checkout's experiment logs"),
+    "GET /api/evals/patches": notPreviewed("the relayed trials' patches are a real checkout's, read for the hosted page"),
+    "GET /api/evals/patch": notPreviewed("a trial's patch is read off the real host, or from a relayed snapshot on the hosted page"),
+    "GET /api/evals/set": notPreviewed("the Test set is a real checkout's committed case files"),
+    "GET /api/evals/set/case": notPreviewed("a case's notes are graded-only and read off the real host, local server only"),
+    "GET /api/evals/suggestions": notPreviewed("the suggestions are a real checkout's merged PRs, read through gh and the tracker"),
+    "GET /api/evals/inbox": notPreviewed("the recommended-runs inbox is a real checkout's experiment logs"),
+    "GET /api/evals/proposals": notPreviewed("the improver's proposals are a real checkout's experiment logs"),
+    "POST /api/evals/start": notPreviewed(EVAL_WRITE),
+    "POST /api/evals/stop": notPreviewed(EVAL_WRITE),
+    "POST /api/evals/set/add": notPreviewed(EVAL_WRITE),
+    "POST /api/evals/set/edit": notPreviewed(EVAL_WRITE),
+    "POST /api/evals/set/retire": notPreviewed(EVAL_WRITE),
+    "POST /api/evals/set/check": notPreviewed(EVAL_WRITE),
+    "POST /api/evals/set/keep": notPreviewed(EVAL_WRITE),
+    "POST /api/evals/set/calibrate": notPreviewed(EVAL_WRITE),
+    "POST /api/evals/inbox/add": notPreviewed(EVAL_WRITE),
+    "POST /api/evals/inbox/start": notPreviewed(EVAL_WRITE),
+    "POST /api/evals/inbox/dismiss": notPreviewed(EVAL_WRITE),
+    "POST /api/evals/improve/propose": notPreviewed(EVAL_WRITE),
+    "POST /api/evals/proposals/open-pr": notPreviewed(EVAL_WRITE),
+
+    /* ---- reads through the tracker or gh */
+    "GET /api/labels": notPreviewed("reads the tracker's real labels"),
+    "GET /api/pull": notPreviewed("reads one real PR through gh"),
+    "GET /api/pull/diff": notPreviewed("reads one real PR's patch through gh"),
+    "GET /api/ticket": notPreviewed("reads one real ticket through the project's tracker"),
+
+    /* ---- the hosted function's own routes */
+    "GET /api/bridge": notPreviewed("remote-only: the hosted function's bridge status"),
+    "GET /api/versions": notPreviewed("remote-only: the hosted function's version-wait for the remote page"),
+    "GET /api/intake": notPreviewed("the intake view is the hosted dashboard's"),
+    "GET /api/intake/metrics": notPreviewed("remote-only: the hosted intake metrics"),
+    "GET /api/intake/session": notPreviewed("remote-only: the hosted intake login session"),
+    "POST /api/intake/login": notPreviewed(REMOTE_ONLY_WRITE),
+    "POST /api/intake/logout": notPreviewed(REMOTE_ONLY_WRITE),
+    "GET /api/commands/<id>": notPreviewed("remote-only: a relayed command's status lives on the hosted function"),
+  };
+  const world = previewWorld(decisions);
+
+  /** A registry path's answer: the row's canned handler, the composed server, or the fall-through 404. */
+  const dispatch = async (request: Request, project: PreviewWorld, pathname: string, url: URL, scoped: boolean): Promise<Response> => {
+    const context: PreviewContext = { request, world: project };
+    const ask = (scope: "global" | "project") =>
+      dispatchRoute(world, { method: request.method, unscopedPath: pathname, scope, search: url.searchParams, context });
+    // An unscoped path is a global row's, or else the default project's, as it always was.
+    let routed: Awaited<ReturnType<typeof ask>>;
+    try {
+      routed = await ask(scoped ? "project" : "global");
+      if (routed.kind === "not-found" && !scoped) routed = await ask("project");
+    } catch (error) {
+      // A malformed escape in a path segment (`/api/commands/%E0`): the
+      // dispatcher's decoder throws, and the preview answers the 404 it
+      // always gave such a path rather than a crashed request.
+      if (error instanceof URIError) return json({ error: "not found" }, 404);
+      throw error;
     }
+    if (routed.kind === "answer") return respond(routed.status, routed.headers, routed.body);
+    if (routed.kind === "fall-through" && decisionKind(decisions[routeIdOf(routed.row)]) === "composed") {
+      return forward(project, pathname, request, url.search);
+    }
+    return json({ error: "not found" }, 404);
+  };
+
+  const handler = async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
     // Several canned projects. The shell lands on `/p/<id>/` and asks for
     // every API path under `/api/p/<id>/`; an unscoped path is the default
     // project's, as it always was.
-    if (url.pathname === "/api/projects") return json({ projects: WORLDS.map((world) => world.project) } satisfies ProjectsView);
-    if (url.pathname === "/api/projects/health") {
-      // As the real server: the selected project is left out, its full snapshot is already polled.
-      const selected = url.searchParams.get("selected");
-      return json({
-        selected,
-        projects: WORLDS.filter((world) => world.project.id !== selected).map(worldHealth),
-      } satisfies ProjectsHealthView);
-    }
     const scopedPage = SCOPED_PAGE_PATH.exec(url.pathname);
     const scopedApi = SCOPED_API_PATH.exec(url.pathname);
     const scope = scopedPage?.[1] ?? scopedApi?.[1] ?? null;
     const world = scope === null ? PREVIEW_WORLD : worldById(decodeURIComponent(scope));
     if (world === undefined) return json({ error: "UnknownProject", message: `no project '${scope}'` }, 404);
-    const loops = world.loops;
     const pathname = scopedPage !== null ? (scopedPage[2] ?? "/") : scopedApi !== null ? `/api${scopedApi[2] ?? ""}` : url.pathname;
     if (deps.setupPreview) {
       const setup = previewSetup(world.project.id, pathname, request.method);
       if (setup !== null) return setup;
     }
-    if (pathname === "/api/setup") return json({ project: world.project.id, status: "ready", baseBranch: "main", pr: null } satisfies ProjectSetupView);
     // The lineup handler reads its own path off the request, so it is handed the unscoped one.
     if (isLineupPath(pathname)) return deps.lineup(pathname === url.pathname ? request : new Request(new URL(`${pathname}${url.search}`, url), request));
     const { shell, version } = deps.shell();
@@ -1967,109 +2286,10 @@ export function createPreviewRouter(deps: PreviewRouterDeps): (request: Request)
     }
     const asset = shell.assets.get(pathname);
     if (asset !== undefined) return new Response(asset.body, { headers: { "content-type": asset.type } });
-    // The change stream reads the same composed snapshot the page does, so a
-    // pressed Approve reaches the sidebar the way it would on the machine.
-    if (pathname === "/api/stream" && request.method === "GET") {
-      const project = world.project.id;
-      let hub = hubs.get(project);
-      if (hub === undefined) {
-        const made = createSnapshotHub({ compute: () => dashboard(world), watchTargets: () => [], debounceMs: 50, minIntervalMs: 250 });
-        previewHubs.add(made);
-        made.onClose(() => {
-          previewHubs.delete(made);
-          if (hubs.get(project) === made) hubs.delete(project);
-        });
-        hubs.set(project, made);
-        hub = made;
-      }
-      return streamResponse(hub, request.signal);
-    }
-    // The loop reads are the real server's, over the canned snapshot.
-    if (isComposedRead(pathname)) return forward(world, pathname, request, url.search);
-    const slept = await handleProjectSleepRoute(request, pathname, sleeps.get(world.project.id)!);
-    if (slept !== null) return slept;
-    // File ticket answers a made-up issue after a beat, so its pending state shows; nothing is filed.
-    const filed = await handleLearningsFileRoute(request, pathname, {
-      file: async (slug) => {
-        await new Promise((done) => setTimeout(done, 600));
-        return { slug, url: `https://github.com/felipearos/loggd/issues/${3000 + (slug.length % 97)}`, problem: null };
-      },
-    });
-    if (filed !== null) return filed;
-    // Every loop's control view at once, as the server's batched route (#615).
-    if (pathname === "/api/controls") {
-      return json({ loops: Object.fromEntries([...loops].map(([name, loop]) => [name, loop.control])) } satisfies ControlsView);
-    }
-    if (pathname === "/api/usage") return json(usageReport());
-    if (isRecordsPath(pathname)) {
-      const routed = await handleRecordsRoute(request, pathname, {
-        records: cannedRecords,
-        dashboard: () => dashboard(world),
-        now: () => new Date(),
-      });
-      if (routed !== null) return routed;
-    }
-
-    // Only the five lifecycle commands are canned here; the table's other command
-    // rows (mark-read, agent-start) are the records routes' or not previewed.
-    if (request.method === "POST" && ["/api/control", "/api/start", "/api/restart", "/api/stop-now", "/api/resume-work"].includes(pathname)) {
-      // The body goes through the parser the route table names for this path,
-      // so a malformed request gets production's 400 before any loop lookup.
-      const row = matchRoute(pathname, "project")?.rows.find(
-        (entry): entry is Extract<RouteRow, { kind: "command" }> => entry.method === "POST" && entry.kind === "command",
-      );
-      if (row === undefined) return json({ error: "not found" }, 404);
-      let body: DispatchRequest;
-      try {
-        // Every command parser returns at least `loop`; only control's carries the rest.
-        body = row.parse(await readBody(request)) as DispatchRequest;
-      } catch (error) {
-        if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
-        throw error;
-      }
-      const loop = loops.get(body.loop);
-      if (!loop) return json({ error: "UnknownLoop", message: `no loop '${body.loop}' in the roster` }, 404);
-      if (pathname === "/api/start") return json(start(loop));
-      if (pathname === "/api/restart") return json(restart(loop));
-      if (pathname === "/api/stop-now") return json(stopNow(loop));
-      if (pathname === "/api/resume-work") return json(resumeWork(loop));
-      return json(control(loop, body.action, body.issue ?? null, body.phase ?? null));
-    }
-    // A Settings proposal (9B) answers a made-up PR after the production
-    // parser accepts it, so the remote page's relayed proposal shows its
-    // outcome; nothing is pushed.
-    if (request.method === "POST" && pathname === "/api/settings/project") {
-      try {
-        parseProjectEdit(await readBody(request));
-      } catch (error) {
-        if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
-        throw error;
-      }
-      return json({
-        outcome: "proposed",
-        pr: { url: "https://github.com/example-org/acme-app/pull/1", branch: "ralph-roster/project-settings-preview", state: "open" },
-        warnings: [],
-      } satisfies ProposeProjectResult);
-    }
-    const perLoop = pathname.match(/^\/api\/loops\/([^/]+)\/(control|checkout)$/);
-    if (perLoop) {
-      const loop = loops.get(decodeURIComponent(perLoop[1]!));
-      if (!loop) return json({ error: "not found", message: "no such loop" }, 404);
-      return perLoop[2] === "control" ? json(loop.control) : json({ loop: loop.name, checkout: checkout(loop) });
-    }
-    const chatted = await chat(request, pathname);
-    if (chatted !== null) return chatted;
-    if (request.method === "POST" && pathname === "/api/doctor") {
-      const body = (await request.json()) as { loop: string; action?: string; check?: string; repair?: string };
-      return json(cannedDoctor(body.loop, body));
-    }
-    const output = OUTPUT_PATH.exec(pathname);
-    if (output) {
-      if (!loops.get(decodeURIComponent(output[1]!))) return json({ error: "not found", message: "no such loop" }, 404);
-      return outputResponse(cannedOutput, request.signal);
-    }
-    return json({ error: "not found" }, 404);
+    if (!pathname.startsWith("/api/")) return json({ error: "not found" }, 404);
+    return dispatch(request, world, pathname, url, scopedApi !== null);
   };
+  return Object.assign(handler, { decisions });
 }
 
 // Only a run builds, watches and listens: importing the router from a test must not.
