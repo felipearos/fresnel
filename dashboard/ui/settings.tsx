@@ -81,7 +81,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { Answer, Confirming, RemoveProject, shown, type Said } from "./agents";
+import { Answer, Confirming, readAnswer, RemoveProject, saidOf, type Said } from "./agents";
 import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
 import { isRemote } from "./api";
@@ -89,6 +89,7 @@ import { CommandNotice, useCommand, useCommandAvailability } from "./command";
 import type { CommandError, CommandPath } from "./command-model";
 import { ConnectorsPage } from "./connectors";
 import { useFormDraft } from "./form-draft";
+import { settleWrite } from "./form-draft-session";
 import { FormSection, SettingsHeading } from "./form-section";
 import { reportSectionChanges } from "./settings-changes";
 import { projectSection, type ProjectSectionId } from "./settings-sections";
@@ -1504,12 +1505,10 @@ function CleanUpWorktrees({ view, reload }: { view: ProjectSettingsView; reload:
                   const paths = candidates.map((candidate) => candidate.path);
                   const result = await command.send<CleanUpWorktreesResult>({ paths, confirm: true });
                   setBusy(false);
-                  if (!result.ok) {
-                    setFailure(shown(result.error));
-                    return;
-                  }
-                  if (result.value !== null) setOutcome(cleanUpOutcome(result.value, paths));
-                  reload();
+                  // The shared settle step (#336): the list is re-read whatever the answer.
+                  const settled = settleWrite(result, readAnswer<CleanUpWorktreesResult>, reload);
+                  setFailure(saidOf(settled, () => null));
+                  if (settled?.ok) setOutcome(cleanUpOutcome(settled.answer, paths));
                 }}
               />
             )}
