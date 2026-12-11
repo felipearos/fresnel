@@ -25,9 +25,18 @@ describe("splitParentOf", () => {
     expect(splitParentOf("<!-- ralph:triage-op id=create-4252-x -->\n\n## Parent\n\n#4244\n")).toBe(4252);
   });
 
-  it("falls back to a Split from line", () => {
-    expect(splitParentOf("Some text\nSplit from #77.\n")).toBe(77);
-    expect(splitParentOf("split from #78")).toBe(78);
+  it("reads the Split from line of a triager-created child", () => {
+    expect(splitParentOf("<!-- ralph:triage-op id=n1 -->\n\nSplit from #77.\n")).toBe(77);
+    expect(splitParentOf("<!-- ralph:triage-op id=n1 -->\nsplit from #78 (oversize)")).toBe(78);
+  });
+
+  it("prefers the apply's Split from line to the op id's number", () => {
+    // The model named its ops by position; the stamp names the real spec.
+    expect(splitParentOf("<!-- ralph:triage-op id=create-1-server -->\n\nSplit from #4300.\n\n## Parent\n\n#4244\n")).toBe(4300);
+  });
+
+  it("ignores a Split from line in a body the triager did not create", () => {
+    expect(splitParentOf("Split from #77.\n")).toBeNull();
   });
 
   it("is null for a plain body", () => {
@@ -78,6 +87,17 @@ describe("planSplitSpecs", () => {
     expect(plan.close).toEqual([]);
   });
 
+  it("keeps a spec an open issue names under ## Parent, though it is no recorded child", () => {
+    const handAdded = openIssue(13, { body: "## Parent\n\n#10\n\nA slice a person added." });
+    const plan = planSplitSpecs({ open: [spec(10), handAdded], closed: [closedIssue(11, child(10))], drainedClosed: new Set() });
+    expect(plan.close).toEqual([]);
+  });
+
+  it("leaves alone an open spec a person reopened with spec-drained still on", () => {
+    const plan = planSplitSpecs({ open: [spec(10, ["spec", SPEC_DRAINED_LABEL])], closed: [closedIssue(11, child(10))], drainedClosed: new Set() });
+    expect(plan.close).toEqual([]);
+  });
+
   it("reopens a drained spec when a child is open", () => {
     const plan = planSplitSpecs({
       open: [openIssue(12, { body: child(10) })],
@@ -123,6 +143,48 @@ describe("splitSpecPass", () => {
     expect(lines.some((line) => line.startsWith("split-specs: closed #10"))).toBe(true);
   });
 
+  it("does not comment again when an earlier pass commented but failed to close", async () => {
+    const tracker = seeded();
+    const done = tracker.done.bind(tracker);
+    tracker.done = async () => {
+      throw new Error("close refused");
+    };
+    await splitSpecPass({ tracker, log: () => {} });
+    tracker.done = done;
+    await splitSpecPass({ tracker, log: () => {} });
+
+    const spec = await tracker.issue(10);
+    expect(spec.state).toBe("closed");
+    expect(spec.comments.filter((comment) => comment.body.includes("<!-- ralph:split-spec closed -->"))).toHaveLength(1);
+  });
+
+  it("closes nothing when the spec-drained label cannot be created", async () => {
+    const tracker = seeded();
+    tracker.ensureLabels = async (labels) => ({ created: [], missing: [...labels] });
+    const lines: string[] = [];
+    await splitSpecPass({ tracker, log: (line) => lines.push(line) });
+    expect((await tracker.issue(10)).state).toBe("open");
+    expect(lines.some((line) => line.includes("could not create label"))).toBe(true);
+  });
+
+  it("does not close a spec assigned between planning and writing", async () => {
+    const tracker = seeded();
+    const live = tracker.live.bind(tracker);
+    tracker.live = async (number) => (number === 10 ? { ...(await live(number)), assignees: ["acme-dev"] } : live(number));
+    await splitSpecPass({ tracker, log: () => {} });
+    expect((await tracker.issue(10)).state).toBe("open");
+  });
+
+  it("reads the closed census from the reader it is given", async () => {
+    const tracker = seeded();
+    tracker.closedIssues = async () => {
+      throw new Error("the full read must not run");
+    };
+    const census = await seeded().closedIssues();
+    await splitSpecPass({ tracker, log: () => {}, closedIssues: async () => census });
+    expect((await tracker.issue(10)).state).toBe("closed");
+  });
+
   it("does not close a spec when a child reopened between planning and writing", async () => {
     const tracker = seeded();
     const live = tracker.live.bind(tracker);
@@ -132,7 +194,7 @@ describe("splitSpecPass", () => {
     await splitSpecPass({ tracker, log: (line) => lines.push(line) });
 
     expect((await tracker.issue(10)).state).toBe("open");
-    expect(tracker.writes.filter((write) => write.includes(" 10"))).toEqual([]);
+    expect(tracker.writes.filter((write) => / 10\b/.test(write))).toEqual([]);
     expect(lines.some((line) => line.includes("skipped #10"))).toBe(true);
   });
 

@@ -38,6 +38,8 @@ import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, triageRules, type ProjectConfig, type TriageJira } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { push, type NotificationKind } from "../loop/push-notification";
+import { closedCensusPath, fileClosedCensusStore } from "../tracker/closed-census";
+import { createGithubTracker } from "../tracker/github";
 import { createTracker, TrackerUnavailableError, type Tracker } from "../tracker/index";
 import { writeSpacingMs } from "./triage-apply";
 import { handOff, pendingHandoffs, type HandoffResult } from "./handoff";
@@ -307,7 +309,21 @@ function wireSplitSpecs(root: string, config: ProjectConfig, env: NodeJS.Process
         log(`${PREFIX}: the tracker is not connected, skipping the split-spec pass: ${error.message}`);
         return;
       }
-      await splitSpecPass({ tracker, log });
+      // On GitHub the closed census is read the way the frontier reads it:
+      // unpinned, through the same delta cache in git's common directory
+      // (#115), so the pass adds no full closed read. A tracker from
+      // createTracker carries no census store and would make the full one.
+      const closedIssues =
+        config.tracker.kind === "github"
+          ? () =>
+              createGithubTracker({
+                repo: "",
+                owner: "",
+                pinned: false,
+                closedCensus: fileClosedCensusStore(closedCensusPath(root)),
+              }).closedIssues()
+          : undefined;
+      await splitSpecPass({ tracker, log, ...(closedIssues === undefined ? {} : { closedIssues }) });
     },
     log,
   };
