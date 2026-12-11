@@ -8,21 +8,62 @@
  * the live route would have done that a simulation in a browser cannot, not
  * just that it is refused. A handler answers its row, typed by it (the page
  * reads are `pages.ts`'s `DEMO_PAGE_READS`, the world's `world-reads.ts`'s
- * `DEMO_WORLD_READS`), and the router dispatches it. `FALL_THROUGH` means
+ * `DEMO_WORLD_READS`, the loop controls `controls.ts`'s
+ * `DEMO_CONTROL_WRITES`), and the router dispatches it. `FALL_THROUGH` means
  * the row is still answered by `router.ts`'s own code; later tickets replace
  * each with a handler. The demo keeps its own decision type rather than
  * `RouteWorld` because a refusal here carries the visitor's reason, which
  * `NOT_SERVED` has no room for.
  *
- * Browser-safe: it imports the route table and the page and world handlers,
- * and only types from the router's side.
+ * Browser-safe: it imports the route table and the page, world and control
+ * handlers, and only types from the router's side.
  */
 import { FALL_THROUGH, type RouteHandler, type RouteId, type RouteRow } from "../route-table";
 import type { DemoPageContext } from "./page-context";
 import type { NotificationsView, PendingAgentView } from "../contracts";
 import { DEMO_PAGE_READS } from "./pages";
-import type { DemoProjectFacts } from "./world";
+import type { DemoCommand } from "./bad-day";
+import { DEMO_CONTROL_WRITES } from "./controls";
+import type { DemoEdit, DemoProjectFacts, DemoWorld } from "./world";
 import { DEMO_WORLD_READS } from "./world-reads";
+
+/**
+ * The router's simulated store, as the primitives a write needs: the store
+ * itself stays the router's, so a handler can only re-read it, read its logs
+ * and append to them, never swap the world under another write.
+ */
+export interface DemoLog {
+  /** Re-read the store: another tab may have written since the request began, and a write must land on its world. */
+  reload(nowMs: number): void;
+  /** The world's simulated ms at real ms `nowMs`, on the visitor's clock (paused, sped up, capped). */
+  simAt(nowMs: number): number;
+  /** Whether the world stands still (paused, or at the simulated cap): a Mark read then cannot date a stamp by the clock alone. */
+  standsStill(nowMs: number): boolean;
+  /** The world's seed, which the bad day's replay starts from. */
+  seed(): number;
+  /** The real ms the world began at, which names a fresh command key. */
+  origin(): number;
+  /** The operator's commands, oldest first: what the replay applies and a re-sent key is looked up in. */
+  commands(): readonly DemoCommand[];
+  /** Append one command and save the store, so it survives a reload. */
+  appendCommand(command: DemoCommand): void;
+  /** The operator's roster, onboarding and read-mark edits, oldest first. */
+  edits(): readonly DemoEdit[];
+  /** When the next edit is stamped: now, never before the newest edit, so the log stays in time order. */
+  editAt(nowMs: number): number;
+  /** Append one edit and save the store. */
+  appendEdit(edit: DemoEdit): void;
+  /** Replace the edit at `index` and save the store: a mark moved forward keeps its slot. */
+  replaceEdit(index: number, edit: DemoEdit): void;
+  /** The world at simulated ms `simMs`, with every command and edit the log holds: what a write is judged against. */
+  worldAt(simMs: number): DemoWorld;
+  /** One project's facts in `world` at real ms `nowMs`, CI health folded in; undefined for an id it does not hold. */
+  factsIn(world: DemoWorld, id: string, nowMs: number): DemoProjectFacts | undefined;
+  /** The simulated ms of the alert a page's Mark read stamp names, by the feed read the router served it in; null for a read it never served. */
+  servedMark(facts: DemoProjectFacts, loop: string, nowMs: number, throughMs: number): number | null;
+  /** The simulated ms a stamp names while the world stands still: the loop's oldest alert it can name, else the pause. */
+  pausedMark(facts: DemoProjectFacts, loop: string, elapsed: number, nowMs: number, throughMs: number): number;
+}
 
 /**
  * What a demo handler is called with, filled by the router. The accessors
@@ -44,6 +85,8 @@ export interface DemoContext {
   pending: () => PendingAgentView[];
   /** The project's merged alert feeds, remembered as served so a Mark read inverts its stamp by the read it came from. */
   feeds: () => NotificationsView;
+  /** The simulated store a write reads and appends to. */
+  log: DemoLog;
 }
 
 /** A row the demo refuses, with the visitor's reason. */
@@ -99,14 +142,14 @@ export const DEMO_DECISIONS: DemoDecisions = {
   ),
   "GET /api/stream": refuse("The live event stream comes from running loops; the demo's pages refresh from its simulated clock instead."),
   "GET /api/notifications": DEMO_WORLD_READS["GET /api/notifications"],
-  "POST /api/notifications/read": FALL_THROUGH,
+  "POST /api/notifications/read": DEMO_CONTROL_WRITES["POST /api/notifications/read"],
 
   // The loop controls (#103), answered on the bad day.
-  "POST /api/control": FALL_THROUGH,
-  "POST /api/start": FALL_THROUGH,
-  "POST /api/restart": FALL_THROUGH,
-  "POST /api/stop-now": FALL_THROUGH,
-  "POST /api/resume-work": FALL_THROUGH,
+  "POST /api/control": DEMO_CONTROL_WRITES["POST /api/control"],
+  "POST /api/start": DEMO_CONTROL_WRITES["POST /api/start"],
+  "POST /api/restart": DEMO_CONTROL_WRITES["POST /api/restart"],
+  "POST /api/stop-now": DEMO_CONTROL_WRITES["POST /api/stop-now"],
+  "POST /api/resume-work": DEMO_CONTROL_WRITES["POST /api/resume-work"],
   "GET /api/sleep": DEMO_WORLD_READS["GET /api/sleep"],
   "POST /api/sleep": refuse("Putting a project to sleep goes through the harness on the machine, and the demo's loops follow its script."),
 
@@ -115,7 +158,7 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "POST /api/agents": FALL_THROUGH,
   "POST /api/agents/delete": FALL_THROUGH,
   "GET /api/agents/preflight": DEMO_WORLD_READS["GET /api/agents/preflight"],
-  "POST /api/agents/start": FALL_THROUGH,
+  "POST /api/agents/start": DEMO_CONTROL_WRITES["POST /api/agents/start"],
   "GET /api/agents/guide": DEMO_PAGE_READS["GET /api/agents/guide"],
   "GET /api/agents/progress": DEMO_PAGE_READS["GET /api/agents/progress"],
   "GET /api/agents/verifier": DEMO_PAGE_READS["GET /api/agents/verifier"],

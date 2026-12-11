@@ -59,48 +59,32 @@
 import { foldCiHealth } from "../ci-health-fold";
 import {
   ControlRouteError,
-  dispatchFieldProblem,
   invalid,
   json,
   optionalText,
   parseAgentName,
-  parseMarkRead,
   readBody,
-  type DispatchRequest,
-  type RestartRequest,
-  type StopNowRequest,
 } from "../command-requests";
 import {
   CI_RETRY_PER_DAY_DEFAULT,
   GITHUB_REPO,
-  INTERRUPT_CHECKS,
   LOOP_ROLES,
   type AddAgentResult,
   type LoopRole,
   type AddProjectResult,
-  type ControlOutcome,
-  type ControlResult,
   type DeleteAgentResult,
   type FolderPickResult,
-  type MarkReadResult,
   type NotificationsView,
   type OnboardingRefusal,
   type PendingAgentView,
-  type RestartResult,
-  type ResumeWorkResult,
   type RosterPrView,
   type SecretsConnectReport,
   type SetupSubmitResult,
   type SetupValidation,
-  type StartOutcome,
-  type StartResult,
-  type StopNowOutcome,
-  type StopNowResult,
   type TrackerConnectReport,
   type TrackerRemoveResult,
   type TrackerSaveResult,
 } from "../contracts";
-import type { RecordedStop } from "../control-adapter";
 import { mergeFeeds, notificationFeed } from "../records";
 import {
   FALL_THROUGH,
@@ -117,9 +101,20 @@ import type { JsonObject, LineupPreview, LineupRead, LineupSave, ResolvedLineup 
 import { createDemoChat, type DemoChatPath } from "./chat";
 import { demoLineupIssues, demoLineupProblems, demoMergeProjectView, demoProjectView, demoReadsBlock, demoResolveLineup } from "./lineup";
 import { LINEUP_SCHEMAS } from "./lineup-rules";
-import { decisionOf, refusalReason, type DemoContext } from "./decisions";
-import { checkoutOf, DEMO_HOME, DEMO_LINEUP_ROOT, pageContextOf, passing, projectIdOfPath, worktreeOf } from "./world-reads";
-import { answerOf, BAD_DAY_ID, replayBadDay, type DemoAction, type DemoCommand } from "./bad-day";
+import {
+  CONTROLS_ELSEWHERE,
+  CREW_FIXED,
+  DEMO_MAX_COMMANDS,
+  DEMO_MAX_EDITS,
+  demoWorktree,
+  EDITS_FULL,
+  markStampOf,
+  readMarksOf,
+  SET_UP_FIRST,
+} from "./controls";
+import { decisionOf, refusalReason, type DemoContext, type DemoLog } from "./decisions";
+import { DEMO_HOME, DEMO_LINEUP_ROOT, pageContextOf, passing, projectIdOfPath, worktreeOf } from "./world-reads";
+import type { DemoCommand } from "./bad-day";
 import {
   advance,
   createWorld,
@@ -167,6 +162,9 @@ export const DEMO_CLOCK_PATH = "/api/demo/clock";
 /** The slowest and fastest whole speeds the clock runs at, in simulated ms per real ms. */
 export const DEMO_MIN_SPEED = 1;
 export const DEMO_MAX_SPEED = 60;
+
+// The log caps and the controls' refusal live with the control handlers (`controls.ts`); named here too, where the tests read them.
+export { CONTROLS_ELSEWHERE, DEMO_MAX_COMMANDS, DEMO_MAX_EDITS };
 
 /** Where the world began — its seed and the real ms it started at — and the operator's commands since. */
 interface Origin {
@@ -228,14 +226,6 @@ function clockOf(value: unknown, origin: number, nowMs: number, defaultSpeed: nu
   return { speed: speed as number, paused, anchorReal: Math.min(anchorReal, nowMs), anchorSim };
 }
 
-/**
- * The most commands a world takes: every read replays them all, so the log
- * bounds the work a poll does as the age cap bounds the time. Past it a
- * command is refused rather than the oldest dropped, since dropping one would
- * replay a different day (a release undone, a stop never sent).
- */
-export const DEMO_MAX_COMMANDS = 500;
-
 const isTextOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
 
 /**
@@ -258,9 +248,6 @@ function commandsOf(value: unknown): DemoCommand[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry) => commandOf(entry) ?? []).slice(0, DEMO_MAX_COMMANDS);
 }
-
-/** The most edits a world takes, for the same reason as `DEMO_MAX_COMMANDS`: every read replays them. */
-export const DEMO_MAX_EDITS = 500;
 
 /** The most coders (on the roster or waiting for Start) one demo project takes: replay cost grows with them. */
 export const DEMO_MAX_CODERS = 10;
@@ -382,16 +369,19 @@ function routeOf(pathname: string, scope: "global" | "project"): RouteMatch | nu
 const notInDemo = (row: Pick<RouteRow, "method" | "path">): Response =>
   json({ error: "NotInDemo", message: refusalReason(row) }, 501);
 const notFound = (): Response => json({ error: "not found" }, 404);
-const noLoop = (name: string): Response => json({ error: `no loop '${name}'` }, 404);
 
-/** A handler's answer as the live route answers it: a raw `Response` as it is, a refusal's `{ error }`, text or a stream as is, anything else (`null` too) the JSON `json()` spells. */
+/** A handler's answer as the live route answers it: a raw `Response` as it is, a refusal's `{ error }` (`{ error, message }` when it gives one), text or a stream as is, anything else (`null` too) the JSON `json()` spells. */
 function responseOf(answer: RouteAnswer<unknown> | RouteRefusal | RouteRaw): Response {
   const withHeaders = (response: Response, headers: Record<string, string> | undefined): Response => {
     for (const [name, value] of Object.entries(headers ?? {})) response.headers.set(name, value);
     return response;
   };
   if ("raw" in answer) return answer.raw;
-  if ("error" in answer) return withHeaders(json({ error: answer.error }, answer.status), answer.headers);
+  if ("error" in answer) {
+    // As `dispatchRoute`: a refusal's message is said beside its error, as the control routes' 4xx carry one.
+    const body = answer.message === undefined ? { error: answer.error } : { error: answer.error, message: answer.message };
+    return withHeaders(json(body, answer.status), answer.headers);
+  }
   const { body } = answer;
   const status = answer.status ?? 200;
   // Only text is sent as is, as the local server sends it: a JSON row may answer `null` (no frontier), which is JSON too.
@@ -399,16 +389,7 @@ function responseOf(answer: RouteAnswer<unknown> | RouteRefusal | RouteRaw): Res
   return withHeaders(json(body, status), answer.headers);
 }
 
-/** Why a control on any project but the bad day is refused. */
-export const CONTROLS_ELSEWHERE = "In the demo, loop controls act on legacy-portal: open it from the project rail.";
-/** Why a command past `DEMO_MAX_COMMANDS` is refused. */
-const LOG_FULL = "This demo world has taken all the commands it keeps: use Reset demo to start a fresh day.";
-/** Why an edit past `DEMO_MAX_EDITS` is refused. */
-const EDITS_FULL = "This demo world has taken all the changes it keeps: use Reset demo to start a fresh day.";
-/** Why Add agent and Delete agent are refused on `tiny-cli` and `legacy-portal`: their days are scripted around their crews. */
-const CREW_FIXED = "This demo project's crew is fixed; try acme-shop, storefront, pocket or ledger-api.";
 const CODERS_ONLY = "The demo adds coder agents only.";
-const SET_UP_FIRST = "Set the project up first.";
 
 /** `~` and `~/…` against the demo's home, as the live server's `expandHome` reads what the dialog sends. */
 const expandDemoHome = (path: string): string => (path === "~" ? DEMO_HOME : path.startsWith("~/") ? `${DEMO_HOME}/${path.slice(2)}` : path);
@@ -502,9 +483,6 @@ const demoPrUrl = (project: string, n: number): string => `https://github.com/ex
 
 const rosterPrOf = (project: string, branch: string, n: number): RosterPrView => ({ url: demoPrUrl(project, n), branch, state: "merged" });
 
-/** The worktree a crew loop runs in, as `crew.ts` names it. */
-const demoWorktree = (project: string, loop: string): string => `${DEMO_HOME}/worktrees/${project}/${loop}-loop`;
-
 /**
  * The roster PR an add-agent edit reports, from the edit's place in the log:
  * the add answer and every later `pending` entry name the same PR.
@@ -575,178 +553,6 @@ function trackerReportOf(request: { kind: "linear" | "jira"; site: string | null
   };
 }
 
-/** The supervisor pid every demo start and Stop now names: there is no process behind it. */
-const DEMO_PID = 4242;
-const INTERRUPT_DETAIL: Record<(typeof INTERRUPT_CHECKS)[number], string> = {
-  "pid-file": "supervisor.pid names the loop's supervisor",
-  alive: "the pid is running",
-  "ralph.sh": "the pid is ralph.sh",
-  cwd: "it runs in the loop's worktree",
-  group: "it leads its own process group",
-};
-
-/** The loop's recorded stop, null when it has none or no readable record. */
-function recordedStopOf(facts: DemoProjectFacts, loop: string): RecordedStop | null {
-  const read = facts.controls[loop];
-  return read?.kind === "record" ? read.record.stop : null;
-}
-
-function runOf(facts: DemoProjectFacts, loop: string): string | null {
-  const read = facts.controls[loop];
-  return read?.kind === "record" ? read.record.ralphRun : null;
-}
-
-/** A command as a route's body names it, before it is stamped with a key and a time. */
-type IssuedCommand = Omit<DemoCommand, "at" | "key"> & { id: string | null; run: string | null; reconfirm: boolean };
-
-/** The parsed body of a control route as the engine's command: each lifecycle route is an action of its own. */
-function issuedOf(kind: string, parsed: unknown): IssuedCommand {
-  const none = { issue: null, scope: null, phase: null, why: null, stopKind: null, id: null, run: null, reconfirm: false };
-  switch (kind) {
-    case "control": {
-      const request = parsed as DispatchRequest;
-      // The checks live dispatch makes before anything is sent: a body it refuses is a 400 here too.
-      const problem = dispatchFieldProblem(request);
-      if (problem !== null) throw invalid(problem);
-      return {
-        loop: request.loop,
-        action: request.action,
-        id: request.id ?? null,
-        issue: request.issue ?? null,
-        scope: request.scope ?? null,
-        phase: request.phase ?? null,
-        why: request.why ?? null,
-        stopKind: request.stopKind ?? null,
-        run: request.run ?? null,
-        reconfirm: request.reconfirm === true,
-      };
-    }
-    case "restart": {
-      const request = parsed as RestartRequest;
-      return { ...none, loop: request.loop, action: "restart", id: request.id ?? null, why: request.why ?? null, run: request.run ?? null, reconfirm: request.reconfirm === true };
-    }
-    case "stop-now": {
-      const request = parsed as StopNowRequest;
-      return { ...none, loop: request.loop, action: "stop-now", id: request.id ?? null, why: request.why ?? null, run: request.run ?? null, reconfirm: request.reconfirm === true };
-    }
-    default:
-      // start and resume-work: a loop name and nothing else.
-      return { ...none, loop: (parsed as { loop: string }).loop, action: kind as DemoAction };
-  }
-}
-
-/** What a command came to, in the engine's words. */
-interface Settled {
-  key: string;
-  outcome: string;
-  why: string;
-  recorded: boolean;
-}
-
-/** The route's own result for a settled command, read off the facts after it. */
-function resultOf(kind: string, issued: IssuedCommand, settled: Settled, facts: DemoProjectFacts, nowMs: number): unknown {
-  const { loop } = issued;
-  const at = new Date(nowMs).toISOString();
-  const worktree = worktreeOf(facts, loop);
-  // A refused stale run is answered under the run the request named, as live dispatch does.
-  const run = settled.outcome === "needs-reconfirmation" ? issued.run : runOf(facts, loop);
-  const recorded = recordedStopOf(facts, loop);
-  const started = settled.outcome === "started";
-  switch (kind) {
-    case "control":
-      return {
-        loop,
-        action: issued.action as ControlResult["action"],
-        key: settled.key,
-        run,
-        issue: issued.issue,
-        outcome: settled.outcome as ControlOutcome,
-        recorded: settled.recorded,
-        why: settled.why,
-        at,
-        // Only the stop this command recorded: a refused stop or deny must not carry an older one.
-        stop:
-          (issued.action === "stop" || issued.action === "deny") && recorded !== null && recorded.key === settled.key
-            ? { kind: recorded.kind, confirmation: recorded.confirmation }
-            : null,
-      } satisfies ControlResult;
-    case "start":
-      return {
-        loop,
-        action: "start",
-        worktree,
-        outcome: settled.outcome as StartOutcome | "refused",
-        pid: started ? DEMO_PID : null,
-        why: settled.why,
-        at,
-      } satisfies StartResult;
-    case "resume-work":
-      return {
-        loop,
-        action: "resume-work",
-        worktree,
-        outcome: settled.outcome as StartOutcome | "refused",
-        pid: started ? DEMO_PID : null,
-        why: settled.why,
-        at,
-        checkout: checkoutOf(facts, loop),
-      } satisfies ResumeWorkResult;
-    case "restart": {
-      // As live restartToApply: a stop still on its way halts the restart
-      // `stop-pending`, carrying that stop; the start follows once it lands.
-      const pending = settled.outcome === "stop-pending";
-      const stop: ControlResult | null =
-        pending && recorded !== null && recorded.key === settled.key
-          ? {
-              loop,
-              action: "stop",
-              key: settled.key,
-              run,
-              issue: null,
-              outcome: "applied",
-              recorded: false,
-              why: settled.why,
-              at,
-              stop: { kind: recorded.kind, confirmation: recorded.confirmation },
-            }
-          : null;
-      return {
-        loop,
-        action: "restart-to-apply",
-        key: settled.key,
-        worktree,
-        outcome: started ? "started" : "halted",
-        halt: pending ? "stop-pending" : started ? null : "stop-refused",
-        why: settled.why,
-        at,
-        stop,
-        confirmation: stop === null ? null : (stop.stop?.confirmation ?? null),
-        start: started ? { outcome: "started", pid: DEMO_PID, why: settled.why } : null,
-        checkout: checkoutOf(facts, loop),
-      } satisfies RestartResult;
-    }
-    default: {
-      const interrupted = settled.outcome === "interrupted";
-      return {
-        loop,
-        action: "stop-now",
-        key: settled.key,
-        worktree,
-        run,
-        outcome: settled.outcome as StopNowOutcome,
-        why: settled.why,
-        at,
-        target: { pidFile: ".ralph/logs/supervisor.pid", pid: DEMO_PID, group: DEMO_PID },
-        checks: interrupted ? INTERRUPT_CHECKS.map((check) => ({ check, ok: true, detail: INTERRUPT_DETAIL[check] })) : [],
-        signals: interrupted ? ["SIGTERM"] : [],
-        recorded: settled.recorded,
-        stop: interrupted ? { kind: "interrupted", confirmation: "confirmed", iteration: recorded?.iteration ?? null, issue: recorded?.issue ?? null } : null,
-        audit: ".ralph/logs/stop-now.jsonl",
-      } satisfies StopNowResult;
-    }
-  }
-}
-
 /**
  * The facts with the ci-doctor's raw store folded onto the snapshot, as
  * `adapter.ts` puts `readCiHealth`'s answer there: built once per request, so
@@ -759,27 +565,6 @@ function withCiHealth(facts: DemoProjectFacts, nowMs: number): DemoProjectFacts 
   const ciHealth = { readAt: new Date(nowMs).toISOString(), view: foldCiHealth(facts.ciStore, CI_RETRY_PER_DAY_DEFAULT, nowMs, facts.ciWaits), problem: null };
   return { ...facts, snapshot: { ...facts.snapshot, ciHealth } };
 }
-
-/**
- * Each loop's read mark (#105) in one project: the furthest `through`, in
- * simulated ms. The furthest, not the newest, because the live `markRead`
- * keeps a standing mark a mark with an earlier `through` would move back.
- */
-function readMarksOf(edits: readonly DemoEdit[], project: string): Map<string, number> {
-  const marks = new Map<string, number>();
-  for (const edit of edits) {
-    if (edit.kind !== "mark-read" || edit.project !== project) continue;
-    marks.set(edit.loop, Math.max(marks.get(edit.loop) ?? -Infinity, edit.through));
-  }
-  return marks;
-}
-
-/**
- * A simulated instant as the ISO a read at `nowMs` stamps it, rounded UP to
- * the ms: the page sent a stamp `Date` had already truncated, so rounding
- * down could leave the very alert it marked unread on the next read.
- */
-const markStampOf = (elapsed: number, nowMs: number, simMs: number): string => new Date(Math.ceil(nowMs - (elapsed - simMs))).toISOString();
 
 /**
  * Each roster loop's raw notification lines through the live feed parser,
@@ -988,7 +773,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (nextSpeed !== undefined && !isSpeed(nextSpeed)) return refuse(`'speed' must be a whole number from ${DEMO_MIN_SPEED} to ${DEMO_MAX_SPEED}`);
     if (paused !== undefined && typeof paused !== "boolean") return refuse("'paused' must be true or false");
     // Reading the body yielded, and another tab may have saved meanwhile: as
-    // commandRow, read the store again so this change lands on its world. And
+    // a control (`controls.ts`), read the store again so this change lands on its world. And
     // read the clock again: a reset or clock change saved during the wait is
     // anchored after the instant this request began, and judged against that
     // instant it would read as from the future and be overwritten.
@@ -1004,67 +789,6 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     start = { ...start, clock };
     saveOrigin(store, start, speed);
     return json(clockView(nowMs));
-  };
-
-  /** A key no stored command holds: `demo-<origin>-<n>`, n counting the log. */
-  const freshKey = (): string => {
-    const taken = new Set(start.commands.map((command) => command.key));
-    let n = start.commands.length;
-    while (taken.has(`demo-${start.origin}-${n}`)) n += 1;
-    return `demo-${start.origin}-${n}`;
-  };
-
-  /**
-   * One control route. The body is judged by the live parser; on the bad day
-   * the command joins the log at this instant and is answered from the replay,
-   * anywhere else it is refused and nothing is kept.
-   */
-  const commandRow = async (facts: DemoProjectFacts, kind: string, parse: (body: unknown) => unknown, request: Request, nowMs: number): Promise<Response> => {
-    let issued: IssuedCommand;
-    try {
-      issued = issuedOf(kind, parse(await readBody(request)));
-    } catch (error) {
-      if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
-      throw error;
-    }
-    if (!facts.snapshot.roster.some((entry) => entry.name === issued.loop)) return noLoop(issued.loop);
-    // Reading the body yielded, and another tab may have saved meanwhile: read
-    // the store again, so the read, the key and the append below run as one
-    // synchronous step and never write over that tab's command.
-    reload(nowMs);
-    const key = issued.id ?? freshKey();
-    if (facts.project.id !== BAD_DAY_ID) {
-      return json(resultOf(kind, issued, { key, outcome: "refused", why: CONTROLS_ELSEWHERE, recorded: false }, facts, nowMs));
-    }
-    // A re-sent key is a replay, as live dispatch answers it: the first answer
-    // stands, nothing is applied twice, and the log does not grow.
-    if (start.commands.some((command) => command.key === key)) {
-      const first = answerOf(replayBadDay(start.seed, simAt(nowMs), start.commands), key);
-      const why = first === null ? "already sent; not applied yet" : first.why;
-      const outcome = kind === "control" ? "replayed" : (first?.outcome ?? "refused");
-      return json(resultOf(kind, issued, { key, outcome, why, recorded: true }, facts, nowMs));
-    }
-    // As live dispatch: a command naming a run the loop no longer holds is
-    // refused, never redirected, and nothing is sent or logged.
-    const observed = runOf(facts, issued.loop);
-    if (issued.run !== null && observed !== null && issued.run !== observed && !issued.reconfirm) {
-      const why = `issued against run ${issued.run}, which ${observed} replaced — re-issue it against ${observed}, or send it again with "reconfirm": true`;
-      return json(resultOf(kind, issued, { key, outcome: "needs-reconfirmation", why, recorded: false }, facts, nowMs));
-    }
-    if (start.commands.length >= DEMO_MAX_COMMANDS) {
-      return json(resultOf(kind, issued, { key, outcome: "refused", why: LOG_FULL, recorded: false }, facts, nowMs));
-    }
-    // Never before the newest command, so the log stays in the order it was issued.
-    const at = Math.max(simAt(nowMs), start.commands.at(-1)?.at ?? 0);
-    const { loop, action, issue, scope, phase, why, stopKind } = issued;
-    const command: DemoCommand = { at, loop, action, key, issue, scope, phase, why, stopKind };
-    start = { ...start, commands: [...start.commands, command] };
-    saveOrigin(store, start, speed);
-    const answer = answerOf(replayBadDay(start.seed, at, start.commands), key);
-    const after = withCiHealth(factsOf(advance(createWorld(start.seed, start.commands, start.edits, warmMs), at), nowMs, BAD_DAY_ID)[0]!, nowMs);
-    const settled: Settled =
-      answer === null ? { key, outcome: "refused", why: "the demo could not apply the command", recorded: false } : { key, outcome: answer.outcome, why: answer.why, recorded: answer.recorded };
-    return json(resultOf(kind, issued, settled, after, nowMs));
   };
 
   /** The world at simulated ms `simMs`, with every command and edit the log holds. */
@@ -1146,64 +870,6 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   };
 
   /**
-   * `POST /api/notifications/read` (#105): the body judged by the live parser,
-   * the loop looked up on the roster as the live `targetFor` does, then the
-   * mark kept as an edit, so it survives a reload and Reset clears it. As the
-   * live `markRead`, a mark at or behind the standing one keeps the standing
-   * one and records nothing new.
-   */
-  const markReadRow = async (facts: DemoProjectFacts, request: Request, nowMs: number): Promise<Response> => {
-    let loop: string;
-    let through: string;
-    try {
-      ({ loop, through } = parseMarkRead(await readBody(request)));
-    } catch (error) {
-      if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
-      throw error;
-    }
-    if (!facts.snapshot.roster.some((entry) => entry.name === loop)) {
-      return json({ error: "UnknownLoop", message: `no loop '${loop}' in the roster` }, 404);
-    }
-    reload(nowMs);
-    const id = facts.project.id;
-    const elapsed = simAt(nowMs);
-    // Back onto the world's clock, the inverse of the stamp the page read the alert at.
-    // Inverted at the click, not at the page's last read, which the demo cannot
-    // know: at speed N the mark lands (N-1)x the click's delay past the alert
-    // the page sent, so an alert raised in that gap may read as read. Known,
-    // and small at the feed's poll interval.
-    // Paused (#100), every read stamps the same alert later by the real time
-    // since the pause, so the stamp alone cannot say when the page read it:
-    // anywhere from the pause to this click. Subtracting the click's whole
-    // delay puts the mark at or before the alert it names; mapping back from
-    // the pause puts it at or after, over newer alerts too. No alert arrives
-    // while paused, so the alert named is the loop's first at or after the
-    // earlier bound, and the mark lands on it exactly.
-    const throughMs = Date.parse(through);
-    // The read the page took the stamp from settles it exactly (`servedMark`);
-    // the bounds above are for a stamp this router did not serve.
-    const simThrough =
-      servedMark(facts, loop, nowMs, throughMs) ?? (standsStill(nowMs) ? pausedMark(facts, loop, elapsed, nowMs, throughMs) : elapsed - (nowMs - throughMs));
-    const standing = readMarksOf(start.edits, id).get(loop);
-    if (standing !== undefined && standing >= simThrough) {
-      return json({ loop, readThrough: markStampOf(elapsed, nowMs, standing), recorded: true, why: null } satisfies MarkReadResult);
-    }
-    // Only the furthest mark is ever read (`readMarksOf`), so a loop keeps one
-    // entry, moved forward in its slot: the feed's Mark read sends one request
-    // per loop, and appending each would fill the log every other write shares.
-    // In its slot, not re-appended, so the log stays in time order and an
-    // add-agent edit keeps the index its roster PR is numbered from.
-    const slot = start.edits.findIndex((edit) => edit.kind === "mark-read" && edit.project === id && edit.loop === loop);
-    if (slot >= 0) {
-      replaceEdit(slot, { kind: "mark-read", at: start.edits[slot]!.at, project: id, loop, through: simThrough });
-      return json({ loop, readThrough: through, recorded: true, why: null } satisfies MarkReadResult);
-    }
-    if (start.edits.length >= DEMO_MAX_EDITS) return json({ loop, readThrough: through, recorded: false, why: EDITS_FULL } satisfies MarkReadResult);
-    appendEdit({ kind: "mark-read", at: editAt(nowMs), project: id, loop, through: simThrough });
-    return json({ loop, readThrough: through, recorded: true, why: null } satisfies MarkReadResult);
-  };
-
-  /**
    * The lineup editor's loop (#105): the one asked for, else `ralph` as the
    * live adapter's `resolveLoop` defaults, and the role it is edited as. A
    * loop not on the roster is a 404. The role the request names wins, as the
@@ -1259,7 +925,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (!isObject(body.config)) throw new LineupRefusal(400, "'config' must be a JSON object");
     const view = body.config;
     const { loop, role } = lineupLoopOf(facts, asked, askedRole);
-    // Reading the body yielded: judge against the store as it stands now, as `markReadRow` does.
+    // Reading the body yielded: judge against the store as it stands now, as Mark read (`controls.ts`) does.
     reload(nowMs);
     const project = facts.project.id;
     const roles = rolesOf(facts, loop, role);
@@ -1321,7 +987,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
 
   /**
    * `POST /api/agents`: the body judged by the live parser, then — read
-   * against the store as it stands, as `commandRow` does — a coder joins a
+   * against the store as it stands, as a control (`controls.ts`) does — a coder joins a
    * crew project's roster, its roster PR reported merged.
    */
   const addAgentRow = async (id: string, request: Request, nowMs: number): Promise<Response> => {
@@ -1423,42 +1089,6 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       deletedLabels: [],
       why: `${name} left ${id}'s roster; in the demo its roster PR merges at once, and the ticket it held is back on the backlog`,
     } satisfies DeleteAgentResult);
-  };
-
-  /**
-   * `POST /api/agents/start`: a pending agent joins the roster at this
-   * instant, from when it claims work; one already on it is `already-running`.
-   */
-  const startAgentRow = async (id: string, request: Request, nowMs: number): Promise<Response> => {
-    let name: string;
-    try {
-      name = parseAgentName(await readBody(request)).name;
-    } catch (error) {
-      if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
-      throw error;
-    }
-    reload(nowMs);
-    const at = editAt(nowMs);
-    const world = worldAt(at);
-    const facts = projectIn(world, id, nowMs);
-    if (facts === undefined) return unknownProject(id);
-    const answer = (outcome: StartResult["outcome"], why: string, pid: number | null = null): Response =>
-      json({
-        loop: name,
-        action: "start",
-        worktree: worktreeOf(facts, name) || demoWorktree(id, name),
-        outcome,
-        pid,
-        why,
-        at: new Date(nowMs).toISOString(),
-      } satisfies StartResult);
-    if (facts.setup.status !== "ready") return answer("refused", SET_UP_FIRST);
-    if (!rosterEditable(world, id)) return answer("refused", CREW_FIXED);
-    if (facts.snapshot.roster.some((entry) => entry.name === name)) return answer("already-running", `${name} is already on ${id}'s roster and running`);
-    if (!pendingAgentsOf(world, id).includes(name)) return answer("refused", `no new agent '${name}' in ${id}: add it first`);
-    if (start.edits.length >= DEMO_MAX_EDITS) return answer("refused", EDITS_FULL);
-    appendEdit({ kind: "start-agent", at, project: id, name });
-    return answer("started", `${name} is on ${id}'s roster and starts claiming work`, DEMO_PID);
   };
 
   /** `POST /api/setup`: a project needing setup is set up, its setup PR reported merged, and its loops start. */
@@ -1606,9 +1236,6 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
    * project's facts; the reads are handlers (`world-reads.ts`, `pages.ts`).
    */
   const projectRow = async (facts: DemoProjectFacts, row: RouteRow, match: RouteMatch, request: Request, nowMs: number): Promise<Response> => {
-    if (row.kind === "command" && row.command === "agent-start") return startAgentRow(facts.project.id, request, nowMs);
-    if (row.kind === "command" && row.command === "mark-read") return markReadRow(facts, request, nowMs);
-    if (row.kind === "command") return commandRow(facts, row.command, row.parse, request, nowMs);
     if (PROJECT_EDIT_ROWS.has(`${row.method} ${row.path}`)) return editRow(facts, row, request, nowMs);
     if (LINEUP_ROWS.has(`${row.method} ${row.path}`)) return lineupRow(facts, `${row.method} ${row.path}`, request, nowMs);
     if (CHAT_ROWS.has(row.path)) return chat(facts, row.path as DemoChatPath, match.params.id, request, nowMs);
@@ -1619,6 +1246,28 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   const globalRow = async (row: RouteRow, request: Request, nowMs: number): Promise<Response> => {
     if (row.kind === "local-only") return globalEditRow(row, request, nowMs);
     return notInDemo(row);
+  };
+
+  /** The store as the handlers' writes see it (`DemoLog`): the store itself and `start` stay here. */
+  const log: DemoLog = {
+    reload,
+    simAt,
+    standsStill,
+    seed: () => start.seed,
+    origin: () => start.origin,
+    commands: () => start.commands,
+    appendCommand: (command) => {
+      start = { ...start, commands: [...start.commands, command] };
+      saveOrigin(store, start, speed);
+    },
+    edits: () => start.edits,
+    editAt,
+    appendEdit,
+    replaceEdit,
+    worldAt,
+    factsIn: projectIn,
+    servedMark,
+    pausedMark,
   };
 
   /** The row for this method, the live 405 when the path has others, or the refusal. */
@@ -1659,6 +1308,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       pending: () => pendingOf(project().project.id, nowMs),
       // Through `servedFeeds`, so a Mark read finds the read its stamp came from.
       feeds: () => servedFeeds(project(), new Date(nowMs).toISOString(), nowMs),
+      log,
     };
     try {
       return responseOf(await decision({ row, params: match.params, loop: loopOf(row, match.params, search), search, context }));
