@@ -17,7 +17,8 @@
  * it" from "the claim could not be attempted", and act differently on each.
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -206,20 +207,123 @@ export function writeLeaseStore(path: string, store: LeaseStore): void {
   renameSync(temp, path);
 }
 
-/** Best-effort pulse lock. Claim writers hold the same file through next-tasks.
- *  `undefined` means the lock was held: the caller retries rather than writing
- *  anyway. */
 /**
+ * Best-effort lock on the lease store. Claim writers hold the same file through
+ * `frontier/next-tasks.ts` (`withClaimLock`), so this writes the same token,
+ * `<pid>:<uuid>`, and removes the lock on release only while it still holds
+ * that token. `undefined` means the lock was held: the caller retries rather
+ * than writing anyway.
+ *
+ * By default a lock held by somebody else is never broken. With
+ * `breakAbandoned`, which only the heartbeat's pulse passes, a lock whose token
+ * names a dead pid, or that is empty or unparseable and older than `staleMs`,
+ * is removed and the open tried once more (#283): a claim walk or pulse that
+ * was SIGKILLed left the file for ever, every pulse after it skipped, and every
+ * loop's claim lease lapsed. A lock whose pid is alive is never broken,
+ * whatever its age — a clock cannot tell a dead holder from a slow one.
+ *
  * Exported for `ci-doctor/case-issue.ts`, which releases the doctor's claim
  * when it hands a case to the coders: the hand-off removes the `-wip` label,
  * and a lease left behind would then make the ticket visible to every coder
  * and claimable by none.
  */
-export function withLeaseStoreLock<T>(path: string, critical: () => T): T | undefined {
+export function withLeaseStoreLock<T>(
+  path: string,
+  critical: () => T,
+  options: { breakAbandoned?: boolean; staleMs?: number; onBreak?: (reason: string) => void } = {},
+): T | undefined {
   const lock = join(dirname(path), "next-tasks-claim.lock");
+  const token = `${process.pid}:${randomUUID()}`;
+  let fd: number | undefined = openLeaseLock(lock, token);
+  if (fd === undefined && options.breakAbandoned) {
+    const reason = abandonedLeaseLock(lock, options.staleMs ?? LEASE_LOCK_STALE_MS);
+    // One more try, never a loop: losing it to a fresh locker is contention,
+    // and the caller already knows what to do with `undefined`.
+    if (reason !== null) {
+      options.onBreak?.(reason);
+      fd = openLeaseLock(lock, token);
+    }
+  }
+  if (fd === undefined) return undefined;
+  try { return critical(); } finally { closeSync(fd); releaseLeaseLockIfHeldBy(lock, token); }
+}
+
+/** As long as `withClaimLock` waits before breaking a lock it cannot read. */
+const LEASE_LOCK_STALE_MS = 120_000;
+
+/** Create the lock and write its token at once; `undefined` if it exists or cannot be made. */
+function openLeaseLock(lock: string, token: string): number | undefined {
   let fd: number;
   try { fd = openSync(lock, "wx"); } catch { return undefined; }
-  try { return critical(); } finally { closeSync(fd); try { unlinkSync(lock); } catch {} }
+  // A lock without its token could not be released by its own holder, whose
+  // release compares the token: it would shut every other caller out until
+  // the age bound. So a write that fails (a full disk) gives the lock back.
+  try {
+    if (writeSync(fd, token) === Buffer.byteLength(token)) return fd;
+  } catch {}
+  closeSync(fd);
+  try { unlinkSync(lock); } catch {}
+  return undefined;
+}
+
+/**
+ * `process.kill(pid, 0)`, with EPERM counted as alive: owned by another user is
+ * still alive. Unlike `pidAlive` above, which judges a lease's supervisor and
+ * may call such a pid gone, a lock is broken only on proof its holder is gone,
+ * as `pidIsAlive` in `frontier/next-tasks.ts` judges the same file.
+ */
+function lockHolderAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Remove the lock if it is abandoned and still holds what was judged, and say
+ * why; null when it is held, gone already, or could not be removed. Same
+ * judgement as `lockIsAbandoned` in `frontier/next-tasks.ts`.
+ */
+function abandonedLeaseLock(lock: string, staleMs: number): string | null {
+  let holder: string;
+  let mtimeMs: number;
+  let ino: number;
+  try {
+    holder = readFileSync(lock, "utf8");
+    ({ mtimeMs, ino } = statSync(lock));
+  } catch {
+    return null;
+  }
+  const pid = Number(holder.split(":")[0]);
+  if (Number.isInteger(pid) && pid > 0) {
+    if (lockHolderAlive(pid)) return null;
+    return releaseLeaseLockIfHeldBy(lock, holder) ? `its holder pid ${pid} is not running` : null;
+  }
+  const ageMs = Date.now() - mtimeMs;
+  if (ageMs <= staleMs) return null;
+  // A fresh locker's file is empty for the instant between its open and its
+  // write, so content cannot tell this lock from one re-taken since the read
+  // above: only the same file, still old, is the one that goes.
+  try {
+    const current = statSync(lock);
+    if (current.ino !== ino || Date.now() - current.mtimeMs <= staleMs) return null;
+  } catch {
+    return null;
+  }
+  const what = holder.trim() === "" ? "empty" : "unreadable";
+  return releaseLeaseLockIfHeldBy(lock, holder, ino)
+    ? `it is ${what} and older than ${Math.round(staleMs / 1000)}s (${Math.round(ageMs / 1000)}s)`
+    : null;
+}
+
+/**
+ * Unlink the lock only while it still holds `token` (and, given `ino`, is still
+ * that file); whether it is now gone.
+ */
+function releaseLeaseLockIfHeldBy(lock: string, token: string, ino?: number): boolean {
+  try {
+    if (readFileSync(lock, "utf8") === token && (ino === undefined || statSync(lock).ino === ino)) unlinkSync(lock);
+  } catch {}
+  try { statSync(lock); return false; } catch { return true; }
 }
 
 /**
@@ -728,20 +832,26 @@ async function main(): Promise<void> {
       // to restart it, every later pulse of the run was lost with it.
       try {
         const done = withLeaseStoreLock(path, (): true => {
-        const current = readLeaseStore(path);
-        const details = currentGitDetails();
-        const identity = {
-          run, loop, pid: supervisorPid,
-          host: process.env.HOSTNAME ?? hostname(), ...details,
-        };
-        let renewed = 0;
-        const working = new Set(workingLeasesOf(current, { run, loop }).map((lease) => lease.issue));
-        for (const lease of Object.values(current.leases)) {
-          if ((working.has(lease.issue) && renewLease(current, lease.issue, { run, loop, pid: supervisorPid }, Date.now(), details)) ||
-              reconnectLease(current, lease.issue, identity, Date.now(), { resume: lease.issue === resumeIssue })) renewed++;
-        }
-        if (renewed > 0) writeLeaseStore(path, current);
-        return true;
+          const current = readLeaseStore(path);
+          const details = currentGitDetails();
+          const identity = {
+            run, loop, pid: supervisorPid,
+            host: process.env.HOSTNAME ?? hostname(), ...details,
+          };
+          let renewed = 0;
+          const working = new Set(workingLeasesOf(current, { run, loop }).map((lease) => lease.issue));
+          for (const lease of Object.values(current.leases)) {
+            if ((working.has(lease.issue) && renewLease(current, lease.issue, { run, loop, pid: supervisorPid }, Date.now(), details)) ||
+                reconnectLease(current, lease.issue, identity, Date.now(), { resume: lease.issue === resumeIssue })) renewed++;
+          }
+          if (renewed > 0) writeLeaseStore(path, current);
+          return true;
+        }, {
+          // The one caller that breaks an abandoned lock: a holder SIGKILLed
+          // mid-walk otherwise skips every pulse after it, and every loop's
+          // claim lease lapses (#283).
+          breakAbandoned: true,
+          onBreak: (reason) => log(`broke the lease store lock ${join(dirname(path), "next-tasks-claim.lock")}: ${reason}`),
         });
         if (done === undefined && watch) log(`pulse skipped: the lease store lock is busy (${join(dirname(path), "next-tasks-claim.lock")})`);
       } catch (error) {

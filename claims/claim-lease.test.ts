@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -17,6 +17,7 @@ import {
   renewLease,
   unitLeasesOf,
   workingLeasesOf,
+  withLeaseStoreLock,
   CLAIM_REFUSED_EXIT,
   type ClaimLease,
   type LeaseStore,
@@ -447,6 +448,148 @@ describe("the heartbeat watcher's log (#119)", () => {
       const log = await watchUntilSupervisorExits(root);
       expect(log.match(/heartbeat pulse failed: (Error: )?invalid lease store/g)?.length).toBeGreaterThan(1);
       expect(log).toMatch(/stopping: supervisor pid \d+ is not running/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a lease-store lock whose owner is dead (#283)", () => {
+  /** A pid that was alive a moment ago and is not now: a process that ran and was reaped. */
+  const deadPid = (): number => {
+    const gone = spawnSync("true");
+    expect(gone.pid).toBeGreaterThan(0);
+    return gone.pid;
+  };
+  const tempRoot = (): string => realpathSync(mkdtempSync(join(tmpdir(), "ralph-lease-lock-")));
+  const twoHoursAgo = (): Date => new Date(Date.now() - 2 * 60 * 60 * 1000);
+
+  it("writes its own token into the lock and removes only that", () => {
+    const root = tempRoot();
+    try {
+      const lock = join(root, "next-tasks-claim.lock");
+      const seen = withLeaseStoreLock(join(root, "store.json"), () => readFileSync(lock, "utf8"));
+      expect(seen).toMatch(new RegExp(`^${process.pid}:[0-9a-f-]{36}$`));
+      expect(existsSync(lock)).toBe(false);
+      // A lock replaced under the holder is somebody else's, and stays.
+      withLeaseStoreLock(join(root, "store.json"), () => { writeFileSync(lock, "1:someone-else"); });
+      expect(readFileSync(lock, "utf8")).toBe("1:someone-else");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("breaks a dead holder's lock only when asked to", () => {
+    const root = tempRoot();
+    try {
+      const lock = join(root, "next-tasks-claim.lock");
+      const held = `${deadPid()}:dead-walk`;
+      writeFileSync(lock, held);
+      expect(withLeaseStoreLock(join(root, "store.json"), () => true)).toBeUndefined();
+      expect(readFileSync(lock, "utf8")).toBe(held);
+      const reasons: string[] = [];
+      expect(withLeaseStoreLock(join(root, "store.json"), () => true, { breakAbandoned: true, onBreak: (r) => reasons.push(r) })).toBe(true);
+      expect(reasons).toEqual([expect.stringMatching(/holder pid \d+ is not running/)]);
+      expect(existsSync(lock)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("never breaks a live holder's lock, however old", () => {
+    const root = tempRoot();
+    try {
+      const lock = join(root, "next-tasks-claim.lock");
+      writeFileSync(lock, `${process.pid}:x`);
+      utimesSync(lock, twoHoursAgo(), twoHoursAgo());
+      expect(withLeaseStoreLock(join(root, "store.json"), () => true, { breakAbandoned: true })).toBeUndefined();
+      expect(readFileSync(lock, "utf8")).toBe(`${process.pid}:x`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("breaks an empty lock only once it is older than the bound", () => {
+    const root = tempRoot();
+    try {
+      const lock = join(root, "next-tasks-claim.lock");
+      writeFileSync(lock, "");
+      expect(withLeaseStoreLock(join(root, "store.json"), () => true, { breakAbandoned: true })).toBeUndefined();
+      expect(existsSync(lock)).toBe(true);
+      utimesSync(lock, twoHoursAgo(), twoHoursAgo());
+      const reasons: string[] = [];
+      expect(withLeaseStoreLock(join(root, "store.json"), () => true, { breakAbandoned: true, onBreak: (r) => reasons.push(r) })).toBe(true);
+      expect(reasons).toEqual([expect.stringMatching(/empty and older than 120s/)]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  /** One `heartbeat` pulse over a store holding a lease it should renew; the lease and stderr after. */
+  const pulseOver = (root: string): { heartbeatAt: number; stderr: string; started: number } => {
+    const started = Date.now();
+    const store: LeaseStore = { version: 1, leases: {} };
+    claimLease(store, { ...input(started - 30_000), issue: 701, worktree: root, pid: process.pid, leaseMs: 600_000 });
+    const path = join(root, ".ralph-claim-leases.json");
+    writeFileSync(path, JSON.stringify(store));
+    const beat = spawnSync(process.env.RALPH_TEST_BUN ?? "bun", [join(dirname(__dirname), "claims/claim-lease.ts"), "heartbeat"], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_CEILING_DIRECTORIES: tmpdir(),
+        RALPH_RUN_ID: "ralph-run-1",
+        RALPH_LOOP_NAME: "ralph",
+        RALPH_SUPERVISOR_PID: String(process.pid),
+        RALPH_RESUME_WORK: "",
+        RALPH_LOOP_ROLE: "",
+      },
+    });
+    expect(beat.status, beat.stderr).toBe(0);
+    const lease = (JSON.parse(readFileSync(path, "utf8")) as LeaseStore).leases["701"]!;
+    return { heartbeatAt: Date.parse(lease.heartbeatAt), stderr: beat.stderr, started };
+  };
+
+  it("lets a pulse through a lock left by a claim walk whose process is gone", () => {
+    const root = tempRoot();
+    try {
+      const lock = join(root, "next-tasks-claim.lock");
+      writeFileSync(lock, `${deadPid()}:${"0".repeat(8)}-0000-0000-0000-${"0".repeat(12)}`);
+      const { heartbeatAt, stderr, started } = pulseOver(root);
+      expect(heartbeatAt).toBeGreaterThanOrEqual(started);
+      expect(stderr).toMatch(/broke the lease store lock .*next-tasks-claim\.lock: its holder pid \d+ is not running/);
+      expect(stderr).not.toContain("pulse skipped");
+      expect(existsSync(lock)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lets a pulse through the empty lock a killed pulse left long ago", () => {
+    const root = tempRoot();
+    try {
+      const lock = join(root, "next-tasks-claim.lock");
+      writeFileSync(lock, "");
+      utimesSync(lock, twoHoursAgo(), twoHoursAgo());
+      const { heartbeatAt, stderr, started } = pulseOver(root);
+      expect(heartbeatAt).toBeGreaterThanOrEqual(started);
+      expect(stderr).toMatch(/broke the lease store lock .*: it is empty and older than 120s/);
+      expect(existsSync(lock)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("skips the pulse on a lock a live process holds, however old", () => {
+    const root = tempRoot();
+    try {
+      const lock = join(root, "next-tasks-claim.lock");
+      writeFileSync(lock, `${process.pid}:x`);
+      utimesSync(lock, twoHoursAgo(), twoHoursAgo());
+      const { heartbeatAt, stderr, started } = pulseOver(root);
+      expect(heartbeatAt).toBeLessThan(started);
+      expect(stderr).not.toContain("broke the lease store lock");
+      expect(readFileSync(lock, "utf8")).toBe(`${process.pid}:x`);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
