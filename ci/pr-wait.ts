@@ -13,7 +13,9 @@
  * Two modes, named by the sigil:
  *
  *   ci     the head commit's required checks (`requiredChecks` in the project
- *          config, exported as RALPH_REQUIRED_CHECKS) until none is pending.
+ *          config, read at `origin/<RALPH_BASE_BRANCH>` on every wait, #372;
+ *          RALPH_REQUIRED_CHECKS, the list exported at loop startup, when that
+ *          read fails) until none is pending.
  *          Only the required ones: a merge queue posts check-runs of its own
  *          that stay pending by design, and waiting on those would wait out
  *          the deadline every time. With no list configured, every check
@@ -42,9 +44,9 @@
  *                  it is rebased.
  *   missing-check  a required check is absent from the head for
  *                  `--missing-polls` polls after every check that did report
- *                  has settled: CI ran, but not under that name — usually a
- *                  required list that went stale when the base branch renamed
- *                  its checks.
+ *                  has settled: CI ran, but not under that name — a head
+ *                  older than the base's rename of its checks, or a startup
+ *                  list the wait fell back to.
  *
  * Both are judged only after the checks: a green or red head is still that.
  * A conflict is judged before `no-checks`.
@@ -90,7 +92,8 @@ import {
   type Labels,
   type Progress,
 } from "./merge-wait";
-import { MERGE_METHODS, type MergeMethod } from "../loop/project-config";
+import { projectRoot } from "../loop/paths";
+import { MERGE_METHODS, parseProjectConfig, readProjectConfigAt, type MergeMethod } from "../loop/project-config";
 import { describeQueue, type QueueProbe, type QueueReport } from "./ci-queue";
 
 export type Mode = "ci" | "merge";
@@ -312,17 +315,61 @@ export interface Options {
   labels: Labels;
   /** How the PR merges; absent is Mergify, the behaviour from before `mergeMethod`. */
   method?: MergeMethod;
+  /** Whether `--required` named the list; an explicit list is never replaced by the base's. */
+  requiredGiven?: boolean;
 }
 
 const USAGE =
   "usage: pr-wait.ts <pr> [--mode ci|merge] [--head sha] [--repo owner/name] [--required name]... " +
   "[--ci-timeout s] [--queue-timeout s] [--interval s] [--grace polls] [--missing-polls polls] [--method mergify|github-queue|direct]";
 
-const requiredFromEnv = (): string[] =>
-  (process.env.RALPH_REQUIRED_CHECKS ?? "")
+const requiredFromEnv = (env: NodeJS.ProcessEnv): string[] =>
+  (env.RALPH_REQUIRED_CHECKS ?? "")
     .split("\n")
     .map((name) => name.trim())
     .filter(Boolean);
+
+const sameNames = (a: readonly string[], b: readonly string[]): boolean => {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((name) => right.has(name));
+};
+
+/**
+ * The required checks committed in `.ralph/config.json` at
+ * `origin/<RALPH_BASE_BRANCH>`, read now rather than at loop startup: the list
+ * the supervisor exported when it started goes stale the moment the base
+ * changes `requiredChecks`, and a wait on a renamed check runs to its deadline
+ * (#372). With no base branch, or a config that cannot be read or parsed, the
+ * startup list stands, with one line saying why. Never throws.
+ */
+export function requiredFromBase(env: NodeJS.ProcessEnv, root: string): string[] {
+  const fromEnv = requiredFromEnv(env);
+  const base = env.RALPH_BASE_BRANCH?.trim();
+  if (!base) return fromEnv;
+  const ref = `origin/${base}`;
+  let fromBase: string[];
+  try {
+    fromBase = parseProjectConfig(readProjectConfigAt(root, ref)).requiredChecks;
+  } catch (error) {
+    // One line: a strict-parse failure lists its problems on lines of their own.
+    const message = (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, " ").trim();
+    console.error(`pr-wait: cannot read requiredChecks at ${ref} (${message}); waiting on the loop's startup list`);
+    return fromEnv;
+  }
+  if (!sameNames(fromBase, fromEnv)) {
+    console.error(
+      `pr-wait: requiredChecks at ${ref} is [${fromBase.join(", ")}]; ` +
+        `the loop started with [${fromEnv.join(", ")}]; waiting on the base's list`,
+    );
+  }
+  return fromBase;
+}
+
+/** The list a wait judges on: `--required` when given, else the base's. */
+export function resolveRequired(options: Options, env: NodeJS.ProcessEnv, root: string): string[] {
+  return options.requiredGiven ? options.required : requiredFromBase(env, root);
+}
 
 /** Parsed options, or the usage error as a string. */
 export function parseArgs(argv: string[]): Options | string {
@@ -402,7 +449,8 @@ export function parseArgs(argv: string[]): Options | string {
     }
   }
   if (options.pr === "") return "which pull request? pass its number";
-  if (!requiredGiven) options.required = requiredFromEnv();
+  if (requiredGiven) options.requiredGiven = true;
+  else options.required = requiredFromEnv(process.env);
   return options;
 }
 
@@ -769,8 +817,8 @@ export async function wait(
           return result(
             "missing-check",
             `required check(s) ${absent.join(", ")} never reported on the head after ${missingPolls} polls, ` +
-              `while ${reported.join(", ")} did; the required list may be stale — compare it with the base ` +
-              "branch's .ralph/config.json requiredChecks",
+              `while ${reported.join(", ")} did; a head behind the base's requiredChecks needs a rebase, ` +
+              "and a `pr-wait:` line in the supervisor log says when the wait fell back to the startup list",
           );
         }
       }
@@ -807,6 +855,9 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`pr-wait: ${options}\n${USAGE}`);
     return 64;
   }
+  // The list exported at loop startup goes stale when the base changes
+  // `requiredChecks` while the loop runs, so read the base's now (#372).
+  options.required = resolveRequired(options, process.env, projectRoot());
   // Loaded here, not at the top: the probe reads Buildkite through `ci/bk-log.ts`,
   // which imports this file, and every other importer of this file (the
   // supervisor's helpers among them) should not load the Buildkite client.
