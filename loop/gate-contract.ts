@@ -1,17 +1,22 @@
 /**
  * The behaviour every intake gate owes the supervisor (#315), as one suite
  * each gate's test file runs against its own scratch project, in the manner
- * of `tracker/contract.ts`. `ralph.sh` reads a gate only through its exit
- * status and its last line, so that is all this asserts: a single ask that
- * finds nothing, a supervisor that is gone, a command waiting in the inbox.
+ * of `tracker/contract.ts`. `ralph.sh` reads a gate through its exit status,
+ * its last line and, when it names one in `RALPH_GATE_OUTCOME_FILE`, the
+ * outcome file (#316), so that is all this asserts: a single ask that finds
+ * nothing, a supervisor that is gone, a command waiting in the inbox, each
+ * with and without the file.
  *
  * It SPAWNS PROCESSES: every case runs the gate with `bun` as a child. The
  * calling test file must call `subprocessSuite(...)` from
  * `test-support/test-timeouts.ts` at its top (house rule 4).
  */
 import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import { writeInboxCommand } from "./control-inbox";
 
@@ -48,6 +53,39 @@ interface Run {
 
 /** The last non-empty stdout line: the one `ralph.sh` matches. */
 const lastLine = (out: string): string => out.trim().split("\n").at(-1) ?? "";
+
+/**
+ * The outcome file's fields, after asserting it is whole: `version=1` first,
+ * `end` last, newline-terminated, every line in between a `key=value`.
+ */
+function readOutcomeFile(path: string): Record<string, string> {
+  const text = readFileSync(path, "utf8");
+  expect(text.endsWith("\n"), text).toBe(true);
+  const lines = text.slice(0, -1).split("\n");
+  expect(lines[0], text).toBe("version=1");
+  expect(lines.at(-1), text).toBe("end");
+  const fields: Record<string, string> = {};
+  for (const line of lines.slice(1, -1)) {
+    const at = line.indexOf("=");
+    expect(at, text).toBeGreaterThan(0);
+    fields[line.slice(0, at)] = line.slice(at + 1);
+  }
+  return fields;
+}
+
+/**
+ * Every file under <root> (its git directory aside) that reads as an outcome
+ * file, or as one half-written: what a gate given no path must never leave,
+ * wherever it might have put it. The gate runs with <root> as its cwd and its
+ * project, so a stray default path would land here.
+ */
+function outcomeFilesUnder(root: string): string[] {
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((path) => !path.slice(root.length).split("/").includes(".git"))
+    .filter((path) => path.includes(".tmp-") || readFileSync(path, "utf8").startsWith("version=1\n"));
+}
 
 export function gateContract(setup: GateContractSetup): void {
   /**
@@ -103,10 +141,23 @@ export function gateContract(setup: GateContractSetup): void {
   });
 
   describe(`${setup.name}: the gate contract`, () => {
+    // One temp dir per case that names an outcome file, so the case can
+    // assert the file is the only thing left there: no `.tmp-` file.
+    const dirs: string[] = [];
+    afterAll(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+    const outcomeDir = (): string => {
+      const dir = mkdtempSync(join(tmpdir(), "ralph-gate-outcome-"));
+      dirs.push(dir);
+      return dir;
+    };
+    const nothingPrefix = `${setup.name}: nothing to do — `;
+
     it("exits 1 on a single ask that finds nothing, and says so on its last line", async () => {
-      const result = await run(setup.project(), ["--once"]);
+      const root = setup.project();
+      const result = await run(root, ["--once"]);
       expect(result.code, result.err).toBe(1);
       expect(lastLine(result.out).startsWith(`${setup.name}: nothing to do — `), result.out).toBe(true);
+      expect(outcomeFilesUnder(root)).toEqual([]);
     });
 
     it("stops, exit 0, when its supervisor is gone", async () => {
@@ -115,6 +166,7 @@ export function gateContract(setup: GateContractSetup): void {
       const result = await run(root, ["300"], blockingEnv(pid));
       expect(result.code, result.err).toBe(0);
       expect(lastLine(result.out)).toBe(`${setup.name}: supervisor ${pid} is gone — stopping.`);
+      expect(outcomeFilesUnder(root)).toEqual([]);
     });
 
     it("hands back, exit 0, when a command is waiting in the control inbox", async () => {
@@ -124,6 +176,44 @@ export function gateContract(setup: GateContractSetup): void {
       const result = await run(root, ["300"], blockingEnv(process.pid));
       expect(result.code, result.err).toBe(0);
       expect(lastLine(result.out)).toBe(`${setup.name}: control command waiting — handing back to the supervisor`);
+      expect(outcomeFilesUnder(root)).toEqual([]);
+    });
+
+    it("writes the outcome file of a single ask that finds nothing, agreeing with its last line", async () => {
+      const dir = outcomeDir();
+      const file = join(dir, "outcome");
+      const result = await run(setup.project(), ["--once"], { RALPH_GATE_OUTCOME_FILE: file });
+      expect(result.code, result.err).toBe(1);
+      const line = lastLine(result.out);
+      expect(line.startsWith(nothingPrefix), result.out).toBe(true);
+      const fields = readOutcomeFile(file);
+      expect(fields).toEqual({ gate: setup.name, outcome: "nothing", reason: line.slice(nothingPrefix.length) });
+      expect(readdirSync(dir)).toEqual(["outcome"]);
+    });
+
+    it("writes the outcome file when its supervisor is gone", async () => {
+      const dir = outcomeDir();
+      const file = join(dir, "outcome");
+      const root = setup.project();
+      const pid = await deadPid();
+      const result = await run(root, ["300"], { ...blockingEnv(pid), RALPH_GATE_OUTCOME_FILE: file });
+      expect(result.code, result.err).toBe(0);
+      expect(lastLine(result.out)).toBe(`${setup.name}: supervisor ${pid} is gone — stopping.`);
+      expect(readOutcomeFile(file)).toEqual({ gate: setup.name, outcome: "supervisor-gone", pid: String(pid) });
+      expect(readdirSync(dir)).toEqual(["outcome"]);
+    });
+
+    it("writes the outcome file when a command is waiting in the control inbox", async () => {
+      const dir = outcomeDir();
+      const file = join(dir, "outcome");
+      const root = setup.project();
+      const refused = writeInboxCommand(root, { id: "contract-stop", command: "stop", at: new Date().toISOString() });
+      expect(refused).toBeNull();
+      const result = await run(root, ["300"], { ...blockingEnv(process.pid), RALPH_GATE_OUTCOME_FILE: file });
+      expect(result.code, result.err).toBe(0);
+      expect(lastLine(result.out)).toBe(`${setup.name}: control command waiting — handing back to the supervisor`);
+      expect(readOutcomeFile(file)).toEqual({ gate: setup.name, outcome: "control" });
+      expect(readdirSync(dir)).toEqual(["outcome"]);
     });
   });
 }

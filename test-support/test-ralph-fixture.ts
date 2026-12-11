@@ -467,6 +467,10 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     `printf 'claude clerk-tokens=%s%s\\n' "\${RALPH_CLERK_SLACK_TOKEN:-}" "\${RALPH_CLERK_JIRA_TOKEN:-}" >> ${JSON.stringify(argvFile)}`,
     // The pr-medic's hand-over, as fields of their own (felipearos/ralph#246).
     `printf 'claude intake-pr=%s\\nclaude intake-reason=%s\\n' "\${RALPH_INTAKE_PR-unset}" "\${RALPH_INTAKE_REASON-unset}" >> ${JSON.stringify(argvFile)}`,
+    // Every other intake field a described gate outcome exported (#316), one
+    // line each, sorted: so a test sees them reach this session and be gone
+    // from the next.
+    `env | grep '^RALPH_INTAKE_' | grep -vE '^RALPH_INTAKE_(CASE|PR|REASON)=' | sort | sed 's/^/claude intake-env=/' >> ${JSON.stringify(argvFile)}`,
     // The supervisor's two name lists, which `loop/preflight.ts` reads to tell an
     // armed credential from a withheld one. Names only; no value appears here.
     `printf 'claude secrets-available=%s\\nclaude secrets-withheld=%s\\n' "\${RALPH_ROLE_SECRETS_AVAILABLE:-}" "\${RALPH_ROLE_SECRETS_WITHHELD:-}" >> ${JSON.stringify(argvFile)}`,
@@ -1056,6 +1060,15 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // The account choice, pinned by `runners/claude-account.test.ts`, run for real.
     `  *claude-account.ts) exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
     'esac',
+    // FAKE_GATE_SCRIPT=<path> runs that script, for real, in place of the
+    // coder's gate (#316): a gate on the real runner, asked by the real
+    // supervisor, with the gate's own arguments. FAKE_GATE_SCRIPT_NO_OUTCOME
+    // runs it as a supervisor from before #316 would, with no outcome path.
+    'if [ -n "${FAKE_GATE_SCRIPT:-}" ] && [ "${1##*/}" = frontier-gate.ts ]; then',
+    '  shift',
+    '  [ -n "${FAKE_GATE_SCRIPT_NO_OUTCOME:-}" ] && unset RALPH_GATE_OUTCOME_FILE',
+    `  exec ${JSON.stringify(REAL_BUN)} "$FAKE_GATE_SCRIPT" "$@"`,
+    'fi',
     // Whether the supervisor asked the blocking gate to sweep too (#775).
     `[ -n "\${RALPH_PARK_SWEEP_IN_GATE:-}" ] && printf 'gate park-sweep-in-gate=%s\\n' "$RALPH_PARK_SWEEP_IN_GATE" >> ${JSON.stringify(argvFile)}`,
     // Every gate call records whether the gate-scoped credential reached it:
@@ -1094,6 +1107,28 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '    fi',
     "    printf 'ETXTBSY: text file is busy, posix_spawn %s\\n' \"'bun'\" >&2",
     '    exit 2',
+    '  fi',
+    'fi',
+    // Every coder or clerk gate call records whether the supervisor named an
+    // outcome file for it (#316): set or unset, never the path.
+    // FAKE_GATE_OUTCOME_SEQUENCE writes the n-th of its `|`-separated entries
+    // to that file on the gate's n-th call (`\n` separates its lines, counted
+    // in a file like FAKE_GATE_SEQUENCE); an empty or missing entry writes no
+    // file, as a broken gate writes none. It only writes the file: what the
+    // gate prints stays the other knobs'. Unset, no file is ever written.
+    'if [ "${1##*/}" = frontier-gate.ts ] || [ "${1##*/}" = gate.ts ]; then',
+    '  if [ -n "${RALPH_GATE_OUTCOME_FILE:-}" ]; then t=set; else t=unset; fi',
+    `  printf 'gate outcome-file=%s\\n' "$t" >> ${JSON.stringify(argvFile)}`,
+    // And the poll count a resumed wait hands it (#759), so a test can see
+    // the count the supervisor took from a secret re-read's `poll` field.
+    `  printf 'gate polls=%s\\n' "\${RALPH_GATE_POLLS:-unset}" >> ${JSON.stringify(argvFile)}`,
+    '  if [ -n "${FAKE_GATE_OUTCOME_SEQUENCE:-}" ]; then',
+    `    outcome_calls=$(( $(cat ${JSON.stringify(join(root, 'gate-outcome.seq'))} 2>/dev/null || echo 0) + 1 ))`,
+    `    printf '%s' "$outcome_calls" > ${JSON.stringify(join(root, 'gate-outcome.seq'))}`,
+    '    outcome="$(printf \'%s\\n\' "$FAKE_GATE_OUTCOME_SEQUENCE" | awk -F"|" -v n="$outcome_calls" \'{print $n}\')"',
+    '    if [ -n "$outcome" ] && [ -n "${RALPH_GATE_OUTCOME_FILE:-}" ]; then',
+    '      printf \'%b\' "$outcome" > "$RALPH_GATE_OUTCOME_FILE"',
+    '    fi',
     '  fi',
     'fi',
     // FAKE_GATE_REMOVES=<path> deletes that file when the coder gate is asked:

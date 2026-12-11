@@ -80,6 +80,7 @@ import {
 import { CLERK_DEFAULTS, parseProjectConfig, sentinelRules, verifierRules, type ClerkRules } from "./loop/project-config";
 import { ALLOWED_COMMANDS, ALLOWED_GIT_SUBCOMMANDS, attribute } from "./runners/runner-failure";
 import { subprocessSuite } from "./test-support/test-timeouts";
+import { runSupervisor, scratchWorktree } from "./test-support/test-ralph-fixture";
 import { fixtureGitEnv } from "./test-support/test-git-env";
 import {
   buildTickets,
@@ -674,6 +675,9 @@ describe("setting a second loop up from the README alone", () => {
     const named = new Set(prose.match(/\b(?:RALPH|ORCA)_[A-Z0-9_]+\b/g) ?? []);
     // `RALPH_LOOP_NAME`'s own documentation of the shape, not a variable.
     named.delete("RALPH_LOOP_NAME_FILE");
+    // `RALPH_INTAKE_<NAME>` is the shape of the intake variables a gate's
+    // outcome file names (#316), exported by a computed name, not a variable.
+    named.delete("RALPH_INTAKE_");
     const unread = [...named].filter((name) => !isRead(name));
     expect(unread, "docs/operations.md names variables nothing reads").toEqual([]);
   });
@@ -3595,5 +3599,86 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
       }
       expectNoLeaks(fx, trial, started, before.source, runId);
     }, 180_000);
+  });
+});
+
+/**
+ * #316: a gate on the real runner (`loop/gate-runner.ts`), asked by the real
+ * supervisor, reports its outcome through the outcome file, and each half of
+ * the pair still works with a partner from before the file existed. The gate
+ * is a stand-in script, built on the runner exactly as the reviewer's gate is,
+ * so its poll can answer work without a network; the fixture's fake `bun`
+ * runs it for real in place of the coder's gate (`FAKE_GATE_SCRIPT`).
+ */
+describe("a gate on the runner, read by the supervisor through its outcome file", () => {
+  const CASE = "e2e case #41 — from a gate on the runner";
+  const gates: string[] = [];
+  afterAll(() => gates.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+  /** The stand-in gate: answers work on its first poll, described by fields. */
+  function runnerGate(): string {
+    const dir = mkdtempSync(join(tmpdir(), "ralph-e2e-gate-"));
+    gates.push(dir);
+    const script = join(dir, "gate.ts");
+    writeFileSync(
+      script,
+      [
+        `import { gateMain, realWorld } from ${JSON.stringify(join(REPO_ROOT, "loop", "gate-runner.ts"))};`,
+        "await gateMain(",
+        "  {",
+        '    name: "e2e-gate",',
+        "    defaultPollSeconds: 1,",
+        `    poll: async () => ({ kind: "work", case: ${JSON.stringify(CASE)}, fields: { ticket: 41, claimed: true, intake: { build: "7" } } }),`,
+        "  },",
+        "  process.argv.slice(2),",
+        "  realWorld(process.cwd()),",
+        ");",
+        "",
+      ].join("\n"),
+    );
+    return script;
+  }
+
+  const supervisorLog = (work: ReturnType<typeof scratchWorktree>, logs: string[]): string =>
+    logs.map((name) => readFileSync(join(work.root, ".ralph", "logs", name), "utf8")).join("\n");
+
+  it("acts on the outcome file of a real gate, and still hands its case to the session", () => {
+    const work = scratchWorktree();
+    const run = runSupervisor(work, ["1"], { RALPH_WAIT_FOR_WORK: "1", FAKE_GATE_SCRIPT: runnerGate() });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    const log = supervisorLog(work, run.supervisorLogs);
+    expect(log).toContain("gate outcome: read from the outcome file (work)");
+    expect(log).toContain(`e2e-gate: work available — ${CASE}`);
+    expect(run.argv).toContain(`claude case=${CASE}`);
+    // Only the file carries the intake field: the line has no way to say it.
+    expect(run.argv).toContain("claude intake-env=RALPH_INTAKE_BUILD=7");
+    // The claim field says the gate holds #41, so no race is asked about.
+    expect(run.argv.filter((line) => line.includes("claims/claim-race.ts"))).toHaveLength(0);
+    expect(run.argv.filter((line) => line.startsWith("claude run-id="))).toHaveLength(1);
+  });
+
+  it("completes an iteration when a gate writes nothing under a supervisor that asks", () => {
+    const work = scratchWorktree();
+    const run = runSupervisor(work, ["1"], { RALPH_WAIT_FOR_WORK: "1" });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    expect(run.argv).toContain("gate outcome-file=set");
+    expect(supervisorLog(work, run.supervisorLogs)).toContain("gate outcome: read from the gate's last line");
+    expect(run.argv).toContain("claude case=frontier ticket #1");
+    expect(run.argv.filter((line) => line.startsWith("claude run-id="))).toHaveLength(1);
+  });
+
+  it("completes an iteration when a gate on the runner serves a supervisor that does not ask", () => {
+    const work = scratchWorktree();
+    const run = runSupervisor(work, ["1"], {
+      RALPH_WAIT_FOR_WORK: "1",
+      FAKE_GATE_SCRIPT: runnerGate(),
+      FAKE_GATE_SCRIPT_NO_OUTCOME: "1",
+    });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    // No path, no file: the case is read off the gate's last line, as before #316.
+    expect(supervisorLog(work, run.supervisorLogs)).toContain("gate outcome: read from the gate's last line");
+    expect(run.argv).toContain(`claude case=${CASE}`);
+    expect(run.argv.filter((line) => line.startsWith("claude intake-env="))).toEqual([]);
+    expect(run.argv.filter((line) => line.startsWith("claude run-id="))).toHaveLength(1);
   });
 });
