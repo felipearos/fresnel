@@ -5,7 +5,6 @@
  * answers NOT_SERVED rows when it is not configured. The return type is the
  * registry's `RouteWorld`, so a row no group decides is a compile error here.
  */
-import { agentsGroup } from "./agents-group";
 import { agentsRosterGroup, type AgentsRosterDeps, type ProjectRemovalDeps } from "./agents-roster-group";
 import { automationsGroup } from "./automations-group";
 import { chatGroup, type ChatContext, type ChatGroupDeps } from "./chat-group";
@@ -36,6 +35,7 @@ import { pullDetailGroup } from "./pull-detail-group";
 import { projectsGroup, type ProjectsGroupDeps } from "./projects-group";
 import { recordsGroup, type RecordsGroupDeps } from "./records-group";
 import { remoteOnlyGroup } from "./remote-only-group";
+import { settingsGroup, type SettingsGroupDeps } from "./settings-group";
 import { streamGroup, type StreamGroupDeps } from "./stream-group";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
 import { ticketDetailGroup } from "./ticket-detail-group";
@@ -65,6 +65,7 @@ export interface LocalWorldDeps {
   projectRemoval?: ProjectRemovalDeps;
   records?: RecordsGroupDeps;
   projects?: ProjectsGroupDeps;
+  settings?: SettingsGroupDeps;
 }
 
 /** What every local handler is called with: the HTTP request, for its body (a write row reads it) and its abort signal. */
@@ -88,7 +89,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...evalsGroup(deps.evals),
     ...controlGroup(deps.control),
     ...onboardingGroup,
-    ...agentsGroup,
+    ...settingsGroup(deps.settings),
     ...lifecycleGroup(deps.lifecycle),
     ...doctorGroup(deps.doctor),
     ...chatGroup(deps.chat),

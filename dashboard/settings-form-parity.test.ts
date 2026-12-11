@@ -17,8 +17,7 @@ import {
 } from "../loop/project-config";
 import { gateNameProblems } from "./agents";
 import { SETUP_DEFAULT_TIMEOUT_SECONDS } from "./agents-adapter";
-import { PROJECT_EDIT_KEYS as ROUTE_EDIT_KEYS } from "./agents-routes";
-import { parseConnectorEdit } from "./command-requests";
+import { parseConnectorEdit, PROJECT_EDIT_KEYS as ROUTE_EDIT_KEYS } from "./command-requests";
 import { checkWorktreesFolder } from "./projects";
 import { isOnePasswordName, vaultOptions } from "./ui/onboarding-model";
 import {
