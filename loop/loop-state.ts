@@ -1076,13 +1076,19 @@ function unattendedReport(report: LoopReport, nowMs: number, thresholdMs: number
  * Scope: `snapshot()` reads one clone's `git worktree list`, so a loop in
  * another clone or on another host is never seen and never adopted — the
  * safe direction.
+ *
+ * Null means "cannot name anybody", which is not "nobody": an empty list is a
+ * known answer that every loop is attended, and pr-medic hands a resumed
+ * adoption back on it (#287).
  */
-export function unattendedLoops(reports: LoopReport[], clock: Clock, thresholdMs: number): UnattendedLoop[] {
+export function unattendedLoops(reports: LoopReport[], clock: Clock, thresholdMs: number): UnattendedLoop[] | null {
   const nowMs = clock.nowMs;
   // A live supervisor with no usable record yet — a fresh start before its
   // first `record`, or a corrupt file — cannot say which loop it is, so it
-  // could be the live owner of any name below. Name nothing rather than guess.
-  if (reports.some((report) => report.state === null && report.supervisor === "alive")) return [];
+  // could be the live owner of any name below. Answer unknown rather than
+  // guess: an empty list would read as every loop back, and hand an adopted
+  // pull request home to a loop that is still dead.
+  if (reports.some((report) => report.state === null && report.supervisor === "alive")) return null;
   const byName = new Map<string, UnattendedLoop | null>();
   for (const report of reports) {
     if (report.state === null) continue;
@@ -1437,6 +1443,32 @@ function runStatus(root: string, argv: string[]): void {
   for (const line of report(snap, clock)) console.log(line);
 }
 
+/** The exit status of an `unattended` answer that cannot name anybody. */
+export const UNATTENDED_UNKNOWN_STATUS = 3;
+
+/**
+ * What the `unattended` CLI prints and exits with. Pure.
+ *
+ * An unknown answer exits non-zero with nothing on stdout, so a reader that
+ * parses stdout cannot mistake it for the empty — known — list: pr-medic's
+ * gate then adopts nothing and hands nothing back, and its push fence refuses.
+ */
+export function unattendedAnswer(
+  loops: UnattendedLoop[] | null,
+  json: boolean,
+): { status: number; stdout: string; stderr: string } {
+  if (loops === null) {
+    return {
+      status: UNATTENDED_UNKNOWN_STATUS,
+      stdout: "",
+      stderr: "loop-state: a live supervisor has no record yet, so no loop can be named unattended\n",
+    };
+  }
+  if (json) return { status: 0, stdout: `${JSON.stringify(loops, null, 2)}\n`, stderr: "" };
+  const lines = loops.map((loop) => `${loop.loop}: ${loop.stopKind ?? "dead"} since ${loop.downSince}\n`);
+  return { status: 0, stdout: lines.join(""), stderr: "" };
+}
+
 function runUnattended(root: string, argv: string[]): void {
   const clock = clockFromEnv();
   const loops = unattendedLoops(
@@ -1444,13 +1476,10 @@ function runUnattended(root: string, argv: string[]): void {
     clock,
     envSeconds("RALPH_UNATTENDED_AFTER_SECONDS", DEFAULT_UNATTENDED_AFTER_MS),
   );
-  if (argv.includes("--json")) {
-    console.log(JSON.stringify(loops, null, 2));
-    return;
-  }
-  for (const loop of loops) {
-    console.log(`${loop.loop}: ${loop.stopKind ?? "dead"} since ${loop.downSince}`);
-  }
+  const answer = unattendedAnswer(loops, argv.includes("--json"));
+  if (answer.stdout !== "") process.stdout.write(answer.stdout);
+  if (answer.stderr !== "") process.stderr.write(answer.stderr);
+  process.exitCode = answer.status;
 }
 
 function main(): void {
