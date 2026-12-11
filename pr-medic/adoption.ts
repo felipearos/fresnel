@@ -19,6 +19,7 @@ import {
   readLeaseStore,
   releaseLease,
   withLeaseStoreLock,
+  withLeaseStoreLockWaiting,
   writeLeaseStore,
 } from "../claims/claim-lease";
 import { formatDuration } from "../frontier/frontier-gate";
@@ -135,7 +136,10 @@ export interface AdoptInput {
 export function takeAdoptedLease(path: string, input: AdoptInput): AdoptResult {
   const { issue, identity, worktree, branch, nowMs, pidAlive, resume } = input;
   try {
-    const result = withLeaseStoreLock(path, (): AdoptResult => {
+    // A resume has no later try before its iteration starts, and every loop's
+    // claim and heartbeat share this lock: one busy try would run the whole
+    // iteration with no lease. Bounded (~2s), so a stale lock costs a wait.
+    const critical = (): AdoptResult => {
       const store = readLeaseStore(path);
       // A restart comes back within seconds, inside the old run's lease term:
       // left in place, that lease would refuse the take and lapse mid-iteration
@@ -165,7 +169,8 @@ export function takeAdoptedLease(path: string, input: AdoptInput): AdoptResult {
       }
       writeLeaseStore(path, store);
       return { ok: true };
-    });
+    };
+    const result = resume === true ? withLeaseStoreLockWaiting(path, critical, { attempts: 10, waitMs: 200 }) : withLeaseStoreLock(path, critical);
     return result ?? { ok: false, why: "the lease store is locked" };
   } catch (error) {
     return { ok: false, why: `the lease store could not be used: ${(error as Error).message}` };
