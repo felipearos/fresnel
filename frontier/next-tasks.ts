@@ -3915,7 +3915,6 @@ export interface RecoverOwnClaimIo {
   identity: { run: string; loop: string };
   /** Write this run's lease for `n`, over whatever lease of this loop is there. */
   takeLease(n: number, label: string): void;
-  dropLabel(n: number, label: string): Promise<void>;
   clock?: () => LeaseClock;
 }
 
@@ -3930,10 +3929,12 @@ export interface RecoverOwnClaimIo {
  * run, under the claim lock that reclaim runs under, is what closes that gap.
  *
  * A previous run of THIS loop is this loop: its lease, lapsed or live, is
- * taken over. Another loop's live lease is not: that loop already reclaimed
- * the ticket, so our label is a stale claim, and it is removed so the gate
- * stops recovering a ticket somebody else is building. Nothing else is written
- * — the label is already ours and the tracker state already moved when the
+ * taken over. Another loop's live lease is not: the ticket is refused and
+ * nothing is written. The label is left where it is on purpose — a coder that
+ * reclaimed the ticket already took it off, and the other holder that leaves
+ * it on is a pr-medic adopting this loop's PR, whose hand-back the label is
+ * how this loop finds its work again. Nothing else is written on success
+ * either: the label is already ours and the tracker state moved when the
  * ticket was first claimed.
  */
 export async function recoverOwnClaim(
@@ -3954,10 +3955,7 @@ export async function recoverOwnClaim(
     // One reading of the holder, as in `claimLeaseIo`: deciding and explaining
     // from two could straddle its exit.
     const status = leaseStatus(lease, clock());
-    if (status !== "expired") {
-      await io.dropLabel(number, label);
-      return refused(leaseHeldReason(status, number));
-    }
+    if (status !== "expired") return refused(leaseHeldReason(status, number));
   }
   io.takeLease(number, label);
   return { number, label, recovered: true, refusal: null };
@@ -4031,7 +4029,6 @@ export async function recoverOwnClaimWithLock(
   const io: RecoverOwnClaimIo = {
     readLive: readLiveIssue,
     ...recoverLeaseIo({ path: leasePathFromGit(), identity: leaseIdentity() }),
-    dropLabel: (n: number, claim: string): Promise<void> => frontierTracker().removeLabels(n, [claim]),
   };
   return withClaimLock(await claimLockPath(), async () => {
     try {

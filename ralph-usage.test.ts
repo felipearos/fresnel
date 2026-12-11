@@ -368,8 +368,9 @@ describe('the plan usage stop', () => {
     expect(run.status).toBe(0);
     // Draining it asked `--once`; once the stop cleared, the blocking gate.
     // The drain's ask claims nothing (#5): it parks on a new frontier ticket,
-    // and a claim taken then would sit fenced off until the window resets.
-    expect(gateCalls(run.argv)).toEqual(['ralph/frontier/frontier-gate.ts --once', 'ralph/frontier/frontier-gate.ts 300 --claim']);
+    // and a claim taken then would sit fenced off until the window resets. It
+    // still re-leases a claim it already holds (#275), hence `--recover-own`.
+    expect(gateCalls(run.argv)).toEqual(['ralph/frontier/frontier-gate.ts --once --recover-own', 'ralph/frontier/frontier-gate.ts 300 --claim']);
     const seen = events(run);
     expect(seen).toContain('usage-drain');
     expect(seen.indexOf('usage-stop')).toBeGreaterThan(seen.indexOf('usage-drain'));
@@ -390,8 +391,9 @@ describe('the plan usage stop', () => {
     expect(seen.filter((event) => event === 'usage-stop')).toHaveLength(1);
     expect(run.stdout.match(/draining: only work/g)).toHaveLength(1);
     // Still asked each time: held work may have turned up since. The drain's
-    // asks claim nothing (#5); the one after the window resets does.
-    expect(gateCalls(run.argv).filter((line) => line.endsWith('--once')).length).toBeGreaterThanOrEqual(3);
+    // asks claim nothing (#5), only re-lease a claim already held (#275); the
+    // one after the window resets claims.
+    expect(gateCalls(run.argv).filter((line) => line.endsWith('--once --recover-own')).length).toBeGreaterThanOrEqual(3);
     expect(gateCalls(run.argv).filter((line) => line.includes('--once')).length).toBeGreaterThanOrEqual(4);
     expect(turns(run)).toHaveLength(1);
   });

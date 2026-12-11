@@ -284,20 +284,28 @@ describe('recoverableClaims (#275)', () => {
     expect(await recoverableClaims(claims)).toEqual(claims);
   });
 
-  it('keeps recovered and unknown claims, drops refused ones, in order', async () => {
+  it('drops refused claims until one is kept, and asks about none after it', async () => {
     const lines: string[] = [];
+    const asked: number[] = [];
     const kept = await recoverableClaims(
       claims,
       async (n) => {
-        if (n === 11) return { recovered: true, refusal: null };
-        if (n === 12) return { recovered: false, refusal: 'ralph2 holds a live lease' };
-        if (n === 13) return null;
-        throw new Error('spawn failed');
+        asked.push(n);
+        if (n === 11) return { recovered: false, refusal: 'ralph2 holds a live lease' };
+        return { recovered: true, refusal: null };
       },
       (line) => lines.push(line),
     );
-    expect(kept).toEqual([{ number: 11 }, { number: 13 }, { number: 14 }]);
-    expect(lines).toEqual(['frontier-gate: gave up claim #12 — ralph2 holds a live lease']);
+    // Only the resumed claim is re-leased: a second re-lease would move this
+    // run's one lease off it (`claimLease` drops the run's other leases).
+    expect(asked).toEqual([11, 12]);
+    expect(kept).toEqual([{ number: 12 }, { number: 13 }, { number: 14 }]);
+    expect(lines).toEqual(['frontier-gate: gave up claim #11 — ralph2 holds a live lease']);
+  });
+
+  it('keeps an unknown answer or a throw, as before #275', async () => {
+    expect(await recoverableClaims(claims, async () => null)).toEqual(claims);
+    expect(await recoverableClaims(claims, async () => { throw new Error('spawn failed'); })).toEqual(claims);
   });
 
   it('drops every claim when every recovery is refused', async () => {
@@ -2026,6 +2034,25 @@ describe('the gate as a process, claiming for the supervisor (--claim)', () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain("issue #601 carries this loop's unfinished claim");
     expect(claimCalls(run).filter((line) => !line.includes('--recover'))).toEqual([]);
+  });
+
+  it('re-leases its own claim under --recover-own, which a usage drain passes without --claim (#275)', () => {
+    const run = runGate(['--once', '--recover-own'], {
+      FAKE_CLAIMS_JSON: '[{"number":601}]',
+      FAKE_FRONTIER_JSON: JSON.stringify(pick({ ticket: 602, title: 'The next one' })),
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain("issue #601 carries this loop's unfinished claim");
+    expect(recoverCalls(run)).toHaveLength(1);
+  });
+
+  it('never re-leases from a hand-run gate (#275)', () => {
+    const run = runGate(['--once'], {
+      FAKE_CLAIMS_JSON: '[{"number":601}]',
+      FAKE_FRONTIER_JSON: JSON.stringify(pick({ ticket: 602, title: 'The next one' })),
+    });
+    expect(run.stdout).toContain("issue #601 carries this loop's unfinished claim");
+    expect(recoverCalls(run)).toEqual([]);
   });
 
   it('gives up a claim another loop now holds and goes on to the frontier (#275)', () => {

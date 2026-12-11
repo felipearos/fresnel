@@ -325,7 +325,12 @@ export async function recoverableClaims(
 ): Promise<ClaimedIssue[]> {
   if (recover === undefined) return claims;
   const kept: ClaimedIssue[] = [];
-  for (const claim of claims) {
+  for (const [index, claim] of claims.entries()) {
+    // Only the claim the gate resumes — the first one kept — is re-leased: a
+    // run holds one lease, and `claimLease` drops every other lease of the run,
+    // so re-leasing a second claim would move the lease off the one resumed.
+    // The rest stay fenced by their label, which no reclaim takes without a lease.
+    if (kept.length > 0) return [...kept, ...claims.slice(index)];
     let answer: RecoverAnswer;
     try {
       answer = await recover(claim.number);
@@ -726,9 +731,9 @@ interface Ran {
  * treats failure as "could not tell", so an exception would only be caught and
  * converted back into this.
  */
-function run(command: string, args: string[]): Promise<Ran> {
+function run(command: string, args: string[], options: { timeoutMs?: number } = {}): Promise<Ran> {
   return new Promise<Ran>((resolve) => {
-    execFile(command, args, { maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
+    execFile(command, args, { maxBuffer: 32 * 1024 * 1024, timeout: options.timeoutMs ?? 0 }, (error, stdout) => {
       resolve({ ok: error === null, stdout });
     });
   });
@@ -738,8 +743,15 @@ function run(command: string, args: string[]): Promise<Ran> {
  * Re-lease claim `n` for this run under the claim lock (#275). A failed run is
  * `null` whatever it printed: its answer, if any, cannot be trusted.
  */
+const RECOVER_TIMEOUT_MS = 120_000;
+
 async function recoverClaim(n: number): Promise<RecoverAnswer> {
-  const { ok, stdout } = await run("bun", [join(RALPH_HOME, "frontier", "next.ts"), "--recover", String(n)]);
+  // Bounded: the run waits up to a minute for the claim lock and then reads the
+  // tracker, and a hung read must not hold the gate on every own-claim poll.
+  // A killed run is an unknown answer, which keeps the claim.
+  const { ok, stdout } = await run("bun", [join(RALPH_HOME, "frontier", "next.ts"), "--recover", String(n)], {
+    timeoutMs: RECOVER_TIMEOUT_MS,
+  });
   return ok ? parseRecovery(stdout) : null;
 }
 
@@ -1591,8 +1603,11 @@ export async function runFrontierGate(argv: string[], hooks: FrontierGateHooks =
 
   // Only the supervisor passes it: a hand-run gate is a check and must never claim.
   const claiming = argv.includes("--claim");
-  // Recovering an own claim writes a lease, so it rides on `--claim` too (#275).
-  const probeOptions = claiming ? { recover: recoverClaim } : {};
+  // Re-leasing an own claim writes a lease, so a hand-run check never does it.
+  // `--recover-own` asks for it without `--claim`: a usage drain withholds new
+  // claims but still resumes the claim it holds, which needs its lease (#275).
+  const recovering = claiming || argv.includes("--recover-own");
+  const probeOptions = recovering ? { recover: recoverClaim } : {};
 
   if (argv.includes("--once")) {
     await beforePoll(hooks);

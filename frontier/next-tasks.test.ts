@@ -2688,7 +2688,6 @@ describe('recoverOwnClaim (#275)', () => {
   const recoverIo = (hub: ReturnType<typeof fakeHub>, path: string, identity = runB) => ({
     readLive: hub.io.readLive,
     ...recoverLeaseIo({ path, identity, clock: at(LATER) }),
-    dropLabel: dropFrom(hub),
   });
 
   /** Remo's real `takeOne`, over the same store and clock, with the release landing on the fake hub. */
@@ -2761,7 +2760,7 @@ describe('recoverOwnClaim (#275)', () => {
     expect(labelsOf(hub, 20)).toEqual([]);
   });
 
-  it('refuses when another loop holds a live lease, and takes its own label off', async () => {
+  it('refuses when another loop holds a live lease, and writes nothing', async () => {
     const hub = fakeHub({ 20: { labels: ['rafa-wip'] } });
     const path = storeWith([{ issue: 20, ...remo, pid: process.pid }]);
     const before = readFileSync(path, 'utf8');
@@ -2774,7 +2773,8 @@ describe('recoverOwnClaim (#275)', () => {
       recovered: false,
       refusal: leaseHeldReason('active', 20),
     });
-    expect(labelsOf(hub, 20)).not.toContain('rafa-wip');
+    // Left on: a pr-medic adoption keeps the coder's label for its hand-back.
+    expect(labelsOf(hub, 20)).toContain('rafa-wip');
     expect(readFileSync(path, 'utf8')).toBe(before);
   });
 

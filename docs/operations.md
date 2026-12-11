@@ -2457,10 +2457,14 @@ restarted supervisor resuming its unfinished claim) re-leases it before
 reporting it: `frontier/next.ts --recover <n>` writes a lease for the new run
 under the claim lock, so the old run's lapsed lease does not read as an
 abandoned claim another loop may take (#275). When another loop already holds
-a live lease on the ticket, or it is closed or lost its label, the recovery
-refuses, the gate logs `frontier-gate: gave up claim #<n> — <why>` and goes on
+a live lease on the ticket (a pr-medic that adopted its PR, say), or the ticket
+is closed or lost its label, the recovery refuses and writes nothing, leaving
+the label for a hand-back to find. The gate logs `frontier-gate: gave up claim #<n> — <why>` and goes on
 as if the label had not been there. A recovery run that fails or answers
-unreadably keeps the claim, as before. A gate run without `--claim` writes
+unreadably, or takes longer than two minutes, keeps the claim, as before.
+`ralph.sh` passes `--recover-own` to the coder's gate always, also during a
+usage drain that withholds `--claim`, because re-leasing a claim the loop
+already holds is not a new claim. A hand-run gate, with neither flag, writes
 nothing and keeps every claim.
 
 `start.sh` is idempotent within a worktree and survives terminal closure. Its
