@@ -352,6 +352,81 @@ describe("a poll's extra lines (#320)", () => {
   });
 });
 
+describe("a poll's own control hand-back and broken lines (#322)", () => {
+  const LINE = "reviewer-gate: a command is waiting in the clerk's inbox";
+  const NOTE = "reviewer-gate: a second note";
+  const HAND_BACK = "reviewer-gate: control command waiting — handing back to the supervisor";
+
+  it("ends a blocking wait on a control answer: its lines, then the hand-back, no waiting line or sleep", async () => {
+    const f = fake([{ kind: "control", lines: [LINE, NOTE] }]);
+    const outcome = await runGate(f.gate, [], f.world);
+    // Printed, not carried: the outcome is the hand-back alone.
+    expect(outcome).toEqual({ kind: "control" });
+    expect(finishGate(NAME, outcome, f.world)).toBe(0);
+    expect(f.out).toEqual([LINE, NOTE, HAND_BACK]);
+    expect(f.err).toEqual([]);
+    expect(f.naps).toEqual([]);
+    expect(f.polls()).toBe(1);
+  });
+
+  it("ends a blocking wait on a control answer after idle polls", async () => {
+    const f = fake([idle(), { kind: "control" }]);
+    expect(await finish(f, [])).toBe(0);
+    expect(f.out).toEqual([
+      `reviewer-gate: ${IDLE} at 2026-12-08T12:00:00Z — waiting 300s (poll 1, idle 0s)`,
+      HAND_BACK,
+    ]);
+    expect(f.naps.reduce((a, b) => a + b, 0)).toBe(300);
+  });
+
+  it("ends a single ask on a control answer with the hand-back, exit 0", async () => {
+    const f = fake([{ kind: "control", lines: [LINE] }]);
+    const outcome = await runGate(f.gate, ["--once"], f.world);
+    expect(outcome).toEqual({ kind: "control" });
+    expect(finishGate(NAME, outcome, f.world)).toBe(0);
+    expect(f.out).toEqual([LINE, HAND_BACK]);
+  });
+
+  it("writes outcome=control for a poll's control answer", async () => {
+    const written: string[] = [];
+    const f = fake([{ kind: "control" }], { env: { RALPH_GATE_OUTCOME_FILE: "/run/acme/gate-outcome" } });
+    f.world.writeOutcome = (_path, text) => written.push(text);
+    expect(await finish(f, [])).toBe(0);
+    expect(written).toEqual(["version=1\ngate=reviewer-gate\noutcome=control\nend\n"]);
+  });
+
+  it("ends a blocking wait on a broken answer: its lines on out, the reason on err, no hand-back", async () => {
+    const f = fake([{ kind: "broken", reason: "config unreadable", lines: [LINE, NOTE] }]);
+    const outcome = await runGate(f.gate, [], f.world);
+    expect(outcome).toEqual({ kind: "broken", reason: "config unreadable" });
+    expect(finishGate(NAME, outcome, f.world)).toBe(2);
+    expect(f.out).toEqual([LINE, NOTE]);
+    expect(f.err).toEqual(["config unreadable"]);
+    expect([...f.out, ...f.err].some((line) => line.includes("handing back"))).toBe(false);
+    expect(f.naps).toEqual([]);
+  });
+
+  it("ends a single ask on a broken answer with its lines, exit 2, no hand-back", async () => {
+    const f = fake([{ kind: "broken", reason: "no repo configured", lines: [LINE] }]);
+    const outcome = await runGate(f.gate, ["--once"], f.world);
+    expect(outcome).toEqual({ kind: "broken", reason: "no repo configured" });
+    expect(finishGate(NAME, outcome, f.world)).toBe(2);
+    expect(f.out).toEqual([LINE]);
+    expect(f.err).toEqual(["no repo configured"]);
+    expect([...f.out, ...f.err].some((line) => line.includes("handing back"))).toBe(false);
+  });
+
+  it("writes no outcome file for a broken answer with lines", async () => {
+    const written: string[] = [];
+    const f = fake([{ kind: "broken", reason: "config unreadable", lines: [LINE] }], {
+      env: { RALPH_GATE_OUTCOME_FILE: "/run/acme/gate-outcome" },
+    });
+    f.world.writeOutcome = (_path, text) => written.push(text);
+    expect(await finish(f, ["--once"])).toBe(2);
+    expect(written).toEqual([]);
+  });
+});
+
 describe("interval", () => {
   it("reads the interval from argv", async () => {
     const f = fake([idle(), work]);
