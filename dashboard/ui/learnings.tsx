@@ -22,6 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useCommand } from "./command";
 import { plainNotice } from "./command-model";
+import { settleWrite } from "./form-draft-session";
 import { Quiet } from "./label";
 import { Loading } from "./loading";
 import {
@@ -67,16 +68,20 @@ function Inline({ text }: { text: string }) {
 
 const LINK = "text-status-info underline-offset-2 hover:underline";
 
+/** A filing's answer: any object is a `LearningFiledView`; anything else is unreadable. */
+const readFiledAnswer = (value: unknown): LearningFiledView | null =>
+  typeof value === "object" && value ? (value as LearningFiledView) : null;
+
 /** One entry's File ticket: the route's state and the send, shared by the row's cell and the open entry's "File now". */
-function useFiling(item: LearningItem, onFiled: (outcome: FilingOutcome) => void) {
+function useFiling(item: LearningItem, onFiled: (outcome: FilingOutcome) => void, refresh: () => void) {
   const command = useCommand(FILE_ROUTE);
   const file = async () => {
     const result = await command.send<LearningFiledView>({ slug: item.slug, scope: item.scope });
-    if (!result.ok) {
-      if (result.error.kind !== "Aborted") onFiled({ kind: "problem", text: plainNotice(result.error) });
-      return;
-    }
-    if (result.value !== null) onFiled(filingOutcome(result.value));
+    // The shared settle step (#336): the learnings read is refreshed whatever the answer (a
+    // refused filing may still have landed); a cancel shows nothing, an empty answer is a problem.
+    const settled = settleWrite(result, readFiledAnswer, refresh);
+    if (settled === null) return;
+    onFiled(settled.ok ? filingOutcome(settled.answer) : { kind: "problem", text: plainNotice(settled.error) });
   };
   return { canFile: !command.disabled, pending: command.pending, file };
 }
@@ -147,10 +152,10 @@ function FixColumn({ item, filed, filing }: { item: LearningItem; filed: FilingO
   }
 }
 
-function Entry({ item }: { item: LearningItem }) {
+function Entry({ item, refresh }: { item: LearningItem; refresh: () => void }) {
   const [details, setDetails] = useState(false);
   const [filed, setFiled] = useState<FilingOutcome | null>(null);
-  const filing = useFiling(item, setFiled);
+  const filing = useFiling(item, setFiled, refresh);
   const more = [
     ["Seen", item.seen],
     ["Fix", item.fixText],
@@ -220,7 +225,7 @@ const TABS: { value: LearningsFilter; label: string }[] = [
   { value: "harness", label: "Harness" },
 ];
 
-function Body({ panel, filter }: { panel: LearningsPanelView; filter: LearningsFilter }) {
+function Body({ panel, filter, refresh }: { panel: LearningsPanelView; filter: LearningsFilter; refresh: () => void }) {
   const items = listedItems(panel, filter);
   const fixed = listedFixed(panel, filter);
   return (
@@ -228,7 +233,7 @@ function Body({ panel, filter }: { panel: LearningsPanelView; filter: LearningsF
       {items.length > 0 && (
         <div>
           {items.map((item) => (
-            <Entry key={item.key} item={item} />
+            <Entry key={item.key} item={item} refresh={refresh} />
           ))}
         </div>
       )}
@@ -285,7 +290,7 @@ export function LearningsLoading() {
   );
 }
 
-export function LearningsPanel({ data }: { data: Dashboard }) {
+export function LearningsPanel({ data, refresh }: { data: Dashboard; refresh: () => void }) {
   const [filter, setFilter] = useState<LearningsFilter>("all");
   const panel = learningsPanel(data);
   if (panel === null) return null;
@@ -326,7 +331,7 @@ export function LearningsPanel({ data }: { data: Dashboard }) {
         {empty ? (
           <Quiet>Nothing has been learned yet. Loops write here when a block has a systemic cause.</Quiet>
         ) : (
-          <Body panel={panel} filter={filter} />
+          <Body panel={panel} filter={filter} refresh={refresh} />
         )}
       </CardContent>
     </Card>

@@ -24,6 +24,7 @@ import {
 } from "./doctor-model";
 import { CommandNotice, send, useCommandAvailability } from "./command";
 import type { CommandError } from "./command-model";
+import { settleResult } from "./form-draft-session";
 import { Tip } from "./tip";
 
 const TONE_TEXT: Record<Tone, string> = {
@@ -46,6 +47,10 @@ interface Request {
   repair?: string;
   confirm?: boolean;
 }
+
+/** The doctor's answer: any object is a `DoctorView`; anything else is unreadable. */
+const readDoctorAnswer = (value: unknown): DoctorView | null =>
+  typeof value === "object" && value ? (value as DoctorView) : null;
 
 /**
  * Fix: one panel per enabled plugin that has a doctor, naming which of its
@@ -79,14 +84,16 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
       setError(null);
       try {
         const result = await send<DoctorView>("/api/doctor", { loop, ...request });
-        if (!result.ok) {
-          // A server without the doctor mounted (the preview's) has no panel to show.
-          if (request.action === "diagnose" && (result.error.status === 404 || result.error.status === 405)) return null;
-          if (result.error.kind !== "Aborted") setError(result.error);
+        // A server without the doctor mounted (the preview's) has no panel to show.
+        if (!result.ok && request.action === "diagnose" && (result.error.status === 404 || result.error.status === 405)) return null;
+        // The shared settle step (#336): a cancel shows nothing, an empty answer is an error, never a quiet panel.
+        const settled = settleResult(result, readDoctorAnswer);
+        if (settled === null) return null;
+        if (!settled.ok) {
+          setError(settled.error);
           return null;
         }
-        const body = result.value;
-        if (body === null) return null;
+        const body = settled.answer;
         labels.current = repairLabelsOf(body, labels.current);
         setStepsOf(request.action === "diagnose" ? null : (request.plugin ?? null));
         setView((previous) => mergeDoctorView(previous, body, request.action === "diagnose" ? null : (request.plugin ?? null)));
