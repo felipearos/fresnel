@@ -169,8 +169,8 @@ export RALPH_LOOP_ROLE
 # And the intake gate that role declares, in place of `frontier/frontier-gate.ts`. A
 # doctor's gate asks Buildkite rather than the backlog, so what counts as "there
 # is work" is the role's to answer; the CONTRACT does not vary, which is why
-# everything below reads any of them the same way — exit 0 with a
-# `work available — ` line, block or wait otherwise, honour the control inbox.
+# everything below reads any of them the same way — exit 0 with an outcome
+# file that says work, block or wait otherwise, honour the control inbox.
 # Read from the descriptor rather than built here, so `roles/roles.ts` stays the one
 # place a role says what differs.
 INTAKE_GATE="$(bun "${RALPH_HOME}/loop/project-config.ts" --intake-gate-of "$RALPH_LOOP_NAME")" || {
@@ -540,10 +540,6 @@ if [ -n "$RALPH_CODE_CONTEXT_PROMPT" ]; then
     RALPH_CLAUDE_CODE_CONTEXT_ARGS+=(--settings "${RALPH_HOME}/${RALPH_ORCHESTRATOR_RAILS}")
   fi
 fi
-# The gate's code-context verdict, as `clerk/gate.ts` prints it after
-# `work available — `: `code context OAI-62 (pwa)`. Read only for a case that is
-# not described: a described one is chosen from its intake fields (#322).
-RALPH_CODE_CONTEXT_CASE='^code context ([A-Z][A-Z0-9]*-[0-9]+) \('
 # What the current iteration runs as. Set again at the top of every iteration;
 # defaulted here so the helpers that read them never meet an unset name.
 ITERATION_KIND=""
@@ -1328,31 +1324,17 @@ usage_drain_announce() {
   record --event usage-drain --stage gate --detail "$USAGE_STOP_DETAIL"
 }
 
-# 0 when the case the gate handed (the text after `work available — `, from
-# its outcome file or its verdict line) is work this loop already holds: a pull
-# request of its own to shepherd, its own unfinished claim, or local recovery
-# work. A frontier ticket or a spec to close is new work, which a drain does
-# not take. Matched on the verdict's own phrasing (`frontier/frontier-gate.ts`),
-# anchored at the start of the case so a ticket title cannot pass for one. An
-# empty case (no work) is not held. A gate that described its work in fields
-# answers with its `held` field instead (see the work path below).
-usage_drain_held() { # <case text>
-  local case_text="$1"
-  case "$case_text" in
-    "frontier ticket #"*|"spec #"*) return 1 ;;
-  esac
-  printf '%s\n' "$case_text" | grep -qE '^[A-Za-z0-9]+ PR #[0-9]+ to shepherd|^issue #[0-9]+ carries this loop.s unfinished claim|^local recovery work on '
-}
-
 # --- The gate's outcome file (#316) ------------------------------------------
 # The gate on the runner (`loop/gate-runner.ts`) writes its outcome as fields,
 # one `key=value` per line between `version=1` and `end`, to the file
-# RALPH_GATE_OUTCOME_FILE names. Fields say what the work is without the
-# supervisor parsing prose a ticket title can imitate. The file is read only
-# when it is whole: no file, an unknown version, an unknown outcome or a
+# RALPH_GATE_OUTCOME_FILE names. The file and the exit status are the whole
+# verdict (#325): the gate's lines are for the operator, and nothing here
+# matches them, so no ticket title can pass for a verdict. The file is read
+# only when it is whole: no file, an unknown version, an unknown outcome or a
 # missing `end` (a torn write, a gate killed mid-write, an older gate that
-# writes none) and the supervisor reads the gate's last line exactly as it
-# always did — house rule 1: a malformed signal falls back, never halts.
+# writes none) is a gate that did not reach a verdict, which takes the bounded
+# retry and then the broken-gate stop (`gate_retry`) — house rule 1: a
+# malformed signal never spawns a session on a guess, and never hangs.
 # Built-ins only: no process per line, nothing that can fail to spawn.
 GATE_OUTCOME_FILE=".ralph/logs/.gate-outcome-$$"
 # Names exported from a described case's intake fields, unset before the next
@@ -1363,7 +1345,7 @@ GATE_INTAKE_EXPORTED=()
 # 1, with them cleared, otherwise. Never fails the supervisor.
 read_gate_outcome() { # <file>
   local file="$1" line key value first=1 ended=0
-  GATE_OUTCOME="" GATE_OUTCOME_CASE="" GATE_OUTCOME_FIELDS="" GATE_OUTCOME_TICKET=""
+  GATE_OUTCOME="" GATE_OUTCOME_CASE="" GATE_OUTCOME_TICKET=""
   GATE_OUTCOME_CLAIMED="" GATE_OUTCOME_WATCH_PR="" GATE_OUTCOME_HELD="" GATE_OUTCOME_REASON=""
   GATE_OUTCOME_PID="" GATE_OUTCOME_WAIT="" GATE_OUTCOME_POLL=""
   GATE_OUTCOME_INTAKE_NAMES=() GATE_OUTCOME_INTAKE_VALUES=()
@@ -1389,7 +1371,6 @@ read_gate_outcome() { # <file>
       gate) ;;
       outcome) GATE_OUTCOME="$value" ;;
       case) GATE_OUTCOME_CASE="$value" ;;
-      fields) GATE_OUTCOME_FIELDS="$value" ;;
       ticket) GATE_OUTCOME_TICKET="$value" ;;
       claimed) GATE_OUTCOME_CLAIMED="$value" ;;
       watch_pr) GATE_OUTCOME_WATCH_PR="$value" ;;
@@ -1421,16 +1402,16 @@ read_gate_outcome() { # <file>
 }
 
 # Reads <file> after an ask, sets GATE_OUTCOME_USABLE (1 or empty), removes
-# the file, and says in the supervisor log which source the outcome came from.
+# the file, and says in the supervisor log whether there was a usable one.
 take_gate_outcome() { # <file> [once]
   GATE_OUTCOME_USABLE=""
   # A single ask never holds, so a hold hand-back from one is a file that does
-  # not describe this ask: unusable, and logged as the line it falls back to.
+  # not describe this ask: unusable, like no file at all.
   if read_gate_outcome "$1" && ! { [ "${2:-}" = once ] && { [ "$GATE_OUTCOME" = hold-budget ] || [ "$GATE_OUTCOME" = hold-released ]; }; }; then
     GATE_OUTCOME_USABLE=1
     printf '%s\n' "gate outcome: read from the outcome file (${GATE_OUTCOME})" >> "$SUPERVISOR_LOG" 2>/dev/null || true
   else
-    printf '%s\n' "gate outcome: read from the gate's last line" >> "$SUPERVISOR_LOG" 2>/dev/null || true
+    printf '%s\n' "gate outcome: no usable outcome file" >> "$SUPERVISOR_LOG" 2>/dev/null || true
   fi
   rm -f "$1"
 }
@@ -2266,12 +2247,12 @@ BLOCKED_STREAK_LIMIT=2
 GATE_HOLD_RUN=0
 GATE_HOLD_FREE=2
 
-# The frontier ticket the gate named for this iteration, or empty when it
-# spawned for anything else (a PR to shepherd, a claim to resume, a spec to
-# close). Set after every gate answer.
+# The frontier ticket the gate named for this iteration (its `ticket` field),
+# or empty when it spawned for anything else (a PR to shepherd, a claim to
+# resume, a spec to close). Set after every gate answer.
 GATE_TICKET=""
 # Whether the gate already claimed GATE_TICKET for this loop (`--claim`, #5):
-# its work line then ends `claim held by this loop`. Set after every gate answer.
+# its `claimed=yes` field. Set after every gate answer.
 GATE_CLAIMED=""
 
 # The one disagreement that IS a race: the gate names ticket T from a dry run,
@@ -3319,8 +3300,8 @@ while [ "$i" -lt "$MAX" ]; do
   done
   unset gate_intake_name
   GATE_INTAKE_EXPORTED=()
-  # Whether the outcome of this turn's ask came from the gate's outcome file
-  # (see `read_gate_outcome`); empty is the verdict line, as before #316.
+  # Whether this turn's ask left a usable outcome file (see
+  # `read_gate_outcome`); empty means it reached no verdict (#325).
   GATE_OUTCOME_USABLE=""
   # Set when the gate woke for an operator command rather than for work. The
   # answer to that is to go round the OUTER loop, back to the control
@@ -3350,15 +3331,15 @@ while [ "$i" -lt "$MAX" ]; do
         record --event frontier-wait --stage gate
       fi
       GATE_STARTED="$(date +%s)"
-      # Also kept aside, because the verdict line says WHAT the work is, and a
-      # shepherd target is what the backoff below watches.
+      # Also kept aside: its last line is quoted in the retry's note, so an
+      # operator sees what a gate that reached no verdict said.
       GATE_OUT=".ralph/logs/.gate-$$"
       # A file left by an earlier ask must never pass for this one's outcome.
       rm -f "$GATE_OUTCOME_FILE"
       # RALPH_PARK_SWEEP_IN_GATE: the gate runs the park sweep before each of
       # its polls too (#775), so a ticket that wakes during a long wait is seen.
       # RALPH_GATE_OUTCOME_FILE: where the gate writes its outcome as fields
-      # (#316); a gate that writes none is read off its last line, as before.
+      # (#316); a gate that writes none reached no verdict (#325).
       RALPH_CONTROL_POLL_SECONDS="$CONTROL_POLL_SECONDS" RALPH_PARK_SWEEP_IN_GATE=1 \
         RALPH_GATE_OUTCOME_FILE="$GATE_OUTCOME_FILE" \
         run_intake_gate "$RALPH_WAIT_FOR_WORK" 2>&1 | tee -a "$SUPERVISOR_LOG" "$GATE_OUT"
@@ -3369,7 +3350,9 @@ while [ "$i" -lt "$MAX" ]; do
       GATE_SAID="$(tail -n 1 "$GATE_OUT" 2>/dev/null || true)"
       rm -f "$GATE_OUT"
       take_gate_outcome "$GATE_OUTCOME_FILE"
-      if [ "$GATE_STATUS" -ne 0 ]; then
+      # Exit 0 with no usable outcome file is no verdict either (#325): the
+      # same bounded retry as a failed exit, never a session on a guess.
+      if [ "$GATE_STATUS" -ne 0 ] || [ -z "$GATE_OUTCOME_USABLE" ]; then
         # A failed gate run ends the wait it was resuming (#759).
         unset RALPH_GATE_WAITING_SINCE RALPH_GATE_POLLS
         if gate_retry "$GATE_STATUS" "$GATE_SAID"; then
@@ -3382,37 +3365,19 @@ while [ "$i" -lt "$MAX" ]; do
       # The gate woke for an operator command rather than for work: apply it at
       # the checkpoint, and wait again if it was not a stop.
       #
-      # ANCHORED at the start of the line, and it has to be: the work-available
-      # line carries the ticket's raw title, so an unanchored match on this phrase
-      # would fire on an issue merely titled after it — and the re-gate sits above
-      # the iteration counter, so the supervisor would re-gate forever, spawning
-      # nothing, in the overnight mode. Any role's gate is accepted (the name
-      # before the colon is the gate's own), which is why this is not just the
-      # coder's literal prefix.
-      #
-      # What the gate said is one kind, decided once: from the outcome file's
-      # fields when it is usable — then the line is not consulted at all, so a
-      # line that happens to read like another kind cannot outvote them — and
-      # otherwise from the line patterns, exactly as before #316. The hold
-      # hand-backs (#771) are fields too since #324: `hold-budget` is the
-      # spent budget, `hold-released` the released hold.
+      # What the gate said is one kind, read from the outcome file's fields
+      # alone (#325). The line is never consulted: the work line carries the
+      # ticket's raw title, and a title that read like a hand-back would
+      # re-gate above the iteration counter forever, spawning nothing, in the
+      # overnight mode. The hold hand-backs (#771) are fields since #324:
+      # `hold-budget` is the spent budget, `hold-released` the released hold.
       gate_kind=""
-      if [ -n "$GATE_OUTCOME_USABLE" ]; then
-        case "$GATE_OUTCOME" in
-          control) gate_kind=control ;;
-          secret-reread) gate_kind=secret-reread ;;
-          hold-budget) gate_kind=hold-spent ;;
-          hold-released) gate_kind=hold-released ;;
-        esac
-      elif printf '%s\n' "$GATE_SAID" | grep -qE '^[A-Za-z0-9_.-]+: control command waiting'; then
-        gate_kind=control
-      elif printf '%s\n' "$GATE_SAID" | grep -qE '^[A-Za-z0-9_.-]+: secret re-read due'; then
-        gate_kind=secret-reread
-      elif printf '%s\n' "$GATE_SAID" | grep -qE '^[A-Za-z0-9_.-]+: hold budget spent'; then
-        gate_kind=hold-spent
-      elif printf '%s\n' "$GATE_SAID" | grep -qE '^[A-Za-z0-9_.-]+: hold released'; then
-        gate_kind=hold-released
-      fi
+      case "$GATE_OUTCOME" in
+        control) gate_kind=control ;;
+        secret-reread) gate_kind=secret-reread ;;
+        hold-budget) gate_kind=hold-spent ;;
+        hold-released) gate_kind=hold-released ;;
+      esac
       if [ "$gate_kind" = control ]; then
         GATE_REGATE=1
       fi
@@ -3420,23 +3385,18 @@ while [ "$i" -lt "$MAX" ]; do
       # here instead of sleeping (#759): read it again, sleep what is left of
       # the poll, and ask the gate again. Without this a keyring that unlocks
       # after boot is never seen by a gate the preflight does not wait for.
-      # Anchored for the same reason as the control line: a ticket title could
-      # carry the phrase. It re-gates above the iteration counter, so this exit
-      # 0 never spawns an iteration.
+      # It re-gates above the iteration counter, so this exit 0 never spawns
+      # an iteration.
       if [ "$gate_kind" = secret-reread ]; then
         reread_started=$SECONDS
         reread_role_secrets gate force
         # The rest of the wait the gate would have slept, as it said, so a
         # re-read never shortens a poll. A cut-short sleep needs nothing more:
         # the re-gate goes back to the control checkpoint anyway.
-        # From the file's `wait` field when the file is read; a value that is
-        # not a number falls back like a line that does not say.
-        if [ -n "$GATE_OUTCOME_USABLE" ]; then
-          reread_wait=""
-          [[ "$GATE_OUTCOME_WAIT" =~ ^[0-9]+$ ]] && reread_wait="$GATE_OUTCOME_WAIT"
-        else
-          reread_wait="$(printf '%s\n' "$GATE_SAID" | sed -nE 's/.* poll again in ([0-9]+)s.*/\1/p')"
-        fi
+        # From the file's `wait` field; absent, or not a number, it is the
+        # loop's own interval.
+        reread_wait=""
+        [[ "$GATE_OUTCOME_WAIT" =~ ^[0-9]+$ ]] && reread_wait="$GATE_OUTCOME_WAIT"
         [ -n "$reread_wait" ] || reread_wait="$RALPH_WAIT_FOR_WORK"
         reread_left=$(( reread_wait - (SECONDS - reread_started) ))
         [ "$reread_left" -gt 0 ] && { control_sleep "$reread_left" || true; }
@@ -3448,35 +3408,24 @@ while [ "$i" -lt "$MAX" ]; do
         # from when this wait began and the polls it has made, rather than
         # announcing a fresh wait every interval.
         export RALPH_GATE_WAITING_SINCE="${RALPH_GATE_WAITING_SINCE:-$GATE_STARTED}"
-        # The gate says which poll it handed back after; a gate run makes
-        # several polls between hand-backs once the schedule backs off. An
-        # older line without it counts one poll.
-        if [ -n "$GATE_OUTCOME_USABLE" ]; then
-          reread_polls=""
-          [[ "$GATE_OUTCOME_POLL" =~ ^[0-9]+$ ]] && reread_polls="$GATE_OUTCOME_POLL"
-        else
-          reread_polls="$(printf '%s\n' "$GATE_SAID" | sed -nE 's/.* after poll ([0-9]+).*/\1/p')"
-        fi
+        # The gate's `poll` field says which poll it handed back after; a gate
+        # run makes several polls between hand-backs once the schedule backs
+        # off. Without it, one poll is counted.
+        reread_polls=""
+        [[ "$GATE_OUTCOME_POLL" =~ ^[0-9]+$ ]] && reread_polls="$GATE_OUTCOME_POLL"
         export RALPH_GATE_POLLS="${reread_polls:-$(( ${RALPH_GATE_POLLS:-0} + 1 ))}"
         unset reread_started reread_wait reread_left reread_polls
         GATE_REGATE=1
         GATE_SKIP_BACKOFF=1
       # The gate has held on one verdict past its budget (#771): tell the
       # operator once, mark the record so the gate does not hand back for it
-      # again, and keep waiting without a session. Anchored for the same reason
-      # as the lines above.
+      # again, and keep waiting without a session.
       elif [ "$gate_kind" = hold-spent ]; then
         hold_line="$(gate_verdict describe)"
-        # Without a record to describe, the gate's own words: from the fields
-        # when the file is read (the same text its last line carries), else
-        # from the line.
-        if [ -z "$hold_line" ]; then
-          if [ -n "$GATE_OUTCOME_USABLE" ]; then
-            hold_line="hold budget spent — ${GATE_OUTCOME_REASON} — after poll ${GATE_OUTCOME_POLL}"
-          else
-            hold_line="${GATE_SAID#*: }"
-          fi
-        fi
+        # Without a record to describe, the gate's own words, from its fields
+        # (the same text its last line carries).
+        [ -n "$hold_line" ] ||
+          hold_line="hold budget spent — ${GATE_OUTCOME_REASON} — after poll ${GATE_OUTCOME_POLL}"
         read -r hold_kind hold_ticket hold_first _ <<< "$(gate_verdict read)"
         bun "${RALPH_HOME}/loop/push-notification.ts" push --kind gate-hold-exhausted \
           --occurrence "gate-hold-exhausted:${hold_kind}:${hold_ticket}:${hold_first}" \
@@ -3494,14 +3443,10 @@ while [ "$i" -lt "$MAX" ]; do
         record --event gate-hold-exhausted --stage gate --detail "$hold_line"
         # The wait goes on, as after a secret re-read.
         export RALPH_GATE_WAITING_SINCE="${RALPH_GATE_WAITING_SINCE:-$GATE_STARTED}"
-        # The poll it handed back after, from the file's `poll` field when the
-        # file is read (not a number: counted like a line without it).
-        if [ -n "$GATE_OUTCOME_USABLE" ]; then
-          hold_polls=""
-          [[ "$GATE_OUTCOME_POLL" =~ ^[0-9]+$ ]] && hold_polls="$GATE_OUTCOME_POLL"
-        else
-          hold_polls="$(printf '%s\n' "$GATE_SAID" | sed -nE 's/.* after poll ([0-9]+).*/\1/p')"
-        fi
+        # The poll it handed back after, from the file's `poll` field (absent,
+        # or not a number: one poll is counted).
+        hold_polls=""
+        [[ "$GATE_OUTCOME_POLL" =~ ^[0-9]+$ ]] && hold_polls="$GATE_OUTCOME_POLL"
         export RALPH_GATE_POLLS="${hold_polls:-$(( ${RALPH_GATE_POLLS:-0} + 1 ))}"
         unset hold_line hold_kind hold_ticket hold_first hold_polls
         GATE_REGATE=1
@@ -3513,13 +3458,8 @@ while [ "$i" -lt "$MAX" ]; do
       # the hold's budget clock or reset the disagreement streak when the same
       # verdict comes back.
       elif [ "$gate_kind" = hold-released ]; then
-        # Why it was released: the file's `reason` field when the file is
-        # read, else the rest of the line.
-        if [ -n "$GATE_OUTCOME_USABLE" ]; then
-          hold_reason="$GATE_OUTCOME_REASON"
-        else
-          hold_reason="${GATE_SAID#*hold released — }"
-        fi
+        # Why it was released: the file's `reason` field.
+        hold_reason="$GATE_OUTCOME_REASON"
         if gate_verdict release >/dev/null; then
           say "${LOOP_DISPLAY}: the gate's hold is released — ${hold_reason}."
         else
@@ -3536,29 +3476,34 @@ while [ "$i" -lt "$MAX" ]; do
       unset gate_kind
     else
       # The ungated ask is the same gate in --once form: one read-only verdict,
-      # no polling. Exit 0 spawns; exit 1 is the verdict "nothing to do" — which
-      # covers both a definitively empty frontier and probes that could not be
-      # read, because an iteration could not have worked around either, and the
-      # gate's own line above says which it was. Anything else means the gate
-      # itself never asked (a missing file, an unrunnable script, a spawn that
-      # failed), the same fault the gated branch retries and then refuses on.
+      # no polling. Exit 1 is the verdict "nothing to do", which needs no file —
+      # it covers both a definitively empty frontier and probes that could not
+      # be read, because an iteration could not have worked around either, and
+      # the gate's own line above says which it was. Exit 0 spawns on the work
+      # its outcome file describes; without a usable file it reached no verdict
+      # (#325). Anything else means the gate itself never asked (a missing
+      # file, an unrunnable script, a spawn that failed). Both are the fault the
+      # gated branch retries and then refuses on.
       rm -f "$GATE_OUTCOME_FILE"
       GATE_ONCE="$(RALPH_GATE_OUTCOME_FILE="$GATE_OUTCOME_FILE" run_intake_gate --once 2>&1)"
       GATE_ONCE_STATUS=$?
       printf '%s\n' "$GATE_ONCE" | tee -a "$SUPERVISOR_LOG"
       GATE_SAID="$(printf '%s\n' "$GATE_ONCE" | tail -n 1)"
-      # `once`: a hold file is unusable here, judged by the status and the
-      # line exactly as before — never as work to spawn on.
+      # `once`: a hold file is unusable here — never work to spawn on.
       take_gate_outcome "$GATE_OUTCOME_FILE" once
       # A verdict exit (0 or 1) with a usable outcome file is judged by the
       # file: `nothing` is the empty verdict, anything else is work to spawn
-      # on. Any other exit never reached a verdict, whatever a file says.
+      # on. Exit 1 without one is still "nothing"; exit 0 without one is no
+      # verdict (`none`), and so is any other exit, whatever a file says.
+      gate_once_verdict=none
       if [ -n "$GATE_OUTCOME_USABLE" ] && { [ "$GATE_ONCE_STATUS" = 0 ] || [ "$GATE_ONCE_STATUS" = 1 ]; }; then
-        if [ "$GATE_OUTCOME" = nothing ]; then GATE_ONCE_STATUS=1; else GATE_ONCE_STATUS=0; fi
+        if [ "$GATE_OUTCOME" = nothing ]; then gate_once_verdict=nothing; else gate_once_verdict=work; fi
+      elif [ "$GATE_ONCE_STATUS" = 1 ]; then
+        gate_once_verdict=nothing
       fi
-      case "$GATE_ONCE_STATUS" in
-        0) ;;
-        1)
+      case "$gate_once_verdict" in
+        work) ;;
+        nothing)
           # Draining, "nothing" means nothing held: park until the reset
           # rather than stop, which an unattended night could not undo.
           if [ "$USAGE_DRAINING" = 1 ]; then
@@ -3587,84 +3532,43 @@ while [ "$i" -lt "$MAX" ]; do
   if [ "$GATE_REGATE" -eq 1 ]; then
     continue
   fi
-  # What the gate spawned this iteration for. From the outcome file when it
-  # is usable and says work: its `case` field. Otherwise read off its verdict
-  # line: every role's gate names itself first, so the prefix is matched
-  # loosely and the case is the text after `work available — `: a doctor's
-  # gate says `ci-doctor-gate:` and a coder's says `frontier-gate:`, and
-  # neither the shepherd fingerprint nor the claim-race check cares which
-  # asked. Computed before the drain check below, which judges this case.
-  if [ -n "$GATE_OUTCOME_USABLE" ]; then
-    INTAKE_CASE=""
-    [ "$GATE_OUTCOME" = work ] && INTAKE_CASE="$GATE_OUTCOME_CASE"
-  else
-    INTAKE_CASE="$(printf '%s\n' "$GATE_SAID" | sed -nE 's/^[A-Za-z0-9_.-]+: work available — (.*)$/\1/p')"
-  fi
-  # A gate that described its work in fields (`fields=yes`) says what the
-  # supervisor would otherwise parse out of the case text; such a case is
-  # never parsed, so its prose cannot pass for a field.
-  GATE_DESCRIBED=""
-  if [ -n "$GATE_OUTCOME_USABLE" ] && [ "$GATE_OUTCOME" = work ] && [ "$GATE_OUTCOME_FIELDS" = yes ]; then
-    GATE_DESCRIBED=1
-  fi
-  # A drain spawns only on held work; anything else (new work, or none) is
-  # the drain finished, and the loop parks until the window resets. A
-  # described case says so in its `held` field; any other is judged on its
-  # case text.
+  # What the gate spawned this iteration for: the outcome file's `case` field
+  # when it says work, and nothing else (#325). Every other detail of the work
+  # comes from its fields alone, and an absent field means "not applicable":
+  # the case text reaches the session as it is, and is never parsed here, so
+  # a ticket title cannot pass for a field.
+  INTAKE_CASE=""
+  [ "$GATE_OUTCOME" = work ] && INTAKE_CASE="$GATE_OUTCOME_CASE"
+  # A drain spawns only on held work, which the gate says in its `held`
+  # field; anything else (new work, or none) is the drain finished, and the
+  # loop parks until the window resets.
   if [ "$USAGE_DRAINING" = 1 ]; then
-    if [ -n "$GATE_DESCRIBED" ]; then
-      drain_held=""
-      [ "$GATE_OUTCOME_HELD" = yes ] && drain_held=1
-    else
-      drain_held=""
-      usage_drain_held "$INTAKE_CASE" && drain_held=1
-    fi
-    if [ -z "$drain_held" ]; then
-      unset drain_held
+    if [ "$GATE_OUTCOME_HELD" != yes ]; then
       usage_stop_park "$USAGE_DRAIN_DONE"
       continue
     fi
-    unset drain_held
     # Held work after a quiet recheck: the drain is working again, so say so.
     [ "$USAGE_STOP_SAID" = "drain:${USAGE_STOP_KEY}" ] || usage_drain_announce
   fi
 
   # The PR the gate is spawning this iteration to shepherd, and how it stands
   # before the iteration touches it — so the end of the iteration can tell
-  # "moved it" from "went round again". Empty for any other kind of work.
-  # A described case names it in `watch_pr` and nowhere else: never from its
-  # case text, nor from an intake field below.
-  if [ -n "$GATE_DESCRIBED" ]; then
-    SHEPHERD_PR=""
-    [[ "$GATE_OUTCOME_WATCH_PR" =~ ^[0-9]+$ ]] && SHEPHERD_PR="$GATE_OUTCOME_WATCH_PR"
-  else
-    SHEPHERD_PR="$(printf '%s\n' "$INTAKE_CASE" | sed -nE 's/^.*PR #([0-9]+) to shepherd.*/\1/p')"
-  fi
-  # Likewise the frontier ticket, which a lost claim race is checked against.
-  # It is the ROLE's pick, because the gate probed the role's bucket: a triager
-  # that lost #1400 to the other triager must be checked against #1400, and
-  # nothing here has to know which bucket that came from. A described case
-  # names it in `ticket`.
-  if [ -n "$GATE_DESCRIBED" ]; then
-    GATE_TICKET=""
-    [[ "$GATE_OUTCOME_TICKET" =~ ^[0-9]+$ ]] && GATE_TICKET="$GATE_OUTCOME_TICKET"
-  else
-    GATE_TICKET="$(printf '%s\n' "$INTAKE_CASE" | sed -nE 's/^frontier ticket #([0-9]+).*/\1/p')"
-  fi
-  # And whether the gate claimed it already (#5), in which case no race can
-  # explain an empty iteration. Absent on the gate's unreadable-probe fallback.
-  # Set on the marker alone, whether or not GATE_TICKET was parsed: a claimed
-  # closure parent is held too, but its line reads `spec #N has no open
-  # children left …`, not `frontier ticket #N`, because the #771 hold record
-  # keys that wording as a closable spec. With no GATE_TICKET,
-  # lost_claim_race returns before it reads this flag. A described case says
-  # it in `claimed=yes`.
+  # "moved it" from "went round again". Named in `watch_pr` and nowhere else:
+  # never from an intake field below. Empty for any other kind of work.
+  SHEPHERD_PR=""
+  [[ "$GATE_OUTCOME_WATCH_PR" =~ ^[0-9]+$ ]] && SHEPHERD_PR="$GATE_OUTCOME_WATCH_PR"
+  # Likewise the frontier ticket, which a lost claim race is checked against
+  # (`ticket`). It is the ROLE's pick, because the gate probed the role's
+  # bucket: a triager that lost #1400 to the other triager must be checked
+  # against #1400, and nothing here has to know which bucket that came from.
+  GATE_TICKET=""
+  [[ "$GATE_OUTCOME_TICKET" =~ ^[0-9]+$ ]] && GATE_TICKET="$GATE_OUTCOME_TICKET"
+  # And whether the gate claimed it already (#5, `claimed=yes`), in which case
+  # no race can explain an empty iteration. A claimed closure parent says so
+  # too, with or without a ticket; with no GATE_TICKET, lost_claim_race
+  # returns before it reads this flag.
   GATE_CLAIMED=""
-  if [ -n "$GATE_DESCRIBED" ]; then
-    [ "$GATE_OUTCOME_CLAIMED" = yes ] && GATE_CLAIMED=1
-  else
-    case "$INTAKE_CASE" in *" — claim held by this loop") GATE_CLAIMED=1 ;; esac
-  fi
+  [ "$GATE_OUTCOME_CLAIMED" = yes ] && GATE_CLAIMED=1
   # The case itself reaches the session, so a role whose work is not a ticket
   # number — a doctor's red build — has something to start from. A coder's
   # prompt reads the backlog and ignores it.
@@ -3677,40 +3581,21 @@ while [ "$i" -lt "$MAX" ]; do
     gate_verdict clear --keep-if-case "$INTAKE_CASE" >/dev/null \
       || say "${LOOP_DISPLAY}: the gate verdict record could not be cleared; see the supervisor log."
   fi
-  # A pr-medic's case is an operator's pull request, which its gate has already
-  # claimed: `operator PR #<n> on <branch> — <reason>` (`pr-medic/gate.ts`'s
-  # `caseText`). Its gate describes it in fields since #321 (`intake.pr`,
-  # `intake.reason`, `watch_pr`); the patterns below serve a gate run without
-  # an outcome file. The number and the reason (`red: <checks>`, `conflicting`, or
-  # both) go to the session as fields of their own, so its prompt reads them
-  # rather than parsing prose. Matched on the branch being one word, which git
-  # guarantees, so a reason holding anything at all reads back whole. Empty for
-  # every other role's case, never stale from an earlier iteration.
-  #
-  # A described case is not parsed: each of its intake fields reaches the
-  # session as RALPH_INTAKE_<NAME>, so a gate's `intake.pr` is RALPH_INTAKE_PR.
-  # It does not feed SHEPHERD_PR — what the backoff watches is `watch_pr`'s.
+  # Each intake field of the case reaches the session as RALPH_INTAKE_<NAME>,
+  # so a gate's `intake.pr` is RALPH_INTAKE_PR: a pr-medic's pull request and
+  # its reason (`red: <checks>`, `conflicting`, or both; #321), which its
+  # prompt reads rather than parsing prose. Reset first, so they are empty for
+  # every other role's case and never stale from an earlier iteration. They
+  # do not feed SHEPHERD_PR — what the backoff watches is `watch_pr`'s.
   RALPH_INTAKE_PR=""
   RALPH_INTAKE_REASON=""
-  if [ -n "$GATE_DESCRIBED" ]; then
-    for gate_intake_index in "${!GATE_OUTCOME_INTAKE_NAMES[@]}"; do
-      gate_intake_name="${GATE_OUTCOME_INTAKE_NAMES[$gate_intake_index]}"
-      printf -v "RALPH_INTAKE_${gate_intake_name^^}" '%s' "${GATE_OUTCOME_INTAKE_VALUES[$gate_intake_index]}"
-      export "RALPH_INTAKE_${gate_intake_name^^}"
-      GATE_INTAKE_EXPORTED+=("$gate_intake_name")
-    done
-    unset gate_intake_index gate_intake_name
-  else
-    RALPH_INTAKE_PR="$(printf '%s\n' "$INTAKE_CASE" | sed -nE 's/^operator PR #([0-9]+) on [^ ]+ — .*$/\1/p')"
-  fi
-  if [ -z "$GATE_DESCRIBED" ] && [ -n "$RALPH_INTAKE_PR" ]; then
-    RALPH_INTAKE_REASON="$(printf '%s\n' "$INTAKE_CASE" | sed -nE 's/^operator PR #[0-9]+ on [^ ]+ — (.*)$/\1/p')"
-    # And the backoff watches it as it watches a coder's shepherd PR: a medic
-    # iteration that ends leaving the PR exactly as it found it would otherwise
-    # be handed the same PR — still red, still carrying its claim — at once,
-    # and go round for as long as the night lasts.
-    SHEPHERD_PR="${SHEPHERD_PR:-$RALPH_INTAKE_PR}"
-  fi
+  for gate_intake_index in "${!GATE_OUTCOME_INTAKE_NAMES[@]}"; do
+    gate_intake_name="${GATE_OUTCOME_INTAKE_NAMES[$gate_intake_index]}"
+    printf -v "RALPH_INTAKE_${gate_intake_name^^}" '%s' "${GATE_OUTCOME_INTAKE_VALUES[$gate_intake_index]}"
+    export "RALPH_INTAKE_${gate_intake_name^^}"
+    GATE_INTAKE_EXPORTED+=("$gate_intake_name")
+  done
+  unset gate_intake_index gate_intake_name
   export RALPH_INTAKE_PR RALPH_INTAKE_REASON
   # Which session this iteration runs (felipearos/ralph#499). Every iteration
   # is the role's own unless a clerk's gate handed it a code-context case: then
@@ -3724,18 +3609,11 @@ while [ "$i" -lt "$MAX" ]; do
   ITERATION_ROLE_PROMPT="$RALPH_PROMPT"
   ITERATION_RECOVERY_PROMPT=""
   RALPH_CLAUDE_MODEL_ARGS=("${RALPH_CLAUDE_ROLE_ARGS[@]}")
-  # A case described by fields is chosen from them (#322): the clerk's gate
-  # names a code-context case as intake.kind and intake.ticket_key. One that is
-  # not (no outcome file, or an older gate) is read from its case text.
+  # The clerk's gate names a code-context case in its fields (#322):
+  # intake.kind and intake.ticket_key.
   code_context_key=""
-  if [ "$RALPH_LOOP_ROLE" = clerk ]; then
-    if [ -n "$GATE_DESCRIBED" ]; then
-      if [ "${RALPH_INTAKE_KIND:-}" = code-context ]; then
-        code_context_key="${RALPH_INTAKE_TICKET_KEY:-}"
-      fi
-    elif [[ "$INTAKE_CASE" =~ $RALPH_CODE_CONTEXT_CASE ]]; then
-      code_context_key="${BASH_REMATCH[1]}"
-    fi
+  if [ "$RALPH_LOOP_ROLE" = clerk ] && [ "${RALPH_INTAKE_KIND:-}" = code-context ]; then
+    code_context_key="${RALPH_INTAKE_TICKET_KEY:-}"
   fi
   if [ -n "$code_context_key" ]; then
     if [ -n "$RALPH_CODE_CONTEXT_PROMPT" ]; then
