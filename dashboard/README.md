@@ -2783,6 +2783,19 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   read-side only), or decodes an `{ error, message }` body itself. The
   parity test against the bridge's `RELAY_ROUTES` sits in `read-only.test.ts`,
   because the UI's tsconfig carries no node types for the bridge module.
+- `ui/form-draft-session.ts`, `ui/form-draft.ts` — the life of a form's
+  draft (#328). The session owns it whole: the seed from the first read, the
+  rebase rule (a new read replaces an untouched or just-saved draft, and an
+  edited draft keeps its edits and takes only the always-follow field, the
+  kill switch), the dirty count, the problems, the save, the settle of its
+  answer into the one notice or refusal the form shows, and the refresh of
+  the reads a save makes stale. A form supplies only its fields: how a form
+  is built from the read, compared, checked, turned into a body, and how its
+  answer is read and settled. The session is given the send (the command
+  module's, which never throws), the refresh and the clock, so it is pure and
+  node-tested in `form-draft-session.test.ts`; `ui/form-draft.ts` binds it to
+  the command hook and the read hooks and holds no rule of its own. Today the
+  reviewer rules form runs on it (#328); the other forms follow under #327.
 - `ui/shell-parts.tsx` — the small display helpers both the shell and the
   controls draw with (tones, the status and role badges, the observer's
   reading, ages), kept apart so `ui/controls.tsx` never imports `ui/app.tsx`
