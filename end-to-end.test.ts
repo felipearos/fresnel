@@ -80,7 +80,7 @@ import {
 import { CLERK_DEFAULTS, parseProjectConfig, sentinelRules, verifierRules, type ClerkRules } from "./loop/project-config";
 import { ALLOWED_COMMANDS, ALLOWED_GIT_SUBCOMMANDS, attribute } from "./runners/runner-failure";
 import { subprocessSuite } from "./test-support/test-timeouts";
-import { runSupervisor, scratchWorktree } from "./test-support/test-ralph-fixture";
+import { FIXTURE_CONFIG, runSupervisor, scratchWorktree } from "./test-support/test-ralph-fixture";
 import { fixtureGitEnv } from "./test-support/test-git-env";
 import {
   buildTickets,
@@ -3669,6 +3669,52 @@ describe("a gate on the runner, read by the supervisor through its outcome file"
     expect(run.argv).toContain("claude intake-env=RALPH_INTAKE_BUILD=7");
     // The claim field says the gate holds #41, so no race is asked about.
     expect(run.argv.filter((line) => line.includes("claims/claim-race.ts"))).toHaveLength(0);
+    expect(run.argv.filter((line) => line.startsWith("claude run-id="))).toHaveLength(1);
+  });
+
+  it("hands a real reviewer gate's pull request and head to the session as variables (#317)", () => {
+    const head = "4f1c2a9b8e7d6c5b4a39281706f5e4d3c2b1a098";
+    const work = scratchWorktree();
+    // A rostered reviewer with no settle window, so the first poll hands over;
+    // observe mode (the default) posts nothing. The gate reads these rules from
+    // the scratch worktree: the fake `git` knows no origin, so the live rules
+    // keep the worktree's, and its store falls back under the worktree too.
+    writeFileSync(
+      join(work.root, ".ralph", "config.json"),
+      JSON.stringify({ ...FIXTURE_CONFIG, loops: ["nova", { name: "revi", role: "reviewer" }], reviewer: { settleMinutes: 0 } }),
+    );
+    // Every reviewer start reads a reviewer prompt and the reviewer's rails.
+    writeFileSync(join(work.home, "prompts", "reviewer.md"), "a stub reviewer prompt\n");
+    mkdirSync(join(work.home, "reviewer"), { recursive: true });
+    cpSync(join(REPO_ROOT, "reviewer", "orchestrator-settings.json"), join(work.home, "reviewer", "orchestrator-settings.json"));
+    const pulls = [{
+      number: 2197,
+      title: "Fix the export dialog",
+      author: { login: "alice" },
+      headRefOid: head,
+      headRefName: "fix/export-dialog",
+      baseRefName: "main",
+      isDraft: false,
+      files: [{ path: "src/export/dialog.ts" }],
+    }];
+    const run = runSupervisor(work, ["1"], {
+      RALPH_LOOP_NAME: "revi",
+      RALPH_WAIT_FOR_WORK: "1",
+      // The real gate, run by the real bun in place of the harness copy's.
+      FAKE_GATE_SCRIPT: join(REPO_ROOT, "reviewer", "gate.ts"),
+      FAKE_GATE_SCRIPT_FOR: "reviewer/gate.ts",
+      FAKE_PR_LIST: JSON.stringify(pulls),
+    });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    const caseText = `reviewer pr #2197 @ ${head} — Fix the export dialog`;
+    const log = supervisorLog(work, run.supervisorLogs);
+    expect(log).toContain("gate outcome: read from the outcome file (work)");
+    expect(log).toContain(`reviewer-gate: work available — ${caseText}`);
+    expect(run.argv).toContain(`claude case=${caseText}`);
+    expect(run.argv).toContain("claude intake-pr=2197");
+    expect(run.argv).toContain(`claude intake-env=RALPH_INTAKE_HEAD=${head}`);
+    // The reviewed pull request is someone else's work: nothing watches it.
+    expect(run.argv.filter((line) => line.includes("backoff.ts settle") && line.includes("--pr"))).toEqual([]);
     expect(run.argv.filter((line) => line.startsWith("claude run-id="))).toHaveLength(1);
   });
 
