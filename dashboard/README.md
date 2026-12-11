@@ -2267,8 +2267,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `chat-handback.ts` — Unblock & resume's sequence over the lifecycle module
   and `chat-handback-adapter.ts`, which is the one module naming its `gh`
   writes, the journal publisher and the draft it writes for it.
-- `chat-routes.ts` — the chat endpoints: validate, call `ChatSessions`,
-  serialize, and `evidenceOf` — the block record, ticket and journal off the
+- `chat-routes.ts` — the chat's parsers and Fix checks, the two endpoints
+  still on the chain (Stop & fix and the handback; the other six are
+  `chat-group.ts`'s registry handlers, #365), and `evidenceOf` — the block record, ticket and journal off the
   dashboard snapshot the page is drawn from. Unknown project, loop and chat id
   are each refused by the mechanism that already owns them.
 - `server.ts` — a thin HTTP adapter: parse the request, call the aggregation,

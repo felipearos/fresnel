@@ -48,8 +48,6 @@ import { CONNECTOR_SLOTS, connectorAppName, isConnectorSlot, type ConnectorSlot 
 export const CHAT_PATH = "/api/chat";
 /** The two chat routes still on the chain; the rest are `chat-group.ts`'s handlers. */
 const CHAT_ID_PATH = /^\/api\/chat\/([^/]+)(\/stop-and-fix|\/handback)$/;
-/** Every chat path, the registry's and the chain's. */
-const ANY_CHAT_ID_PATH = /^\/api\/chat\/([^/]+)(\/turn|\/events|\/mode|\/stop-and-fix|\/handback)?$/;
 /** Unblock & resume starts a loop, so `server.ts` gates it on a ready project as it gates Start. */
 export const HANDBACK_PATH = /^\/api\/chat\/[^/]+\/handback$/;
 
@@ -94,8 +92,6 @@ export interface StopAndFixAnswer {
   /** A stop is still out, and a re-issue waits on it rather than sending another. */
   stopping: boolean;
 }
-
-export const isChatPath = (pathname: string): boolean => pathname === CHAT_PATH || ANY_CHAT_ID_PATH.test(pathname);
 
 /** Mode, Stop & fix and Unblock & resume all act on a loop, which a Create with agent chat (#167) has none of. */
 export const createChatRefusal = (): ChatError =>

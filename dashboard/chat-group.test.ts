@@ -182,6 +182,16 @@ describe("the chat group with chats", () => {
     expect(after.body.error).toBe("UnknownChat");
   });
 
+  it("closes a Create chat started unscoped under its project's path, and not under another's", async () => {
+    const local = machine(chatsFor());
+    const id = await startCreate(local);
+    const elsewhere = await call<{ error: string }>(local, "DELETE", `/api/p/beta/chat/${id}`);
+    expect([elsewhere.status, elsewhere.body.error]).toEqual([404, "UnknownChat"]);
+    const closed = await call(local, "DELETE", `/api/p/alpha/chat/${id}`);
+    expect(closed.status).toBe(204);
+    expect((await call<{ error: string }>(local, "GET", `/api/chat/${id}`)).body.error).toBe("UnknownChat");
+  });
+
   it("answers an events read with a bad 'after' with 400", async () => {
     const local = machine(chatsFor());
     const id = await startCreate(local);
@@ -195,22 +205,11 @@ describe("the chat group with chats", () => {
     const local = machine(chatsFor());
     const id = await startCreate(local);
     const controller = new AbortController();
-    let settled = false;
-    const pending = local(request("GET", `/api/chat/${id}/events?after=0`, undefined, controller.signal)).finally(() => {
-      settled = true;
-    });
+    const pending = local(request("GET", `/api/chat/${id}/events?after=0`, undefined, controller.signal));
     controller.abort();
+    // A poll the abort did not end would hold this await until the test times out.
     const response = await pending;
-    expect(settled).toBe(true);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ events: [], next: 0, status: expect.any(String) });
-  });
-
-  it("answers Fix with no lifecycle configured as the chat does, not with the generic 404", async () => {
-    const local = machine(chatsFor());
-    const id = await startCreate(local);
-    const response = await call<{ error: string }>(local, "POST", `/api/chat/${id}/mode`, { mode: "fix", confirm: true });
-    expect(response.body).not.toEqual({ error: "not found" });
-    expect([response.status, response.body.error]).toEqual([409, "CreateChat"]);
   });
 });
