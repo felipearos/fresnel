@@ -8,13 +8,16 @@
  * supervisor, and stop when either calls. This module owns that wait once. A
  * gate gives it a name (its line prefix), a default poll interval (its role
  * descriptor's `pollSeconds`) and a poll; the runner does the rest and prints
- * the lines `ralph.sh` matches, character for character.
+ * the lines `ralph.sh` matches, character for character, and, given
+ * `RALPH_GATE_OUTCOME_FILE`, writes the same outcome as fields (#316).
  *
  * The wait's helpers live here too. Gates not yet moved onto the runner still
  * reach them through `frontier/frontier-gate.ts`, which re-exports them under
  * their old names. This file must not import from `frontier/`: that would be
  * a cycle.
  */
+
+import { renameSync, rmSync, writeFileSync } from "node:fs";
 
 import { hasPendingControl } from "./control-inbox";
 
@@ -177,9 +180,27 @@ export function controlSliceSeconds(raw: string | undefined): number {
  * The runner.
  * ----------------------------------------------------------------------- */
 
+/**
+ * Work described by fields (#316), for the supervisor to read from the
+ * outcome file rather than parse out of the case text. Every field is
+ * optional: a gate names only what it knows.
+ */
+export interface WorkFields {
+  /** The frontier ticket number the supervisor checks claim races against. */
+  ticket?: number;
+  /** The gate already holds the ticket's claim. */
+  claimed?: boolean;
+  /** The pull request the supervisor's backoff watches. */
+  watchPr?: number;
+  /** The loop already holds this work (a usage drain may take it). */
+  held?: boolean;
+  /** Exported to the session only; the supervisor does not act on these. */
+  intake?: Record<string, string>;
+}
+
 /** What one poll answers: only what a gate on the runner needs today, so the runner stays as small as its callers. */
 export type PollAnswer =
-  | { kind: "work"; case: string }
+  | { kind: "work"; case: string; fields?: WorkFields }
   // `waitSeconds`: this poll names its own wait (a throttled read, say).
   | { kind: "idle"; reason: string; waitSeconds?: number }
   | { kind: "broken"; reason: string };
@@ -207,6 +228,11 @@ export interface GateWorld {
   out: (line: string) => void;
   /** stderr lines. */
   err: (line: string) => void;
+  /**
+   * Put the outcome file in place. Optional so a world written before #316
+   * still type-checks; absent means the real temp-and-rename write.
+   */
+  writeOutcome?: (path: string, text: string) => void;
 }
 
 /** The world a gate run by `ralph.sh` lives in. */
@@ -220,11 +246,33 @@ export function realWorld(root: string): GateWorld {
     ppid: process.ppid,
     out: (line) => console.log(line),
     err: (line) => console.error(line),
+    writeOutcome: writeOutcomeFile,
   };
 }
 
+/**
+ * Write the whole file beside its destination, then rename it into place, so
+ * the supervisor never reads half a file: a rename within one directory is
+ * atomic. A failed write removes its temp file before it rethrows, so no
+ * `.tmp-` file is left behind for the next run to trip on.
+ */
+export function writeOutcomeFile(path: string, text: string): void {
+  const temp = `${path}.tmp-${process.pid}`;
+  try {
+    writeFileSync(temp, text);
+    renameSync(temp, path);
+  } catch (error) {
+    try {
+      rmSync(temp, { force: true });
+    } catch {
+      // Best effort: the write's own error is the one worth reporting.
+    }
+    throw error;
+  }
+}
+
 export type GateOutcome =
-  | { kind: "work"; case: string }
+  | { kind: "work"; case: string; fields?: WorkFields }
   /** Only from a single ask (`--once`): a blocking run waits instead. */
   | { kind: "nothing"; reason: string }
   | { kind: "broken"; reason: string }
@@ -324,8 +372,87 @@ export function exitStatus(outcome: GateOutcome): number {
   return 0;
 }
 
-/** Print the final line (broken on stderr, the rest on stdout) and return the exit status. */
+/** Every value is one line: the supervisor's reader runs a value to end of line. */
+const oneLine = (value: string): string => value.replace(/[\r\n]+/g, " ");
+
+/** An intake name the supervisor can export as-is; `case` would shadow the case line. */
+const INTAKE_NAME = /^[a-z][a-z0-9_]*$/;
+
+/**
+ * The outcome as fields (#316), for `ralph.sh` to read instead of matching the
+ * last line: `version=1`, `gate=`, `outcome=`, the outcome's own lines, `end`.
+ * The `end` line lets the reader tell a complete file from a torn one. Broken
+ * writes no file (null): the supervisor already reads it from the exit status.
+ */
+export function outcomeFileText(name: string, outcome: GateOutcome): string | null {
+  const lines = ["version=1", `gate=${oneLine(name)}`];
+  switch (outcome.kind) {
+    case "broken":
+      return null;
+    case "work": {
+      lines.push("outcome=work", `case=${oneLine(outcome.case)}`);
+      const fields = outcome.fields;
+      if (fields === undefined) {
+        lines.push("fields=no");
+        break;
+      }
+      lines.push("fields=yes");
+      if (fields.ticket !== undefined) lines.push(`ticket=${fields.ticket}`);
+      if (fields.claimed === true) lines.push("claimed=yes");
+      if (fields.watchPr !== undefined) lines.push(`watch_pr=${fields.watchPr}`);
+      if (fields.held === true) lines.push("held=yes");
+      for (const [key, value] of Object.entries(fields.intake ?? {})) {
+        // Skipped, not an error: one odd name must not cost the loop its work.
+        if (!INTAKE_NAME.test(key) || key === "case") continue;
+        lines.push(`intake.${key}=${oneLine(value)}`);
+      }
+      break;
+    }
+    case "nothing":
+      lines.push("outcome=nothing", `reason=${oneLine(outcome.reason)}`);
+      break;
+    case "control":
+      lines.push("outcome=control");
+      break;
+    case "orphaned":
+      lines.push("outcome=supervisor-gone", `pid=${outcome.pid}`);
+      break;
+    case "secret-reread":
+      // Rounded as `secretRereadLine` rounds it, so file and line agree.
+      lines.push("outcome=secret-reread", `wait=${Math.max(0, Math.round(outcome.waitSeconds))}`, `poll=${outcome.poll}`);
+      break;
+  }
+  lines.push("end");
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Write the outcome file when `RALPH_GATE_OUTCOME_FILE` names one. A failed
+ * write is one line before the last, never a throw (house rule 1): the last line and
+ * exit status still tell the supervisor what happened, as they did before.
+ */
+function writeOutcome(name: string, outcome: GateOutcome, world: GateWorld): void {
+  const path = world.env.RALPH_GATE_OUTCOME_FILE;
+  if (path === undefined || path === "") return;
+  const text = outcomeFileText(name, outcome);
+  if (text === null) return;
+  try {
+    (world.writeOutcome ?? writeOutcomeFile)(path, text);
+  } catch (error) {
+    // On stdout, not stderr: the supervisor merges the two into one pipe and
+    // takes the last line, and a stderr line flushed after the buffered
+    // stdout one would become that last line.
+    world.out(`${name}: could not write the outcome file ${path}: ${firstLine(messageOf(error))}`);
+  }
+}
+
+/**
+ * Write the outcome file, then print the final line (broken on stderr, the
+ * rest on stdout) and return the exit status. The file goes first: a
+ * supervisor that sees the last line may read the file at once.
+ */
 export function finishGate(name: string, outcome: GateOutcome, world: GateWorld): number {
+  writeOutcome(name, outcome, world);
   const line = outcomeLine(name, outcome);
   if (outcome.kind === "broken") world.err(line);
   else world.out(line);

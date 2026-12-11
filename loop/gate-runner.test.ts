@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   exitStatus,
   finishGate,
+  outcomeFileText,
   outcomeLine,
   pollSeconds,
   runGate,
   type GateDefinition,
+  type GateOutcome,
   type GateWorld,
   type PollAnswer,
 } from "./gate-runner";
@@ -265,5 +267,143 @@ describe("outcome lines and statuses", () => {
     expect(exitStatus({ kind: "control" })).toBe(0);
     expect(exitStatus({ kind: "orphaned", pid: 1 })).toBe(0);
     expect(exitStatus({ kind: "secret-reread", waitSeconds: 1, poll: 1 })).toBe(0);
+  });
+});
+
+describe("the outcome file (#316)", () => {
+  const PATH = "/run/acme/gate-outcome";
+
+  it("writes undescribed work as fields=no", () => {
+    expect(outcomeFileText(NAME, { kind: "work", case: WORK })).toBe(
+      `version=1\ngate=reviewer-gate\noutcome=work\ncase=${WORK}\nfields=no\nend\n`,
+    );
+  });
+
+  it("writes every field of described work, in order, skipping intake names the reader cannot take", () => {
+    const outcome: GateOutcome = {
+      kind: "work",
+      case: "ticket #12 — Title",
+      fields: {
+        intake: { pr_head: "abc", "Bad-Name": "x", case: "shadow", base_ref: "main\nnext" },
+        held: true,
+        watchPr: 34,
+        claimed: true,
+        ticket: 12,
+      },
+    };
+    expect(outcomeFileText(NAME, outcome)).toBe(
+      [
+        "version=1",
+        "gate=reviewer-gate",
+        "outcome=work",
+        "case=ticket #12 — Title",
+        "fields=yes",
+        "ticket=12",
+        "claimed=yes",
+        "watch_pr=34",
+        "held=yes",
+        "intake.pr_head=abc",
+        "intake.base_ref=main next",
+        "end",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("writes fields=yes and nothing else for empty fields, and omits false flags", () => {
+    expect(outcomeFileText(NAME, { kind: "work", case: "c", fields: {} })).toBe(
+      "version=1\ngate=reviewer-gate\noutcome=work\ncase=c\nfields=yes\nend\n",
+    );
+    expect(outcomeFileText(NAME, { kind: "work", case: "c", fields: { claimed: false, held: false } })).toBe(
+      "version=1\ngate=reviewer-gate\noutcome=work\ncase=c\nfields=yes\nend\n",
+    );
+  });
+
+  it("writes every other ending exactly, and no file for broken", () => {
+    expect(outcomeFileText(NAME, { kind: "nothing", reason: "disabled in config" })).toBe(
+      "version=1\ngate=reviewer-gate\noutcome=nothing\nreason=disabled in config\nend\n",
+    );
+    expect(outcomeFileText(NAME, { kind: "control" })).toBe("version=1\ngate=reviewer-gate\noutcome=control\nend\n");
+    expect(outcomeFileText(NAME, { kind: "orphaned", pid: 4242 })).toBe(
+      "version=1\ngate=reviewer-gate\noutcome=supervisor-gone\npid=4242\nend\n",
+    );
+    expect(outcomeFileText(NAME, { kind: "secret-reread", waitSeconds: 299.6, poll: 4 })).toBe(
+      "version=1\ngate=reviewer-gate\noutcome=secret-reread\nwait=300\npoll=4\nend\n",
+    );
+    expect(outcomeFileText(NAME, { kind: "secret-reread", waitSeconds: -3, poll: 1 })).toContain("\nwait=0\n");
+    expect(outcomeFileText(NAME, { kind: "broken", reason: "config unreadable" })).toBeNull();
+  });
+
+  it("flattens a multi-line case or reason to one line", () => {
+    expect(outcomeFileText(NAME, { kind: "work", case: "first\r\n\nsecond\rthird" })).toContain("\ncase=first second third\n");
+    expect(outcomeFileText(NAME, { kind: "nothing", reason: "a\n\nb" })).toContain("\nreason=a b\n");
+  });
+
+  /** A world whose writer and printers log into one sequence, so order is visible. */
+  function recording(env: NodeJS.ProcessEnv, fail?: Error) {
+    const events: string[] = [];
+    const out: string[] = [];
+    const err: string[] = [];
+    const world: GateWorld = {
+      now: () => START,
+      nap: async () => {},
+      controlPending: () => false,
+      supervisorGone: () => false,
+      env,
+      ppid: 1,
+      out: (line) => {
+        events.push(`out:${line}`);
+        out.push(line);
+      },
+      err: (line) => {
+        events.push(`err:${line}`);
+        err.push(line);
+      },
+      writeOutcome: (path, text) => {
+        events.push(`write:${path}`);
+        if (fail !== undefined) throw fail;
+        events.push(`text:${text}`);
+      },
+    };
+    return { world, events, out, err };
+  }
+
+  it("writes the file before it prints the last line", () => {
+    const r = recording({ RALPH_GATE_OUTCOME_FILE: PATH });
+    expect(finishGate(NAME, { kind: "work", case: WORK }, r.world)).toBe(0);
+    expect(r.events).toEqual([
+      `write:${PATH}`,
+      `text:${outcomeFileText(NAME, { kind: "work", case: WORK })}`,
+      `out:reviewer-gate: work available — ${WORK}`,
+    ]);
+  });
+
+  it("writes nothing without the variable, or with it empty, or for broken", () => {
+    for (const env of [{}, { RALPH_GATE_OUTCOME_FILE: "" }]) {
+      const r = recording(env);
+      expect(finishGate(NAME, { kind: "nothing", reason: "idle" }, r.world)).toBe(1);
+      expect(r.events).toEqual(["out:reviewer-gate: nothing to do — idle"]);
+    }
+    const r = recording({ RALPH_GATE_OUTCOME_FILE: PATH });
+    expect(finishGate(NAME, { kind: "broken", reason: "config unreadable" }, r.world)).toBe(2);
+    expect(r.events).toEqual(["err:config unreadable"]);
+  });
+
+  it("reports a failed write on one line before the last and still ends on the same line and status", () => {
+    const r = recording({ RALPH_GATE_OUTCOME_FILE: PATH }, new Error("EACCES: permission denied\nstack"));
+    expect(finishGate(NAME, { kind: "control" }, r.world)).toBe(0);
+    expect(r.err).toEqual([]);
+    expect(r.out).toEqual([
+      `reviewer-gate: could not write the outcome file ${PATH}: EACCES: permission denied`,
+      "reviewer-gate: control command waiting — handing back to the supervisor",
+    ]);
+  });
+
+  it("passes the work's fields through on a single ask and on a blocking wait", async () => {
+    const fields = { ticket: 9, claimed: true, intake: { kind: "pr" } };
+    const described: PollAnswer = { kind: "work", case: WORK, fields };
+    expect(await runGate(fake([described]).gate, ["--once"], fake([]).world)).toEqual({ kind: "work", case: WORK, fields });
+    const f = fake([idle(), described]);
+    expect(await runGate(f.gate, [], f.world)).toEqual({ kind: "work", case: WORK, fields });
   });
 });
