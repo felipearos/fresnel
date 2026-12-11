@@ -464,7 +464,7 @@ const ROWS = [
   answers<ControlView>()(snapshot("loop", "/api/loops/<loop>/control", "control/<loop>")),
   answers<{ loop: string; checkout: CheckoutReport }>()(snapshot("loop", "/api/loops/<loop>/checkout", "checkout/<loop>")),
   answers<HistoryView>()(snapshot("loop", "/api/loops/<loop>/history", "history/<loop>")),
-  // As `records-routes.ts`: the merged view carries each loop's own feed.
+  // As `records-group.ts`: the merged view carries each loop's own feed.
   answers<NotificationFeed>()(derived("loop", "/api/loops/<loop>/notifications", "notifications", "loop-feed")),
   answers<NotJson>()(row({ method: "GET", path: "/api/loops/<loop>/output", scope: "loop" }, { kind: "output" })),
 

@@ -33,9 +33,9 @@ import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import { projectSleepGroup } from "./project-sleep-group";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import { pullDetailGroup } from "./pull-detail-group";
-import { recordsGroup } from "./records-group";
+import { projectsGroup, type ProjectsGroupDeps } from "./projects-group";
+import { recordsGroup, type RecordsGroupDeps } from "./records-group";
 import { remoteOnlyGroup } from "./remote-only-group";
-import { serverGroup } from "./server-group";
 import { streamGroup, type StreamGroupDeps } from "./stream-group";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
 import { ticketDetailGroup } from "./ticket-detail-group";
@@ -63,6 +63,8 @@ export interface LocalWorldDeps {
   evals?: EvalsAdapter;
   agentsRoster?: AgentsRosterDeps;
   projectRemoval?: ProjectRemovalDeps;
+  records?: RecordsGroupDeps;
+  projects?: ProjectsGroupDeps;
 }
 
 /** What every local handler is called with: the HTTP request, for its body (a write row reads it) and its abort signal. */
@@ -70,7 +72,7 @@ export type LocalContext = ChatContext;
 
 export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
   return {
-    ...serverGroup,
+    ...projectsGroup(deps.projects),
     ...dashboardGroup(deps.dashboard),
     ...controlViewGroup(deps.controlView),
     ...usageGroup(deps.usage),
@@ -90,7 +92,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...lifecycleGroup(deps.lifecycle),
     ...doctorGroup(deps.doctor),
     ...chatGroup(deps.chat),
-    ...recordsGroup,
+    ...recordsGroup(deps.records),
     ...lineupGroup,
     ...hostSettingsGroup,
     ...automationsGroup,

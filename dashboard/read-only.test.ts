@@ -91,7 +91,7 @@ const ALLOWED: Record<string, string[]> = {
   // The local route world (#350) and its feature groups: decisions over the
   // route table only; a group that answers its rows (#351, #354) holds the one
   // adapter or read it calls, and the world names each adapter's type to hand it on.
-  "local-world.ts": ["./agents-group", "./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./host-settings-group", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
+  "local-world.ts": ["./agents-group", "./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./host-settings-group", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
   "agents-group.ts": ["./route-table"],
   // The Agents roster rows and project removal (#359): decisions over the
   // agents adapter's dispatch, like `agents-routes.ts`, answered through the route table.
@@ -122,9 +122,9 @@ const ALLOWED: Record<string, string[]> = {
   "lineup-group.ts": ["./route-table"],
   "onboarding-group.ts": ["./route-table"],
   "project-sleep-group.ts": ["./command-requests", "./contracts", "./local-world", "./project-sleep-adapter", "./route-table", "./ui/wake-time"],
-  "records-group.ts": ["./route-table"],
+  "records-group.ts": ["./alert-filter", "./command-requests", "./contracts", "./control-group", "./local-world", "./records-adapter", "./records", "./route-table"],
   "remote-only-group.ts": ["./route-table"],
-  "server-group.ts": ["./route-table"],
+  "projects-group.ts": ["./contracts", "./health", "./local-world", "./route-table"],
   "ticket-detail-group.ts": ["./local-world", "./route-table", "./ticket-detail-adapter"],
   "pull-detail-group.ts": ["./contracts", "./pull-detail-adapter", "./route-table"],
   // The overview projection behind `/api/loops` (#67): the route table calls it, so it reaches only the contracts.
@@ -217,7 +217,7 @@ const ALLOWED: Record<string, string[]> = {
     "./projects",
     "./pull-detail-adapter",
     "./ticket-detail-adapter",
-    "./records-routes",
+    "./records-group",
     "./reconcile",
     "./route-table",
     "./routes",
@@ -391,7 +391,6 @@ const ALLOWED: Record<string, string[]> = {
   "alert-filter.ts": ["./contracts"],
   "records.ts": ["./alert-filter", "./contracts"],
   "records-adapter.ts": ["node:fs", "node:path", "./records"],
-  "records-routes.ts": ["./alert-filter", "./command-requests", "./contracts", "./control-group", "./records-adapter", "./records"],
   // The loop reconciler (#346): it restarts a loop whose supervisor died
   // without an ending, through the very modules the Start button uses —
   // `./agents`'s gate into `./lifecycle`'s start — and reads the bound back
@@ -1238,7 +1237,7 @@ describe("the feed and the history read records and write only the read mark", (
 
   it("keep the projection and the routes free of any file, process or CLI", () => {
     expect(source("records.ts")).not.toMatch(/node:|child_process|spawn|readFileSync/);
-    expect(source("records-routes.ts")).not.toMatch(/node:|child_process|spawn|RALPH_|\.ts["']/);
+    expect(source("records-group.ts")).not.toMatch(/node:|child_process|spawn|RALPH_|\.ts["']/);
   });
 });
 
