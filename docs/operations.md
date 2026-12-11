@@ -2470,11 +2470,11 @@ fallback (the test suite sets it). A reboot is covered by the dashboard's
 reconciler, which restarts every loop that died without choosing to stop and,
 since #6, every loop the shutdown itself stopped: a supervisor's trap records
 the SIGTERM a reboot sends it and asks systemd whether the host is going down
-(`stopReason.hostStopping`, #284). Only a SIGTERM recorded before the current
-boot while systemd said `stopping` is restarted; a `kill` (systemd said
-`running`) stays stopped across a later reboot, as do a Stop now and a record
-that does not say whether the host was stopping (`dashboard/README.md`, "A
-shutdown is restarted at the next boot").
+(`stopReason.hostStopping`, #284). A SIGTERM recorded before the current boot
+is restarted unless systemd said the host was running, which makes it a
+`kill`: that stays stopped across a later reboot, as does a Stop now. A record
+with no reading keeps the boot-time rule (`dashboard/README.md`, "A shutdown
+is restarted at the next boot").
 
 Waiting does not consume an iteration; the cap counts spawned turns. All loops
 on a machine run the same `~/ralph/ralph.sh`; each is told apart by its working

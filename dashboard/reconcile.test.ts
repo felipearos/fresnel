@@ -919,13 +919,13 @@ describe("a loop the host shutdown stopped before this boot (#6)", () => {
     expect(lines).toEqual([`reconcile: software-factory/ralph is down and stays stopped: ${why}`]);
   });
 
-  it("leaves a SIGTERM from before the boot stopped when its record does not say whether the host was stopping", async () => {
+  it("keeps #6's boot-time rule for a SIGTERM whose record does not say whether the host was stopping", async () => {
+    // A supervisor started before #284 runs the old trap and records no
+    // reading; the first reboot after the change must not leave it down.
     const h = harness("shutdown-unclassified", { liveness: "dead", stop: stop("SIGTERM", true), stopAt: BEFORE });
     const { last } = await passes(h, 1);
-    expect(startCalls(h)).toEqual([]);
-    expect(last.skipped[0]?.why).toBe(
-      `${plain}; its record does not say whether the host was shutting down, so it stays stopped`,
-    );
+    expect(startCalls(h)).toHaveLength(1);
+    expect(last.attempts[0]).toMatchObject({ outcome: "restarted", loop: "ralph" });
   });
 
   it("leaves SIGINT and SIGHUP from before the boot stopped", async () => {

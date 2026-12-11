@@ -256,8 +256,8 @@ export interface StopReason {
    * signal (`is-system-running` printed `stopping`): `true` for a shutdown or
    * a reboot, `false` for a `kill` on a running host (#284). Absent on records
    * written before #284, on a malformed value, and when systemd could not be
-   * asked; the reconciler then keeps the loop stopped, since it cannot tell a
-   * shutdown from a kill.
+   * asked; the reconciler then falls back to the boot time alone (#6), so a
+   * supervisor still running the pre-#284 trap is not left down by a reboot.
    */
   hostStopping?: boolean;
 }

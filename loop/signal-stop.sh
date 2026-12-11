@@ -17,13 +17,15 @@
 # while an operator's `kill` sees `running` (or `degraded`, …). So the
 # reconciler can restart the first after the boot and leave the second down.
 # When systemd cannot be asked — no systemctl, `offline`, `unknown`, no answer
-# — the record carries no word either way, and the reconciler keeps the loop
-# stopped: a stop nobody can classify is not restarted.
+# — the record carries no word either way, and the reconciler falls back to
+# the boot time alone, as before #284: a shutdown still comes back, and only a
+# kill systemd saw on a running host is known to be one.
 #
 # Bounded, because systemd waits for it at shutdown and Stop now follows its
 # SIGTERM with SIGKILL ten seconds later: the children are told first, systemd
 # gets two seconds, the record RALPH_SIGNAL_RECORD_TIMEOUT seconds, and the
-# EXIT trap does the rest. The normal exit path never comes here: EXIT is a separate trap.
+# EXIT trap does the rest. The normal exit path never comes here: EXIT is a
+# separate trap.
 #
 # Bash runs a trap only once the foreground command has returned, which is why
 # `orchestrator_turn` waits on its turn with `wait` rather than in the
