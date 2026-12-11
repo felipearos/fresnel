@@ -255,6 +255,25 @@ describe('one project at a time', () => {
     });
   });
 
+  it("writes an edited review panel under the project's default and loop, touching nothing else", () => {
+    const panel = (name: string): JsonObject[] => [
+      { name, runner: 'claude', model: 'claude-opus-5-5', effort: 'high', axes: ['correctness'] },
+      { name: 'go', runner: 'opencode', model: 'opencode-go/deepseek-v4.1-flash', axes: ['standards'] },
+    ];
+    const view = projectView(file(), 'loggd');
+    (view.default as JsonObject).reviewers = panel('house');
+    (view.ralph as JsonObject).reviewers = panel('ralph-claude');
+    const merged = mergeProjectView(file(), 'loggd', view);
+
+    expect(merged.default).toEqual(block());
+    expect(merged.other).toEqual(file().other);
+    const project = merged.loggd as JsonObject;
+    expect(Object.keys(project)).toEqual(['ralph', 'default']);
+    expect(project.ralph).toEqual({ ...own('claude-sonnet-5'), reviewers: panel('ralph-claude') });
+    expect(project.default).toEqual({ ...block(), reviewers: panel('house') });
+    expect(validateConfigText(serializeConfig(merged))).toEqual({ valid: true, problems: [] });
+  });
+
   it('drops a project whose last block is removed', () => {
     const view = projectView(file(), 'loggd');
     removeLoopBlock(view, 'ralph');
@@ -341,6 +360,28 @@ describe('the CLI validator', () => {
 
     expect(result.valid).toBe(false);
     expect(result.problems.join('\n')).toMatch(pattern);
+  });
+
+  it("refuses a review panel the runtime would refuse, with the validator's own problems", () => {
+    const claude = (name: string): JsonObject => ({ name, runner: 'claude', model: 'claude-opus-5-5', axes: ['correctness'] });
+    const result = validate((c) => {
+      (c.default as JsonObject).reviewers = [
+        { name: 'zen', runner: 'opencode', model: 'opencode/deepseek-v4.1-flash', axes: ['correctness'] },
+        { name: 'inside', runner: 'opencode', model: 'opencode-go/claude-sonnet-5', axes: ['correctness'] },
+        claude('twice'),
+        claude('twice'),
+        claude('e'),
+        claude('f'),
+        claude('g'),
+      ];
+    });
+
+    expect(result.valid).toBe(false);
+    const problems = result.problems.join('\n');
+    expect(problems).toMatch(/names 7 reviewers; the most is 6/);
+    expect(problems).toMatch(/'opencode\/…' \(Zen\) is billed separately/);
+    expect(problems).toMatch(/a Claude model inside opencode/);
+    expect(problems).toMatch(/repeats 'twice'/);
   });
 
   it('reports every problem at once, not the first', () => {

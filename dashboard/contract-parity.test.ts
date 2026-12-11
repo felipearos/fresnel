@@ -72,6 +72,16 @@ import { NO_VERIFIER as HARNESS_NO_VERIFIER, NOT_CHOSEN_PREFIX as HARNESS_NOT_CH
 import { CONNECTORS as HARNESS_CONNECTORS, SLOTS as HARNESS_SLOTS } from "../connectors/catalog";
 import { SECRETS_CARDS as UI_SECRETS_CARDS, TRACKER_CARDS as UI_TRACKER_CARDS } from "./ui/connector-cards-model";
 import {
+  MAX_REVIEWER_FALLBACK as HARNESS_MAX_REVIEWER_FALLBACK,
+  MAX_REVIEWERS as HARNESS_MAX_REVIEWERS,
+  REVIEW_AXES as HARNESS_REVIEW_AXES,
+} from "../models/models";
+import {
+  MAX_REVIEWER_FALLBACK as UI_MAX_REVIEWER_FALLBACK,
+  MAX_REVIEWERS as UI_MAX_REVIEWERS,
+  REVIEW_AXES as UI_REVIEW_AXES,
+} from "./ui/lineup-reviewers-model";
+import {
   SENTINEL_ISSUE_STATES as HARNESS_SENTINEL_ISSUE_STATES,
   SENTINEL_ISSUES_VIEW_VERSION as HARNESS_SENTINEL_ISSUES_VIEW_VERSION,
 } from "../sentinel/issues";
@@ -501,6 +511,14 @@ describe("the dashboard's copy of the reviewer rules", () => {
   it("defaults every rule as REVIEWER_DEFAULTS does", () => {
     const harness = Object.fromEntries(HARNESS_REVIEWER_RULE_KEYS.map((key) => [key, HARNESS_REVIEWER_DEFAULTS[key]]));
     expect(CONTRACT_REVIEWER_RULE_DEFAULTS).toEqual(harness);
+  });
+});
+
+describe("the lineup editor's copy of the reviewer panel's limits", () => {
+  it("lists exactly the axes and bounds models/models.ts validates a panel against", () => {
+    expect([...UI_REVIEW_AXES]).toEqual([...HARNESS_REVIEW_AXES]);
+    expect(UI_MAX_REVIEWERS).toBe(HARNESS_MAX_REVIEWERS);
+    expect(UI_MAX_REVIEWER_FALLBACK).toBe(HARNESS_MAX_REVIEWER_FALLBACK);
   });
 });
 
