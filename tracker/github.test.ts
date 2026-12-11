@@ -12,8 +12,9 @@ const REPO = "acme/widgets";
  * `label`, `api graphql` and the blocked_by REST read to hold the adapter to
  * the contract. It answers like gh does, including failing on removing a
  * label that is not there, and refusing a command not pinned to the repo.
+ * `failing` names labels whose add or remove fails, as a flaky write would.
  */
-function emulatedGh(seed: Seed) {
+function emulatedGh(seed: Seed, failing: { add?: string[]; remove?: string[] } = {}) {
   const issues = new Map(
     seed.issues.map((issue) => [
       issue.number,
@@ -176,10 +177,12 @@ function emulatedGh(seed: Seed) {
         if (body !== undefined) issue.body = body;
         for (const name of add?.split(",") ?? []) {
           if (!labels.has(name)) fail(`'${name}' not found`);
+          if (failing.add?.includes(name)) fail(`HTTP 502: adding '${name}'`);
           if (!issue.labels.includes(name)) issue.labels.push(name);
         }
         for (const name of remove?.split(",") ?? []) {
           if (!issue.labels.includes(name)) fail(`HTTP 404: Label does not exist (${name})`);
+          if (failing.remove?.includes(name)) fail(`HTTP 502: removing '${name}'`);
           issue.labels = issue.labels.filter((label) => label !== name);
         }
         if (assignee !== undefined && !issue.assignees.includes(assignee)) issue.assignees.push(assignee);
@@ -276,6 +279,27 @@ describe("github tracker", () => {
     const { gh, calls } = emulatedGh(seed);
     await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).claim(9, "ralph-wip");
     expect(calls).toEqual([["issue", "edit", "9", "--repo", REPO, "--add-label", "ralph-wip"]]);
+  });
+
+  it("when the stuck-label write fails, blocked keeps the ticket fenced", async () => {
+    // Writes are not retried, so the stuck label goes on before the claim comes off (#279).
+    const { gh, issues } = emulatedGh(
+      { ...seed, labels: ["ralph-wip", "ralph-blocked"], issues: [{ number: 9, title: "Nine", labels: ["ralph-wip"] }] },
+      { add: ["ralph-blocked"] },
+    );
+    const tracker = createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh });
+    await expect(tracker.blocked(9, "ralph-blocked", "ralph-wip")).rejects.toThrow(/adding 'ralph-blocked'/);
+    expect(issues.get(9)!.labels).toEqual(["ralph-wip"]);
+  });
+
+  it("when removing the claim fails, blocked leaves the stuck label on", async () => {
+    const { gh, issues } = emulatedGh(
+      { ...seed, labels: ["ralph-wip", "ralph-blocked"], issues: [{ number: 9, title: "Nine", labels: ["ralph-wip"] }] },
+      { remove: ["ralph-wip"] },
+    );
+    const tracker = createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh });
+    await expect(tracker.blocked(9, "ralph-blocked", "ralph-wip")).rejects.toThrow(/removing 'ralph-wip'/);
+    expect(issues.get(9)!.labels).toEqual(["ralph-wip", "ralph-blocked"]);
   });
 
   it("keeps a label-not-found error whose label is named after the missing-issue phrase", async () => {

@@ -12,7 +12,7 @@ import { TrackerUnavailableError } from "./types";
  * It dispatches on the operation name, so a query the adapter renames or
  * adds fails here loudly instead of being half-answered.
  */
-function emulatedLinear(seed: Seed, options: { team?: string; scopeLabel?: string; canceledName?: string; refuseLabels?: string[]; takenLabels?: string[]; throttleLabels?: string[]; downLabels?: string[] } = {}) {
+function emulatedLinear(seed: Seed, options: { team?: string; scopeLabel?: string; canceledName?: string; refuseLabels?: string[]; takenLabels?: string[]; throttleLabels?: string[]; downLabels?: string[]; failAddLabels?: string[]; failRemoveLabels?: string[] } = {}) {
   const team = options.team ?? "AND";
   const states = [
     { id: "st-todo", name: "Todo", type: "unstarted" },
@@ -154,11 +154,16 @@ function emulatedLinear(seed: Seed, options: { team?: string; scopeLabel?: strin
       case "RalphAddLabel": {
         const issue = byRef(variables.id);
         const name = labelName(variables.labelId);
+        // A write that fails on this one label, as a flaky mutation would.
+        if (options.failAddLabels?.includes(name)) throw Object.assign(new Error(`adding '${name}' failed`), { code: "INPUT_ERROR" });
         if (!issue.labels.includes(name)) issue.labels.push(name);
         return { issueAddLabel: { success: true } };
       }
       case "RalphRemoveLabel": {
         const issue = byRef(variables.id);
+        if (options.failRemoveLabels?.includes(labelName(variables.labelId))) {
+          throw Object.assign(new Error(`removing '${labelName(variables.labelId)}' failed`), { code: "INPUT_ERROR" });
+        }
         issue.labels = issue.labels.filter((name) => name !== labelName(variables.labelId));
         return { issueRemoveLabel: { success: true } };
       }
@@ -275,6 +280,28 @@ describe("linear tracker", () => {
       { number: 184, title: "Backoffice ticket", labels: ["ready-for-agent", "acme-backoffice"] },
       { number: 185, title: "PWA ticket", labels: ["ready-for-agent"] },
     ],
+  });
+
+  const fenced = (failing: { failAddLabels?: string[]; failRemoveLabels?: string[] }) => {
+    const emulated = emulatedLinear(
+      { self: "felipe", labels: ["ralph-wip", "ralph-blocked"], issues: [{ number: 184, title: "Backoffice ticket", labels: ["ralph-wip"] }] },
+      failing,
+    );
+    const linear = createLinearTracker({ team: "AND", workspace: "acme", scopeLabel: null, states: { claimed: "In Progress", done: "Done" }, apiKey: "lin_api_test", fetch: emulated.fetch });
+    return { linear, labels: () => emulated.issues.find((issue) => issue.number === 184)!.labels };
+  };
+
+  it("when the stuck-label write fails, blocked keeps the ticket fenced", async () => {
+    // Writes are not retried, so the stuck label goes on before the claim comes off (#279).
+    const { linear, labels } = fenced({ failAddLabels: ["ralph-blocked"] });
+    await expect(linear.blocked(184, "ralph-blocked", "ralph-wip")).rejects.toThrow("adding 'ralph-blocked' failed");
+    expect(labels()).toEqual(["ralph-wip"]);
+  });
+
+  it("when removing the claim fails, blocked leaves the stuck label on", async () => {
+    const { linear, labels } = fenced({ failRemoveLabels: ["ralph-wip"] });
+    await expect(linear.blocked(184, "ralph-blocked", "ralph-wip")).rejects.toThrow("removing 'ralph-wip' failed");
+    expect(labels()).toEqual(["ralph-wip", "ralph-blocked"]);
   });
 
   it("links by the workspace's URL key", () => {

@@ -14,7 +14,7 @@ const SITE = "acme.atlassian.net";
  * To Do → In Progress → Done workflow. A path the adapter starts using that
  * this does not know fails loudly instead of being half-answered.
  */
-function emulatedJira(seed: Seed, options: { project?: string; pageSize?: number; laggingIndex?: boolean } = {}) {
+function emulatedJira(seed: Seed, options: { project?: string; pageSize?: number; laggingIndex?: boolean; failAddLabels?: string[]; failRemoveLabels?: string[] } = {}) {
   const project = options.project ?? "OA";
   const statuses = {
     todo: { name: "To Do", statusCategory: { key: "new" } },
@@ -129,7 +129,11 @@ function emulatedJira(seed: Seed, options: { project?: string; pageSize?: number
       return json({ key: issue.key, fields: Object.fromEntries(wanted.map((name) => [name, fields[name]])) });
     }
     if (method === "PUT" && tail === "") {
-      for (const op of (body.update?.labels ?? []) as ({ add: string } | { remove: string })[]) {
+      const ops = (body.update?.labels ?? []) as ({ add: string } | { remove: string })[];
+      // A write that fails on this one label, as a flaky edit would; Jira applies none of the edit then.
+      const refused = ops.find((op) => ("add" in op ? options.failAddLabels?.includes(op.add) : options.failRemoveLabels?.includes(op.remove)));
+      if (refused !== undefined) return json({ errorMessages: [`editing label ${JSON.stringify(refused)} failed`] }, 400);
+      for (const op of ops) {
         if ("add" in op && !issue.labels.includes(op.add)) issue.labels.push(op.add);
         if ("remove" in op) issue.labels = issue.labels.filter((label) => label !== op.remove);
       }
@@ -307,6 +311,24 @@ describe("jira tracker", () => {
     const decision = "### Operator decision\n\nShip it behind the flag.\n\n- keep the old path\n- remove it next week";
     const emulated = emulatedJira({ self: "felipe", labels: [], issues: [{ number: 1, comments: [{ body: decision, createdAt: "2026-10-20T00:00:00.000+0000" }] }] });
     expect((await jira(emulated.fetch).comments(1))[0]!.body).toBe(decision);
+  });
+
+  const fenced = (failing: { failAddLabels?: string[]; failRemoveLabels?: string[] }) => {
+    const emulated = emulatedJira({ self: "felipe", labels: [], issues: [{ number: 410, title: "Intake ticket", labels: ["ralph-wip"] }] }, failing);
+    return { tracker: jira(emulated.fetch), labels: () => emulated.issues.find((issue) => issue.key === "OA-410")!.labels };
+  };
+
+  it("when the stuck-label write fails, blocked keeps the ticket fenced", async () => {
+    // Writes are not retried, so the stuck label goes on before the claim comes off (#279).
+    const { tracker, labels } = fenced({ failAddLabels: ["ralph-blocked"] });
+    await expect(tracker.blocked(410, "ralph-blocked", "ralph-wip")).rejects.toThrow();
+    expect(labels()).toEqual(["ralph-wip"]);
+  });
+
+  it("when removing the claim fails, blocked leaves the stuck label on", async () => {
+    const { tracker, labels } = fenced({ failRemoveLabels: ["ralph-wip"] });
+    await expect(tracker.blocked(410, "ralph-blocked", "ralph-wip")).rejects.toThrow();
+    expect(labels()).toEqual(["ralph-wip", "ralph-blocked"]);
   });
 
   it("lists the project's workflow states once each", async () => {
