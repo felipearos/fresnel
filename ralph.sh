@@ -541,8 +541,8 @@ if [ -n "$RALPH_CODE_CONTEXT_PROMPT" ]; then
   fi
 fi
 # The gate's code-context verdict, as `clerk/gate.ts` prints it after
-# `work available — `: `code context OAI-62 (pwa)`. Read only when the gate wrote
-# no outcome file: a described case is chosen from its intake fields (#322).
+# `work available — `: `code context OAI-62 (pwa)`. Read only for a case that is
+# not described: a described one is chosen from its intake fields (#322).
 RALPH_CODE_CONTEXT_CASE='^code context ([A-Z][A-Z0-9]*-[0-9]+) \('
 # What the current iteration runs as. Set again at the top of every iteration;
 # defaulted here so the helpers that read them never meet an unset name.

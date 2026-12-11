@@ -569,9 +569,9 @@ pull request as `intake.pr` and `intake.reason` (`RALPH_INTAKE_PR`,
 watches it as before; it does not set `held`. The clerk's gate describes
 what it hands over as `intake.kind`, `report-batch` or `code-context`, and a
 code-context case's `intake.ticket_key` (`RALPH_INTAKE_KIND`,
-`RALPH_INTAKE_TICKET_KEY`); the supervisor still picks a code-context
-iteration from the case text (`code context <KEY> (`), so the fields are the
-session's, not the switch's. Work with
+`RALPH_INTAKE_TICKET_KEY`), and the supervisor picks a code-context
+iteration from those fields, reading the case text (`code context <KEY> (`)
+only for a case that is not described. Work with
 `fields=no` is read from its case text with the patterns the line always
 used. `RALPH_INTAKE_CASE` carries the case either way.
 
@@ -1683,8 +1683,8 @@ frames for a video when `ffmpeg` is installed), write
 `clerk-gate: work available — code context OAI-62 (pwa)`, described in its
 outcome file as `intake.kind=code-context` and `intake.ticket_key=OAI-62` (a
 report batch is `intake.kind=report-batch`; #322). The supervisor picks the
-session from those fields, and from the case text only when the gate wrote no
-outcome file. It runs
+session from those fields, and from the case text only when the case is not
+described (no usable outcome file, or one without `fields=yes`). It runs
 THAT iteration with [`prompts/clerk-code-context.md`](../prompts/clerk-code-context.md)
 on the lineup's `code-context` model, under the clerk's own rails
 (`clerk/orchestrator-settings.json`: no web tools, no `curl`/`wget`, no
