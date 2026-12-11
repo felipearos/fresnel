@@ -3422,6 +3422,13 @@ apart from an answer. Its `@ts-expect-error` lines are the compile-time
 fixture: a world missing a row, or a handler answering the wrong body, does
 not typecheck.
 
+A row that ends in a loop start carries `needsReadyProject` (#357): Start,
+Restart, Resume work, the agent start and the chat's handback; Stop now and
+the checkout read do not. The local server reads the mark and, on a project
+that is not set up, refuses a marked row (`refuseUnlessReady`: a 503
+`ProjectStatusUnknown` or a 409 `ProjectNotReady`) before its handler, the
+chain or the registry's "not configured" 404 runs.
+
 A row's response type is the one statement of what a path answers (#299).
 Every row names it with `answers<T>()`, the type the local server serialises
 for that path; a row the row helpers build but no `answers` names does not
@@ -3444,13 +3451,10 @@ the hosted function alone serves, and on a group's rows whose own dependency
 is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
 Every row is still on the chain except the PR tab's two reads, the control
 command (`control-group.ts`, #356), the lifecycle rows (`lifecycle-group.ts`,
-#357; the project's readiness gate runs ahead of the registry, so a start on
-a project that is not ready is still refused) and the chat's eight rows: the
-chat feature group, `chat-group.ts` (#365, #366), answers start, read, close,
-turn, events, mode, Stop & fix and the handback through handlers, and no
-chat row falls through. The handback ends in a start, so
-`createProjectHandler` runs the readiness gate on it before the registry
-answers, as it does the lifecycle starts. `createProjectHandler` asks the registry
+#357) and the chat's eight rows: the chat feature group, `chat-group.ts`
+(#365, #366), answers start, read, close, turn, events, mode, Stop & fix and
+the handback through handlers, and no chat row falls through.
+`createProjectHandler` asks the registry
 first, but only on a path a handler decides, so a path still on the chain
 never sees the dispatcher's 405 or a decoding error; everything else falls
 back to the existing `handle*Route` chain. A handler receives the request
