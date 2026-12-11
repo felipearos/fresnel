@@ -55,3 +55,42 @@ describe("the side panel's ticket tab, through the local server", () => {
     expect((await send("?number=404")).status).toBe(502);
   });
 });
+
+describe("a project with none of the seven small features' adapters (#351)", () => {
+  // A group without its dependency decides NOT_SERVED: the server's generic
+  // 404, for a write as for a read, never the chain's 405.
+  const bare = createHandler({
+    projects: () => [
+      {
+        project: { id: PROJECT, path: "/nonexistent/ticket-detail/alpha", addedAt: "2026-10-01T00:00:00.000Z", source: "local" },
+        adapter: {
+          read: async () => {
+            throw new Error("not in this test");
+          },
+        },
+      },
+    ],
+    shell: "<html>shell</html>",
+  });
+
+  it.each([
+    ["GET", "/ticket?number=3"],
+    ["GET", "/jav"],
+    ["POST", "/jav/save"],
+    ["POST", "/sleep"],
+    ["POST", "/claude-accounts"],
+    ["POST", "/connectors/save"],
+    ["POST", "/learnings/file"],
+    ["POST", "/doctor"],
+  ])("answers %s %s with the generic 404", async (method, path) => {
+    const response = await bare(
+      new Request(`http://127.0.0.1/api/p/${PROJECT}${path}`, {
+        method,
+        headers: { "sec-fetch-site": "same-origin", ...(method === "GET" ? {} : { "content-type": "application/json" }) },
+        ...(method === "GET" ? {} : { body: "{}" }),
+      }),
+    );
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "not found" });
+  });
+});
