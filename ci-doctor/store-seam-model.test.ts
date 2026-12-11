@@ -7,7 +7,7 @@
  * with it, or a second doctor is handed a case the first is still working.
  * Pure fs against one real store file through the real lock; no process.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -71,16 +71,16 @@ describe("a case lease", () => {
     await expectBFenced(path);
   });
 
-  it("survives a scan-like write of builds after the cache is deleted", async () => {
+  it("survives a scan-like write after the cache is deleted", async () => {
     const path = storeFile();
     await aHolds(path);
     unlinkSync(path);
     await withStore(path, (store) => {
       store.cursor = "2026-09-30T10:00:00Z";
-      store.builds.push({ number: 7 } as never);
+      store.metrics["2026-09-30"] = { knownFlakeReds: 1, parkedOnFlake: 0 };
     });
     const store = readStore(path);
-    expect(store.builds).toHaveLength(1);
+    expect(store.cursor).toBe("2026-09-30T10:00:00Z");
     expect(store.leases[KEY]?.loop).toBe(A.loop);
     await expectBFenced(path);
   });
@@ -96,18 +96,39 @@ describe("a case lease", () => {
     await expectBFenced(path);
   });
 
-  it("falls back to the cache's mirror when the claims file is corrupt", async () => {
+  it("keeps the cache's lease when the claims file is corrupt", async () => {
     const path = storeFile();
     await aHolds(path);
     writeFileSync(claimsPathOf(path), "{ not json");
     await expectBFenced(path);
   });
 
-  it("is still mirrored in the cache file after a write", async () => {
+  it("is still written to the cache file, where the dashboard reads it", async () => {
     const path = storeFile();
     await aHolds(path);
     const cache = JSON.parse(readFileSync(path, "utf8")) as { leases: Record<string, { loop: string }> };
     expect(cache.leases[KEY]?.loop).toBe(A.loop);
+  });
+
+  it("follows a renewal written to the cache alone, over an older claims file", async () => {
+    // A heartbeat started before the claims file existed renews in the cache
+    // only; the stale copy must not free the case at its old expiry.
+    const path = storeFile();
+    await aHolds(path);
+    const renewed = new Date(T0 + 600_000).toISOString();
+    const cache = JSON.parse(readFileSync(path, "utf8")) as { leases: Record<string, { expiresAt: string }> };
+    cache.leases[KEY]!.expiresAt = renewed;
+    writeFileSync(path, JSON.stringify(cache));
+    const result = await takeCaseLease(path, KEY, B, { ...options, nowMs: T0 + 300_000 });
+    expect(result.taken).toBe(false);
+    expect(result.holder?.expiresAt).toBe(renewed);
+  });
+
+  it("is taken even when the claims copy cannot be written", async () => {
+    const path = storeFile();
+    mkdirSync(claimsPathOf(path), { recursive: true });
+    await aHolds(path);
+    expect(readStore(path).leases[KEY]?.loop).toBe(A.loop);
   });
 });
 

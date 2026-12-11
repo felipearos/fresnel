@@ -16,11 +16,13 @@
  * Two fields are CLAIMS, not cache: `leases` (the doctors' case leases,
  * `ci-doctor/case-lease.ts`) and `medicAdoptions` (pr-medic). A scan cannot
  * rebuild who is working a case, and an emptied lease would hand that case to
- * a second doctor mid-diagnosis. So they are also kept in a sibling claims
- * file (`ci-health.claims.json`, `claimsPathOf`) that survives losing the
- * cache. The cache's copy is a mirror for readers that read the file raw
- * (`dashboard/ci-health.ts`), and the fallback when the claims file is
- * missing (a store written before it existed) or corrupt.
+ * a second doctor mid-diagnosis. So every write also copies them to a sibling
+ * claims file (`ci-health.claims.json`, `claimsPathOf`), and when the cache is
+ * missing, unparseable or of another version the claims come back from it.
+ * While the cache reads cleanly, ITS claims are the ones in force: a
+ * supervisor's heartbeat runs the code it started with for days, and one
+ * started before the claims file existed renews leases in the cache alone, so
+ * a claims file that always won would hand a renewed case to a second doctor.
  *
  * Shape (spec felipearos/ralph#132 §2, plus two fields the scan needs):
  *
@@ -569,35 +571,38 @@ function readClaims(path: string): ClaimsFile | null {
 /**
  * The store: the cache, or an empty one when its file is missing,
  * unparseable or of another version — a bad cache is rebuilt by the next
- * scan, never a reason to stop a loop. The claims (`leases`,
- * `medicAdoptions`) then come from the claims file, which survives losing the
- * cache; when that file is missing or corrupt, the cache's mirror stands in,
- * which is also how a store written before the claims file existed migrates.
+ * scan, never a reason to stop a loop. A cache that reads cleanly carries
+ * the claims in force; a lost one takes its claims (`leases`,
+ * `medicAdoptions`) back from the claims file, which is what keeps a case
+ * leased while the cache is rebuilt. A missing or corrupt claims file leaves
+ * them empty, as before it existed.
  */
 export function readStore(path: string): CiHealthStore {
-  const store = readCache(path);
+  const cache = readCache(path);
+  if (cache !== null) return cache;
+  const store = emptyStore();
   const claims = readClaims(path);
   if (claims) {
     store.leases = claims.leases;
     if (claims.medicAdoptions !== undefined) store.medicAdoptions = claims.medicAdoptions;
-    else delete store.medicAdoptions;
   }
   return store;
 }
 
-function readCache(path: string): CiHealthStore {
+/** The cache as written, or null when it is missing, unparseable or of another version. */
+function readCache(path: string): CiHealthStore | null {
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
   } catch {
-    return emptyStore();
+    return null;
   }
   try {
     const value = JSON.parse(raw) as Partial<CiHealthStore>;
-    if (value?.version !== CI_HEALTH_VERSION) return emptyStore();
+    if (value?.version !== CI_HEALTH_VERSION) return null;
     return { ...emptyStore(), ...value } as CiHealthStore;
   } catch {
-    return emptyStore();
+    return null;
   }
 }
 
@@ -608,15 +613,19 @@ function writeAtomically(path: string, value: unknown): void {
 }
 
 /**
- * Claims first, then the cache: a crash between the two leaves the claims
- * newer than the mirror, and `readStore` reads the claims.
+ * The cache first, then the claims copy. The cache is where a claim takes
+ * effect, so a failed cache write fails the change as it always has; the copy
+ * is a backup read only once the cache is lost, so a failure to write it is
+ * swallowed rather than reported as a take that did not happen when it did.
  */
 function writeStore(path: string, store: CiHealthStore): void {
   mkdirSync(dirname(path), { recursive: true });
+  writeAtomically(path, store);
   const claims: ClaimsFile = { version: 1, leases: store.leases };
   if (store.medicAdoptions !== undefined) claims.medicAdoptions = store.medicAdoptions;
-  writeAtomically(claimsPathOf(path), claims);
-  writeAtomically(path, store);
+  try {
+    writeAtomically(claimsPathOf(path), claims);
+  } catch {}
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
