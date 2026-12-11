@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { CommandNotice, LocalOnlyNote, type Command } from "./command";
 import type { CommandError } from "./command-model";
 import { EMPTY_CONNECT, connectChanged, connectionFromForm, connectProblems, type ConnectField, type ConnectForm, type DeploySource } from "./connect-model";
+import { settleCommand } from "./form-draft-session";
 import { connectNotice, type RulesOwner, type SaveNotice } from "./rules-save-model";
 import { FixNote, SaveBanner } from "./rules-ui";
 import { DisabledTip } from "./tip";
@@ -115,13 +116,14 @@ export function ConnectPanel({
     const connect = connectionFromForm(form, owner);
     if (connect === null || loop === null) return;
     setState({ kind: "sending" });
-    const result = await command.send<RulesSaveResult>({ connect, loop });
-    if (!result.ok) {
-      setState(result.error.kind === "Aborted" ? { kind: "idle" } : { kind: "refused", error: result.error });
+    const result = settleCommand(await command.send<RulesSaveResult>({ connect, loop }));
+    if (result.kind === "cancelled") {
+      setState({ kind: "idle" });
       return;
     }
-    if (result.value === null) {
-      setState({ kind: "done", notice: { tone: "bad", text: "Not set up: the server answered nothing" }, opened: false });
+    // An empty answer is refused like any other, under the "Not set up" alert.
+    if (result.kind === "refused") {
+      setState({ kind: "refused", error: result.error });
       return;
     }
     const opened = result.value.outcome === "proposed" || result.value.outcome === "committed";
