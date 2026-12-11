@@ -671,7 +671,9 @@ function createProjectHandler({
     if (typeof body === "string") return new Response(body, { status, headers });
     // A write answers in the chain's readable format: the relay hands the
     // remote page the local command's answer byte for byte, and its tests
-    // compare the two. The reads keep the compact form they had on the chain.
+    // compare the two. Every read is compact, whatever its chain module wrote
+    // (the sleep, accounts, Connectors and Jav reads were indented there; the
+    // parsed answer is the same, #351).
     const text = request.method === "GET" ? JSON.stringify(body) : JSON.stringify(body, null, 2);
     return new Response(text, {
       status,
