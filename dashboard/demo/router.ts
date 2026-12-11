@@ -56,13 +56,11 @@
  * through anything it imports (`browser-safe.test.ts` walks the graph). The
  * clock and the store are injected, so the same router runs under a test.
  */
-import { aggregateDashboard } from "../aggregate";
 import { foldCiHealth } from "../ci-health-fold";
 import {
   ControlRouteError,
   dispatchFieldProblem,
   invalid,
-  LOOP_NAME_SHAPE,
   json,
   optionalText,
   parseAgentName,
@@ -80,35 +78,18 @@ import {
   type AddAgentResult,
   type LoopRole,
   type AddProjectResult,
-  type AgentPreflightView,
-  type AgentsView,
-  type CheckoutReport,
   type ControlOutcome,
   type ControlResult,
-  type ControlsView,
-  type HostSettingsView,
   type DeleteAgentResult,
   type FolderPickResult,
-  type GithubReposView,
   type MarkReadResult,
   type NotificationsView,
   type OnboardingRefusal,
   type PendingAgentView,
-  type ReadinessItem,
-  type ReadinessItemKey,
-  type ProjectSetupView,
-  type ProjectSleepView,
-  type ProjectHealthView,
-  type ProjectsHealthView,
-  type ProjectSourcesView,
-  type ProjectsView,
   type RestartResult,
   type ResumeWorkResult,
-  type ReviewerPanelView,
   type RosterPrView,
   type SecretsConnectReport,
-  type SentinelPanelView,
-  type SetupDefaultsView,
   type SetupSubmitResult,
   type SetupValidation,
   type StartOutcome,
@@ -119,30 +100,24 @@ import {
   type TrackerRemoveResult,
   type TrackerSaveResult,
 } from "../contracts";
-import type { ControlStatusRead, RecordedStop } from "../control-adapter";
-import { composeControlView, composeControlViews } from "../control-view";
-import { readProjectHealth, unknownHealth } from "../health";
-import { historyView, mergeFeeds, notificationFeed, type RawHistory } from "../records";
+import type { RecordedStop } from "../control-adapter";
+import { mergeFeeds, notificationFeed } from "../records";
 import {
   FALL_THROUGH,
   loopOf,
   matchRoute,
-  PROJECTIONS,
   type RouteAnswer,
   type RouteMatch,
   type RouteRefusal,
   type RouteRow,
 } from "../route-table";
 import { SCOPED_API_PATH } from "../routes";
-import { demoAutomations } from "./automations";
-import type { HarnessCatalogView, JsonObject, LineupPreview, LineupRead, LineupSave, ModelUpdatesView, ResolvedLineup } from "../../lineup/contracts";
+import type { JsonObject, LineupPreview, LineupRead, LineupSave, ResolvedLineup } from "../../lineup/contracts";
 import { createDemoChat, type DemoChatPath } from "./chat";
 import { demoLineupIssues, demoLineupProblems, demoMergeProjectView, demoProjectView, demoReadsBlock, demoResolveLineup } from "./lineup";
 import { LINEUP_SCHEMAS } from "./lineup-rules";
-import { demoLineupCatalog, demoModelUpdates } from "./models-pages";
-import { demoConnectors } from "./connectors";
-import type { DemoPageContext } from "./page-context";
 import { decisionOf, refusalReason, type DemoContext } from "./decisions";
+import { checkoutOf, DEMO_HOME, DEMO_LINEUP_ROOT, pageContextOf, passing, projectIdOfPath, worktreeOf } from "./world-reads";
 import { answerOf, BAD_DAY_ID, replayBadDay, type DemoAction, type DemoCommand } from "./bad-day";
 import {
   advance,
@@ -408,7 +383,7 @@ const notInDemo = (row: Pick<RouteRow, "method" | "path">): Response =>
 const notFound = (): Response => json({ error: "not found" }, 404);
 const noLoop = (name: string): Response => json({ error: `no loop '${name}'` }, 404);
 
-/** A handler's answer as the live route answers it: a refusal's `{ error }`, text or a stream as is, else the JSON `json()` spells. */
+/** A handler's answer as the live route answers it: a refusal's `{ error }`, text or a stream as is, anything else (`null` too) the JSON `json()` spells. */
 function responseOf(answer: RouteAnswer<unknown> | RouteRefusal): Response {
   const withHeaders = (response: Response, headers: Record<string, string> | undefined): Response => {
     for (const [name, value] of Object.entries(headers ?? {})) response.headers.set(name, value);
@@ -417,7 +392,8 @@ function responseOf(answer: RouteAnswer<unknown> | RouteRefusal): Response {
   if ("error" in answer) return withHeaders(json({ error: answer.error }, answer.status), answer.headers);
   const { body } = answer;
   const status = answer.status ?? 200;
-  if (body === null || typeof body === "string" || body instanceof ReadableStream) return new Response(body, { status, headers: answer.headers });
+  // Only text is sent as is, as the local server sends it: a JSON row may answer `null` (no frontier), which is JSON too.
+  if (typeof body === "string" || body instanceof ReadableStream) return new Response(body, { status, headers: answer.headers });
   return withHeaders(json(body, status), answer.headers);
 }
 
@@ -431,15 +407,9 @@ const EDITS_FULL = "This demo world has taken all the changes it keeps: use Rese
 const CREW_FIXED = "This demo project's crew is fixed; try acme-shop, storefront, pocket or ledger-api.";
 const CODERS_ONLY = "The demo adds coder agents only.";
 const SET_UP_FIRST = "Set the project up first.";
-/** The demo host's home: where its projects sit and where a GitHub clone lands. */
-const DEMO_HOME = "/home/demo";
 
 /** `~` and `~/…` against the demo's home, as the live server's `expandHome` reads what the dialog sends. */
 const expandDemoHome = (path: string): string => (path === "~" ? DEMO_HOME : path.startsWith("~/") ? `${DEMO_HOME}/${path.slice(2)}` : path);
-/** Folders on the demo host that hold a checkout no project registers yet: what Add project offers. */
-const UNREGISTERED_CHECKOUTS = [`${DEMO_HOME}/acme-blog`, `${DEMO_HOME}/acme-api`];
-/** The `root` the demo's lineup answers name: the demo host's harness checkout, which holds its models.json. */
-const DEMO_LINEUP_ROOT = `${DEMO_HOME}/ralph`;
 
 /**
  * The demo's `models.json` (#105), what every project reads until the visitor
@@ -464,12 +434,10 @@ export const DEMO_MODELS_JSON: JsonObject = {
 /** The live setup branch (`SETUP_BRANCH` in `onboarding-adapter.ts`, which is not browser-safe). */
 const SETUP_BRANCH = "ralph-setup";
 
-/** The project-scoped rows `editRow` answers: the roster edits, a new agent's preflight and the setup form. */
+/** The project-scoped rows `editRow` answers: the roster edits and the setup form's writes. */
 const PROJECT_EDIT_ROWS = new Set([
   "POST /api/agents",
   "POST /api/agents/delete",
-  "GET /api/agents/preflight",
-  "GET /api/setup/defaults",
   "POST /api/setup/validate",
   "POST /api/setup/tracker/test",
   "POST /api/setup/tracker/save",
@@ -479,16 +447,11 @@ const PROJECT_EDIT_ROWS = new Set([
 ]);
 
 /**
- * The lineup editor's rows the demo answers (#105), with the catalogue and the
- * model updates read (#106); the raw edit and an update's answer stay refused.
+ * The lineup editor's rows the router answers (#105): the read and its writes,
+ * which share the saved lineup; the catalogue and the model updates are
+ * `world-reads.ts`'s, and the raw edit and an update's answer stay refused.
  */
-const LINEUP_ROWS = new Set([
-  "GET /api/lineup",
-  "POST /api/lineup/preview",
-  "POST /api/lineup/save",
-  "GET /api/lineup/catalog",
-  "GET /api/lineup/updates",
-]);
+const LINEUP_ROWS = new Set(["GET /api/lineup", "POST /api/lineup/preview", "POST /api/lineup/save"]);
 
 /** The chat rows `./chat` answers; the rest of the chat's routes are refused. */
 const CHAT_ROWS = new Set(["/api/chat", "/api/chat/<id>", "/api/chat/<id>/events", "/api/chat/<id>/turn"]);
@@ -529,17 +492,6 @@ const requiredText = (body: Record<string, unknown>, key: string): string => {
   return value.trim();
 };
 
-/**
- * The project id the live registry gives a checkout: `projectIdFor` in
- * `project-id.ts`, reproduced here because that module reads `.git` through
- * `node:fs`. The folder's name, slugged; a demo folder is never a worktree.
- */
-const projectIdOfPath = (path: string): string =>
-  (path.split("/").filter((part) => part !== "").at(-1) ?? "")
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^[^a-z0-9]+|-+$/g, "") || "project";
-
 /** The folder without a trailing slash, as the live registry resolves it. */
 const trimmedPath = (path: string): string => path.replace(/\/+$/, "") || "/";
 
@@ -567,18 +519,6 @@ function lastAddOf(edits: readonly DemoEdit[], project: string, name: string): n
   return -1;
 }
 
-/** A passing readiness item, labelled and weighed as the live `dashboard/agents.ts` does. */
-const READINESS: Record<Exclude<ReadinessItemKey, "jav">, { label: string; effect: ReadinessItem["effect"]; reason: string }> = {
-  "roster-pr": { label: "roster PR merged", effect: "blocks", reason: "the base branch lists it in 'loops'" },
-  worktree: { label: "worktree at the base branch", effect: "start-fixes", reason: "its HEAD is the base branch, freshly checked out" },
-  labels: { label: "claim labels exist", effect: "blocks", reason: "the project has all the labels a coder needs" },
-  lineup: { label: "models.json has a loop block", effect: "advisory", reason: "models.json holds a block of its own" },
-  "node-modules": { label: "node_modules present", effect: "advisory", reason: "node_modules is in its worktree" },
-  preflight: { label: "preflight verdict", effect: "blocks", reason: "preflight is ready: every local requirement is met" },
-};
-
-const passing = (key: Exclude<ReadinessItemKey, "jav">): ReadinessItem => ({ key, state: "pass", ...READINESS[key] });
-
 /**
  * A pending demo agent's card: a coder whose roster PR merged at once, every
  * item that applies to a coder passing. Jav is off in the demo, and preflight
@@ -592,38 +532,6 @@ const pendingViewOf = (project: string, name: string, index: number): PendingAge
   role: "coder",
   readiness: (["roster-pr", "worktree", "labels", "lineup", "node-modules"] as const).map(passing),
 });
-
-/** The repository a demo project's setup pre-fills: example-org and the folder's name. */
-const repoOf = (facts: DemoProjectFacts): string => `example-org/${projectIdOfPath(facts.project.path)}`;
-
-/** What the setup form starts from, as the live defaults would read a small Node project. */
-function setupDefaultsOf(facts: DemoProjectFacts): SetupDefaultsView {
-  const id = facts.project.id;
-  return {
-    project: id,
-    detected: { repo: true, owner: true, baseBranch: true },
-    checksSeen: ["test", "build"],
-    checksRead: true,
-    gatesFrom: "package.json",
-    envFiles: [],
-    config: {
-      repo: repoOf(facts),
-      owner: "example-bot",
-      baseBranch: facts.setup.baseBranch,
-      displayName: id,
-      secrets: { runner: "none", withhold: [] },
-      refuseFiles: [],
-      envCheck: [],
-      requiredChecks: ["test"],
-      gates: { test: "npm test" },
-      promptFragment: ".ralph/prompt.md",
-      coderFragment: ".ralph/coder.md",
-      plan: ".ralph/plan.md",
-      journal: { dir: `journal/${id}` },
-      loops: ["ralph"],
-    },
-  };
-}
 
 /**
  * The demo's config check. The live validator (`project-config`) reads the
@@ -674,26 +582,6 @@ const INTERRUPT_DETAIL: Record<(typeof INTERRUPT_CHECKS)[number], string> = {
   cwd: "it runs in the loop's worktree",
   group: "it leads its own process group",
 };
-
-/** The worktree the snapshot places `loop` in, "" for a loop it does not show. */
-const worktreeOf = (facts: DemoProjectFacts, loop: string): string =>
-  facts.snapshot.loops.find((entry) => entry.identity === loop)?.worktree ?? "";
-
-/** The loop's checkout as the world reports it, else clean: nothing in the demo leaves a worktree dirty. */
-function checkoutOf(facts: DemoProjectFacts, loop: string): CheckoutReport {
-  return (
-    facts.checkouts?.[loop] ?? {
-      worktree: worktreeOf(facts, loop),
-      branch: null,
-      readable: true,
-      dirty: false,
-      changes: [],
-      claims: [],
-      midTicket: false,
-      unpushed: [],
-    }
-  );
-}
 
 /** The loop's recorded stop, null when it has none or no readable record. */
 function recordedStopOf(facts: DemoProjectFacts, loop: string): RecordedStop | null {
@@ -858,41 +746,6 @@ function resultOf(kind: string, issued: IssuedCommand, settled: Settled, facts: 
 }
 
 /**
- * The control read of the checkout at `worktree`, as the live control adapter
- * reads a worktree's record. A worktree the world does not know reads as
- * unreadable, never as a record.
- */
-function readStatusOf(facts: DemoProjectFacts): (worktree: string) => Promise<ControlStatusRead> {
-  return async (worktree) => {
-    const loop = facts.snapshot.loops.find((entry) => entry.worktree === worktree)?.identity ?? null;
-    return (loop === null ? undefined : facts.controls[loop]) ?? { kind: "unreadable", why: `no control record at ${worktree}` };
-  };
-}
-
-/** One project's switcher health, through the live read with the world as its local snapshot. */
-function healthOf(facts: DemoProjectFacts, nowMs: number): Promise<ProjectHealthView> {
-  return readProjectHealth({
-    project: facts.project.id,
-    local: async () => facts.snapshot,
-    controlStatus: readStatusOf(facts),
-    // The rail's moon: the project's sleep rides along with its health, as live.
-    sleep: async () => facts.sleep,
-    now: () => nowMs,
-  });
-}
-
-/**
- * A project not set up yet, as the live read answers a folder without
- * `.ralph/config.json`: `loadProjectConfig`'s missing-file message, which
- * `problemKindOf` reads as not set up, so the rail shows that badge.
- */
-function notSetUpHealth(facts: DemoProjectFacts, nowMs: number): Promise<ProjectHealthView> {
-  const problem =
-    `cannot read ${facts.project.path}/.ralph/config.json (ENOENT); ` + "a project opts in to the harness by committing .ralph/config.json";
-  return Promise.resolve(unknownHealth(facts.project.id, new Date(nowMs).toISOString(), problem));
-}
-
-/**
  * The facts with the ci-doctor's raw store folded onto the snapshot, as
  * `adapter.ts` puts `readCiHealth`'s answer there: built once per request, so
  * the aggregate, the controls and the health all read the same fold. Folded
@@ -945,36 +798,6 @@ function notificationsOf(facts: DemoProjectFacts, generatedAt: string, marks: Re
     generatedAt,
   );
 }
-
-/** The Sentinel panel as the live `sentinelPanel` answers it: no sentinel in the roster reads as not rostered. */
-function sentinelOf(facts: DemoProjectFacts): SentinelPanelView {
-  if (facts.sentinel === null) return { rostered: false, rules: null, issues: null, problem: null };
-  return { rostered: true, rules: facts.sentinel.rules, issues: facts.sentinel.issues, problem: null };
-}
-
-/** The Reviewer panel as the live `reviewerPanel` answers it: no reviewer in the roster reads as not rostered. */
-function reviewerOf(facts: DemoProjectFacts): ReviewerPanelView {
-  if (facts.reviewer === null) return { rostered: false, rules: null, pulls: null, problem: null };
-  return { rostered: true, rules: facts.reviewer.rules, pulls: facts.reviewer.pulls, problem: null };
-}
-
-/** What a page laid out beside the clock is built from: the project as its facts describe it, at this instant. */
-const pageContextOf = (facts: DemoProjectFacts, nowMs: number): DemoPageContext => ({
-  id: facts.project.id,
-  path: facts.project.path,
-  repo: repoOf(facts),
-  baseBranch: facts.setup.baseBranch,
-  tracker: facts.snapshot.tracker ?? { kind: "github", prefix: "#", link: null },
-  roster: facts.snapshot.roster,
-  nowMs,
-});
-
-/** No command, signal or repair recorded: the live history view over empty, readable records. */
-const NO_RECORDS: RawHistory = {
-  commands: { state: "read", files: [] },
-  signals: { state: "read", text: "" },
-  repairs: { state: "read", text: "" },
-};
 
 /** A lineup request refused, in the live lineup server's `{ error, message }` shape. */
 class LineupRefusal extends Error {
@@ -1479,9 +1302,6 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   const lineupRow = async (facts: DemoProjectFacts, key: string, request: Request, nowMs: number): Promise<Response> => {
     try {
       if (key === "GET /api/lineup") return lineupReadRow(facts, new URL(request.url).searchParams);
-      // `?refresh` asks the live server to re-ask each harness; the demo's catalogue is fixed, so it is ignored.
-      if (key === "GET /api/lineup/catalog") return json(demoLineupCatalog(nowMs) satisfies HarnessCatalogView);
-      if (key === "GET /api/lineup/updates") return json(demoModelUpdates(DEMO_LINEUP_ROOT, facts.project.id) satisfies ModelUpdatesView);
       return await lineupWriteRow(facts, key === "POST /api/lineup/save", request, nowMs);
     } catch (error) {
       if (error instanceof LineupRefusal) return json({ error: error.error, message: error.message }, error.status);
@@ -1604,28 +1424,6 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   };
 
   /**
-   * `GET /api/agents/preflight?name=`: a pending or rostered agent's verdict,
-   * a pass; any other name answers the live 404.
-   */
-  const preflightRow = (id: string, request: Request, nowMs: number): Response => {
-    const name = new URL(request.url).searchParams.get("name");
-    try {
-      if (name === null || name === "") throw invalid("'name' is required: name the agent");
-      if (!LOOP_NAME_SHAPE.test(name)) throw invalid(`'name' must be one lowercase word (a-z, then a-z or 0-9); got '${name}'`);
-      const world = worldAt(simAt(nowMs));
-      const facts = projectIn(world, id, nowMs);
-      const known = facts !== undefined && (facts.snapshot.roster.some((entry) => entry.name === name) || pendingAgentsOf(world, id).includes(name));
-      if (!known) {
-        throw new ControlRouteError(404, "UnknownAgent", `no new agent '${name}' in ${id}; a roster loop's preflight runs from its own page`);
-      }
-      return json({ name, item: passing("preflight") } satisfies AgentPreflightView);
-    } catch (error) {
-      if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
-      throw error;
-    }
-  };
-
-  /**
    * `POST /api/agents/start`: a pending agent joins the roster at this
    * instant, from when it claims work; one already on it is `already-running`.
    */
@@ -1695,17 +1493,14 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     } satisfies SetupSubmitResult);
   };
 
-  /** A project-scoped row the live server answers locally: the roster edits and the setup form. */
+  /** A project-scoped write the live server answers locally: the roster edits and the setup form. */
   const editRow = async (facts: DemoProjectFacts, row: RouteRow, request: Request, nowMs: number): Promise<Response> => {
     const id = facts.project.id;
     const key = `${row.method} ${row.path}`;
     if (key === "POST /api/agents") return addAgentRow(id, request, nowMs);
     if (key === "POST /api/agents/delete") return deleteAgentRow(id, request, nowMs);
-    if (key === "GET /api/agents/preflight") return preflightRow(id, request, nowMs);
     try {
       switch (key) {
-        case "GET /api/setup/defaults":
-          return json(setupDefaultsOf(facts));
         case "POST /api/setup/validate":
           return json(validationOf((await onboardingBody(request)).config));
         case "POST /api/setup/tracker/test":
@@ -1787,31 +1582,15 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     return json({ project: after.project, status: after.setup.status } satisfies AddProjectResult, 201);
   };
 
-  /** A global row the live server answers locally: Add project and what its dialog offers. */
-  const globalEditRow = async (all: DemoProjectFacts[], row: RouteRow, request: Request, nowMs: number): Promise<Response> => {
+  /** A global write the live server answers locally: Add project and its folder dialog. */
+  const globalEditRow = async (row: RouteRow, request: Request, nowMs: number): Promise<Response> => {
     try {
       switch (`${row.method} ${row.path}`) {
         case "POST /api/projects":
           return await addProjectRow(request, nowMs);
-        case "GET /api/projects/sources": {
-          const registered = all.map((facts) => ({ path: facts.project.path, registered: facts.project.id }));
-          const free = UNREGISTERED_CHECKOUTS.filter((path) => !registered.some((entry) => entry.path === path)).map((path) => ({ path, registered: null }));
-          return json({ home: DEMO_HOME, cloneParent: DEMO_HOME, checkouts: [...registered, ...free] } satisfies ProjectSourcesView);
-        }
-        case "GET /api/github/repos":
-          return json({
-            repos: [
-              { nameWithOwner: "example-org/acme-blog", description: "The company blog", isPrivate: false },
-              { nameWithOwner: "example-org/acme-api", description: "Public API for partners", isPrivate: true },
-              { nameWithOwner: "example-org/acme-mobile", description: null, isPrivate: true },
-            ],
-          } satisfies GithubReposView);
         case "POST /api/projects/pick-folder":
           // A browser has no native folder dialog to open: as if it closed without a choice.
           return json({ path: null } satisfies FolderPickResult);
-        case "GET /api/automations":
-          // Fixed facts beside the clock: the demo runs no timer, and its writes are refused.
-          return json(demoAutomations(all.map((facts) => facts.project.id), nowMs));
       }
     } catch (error) {
       if (error instanceof Refusal) return refusalOf(error);
@@ -1820,7 +1599,10 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     return notInDemo(row);
   };
 
-  /** One project-scoped row, answered from that project's facts. */
+  /**
+   * One project-scoped write, the lineup read or a chat, answered from that
+   * project's facts; the reads are handlers (`world-reads.ts`, `pages.ts`).
+   */
   const projectRow = async (facts: DemoProjectFacts, row: RouteRow, match: RouteMatch, request: Request, nowMs: number): Promise<Response> => {
     if (row.kind === "command" && row.command === "agent-start") return startAgentRow(facts.project.id, request, nowMs);
     if (row.kind === "command" && row.command === "mark-read") return markReadRow(facts, request, nowMs);
@@ -1828,75 +1610,12 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (PROJECT_EDIT_ROWS.has(`${row.method} ${row.path}`)) return editRow(facts, row, request, nowMs);
     if (LINEUP_ROWS.has(`${row.method} ${row.path}`)) return lineupRow(facts, `${row.method} ${row.path}`, request, nowMs);
     if (CHAT_ROWS.has(row.path)) return chat(facts, row.path as DemoChatPath, match.params.id, request, nowMs);
-    const search = new URL(request.url).searchParams;
-    const generatedAt = new Date(nowMs).toISOString();
-    const dashboard = aggregateDashboard(facts.snapshot, { nowMs });
-    const loop = loopOf(row, match.params, search);
-    const inRoster = facts.snapshot.roster.some((entry) => entry.name === loop);
-    switch (row.path) {
-      case "/api/dashboard":
-        return json(dashboard);
-      case "/api/controls": {
-        const loops = await composeControlViews(facts.snapshot, readStatusOf(facts), { nowMs });
-        return json({ loops } satisfies ControlsView);
-      }
-      case "/api/loops/<loop>/control": {
-        const view = await composeControlView(facts.snapshot, loop, readStatusOf(facts), { nowMs });
-        return view === null ? noLoop(loop) : json(view);
-      }
-      case "/api/loops/<loop>/history":
-        return inRoster ? json(historyView(loop, facts.history?.[loop] ?? NO_RECORDS, generatedAt)) : noLoop(loop);
-      case "/api/loops/<loop>/checkout":
-        // The live route's shape: the page reads `checkout` off the answer.
-        return inRoster ? json({ loop, checkout: checkoutOf(facts, loop) }) : noLoop(loop);
-      case "/api/notifications":
-        return json(servedFeeds(facts, generatedAt, nowMs));
-      case "/api/setup":
-        return json(facts.setup satisfies ProjectSetupView);
-      case "/api/agents":
-        // The roster as the world holds it, and the agents added but not yet started.
-        return json({
-          project: facts.project.id,
-          baseBranch: facts.setup.baseBranch,
-          pending: pendingOf(facts.project.id, nowMs),
-          roster: facts.snapshot.roster.map(({ name, role }) => ({ name, role })),
-          problem: null,
-        } satisfies AgentsView);
-      case "/api/sleep":
-        return json(facts.sleep satisfies ProjectSleepView);
-      case "/api/sentinel":
-        return json(sentinelOf(facts));
-      case "/api/reviewer":
-        return json(reviewerOf(facts));
-      case "/api/connectors":
-        return json(demoConnectors(pageContextOf(facts, nowMs)));
-    }
-    if (row.kind === "derived") {
-      // As the live server: a derived row is its projection over its source snapshot.
-      const source = row.source === "dashboard" ? dashboard : row.source === "notifications" ? servedFeeds(facts, generatedAt, nowMs) : null;
-      if (source === null) return notInDemo(row);
-      const projected = PROJECTIONS[row.projection](source, { loop, search });
-      if (projected.found) return json(projected.body);
-      return json({ error: projected.why ?? `no loop '${loop}'` }, 404);
-    }
     return notInDemo(row);
   };
 
-  /** One global row: the project list and the switcher's health. */
-  const globalRow = async (all: DemoProjectFacts[], row: RouteRow, request: Request, nowMs: number): Promise<Response> => {
-    if (row.kind === "local-only") return globalEditRow(all, row, request, nowMs);
-    const search = new URL(request.url).searchParams;
-    if (row.path === "/api/projects") return json({ projects: all.map((facts) => facts.project) } satisfies ProjectsView);
-    // The demo's host has no settings file: its times follow the visitor's browser.
-    if (row.path === "/api/host-settings") return json({ version: 1, timeZone: null } satisfies HostSettingsView);
-    if (row.kind === "derived" && row.path === "/api/projects/health") {
-      const full: ProjectsHealthView = {
-        selected: null,
-        projects: await Promise.all(all.map((facts) => (facts.setup.status === "ready" ? healthOf(facts, nowMs) : notSetUpHealth(facts, nowMs)))),
-      };
-      const projected = PROJECTIONS[row.projection](full, { loop: "", search });
-      return projected.found ? json(projected.body) : notFound();
-    }
+  /** One global write; the global reads are handlers (`world-reads.ts`). */
+  const globalRow = async (row: RouteRow, request: Request, nowMs: number): Promise<Response> => {
+    if (row.kind === "local-only") return globalEditRow(row, request, nowMs);
     return notInDemo(row);
   };
 
@@ -1935,6 +1654,10 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       projectIds: () => projectIdsOf(worldAt(simAt(nowMs))),
       // The clock read when asked, not the request's: as the pages read it before they were handlers.
       page: () => pageContextOf(project(), now()),
+      projects: () => factsAt(nowMs),
+      pending: () => pendingOf(project().project.id, nowMs),
+      // Through `servedFeeds`, so a Mark read finds the read its stamp came from.
+      feeds: () => servedFeeds(project(), new Date(nowMs).toISOString(), nowMs),
     };
     try {
       return responseOf(await decision({ row, params: match.params, loop: loopOf(row, match.params, search), search, context }));
@@ -1990,7 +1713,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (global !== null) {
       const row = pick(request, global);
       if (row instanceof Response) return row;
-      return (await handled(null, row, global, request, nowMs)) ?? globalRow(factsAt(nowMs), row, request, nowMs);
+      return (await handled(null, row, global, request, nowMs)) ?? globalRow(row, request, nowMs);
     }
     // An unscoped project path means the first project, as the preview reads it.
     const match = routeOf(pathname, "project");
