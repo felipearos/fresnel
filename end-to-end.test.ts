@@ -616,9 +616,7 @@ describe("setting a second loop up from the README alone", () => {
       { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 },
     )
       .split("\0")
-      .filter((file) => file !== "" && !file.endsWith(".test.ts") && existsSync(join(REPO_ROOT, file)))
-      .map((file) => readFileSync(join(REPO_ROOT, file), "utf8"))
-      .join("\n");
+      .filter((file) => file !== "" && !file.endsWith(".test.ts") && existsSync(join(REPO_ROOT, file)));
 
     // COMMENTS ARE NOT CODE, and this file's sources are dense with them: every
     // variable here is discussed in prose right beside the line that reads it,
@@ -631,10 +629,18 @@ describe("setting a second loop up from the README alone", () => {
     // its line, and `#` likewise for `"#705"`. Over-stripping is the safe error
     // in either direction: it can only drop a real read, which fails loudly
     // here rather than quietly vouching for a name nothing uses.
+    //
+    // Stripped file by file, and a block comment only where the language has
+    // one: across a join, the `/*` of a shell glob like `${SUPERVISOR_LOG%/*}`
+    // paired with a `*/` in the next file swallowed the rest of `ralph.sh`
+    // once its last `sed ... .*/\1/` went (#325).
     const runtime = sources
-      .replace(/\/\*[\s\S]*?\*\//g, " ")
-      .replace(/(^|\s)\/\/.*$/gm, "$1")
-      .replace(/(^|\s)#.*$/gm, "$1");
+      .map((file) => {
+        const text = readFileSync(join(REPO_ROOT, file), "utf8");
+        const blocks = file.endsWith(".ts") || file.endsWith(".jsonc") ? text.replace(/\/\*[\s\S]*?\*\//g, " ") : text;
+        return blocks.replace(/(^|\s)\/\/.*$/gm, "$1").replace(/(^|\s)#.*$/gm, "$1");
+      })
+      .join("\n");
 
     // The per-stage overrides are GENERATED rather than written down —
     // `RALPH_MODEL_REVIEW_SPEC` appears nowhere in any source — so they are
