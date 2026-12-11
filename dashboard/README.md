@@ -3382,8 +3382,9 @@ migration's contract step lands.
 
 `route-registry.test.ts` pins the route registry `route-table.ts` grows into
 (#349): each row's `"<METHOD> <path>"` identity (`RouteId`, a closed union),
-the body type a row answers with (`RouteResponse`; only the PR tab's two
-reads are named yet, every other row is `NotYetNamed`), and `dispatchRoute`,
+the body type a row answers with (`RouteResponse`, or `NotJson` for the
+change stream, a loop's output stream, the eval patch's diff and the chat
+rows that answer no body), and `dispatchRoute`,
 which answers one request from a `RouteWorld` (a handler, `NOT_SERVED` or
 `FALL_THROUGH` for every identity): matching, segment decoding, loop
 resolution, the 405 with its `allow` header in table order, unserved rows
@@ -3391,6 +3392,17 @@ dropped before any segment is decoded, and a fall-through the caller tells
 apart from an answer. Its `@ts-expect-error` lines are the compile-time
 fixture: a world missing a row, or a handler answering the wrong body, does
 not typecheck.
+
+A row's response type is the one statement of what a path answers (#299).
+Every row names it with `answers<T>()`, the type the local server serialises
+for that path; a row the row helpers build but no `answers` names does not
+compile, and a derived row's projection is checked against its row's type
+(`ProjectionBody`). The page's reads (`ui/reads.ts`) name no contract type of
+their own: each is `ReadTarget<RouteResponse<"GET …">>` for the row of the URL
+it reads, so a row whose type drifts from what the page expects fails the
+page's typecheck. The registry takes the lineup's types from
+`lineup/contracts.ts`, a type-only leaf, the one import outside the
+dashboard's contracts, parser leaf and overview projection it may reach.
 
 The local server is one world of that registry (#350). `local-world.ts`
 builds its `RouteWorld` from feature groups, one module per feature beside
