@@ -556,8 +556,9 @@ Findings are yours to act on: fix the criteria and review again, or write down
 why the finding does not hold. Then re-check the claim — if the unit gained an
 assignee, a coder's `-wip` or a closing PR while you were deciding, abandon it
 gracefully: say so in a `gave-up` plan whose only ops are the comment and the
-label, which is also what releases your claim, and end `DONE`. Releasing by hand
-is the stuck path's exception (§5) and not this one's.
+label, which is also what releases your claim, and end `DONE`. The unit's claim
+label comes off through a plan here; the stuck path (§5) is the one place it
+comes off any other way, and there only through `tracker.ts blocked`.
 
 ## 4. Write — only through `triage-apply.ts`
 
@@ -751,8 +752,9 @@ loss; killing the loop over one is a large one.
 
 **If you got stuck** — a second failed attempt on the unit, a review stage whose
 every route failed, an apply that reverted — comment on the issue with what you
-tried and why it is stuck, first line `blocked: <one line>`, then push the state
-before clearing anything:
+tried and why it is stuck, first line `blocked: <one line>`, with
+`bun "$RALPH_HOME/tracker/tracker.ts" comment <n> --body-file <file>` (the file
+written in a call of its own), then push the state before clearing anything:
 
 ```bash
 bun "$RALPH_HOME/loop/push-notification.ts" push --kind ticket-blocked \
