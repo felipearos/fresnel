@@ -64,11 +64,12 @@ describe("the demo covers the route table", () => {
     }
   });
 
-  it("holds only decisions the router acts on: a refusal or still answered by the router", () => {
-    // The router answers FALL_THROUGH and refuses the rest, so a handler would
-    // be refused with the fallback reason until its dispatch is wired.
-    const other = Object.keys(DECISIONS).filter((key) => DECISIONS[key] !== FALL_THROUGH && !isRefusal(DECISIONS[key]));
-    expect(other, "a handler decision needs the demo router to dispatch it first").toEqual([]);
+  it("holds only decisions the router acts on: a handler, a refusal or still answered by the router", () => {
+    // The router dispatches a handler, refuses a refusal and answers FALL_THROUGH itself; anything else would be refused with the fallback reason.
+    const other = Object.keys(DECISIONS).filter(
+      (key) => DECISIONS[key] !== FALL_THROUGH && !isRefusal(DECISIONS[key]) && typeof DECISIONS[key] !== "function",
+    );
+    expect(other, "every decision is a handler, a refusal or FALL_THROUGH").toEqual([]);
   });
 
   it("gives every refused row its own reason, a sentence the visitor reads", () => {

@@ -123,7 +123,16 @@ import type { ControlStatusRead, RecordedStop } from "../control-adapter";
 import { composeControlView, composeControlViews } from "../control-view";
 import { readProjectHealth, unknownHealth } from "../health";
 import { historyView, mergeFeeds, notificationFeed, type RawHistory } from "../records";
-import { FALL_THROUGH, loopOf, matchRoute, PROJECTIONS, type RouteMatch, type RouteRow } from "../route-table";
+import {
+  FALL_THROUGH,
+  loopOf,
+  matchRoute,
+  PROJECTIONS,
+  type RouteAnswer,
+  type RouteMatch,
+  type RouteRefusal,
+  type RouteRow,
+} from "../route-table";
 import { SCOPED_API_PATH } from "../routes";
 import { demoAutomations } from "./automations";
 import type { HarnessCatalogView, JsonObject, LineupPreview, LineupRead, LineupSave, ModelUpdatesView, ResolvedLineup } from "../../lineup/contracts";
@@ -133,8 +142,7 @@ import { LINEUP_SCHEMAS } from "./lineup-rules";
 import { demoLineupCatalog, demoModelUpdates } from "./models-pages";
 import { demoConnectors } from "./connectors";
 import type { DemoPageContext } from "./page-context";
-import { answerPage } from "./pages";
-import { decisionOf, refusalReason } from "./decisions";
+import { decisionOf, refusalReason, type DemoContext } from "./decisions";
 import { answerOf, BAD_DAY_ID, replayBadDay, type DemoAction, type DemoCommand } from "./bad-day";
 import {
   advance,
@@ -399,6 +407,19 @@ const notInDemo = (row: Pick<RouteRow, "method" | "path">): Response =>
   json({ error: "NotInDemo", message: refusalReason(row) }, 501);
 const notFound = (): Response => json({ error: "not found" }, 404);
 const noLoop = (name: string): Response => json({ error: `no loop '${name}'` }, 404);
+
+/** A handler's answer as the live route answers it: a refusal's `{ error }`, text or a stream as is, else the JSON `json()` spells. */
+function responseOf(answer: RouteAnswer<unknown> | RouteRefusal): Response {
+  const withHeaders = (response: Response, headers: Record<string, string> | undefined): Response => {
+    for (const [name, value] of Object.entries(headers ?? {})) response.headers.set(name, value);
+    return response;
+  };
+  if ("error" in answer) return withHeaders(json({ error: answer.error }, answer.status), answer.headers);
+  const { body } = answer;
+  const status = answer.status ?? 200;
+  if (body === null || typeof body === "string" || body instanceof ReadableStream) return new Response(body, { status, headers: answer.headers });
+  return withHeaders(json(body, status), answer.headers);
+}
 
 /** Why a control on any project but the bad day is refused. */
 export const CONTROLS_ELSEWHERE = "In the demo, loop controls act on legacy-portal: open it from the project rail.";
@@ -1807,14 +1828,6 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (PROJECT_EDIT_ROWS.has(`${row.method} ${row.path}`)) return editRow(facts, row, request, nowMs);
     if (LINEUP_ROWS.has(`${row.method} ${row.path}`)) return lineupRow(facts, `${row.method} ${row.path}`, request, nowMs);
     if (CHAT_ROWS.has(row.path)) return chat(facts, row.path as DemoChatPath, match.params.id, request, nowMs);
-    const page = await answerPage({
-      key: `${row.method} ${row.path}`,
-      request,
-      contextAt: (at) => pageContextOf(facts, at),
-      now,
-      projectIds: () => projectIdsOf(worldAt(simAt(nowMs))),
-    });
-    if (page !== null) return page;
     const search = new URL(request.url).searchParams;
     const generatedAt = new Date(nowMs).toISOString();
     const dashboard = aggregateDashboard(facts.snapshot, { nowMs });
@@ -1896,10 +1909,43 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         headers: { "content-type": "application/json; charset=utf-8", allow: match.rows.map((entry) => entry.method).join(", ") },
       });
     }
-    // Only a row the mapping lets fall through reaches the handlers below; a
-    // refusal, or an entry missing at runtime, is the 501.
-    return decisionOf(row) === FALL_THROUGH ? row : notInDemo(row);
+    // Only a row the mapping answers (a handler, or FALL_THROUGH to the code
+    // above) goes on; a refusal, or an entry missing at runtime, is the 501.
+    const decision = decisionOf(row);
+    return decision === FALL_THROUGH || typeof decision === "function" ? row : notInDemo(row);
   };
+
+  /**
+   * The row's handler, when its decision is one, called with the context the
+   * router fills; null when the row falls through. `facts` is the project the
+   * request is scoped to, null on a global row.
+   */
+  const handled = async (facts: DemoProjectFacts | null, row: RouteRow, match: RouteMatch, request: Request, nowMs: number): Promise<Response | null> => {
+    const decision = decisionOf(row);
+    if (typeof decision !== "function") return null;
+    const search = new URL(request.url).searchParams;
+    const project = (): DemoProjectFacts => {
+      if (facts === null) throw new Error(`${row.method} ${row.path} is a global row: it has no project`);
+      return facts;
+    };
+    const context: DemoContext = {
+      request,
+      nowMs,
+      project,
+      projectIds: () => projectIdsOf(worldAt(simAt(nowMs))),
+      // The clock read when asked, not the request's: as the pages read it before they were handlers.
+      page: () => pageContextOf(project(), now()),
+    };
+    try {
+      return responseOf(await decision({ row, params: match.params, loop: loopOf(row, match.params, search), search, context }));
+    } catch (error) {
+      if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
+      throw error;
+    }
+  };
+
+  const answerProject = async (facts: DemoProjectFacts, row: RouteRow, match: RouteMatch, request: Request, nowMs: number): Promise<Response> =>
+    (await handled(facts, row, match, request, nowMs)) ?? projectRow(facts, row, match, request, nowMs);
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -1937,18 +1983,19 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       const match = routeOf(`/api${scoped[2] ?? ""}`, "project");
       if (match === null) return notFound();
       const row = pick(request, match);
-      return row instanceof Response ? row : projectRow(facts, row, match, request, nowMs);
+      return row instanceof Response ? row : answerProject(facts, row, match, request, nowMs);
     }
 
     const global = routeOf(pathname, "global");
     if (global !== null) {
       const row = pick(request, global);
-      return row instanceof Response ? row : globalRow(factsAt(nowMs), row, request, nowMs);
+      if (row instanceof Response) return row;
+      return (await handled(null, row, global, request, nowMs)) ?? globalRow(factsAt(nowMs), row, request, nowMs);
     }
     // An unscoped project path means the first project, as the preview reads it.
     const match = routeOf(pathname, "project");
     if (match === null) return notFound();
     const row = pick(request, match);
-    return row instanceof Response ? row : projectRow(factsAt(nowMs, DEMO_PROJECT_IDS[0])[0]!, row, match, request, nowMs);
+    return row instanceof Response ? row : answerProject(factsAt(nowMs, DEMO_PROJECT_IDS[0])[0]!, row, match, request, nowMs);
   };
 }

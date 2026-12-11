@@ -6,27 +6,35 @@
  * A row is answered or refused. A refusal carries the reason the visitor
  * reads (#106): the shell shows a failed write's `message`, so it says what
  * the live route would have done that a simulation in a browser cannot, not
- * just that it is refused. `FALL_THROUGH` means the row is still answered by
- * `router.ts` and `pages.ts`; later tickets replace each with a handler.
- * The router does not call a handler yet: it answers only `FALL_THROUGH` and
- * refuses everything else, so the ticket that writes the first handler wires
- * its dispatch in `router.ts` too (`parity.test.ts` fails on a handler until
- * then). The demo keeps its own decision type rather than `RouteWorld`
+ * just that it is refused. A handler answers its row, typed by it (the page
+ * reads are `pages.ts`'s `DEMO_PAGE_READS`), and the router dispatches it.
+ * `FALL_THROUGH` means the row is still answered by `router.ts`'s own code;
+ * later tickets replace each with a handler. The demo keeps its own decision type rather than `RouteWorld`
  * because a refusal here carries the visitor's reason, which `NOT_SERVED`
  * has no room for.
  *
- * Browser-safe: it imports only the route table.
+ * Browser-safe: it imports the route table and the page handlers, and only
+ * types from the router's side.
  */
 import { FALL_THROUGH, type RouteHandler, type RouteId, type RouteRow } from "../route-table";
+import type { DemoPageContext } from "./page-context";
+import { DEMO_PAGE_READS, DOCTOR_REPAIR_REFUSED } from "./pages";
+import type { DemoProjectFacts } from "./world";
 
 /**
- * What a demo handler will be called with. Minimal on purpose: no handler is
- * written yet, and the tickets that write them grow it with what they read.
+ * What a demo handler is called with, filled by the router. The accessors
+ * are lazy, so a handler pays only for what it reads.
  */
 export interface DemoContext {
   request: Request;
   /** Real ms of the request. */
   nowMs: number;
+  /** The project the request is scoped to; a global row has none, so it throws there. */
+  project: () => DemoProjectFacts;
+  /** Every demo project's id, for the views that span the account. */
+  projectIds: () => readonly string[];
+  /** The page context of the project, at the clock read when asked, as the pages were answered before handlers. */
+  page: () => DemoPageContext;
 }
 
 /** A row the demo refuses, with the visitor's reason. */
@@ -96,13 +104,13 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "POST /api/agents/delete": FALL_THROUGH,
   "GET /api/agents/preflight": FALL_THROUGH,
   "POST /api/agents/start": FALL_THROUGH,
-  "GET /api/agents/guide": FALL_THROUGH,
-  "GET /api/agents/progress": FALL_THROUGH,
-  "GET /api/agents/verifier": FALL_THROUGH,
+  "GET /api/agents/guide": DEMO_PAGE_READS["GET /api/agents/guide"],
+  "GET /api/agents/progress": DEMO_PAGE_READS["GET /api/agents/progress"],
+  "GET /api/agents/verifier": DEMO_PAGE_READS["GET /api/agents/verifier"],
   "POST /api/agents/verifier": refuse(CONFIG_PR),
-  "GET /api/agents/sentinel": FALL_THROUGH,
+  "GET /api/agents/sentinel": DEMO_PAGE_READS["GET /api/agents/sentinel"],
   "POST /api/agents/sentinel": refuse(CONFIG_PR),
-  "GET /api/agents/reviewer": FALL_THROUGH,
+  "GET /api/agents/reviewer": DEMO_PAGE_READS["GET /api/agents/reviewer"],
   "POST /api/agents/reviewer": refuse(CONFIG_PR),
   "POST /api/agents/merge": refuse(GITHUB_WRITE),
   "POST /api/agents/labels": refuse(GITHUB_WRITE),
@@ -111,8 +119,8 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "POST /api/agents/setup": refuse(HOST_PROCESS),
   "GET /api/sentinel": FALL_THROUGH,
   "GET /api/reviewer": FALL_THROUGH,
-  "GET /api/labels": FALL_THROUGH,
-  "POST /api/doctor": FALL_THROUGH,
+  "GET /api/labels": DEMO_PAGE_READS["GET /api/labels"],
+  "POST /api/doctor": DEMO_PAGE_READS["POST /api/doctor"],
 
   // Projects and onboarding (#104).
   "GET /api/projects": FALL_THROUGH,
@@ -133,22 +141,22 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "POST /api/setup/secrets/test": FALL_THROUGH,
 
   // Settings, gates and worktrees.
-  "GET /api/settings": FALL_THROUGH,
-  "GET /api/settings/prompts": FALL_THROUGH,
-  "GET /api/settings/suggestions": FALL_THROUGH,
+  "GET /api/settings": DEMO_PAGE_READS["GET /api/settings"],
+  "GET /api/settings/prompts": DEMO_PAGE_READS["GET /api/settings/prompts"],
+  "GET /api/settings/suggestions": DEMO_PAGE_READS["GET /api/settings/suggestions"],
   "POST /api/settings/project": refuse(CONFIG_PR),
   "POST /api/settings/connector": refuse(CONFIG_PR),
-  "GET /api/settings/gates/run": FALL_THROUGH,
+  "GET /api/settings/gates/run": DEMO_PAGE_READS["GET /api/settings/gates/run"],
   "POST /api/settings/gates/run": refuse(HOST_PROCESS),
   "POST /api/settings/gates/stop": refuse("It would stop a gate's process on the machine, and the demo runs no gates."),
   "POST /api/settings/worktrees": refuse("It would change where the machine keeps the project's worktrees, and the demo's projects have no worktrees."),
-  "GET /api/settings/worktrees/check": FALL_THROUGH,
+  "GET /api/settings/worktrees/check": DEMO_PAGE_READS["GET /api/settings/worktrees/check"],
   "POST /api/settings/worktrees/cleanup": refuse("It would remove git worktrees on the machine, and the demo's projects have no worktrees."),
   "GET /api/host-settings": FALL_THROUGH,
   "POST /api/host-settings": refuse("It would change the time zone the machine shows; the demo's times follow your browser."),
 
   // Models: usage, the lineup, Jav and accounts.
-  "GET /api/usage": FALL_THROUGH,
+  "GET /api/usage": DEMO_PAGE_READS["GET /api/usage"],
   "GET /api/lineup": FALL_THROUGH,
   "POST /api/lineup/preview": FALL_THROUGH,
   "POST /api/lineup/save": FALL_THROUGH,
@@ -156,9 +164,9 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "GET /api/lineup/catalog": FALL_THROUGH,
   "GET /api/lineup/updates": FALL_THROUGH,
   "POST /api/lineup/updates/answer": refuse("It would rewrite the machine's model lineup file, and the demo's model updates are a fixed example."),
-  "GET /api/jav": FALL_THROUGH,
+  "GET /api/jav": DEMO_PAGE_READS["GET /api/jav"],
   "POST /api/jav/save": refuse("It would rewrite the machine's difficulty routing file, and the demo's routing is a fixed example."),
-  "GET /api/claude-accounts": FALL_THROUGH,
+  "GET /api/claude-accounts": DEMO_PAGE_READS["GET /api/claude-accounts"],
   "POST /api/claude-accounts": refuse("It would change which real Claude account the machine's loops run on, and the demo signs in to none."),
 
   // Connectors.
@@ -168,14 +176,14 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "POST /api/connectors/remove": refuse(CREDENTIAL),
 
   // Evals: the recorded run is answered, every write refused.
-  "GET /api/evals": FALL_THROUGH,
-  "GET /api/evals/patches": FALL_THROUGH,
-  "GET /api/evals/patch": FALL_THROUGH,
-  "GET /api/evals/set": FALL_THROUGH,
-  "GET /api/evals/set/case": FALL_THROUGH,
-  "GET /api/evals/suggestions": FALL_THROUGH,
-  "GET /api/evals/inbox": FALL_THROUGH,
-  "GET /api/evals/proposals": FALL_THROUGH,
+  "GET /api/evals": DEMO_PAGE_READS["GET /api/evals"],
+  "GET /api/evals/patches": DEMO_PAGE_READS["GET /api/evals/patches"],
+  "GET /api/evals/patch": DEMO_PAGE_READS["GET /api/evals/patch"],
+  "GET /api/evals/set": DEMO_PAGE_READS["GET /api/evals/set"],
+  "GET /api/evals/set/case": DEMO_PAGE_READS["GET /api/evals/set/case"],
+  "GET /api/evals/suggestions": DEMO_PAGE_READS["GET /api/evals/suggestions"],
+  "GET /api/evals/inbox": DEMO_PAGE_READS["GET /api/evals/inbox"],
+  "GET /api/evals/proposals": DEMO_PAGE_READS["GET /api/evals/proposals"],
   "POST /api/evals/start": refuse(REAL_EVAL),
   "POST /api/evals/stop": refuse("It would stop a real eval run on the machine, and the demo runs none."),
   "POST /api/evals/set/add": refuse(EVAL_SET_EDIT),
@@ -192,9 +200,9 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "POST /api/learnings/file": refuse(GITHUB_WRITE),
 
   // Intake, and the remote dashboard's own routes.
-  "GET /api/intake": FALL_THROUGH,
-  "GET /api/intake/metrics": FALL_THROUGH,
-  "GET /api/intake/session": FALL_THROUGH,
+  "GET /api/intake": DEMO_PAGE_READS["GET /api/intake"],
+  "GET /api/intake/metrics": DEMO_PAGE_READS["GET /api/intake/metrics"],
+  "GET /api/intake/session": DEMO_PAGE_READS["GET /api/intake/session"],
   "POST /api/intake/login": refuse(REMOTE_ONLY),
   "POST /api/intake/logout": refuse(REMOTE_ONLY),
   "GET /api/bridge": refuse(REMOTE_ONLY),
@@ -226,8 +234,8 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "POST /api/automations/run": refuse("Running an automation would start or stop real loops and agents on the machine."),
 };
 
-/** A doctor repair or Fix all: the one write on the pages `pages.ts` answers. */
-export const DOCTOR_REPAIR_REFUSED = "A repair would change the project's plugins, and the demo only diagnoses them.";
+/** A doctor repair's reason, kept in `pages.ts` (which answers it) and read here beside the refusals'. */
+export { DOCTOR_REPAIR_REFUSED };
 
 /** For a refused row with no reason of its own: the mapping is total at compile time, but a refusal never throws. */
 export const DEMO_REFUSED_FALLBACK = "The demo answers from a simulation, and this would act on a real machine.";
