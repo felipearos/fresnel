@@ -1722,6 +1722,25 @@ export function triageBuckets(
 const coderLoops = (): readonly string[] => loopsWithRole("coder", loopRosterEntries());
 
 /**
+ * The blocks a rescue may claim past: the coder loops' `-blocked` labels, and
+ * no other loop's. One definition for the take-one and `claims/claim-race.ts`,
+ * because the race check exists to agree with the frontier about what
+ * "claimed" means — a second list is how they would drift apart (#276).
+ */
+export const rescuableBlocks = (): readonly string[] => coderLoops().map(stuckLabelFor);
+
+/**
+ * Whether `loop` takes from the triage frontier, whose rescue bucket offers
+ * tickets wearing a coder's block. Read from the role's bucket rather than
+ * the role's name, so a role that comes to share the bucket shares the rescue.
+ * A loop missing from the roster rescues nothing: the stricter fence.
+ */
+export function mayRescue(loop: string): boolean {
+  const role = loopRosterEntries().find((entry) => entry.name === loop)?.role;
+  return role !== undefined && roleDescriptor(role).frontierBucket === "triage";
+}
+
+/**
  * The units the triager's intake offers, in bucket order: the first non-empty
  * bucket wins outright, and its units are offered oldest issue first. Every
  * population, and the reason each is what it is, lives in `triageBuckets`.
@@ -3700,7 +3719,7 @@ export async function takeOne(
       try {
         const live = await io.readLive(candidate.number);
         const obstruction = await loopClaimObstruction(live, io.isOpenPr, {
-          rescuable: unit.bucket === "rescue" ? coderLoops().map(stuckLabelFor) : [],
+          rescuable: unit.bucket === "rescue" ? rescuableBlocks() : [],
         });
         if (obstruction !== null) {
           const expiredLease =
