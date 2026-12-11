@@ -72,6 +72,9 @@ export interface ClaimLease {
   attempt: number;
   history: LeaseAttempt[];
   reconnects?: LeaseReconnect[];
+  /** The issue the claiming unit is named by (a routing batch's first ticket).
+   *  Absent on a lease claimed alone, and on every lease written before units. */
+  unit?: number;
 }
 
 export interface LeaseStore {
@@ -219,6 +222,32 @@ export function withLeaseStoreLock<T>(path: string, critical: () => T): T | unde
   try { return critical(); } finally { closeSync(fd); try { unlinkSync(lock); } catch {} }
 }
 
+/**
+ * `withLeaseStoreLock`, waiting a bounded while for the lock to come free.
+ *
+ * For `release`, whose caller runs it once and moves on: the lock is the one
+ * every loop's `--take-one` holds for its whole walk (ten live reads and ten
+ * label writes for a routing batch), so a single try routinely meets it held,
+ * and a release lost that way left a whole unit's leases renewed by the
+ * heartbeat behind tickets whose `-wip` had already come off (#282). Bounded,
+ * so a lock left by a crashed process costs a wait, never a hang.
+ * About ten seconds: `ralph.sh` runs a plain `release` under `timeout 15`, and
+ * the wait has to end inside it.
+ */
+export function withLeaseStoreLockWaiting<T>(
+  path: string,
+  critical: () => T,
+  options: { attempts?: number; waitMs?: number } = {},
+): T | undefined {
+  const attempts = options.attempts ?? 50;
+  const waitMs = options.waitMs ?? 200;
+  for (let attempt = 1; ; attempt++) {
+    const outcome = withLeaseStoreLock(path, critical);
+    if (outcome !== undefined || attempt >= attempts) return outcome;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+  }
+}
+
 export interface LeaseClaimInput {
   issue: number;
   run: string;
@@ -232,6 +261,8 @@ export interface LeaseClaimInput {
   usageLedger?: string;
   nowMs: number;
   leaseMs?: number;
+  /** The issue the unit this claim belongs to is named by; see `ClaimLease.unit`. */
+  unit?: number;
 }
 
 export type ClaimLeaseResult =
@@ -280,15 +311,21 @@ export function claimLease(store: LeaseStore, input: LeaseClaimInput): ClaimLeas
       }] : []),
     ],
     reconnects: existing?.reconnects ?? [],
+    ...(input.unit !== undefined ? { unit: input.unit } : {}),
   };
   store.leases[key] = lease;
-  // A run works one ticket at a time, so claiming the next one ends every
-  // other lease it holds. Those tickets already shipped or were parked — their
+  // A run works one unit at a time, so claiming the next one ends every other
+  // lease it holds. Those tickets already shipped or were parked — their
   // `-done` / `-blocked` label says which — and a lease left in place was
   // renewed by the heartbeat for the rest of the run, so the dashboard showed
-  // every ticket the run had ever touched as an active claim.
+  // every ticket the run had ever touched as an active claim. A unit's own
+  // tickets are the exception: a triager claims a routing batch one ticket at
+  // a time, and ending the batch's earlier leases left their `-wip` labels
+  // with no lease behind them, which the frontier reads as claimed forever.
   for (const [other, held] of Object.entries(store.leases)) {
-    if (other !== key && held.run === input.run && held.loop === input.loop) delete store.leases[other];
+    if (other === key || held.run !== input.run || held.loop !== input.loop) continue;
+    if (input.unit !== undefined && held.unit === input.unit) continue;
+    delete store.leases[other];
   }
   return { outcome: previous ? "replaced" : "claimed", lease, ...(previous ? { previous } : {}) };
 }
@@ -317,9 +354,49 @@ export function releaseLease(
 }
 
 /**
+ * Every lease of this run and loop that belongs to `unit`: the ticket the unit
+ * is named by and every ticket claimed with it. Pure.
+ */
+export function unitLeasesOf(store: LeaseStore, unit: number, identity: { run: string; loop: string }): ClaimLease[] {
+  return Object.values(store.leases).filter((lease) =>
+    lease.run === identity.run && lease.loop === identity.loop && (lease.issue === unit || lease.unit === unit));
+}
+
+/**
+ * Drop every lease of this run's `unit` (see `unitLeasesOf`), under the same
+ * run-and-loop rule as `releaseLease`: another run's claim is never touched.
+ * Pure; `released` lists the issues dropped, in ascending order.
+ */
+export function releaseUnit(
+  store: LeaseStore,
+  unit: number,
+  identity: { run: string; loop: string },
+): { store: LeaseStore; released: number[] } {
+  const released = unitLeasesOf(store, unit, identity).map((lease) => lease.issue).sort((a, b) => a - b);
+  if (released.length === 0) return { store, released };
+  const leases = { ...store.leases };
+  for (const issue of released) delete leases[String(issue)];
+  return { store: { version: 1, leases }, released };
+}
+
+/**
+ * The leases a run is working: its current lease and, when that lease belongs
+ * to a unit, every lease of the same unit — a triager holds its whole routing
+ * batch at once, and renewing only the latest ticket let the rest lapse while
+ * their `-wip` labels stayed on. Pure.
+ */
+export function workingLeasesOf(store: LeaseStore, identity: { run: string; loop: string }): ClaimLease[] {
+  const current = currentLeaseOf(store, identity);
+  if (current === null) return [];
+  if (current.unit === undefined) return [current];
+  const unit = unitLeasesOf(store, current.unit, identity);
+  return unit.includes(current) ? unit : [current, ...unit];
+}
+
+/**
  * The ticket a run is working on: its most recently claimed lease, or null.
- * Only this one is renewed; any other lease the run still holds is a ticket
- * it has moved past.
+ * Any other lease the run still holds is a ticket it has moved past, unless
+ * it shares this one's unit (`workingLeasesOf`).
  */
 export function currentLeaseOf(store: LeaseStore, identity: { run: string; loop: string }): ClaimLease | null {
   let current: ClaimLease | null = null;
@@ -607,7 +684,18 @@ async function main(): Promise<void> {
   if (command === "release") {
     const issue = Number(process.argv[3]);
     if (!Number.isInteger(issue) || issue <= 0) throw new Error("release needs an issue number");
-    const outcome = withLeaseStoreLock(path, () => {
+    if (process.argv.includes("--unit")) {
+      const released = withLeaseStoreLockWaiting(path, () => {
+        const result = releaseUnit(readLeaseStore(path), issue, { run, loop });
+        if (result.released.length > 0) writeLeaseStore(path, result.store);
+        return result.released;
+      });
+      if (released === undefined) throw new Error("claim-lease: the lease store was locked; try again");
+      if (released.length === 0) console.log(`claim-lease: no lease to release for #${issue}`);
+      for (const each of released) console.log(`claim-lease: released #${each}`);
+      return;
+    }
+    const outcome = withLeaseStoreLockWaiting(path, () => {
       const result = releaseLease(readLeaseStore(path), issue, { run, loop });
       if (result.released) writeLeaseStore(path, result.store);
       return result.released;
@@ -647,9 +735,9 @@ async function main(): Promise<void> {
           host: process.env.HOSTNAME ?? hostname(), ...details,
         };
         let renewed = 0;
-        const working = currentLeaseOf(current, { run, loop })?.issue ?? null;
+        const working = new Set(workingLeasesOf(current, { run, loop }).map((lease) => lease.issue));
         for (const lease of Object.values(current.leases)) {
-          if ((lease.issue === working && renewLease(current, lease.issue, { run, loop, pid: supervisorPid }, Date.now(), details)) ||
+          if ((working.has(lease.issue) && renewLease(current, lease.issue, { run, loop, pid: supervisorPid }, Date.now(), details)) ||
               reconnectLease(current, lease.issue, identity, Date.now(), { resume: lease.issue === resumeIssue })) renewed++;
         }
         if (renewed > 0) writeLeaseStore(path, current);

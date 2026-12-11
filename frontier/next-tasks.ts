@@ -3310,7 +3310,7 @@ export function claimLeaseIo(options: {
   };
 }
 
-function leaseClaim(number: number, label?: string): {
+function leaseClaim(number: number, label?: string, unit?: number): {
   store: ReturnType<typeof readLeaseStore>;
   path: string;
   result: ReturnType<typeof claimLease>;
@@ -3329,6 +3329,7 @@ function leaseClaim(number: number, label?: string): {
     branch: details.branch,
     claim: label,
     nowMs: Date.now(),
+    ...(unit !== undefined ? { unit } : {}),
   });
   return { store, path, result };
 }
@@ -3358,8 +3359,15 @@ const removeClaimLabel = (issue: number, lease: ClaimLease): Promise<void> =>
  * from a live re-read. Both claim paths that know their ticket use this:
  * single-ticket mode's walk and `claimByNumber`.
  */
-export async function writeClaim(number: number, label: string, options: { move?: boolean } = {}): Promise<void> {
-  const lease = leaseClaim(number, label);
+export async function writeClaim(
+  number: number,
+  label: string,
+  // `unit`: the ticket the claiming unit is named by. Without it each claim of
+  // a routing batch ended the run's other leases, leaving all but the last
+  // ticket wearing -wip with no lease behind it (#282).
+  options: { move?: boolean; unit?: number } = {},
+): Promise<void> {
+  const lease = leaseClaim(number, label, options.unit);
   if (lease.result.outcome === "held") {
     throw new Error(leaseHeldReason(lease.result.status, number));
   }
@@ -3689,7 +3697,8 @@ export async function takeOne(
   units: FrontierUnit[],
   io: {
     readLive(n: number): Promise<LiveIssue>;
-    claim(n: number): Promise<void>;
+    /** `unit` is the ticket the unit is named by: the first one this call took. */
+    claim(n: number, unit: number): Promise<void>;
     isExpired?(n: number): boolean;
     canReclaimExpired?(n: number, live: LiveIssue): boolean;
     releaseExpired?(n: number): Promise<void>;
@@ -3748,7 +3757,10 @@ export async function takeOne(
           obstructed.push({ number: candidate.number, reason: leaseHeld });
           continue;
         }
-        if (!dryRun) await io.claim(candidate.number);
+        // The unit is named by the first ticket actually taken — the one the
+        // caller sees as `ticket` — so an obstructed first candidate does not
+        // name a unit nobody holds. A unit of one is its own unit.
+        if (!dryRun) await io.claim(candidate.number, taken[0]?.number ?? candidate.number);
         taken.push(named(candidate));
       } catch (error) {
         // Throttling is not about this candidate: every later read would meet
@@ -4774,7 +4786,7 @@ async function main(): Promise<void> {
         isOpenPr,
         ...claimLeaseIo({ path: leasePathFromGit(), identity: leaseIdentity() }),
         // A triager claims by label only: see `writeClaim`.
-        claim: (n: number): Promise<void> => writeClaim(n, claimLabel, { move: role !== "triager" }),
+        claim: (n: number, unit: number): Promise<void> => writeClaim(n, claimLabel, { move: role !== "triager", unit }),
       };
       // One lock for the whole unit: a routing batch's ten label writes are one
       // hand-over, and letting another triager in halfway through would split a
