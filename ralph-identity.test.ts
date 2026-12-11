@@ -181,6 +181,66 @@ describe('loop identity', () => {
   });
 
   /**
+   * A pr-medic's gate on the gate runner (#321) describes its case as fields
+   * in the outcome file: one FAKE_GATE_OUTCOME_SEQUENCE entry, written with
+   * the fixture's `printf %b`, so `\n` is a newline.
+   */
+  const medicOutcome = (lines: string[]): string =>
+    ['version=1', 'gate=pr-medic-gate', 'outcome=work', ...lines, 'fields=yes', 'end', ''].join('\\n');
+  const medicWithFields = () => {
+    const work = scratchWorktree();
+    writeFileSync(
+      join(work.root, '.ralph', 'config.json'),
+      JSON.stringify({
+        ...FIXTURE_CONFIG,
+        loops: ['nova', { name: 'medi', role: 'pr-medic' }],
+        prMedic: { branches: ['felipearosr/*'] },
+      }),
+    );
+    return work;
+  };
+  const intakeField = (run: Run, name: string): string[] =>
+    run.argv.filter((l) => l.startsWith(`claude ${name}=`)).map((l) => l.replace(`claude ${name}=`, ''));
+
+  it("hands a described pr-medic case's intake fields to the session, whatever its case text says", () => {
+    // The case text has no `operator PR #<n> on <branch> — ` shape, so only
+    // the fields can have put the number and the reason there.
+    const run = runSupervisor(medicWithFields(), ['1'], {
+      RALPH_LOOP_NAME: 'medi',
+      FAKE_GATE_OUTPUT: 'pr-medic-gate: work available — operator pull request 2197 is red',
+      FAKE_GATE_OUTCOME_SEQUENCE: medicOutcome([
+        'case=operator pull request 2197 is red',
+        'watch_pr=2197',
+        'intake.pr=2197',
+        'intake.reason=conflicting; red: buildkite/loggd, CI — e2e: unit',
+      ]),
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+    });
+    expect(run.status).toBe(0);
+    expect(run.argv).toContain('gate outcome-file=set');
+    expect(intakeField(run, 'intake-pr')).toEqual(['2197']);
+    expect(intakeField(run, 'intake-reason')).toEqual(['conflicting; red: buildkite/loggd, CI — e2e: unit']);
+  });
+
+  it("watches the PR a described pr-medic case names in watch_pr, not one in its case text", () => {
+    const run = runSupervisor(medicWithFields(), ['1'], {
+      RALPH_LOOP_NAME: 'medi',
+      FAKE_GATE_OUTPUT: 'pr-medic-gate: work available — operator PR #2197 on felipearosr/thing — conflicting',
+      FAKE_GATE_OUTCOME_SEQUENCE: medicOutcome([
+        'case=operator PR #2197 on felipearosr/thing — conflicting',
+        'watch_pr=3141',
+        'intake.pr=2197',
+        'intake.reason=conflicting',
+      ]),
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+    });
+    expect(run.status).toBe(0);
+    const settles = run.argv.filter((l) => l.includes('backoff.ts settle'));
+    expect(settles.some((l) => l.includes('--pr 3141'))).toBe(true);
+    expect(settles.some((l) => l.includes('--pr 2197'))).toBe(false);
+  });
+
+  /**
    * Sigils, phases, secrets, the worktree invariant and the host lease are the
    * supervisor's last per-role behaviours (#140). Each is read off the role
    * descriptor through `roles/role-behaviour.ts`, so these drive the REAL descriptors
