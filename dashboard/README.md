@@ -3465,3 +3465,13 @@ the real mapping fails to compile with a row missing;
 `pull-detail-group.test.ts` asks the composed `createHandler` for both PR
 reads, and `chat-group.test.ts` and `chat-create-routes.test.ts` drive the
 chat through it.
+
+The remote dashboard's hosted function (`remote/handler.ts`) is a registry
+adapter too (#300). Its world decides every row from the row's policy: a
+snapshot is read from the store, a derived row projected, a command relayed,
+a local-only row a 403, output and stream as before. The hosted-only rows are
+answered from a mapping keyed by `RouteIdOfKind<"remote-only">`, so a new one
+without a handler fails to compile. The intake surface and the unconfigured
+function decide their few rows and `NOT_SERVED` for the rest, so the
+dispatcher drops the others before decoding. Their answers are raw
+(`{ raw: Response }`).
