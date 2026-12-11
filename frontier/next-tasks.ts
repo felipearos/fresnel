@@ -7,6 +7,8 @@
  * The graph is built from EVERY open issue, so readiness stays truthful even
  * when a blocker is not itself queued. Only `ready-for-agent` issues are
  * displayed; a blocker outside the queue still blocks, and is surfaced.
+ * Past `OPEN_ISSUE_CENSUS_LIMIT` the census says it was cut, and a prose
+ * blocker it could not see is treated as open.
  *
  * Blocking edges are the UNION of two sources, because the repo currently
  * carries both:
@@ -107,7 +109,13 @@ import {
 } from "./github-rate-limit";
 import { branchClaimMaxAgeMs, readBranchClaims, type BranchClaim } from "./branch-claims";
 import { CommandError, run } from "../tracker/command";
-import { classifyDependencyFailure, classifyGhFailure, createGithubTracker, readOpenIssuesWithBlockers } from "../tracker/github";
+import {
+  OPEN_ISSUE_CENSUS_LIMIT,
+  classifyDependencyFailure,
+  classifyGhFailure,
+  createGithubTracker,
+  readOpenIssuesWithBlockers,
+} from "../tracker/github";
 import { closedCensusPath, fileClosedCensusStore, type ClosedCensusStore } from "../tracker/closed-census";
 import { createTracker } from "../tracker/index";
 import type { Tracker } from "../tracker/types";
@@ -842,6 +850,7 @@ export function buildTickets(
   closedNumbers = new Set<number>(),
   openPullRequests: OpenPullRequest[] = [],
   branchClaims: ReadonlyMap<number, BranchClaim> = new Map(),
+  options: { openCensusCut?: boolean } = {},
 ): Map<number, Ticket> {
   const openNumbers = new Set(raw.map((i) => i.number));
   const tickets = new Map<number, Ticket>();
@@ -871,12 +880,16 @@ export function buildTickets(
     // closure: a prose ref can point at a pull request, a deleted issue, or a
     // typo. Those gate nothing, but they are not progress either, and counting
     // them as progress would let a typo promote a tree that never started.
+    // Unless the open census was cut at its bound: then the unseen ref may be
+    // an older open issue that fell past it, and gating on it is the safe
+    // direction — a held ticket costs a wait, an offered one a broken build.
+    const unseen = options.openCensusCut === true ? "open" : "unknown";
     const states = new Map<number, "open" | "closed" | "unknown">();
     for (const blocker of native) states.set(blocker.number, blocker.state);
     for (const number of prose) {
       if (states.has(number)) continue;
       if (openNumbers.has(number)) states.set(number, "open");
-      else states.set(number, closedNumbers.has(number) ? "closed" : "unknown");
+      else states.set(number, closedNumbers.has(number) ? "closed" : unseen);
     }
 
     const openBlockers: number[] = [];
@@ -4485,7 +4498,14 @@ export async function readFrontierInputs(
     /** Where the closed census is cached; absent, every read is the full one. */
     closedCensus?: ClosedCensusStore;
   } = { gh: readGh, nativeBlockers, closedCensus: fileClosedCensusStore(closedCensusPath()) },
-): Promise<{ raw: RawIssue[]; closed: ClosedIssue[]; openPrs: OpenPullRequest[]; natives: BlockerRef[][] }> {
+): Promise<{
+  raw: RawIssue[];
+  closed: ClosedIssue[];
+  openPrs: OpenPullRequest[];
+  natives: BlockerRef[][];
+  /** The open-issue census stopped at its bound with issues unread. */
+  openCensusCut: boolean;
+}> {
   const read = async <T>(args: string[]): Promise<T> => JSON.parse(await io.gh(args)) as T;
   const openIssues = readOpenIssuesWithBlockers(io);
 
@@ -4535,8 +4555,9 @@ export async function readFrontierInputs(
     }),
   );
 
-  const issuesWithDependencies = openIssues.then(async ({ raw, natives }) => ({
+  const issuesWithDependencies = openIssues.then(async ({ raw, natives, truncated }) => ({
     raw,
+    truncated,
     natives: await pooled(raw, API_CONCURRENCY, (issue) => {
       const known = natives.get(issue.number);
       return known !== undefined ? Promise.resolve(known) : io.nativeBlockers(issue.number);
@@ -4544,12 +4565,12 @@ export async function readFrontierInputs(
   }));
   // Attach handlers to every branch immediately, including dependencies. A
   // failed census must not leave a later API rejection unhandled.
-  const [{ raw, natives }, closed, openPrs] = await Promise.all([
+  const [{ raw, natives, truncated }, closed, openPrs] = await Promise.all([
     issuesWithDependencies,
     closedIssues,
     pullRequests,
   ]);
-  return { raw, closed, openPrs, natives };
+  return { raw, closed, openPrs, natives, openCensusCut: truncated };
 }
 
 /**
@@ -4596,6 +4617,8 @@ export async function readKeyedFrontierInputs(
     closed,
     openPrs: linkKeyedPullRequests(heads, key, loopRoster()),
     natives: open.map((issue) => issue.blockers ?? []),
+    // The keyed tracker's census carries no bound of its own to report.
+    openCensusCut: false,
   };
 }
 
@@ -4683,12 +4706,21 @@ async function main(): Promise<void> {
     reportTakeOneFailure(error, { dryRun });
     return;
   }
-  const { raw, closed, openPrs, natives } = inputs;
+  const { raw, closed, openPrs, natives, openCensusCut } = inputs;
   if (openPrs.length >= OPEN_PR_CENSUS_LIMIT) {
     console.error(
       yellow(
         `warning: the open-PR census hit its ${OPEN_PR_CENSUS_LIMIT}-PR bound. ` +
           `Tickets held by an older PR may be shown as ready. Raise OPEN_PR_CENSUS_LIMIT.`,
+      ),
+    );
+  }
+  // stderr, like the PR warning: `--take-one` stdout stays one JSON line.
+  if (openCensusCut) {
+    console.error(
+      yellow(
+        `warning: the open-issue census hit its ${OPEN_ISSUE_CENSUS_LIMIT}-issue bound. ` +
+          `A blocker older than it is treated as open. Raise OPEN_ISSUE_CENSUS_LIMIT.`,
       ),
     );
   }
@@ -4699,6 +4731,7 @@ async function main(): Promise<void> {
     new Set(closed.map((i) => i.number)),
     openPrs,
     await readProjectBranchClaims(new Set(raw.map((i) => i.number))),
+    { openCensusCut },
   );
   // One classification, shared by the print and the claim, so the two cannot
   // disagree about which tickets are ready — a second call would only be
