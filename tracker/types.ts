@@ -185,18 +185,27 @@ export interface Tracker {
   claim(number: number, claimLabel: string): Promise<TrackerTransition>;
   /**
    * Finished: closed (on GitHub, only if the merge did not already close it),
-   * every `*-wip` label it carries removed, and `doneLabel` added.
+   * every `*-wip` label it carries removed, and `doneLabel` added. Every
+   * `-wip`, not only the caller's: the merge finished the ticket, so any claim
+   * left on it would hide a done ticket from everyone (prompts/prompt.md §5.7).
    */
   done(number: number, doneLabel: string): Promise<TrackerTransition>;
   /**
    * Handed to a person (`merge: "human"`): the PR is open and green and a
-   * person merges it. Every `*-wip` label removed and `doneLabel` added, the
-   * issue left OPEN — the merge closes it on GitHub, a person elsewhere — and,
-   * where the project names a `review` state, moved to it.
+   * person merges it. `claimLabel` (the calling loop's `<loop>-wip`) removed
+   * if carried and `doneLabel` added, the issue left OPEN — the merge closes
+   * it on GitHub, a person elsewhere — and, where the project names a
+   * `review` state, moved to it. Only the caller's claim: another loop's
+   * `-wip` there is a live claim on a duplicated ticket (#274), and erasing
+   * it hides that loop's work from the frontier, Release and the dashboard.
    */
-  handoff(number: number, doneLabel: string): Promise<TrackerTransition>;
-  /** Stuck: every `*-wip` label it carries removed and `stuckLabel` added. The state is left for a human. */
-  blocked(number: number, stuckLabel: string): Promise<TrackerTransition>;
+  handoff(number: number, doneLabel: string, claimLabel: string): Promise<TrackerTransition>;
+  /**
+   * Stuck: `claimLabel` (the calling loop's `<loop>-wip`) removed if carried
+   * and `stuckLabel` added. The state is left for a human. Only the caller's
+   * claim, for the reason `handoff` gives (#274).
+   */
+  blocked(number: number, stuckLabel: string, claimLabel: string): Promise<TrackerTransition>;
 
   /**
    * Open a new issue (#392): what the clerk loop does with a Slack report and

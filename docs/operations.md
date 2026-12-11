@@ -276,6 +276,8 @@ parent and "blocks" relations count as `## Parent` and `## Blocked by`.
 **Claims.** A claim adds `<loop>-wip` and moves the ticket to the claimed state;
 finishing moves it to the done state, removes every `-wip` and adds
 `<loop>-done`; a stuck ticket gets `<loop>-blocked` and keeps its state. A
+block or a hand-off to a person removes only the calling loop's own `-wip`:
+another loop's is its live claim on a duplicated ticket (#274). A
 failed state move is a warning: the label is the fence. The tracker cannot see
 GitHub, so an open PR fences its ticket when its branch is `<loop>/<n>-…` or its
 body names `<KEY>-n` outside code, and the PR body carries `tracker/tracker.ts pr-ref <n>`'s line

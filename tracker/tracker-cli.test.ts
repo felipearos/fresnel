@@ -105,6 +105,13 @@ describe("tracker/tracker.ts", () => {
     expect(tracker.issues.get(2)!.labels).toEqual(["ralph-blocked"]);
   });
 
+  // Another loop's -wip is its live claim on a duplicated ticket (#274).
+  it("parks a ticket dropping only this loop's claim", async () => {
+    const { tracker, run } = cli({ kind: "linear", key: "AND", issues: [{ number: 1, labels: ["rafa-wip", "remo-wip"] }] });
+    expect(await run("blocked", "1", "--loop", "rafa")).toBe(EXIT.ok);
+    expect(tracker.issues.get(1)!.labels.sort()).toEqual(["rafa-blocked", "remo-wip"]);
+  });
+
   it("hands a ticket to a person: open, off the queue, done on, in the review state when one is named", async () => {
     const { tracker, out, run } = cli({
       kind: "linear",
