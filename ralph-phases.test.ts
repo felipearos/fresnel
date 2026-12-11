@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { FIXTURE_CONFIG, scratchWorktree, type Run, runSupervisor } from './test-support/test-ralph-fixture';
+import { FIXTURE_CONFIG, scratchWorktree, type Run, runSupervisor, workAnswer } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');
@@ -256,7 +256,11 @@ describe('phase boundaries', () => {
     );
     const run = runSupervisor(work, ['1'], {
       RALPH_LOOP_NAME: 'medi',
-      FAKE_GATE_OUTPUT: 'pr-medic-gate: work available — operator PR #2197 on felipearosr/thing — conflicting',
+      FAKE_GATE_OUTPUT: workAnswer(
+        'operator PR #2197 on felipearosr/thing — conflicting',
+        { watchPr: 2197, intake: { pr: '2197', reason: 'conflicting' } },
+        'pr-medic-gate',
+      ),
       FAKE_SIGIL_SEQUENCE: '<ralph>PHASE implement 2197</ralph>|<ralph>DONE</ralph>',
       FAKE_VIEW_STATE: 'closed',
     });

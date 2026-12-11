@@ -983,8 +983,10 @@ export function prMedicGate(options: PrMedicGateOptions): GateDefinition {
       const { verdict } = polled;
       if (verdict.work) {
         if (verdict.resumed === true) lines.push(resumedLine(verdict, options.loop));
-        // A work verdict always names its PR and reason; were one missing, no
-        // fields at all sends the supervisor back to reading the case text.
+        // Every work verdict sets both today. Were one missing, the work would
+        // go out with no fields: the session would get no RALPH_INTAKE_PR or
+        // RALPH_INTAKE_REASON and the supervisor would watch no PR, since it
+        // reads only the outcome file's fields, never the case text (#325).
         if (verdict.pr === null || verdict.reason === null) return { kind: "work", case: verdict.why, lines };
         const fields: WorkFields = { watchPr: verdict.pr, intake: { pr: String(verdict.pr), reason: verdict.reason } };
         return { kind: "work", case: verdict.why, fields, lines };

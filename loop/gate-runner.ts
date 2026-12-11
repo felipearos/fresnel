@@ -8,9 +8,10 @@
  * supervisor, and stop when either calls. This module owns that wait once. A
  * gate gives it a name (its line prefix), a default poll interval (its role
  * descriptor's `pollSeconds`) and a poll, which it calls with the run's
- * context (`PollContext`); the runner does the rest and prints the lines
- * `ralph.sh` matches, character for character, and, given
- * `RALPH_GATE_OUTCOME_FILE`, writes the same outcome as fields (#316).
+ * context (`PollContext`); the runner does the rest: it prints every gate's
+ * lines, character for character, for the operator (and for supervisors from
+ * before #325, which matched them), and, given `RALPH_GATE_OUTCOME_FILE`,
+ * writes the same outcome as fields (#316), which is all `ralph.sh` reads.
  *
  * The wait's helpers live here too. The coder's gate
  * (`frontier/frontier-gate.ts`) runs on the runner and still re-exports them
@@ -69,8 +70,10 @@ const sleep = (seconds: number): Promise<void> =>
 
 /**
  * What a gate prints when it hands back so the supervisor can re-read the
- * secrets it could not read at startup (#759). `ralph.sh` matches the line
- * anchored as `^[A-Za-z0-9_.-]+: secret re-read due`.
+ * secrets it could not read at startup (#759). The line is for the operator
+ * (and for supervisors from before #325, which matched it anchored as
+ * `^[A-Za-z0-9_.-]+: secret re-read due`); `ralph.sh` reads the hand-back
+ * from the outcome file.
  */
 export const SECRET_REREAD_PHRASE = "secret re-read due — handing back to the supervisor";
 
@@ -239,7 +242,7 @@ export interface PollContext {
 }
 
 export interface GateDefinition {
-  /** The line prefix, e.g. `reviewer-gate`; `ralph.sh` matches lines on it. */
+  /** The line prefix, e.g. `reviewer-gate`, and the outcome file's `gate=`. */
   name: string;
   /** The role descriptor's `pollSeconds`, used when argv names no interval. */
   defaultPollSeconds: number;
@@ -419,7 +422,11 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
   }
 }
 
-/** The line a gate ends on; `ralph.sh` matches these. For broken, the reason alone. */
+/**
+ * The line a gate ends on, for the operator (and for supervisors from before
+ * #325, which matched it); `ralph.sh` reads the outcome file. For broken, the
+ * reason alone.
+ */
 export function outcomeLine(name: string, outcome: GateOutcome): string {
   switch (outcome.kind) {
     case "work":
@@ -458,8 +465,8 @@ const oneLine = (value: string): string => value.replace(/[\r\n]+/g, " ");
 const INTAKE_NAME = /^[a-z][a-z0-9_]*$/;
 
 /**
- * The outcome as fields (#316), for `ralph.sh` to read instead of matching the
- * last line: `version=1`, `gate=`, `outcome=`, the outcome's own lines, `end`.
+ * The outcome as fields (#316), the only verdict `ralph.sh` reads (#325):
+ * `version=1`, `gate=`, `outcome=`, the outcome's own lines, `end`.
  * The `end` line lets the reader tell a complete file from a torn one. Broken
  * writes no file (null): the supervisor already reads it from the exit status.
  */
@@ -514,8 +521,11 @@ export function outcomeFileText(name: string, outcome: GateOutcome): string | nu
 
 /**
  * Write the outcome file when `RALPH_GATE_OUTCOME_FILE` names one. A failed
- * write is one line before the last, never a throw (house rule 1): the last line and
- * exit status still tell the supervisor what happened, as they did before.
+ * write is one line before the last, never a throw (house rule 1). It leaves
+ * an exit-0 ask with no verdict, since the supervisor reads only the file and
+ * the exit status (#325): it retries the gate and then stops on it as broken,
+ * never spawning a session on a guess. The printed
+ * `could not write the outcome file` line is the operator's clue to why.
  */
 function writeOutcome(name: string, outcome: GateOutcome, world: GateWorld): void {
   const path = world.env.RALPH_GATE_OUTCOME_FILE;
@@ -526,8 +536,8 @@ function writeOutcome(name: string, outcome: GateOutcome, world: GateWorld): voi
     (world.writeOutcome ?? writeOutcomeFile)(path, text);
   } catch (error) {
     // On stdout, not stderr: the supervisor merges the two into one pipe and
-    // takes the last line, and a stderr line flushed after the buffered
-    // stdout one would become that last line.
+    // quotes the last line in its retry note, and a stderr line flushed after
+    // the buffered stdout one would become that last line.
     world.out(`${name}: could not write the outcome file ${path}: ${firstLine(messageOf(error))}`);
   }
 }
@@ -535,7 +545,8 @@ function writeOutcome(name: string, outcome: GateOutcome, world: GateWorld): voi
 /**
  * Write the outcome file, then print the final line (broken on stderr, the
  * rest on stdout) and return the exit status. The file goes first: a
- * supervisor that sees the last line may read the file at once.
+ * supervisor that sees the last line (one from before #325 did) may read the
+ * file at once.
  */
 export function finishGate(name: string, outcome: GateOutcome, world: GateWorld): number {
   writeOutcome(name, outcome, world);

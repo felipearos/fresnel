@@ -49,6 +49,75 @@ import { HELD_CONTROL_EXIT, HELD_CONTROL_LINE } from '../claims/host-lease';
 export const HARNESS = join(__dirname, '..');
 
 /**
+ * An outcome file as a gate on the runner writes it (`loop/gate-runner.ts`,
+ * #316): what the supervisor acts on since #325, the gate's printed line
+ * being only for the operator. Each field is written only when given, so an
+ * absent one is "not applicable", as the runner leaves it out. `version` and
+ * `end: false` write a file the supervisor must refuse.
+ */
+export interface FakeGateOutcome {
+  outcome: string;
+  /** The `gate=` name; the supervisor never reads it. */
+  gate?: string;
+  case?: string;
+  /** `fields=yes`, the runner's mark that a work outcome is described by fields. */
+  described?: boolean;
+  ticket?: number;
+  claimed?: boolean;
+  watchPr?: number;
+  held?: boolean;
+  reason?: string;
+  wait?: number;
+  poll?: number;
+  /** Each `intake.<name>=<value>`, which reaches the session as RALPH_INTAKE_<NAME>. */
+  intake?: Record<string, string>;
+  version?: string;
+  end?: boolean;
+}
+
+export const outcomeFileOf = (o: FakeGateOutcome): string => {
+  const lines = [`version=${o.version ?? '1'}`, `gate=${o.gate ?? 'fake-gate'}`, `outcome=${o.outcome}`];
+  if (o.case !== undefined) lines.push(`case=${o.case}`);
+  if (o.described !== undefined) lines.push(`fields=${o.described ? 'yes' : 'no'}`);
+  if (o.ticket !== undefined) lines.push(`ticket=${o.ticket}`);
+  if (o.claimed) lines.push('claimed=yes');
+  if (o.watchPr !== undefined) lines.push(`watch_pr=${o.watchPr}`);
+  if (o.held) lines.push('held=yes');
+  if (o.reason !== undefined) lines.push(`reason=${o.reason}`);
+  if (o.wait !== undefined) lines.push(`wait=${o.wait}`);
+  if (o.poll !== undefined) lines.push(`poll=${o.poll}`);
+  for (const [key, value] of Object.entries(o.intake ?? {})) lines.push(`intake.${key}=${value}`);
+  if (o.end !== false) lines.push('end');
+  return `${lines.join('\n')}\n`;
+};
+
+/** Separates a fake gate answer's line from the outcome file it writes. */
+const OUTCOME_MARK = '@@outcome@@';
+
+/**
+ * One fake gate answer (FAKE_GATE_OUTPUT, FAKE_GATE_SEQUENCE's entries,
+ * FAKE_GATE_FIRST_OUTPUT, FAKE_GATE_NTH_OUTPUT): the line the gate prints, and
+ * the outcome file it writes with it. With no outcome it writes no file, which
+ * a supervisor since #325 reads as no verdict. The line may say anything: a
+ * test that leaves it empty or misleading shows the supervisor never read it.
+ */
+export const gateAnswer = (line: string, outcome?: FakeGateOutcome): string =>
+  outcome === undefined
+    ? line
+    : `${line}${OUTCOME_MARK}${outcomeFileOf(outcome).replace(/\\/g, '\\\\').replace(/\n/g, '\\n')}`;
+
+/** Work on <caseText>, line and file as a role's gate gives them, `fields=yes`. */
+export const workAnswer = (
+  caseText: string,
+  fields: Omit<FakeGateOutcome, 'outcome' | 'case'> = {},
+  gate = 'frontier-gate',
+): string =>
+  gateAnswer(`${gate}: work available — ${caseText}`, { outcome: 'work', gate, case: caseText, described: true, ...fields });
+
+/** The fake gate's answer when a test gives none: frontier ticket #1, unclaimed. */
+export const DEFAULT_GATE_ANSWER = workAnswer('frontier ticket #1', { ticket: 1 });
+
+/**
  * The real `bun`, resolved before any fake shadows it.
  *
  * `process.execPath` is whatever is running vitest, which is not necessarily
@@ -1088,6 +1157,18 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     `case "$1" in *sentinel/gate.ts) if [ -n "\${RALPH_SENTINEL_POSTHOG_TOKEN:-}" ]; then t=set; else t=unset; fi; printf 'gate posthog-token=%s\\n' "$t" >> ${JSON.stringify(argvFile)} ;; esac`,
     // The ci-doctor's retry token likewise: set or unset, never the value (#759).
     `case "$1" in *ci-doctor/gate.ts) if [ -n "\${RALPH_BUILDKITE_RETRY_TOKEN:-}" ]; then t=set; else t=unset; fi; printf 'gate retry-token=%s\\n' "$t" >> ${JSON.stringify(argvFile)} ;; esac`,
+    // How every answer below is given (#325): `gateAnswer` encodes a line and,
+    // after OUTCOME_MARK, the outcome file the gate writes with it (`\n`
+    // between the file's lines). The line is printed, `\n` inside it printing
+    // a second one; the file is written only when the supervisor named one. An answer
+    // without the mark writes no file, as a gate from before #316 writes none.
+    'answer_gate() {',
+    `  case "$1" in *${OUTCOME_MARK}*) ;; *) printf '%b\\n' "$1"; return ;; esac`,
+    `  printf '%b\\n' "\${1%%${OUTCOME_MARK}*}"`,
+    '  if [ -n "${RALPH_GATE_OUTCOME_FILE:-}" ]; then',
+    `    printf '%b' "\${1#*${OUTCOME_MARK}}" > "$RALPH_GATE_OUTCOME_FILE"`,
+    '  fi',
+    '}',
     // FAKE_GATE_BROKEN_UNTIL=<n>: the first n gate calls never reach a verdict,
     // the way a spawn failure does not — the message is the one loggd's rafa
     // took on 2026-10-07 — and the (n+1)-th answers normally. Exit 2 is what
@@ -1117,25 +1198,12 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'fi',
     // Every coder or clerk gate call records whether the supervisor named an
     // outcome file for it (#316): set or unset, never the path.
-    // FAKE_GATE_OUTCOME_SEQUENCE writes the n-th of its `|`-separated entries
-    // to that file on the gate's n-th call (`\n` separates its lines, counted
-    // in a file like FAKE_GATE_SEQUENCE); an empty or missing entry writes no
-    // file, as a broken gate writes none. It only writes the file: what the
-    // gate prints stays the other knobs'. Unset, no file is ever written.
     'if [ "${1##*/}" = frontier-gate.ts ] || [ "${1##*/}" = gate.ts ]; then',
     '  if [ -n "${RALPH_GATE_OUTCOME_FILE:-}" ]; then t=set; else t=unset; fi',
     `  printf 'gate outcome-file=%s\\n' "$t" >> ${JSON.stringify(argvFile)}`,
     // And the poll count a resumed wait hands it (#759), so a test can see
     // the count the supervisor took from a secret re-read's `poll` field.
     `  printf 'gate polls=%s\\n' "\${RALPH_GATE_POLLS:-unset}" >> ${JSON.stringify(argvFile)}`,
-    '  if [ -n "${FAKE_GATE_OUTCOME_SEQUENCE:-}" ]; then',
-    `    outcome_calls=$(( $(cat ${JSON.stringify(join(root, 'gate-outcome.seq'))} 2>/dev/null || echo 0) + 1 ))`,
-    `    printf '%s' "$outcome_calls" > ${JSON.stringify(join(root, 'gate-outcome.seq'))}`,
-    '    outcome="$(printf \'%s\\n\' "$FAKE_GATE_OUTCOME_SEQUENCE" | awk -F"|" -v n="$outcome_calls" \'{print $n}\')"',
-    '    if [ -n "$outcome" ] && [ -n "${RALPH_GATE_OUTCOME_FILE:-}" ]; then',
-    '      printf \'%b\' "$outcome" > "$RALPH_GATE_OUTCOME_FILE"',
-    '    fi',
-    '  fi',
     'fi',
     // FAKE_GATE_REMOVES=<path> deletes that file when the coder gate is asked:
     // a dotenv secrets file that goes away after the startup checks read it
@@ -1165,7 +1233,7 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
       + ' > .ralph/control/inbox/stop-1.json',
     '        answer="${answer#STOP:}" ;;',
     '    esac',
-    '    printf \'%b\\n\' "$answer"',
+    '    answer_gate "$answer"',
     '    exit 0',
     '  fi',
     'fi',
@@ -1173,7 +1241,7 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // the coder's gate or the clerk's (`clerk/gate.ts`).
     `if [ -n "\${FAKE_GATE_FIRST_OUTPUT:-}" ] && { [ "\${1##*/}" = frontier-gate.ts ] || [ "\${1##*/}" = gate.ts ]; } && [ ! -f ${JSON.stringify(gateOnceFile)} ]; then`,
     `  : > ${JSON.stringify(gateOnceFile)}`,
-    '  printf \'%s\\n\' "$FAKE_GATE_FIRST_OUTPUT"',
+    '  answer_gate "$FAKE_GATE_FIRST_OUTPUT"',
     '  exit 0',
     'fi',
     // FAKE_GATE_NTH=<n> answers FAKE_GATE_NTH_OUTPUT on the gate's n-th call
@@ -1181,9 +1249,11 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'if [ -n "${FAKE_GATE_NTH:-}" ] && { [ "${1##*/}" = frontier-gate.ts ] || [ "${1##*/}" = gate.ts ]; }; then',
     `  gate_calls=$(( $(cat ${JSON.stringify(join(root, 'gate.calls'))} 2>/dev/null || echo 0) + 1 ))`,
     `  printf '%s' "$gate_calls" > ${JSON.stringify(join(root, 'gate.calls'))}`,
-    '  [ "$gate_calls" = "$FAKE_GATE_NTH" ] && { printf \'%s\\n\' "$FAKE_GATE_NTH_OUTPUT"; exit 0; }',
+    '  [ "$gate_calls" = "$FAKE_GATE_NTH" ] && { answer_gate "$FAKE_GATE_NTH_OUTPUT"; exit 0; }',
     'fi',
-    'printf \'%s\\n\' "${FAKE_GATE_OUTPUT:-frontier-gate: work available — frontier ticket #1}"',
+    // Unset, the answer is work on frontier ticket #1, as the coder's gate
+    // gives it: its line and its outcome file.
+    `answer_gate "\${FAKE_GATE_OUTPUT:-${DEFAULT_GATE_ANSWER.replace(/\\/g, '\\\\')}}"`,
     'exit ${FAKE_GATE_STATUS:-0}',
   ]);
 
