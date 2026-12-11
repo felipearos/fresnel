@@ -109,8 +109,8 @@ export function medicNextStep(wait: WaitResult): string {
       ].join("\n");
     case "missing-check":
       return [
-        `A required check never reported on the head while others did; the required list may be`,
-        `stale. Do not wait again from here: name the absent check in the handoff note, then ${keep}`,
+        `A required check never reported on the head while others did; the head may predate the`,
+        `base's checks. Do not wait again from here: name the absent check in the handoff note, then ${keep}`,
         never,
       ].join("\n");
     case "queued":
@@ -197,20 +197,18 @@ export function nextStep(
         `conflicts, push with the pinned \`--force-with-lease\`, then ${awaitAgain}.`,
       ].join("\n");
     case "missing-check":
-      // Usually the base renamed its CI checks and this loop still exports the
-      // old list. `ralph.sh` exports RALPH_REQUIRED_CHECKS once, when the loop
-      // starts, so no later iteration fixes it: only a restart does, and DONE
-      // would have every iteration wait on the same stale name all night.
+      // The wait reads `requiredChecks` from the base on every wait (#372), so
+      // a check the base requires and this head never posts is usually a head
+      // from before the base renamed its checks: a rebase brings the new
+      // pipeline, and the next wait judges the base's names. No restart.
       return [
         `A required check never reported on the PR's head, and every check that did has settled.`,
-        `Compare \`RALPH_REQUIRED_CHECKS\` with the base branch's \`requiredChecks\``,
-        `(\`git show origin/<base>:.ralph/config.json\`). If the base no longer requires it, rebase`,
-        `onto the base so this worktree's config matches and push with the pinned`,
-        `\`--force-with-lease\`. The supervisor read the list when the loop started and will not read`,
-        `it again until a restart, so do not end with AWAIT_PR: write \`.ralph/logs/retry-blocker.json\``,
-        `(§1) saying the loop needs a restart to pick up the base's \`requiredChecks\`, journal, leave`,
-        `the claim, and end with \`<ralph>RETRY_LATER</ralph>\`. Otherwise look once at why the check`,
-        `never registered (a skipped pipeline, a missing webhook); if a push or re-trigger fixes it,`,
+        `The wait judged the base branch's \`requiredChecks\` (\`git show origin/<base>:.ralph/config.json\`),`,
+        `read when it started; a \`pr-wait:\` line in the supervisor log says when it fell back to`,
+        `\`RALPH_REQUIRED_CHECKS\`, the list exported at loop startup. If the head predates the base's`,
+        `current CI (the base renamed or added the check), rebase onto the base, push with the pinned`,
+        `\`--force-with-lease\`, then ${awaitAgain}. Otherwise look once at why the check never`,
+        `registered (a skipped pipeline, a missing webhook); if a push or re-trigger fixes it,`,
         `${awaitAgain}. Otherwise hand off per the HARD RAIL.`,
       ].join("\n");
     case "head-mismatch":

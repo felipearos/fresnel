@@ -151,14 +151,17 @@ describe("a pr-medic's recovery turns", () => {
     expect(step).toMatch(/<ralph>DONE<\/ralph>|§5\.7/);
   });
 
-  it("sends the coder to rebase a conflicting PR, and to compare a stale required list", () => {
+  it("sends the coder to rebase a conflicting PR, and a head behind the base's required checks", () => {
     const conflicting = nextStep({ outcome: "conflicting", pr: "7" }, 1, 4);
     expect(conflicting).toContain("rebase");
     expect(conflicting).toContain("AWAIT_PR 7 ci");
     const missing = nextStep({ outcome: "missing-check", pr: "7" }, 1, 4);
     expect(missing).toContain("requiredChecks");
-    expect(missing).toContain("<ralph>RETRY_LATER</ralph>");
-    expect(missing).toContain("restart");
+    expect(missing).toContain("rebase");
+    expect(missing).toContain("AWAIT_PR 7 ci");
+    // The wait reads the base's list itself (#372): no restart to ask for.
+    expect(missing).not.toContain("<ralph>RETRY_LATER</ralph>");
+    expect(missing).not.toContain("restart");
   });
 
   it("merges directly and reads a dequeued wait as a merge that did not land (mergeMethod: direct)", () => {

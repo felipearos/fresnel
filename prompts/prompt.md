@@ -939,9 +939,10 @@ Once the gates are green, `verify` is done: write
    - **no review thread is open** — `bun "$RALPH_HOME/review/review-threads.ts" <pr>`
      exits 0.
 
-   The required checks are the project's `requiredChecks`, exported as
-   `$RALPH_REQUIRED_CHECKS` (one name per line): the same names the ruleset
-   and the queue require, and the only names the supervisor's wait judged.
+   The required checks are the project's `requiredChecks`, as committed at
+   `origin/$RALPH_BASE_BRANCH` (`$RALPH_REQUIRED_CHECKS`, one name per line,
+   is the list the loop started with): the same names the ruleset and the
+   queue require, and the only names the supervisor's wait judged.
    Nothing else in `gh pr checks` counts. A deploy provider's status, a
    preview, a bot's check-run may be red, skipped or missing and the PR still
    merges. Do not promote a status to "required" because its text sounds
