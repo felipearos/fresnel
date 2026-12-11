@@ -1042,7 +1042,7 @@ function apply(state: ControlState, command: ControlCommand, context: Context): 
         : null;
   // What an answered question leaves behind: a pause over it stays a pause.
   const answered = (): Hold | null => (state.hold?.kind === "pause" ? withoutQuestion(state.hold) : null);
-  const waitingOn = (hold: Hold): string => hold.gate ?? "the question asked";
+  const waitingOn = (hold: Hold): string => hold.gate ?? "asked";
 
   switch (command.command) {
     case "pause": {
@@ -1086,9 +1086,9 @@ function apply(state: ControlState, command: ControlCommand, context: Context): 
       );
 
     case "approve": {
-      // Narrower than `resume` on purpose: approving is an answer to a
-      // question, and answering a question nobody asked should say so rather
-      // than quietly release an unrelated pause an operator still means.
+      // Only ever an answer to a question: answering one nobody asked should
+      // say so rather than quietly release an unrelated pause an operator
+      // still means. A pause over the question outlives the answer.
       const refused = answers();
       if (refused !== null) return no(refused);
       const left = answered();
@@ -1101,9 +1101,10 @@ function apply(state: ControlState, command: ControlCommand, context: Context): 
       return ok(
         {
           ...state,
-          // A stop outranks a hold, so a pause left standing does not keep
-          // the denial from stopping the loop.
-          hold: answered(),
+          // The denial ends the run, and a pause carried past it would hold
+          // the next run too while the board read the loop as merely paused
+          // rather than blocked: the stop is the whole of the answer.
+          hold: null,
           stop: {
             kind: "blocked",
             why: `approval denied — ${why}`,
@@ -1187,7 +1188,7 @@ function apply(state: ControlState, command: ControlCommand, context: Context): 
           // NOT clear a pause: those are different instructions from possibly
           // different people, and "try again" has never meant "and unpause".
           stop: null,
-          hold: state.hold?.kind === "approval" ? null : state.hold === null ? null : withoutQuestion(state.hold),
+          hold: state.hold === null || state.hold.kind === "approval" ? null : withoutQuestion(state.hold),
         },
         `retrying as ${link.attempt}${link.predecessor === null ? "" : ` after ${link.predecessor}`} — ${why}`,
       );
@@ -1692,8 +1693,8 @@ export const gateName = (phase: Phase): string => `before-${phase}`;
 
 /**
  * Which pass through a gate this is: the run and the iteration the loop state
- * records for it. A gate asks once per pass, so the answer to it — approve, or
- * a resume — is not followed by the same question at the same boundary, and
+ * records for it. A gate asks once per pass, so the answer to it — approve,
+ * never a resume — is not followed by the same question at the same boundary, and
  * the next iteration, a later run, or the same boundary after a phase retry
  * is asked again.
  *

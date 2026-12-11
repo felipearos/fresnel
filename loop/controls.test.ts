@@ -1656,10 +1656,10 @@ describe("a gate before a named phase", () => {
     const stopped = atPhase(f, "finish");
     expect(stopped.status, stopped.stdout).toBe(20);
     expect(verdict(stopped)).toEqual(["stop", "blocked", "approval denied — not this one"]);
-    expect(f.state()?.hold).toMatchObject({ kind: "pause" });
-    expect(f.state()?.hold?.question).toBeUndefined();
+    expect(f.state()?.hold).toBeNull();
+  });
 
-    // Approved while paused: still paused, and the gate is answered.
+  it("takes an approval of the gate's question while paused, and stays paused", () => {
     const g = fixture("gate-pause-approve");
     g.loopState({});
     g.drop("a-1", { command: "arm-gate", phase: "finish" });

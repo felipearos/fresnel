@@ -642,6 +642,20 @@ describe("approving gated work", () => {
     expect(f.state()?.stop).toMatchObject({ kind: "blocked" });
   });
 
+  it("still delivers a gate's denial while the loop is paused over it", () => {
+    const f = fixture("gate-paused-deny");
+    f.adapter({});
+    f.gates([{ id: "gate_4", task_id: "task_fake", status: "pending", question: "ship it?" }]);
+    expect(f.run(["poll"]).status).toBe(10);
+    f.queue([mail({ command: "pause", id: "p4", why: "overnight" })]);
+    expect(f.run(["poll"]).status).toBe(10);
+    expect(f.state()?.hold).toMatchObject({ kind: "pause", question: { gate: "gate_4" } });
+
+    f.gates([{ id: "gate_4", task_id: "task_fake", status: "resolved", resolution: "deny — not this one" }]);
+    expect(f.run(["poll"]).status).toBe(20);
+    expect(f.state()?.stop).toMatchObject({ kind: "blocked" });
+  });
+
   it("answers an approval hold by message too, and refuses to answer a pause", () => {
     const f = fixture("gate-message");
     f.adapter({});
