@@ -761,19 +761,14 @@ bun "$RALPH_HOME/loop/push-notification.ts" push --kind ticket-blocked \
   --priority high --ticket <n>
 ```
 
-Then clear the `-wip` **the issue actually carries** — read it rather than
-assuming your own, because `gh` 404s on removing a label that is not there — and
-mark it blocked. This is the one label pair you set by hand, because the unit has
-no plan to carry it:
+Then clear this loop's own `-wip` and mark it blocked. One command does both
+on every tracker, and removes `$RALPH_LOOP_NAME-wip` only when the issue
+carries it: another loop's `-wip` on the unit is that loop's live claim, never
+yours to clear (#274).
 
 ```bash
-wip="$(gh issue view <n> --json labels -q '.labels[].name | select(endswith("-wip"))')"
-[ -n "$wip" ] && gh issue edit <n> --remove-label "$wip"
-gh issue edit <n> --add-label "$RALPH_LOOP_NAME-blocked"
+bun "$RALPH_HOME/tracker/tracker.ts" blocked <n>
 ```
-
-On a Linear or Jira project (§1b) one command does both, removing this loop's
-own `-wip` (never another loop's, #274): `bun "$RALPH_HOME/tracker/tracker.ts" blocked <n>`.
 
 Never leave a `-wip` on a unit you have finished with. The frontier reads any
 `*-wip` as in flight, so a released unit still wearing one is hidden from every
