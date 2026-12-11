@@ -2475,10 +2475,19 @@ export const REVIEWER_DEFAULTS = {
 
 /**
  * The reviewer's rules the dashboard edits (`editReviewer`): whether it runs,
- * its mode, and how hard it may spend the panel's usage windows. The skip
- * lists and the docs pattern stay hand-edited.
+ * its mode, how hard it may spend the panel's usage windows, and which pull
+ * requests it skips (the authors, the branch prefixes and the docs pattern).
+ * That is every key of the block.
  */
-export const REVIEWER_RULE_KEYS = ["enabled", "mode", "settleMinutes", "maxPerDay"] as const;
+export const REVIEWER_RULE_KEYS = [
+  "enabled",
+  "mode",
+  "settleMinutes",
+  "maxPerDay",
+  "skipAuthors",
+  "skipBranchPrefixes",
+  "docsPattern",
+] as const;
 
 /** A reviewer's whole configuration, every default filled in. */
 export interface ReviewerRules {
@@ -3459,9 +3468,10 @@ export function editSentinel(text: string, rules: unknown, source = CONFIG_RELAT
 
 /**
  * The config file with its `reviewer` rules replaced by `rules`, the
- * `editSentinel` shape: the skip lists and docs pattern are kept as the file
- * has them, a key outside the rules is refused rather than written, and a
- * rule `rules` omits is dropped, because absent means the default. A file
+ * `editSentinel` shape: every key of the block is a rule, the skip lists and
+ * docs pattern included, so a key outside the rules is refused rather than
+ * written, and a rule `rules` omits is dropped, because absent means the
+ * default: a caller that means to keep a file's own skip lists sends them. A file
  * with no block gets one from the rules alone; one with no reviewer on the
  * roster is refused by the whole-file read.
  */

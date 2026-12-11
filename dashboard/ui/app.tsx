@@ -109,6 +109,7 @@ import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
 import { BridgeBanner, BridgeContext } from "./remote";
 import { snapshotStamp } from "./remote-model";
+import { ReviewerPanel } from "./reviewer-panel";
 import type { LiveStatus } from "./live-stream";
 import type { Read } from "./query-reads";
 import { POLL_MS } from "./reads";
@@ -1049,6 +1050,7 @@ function Overview({
           {data && <TriagePanel data={data} repoUrls={repoUrls} />}
           {data && <FollowingPanel data={data} repoUrls={repoUrls} />}
           <SentinelPanel repoUrls={repoUrls} />
+          <ReviewerPanel repoUrls={repoUrls} />
           <Separator />
           <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3" aria-live="polite">
             {data

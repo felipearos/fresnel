@@ -117,7 +117,7 @@ export const DEFAULT_TIMINGS: BridgeTimings = {
 export function cadenceClassOf(key: string): CadenceClass {
   if (key.startsWith("_/")) return "global";
   if (key === "dashboard" || key === "controls" || key.startsWith("control/")) return "live";
-  // The sentinel panel changes as the sentinel works, and the Evals tab and its
+  // The sentinel and reviewer panels change as their agents work, and the Evals tab and its
   // trials' patches as a run does, unlike the config reads. The test set
   // (`evals-set`, #856) is not here: it changes only on an operator's write,
   // so it is read at the config cadence like the other settings. Neither are
@@ -130,6 +130,7 @@ export function cadenceClassOf(key: string): CadenceClass {
     key === "usage" ||
     key === "notifications" ||
     key === "sentinel" ||
+    key === "reviewer" ||
     key === "evals" ||
     key === "evals-patches" ||
     key === "evals-proposals" ||

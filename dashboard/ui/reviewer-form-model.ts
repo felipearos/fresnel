@@ -21,12 +21,26 @@ export interface ReviewerForm {
   mode: string;
   settleMinutes: string;
   maxPerDay: string;
+  /** One author per line, as typed; `formValues` drops blank lines. */
+  skipAuthors: string;
+  /** One head branch prefix per line, as typed. */
+  skipBranchPrefixes: string;
+  /** The regular expression as typed: what is typed is what is saved. */
+  docsPattern: string;
 }
 
 /** The form from the base branch's rules, every key it leaves out filled with its default. */
 export function formFromView(rules: ReviewerRulesView | null): ReviewerForm {
   const block = { ...REVIEWER_RULE_DEFAULTS, ...rules };
-  return { enabled: block.enabled, mode: block.mode, settleMinutes: String(block.settleMinutes), maxPerDay: String(block.maxPerDay) };
+  return {
+    enabled: block.enabled,
+    mode: block.mode,
+    settleMinutes: String(block.settleMinutes),
+    maxPerDay: String(block.maxPerDay),
+    skipAuthors: block.skipAuthors.join("\n"),
+    skipBranchPrefixes: block.skipBranchPrefixes.join("\n"),
+    docsPattern: block.docsPattern,
+  };
 }
 
 /** One input's value as the harness would receive it: a finite number, or the trimmed text when it is not one. */
@@ -37,11 +51,54 @@ function parsed(text: string): number | string {
   return Number.isFinite(value) ? value : trimmed;
 }
 
-export function formValues(form: ReviewerForm): { enabled: boolean; mode: string; settleMinutes: number | string; maxPerDay: number | string } {
-  return { enabled: form.enabled, mode: form.mode, settleMinutes: parsed(form.settleMinutes), maxPerDay: parsed(form.maxPerDay) };
+/** A one-entry-per-line list: each line trimmed, blank lines dropped, so the form never sends an empty item. */
+function lines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+}
+
+export interface ReviewerFormValues {
+  enabled: boolean;
+  mode: string;
+  settleMinutes: number | string;
+  maxPerDay: number | string;
+  skipAuthors: string[];
+  skipBranchPrefixes: string[];
+  docsPattern: string;
+}
+
+/**
+ * Every rule key, always: the save replaces the whole block and drops what it
+ * omits, so a save that changed only the mode must still carry the lists.
+ */
+export function formValues(form: ReviewerForm): ReviewerFormValues {
+  return {
+    enabled: form.enabled,
+    mode: form.mode,
+    settleMinutes: parsed(form.settleMinutes),
+    maxPerDay: parsed(form.maxPerDay),
+    skipAuthors: lines(form.skipAuthors),
+    skipBranchPrefixes: lines(form.skipBranchPrefixes),
+    docsPattern: form.docsPattern,
+  };
 }
 
 const wholeAtLeast = (value: unknown, min: number): boolean => typeof value === "number" && Number.isInteger(value) && value >= min;
+
+const nonEmptyList = (list: string[]): boolean => list.every((item) => item.trim() !== "");
+
+/** Whether the pattern is one the harness compiles: non-empty, and `new RegExp` accepts it. */
+function compiles(pattern: string): boolean {
+  if (pattern === "") return false;
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Every reason the harness would refuse these rules, in its words and its order. */
 export function formProblems(form: ReviewerForm): string[] {
@@ -56,6 +113,15 @@ export function formProblems(form: ReviewerForm): string[] {
   if (!wholeAtLeast(values.maxPerDay, 1)) {
     problems.push(`'reviewer.maxPerDay' must be a whole number of at least 1; got ${JSON.stringify(values.maxPerDay)}`);
   }
+  // Unreachable once blank lines are dropped; kept so the copy matches the harness check for check.
+  for (const key of ["skipAuthors", "skipBranchPrefixes"] as const) {
+    if (!nonEmptyList(values[key])) {
+      problems.push(`'reviewer.${key}' must be a list of non-empty strings; got ${JSON.stringify(values[key])}`);
+    }
+  }
+  if (!compiles(values.docsPattern)) {
+    problems.push(`'reviewer.docsPattern' must be a regular expression over a changed path; got ${JSON.stringify(values.docsPattern)}`);
+  }
   return problems;
 }
 
@@ -65,7 +131,7 @@ export function rulesFromForm(form: ReviewerForm): ReviewerRules | null {
   return formValues(form) as ReviewerRules;
 }
 
-export type ReviewerField = "mode" | "settleMinutes" | "maxPerDay";
+export type ReviewerField = "mode" | "settleMinutes" | "maxPerDay" | "skipAuthors" | "skipBranchPrefixes" | "docsPattern";
 
 /** Each field's problem in plain words: the same verdict as `formProblems`, said for a person. */
 export function fieldProblems(form: ReviewerForm): Partial<Record<ReviewerField, string>> {
@@ -74,6 +140,9 @@ export function fieldProblems(form: ReviewerForm): Partial<Record<ReviewerField,
   if (!(REVIEWER_MODES as readonly string[]).includes(values.mode)) out.mode = "Pick a mode.";
   if (!wholeAtLeast(values.settleMinutes, 0)) out.settleMinutes = "Enter a whole number, 0 or more.";
   if (!wholeAtLeast(values.maxPerDay, 1)) out.maxPerDay = "Enter a whole number, 1 or more.";
+  if (!nonEmptyList(values.skipAuthors)) out.skipAuthors = "Leave no line empty.";
+  if (!nonEmptyList(values.skipBranchPrefixes)) out.skipBranchPrefixes = "Leave no line empty.";
+  if (!compiles(values.docsPattern)) out.docsPattern = "Enter a regular expression that compiles.";
   return out;
 }
 

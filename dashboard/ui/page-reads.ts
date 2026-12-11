@@ -34,6 +34,7 @@ import {
   promptsRead,
   type ReadTarget,
   sentinelRead,
+  reviewerRead,
   evalsRead,
   evalSetRead,
   settingsRead,
@@ -58,7 +59,7 @@ function chromeReads(project: string, remote: boolean): (ReadTarget<unknown> | n
 function bodyReads(screen: Screen, project: string, remote: boolean): ReadTarget<unknown>[] {
   switch (screen.page) {
     case "agents":
-      return [agentsRead(project), sentinelRead(project)];
+      return [agentsRead(project), sentinelRead(project), reviewerRead(project)];
     case "loop":
       return [
         usageRead(project),

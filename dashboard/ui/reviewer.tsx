@@ -1,15 +1,16 @@
 /**
  * The reviewer's rules (loggd#3618): whether the panel's findings are posted
  * on pull requests or only recorded, how long a head must sit still before it
- * is reviewed, and how many heads it may review a day.
+ * is reviewed, how many heads it may review a day, and which pull requests it
+ * skips (authors, head branch prefixes, docs-only diffs; #293).
  *
  * A form over `GET /api/agents/reviewer` and `POST /api/agents/reviewer`, the
  * sentinel's sheet with less in it: the config is edited by
  * `project-config.ts --set-reviewer` and committed onto the base branch, where
  * the reviewer's gate reads it on its next poll, or opened as a PR (#787). A
  * reviewer needs no block, so there is nothing to connect: with none, the form
- * shows the defaults it runs on. The skip lists and the docs pattern stay
- * hand-edited, and the panel of reviewers is `models.json`'s `reviewers`.
+ * shows the defaults it runs on. The panel of reviewers is `models.json`'s
+ * `reviewers`.
  */
 import { useEffect } from "react";
 import { CircleAlert, ExternalLink, Info, RotateCcw } from "lucide-react";
@@ -17,6 +18,10 @@ import { CircleAlert, ExternalLink, Info, RotateCcw } from "lucide-react";
 import { REVIEWER_RULE_DEFAULTS, type ReviewerMode } from "../contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import { fieldProblems, reviewerFields, reviewerSwitchSettle, switchRules, type ReviewerForm } from "./reviewer-form-model";
 import { agentSwitch, killSwitchCopy, rulesSaveCopy } from "./rules-save-model";
 import { DirtyNote, FixNote, KillSwitch, ModeCards, RulesLoading, SaveBanner, UnitField, UnitFieldLoading, type ModeOption } from "./rules-ui";
@@ -44,7 +49,66 @@ const SETTLE = {
   fallback: `${REVIEWER_RULE_DEFAULTS.settleMinutes}`,
 } as const;
 
+const SKIP_AUTHORS = {
+  label: "Skipped authors",
+  hint: "Pull requests by these authors are never reviewed. One per line.",
+} as const;
+
+const SKIP_PREFIXES = {
+  label: "Skipped branch prefixes",
+  hint: "Pull requests whose head branch starts with one of these are never reviewed. One per line.",
+} as const;
+
+const DOCS_PATTERN = {
+  label: "Docs pattern",
+  hint: "A regular expression over a changed path: a diff that changes only matching paths is skipped.",
+} as const;
+
 const ROUTE = "/api/agents/reviewer";
+
+/** A one-entry-per-line list, its own problem under it in place of the hint, as `UnitField` does. */
+function ListField({ id, label, hint, value, error, onChange }: { id: string; label: string; hint: string; value: string; error?: string; onChange: (value: string) => void }) {
+  const hintId = `${id}-hint`;
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Textarea
+        id={id}
+        rows={4}
+        className="max-w-md font-mono text-xs"
+        value={value}
+        aria-invalid={error !== undefined}
+        aria-describedby={hintId}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <p id={hintId} className={cn("text-xs", error ? "text-status-bad" : "text-muted-foreground")}>
+        {error ?? hint}
+      </p>
+    </div>
+  );
+}
+
+/** The docs pattern: a text input, since a regular expression is no number. */
+function PatternField({ id, label, hint, value, error, onChange }: { id: string; label: string; hint: string; value: string; error?: string; onChange: (value: string) => void }) {
+  const hintId = `${id}-hint`;
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        className="max-w-md font-mono text-xs"
+        spellCheck={false}
+        value={value}
+        aria-invalid={error !== undefined}
+        aria-describedby={hintId}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <p id={hintId} className={cn("text-xs", error ? "text-status-bad" : "text-muted-foreground")}>
+        {error ?? hint}
+      </p>
+    </div>
+  );
+}
 
 export function ReviewerSettings({ onDirtyChange }: { onDirtyChange?: (dirty: number) => void } = {}) {
   const reviewer = useReviewer();
@@ -161,11 +225,34 @@ export function ReviewerSettings({ onDirtyChange }: { onDirtyChange?: (dirty: nu
         onChange={(settleMinutes) => edit({ ...draft, settleMinutes })}
       />
 
+      <ListField
+        id="reviewer-skip-authors"
+        {...SKIP_AUTHORS}
+        value={draft.skipAuthors}
+        error={problems.skipAuthors}
+        onChange={(skipAuthors) => edit({ ...draft, skipAuthors })}
+      />
+
+      <ListField
+        id="reviewer-skip-prefixes"
+        {...SKIP_PREFIXES}
+        value={draft.skipBranchPrefixes}
+        error={problems.skipBranchPrefixes}
+        onChange={(skipBranchPrefixes) => edit({ ...draft, skipBranchPrefixes })}
+      />
+
+      <PatternField
+        id="reviewer-docs-pattern"
+        {...DOCS_PATTERN}
+        value={draft.docsPattern}
+        error={problems.docsPattern}
+        onChange={(docsPattern) => edit({ ...draft, docsPattern })}
+      />
+
       <div className="flex gap-2 text-xs text-muted-foreground">
         <Info className="mt-0.5 size-3.5 shrink-0" />
         <p>
-          {copy.hint} Which models review is the <code>reviewers</code> list in <code>models.json</code>; drafts, Renovate and Dependabot bumps
-          and docs-only diffs are skipped.
+          {copy.hint} Which models review is the <code>reviewers</code> list in <code>models.json</code>; drafts are always skipped.
         </p>
       </div>
 

@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { foldCiHealth } from "../ci-health-fold";
-import { CI_RETRY_PER_DAY_DEFAULT, type Dashboard, type SentinelPanelView } from "../contracts";
+import { CI_RETRY_PER_DAY_DEFAULT, type Dashboard, type ReviewerPanelView, type SentinelPanelView } from "../contracts";
 import { ciHealthPanel } from "../ui/ci-health-model";
 import { crewFacts, FINISHED_WATCHES_KEPT, FLAKE_EVIDENCE_KEPT, MERGED_PRS_KEPT, NOTIFICATIONS_KEPT, SENTINEL_ROWS_KEPT, type CrewSpec } from "./crew";
 import { LEDGER_API, POCKET, STOREFRONT } from "./fleet";
@@ -133,6 +133,16 @@ describe("the demo fleet at scale", () => {
     }
     const merged = facts.snapshot.frontier!.prs!.filter((pull) => pull.state === "merged");
     expect(merged.length).toBe(MERGED_PRS_KEPT);
+  });
+
+  it("answers the Reviewer panel for the kitchen sink, and not rostered where no reviewer runs", async () => {
+    const { json } = demo();
+    const reviewer = await json<ReviewerPanelView>("/api/p/kitchen-sink/reviewer");
+    expect(reviewer).toMatchObject({ rostered: true, problem: null });
+    expect(reviewer.rules!.mode).toBe("comment");
+    expect(reviewer.pulls!.pulls.length).toBeGreaterThan(0);
+    expect(reviewer.pulls!.today.reviews).toBeLessThan(reviewer.rules!.maxPerDay);
+    expect(await json<ReviewerPanelView>("/api/p/storefront/reviewer")).toEqual({ rostered: false, rules: null, pulls: null, problem: null });
   });
 
   it("keeps main red while a regression is open, however many coders merge into it", () => {
