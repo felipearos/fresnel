@@ -294,6 +294,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'ci/ci-queue.ts',
     'ci/merge-wait.ts',
     'claims/host-lease.ts',
+    // The control slice the lease's hold waits in, the gate runner's (#326), imported at load.
+    'loop/gate-runner.ts',
     // The lease's CI fence (#90), imported at load.
     'claims/buildkite-fence.ts',
     // The heartbeat renews the lease store the loop's ROLE owns (#138), so the
