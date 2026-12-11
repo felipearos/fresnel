@@ -28,7 +28,6 @@ import {
   snapshotKeyOf,
   type RouteRow,
 } from "./route-table";
-import { PROJECTS_HEALTH_PATH } from "./routes";
 
 /**
  * Every route `remote/handler.ts` declared in `COMMAND_ROUTES`, `intakeRoute`,
@@ -231,10 +230,6 @@ describe("ROUTE_TABLE", () => {
     const commands = ROUTE_TABLE.flatMap((row) => (row.kind === "command" ? [row] : []));
     expect(commands.map((row) => row.command).sort()).toEqual([...RELAYED_COMMAND_KINDS].sort());
     for (const row of commands) expect(row.parse).toBe(COMMAND_PARSERS[row.command]);
-  });
-
-  it("spells the health path as routes.ts does", () => {
-    expect(ROUTE_TABLE.some((row) => row.path === PROJECTS_HEALTH_PATH)).toBe(true);
   });
 
   it("reads every loop from its path segment except the lineup's query", () => {

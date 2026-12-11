@@ -3,7 +3,7 @@
  * `/api/controls` and one loop's at `/api/loops/<loop>/control`, each composed
  * from one runtime read and the loop's own control record (`control-view.ts`),
  * never from what a command's send reported. A name outside the roster is the
- * loop's 404, `{ error }` with no message, as the chain answers it. Without
+ * loop's 404, `{ error }` with no message. Without
  * the runtime read the two rows are not served, so the server answers its
  * generic 404.
  */

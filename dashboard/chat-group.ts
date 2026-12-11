@@ -13,7 +13,7 @@
  *   POST   /api/chat/:id/handback      `{ draft: true }` → `{ draft }`, the agent's decision summary;
  *                                       `{ summary, confirm: true }` → Unblock & resume (`chat-handback.ts`)
  *
- * All eight rows are handlers, and no chat row falls through to the chain.
+ * All eight rows are handlers.
  * The dispatcher owns the path, the 405 and the decoded chat id; a handler
  * reads the body or the query and answers. A `ChatError` or
  * `ControlRouteError` thrown on the way is the refusal it names,

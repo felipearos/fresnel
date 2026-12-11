@@ -3,8 +3,7 @@
  * full snapshot at `/api/dashboard`, and the overview, ownership, frontier
  * and loop panel projected from that same read by the row's named projection,
  * so every derived row answers from one snapshot. A loop the panel projection
- * does not find is the loop's 404, `{ error }` with no message, as the chain
- * answers it. Without the dashboard read the five rows are not served, so the
+ * does not find is the loop's 404, `{ error }` with no message. Without the dashboard read the five rows are not served, so the
  * server answers its generic 404.
  */
 import type { Dashboard } from "./contracts";

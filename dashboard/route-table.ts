@@ -4,12 +4,11 @@
  * a snapshot read, a projection of one, a relayed command, a local-only 403,
  * the withheld output stream, or a route only the hosted function serves.
  *
- * Today each surface keeps its own list, and they drift. This table is what
- * exists. The remote handler (`remote/handler.ts`) reads it, and so do the
- * bridge's collector and relay (#629), whose snapshot and command lists are
- * derived below, and the local server's inline GETs and projections
- * (`server.ts`, #630), and the design preview's command routes (`preview.ts`,
- * #631), whose GET coverage `preview.test.ts` pins against it.
+ * Every surface answers from it: the local server (`local-world.ts`), the
+ * design preview (`preview-decisions.ts`), the demo (`demo/decisions.ts`) and
+ * the hosted function (`remote/handler.ts`) each decide every row, and the
+ * bridge's collector and relay (#629) take their snapshot and command lists
+ * from the ones derived below.
  *
  * It sits beside `routes.ts` rather than extending it because `routes.ts` must
  * keep zero imports, and a row here names contract types and the command
@@ -18,16 +17,14 @@
  * reaches only the contracts) and the lineup's contracts
  * `../lineup/contracts`, a leaf imported for its types only (`import type`, pinned by `read-only.test.ts`): the Vercel function bundles it and so will
  * the UI's browser bundle, so no `node:` module, no package and no CLI, filesystem or
- * process code may sit behind it. That is also why `/api/projects/health` is
- * spelled as a literal below instead of read from `routes.ts`; the test pins
- * that the two agree.
+ * process code may sit behind it.
  *
  * It is also the route registry (#349, parent #298): each row has a
  * `"<METHOD> <path>"` identity (`RouteId`) and, in the types only, the body it
- * answers with (`RouteResponse`), or `NotJson` for a stream, a diff or no body. A surface describes itself as a `RouteWorld`
- * — a handler, `NOT_SERVED` or `FALL_THROUGH` for every identity — and
- * `dispatchRoute` answers a request from it. The handlers live with each
- * surface, never here.
+ * answers with (`RouteResponse`), or `NotJson` for a stream, a diff or no
+ * body. A surface describes itself as a `RouteWorld` — a handler or
+ * `NOT_SERVED` for every identity — and `dispatchRoute` answers a request
+ * from it. The handlers live with each surface, never here.
  */
 import {
   type AddAgentResult,
@@ -300,8 +297,7 @@ export type RouteRow = RouteAction & {
   collects: SnapshotKey | null;
   /**
    * A row that ends in a loop start: the local server refuses it while the
-   * project is not set up (`refuseUnlessReady`), before its handler or the
-   * chain runs.
+   * project is not set up (`refuseUnlessReady`), before its handler runs.
    */
   needsReadyProject: boolean;
 };
@@ -863,8 +859,6 @@ export const routeIdOf = (entry: RouteRow): RouteId => `${entry.method} ${entry.
 
 /** A world's decision for a row it does not serve: the path's other rows answer, or a 404. */
 export const NOT_SERVED = "not-served";
-/** A world's decision for a row still served by its existing handler chain (temporary). */
-export const FALL_THROUGH = "fall-through";
 
 /** What a handler answers: `status` defaults to 200, `headers` to none, and `body` is the row's type. */
 export interface RouteAnswer<Body> {
@@ -922,11 +916,10 @@ export type RouteHandler<Id extends RouteId, C> = (
   | RouteRaw
   | Promise<RouteAnswer<BodyOf<Id>> | RouteRefusal | RouteRaw>;
 
-export type RouteDecision<Id extends RouteId, C> = RouteHandler<Id, C> | typeof NOT_SERVED | typeof FALL_THROUGH;
+export type RouteDecision<Id extends RouteId, C> = RouteHandler<Id, C> | typeof NOT_SERVED;
 
 /**
- * One surface's answer to every row: a handler, `NOT_SERVED` or
- * `FALL_THROUGH`. Every identity is a required key, so a row added to the
+ * One surface's answer to every row: a handler or `NOT_SERVED`. Every identity is a required key, so a row added to the
  * table is a type error in each world until that world decides it.
  */
 export type RouteWorld<C = unknown> = { readonly [Id in RouteId]: RouteDecision<Id, C> };
@@ -934,7 +927,6 @@ export type RouteWorld<C = unknown> = { readonly [Id in RouteId]: RouteDecision<
 export type RouteDispatch =
   | { kind: "answer"; status: number; headers: Record<string, string>; body: unknown }
   | { kind: "raw"; response: Response }
-  | { kind: "fall-through"; row: RouteRow; params: RouteParams; loop: string }
   | { kind: "not-found" };
 
 export interface RouteDispatchRequest<C> {
@@ -973,7 +965,6 @@ export async function dispatchRoute<C>(world: RouteWorld<C>, request: RouteDispa
   const decision = decisionOf(entry);
   // Unreachable: `keep` dropped every NOT_SERVED row above; kept so the call below sees a handler.
   if (decision === NOT_SERVED) return { kind: "not-found" };
-  if (decision === FALL_THROUGH) return { kind: "fall-through", row: entry, params: match.params, loop };
   const answer = await decision({ row: entry, params: match.params, loop, search: request.search, context: request.context });
   if ("raw" in answer) return { kind: "raw", response: answer.raw };
   if ("error" in answer) {
