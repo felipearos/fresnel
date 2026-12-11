@@ -338,11 +338,17 @@ function AssignmentRow({
   const [confirmed, setConfirmed] = useState<{ form: RowForm; request: ClaudeAccountsRequest } | null>(null);
   const command = useAccountsCommand(project, refresh);
   const key = `${initial.account}|${initial.onLimit}`;
-  // Seeded per read, so a pick shows at once and the next read confirms it.
-  useEffect(() => {
+  /**
+   * The read the pick was made over. A new one replaces the pick and what was
+   * confirmed, adjusted during render rather than in an effect (#337), so the
+   * row never draws one frame of the stale pick over a changed read.
+   */
+  const [over, setOver] = useState(key);
+  if (over !== key) {
+    setOver(key);
     setForm(initial);
     setConfirmed(null);
-  }, [key]);
+  }
   // A success line fades; a refusal stays until the next change.
   useEffect(() => {
     if (said === null || !said.ok) return;

@@ -2834,7 +2834,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   takes a newer read's value for every top-level block the draft did not
   edit, so a save never undoes another writer's change to a block it did not
   touch, and whose preview reads its answer through the session's
-  `settleAnswer` only; the other forms follow under #327. The setup form's
+  `settleAnswer` only. The setup form's
   config check is not a save: it uses only the session's settle step
   (`settleCheck`); a landed submit keeps the draft it sent (`afterSave`),
   since the defaults read never reflects the config the PR carries. The
@@ -2871,6 +2871,26 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   except on a step that follows one which landed (a setup PR after a stored
   token, a disconnect's removal after its PR): there it reads as that step's
   failure, so the notice still says what landed.
+  The Claude accounts rows save on each pick and keep no draft: a new read
+  replaces the pick during render, never in an effect of their own (#337).
+  **A new form** supplies its `FormFields` from its form model
+  (`<name>Fields` in `ui/<name>-model.ts`): `fromView`, `changedCount`,
+  `problems`, `body` and `notSaved` (the last three also get the newest read
+  as `view`), `answer` (null when the answer lacks a field it needs, which
+  settles as `EMPTY_ANSWER`) and `settle` (whether the save landed and its
+  notice); and, only when it needs them, `follows`, `rebase`, `afterSave`,
+  `keepsOutcome` and `kept`. The view binds them in one line with
+  `useFormDraft(fields, read, command, refresh)` and writes no seeding
+  effect, result type or settle step. Its tests go in that model's
+  `ui/<name>-model.test.ts`, in node, driving `createFormDraftSession` with
+  an injected send and clock as `form-draft-session.test.ts` does; the
+  session's own rules are tested there and nowhere else.
+  `form-draft-guard.test.ts` pins it statically (#337), parsing every UI
+  source as the command guard does: outside `ui/command-model.ts`,
+  `ui/command.tsx` and `ui/form-draft-session.ts` it fails on a
+  `.kind === "Aborted"` check (or `case "Aborted":`), on hand-written
+  empty-answer wording in a string, template or JSX text, and on any use of
+  `EMPTY_ANSWER`, each proven by a fixture.
 - `ui/shell-parts.tsx` — the small display helpers both the shell and the
   controls draw with (tones, the status and role badges, the observer's
   reading, ages), kept apart so `ui/controls.tsx` never imports `ui/app.tsx`

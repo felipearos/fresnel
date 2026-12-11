@@ -109,6 +109,9 @@ import {
   slotChips,
   heldByPendingPr,
   keptNotice,
+  removalAnswer,
+  type SettledStep,
+  trackerRemovalAnswer,
   switchedOff,
   testNotice,
   tokenRequest,
@@ -121,7 +124,7 @@ import {
 } from "./add-connector-model";
 import { LocalOnlyNote, useCommand } from "./command";
 import { noticeText } from "./command-model";
-import { settleCommand, type CommandSettled } from "./form-draft-session";
+import { settleCommand, settleResult, type CommandSettled } from "./form-draft-session";
 import { ConnectorTile, DopplerConnect, OnePasswordConnect, TrackerConnect, type DopplerScope, type OnePasswordScope } from "./connector-forms";
 import { ConnectorMark } from "./connector-marks";
 import { EMPTY_TRACKER, trackerHold, type TrackerDraft } from "./onboarding-model";
@@ -139,8 +142,12 @@ const TRACKER_REMOVE_ROUTE = "/api/setup/tracker/remove";
  * or the failure text. A cancelled second step is a failure too, so the notice
  * still says what the first step did.
  */
-function stepParts<T>(settled: CommandSettled<T>): [T | null, string | null] {
-  return settled.kind === "answered" ? [settled.value, null] : [null, noticeText(settled.error)];
+function stepParts<T>(settled: CommandSettled<T>, read?: (value: unknown) => T | null): SettledStep<T> {
+  if (settled.kind !== "answered") return [null, noticeText(settled.error)];
+  // An answer of the wrong shape is unreadable, worded by the settle step as an empty one is.
+  const checked = read === undefined ? null : settleResult<T>({ ok: true, value: settled.value }, read);
+  if (checked?.ok === false) return [null, noticeText(checked.error)];
+  return [settled.value, null];
 }
 
 function Field({
@@ -919,24 +926,29 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
   const reporter = async (connector: "sentry" | "posthog") => {
     const off = settleCommand(await remove.send<RulesSaveResult>(SENTINEL_DISCONNECT_BODY, {}, SENTINEL_ROUTE));
     if (off.kind === "cancelled") return;
-    const [result, offFailure] = stepParts(off);
+    const step = stepParts(off);
+    const [result] = step;
     if (!switchedOff(result)) {
-      onNotice(keptNotice(result, offFailure));
+      onNotice(keptNotice(...step));
     } else {
       const removed = settleCommand(await remove.send<ConnectorRemoveResult>({ connector }));
-      onNotice(disconnectNotice(result, ...stepParts(removed)));
+      onNotice(disconnectNotice(result, ...stepParts(removed, removalAnswer)));
     }
   };
   const tracker = async (from: "linear" | "jira") => {
     const out = settleCommand(await remove.send<ProposeProjectResult>(trackerDisconnectBody(from), {}, CONNECTOR_ROUTE));
     if (out.kind === "cancelled") return;
     const [result, outFailure] = stepParts(out);
+    if (result === null) {
+      onNotice(trackerDisconnectNotice(card.name, null, null, outFailure));
+      return;
+    }
     if (!trackerCredentialFree(result)) {
-      onNotice(trackerDisconnectNotice(card.name, result, null, outFailure));
+      onNotice(trackerDisconnectNotice(card.name, result, null));
       return;
     }
     const removed = settleCommand(await remove.send<TrackerRemoveResult>({}, {}, TRACKER_REMOVE_ROUTE));
-    onNotice(trackerDisconnectNotice(card.name, result, ...stepParts(removed)));
+    onNotice(trackerDisconnectNotice(card.name, result, ...stepParts(removed, trackerRemovalAnswer)));
   };
   const doppler = async () => {
     const out = settleCommand(await remove.send<ProposeProjectResult>(dopplerDisconnectBody(), {}, CONNECTOR_ROUTE));
@@ -946,19 +958,23 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
   const token = async (connector: "vercel" | "netlify" | "buildkite" | "sentry" | "posthog") => {
     const removed = settleCommand(await remove.send<ConnectorRemoveResult>({ connector }));
     if (removed.kind === "cancelled") return;
-    onNotice(tokenRemoveNotice(...stepParts(removed)));
+    onNotice(tokenRemoveNotice(...stepParts(removed, removalAnswer)));
   };
   // Slack and Discord share one plugins switch-off: the PR first, the stored settings only once the base has it off.
   const chat = async (connector: "slack" | "discord") => {
     const out = settleCommand(await remove.send<ProposeProjectResult>(connector === "slack" ? SLACK_OFF_BODY : DISCORD_OFF_BODY, {}, CONNECTOR_ROUTE));
     if (out.kind === "cancelled") return;
     const [result, outFailure] = stepParts(out);
+    if (result === null) {
+      onNotice(chatDisconnectNotice(card.name, null, null, outFailure));
+      return;
+    }
     if (!chatSettingsFree(result)) {
-      onNotice(chatDisconnectNotice(card.name, result, null, outFailure));
+      onNotice(chatDisconnectNotice(card.name, result, null));
       return;
     }
     const removed = settleCommand(await remove.send<ConnectorRemoveResult>({ connector }));
-    onNotice(chatDisconnectNotice(card.name, result, ...stepParts(removed)));
+    onNotice(chatDisconnectNotice(card.name, result, ...stepParts(removed, removalAnswer)));
   };
   const onePassword = async () => {
     const out = settleCommand(await remove.send<ProposeProjectResult>(onePasswordDisconnectBody(), {}, CONNECTOR_ROUTE));
