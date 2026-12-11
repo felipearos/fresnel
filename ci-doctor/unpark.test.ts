@@ -49,7 +49,7 @@ import {
   type Decision,
   type StoreIo,
 } from "./unpark";
-import type { Gh, Ran } from "./gate";
+import type { Gh, Ran } from "./gh";
 
 const TICKET = 1557;
 const PR = 1681;

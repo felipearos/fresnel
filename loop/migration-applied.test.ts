@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Gh } from "../ci-doctor/gate";
+import type { Gh } from "../ci-doctor/gh";
 import { RateLimitedError, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { APPLIED_LABEL, appliedComment, appliedMarker, decide, runMigrationApplied, type PrView } from "./migration-applied";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";

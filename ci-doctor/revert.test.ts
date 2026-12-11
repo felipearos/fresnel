@@ -28,7 +28,7 @@ import { DEFAULT_NEVER_TOUCH } from "../executor-guard/diff-guard";
 import { URGENT_LABEL } from "../frontier/next-tasks";
 
 import { caseToken, issueBodyWithCaseMarker } from "./case-issue";
-import type { Gh, Ran } from "./gate";
+import type { Gh, Ran } from "./gh";
 import { emptyStore, readStore, withStore, type Case, type CiHealthStore } from "./store";
 import {
   autoRevert,

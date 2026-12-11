@@ -66,9 +66,8 @@ import { projectRoot } from "../loop/paths";
 // `flagValue` rather than a fourth copy of it: `case-issue.ts` already exports
 // the same six lines, and nothing in it imports this module.
 import { flagValue } from "./case-issue";
-import { throttled, write } from "./gh";
-import type { Gh } from "./gate";
-import { ghRunner, parkedCase } from "./gate";
+import { ghRunner, throttled, write, type Gh } from "./gh";
+import { parkedCase } from "./gate";
 import { storePathFromGit, withStore, type Case, type CiHealthStore } from "./store";
 
 /** How many times one ticket may ever be unparked, however many flakes it meets. */

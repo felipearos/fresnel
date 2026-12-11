@@ -42,8 +42,7 @@
  */
 
 import { blockReasonOf, latestBlockReason, type IssueComment } from "../claims/block-reason";
-import { throttled, write } from "../ci-doctor/gh";
-import { ghRunner, type Gh } from "../ci-doctor/gate";
+import { ghRunner, throttled, write, type Gh } from "../ci-doctor/gh";
 import { isRateLimited, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { projectRoot } from "./paths";
 import { loadProjectConfig } from "./project-config";

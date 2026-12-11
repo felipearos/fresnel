@@ -60,8 +60,8 @@ import { createPostHogReporter } from "../reporter/posthog";
 import { createSentryReporter } from "../reporter/sentry";
 import { roleDescriptor } from "../roles/roles";
 import type { Candidate, Reporter } from "../reporter/types";
+import { boundedGh } from "../tracker/command";
 import { createTracker, type Tracker } from "../tracker/index";
-import { boundedGh } from "../verifier/gate";
 import { POSTHOG_API_ENV, POSTHOG_TOKEN_ENV, SENTRY_API_ENV, SENTRY_TOKEN_ENV } from "./credentials";
 import { fileTicket, recurrenceComment, searchToken, templatedDraft } from "./file";
 import {

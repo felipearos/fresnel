@@ -66,7 +66,7 @@ import { CHECK_CASE_PREFIX } from "./classify";
 import { takeCaseLease } from "./case-lease";
 import { emptyStore, failureSignature, readStore, withStore, type Case } from "./store";
 import { buildTickets, classify, type RawIssue } from "../frontier/next-tasks";
-import type { Gh, Ran } from "./gate";
+import type { Gh, Ran } from "./gh";
 
 // The scratch projects this file registers with the fixtures; nothing drains
 // them unless the suite says so (#271).

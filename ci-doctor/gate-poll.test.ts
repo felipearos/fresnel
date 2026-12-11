@@ -21,11 +21,10 @@ import {
   parkedOnFlake,
   searchLabels,
   type Cached,
-  type Gh,
   type Incident,
   type PollDeps,
-  type Ran,
 } from "./gate";
+import type { Gh, Ran } from "./gh";
 import { GH_CALLS_PER_HOUR, readStore, withStore, type BuildRecord, type Case, type CiHealthStore } from "./store";
 import { DEFAULT_CLASSIFY, classify, mergeCases } from "./classify";
 

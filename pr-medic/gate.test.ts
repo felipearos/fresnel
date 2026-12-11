@@ -22,7 +22,8 @@ import { dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { throttleWaitSeconds, type Ran } from "../ci-doctor/gate";
+import { throttleWaitSeconds } from "../ci-doctor/gate";
+import type { Ran } from "../ci-doctor/gh";
 import { retryHead, retryPath, type HeadRetryResult, type RetryDeps } from "../ci-doctor/retry";
 import { GH_CALLS_PER_HOUR, readStore, withStore } from "../ci-doctor/store";
 import {

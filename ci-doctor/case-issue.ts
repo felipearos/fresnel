@@ -50,8 +50,7 @@ import { projectRoot } from "../loop/paths";
 
 import { takeCaseLease } from "./case-lease";
 import { CHECK_CASE_PREFIX } from "./classify";
-import { write } from "./gh";
-import type { Gh, Ran } from "./gate";
+import { write, type Gh, type Ran } from "./gh";
 import { failureSignature, readStore, storePathFromGit, subjectOf, withStore, type Case, type CiHealthStore } from "./store";
 
 /** The registry label every case issue carries — the list the gate reads. */
