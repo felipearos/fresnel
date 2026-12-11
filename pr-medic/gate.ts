@@ -634,6 +634,29 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
   const release = (issue: number): boolean =>
     deps.adoption === undefined || identity === null || releaseAdoptedLease(deps.adoption.leasePath, issue, identity) !== "failed";
 
+  /**
+   * Let go of the held adoption of `pr`, listed and open: release the lease
+   * and remove this loop's `-wip`. Both or neither: a half-done release keeps
+   * the record, so the next poll finishes it before anything new is adopted.
+   * A dry run only says what it would do.
+   */
+  const letGo = async (pr: OperatorPr, what: string): Promise<"throttled" | "done"> => {
+    if (held === null) return "done";
+    if (deps.dryRun === true) {
+      notes.push(`${what} — would release the adoption`);
+      return "done";
+    }
+    const released = release(held.issue);
+    const removed = await ask(["pr", "edit", String(pr.number), "--remove-label", `${rules.loop}-wip`]);
+    if (rateLimited) return "throttled";
+    if (released && removed?.ok === true) {
+      record = null;
+      held = null;
+    }
+    notes.push(`${what} — ${held === null ? "adoption released" : "its release is not finished yet"}`);
+    return "done";
+  };
+
   // The iteration ended the adoption once the PR it names lost this loop's
   // `-wip`. `case.ts` releases the lease too; releasing again is harmless.
   const named = held === null ? undefined : next.prs.find((one) => one.number === held!.pr);
@@ -645,20 +668,14 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
     // iteration would ever drop this claim, and its `-wip` is what keeps the
     // returning owner off its own branch (`frontier/frontier-gate.ts`'s `adoptedBy`).
     // The draft is the operator's call; the medic lets go of it.
-    if (deps.dryRun === true) {
-      notes.push(`#${named.number} is a draft — would release the adoption`);
-    } else {
-      const released = release(held.issue);
-      const removed = await ask(["pr", "edit", String(named.number), "--remove-label", `${rules.loop}-wip`]);
-      if (rateLimited) return finish(throttled());
-      // Both or neither: a half-done release keeps the record, so the next
-      // poll finishes it before anything new is adopted.
-      if (released && removed?.ok === true) {
-        record = null;
-        held = null;
-      }
-      notes.push(`#${named.number} is a draft — ${held === null ? "adoption released" : "its release is not finished yet"}`);
-    }
+    if (await letGo(named, `#${named.number} is a draft`) === "throttled") return finish(throttled());
+  } else if (held !== null && named !== undefined && agentOwner(named.headRefName, rules.loops) === null) {
+    // The operator removed the adopted PR's owner from the roster: the branch
+    // is no loop's now, `assess` skips it before it reads the holder, and
+    // `push.ts` refuses a push to it, so keeping the adoption could never
+    // finish it — the medic would say "already adopting" forever. It lets go,
+    // and the PR is the operator's (#288).
+    if (await letGo(named, `#${named.number} ${named.headRefName}'s owner left the roster`) === "throttled") return finish(throttled());
   }
 
   // A PR the list no longer shows may be closed, or merely past the list's
