@@ -8,14 +8,14 @@
  * supervisor, and stop when either calls. This module owns that wait once. A
  * gate gives it a name (its line prefix), a default poll interval (its role
  * descriptor's `pollSeconds`) and a poll, which it calls with the run's
- * context (`PollContext`); the runner does the rest and prints
- * the lines `ralph.sh` matches, character for character, and, given
+ * context (`PollContext`); the runner does the rest and prints the lines
+ * `ralph.sh` matches, character for character, and, given
  * `RALPH_GATE_OUTCOME_FILE`, writes the same outcome as fields (#316).
  *
- * The wait's helpers live here too. The coder's gate (`frontier/frontier-gate.ts`)
- * runs on the runner and still re-exports them under their old names, which
- * is how the gates not yet moved reach them. This file must not import from `frontier/`: that would be
- * a cycle.
+ * The wait's helpers live here too. The coder's gate
+ * (`frontier/frontier-gate.ts`) runs on the runner and still re-exports them
+ * under their old names, which is how the gates not yet moved reach them.
+ * This file must not import from `frontier/`: that would be a cycle.
  */
 
 import { renameSync, rmSync, writeFileSync } from "node:fs";

@@ -12,9 +12,10 @@
  * So the supervisor asks first, and waits rather than spawning. This file is
  * that question: one poll (`coderPoll`), which the gate runner
  * (`loop/gate-runner.ts`, #315) asks once or waits on, printing the waiting
- * line and every hand-back `ralph.sh` matches. Its polls are READ-ONLY: the frontier is consulted through
- * `--take-one --dry-run`, which keeps every live re-read and skips only the
- * claim, and the pull requests through `gh pr list`. An idle loop polls for
+ * line and every hand-back `ralph.sh` matches. Its polls are READ-ONLY: the
+ * frontier is consulted through `--take-one --dry-run`, which keeps every live
+ * re-read and skips only the claim, and the pull requests through
+ * `gh pr list`. An idle loop polls for
  * hours, and a claim taken on a poll it then did not act on (a held verdict,
  * a pending control) would fence a ticket off from every sibling for nothing.
  *
