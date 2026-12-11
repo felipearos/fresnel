@@ -27,7 +27,7 @@
  *     setting one up (`/api/p/:project/setup*`) in `onboarding-routes.ts`,
  *     which also refuses Start, Restart and Resume work on a project that is
  *     not ready, and answers a failed read on one with `ProjectNotReady`;
- *   - agents under `/api/agents*` in `agents-routes.ts`: Add agent (a
+ *   - agents under `/api/agents*` in `agents-roster-group.ts`: Add agent (a
  *     worktree and a roster PR), Delete agent worktree, and a new agent's
  *     Start, which also gates `POST /api/start`; `GET /api/labels`, the
  *     labels the roster needs (read-only); and `POST
@@ -60,7 +60,7 @@
  */
 import { createRalphAdapter, RalphContractError, type RalphAdapter } from "./adapter";
 import { gatedStart, type AgentsDeps, type ProjectRegistryWrite } from "./agents";
-import { handleAgentRoute, handleProjectRemoval, type AgentsFactory } from "./agents-routes";
+import { handleAgentRoute, type AgentsFactory } from "./agents-routes";
 import { aggregateDashboard } from "./aggregate";
 import { buildShell, type Asset } from "./build";
 import { compressible, createAssetCompressionCache, leaveUncompressed, negotiate, withCompression, type AssetCompressionCache } from "./compression";
@@ -114,9 +114,9 @@ import {
   schedule,
 } from "./reconcile";
 import { createProjectRegistry, ProjectRegistryError, projectsFile, type RegisteredProject } from "./projects";
-import { localWorld } from "./local-world";
+import { localWorld, type LocalContext } from "./local-world";
 import type { AccountRead, OwnSpend, UsageBarRead } from "./usage-group";
-import { dispatchRoute, matchRoute, NOT_SERVED, routeIdOf, type RouteId, type RouteRow } from "./route-table";
+import { dispatchRoute, loopOf, matchRoute, NOT_SERVED, PROJECTIONS, routeIdOf, type RouteDispatch, type RouteId, type RouteRow, type RouteWorld } from "./route-table";
 import {
   createSnapshotHub,
   snapshotWatchDirs,
@@ -484,6 +484,56 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
 };
 
 /**
+ * The registry's answer to a request (#350), or null for the chain to carry
+ * on. Only a path a handler decides goes to the dispatcher: on a path still on
+ * the chain its 405, or a malformed segment's URIError, must never answer. A
+ * path whose every row its group does not serve (the group's dependency is
+ * not configured) answers the generic 404, never the chain.
+ */
+async function answerFromRegistry(
+  world: RouteWorld<LocalContext>,
+  scope: "global" | "project",
+  request: Request,
+  pathname: string,
+  search: URLSearchParams,
+): Promise<Response | null> {
+  const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
+  const unserved = (entry: RouteRow): boolean => world[routeIdOf(entry)] === NOT_SERVED;
+  // A malformed segment is left to the chain, which answers it as it always has.
+  const servesNothing = (): boolean => {
+    try {
+      const rows = matchRoute(pathname, scope)?.rows ?? [];
+      return rows.length > 0 && rows.every(unserved);
+    } catch {
+      return false;
+    }
+  };
+  if (matchRoute(pathname, scope, handled) === null) return servesNothing() ? json({ error: "not found" }, 404) : null;
+  const dispatched = await dispatchRoute(world, { method: request.method, unscopedPath: pathname, scope, search, context: { request } });
+  if (dispatched.kind === "raw") return dispatched.response;
+  return dispatched.kind === "answer" ? responseOf(dispatched, request.method) : null;
+}
+
+/**
+ * A dispatched answer as the HTTP response: no body (a 202 or 204) and a
+ * stream as they are, a string as it is, anything else as no-store JSON.
+ * A write answers in the chain's readable format: the relay hands the remote
+ * page the local command's answer byte for byte, and its tests compare the
+ * two. Every read is compact, whatever its chain module wrote (the sleep,
+ * accounts, Connectors and Jav reads were indented there; the parsed answer
+ * is the same, #351).
+ */
+function responseOf({ status, headers, body }: Extract<RouteDispatch, { kind: "answer" }>, method: string): Response {
+  if (body === null || body instanceof ReadableStream) return new Response(body as ReadableStream<Uint8Array> | null, { status, headers });
+  if (typeof body === "string") return new Response(body, { status, headers });
+  const text = method === "GET" ? JSON.stringify(body) : JSON.stringify(body, null, 2);
+  return new Response(text, {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+  });
+}
+
+/**
  * Serve one project's API, at unscoped `/api/…` paths: the outer handler
  * strips the `/api/p/:project` prefix before it gets here.
  */
@@ -680,6 +730,16 @@ function createProjectHandler({
     ...(stream === undefined ? {} : { stream: { stream } }),
     ...(output === undefined ? {} : { output: { output, dashboard } }),
     ...(lifecycleDeps === undefined ? {} : { lifecycle: lifecycleDeps }),
+    ...(agents === undefined
+      ? {}
+      : {
+          agentsRoster: {
+            agents,
+            ...(lifecycle === undefined ? {} : { lifecycle }),
+            ...(projectId === undefined ? {} : { project: projectId }),
+            now: () => new Date(now().nowMs),
+          },
+        }),
   });
   const isRead = (entry: RouteRow): boolean => PROJECT_READS.has(routeIdOf(entry));
   const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
@@ -792,12 +852,10 @@ function createProjectHandler({
       if (agents !== undefined) {
         const routed = await handleAgentRoute(request, pathname, {
           agents,
-          ...(lifecycle === undefined ? {} : { lifecycle }),
           ...(projectId === undefined ? {} : { project: projectId }),
           ...(project === undefined ? {} : { registered: { id: project.id, path: project.path, addedAt: project.addedAt } }),
           ...(gates === undefined ? {} : { gates }),
           ...(registry === undefined ? {} : { registry }),
-          now: () => new Date(now().nowMs),
         });
         if (routed !== null) return routed;
       }
@@ -1084,11 +1142,15 @@ export function createHandler({
     const find = (id: string) => registered.find((scope) => scope.project.id === id);
 
     if (agents !== undefined && registry !== undefined) {
-      const routed = await handleProjectRemoval(request, pathname, {
-        projects: async () => registered.map((scope) => scope.project.id),
-        registry,
-        agents: (id) => agents(find(id)!.project),
+      // The top-level rows the registry decides (#359): today only project removal.
+      const world = localWorld({
+        projectRemoval: {
+          projects: async () => registered.map((scope) => scope.project.id),
+          registry,
+          agents: (id) => agents(find(id)!.project),
+        },
       });
+      const routed = await answerFromRegistry(world, "global", request, pathname, url.searchParams);
       if (routed !== null) return routed;
     }
     if (shared.onboarding !== undefined) {
