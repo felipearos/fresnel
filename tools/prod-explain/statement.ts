@@ -38,15 +38,33 @@ export const ALLOWED_FUNCTIONS: readonly string[] = [
 
 const allowedFunctions = new Set(ALLOWED_FUNCTIONS);
 
-// Keywords that legitimately stand before a "(" without being a call.
+// Keywords that legitimately stand before a "(" without being a call. Only
+// words Postgres reserves (or that cannot name a function where they stand)
+// belong here: an unreserved keyword such as `range` or `filter` can also be
+// a function name, so those are allowed only in their own context below.
 const KEYWORDS_BEFORE_PAREN = new Set([
   "as", "in", "and", "or", "not", "on", "using", "from", "join", "where",
-  "select", "with", "over", "filter", "within", "partition", "by", "case",
-  "when", "then", "else", "values", "lateral", "rows", "range", "group",
+  "select", "with", "case", "when", "then", "else", "values", "lateral",
   "having", "union", "intersect", "except", "all", "any", "some", "exists",
-  "array", "materialized", "is", "like", "ilike", "between", "returning",
-  "distinct", "limit", "offset", "similar", "to", "order", "recursive",
+  "array", "is", "like", "ilike", "between", "returning", "distinct", "limit",
+  "offset", "similar", "to",
 ]);
+
+// Unreserved keywords that take a "(" only right after a given word or
+// symbol: `… ) OVER (`, `… ) FILTER (`, `ORDER BY (`, `GROUP BY (`,
+// `PARTITION BY (`, `AS MATERIALIZED (`, `NOT MATERIALIZED (`. Anywhere else
+// they are read as a call and checked against the allow list.
+const CONTEXTUAL_BEFORE_PAREN: Record<string, (prev: Token | undefined) => boolean> = {
+  over: (prev) => isPunct(prev, ")"),
+  filter: (prev) => isPunct(prev, ")"),
+  by: (prev) => isWord(prev, "order") || isWord(prev, "group") || isWord(prev, "partition"),
+  materialized: (prev) => isWord(prev, "as") || isWord(prev, "not"),
+};
+
+// Postgres's own whitespace. JavaScript's \s also matches U+00A0, U+3000 and
+// friends, which Postgres lexes as identifier characters: reading them as
+// whitespace let `\u00a0$a$, pg_sleep(30) \u00a0$a$` pass as one string.
+const PG_WHITESPACE = /[ \t\n\r\f\v]/;
 
 // Words that make a statement write. UPDATE also covers `FOR UPDATE`.
 const DATA_MODIFYING = new Set(["insert", "update", "delete", "merge", "truncate"]);
@@ -95,8 +113,12 @@ function lex(text: string): LexResult {
   while (i < text.length) {
     const c = text.charAt(i);
     const next = text.charAt(i + 1);
-    if (/\s/.test(c)) {
+    if (PG_WHITESPACE.test(c)) {
       i += 1;
+    } else if (c.charCodeAt(0) > 0x7f) {
+      // Outside a string or quoted identifier, a non-ASCII character is where
+      // this lexer and Postgres's could disagree; no reporting query needs one.
+      return { ok: false, reason: "non-ASCII character outside a string or quoted identifier" };
     } else if (c === "-" && next === "-") {
       const end = text.indexOf("\n", i);
       i = end === -1 ? text.length : end + 1;
@@ -270,6 +292,7 @@ export function checkStatement(text: string): StatementVerdict {
       if (token.kind === "word" && KEYWORDS_BEFORE_PAREN.has(token.lower)) continue;
       if (ctes.has(at)) continue;
       const prev = tokens[at - 1];
+      if (token.kind === "word" && CONTEXTUAL_BEFORE_PAREN[token.lower]?.(prev)) continue;
       // `AS t(a, b)` is an alias column list; `AS numeric(10, 2)` in a CAST
       // and `::varchar(20)` are type modifiers. None of them is a call.
       if (isWord(prev, "as")) continue;
@@ -279,12 +302,17 @@ export function checkStatement(text: string): StatementVerdict {
         const schema = tokens[at - 2];
         const schemaName = schema && (schema.kind === "word" || schema.kind === "qident") ? schema.text : "";
         name = `${schemaName}.${token.text}`;
-        // Only the built-in schema: `myschema.count` could be anything.
-        if (schemaName.toLowerCase() !== "pg_catalog") {
+        // Only the built-in schema: `myschema.count` could be anything. A
+        // quoted name keeps its case in Postgres, so `"PG_CATALOG"` is not it.
+        const schemaLower = schema?.kind === "word" ? schemaName.toLowerCase() : schemaName;
+        if (schemaLower !== "pg_catalog") {
           return refuse(`function '${name}' is not on the allow list`);
         }
       }
-      if (!allowedFunctions.has(token.lower)) {
+      // A quoted name keeps its case: `"COUNT"(1)` calls a function named
+      // COUNT, not count, so only the exact lower-case spelling is allowed.
+      const callee = token.kind === "word" ? token.lower : token.text;
+      if (!allowedFunctions.has(callee)) {
         return refuse(`function '${name}' is not on the allow list`);
       }
     }

@@ -137,6 +137,28 @@ describe("checkStatement refuses", () => {
     expect(reasonOf("SELECT app.count(1)")).toContain("'app.count'");
   });
 
+  it("a non-ASCII character outside a string, which Postgres lexes differently", () => {
+    // U+00A0 before $a$ is an identifier character to Postgres, so this is
+    // two aliased columns and pg_sleep runs; it must not read as one string.
+    expect(reasonOf("SELECT 1 \u00a0$a$, pg_sleep(30) \u00a0$a$")).toContain("non-ASCII");
+    expect(reasonOf("SELECT 1 \u3000$a$, pg_sleep(30) \u3000$a$")).toContain("non-ASCII");
+    expect(checkStatement("SELECT 'café' AS x, \"ñ\" FROM t").ok).toBe(true);
+  });
+
+  it("an unreserved keyword used as a call outside its own clause", () => {
+    expect(reasonOf("SELECT range(1)")).toContain("'range'");
+    expect(reasonOf("SELECT filter(1)")).toContain("'filter'");
+    expect(reasonOf("SELECT over(1)")).toContain("'over'");
+    expect(checkStatement("SELECT count(*) FILTER (WHERE a > 1) OVER (PARTITION BY b ORDER BY (c)) FROM t").ok).toBe(true);
+    expect(checkStatement("WITH x AS MATERIALIZED (SELECT 1), y AS NOT MATERIALIZED (SELECT 2) SELECT * FROM x, y").ok).toBe(true);
+  });
+
+  it("a quoted function or schema name, which keeps its case in Postgres", () => {
+    expect(reasonOf('SELECT "COUNT"(1)')).toContain("'COUNT'");
+    expect(reasonOf('SELECT "PG_CATALOG".count(1)')).toContain("'PG_CATALOG.count'");
+    expect(checkStatement('SELECT "count"(1)').ok).toBe(true);
+  });
+
   it("but takes allowed functions in any case, and schema-qualified to pg_catalog", () => {
     expect(checkStatement("SELECT COUNT(*), Lower(name), pg_catalog.upper(name) FROM t").ok).toBe(true);
   });
