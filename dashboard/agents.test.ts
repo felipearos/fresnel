@@ -15,9 +15,9 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { addAgent, createCheckout, deleteAgent, gatedStart, rerunWorktreeSetup, type AgentsDeps } from "./agents";
-import { parseAgentConfig, parseWorktreeList, type Step } from "./agents-adapter";
-import type { WorktreeSetupRecord, WorktreeSetupStepConfig, WorktreeSetupStepState, WorktreeSetupStepView } from "./contracts";
+import { addAgent, createCheckout, deleteAgent, gatedStart, rerunWorktreeSetup, reviewerPanel, type AgentsDeps } from "./agents";
+import { parseAgentConfig, parseWorktreeList, type Read, type Step } from "./agents-adapter";
+import { REVIEWER_RULE_DEFAULTS, type ReviewerPullsView, type WorktreeSetupRecord, type WorktreeSetupStepConfig, type WorktreeSetupStepState, type WorktreeSetupStepView } from "./contracts";
 import type { ExecResult } from "./control-adapter";
 import type { LifecycleDeps } from "./lifecycle";
 
@@ -345,5 +345,73 @@ describe("a running worktree setup fences Delete and Start", () => {
     const result = await gatedStart(busy.deps, lifecycle, { name: "solo", worktree: SOLO.path });
     expect(result).toMatchObject({ outcome: "refused", loop: "solo", worktree: SOLO.path, pid: null, at: "2026-11-04T00:00:00.000Z" });
     expect(result.why).toBe(`a worktree setup is running in ${SOLO.path}; start it once the setup has finished`);
+  });
+});
+
+describe("reviewerPanel", () => {
+  const PULLS: ReviewerPullsView = {
+    version: 1,
+    pulls: [
+      {
+        number: 42,
+        title: "checkout: retry the card charge",
+        author: "octo",
+        head: "0123456789abcdef0123456789abcdef01234567",
+        state: "observed",
+        skipped: null,
+        attempts: 1,
+        updatedAt: "2026-11-04T09:00:00.000Z",
+        mode: "observe",
+        posted: null,
+        runs: [{ name: "panel-a", runner: "claude", model: "m", ok: true, why: null, findings: 2 }],
+      },
+    ],
+    today: { day: "2026-11-04", reviews: 1 },
+  };
+  /** Just the two reads the panel makes: the checkout's config, and the pull store CLI, counted. */
+  const panelDeps = (config: unknown, pulls: Read<ReviewerPullsView> = { ok: true, value: PULLS }) => {
+    let reads = 0;
+    const agents = {
+      readConfig: () =>
+        Promise.resolve(config === null ? { ok: false, why: "config.json is not JSON" } : parseAgentConfig({ status: 0, stdout: JSON.stringify(config), stderr: "" })),
+      reviewerPulls: () => {
+        reads += 1;
+        return Promise.resolve(pulls);
+      },
+    } as unknown as AgentsDeps["agents"];
+    return { deps: { agents } as AgentsDeps, reads: () => reads };
+  };
+  const ROSTERED = { repo: "o/r", baseBranch: "main", loops: ["rev"], roster: [{ name: "rev", role: "reviewer" }] };
+
+  it("does not run the CLI when no loop is a reviewer", async () => {
+    const { deps: d, reads } = panelDeps({ ...ROSTERED, roster: [{ name: "rev", role: "coder" }] });
+    expect(await reviewerPanel(d)).toEqual({ rostered: false, rules: null, pulls: null, problem: null });
+    expect(reads()).toBe(0);
+  });
+
+  it("serves a rostered reviewer's rules, defaults filled in, and its pull store", async () => {
+    const { deps: d, reads } = panelDeps({ ...ROSTERED, reviewer: { maxPerDay: 12 } });
+    expect(await reviewerPanel(d)).toEqual({ rostered: true, rules: { ...REVIEWER_RULE_DEFAULTS, maxPerDay: 12 }, pulls: PULLS, problem: null });
+    expect(reads()).toBe(1);
+    // No key is required: without a block the panel still carries the cap the reviewer runs on.
+    expect((await reviewerPanel(panelDeps(ROSTERED).deps)).rules).toEqual(REVIEWER_RULE_DEFAULTS);
+  });
+
+  it("says why when the pull store cannot be read, keeping the rules and no empty list", async () => {
+    const { deps: d } = panelDeps(ROSTERED, { ok: false, why: "the pull store at /x is unreadable (bad JSON)" });
+    expect(await reviewerPanel(d)).toEqual({
+      rostered: true,
+      rules: REVIEWER_RULE_DEFAULTS,
+      pulls: null,
+      problem: "the pull store at /x is unreadable (bad JSON)",
+    });
+  });
+
+  it("says why when the config cannot be read, running nothing, and never throws", async () => {
+    const { deps: d, reads } = panelDeps(null);
+    expect(await reviewerPanel(d)).toEqual({ rostered: false, rules: null, pulls: null, problem: "cannot read the project config: config.json is not JSON" });
+    expect(reads()).toBe(0);
+    const throwing = { agents: { readConfig: () => Promise.reject(new Error("boom")) } } as unknown as AgentsDeps;
+    expect(await reviewerPanel(throwing)).toEqual({ rostered: false, rules: null, pulls: null, problem: "boom" });
   });
 });

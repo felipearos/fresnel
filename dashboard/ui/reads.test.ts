@@ -34,6 +34,7 @@ import {
   projectsRead,
   verifierRead,
   sentinelRead,
+  reviewerRead,
   rulesOnlyRead,
   sentinelRulesRead,
   setupDefaultsRead,
@@ -53,6 +54,8 @@ describe("named reads", () => {
     expect(loopControlRead("loggd", "rafa")).toEqual({ url: "/api/p/loggd/loops/rafa/control", intervalMs: POLL_MS });
     expect(sentinelRead("loggd")).toEqual({ url: "/api/p/loggd/sentinel", intervalMs: SLOW_POLL_MS });
     expect(sentinelRead(null)).toEqual({ url: "/api/sentinel", intervalMs: SLOW_POLL_MS });
+    expect(reviewerRead("loggd")).toEqual({ url: "/api/p/loggd/reviewer", intervalMs: SLOW_POLL_MS });
+    expect(reviewerRead(null)).toEqual({ url: "/api/reviewer", intervalMs: SLOW_POLL_MS });
   });
 
   it("polls at the shell's five seconds", () => {

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
+import { REVIEWER_RULE_DEFAULTS } from "../contracts";
 import {
   fieldProblems,
   formFromView,
@@ -14,7 +15,20 @@ import {
   type ReviewerForm,
 } from "./reviewer-form-model";
 
-const DEFAULT_FORM: ReviewerForm = { enabled: true, mode: "observe", settleMinutes: "5", maxPerDay: "40" };
+const DEFAULT_LISTS = {
+  skipAuthors: REVIEWER_RULE_DEFAULTS.skipAuthors,
+  skipBranchPrefixes: REVIEWER_RULE_DEFAULTS.skipBranchPrefixes,
+  docsPattern: REVIEWER_RULE_DEFAULTS.docsPattern,
+};
+const DEFAULT_FORM: ReviewerForm = {
+  enabled: true,
+  mode: "observe",
+  settleMinutes: "5",
+  maxPerDay: "40",
+  skipAuthors: DEFAULT_LISTS.skipAuthors.join("\n"),
+  skipBranchPrefixes: DEFAULT_LISTS.skipBranchPrefixes.join("\n"),
+  docsPattern: DEFAULT_LISTS.docsPattern,
+};
 const edit = (patch: Partial<ReviewerForm>): ReviewerForm => ({ ...DEFAULT_FORM, ...patch });
 
 describe("the reviewer form", () => {
@@ -24,7 +38,7 @@ describe("the reviewer form", () => {
   });
 
   it("sends numbers, and nothing while a field has a problem", () => {
-    expect(rulesFromForm(edit({ mode: "comment", maxPerDay: " 12 " }))).toEqual({ enabled: true, mode: "comment", settleMinutes: 5, maxPerDay: 12 });
+    expect(rulesFromForm(edit({ mode: "comment", maxPerDay: " 12 " }))).toEqual({ enabled: true, mode: "comment", settleMinutes: 5, maxPerDay: 12, ...DEFAULT_LISTS });
     expect(rulesFromForm(edit({ maxPerDay: "0" }))).toBeNull();
     expect(formProblems(edit({ settleMinutes: "x" }))).toEqual(["'reviewer.settleMinutes' must be a whole number of at least 0; got \"x\""]);
     expect(fieldProblems(edit({ mode: "", settleMinutes: "-1", maxPerDay: "1.5" }))).toEqual({
@@ -34,10 +48,39 @@ describe("the reviewer form", () => {
     });
   });
 
+  it("round-trips custom lists and a custom pattern, one entry per line", () => {
+    const rules = { skipAuthors: ["acme-bot", "app/acme"], skipBranchPrefixes: ["bump/"], docsPattern: "^site/" };
+    const form = formFromView(rules);
+    expect(form).toEqual(edit({ skipAuthors: "acme-bot\napp/acme", skipBranchPrefixes: "bump/", docsPattern: "^site/" }));
+    expect(rulesFromForm(form)).toMatchObject(rules);
+  });
+
+  it("drops blank lines and trims each entry, so an empty list is sent as []", () => {
+    expect(rulesFromForm(edit({ skipAuthors: "\n  acme-bot \n\n app/acme\n", skipBranchPrefixes: " \n" }))).toMatchObject({
+      skipAuthors: ["acme-bot", "app/acme"],
+      skipBranchPrefixes: [],
+    });
+  });
+
+  it("refuses a docs pattern that is empty or does not compile", () => {
+    expect(rulesFromForm(edit({ docsPattern: "(" }))).toBeNull();
+    expect(formProblems(edit({ docsPattern: "" }))).toEqual(["'reviewer.docsPattern' must be a regular expression over a changed path; got \"\""]);
+    expect(fieldProblems(edit({ docsPattern: "(" }))).toEqual({ docsPattern: "Enter a regular expression that compiles." });
+  });
+
+  it("keeps a project's own lists and pattern when a save changes only the mode", () => {
+    const view = { skipAuthors: ["acme-bot"], skipBranchPrefixes: ["bump/"], docsPattern: "^site/" };
+    const rules = rulesFromForm({ ...formFromView(view), mode: "comment" });
+    expect(rules).toEqual({ enabled: true, mode: "comment", settleMinutes: 5, maxPerDay: 40, ...view });
+    expect(switchRules(view, false)).toMatchObject(view);
+  });
+
   it("counts changed rules, never the switch, and switches only `enabled`", () => {
     expect(reviewerChangedCount(edit({ enabled: false, maxPerDay: "40.0" }), DEFAULT_FORM)).toBe(0);
     expect(reviewerChangedCount(edit({ mode: "comment", settleMinutes: "9" }), DEFAULT_FORM)).toBe(2);
-    expect(switchRules({ mode: "comment" }, false)).toEqual({ enabled: false, mode: "comment", settleMinutes: 5, maxPerDay: 40 });
+    expect(reviewerChangedCount(edit({ skipAuthors: `${DEFAULT_FORM.skipAuthors}\n\n` }), DEFAULT_FORM)).toBe(0);
+    expect(reviewerChangedCount(edit({ skipAuthors: "acme-bot", docsPattern: "^site/" }), DEFAULT_FORM)).toBe(2);
+    expect(switchRules({ mode: "comment" }, false)).toEqual({ enabled: false, mode: "comment", settleMinutes: 5, maxPerDay: 40, ...DEFAULT_LISTS });
   });
 
   it("names the reviewer after a save", () => {
@@ -53,7 +96,7 @@ describe("the reviewer form", () => {
 
   it("builds no body for a form with problems, and says why in the sheet's words", () => {
     expect(reviewerFields.body(edit({ maxPerDay: "0" }))).toBeNull();
-    expect(reviewerFields.body(DEFAULT_FORM)).toEqual({ rules: { enabled: true, mode: "observe", settleMinutes: 5, maxPerDay: 40 } });
+    expect(reviewerFields.body(DEFAULT_FORM)).toEqual({ rules: { enabled: true, mode: "observe", settleMinutes: 5, maxPerDay: 40, ...DEFAULT_LISTS } });
     expect(reviewerFields.notSaved(edit({ settleMinutes: "x" }))).toEqual({
       tone: "bad",
       text: "Not saved: 'reviewer.settleMinutes' must be a whole number of at least 0; got \"x\"",

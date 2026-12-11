@@ -35,6 +35,13 @@ const CASES: [string, ReviewerForm][] = [
   ["an empty daily cap", edit({ maxPerDay: "" })],
   ["switched off", edit({ enabled: false })],
   ["several problems at once", edit({ mode: "loud", settleMinutes: "-2", maxPerDay: "0" })],
+  ["a custom author list", edit({ skipAuthors: "acme-bot\n  renovate[bot]  \n" })],
+  ["custom branch prefixes", edit({ skipBranchPrefixes: "bump/\nrelease-" })],
+  ["empty lists", edit({ skipAuthors: "", skipBranchPrefixes: "\n \n" })],
+  ["a docs pattern that does not compile", edit({ docsPattern: "(" })],
+  ["an empty docs pattern", edit({ docsPattern: "" })],
+  ["a custom docs pattern", edit({ docsPattern: "^site/" })],
+  ["several problems at once, the pattern among them", edit({ mode: "loud", maxPerDay: "0", docsPattern: "[" })],
 ];
 
 describe("the reviewer form refuses what the config refuses, in its words", () => {

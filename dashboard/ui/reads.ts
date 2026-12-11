@@ -41,6 +41,7 @@ import type {
   ProjectsView,
   ProjectUsageReport,
   SentinelPanelView,
+  ReviewerPanelView,
   SentinelView,
   ReviewerView,
   VerifierView,
@@ -340,6 +341,15 @@ export function sentinelRead(project: string | null): ReadTarget<SentinelPanelVi
   // Slow: it is asked on every project's overview and runs a CLI or two on
   // the loops' host each time, while the store changes at the gate's pace.
   return slow(scoped(project, "/api/sentinel"));
+}
+
+/**
+ * The Reviewer panel's read (#293), as `sentinelRead` is the Sentinel's: a
+ * relayed snapshot, polled slowly since the pull store changes at the
+ * reviewer gate's pace.
+ */
+export function reviewerRead(project: string | null): ReadTarget<ReviewerPanelView> {
+  return slow(scoped(project, "/api/reviewer"));
 }
 
 /**

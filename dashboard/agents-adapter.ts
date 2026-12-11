@@ -36,7 +36,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { ADAPTER_ENV, COMMAND_SURFACE, configCheckout, defaultBunPath, isRecord, narrowRoster, narrowSnapshot } from "./adapter";
-import { REVIEWER_MODES, SENTINEL_ISSUE_STATES, SENTINEL_MODES, VERIFIER_MODES } from "./contracts";
+import { REVIEWER_MODES, REVIEWER_PULL_STATES, SENTINEL_ISSUE_STATES, SENTINEL_MODES, VERIFIER_MODES } from "./contracts";
 import type {
   ConfigChanges,
   ConnectorConfigEdit,
@@ -56,7 +56,12 @@ import type {
   SentinelRules,
   SentinelRulesView,
   ReviewerMode,
+  ReviewerPostedView,
+  ReviewerPullRow,
+  ReviewerPullsView,
+  ReviewerPullState,
   ReviewerRules,
+  ReviewerRunView,
   ReviewerRulesView,
   VerifierMode,
   VerifierRules,
@@ -210,6 +215,11 @@ export const AGENT_SURFACE = {
    */
   sentinel: {
     script: join("sentinel", "issues.ts"),
+    json: "--json",
+  },
+  /** The reviewer's pull store as its panel draws it (#293): a read, run as the sentinel's is. */
+  reviewer: {
+    script: join("reviewer", "pulls.ts"),
     json: "--json",
   },
   /** Jav's own projection of one project's block: `enabled` and `routes`. */
@@ -475,6 +485,11 @@ export interface AgentsAdapter {
    * "the sentinel saw nothing": a missing store is an empty view, not a failure.
    */
   sentinelIssues(): Promise<Read<SentinelIssuesView>>;
+  /**
+   * `reviewer/pulls.ts --json`, narrowed (#293). A failed read is unknown,
+   * never "the reviewer holds nothing": a missing store is an empty view.
+   */
+  reviewerPulls(): Promise<Read<ReviewerPullsView>>;
   /** The config file at `ref` with `displayName` and/or `baseBranch` set to `values`, validated. */
   editProject(values: ProjectConfigEdit, ref: string): Promise<Read<string>>;
   /** The config file at `ref` with its `tracker` or `secrets` block set from `values` (#161), validated. */
@@ -731,10 +746,16 @@ export function narrowSentinelRules(block: unknown): SentinelRulesView | null {
   return rules;
 }
 
+/** A JSON list of strings only: one stray item and the list is not read. */
+const isStringList = (field: unknown): field is string[] => Array.isArray(field) && field.every((item) => typeof item === "string");
+
 /**
- * Copy the four rule keys out of a raw `reviewer` block, each only when it
- * has the right JSON type, as `narrowSentinelRules` does. The skip lists and
- * docs pattern are not rules the form edits, so they are left behind.
+ * Copy the rule keys out of a raw `reviewer` block, each only when it has
+ * the right JSON type, as `narrowSentinelRules` does. The skip lists and docs
+ * pattern are rules too: a save writes every key, so one left behind here
+ * would be overwritten with its default by a save that never touched it. A
+ * list is copied only when every item is a string; whether the pattern
+ * compiles is `project-config`'s to say.
  */
 export function narrowReviewerRules(block: unknown): ReviewerRulesView | null {
   if (!isRecord(block)) return null;
@@ -744,6 +765,9 @@ export function narrowReviewerRules(block: unknown): ReviewerRulesView | null {
   // Zero is a valid settle window: review a head as soon as it is seen.
   if (typeof block.settleMinutes === "number" && Number.isInteger(block.settleMinutes) && block.settleMinutes >= 0) rules.settleMinutes = block.settleMinutes;
   if (isCount(block.maxPerDay)) rules.maxPerDay = block.maxPerDay;
+  if (isStringList(block.skipAuthors)) rules.skipAuthors = [...block.skipAuthors];
+  if (isStringList(block.skipBranchPrefixes)) rules.skipBranchPrefixes = [...block.skipBranchPrefixes];
+  if (typeof block.docsPattern === "string") rules.docsPattern = block.docsPattern;
   return rules;
 }
 
@@ -1182,6 +1206,83 @@ export function parseSentinelIssues(result: ExecResult): Read<SentinelIssuesView
   return { ok: true, value: { version: 1, issues, today: { day: today.day, filed: today.filed, alerted: today.alerted } } };
 }
 
+/** The review a row says was posted, or null when it carries none this dashboard can read. */
+function reviewerPosted(field: unknown): ReviewerPostedView | null {
+  if (!isRecord(field)) return null;
+  const { at, head, reviewId, inline, outside } = field;
+  if (typeof at !== "string" || typeof head !== "string" || !isCount(inline) || !isCount(outside)) return null;
+  if (reviewId !== null && !isCount(reviewId)) return null;
+  return { at, head, reviewId, inline, outside };
+}
+
+/** A row's reviewer runs: null stays null (no draft), and a run this dashboard cannot read is dropped. */
+function reviewerRuns(field: unknown): ReviewerRunView[] | null | undefined {
+  if (field === null) return null;
+  if (!Array.isArray(field)) return undefined;
+  return (field as unknown[]).flatMap((run): ReviewerRunView[] => {
+    if (!isRecord(run)) return [];
+    const { name, runner, model, ok, why, findings } = run;
+    if (typeof name !== "string" || typeof runner !== "string" || typeof model !== "string") return [];
+    if (typeof ok !== "boolean" || !nullableText(why) || !isCount(findings)) return [];
+    return [{ name, runner, model, ok, why, findings }];
+  });
+}
+
+/**
+ * One row of the reviewer's view, or null when it is no pull request. Unlike
+ * the sentinel's rows, an unknown state or mode keeps the row and reads as
+ * null, as the CLI itself does: a pull request the reviewer holds must not
+ * vanish from the panel because a newer harness wrote a state this
+ * dashboard does not know yet.
+ */
+function reviewerPullRow(entry: unknown): ReviewerPullRow | null {
+  if (!isRecord(entry)) return null;
+  const { number, title, author, head, state, skipped, attempts, updatedAt, mode } = entry;
+  if (!isCount(number) || typeof title !== "string" || typeof author !== "string" || typeof head !== "string") return null;
+  if (typeof updatedAt !== "string" || !isCount(attempts) || !nullableText(skipped)) return null;
+  const runs = reviewerRuns(entry.runs);
+  if (runs === undefined) return null;
+  return {
+    number,
+    title,
+    author,
+    head,
+    state: known<ReviewerPullState>(REVIEWER_PULL_STATES, state) ? state : null,
+    skipped,
+    attempts,
+    updatedAt,
+    mode: known<ReviewerMode>(REVIEWER_MODES, mode) ? mode : null,
+    posted: reviewerPosted(entry.posted),
+    runs,
+  };
+}
+
+/**
+ * Narrow `reviewer/pulls.ts --json`, as `parseSentinelIssues` narrows the
+ * sentinel's: a wrong top level, version or ledger is drift and fails the
+ * read; a row that is no pull request is dropped, and one in a state this
+ * dashboard does not know is kept with its state null.
+ */
+export function parseReviewerPulls(result: ExecResult): Read<ReviewerPullsView> {
+  const what = "reviewer/pulls.ts";
+  if (result.status === null) return { ok: false, why: why(result, what) };
+  // The CLI says why the store is unreadable on stderr, under its own prefix.
+  if (result.status !== 0) return { ok: false, why: firstLine(result.stderr).replace(/^reviewer-pulls: /, "") || failure(result, what) };
+  let value: unknown;
+  try {
+    value = JSON.parse(result.stdout);
+  } catch {
+    return { ok: false, why: `${what} did not return JSON` };
+  }
+  if (!isRecord(value)) return { ok: false, why: `${what} did not return an object` };
+  if (value.version !== 1) return { ok: false, why: `${what} printed version ${JSON.stringify(value.version) ?? "undefined"}, this dashboard reads 1` };
+  if (!Array.isArray(value.pulls)) return { ok: false, why: `${what} returned no pulls list` };
+  const today = value.today;
+  if (!isRecord(today) || typeof today.day !== "string" || !isCount(today.reviews)) return { ok: false, why: `${what} returned no today ledger` };
+  const pulls = (value.pulls as unknown[]).map(reviewerPullRow).filter((row): row is ReviewerPullRow => row !== null);
+  return { ok: true, value: { version: 1, pulls, today: { day: today.day, reviews: today.reviews } } };
+}
+
 const textOrNull = (field: unknown): string | null => (typeof field === "string" && field !== "" ? field : null);
 
 /** A repository label as `gh label list` describes it. */
@@ -1429,6 +1530,15 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
       env: { ...baseEnv, [ADAPTER_ENV.project]: at },
     };
   };
+  const reviewerPullsInvocation = (): Invocation => {
+    const at = configCheckout(root);
+    return {
+      command: bunPath,
+      args: [join(cliDir, surface.reviewer.script), surface.reviewer.json],
+      cwd: at,
+      env: { ...baseEnv, [ADAPTER_ENV.project]: at },
+    };
+  };
   const projectEditInvocation = (values: ProjectConfigEdit, ref: string): Invocation => ({
     ...bun([surface.config.setProject, surface.config.at, ref]),
     input: JSON.stringify(values),
@@ -1555,6 +1665,7 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
       return { ok: true, value: listed.value.find((pr) => pr.state === "open" && pr.branch.startsWith(reviewerPrefix)) ?? null };
     },
     sentinelIssues: async () => parseSentinelIssues(await run(sentinelIssuesInvocation())),
+    reviewerPulls: async () => parseReviewerPulls(await run(reviewerPullsInvocation())),
     editProject: async (values, ref) => parseRosterEdit(await run(projectEditInvocation(values, ref))),
     editConnectors: async (values, ref) => parseRosterEdit(await run(connectorEditInvocation(values, ref))),
     projectBranch: (key, stamp) => `${projectPrefix(key)}${stamp}`,

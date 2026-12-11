@@ -77,6 +77,23 @@ file the merge makes, and a save writes it. Every other key — the file's
 changed it. Before reading, the adapter runs `models/models.ts --migrate`, the
 one-time move of pre-project loop blocks under `loggd` (a no-op once done).
 
+### The reviewers panel
+
+A block's `reviewers` (the reviewer role's panel; see "The reviewer" in
+`docs/operations.md`) is edited on the dashboard's lineup page
+(`dashboard/ui/lineup.tsx`, its Reviewers section, #293), for both blocks the
+page shows: the selected loop's own block and the view's `default`. Reviewers
+can be added (at most six), removed and reordered, and each one's name, runner,
+model, effort, axes and `fallback` set. The edit is a change to the view like
+any stage edit (`dashboard/ui/lineup-reviewers-model.ts`), so it is judged by
+`models.ts --validate` through the preview, whose refusals (a Zen
+`opencode/…` id, a Claude model inside opencode, a repeated name, more than six
+reviewers) are shown beside the panel, and saved by `mergeProjectView` with
+every other block untouched. An edit to a `default` the project did not have
+lands under the project, as a stage edit does. The `@reviewer` block is not
+shown, and stays hand-edited. The standalone page in `static/` carries
+`reviewers` through unchanged.
+
 ## HTTP surface
 
 - `GET /api/roots` — the configured roots, in order.

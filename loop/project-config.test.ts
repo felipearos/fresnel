@@ -1122,23 +1122,41 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
   };
   const reviewedText = `${JSON.stringify(REVIEWED, null, 2)}\n`;
 
-  it("edits the reviewer's rules, keeping its skip lists and every other key in place", () => {
+  it("edits the reviewer's rules, keeping every other key of the file in place", () => {
     const edited = editReviewer(reviewedText, { mode: "comment", settleMinutes: 10 });
-    expect(edited).toBe(`${JSON.stringify({ ...REVIEWED, reviewer: { skipAuthors: ["renovate[bot]"], mode: "comment", settleMinutes: 10 } }, null, 2)}\n`);
-    // The omitted `maxPerDay` is dropped: absent means the default.
-    expect(reviewerRules(parseProjectConfig(edited))).toMatchObject({ mode: "comment", settleMinutes: 10, maxPerDay: REVIEWER_DEFAULTS.maxPerDay, skipAuthors: ["renovate[bot]"] });
+    expect(edited).toBe(`${JSON.stringify({ ...REVIEWED, reviewer: { mode: "comment", settleMinutes: 10 } }, null, 2)}\n`);
+    // The omitted `maxPerDay` and `skipAuthors` are dropped: absent means the
+    // default, so a caller keeping a file's own skip list sends it.
+    expect(reviewerRules(parseProjectConfig(edited))).toMatchObject({
+      mode: "comment",
+      settleMinutes: 10,
+      maxPerDay: REVIEWER_DEFAULTS.maxPerDay,
+      skipAuthors: REVIEWER_DEFAULTS.skipAuthors,
+    });
+    const kept = editReviewer(reviewedText, { mode: "comment", skipAuthors: ["renovate[bot]"] });
+    expect(JSON.parse(kept).reviewer).toEqual({ mode: "comment", skipAuthors: ["renovate[bot]"] });
     // No block yet: the rules alone make one.
     const { reviewer: _r, ...unblocked } = REVIEWED;
     expect(JSON.parse(editReviewer(`${JSON.stringify(unblocked, null, 2)}\n`, { enabled: false })).reviewer).toEqual({ enabled: false });
   });
 
   it("refuses a non-rule key, a non-object, an invalid rule, and a reviewer block with no reviewer rostered", () => {
-    expect(() => editReviewer(reviewedText, { skipAuthors: [], x: 1 })).toThrow("refused 'skipAuthors', 'x'");
+    expect(() => editReviewer(reviewedText, { skipAuthors: [], x: 1 })).toThrow("refused 'x'");
     expect(() => editReviewer(reviewedText, [])).toThrow("the reviewer rules must be an object");
     expect(() => editReviewer(reviewedText, { maxPerDay: 0 })).toThrow("'reviewer.maxPerDay' must be a whole number of at least 1; got 0");
     expect(() => editReviewer(reviewedText, { mode: "loud" })).toThrow("'reviewer.mode' must be 'observe' or 'comment'; got \"loud\"");
     expect(() => editReviewer(reviewedText, { enabled: "no" })).toThrow("'reviewer.enabled' must be true or false; got \"no\"");
     expect(() => editReviewer(`${JSON.stringify(LOGGD, null, 2)}\n`, { mode: "comment" })).toThrow("'reviewer' needs a roster entry with the reviewer role");
+  });
+
+  it("edits the skip lists and docs pattern as rules, refusing a pattern that does not compile", () => {
+    const rules = { skipAuthors: ["acme-bot"], skipBranchPrefixes: ["acme/"], docsPattern: "^notes/" };
+    const edited = editReviewer(reviewedText, rules);
+    expect(JSON.parse(edited).reviewer).toEqual(rules);
+    expect(reviewerRules(parseProjectConfig(edited))).toMatchObject(rules);
+    expect(() => editReviewer(reviewedText, { docsPattern: "(" })).toThrow(
+      `'reviewer.docsPattern' must be a regular expression over a changed path; got "("`,
+    );
   });
 
   it("connects a rostered verifier with no block: writes the connection alone, rules left to their defaults", () => {

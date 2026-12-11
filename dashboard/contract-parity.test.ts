@@ -72,9 +72,21 @@ import { NO_VERIFIER as HARNESS_NO_VERIFIER, NOT_CHOSEN_PREFIX as HARNESS_NOT_CH
 import { CONNECTORS as HARNESS_CONNECTORS, SLOTS as HARNESS_SLOTS } from "../connectors/catalog";
 import { SECRETS_CARDS as UI_SECRETS_CARDS, TRACKER_CARDS as UI_TRACKER_CARDS } from "./ui/connector-cards-model";
 import {
+  MAX_REVIEWER_FALLBACK as HARNESS_MAX_REVIEWER_FALLBACK,
+  MAX_REVIEWERS as HARNESS_MAX_REVIEWERS,
+  REVIEW_AXES as HARNESS_REVIEW_AXES,
+} from "../models/models";
+import {
+  MAX_REVIEWER_FALLBACK as UI_MAX_REVIEWER_FALLBACK,
+  MAX_REVIEWERS as UI_MAX_REVIEWERS,
+  REVIEW_AXES as UI_REVIEW_AXES,
+} from "./ui/lineup-reviewers-model";
+import {
   SENTINEL_ISSUE_STATES as HARNESS_SENTINEL_ISSUE_STATES,
   SENTINEL_ISSUES_VIEW_VERSION as HARNESS_SENTINEL_ISSUES_VIEW_VERSION,
 } from "../sentinel/issues";
+import { PULL_STATES as HARNESS_PULL_STATES } from "../reviewer/store";
+import { REVIEWER_PULLS_VIEW_VERSION as HARNESS_REVIEWER_PULLS_VIEW_VERSION } from "../reviewer/pulls";
 import {
   CHAT_MODES as HARNESS_CHAT_MODES,
   HANDBACK_STEPS as HARNESS_HANDBACK_STEPS,
@@ -132,6 +144,8 @@ import {
   REVIEWER_RULE_KEYS as CONTRACT_REVIEWER_RULE_KEYS,
   REVIEWER_RULE_DEFAULTS as CONTRACT_REVIEWER_RULE_DEFAULTS,
   SENTINEL_ISSUE_STATES as CONTRACT_SENTINEL_ISSUE_STATES,
+  REVIEWER_PULL_STATES as CONTRACT_REVIEWER_PULL_STATES,
+  type ReviewerPullsView as ContractReviewerPullsView,
   type SentinelIssuesView as ContractSentinelIssuesView,
   type IntakeMetricsRow as ContractIntakeMetricsRow,
   type IntakeMetricsView as ContractIntakeMetrics,
@@ -500,6 +514,14 @@ describe("the dashboard's copy of the reviewer rules", () => {
   });
 });
 
+describe("the lineup editor's copy of the reviewer panel's limits", () => {
+  it("lists exactly the axes and bounds models/models.ts validates a panel against", () => {
+    expect([...UI_REVIEW_AXES]).toEqual([...HARNESS_REVIEW_AXES]);
+    expect(UI_MAX_REVIEWERS).toBe(HARNESS_MAX_REVIEWERS);
+    expect(UI_MAX_REVIEWER_FALLBACK).toBe(HARNESS_MAX_REVIEWER_FALLBACK);
+  });
+});
+
 describe("the dashboard's copy of the sentinel issues view", () => {
   it("knows exactly the issue states sentinel/issues.ts prints", () => {
     // The adapter drops a row whose state it does not know, so a state added
@@ -509,6 +531,19 @@ describe("the dashboard's copy of the sentinel issues view", () => {
 
   it("expects the version the CLI prints", () => {
     const version: ContractSentinelIssuesView["version"] = HARNESS_SENTINEL_ISSUES_VIEW_VERSION;
+    expect(version).toBe(1);
+  });
+});
+
+describe("the dashboard's copy of the reviewer pulls view", () => {
+  it("knows exactly the pull states reviewer/store.ts keeps", () => {
+    // The adapter keeps a row in a state it does not know with its state
+    // null, so a state added there and not here would draw as unknown.
+    expect([...CONTRACT_REVIEWER_PULL_STATES]).toEqual([...HARNESS_PULL_STATES]);
+  });
+
+  it("expects the version the CLI prints", () => {
+    const version: ContractReviewerPullsView["version"] = HARNESS_REVIEWER_PULLS_VIEW_VERSION;
     expect(version).toBe(1);
   });
 });

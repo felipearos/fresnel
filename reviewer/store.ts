@@ -52,7 +52,8 @@ export const MAX_POST_FAILURES = 3;
  * - `skipped`: a draft, a bump or a docs-only diff; `skipped` says which.
  * - `failed`: every session or every post attempt failed for this head.
  */
-export type PullState = "seen" | "reviewing" | "drafted" | "posted" | "observed" | "skipped" | "failed";
+export const PULL_STATES = ["seen", "reviewing", "drafted", "posted", "observed", "skipped", "failed"] as const;
+export type PullState = (typeof PULL_STATES)[number];
 
 export const SEVERITIES = ["P1", "P2", "P3"] as const;
 export type Severity = (typeof SEVERITIES)[number];

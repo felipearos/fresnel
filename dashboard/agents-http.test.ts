@@ -39,6 +39,7 @@ import type {
   RemoveProjectResult,
   ProposeSentinelResult,
   ProposeReviewerResult,
+  ReviewerPanelView,
   ReviewerView,
   ProposeVerifierResult,
   RuntimeSnapshot,
@@ -48,7 +49,7 @@ import type {
   VerifierView,
   StartResult,
 } from "./contracts";
-import { coderRoster, type LoopRole } from "./contracts";
+import { coderRoster, REVIEWER_RULE_DEFAULTS, type LoopRole } from "./contracts";
 import { addNotice } from "./ui/agents-model";
 import { createProcessExecutor, createRalphControlAdapter } from "./control-adapter";
 import { createRalphLifecycleAdapter } from "./lifecycle-adapter";
@@ -2486,22 +2487,24 @@ describe("the reviewer rules", () => {
   const reviewerMachine = (extra: Record<string, unknown> = {}): Machine =>
     machine(["ralph", { name: "revi", role: "reviewer" }], { reviewer: { maxPerDay: 20, skipAuthors: ["renovate[bot]"] }, ...extra });
 
-  it("reads the rules the base branch's reviewer block spells, without its skip lists", async () => {
+  it("reads the rules the base branch's reviewer block spells, its skip lists among them (#293)", async () => {
     const response = await get(reviewerMachine(), "/api/p/proj/agents/reviewer");
     expect(response.status).toBe(200);
     expect((await response.json()) as ReviewerView).toEqual({
       baseBranch: "main",
       rostered: true,
       configured: true,
-      rules: { maxPerDay: 20 },
+      rules: { maxPerDay: 20, skipAuthors: ["renovate[bot]"] },
       pending: null,
       configChanges: "commit",
     });
   });
 
-  it("commits new rules onto the base branch, keeping the skip lists", async () => {
+  it("commits new rules onto the base branch, the skip list the sheet sends back kept", async () => {
     const m = reviewerMachine();
-    const result = (await (await post(m, "/api/p/proj/agents/reviewer", { rules: { mode: "comment", maxPerDay: 20 } })).json()) as ProposeReviewerResult;
+    // The sheet sends every rule, starting from the block's own: a save drops what it omits.
+    const rules = { mode: "comment", maxPerDay: 20, skipAuthors: ["renovate[bot]"] };
+    const result = (await (await post(m, "/api/p/proj/agents/reviewer", { rules })).json()) as ProposeReviewerResult;
     const subject = "ralph: reviewer rules — mode observe → comment";
     expect(result).toEqual({ outcome: "committed", commit: { branch: "main", sha: expect.stringMatching(/^[0-9a-f]{40}$/), subject } });
     expect((configAt(m, "refs/heads/main") as Record<string, unknown>).reviewer).toEqual({ skipAuthors: ["renovate[bot]"], mode: "comment", maxPerDay: 20 });
@@ -2514,6 +2517,101 @@ describe("the reviewer rules", () => {
     expect(result).toEqual({ outcome: "refused", why: expect.stringContaining("'reviewer.mode' must be 'observe' or 'comment'") });
     expect(writes(m.gitCalls()).filter((line) => line.startsWith("push"))).toEqual([]);
     expect((await post(m, "/api/p/proj/agents/reviewer", { mode: "comment" })).status).toBe(400);
+  });
+});
+
+describe("the reviewer panel", () => {
+  const reviewerMachine = (): Machine => machine(["ralph", { name: "revi", role: "reviewer" }], { reviewer: { maxPerDay: 20 } });
+  /** The pull store the CLI reads, in the checkout's git common directory. */
+  const storeFile = (m: Machine): string => join(m.root, ".git", "ralph", "reviewer-pulls.json");
+  const writeStore = (m: Machine, body: string): void => {
+    mkdirSync(join(m.root, ".git", "ralph"), { recursive: true });
+    writeFileSync(storeFile(m), body);
+  };
+  const HEAD = "a".repeat(40);
+  const PULL = {
+    number: 12,
+    title: "Add the widget",
+    author: "someone",
+    base: "main",
+    head: HEAD,
+    headSeenAt: "2026-12-10T10:00:00.000Z",
+    state: "observed",
+    skipped: null,
+    attempts: 1,
+    postFailures: 0,
+    draft: {
+      head: HEAD,
+      at: "2026-12-10T10:05:00.000Z",
+      source: "auto",
+      findings: [{ severity: "P2", path: "src/widget.ts", line: 3, title: "Off by one", body: "the loop quotes the project's code", reviewers: ["a"] }],
+      runs: [{ name: "a", runner: "claude", model: "m", axes: ["correctness"], ok: true, why: null, findings: 1 }],
+    },
+    mode: "observe",
+    posted: null,
+    postedKeys: [],
+    updatedAt: "2026-12-10T10:05:00.000Z",
+  };
+
+  it("serves the panel: the checkout's rules with defaults filled in, and its pull store", async () => {
+    const m = reviewerMachine();
+    writeStore(m, JSON.stringify({ version: 1, pulls: { "12": PULL }, leases: {}, days: {} }));
+    const response = await get(m, "/api/p/proj/reviewer");
+    expect(response.status).toBe(200);
+    const view = (await response.json()) as ReviewerPanelView;
+    expect(view).toEqual({
+      rostered: true,
+      rules: { ...REVIEWER_RULE_DEFAULTS, maxPerDay: 20 },
+      pulls: {
+        version: 1,
+        pulls: [
+          {
+            number: 12,
+            title: "Add the widget",
+            author: "someone",
+            head: HEAD,
+            state: "observed",
+            skipped: null,
+            attempts: 1,
+            updatedAt: "2026-12-10T10:05:00.000Z",
+            mode: "observe",
+            posted: null,
+            runs: [{ name: "a", runner: "claude", model: "m", ok: true, why: null, findings: 1 }],
+          },
+        ],
+        today: expect.objectContaining({ reviews: 0 }),
+      },
+      problem: null,
+    });
+    // The relayed view carries no finding's body: it quotes the project's code.
+    expect(JSON.stringify(view)).not.toContain("quotes the project's code");
+  });
+
+  it("does not read the store of a project with no reviewer", async () => {
+    const m = machine();
+    // An unreadable store would be a problem, were it read.
+    writeStore(m, "{ not json");
+    expect((await (await get(m, "/api/p/proj/reviewer")).json()) as ReviewerPanelView).toEqual({
+      rostered: false,
+      rules: null,
+      pulls: null,
+      problem: null,
+    });
+  });
+
+  it("says why when the store cannot be read, keeping the rules", async () => {
+    const m = reviewerMachine();
+    writeStore(m, "{ not json");
+    const response = await get(m, "/api/p/proj/reviewer");
+    expect(response.status).toBe(200);
+    const view = (await response.json()) as ReviewerPanelView;
+    expect(view).toMatchObject({ rostered: true, rules: { maxPerDay: 20 }, pulls: null });
+    expect(view.problem).toEqual(expect.any(String));
+    expect(view.problem).not.toBe("");
+  });
+
+  it("answers GET only", async () => {
+    expect((await post(reviewerMachine(), "/api/p/proj/reviewer", {})).status).toBe(405);
   });
 });
 

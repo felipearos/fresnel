@@ -48,6 +48,7 @@ import {
   type RosterPrView,
   type SentinelRulesView,
   type SentinelView,
+  type ReviewerRules,
   type ReviewerRulesView,
   type ReviewerView,
   type SettingsPrView,
@@ -1092,6 +1093,21 @@ export function demoSentinel(context: DemoPageContext): SentinelView {
 }
 
 /** `GET /api/agents/reviewer`: the reviewer's rules as the base branch's config spells them (loggd#3618). */
+/**
+ * What the showcase's Reviewer sheet and its Reviewer panel (`showcase.ts`)
+ * both read: every rule spelled, none at its default, the skip lists and docs
+ * pattern included, so the sheet and the panel never disagree.
+ */
+export const SHOWCASE_REVIEWER_RULES = {
+  enabled: true,
+  mode: "comment",
+  settleMinutes: 10,
+  maxPerDay: 25,
+  skipAuthors: ["renovate[bot]", "acme-release-bot"],
+  skipBranchPrefixes: ["renovate/", "release/"],
+  docsPattern: "^(docs/|site/)|\\.(md|mdx)$",
+} as const satisfies ReviewerRules;
+
 export function demoReviewer(context: DemoPageContext): ReviewerView {
   const rostered = hasRole(context, "reviewer");
   const view = (configured: boolean, rules: ReviewerRulesView | null, pending: RosterPrView | null): ReviewerView => ({
@@ -1103,7 +1119,10 @@ export function demoReviewer(context: DemoPageContext): ReviewerView {
     configChanges: configChangesOf(context),
   });
   // Every rule spelled, none at its default, and a rules PR waiting.
-  if (isShowcase(context)) return view(true, { enabled: true, mode: "comment", settleMinutes: 10, maxPerDay: 25 }, rulesPrOf(context, "reviewer", 35 * MINUTE));
+  if (isShowcase(context)) {
+    const { skipAuthors, skipBranchPrefixes, ...rest } = SHOWCASE_REVIEWER_RULES;
+    return view(true, { ...rest, skipAuthors: [...skipAuthors], skipBranchPrefixes: [...skipBranchPrefixes] }, rulesPrOf(context, "reviewer", 35 * MINUTE));
+  }
   // No block is a reviewer on its defaults: observe mode, nothing to connect.
   const spelled: readonly (ReviewerRulesView | null)[] = [null, { mode: "comment" }, { maxPerDay: 20 }];
   const rules = spelled[variantOf(context, "reviewer-rules", 3) % spelled.length]!;

@@ -53,6 +53,9 @@
  *   - `GET /api/sentinel` — the Sentinel panel: the checkout's sentinel rules
  *     and its issue store, as `agents.ts` `sentinelPanel` reads them.
  *     Read-only.
+ *   - `GET /api/reviewer` — the Reviewer panel: the checkout's reviewer rules
+ *     and its pull store, as `agents.ts` `reviewerPanel` reads them.
+ *     Read-only.
  *   - `POST /api/settings/gates/run` `{ gate }` — run one of the config's
  *     gates, by name, in the project's main checkout; `{ all: true }` runs
  *     every gate in order as one run. Answers at once with the run
@@ -103,6 +106,7 @@ import type {
   ProposeVerifierResult,
   RemoveProjectResult,
   SentinelPanelView,
+  ReviewerPanelView,
   SentinelView,
   RerunSetupResult,
   SetWorktreesResult,
@@ -137,6 +141,7 @@ import {
   readVerifier,
   removeProject,
   sentinelPanel,
+  reviewerPanel,
   connectAgent,
   disconnectSentinel,
   rerunWorktreeSetup,
@@ -193,6 +198,8 @@ export const SETTINGS_PATH = "/api/settings";
 export const SETTINGS_PROMPTS_PATH = "/api/settings/prompts";
 /** The Sentinel panel: a read of the checkout's rules and issue store, so the bridge may relay it. */
 export const SENTINEL_PANEL_PATH = "/api/sentinel";
+/** The Reviewer panel (#293): a read of the checkout's rules and pull store, so the bridge may relay it. */
+export const REVIEWER_PANEL_PATH = "/api/reviewer";
 /**
  * Proposes the project's display name and base branch as a config PR. A
  * write, so it is local-only: the bridge relays reads and never this.
@@ -269,6 +276,7 @@ const READ_ONLY: readonly string[] = [
   SETTINGS_PATH,
   SETTINGS_PROMPTS_PATH,
   SENTINEL_PANEL_PATH,
+  REVIEWER_PANEL_PATH,
   SETTINGS_SUGGESTIONS_PATH,
   SETTINGS_WORKTREES_CHECK_PATH,
 ];
@@ -353,6 +361,7 @@ export async function handleAgentRoute(
     SETTINGS_PATH,
     SETTINGS_PROMPTS_PATH,
     SENTINEL_PANEL_PATH,
+    REVIEWER_PANEL_PATH,
     SETTINGS_PROJECT_PATH,
     SETTINGS_CONNECTOR_PATH,
     SETTINGS_WORKTREES_CLEANUP_PATH,
@@ -467,6 +476,7 @@ export async function handleAgentRoute(
       return json(verifier.value satisfies VerifierView);
     }
     if (pathname === SENTINEL_PANEL_PATH) return json((await sentinelPanel(deps)) satisfies SentinelPanelView);
+    if (pathname === REVIEWER_PANEL_PATH) return json((await reviewerPanel(deps)) satisfies ReviewerPanelView);
     if (pathname === SENTINEL_PATH && request.method === "GET") {
       const sentinel = await readSentinel(deps, rulesReadOptions(request));
       if (!sentinel.ok) throw new ControlRouteError(502, "SentinelUnreadable", sentinel.why);
