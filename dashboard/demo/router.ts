@@ -24,7 +24,7 @@
  *
  * The roster and onboarding writes are answered too (#104): Add agent and
  * Delete agent on a crew project (or one set up in the demo), Add project,
- * and the setup form with its tracker and secrets connectors. Each appends a `DemoEdit`
+ * and the setup form with its tracker and secrets connectors (`edits.ts`). Each appends a `DemoEdit`
  * to a second log kept beside the commands, and what the live flow does
  * through a PR (the roster PR, the setup PR) reads as merged at once. An
  * added agent waits in `GET /api/agents`'s `pending`, as the Add agent dialog
@@ -59,31 +59,15 @@
 import { foldCiHealth } from "../ci-health-fold";
 import {
   ControlRouteError,
-  invalid,
   json,
-  optionalText,
-  parseAgentName,
   readBody,
 } from "../command-requests";
 import {
   CI_RETRY_PER_DAY_DEFAULT,
-  GITHUB_REPO,
   LOOP_ROLES,
-  type AddAgentResult,
   type LoopRole,
-  type AddProjectResult,
-  type DeleteAgentResult,
-  type FolderPickResult,
   type NotificationsView,
-  type OnboardingRefusal,
   type PendingAgentView,
-  type RosterPrView,
-  type SecretsConnectReport,
-  type SetupSubmitResult,
-  type SetupValidation,
-  type TrackerConnectReport,
-  type TrackerRemoveResult,
-  type TrackerSaveResult,
 } from "../contracts";
 import { mergeFeeds, notificationFeed } from "../records";
 import {
@@ -103,29 +87,25 @@ import { demoLineupIssues, demoLineupProblems, demoMergeProjectView, demoProject
 import { LINEUP_SCHEMAS } from "./lineup-rules";
 import {
   CONTROLS_ELSEWHERE,
-  CREW_FIXED,
   DEMO_MAX_COMMANDS,
   DEMO_MAX_EDITS,
-  demoWorktree,
   EDITS_FULL,
   markStampOf,
   readMarksOf,
-  SET_UP_FIRST,
 } from "./controls";
 import { decisionOf, refusalReason, type DemoContext, type DemoLog } from "./decisions";
-import { DEMO_HOME, DEMO_LINEUP_ROOT, pageContextOf, passing, projectIdOfPath, worktreeOf } from "./world-reads";
+import { isObject, lastAddOf, pendingViewOf, Refusal, refusalOf } from "./edits";
+import { DEMO_LINEUP_ROOT, pageContextOf } from "./world-reads";
 import type { DemoCommand } from "./bad-day";
 import {
   advance,
   createWorld,
-  DEMO_MAX_ADDED_PROJECTS,
   DEMO_PROJECT_IDS,
   DEMO_SEED,
   DEMO_SPEED,
   factsOf,
   pendingAgentsOf,
   projectIdsOf,
-  rosterEditable,
   type DemoEdit,
   type DemoProjectFacts,
   type DemoWorld,
@@ -248,9 +228,6 @@ function commandsOf(value: unknown): DemoCommand[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry) => commandOf(entry) ?? []).slice(0, DEMO_MAX_COMMANDS);
 }
-
-/** The most coders (on the roster or waiting for Start) one demo project takes: replay cost grows with them. */
-export const DEMO_MAX_CODERS = 10;
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
@@ -389,11 +366,6 @@ function responseOf(answer: RouteAnswer<unknown> | RouteRefusal | RouteRaw): Res
   return withHeaders(json(body, status), answer.headers);
 }
 
-const CODERS_ONLY = "The demo adds coder agents only.";
-
-/** `~` and `~/…` against the demo's home, as the live server's `expandHome` reads what the dialog sends. */
-const expandDemoHome = (path: string): string => (path === "~" ? DEMO_HOME : path.startsWith("~/") ? `${DEMO_HOME}/${path.slice(2)}` : path);
-
 /**
  * The demo's `models.json` (#105), what every project reads until the visitor
  * saves a lineup: a complete coder `default` on Claude and no project blocks.
@@ -414,21 +386,6 @@ export const DEMO_MODELS_JSON: JsonObject = {
   },
 };
 
-/** The live setup branch (`SETUP_BRANCH` in `onboarding-adapter.ts`, which is not browser-safe). */
-const SETUP_BRANCH = "ralph-setup";
-
-/** The project-scoped rows `editRow` answers: the roster edits and the setup form's writes. */
-const PROJECT_EDIT_ROWS = new Set([
-  "POST /api/agents",
-  "POST /api/agents/delete",
-  "POST /api/setup/validate",
-  "POST /api/setup/tracker/test",
-  "POST /api/setup/tracker/save",
-  "POST /api/setup/tracker/remove",
-  "POST /api/setup/secrets/test",
-  "POST /api/setup",
-]);
-
 /**
  * The lineup editor's rows the router answers (#105): the read and its writes,
  * which share the saved lineup; the catalogue and the model updates are
@@ -438,120 +395,6 @@ const LINEUP_ROWS = new Set(["GET /api/lineup", "POST /api/lineup/preview", "POS
 
 /** The chat rows `./chat` answers; the rest of the chat's routes are refused. */
 const CHAT_ROWS = new Set(["/api/chat", "/api/chat/<id>", "/api/chat/<id>/events", "/api/chat/<id>/turn"]);
-
-/** A refused onboarding request, answered in the live route's `OnboardingRefusal` shape and status. */
-class Refusal extends Error {
-  constructor(
-    readonly status: number,
-    readonly error: string,
-    message: string,
-    readonly problems?: string[],
-  ) {
-    super(message);
-  }
-}
-
-const refusalOf = (refusal: Refusal): Response =>
-  json({ error: refusal.error, message: refusal.message, ...(refusal.problems === undefined ? {} : { problems: refusal.problems }) } satisfies OnboardingRefusal, refusal.status);
-
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** The onboarding routes' body, as the live `readBody` there: JSON, and an object. */
-async function onboardingBody(request: Request): Promise<Record<string, unknown>> {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    throw new Refusal(400, "InvalidRequest", "the request body must be JSON");
-  }
-  if (!isObject(body)) throw new Refusal(400, "InvalidRequest", "the request body must be a JSON object");
-  return body;
-}
-
-/** A required text field, as the live onboarding route reads one. */
-const requiredText = (body: Record<string, unknown>, key: string): string => {
-  const value = body[key];
-  if (typeof value !== "string" || value.trim() === "") throw new Refusal(400, "InvalidRequest", `'${key}' is required`);
-  return value.trim();
-};
-
-/** The folder without a trailing slash, as the live registry resolves it. */
-const trimmedPath = (path: string): string => path.replace(/\/+$/, "") || "/";
-
-/** A made-up pull request: the demo opens none, and says the PR merged. */
-const demoPrUrl = (project: string, n: number): string => `https://github.com/example-org/${project}/pull/${n}`;
-
-const rosterPrOf = (project: string, branch: string, n: number): RosterPrView => ({ url: demoPrUrl(project, n), branch, state: "merged" });
-
-/**
- * The roster PR an add-agent edit reports, from the edit's place in the log:
- * the add answer and every later `pending` entry name the same PR.
- */
-const addRosterPrOf = (project: string, name: string, index: number): RosterPrView =>
-  rosterPrOf(project, `ralph-roster/add-${name}`, 901 + index);
-
-/** Where in the log the newest add of `name` to `project` sits: the add a pending agent came from. */
-function lastAddOf(edits: readonly DemoEdit[], project: string, name: string): number {
-  for (let index = edits.length - 1; index >= 0; index -= 1) {
-    const edit = edits[index]!;
-    if (edit.kind === "add-agent" && edit.project === project && edit.name === name) return index;
-  }
-  return -1;
-}
-
-/**
- * A pending demo agent's card: a coder whose roster PR merged at once, every
- * item that applies to a coder passing. Jav is off in the demo, and preflight
- * has its own route, as live.
- */
-const pendingViewOf = (project: string, name: string, index: number): PendingAgentView => ({
-  name,
-  worktree: demoWorktree(project, name),
-  status: "ready",
-  pr: addRosterPrOf(project, name, index),
-  role: "coder",
-  readiness: (["roster-pr", "worktree", "labels", "lineup", "node-modules"] as const).map(passing),
-});
-
-/**
- * The demo's config check. The live validator (`project-config`) reads the
- * checkout from disk and is not browser-safe; the demo takes any config
- * object, and refuses only a missing or non-object one.
- */
-const validationOf = (config: unknown): SetupValidation =>
-  isObject(config) ? { valid: true, problems: [] } : { valid: false, problems: ["'config' is required: the project's config, as a JSON object"] };
-
-/** The connector's request checked as the live `trackerRequest` does; the token is never quoted. */
-function trackerKindOf(raw: Record<string, unknown>): { kind: "linear" | "jira"; site: string | null } {
-  const text = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
-  if (raw.kind === "linear") {
-    if (!text(raw.apiKey)) throw new Refusal(422, "InvalidTracker", "a Linear connection needs an API key");
-    return { kind: "linear", site: null };
-  }
-  if (raw.kind === "jira") {
-    if (!text(raw.site) || !text(raw.email) || !text(raw.apiToken)) {
-      throw new Refusal(422, "InvalidTracker", "a Jira connection needs the site, the account email and an API token");
-    }
-    return { kind: "jira", site: raw.site.trim() };
-  }
-  throw new Refusal(422, "InvalidTracker", "the tracker kind must be linear or jira");
-}
-
-/** A connector test that reached a made-up workspace, as the design preview answers it. */
-function trackerReportOf(request: { kind: "linear" | "jira"; site: string | null }): TrackerConnectReport {
-  return {
-    ok: true,
-    kind: request.kind,
-    user: "demo",
-    workspace: request.site ?? "example-org",
-    options: [
-      { key: "DOCS", name: "Docs" },
-      { key: "OPS", name: "Operations" },
-    ],
-    states: ["Backlog", "Todo", "In Progress", "For Review", "Done", "Canceled"],
-    labels: ["ready-for-agent", "spec"],
-  };
-}
 
 /**
  * The facts with the ci-doctor's raw store folded onto the snapshot, as
@@ -983,270 +826,19 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       pendingViewOf(id, name, lastAddOf(start.edits, id, name)),
     );
 
-  const unknownProject = (id: string): Response => json({ error: "UnknownProject", message: `no project '${id}' in the demo` }, 404);
-
   /**
-   * `POST /api/agents`: the body judged by the live parser, then — read
-   * against the store as it stands, as a control (`controls.ts`) does — a coder joins a
-   * crew project's roster, its roster PR reported merged.
-   */
-  const addAgentRow = async (id: string, request: Request, nowMs: number): Promise<Response> => {
-    let name: string;
-    let role: string;
-    try {
-      const parsed = parseAgentName(await readBody(request));
-      name = parsed.name;
-      role = optionalText(parsed.body, "role") ?? "coder";
-      if (!(LOOP_ROLES as readonly string[]).includes(role)) throw invalid(`'role' must be one of ${LOOP_ROLES.join(", ")}; got '${role}'`);
-    } catch (error) {
-      if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
-      throw error;
-    }
-    reload(nowMs);
-    const at = editAt(nowMs);
-    const world = worldAt(at);
-    const facts = projectIn(world, id, nowMs);
-    if (facts === undefined) return unknownProject(id);
-    const refuse = (why: string): Response =>
-      json({ name, worktree: demoWorktree(id, name), outcome: "refused", status: null, pr: null, labels: null, setup: null, why } satisfies AddAgentResult);
-    if (facts.setup.status !== "ready") return refuse(SET_UP_FIRST);
-    if (!rosterEditable(world, id)) return refuse(CREW_FIXED);
-    if (role !== "coder") return refuse(CODERS_ONLY);
-    if (facts.snapshot.roster.some((entry) => entry.name === name)) return refuse(`'${name}' is already on ${id}'s roster`);
-    if (pendingAgentsOf(world, id).includes(name)) return refuse(`'${name}' is already added to ${id} and waits for Start`);
-    // Every poll replays the project, at a cost that grows with its coders: keep a project's crew a size a browser replays quickly.
-    const coders = facts.snapshot.roster.filter((entry) => entry.role === "coder").length + pendingAgentsOf(world, id).length;
-    if (coders >= DEMO_MAX_CODERS) return refuse(`${id} has ${DEMO_MAX_CODERS} coders already, the most a demo project takes; remove one first`);
-    if (start.edits.length >= DEMO_MAX_EDITS) return refuse(EDITS_FULL);
-    appendEdit({ kind: "add-agent", at, project: id, name });
-    const after = projectIn(worldAt(at), id, nowMs) ?? facts;
-    return json({
-      name,
-      worktree: worktreeOf(after, name) || demoWorktree(id, name),
-      outcome: "added",
-      status: "ready",
-      pr: addRosterPrOf(id, name, start.edits.length - 1),
-      labels: null,
-      setup: null,
-      why: `${name} is added to ${id}; in the demo its roster PR merges at once, and it claims work once you start it`,
-    } satisfies AddAgentResult);
-  };
-
-  /** `POST /api/agents/delete`: a coder leaves a crew project's roster, and the ticket it held goes back to the backlog. */
-  const deleteAgentRow = async (id: string, request: Request, nowMs: number): Promise<Response> => {
-    let name: string;
-    try {
-      const { body, name: parsed } = parseAgentName(await readBody(request));
-      name = parsed;
-      if (body.confirm !== true) {
-        throw new ControlRouteError(
-          400,
-          "ConfirmationRequired",
-          `deleting an agent's worktree removes its checkout and opens a PR taking it out of the roster: send it with "confirm": true`,
-        );
-      }
-      if ("deleteLabels" in body && typeof body.deleteLabels !== "boolean") throw invalid("'deleteLabels' must be true or false");
-    } catch (error) {
-      if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
-      throw error;
-    }
-    reload(nowMs);
-    const at = editAt(nowMs);
-    const world = worldAt(at);
-    const facts = projectIn(world, id, nowMs);
-    if (facts === undefined) return unknownProject(id);
-    const entry = facts.snapshot.roster.find((loop) => loop.name === name);
-    const refuse = (why: string): Response =>
-      json({ name, worktree: null, outcome: "refused", pr: null, closedPr: null, branchLeft: null, deletedLabels: [], why } satisfies DeleteAgentResult);
-    if (facts.setup.status !== "ready") return refuse(SET_UP_FIRST);
-    if (!rosterEditable(world, id)) return refuse(CREW_FIXED);
-    if (entry === undefined && pendingAgentsOf(world, id).includes(name)) {
-      if (start.edits.length >= DEMO_MAX_EDITS) return refuse(EDITS_FULL);
-      appendEdit({ kind: "remove-agent", at, project: id, name });
-      return json({
-        name,
-        worktree: demoWorktree(id, name),
-        outcome: "deleted",
-        pr: rosterPrOf(id, `ralph-roster/remove-${name}`, 900 + start.edits.length),
-        closedPr: null,
-        branchLeft: false,
-        deletedLabels: [],
-        why: `${name} was never started; in the demo its worktree is gone and its roster PR taking it out merges at once`,
-      } satisfies DeleteAgentResult);
-    }
-    if (entry === undefined) return refuse(`no agent '${name}' on ${id}'s roster`);
-    if (entry.role !== "coder") return refuse(`${name} is the project's ${entry.role}: the demo removes coder agents only.`);
-    if (start.edits.length >= DEMO_MAX_EDITS) return refuse(EDITS_FULL);
-    const worktree = worktreeOf(facts, name) || demoWorktree(id, name);
-    appendEdit({ kind: "remove-agent", at, project: id, name });
-    return json({
-      name,
-      worktree,
-      outcome: "deleted",
-      pr: rosterPrOf(id, `ralph-roster/remove-${name}`, 900 + start.edits.length),
-      closedPr: null,
-      branchLeft: false,
-      deletedLabels: [],
-      why: `${name} left ${id}'s roster; in the demo its roster PR merges at once, and the ticket it held is back on the backlog`,
-    } satisfies DeleteAgentResult);
-  };
-
-  /** `POST /api/setup`: a project needing setup is set up, its setup PR reported merged, and its loops start. */
-  const submitSetupRow = async (id: string, body: Record<string, unknown>, nowMs: number): Promise<Response> => {
-    const validation = validationOf(body.config);
-    if (!validation.valid) throw new Refusal(422, "InvalidConfig", "the config is invalid", validation.problems);
-    const config = body.config as Record<string, unknown>;
-    if (Array.isArray(config.requiredChecks) && config.requiredChecks.length === 0 && body.acknowledgeNoRequiredChecks !== true) {
-      throw new Refusal(
-        422,
-        "NoRequiredChecks",
-        "'requiredChecks' is empty, so loops would merge without waiting for CI; name the checks, or acknowledge merging without them",
-      );
-    }
-    reload(nowMs);
-    const at = editAt(nowMs);
-    const facts = projectIn(worldAt(at), id, nowMs);
-    if (facts === undefined) return unknownProject(id);
-    if (facts.setup.status !== "needs-setup") {
-      throw new Refusal(
-        409,
-        "NotNeedingSetup",
-        facts.setup.status === "ready" ? `${id} is already set up on ${facts.setup.baseBranch}` : `${id} already has a setup PR open: ${facts.setup.pr?.url ?? ""}`,
-      );
-    }
-    if (start.edits.length >= DEMO_MAX_EDITS) throw new Refusal(409, "DemoLogFull", EDITS_FULL);
-    appendEdit({ kind: "setup", at, project: id });
-    const fileOf = (key: string, fallback: string): string => (typeof config[key] === "string" && config[key] !== "" ? (config[key] as string) : fallback);
-    return json({
-      project: id,
-      branch: SETUP_BRANCH,
-      files: [".ralph/config.json", fileOf("promptFragment", ".ralph/prompt.md"), fileOf("coderFragment", ".ralph/coder.md"), fileOf("plan", ".ralph/plan.md")],
-      pr: { url: demoPrUrl(id, 900 + start.edits.length) },
-    } satisfies SetupSubmitResult);
-  };
-
-  /** A project-scoped write the live server answers locally: the roster edits and the setup form. */
-  const editRow = async (facts: DemoProjectFacts, row: RouteRow, request: Request, nowMs: number): Promise<Response> => {
-    const id = facts.project.id;
-    const key = `${row.method} ${row.path}`;
-    if (key === "POST /api/agents") return addAgentRow(id, request, nowMs);
-    if (key === "POST /api/agents/delete") return deleteAgentRow(id, request, nowMs);
-    try {
-      switch (key) {
-        case "POST /api/setup/validate":
-          return json(validationOf((await onboardingBody(request)).config));
-        case "POST /api/setup/tracker/test":
-          return json(trackerReportOf(trackerKindOf(await onboardingBody(request))));
-        case "POST /api/setup/tracker/save":
-          // Checked as the live save checks it; the demo keeps no credential.
-          trackerKindOf(await onboardingBody(request));
-          return json({ saved: true } satisfies TrackerSaveResult);
-        case "POST /api/setup/tracker/remove":
-          // The demo keeps no credential, so there is never one to remove.
-          return json({ removed: false } satisfies TrackerRemoveResult);
-        case "POST /api/setup/secrets/test": {
-          const body = await onboardingBody(request);
-          if (body.runner === "1password") {
-            return json({
-              ok: true,
-              runner: "1password",
-              account: "operator@example.org · example.1password.com",
-              vaults: [
-                { id: "dmo4vault0000000000000001", name: id },
-                { id: "dmo4vault0000000000000002", name: "Shared" },
-                { id: "dmo4vault0000000000000003", name: "Acme (prod)" },
-              ],
-            } satisfies SecretsConnectReport);
-          }
-          if (body.runner !== "doppler") throw new Refusal(422, "InvalidSecrets", "the secrets runner to connect must be doppler or 1password");
-          const project = typeof body.project === "string" && body.project.trim() !== "" ? body.project.trim() : null;
-          return json({
-            ok: true,
-            runner: "doppler",
-            workplace: "example-org",
-            projects: [id, "shared"],
-            ...(project === null ? {} : { configs: ["dev", "stg", "prd"] }),
-          } satisfies SecretsConnectReport);
-        }
-        case "POST /api/setup":
-          return await submitSetupRow(id, await onboardingBody(request), nowMs);
-      }
-    } catch (error) {
-      if (error instanceof Refusal) return refusalOf(error);
-      throw error;
-    }
-    return notInDemo(row);
-  };
-
-  /** `POST /api/projects`: the folder or repository registered as a project that needs setup. */
-  const addProjectRow = async (request: Request, nowMs: number): Promise<Response> => {
-    const body = await onboardingBody(request);
-    let path: string;
-    let repo: string | null = null;
-    if (body.source === "local") {
-      const typed = expandDemoHome(requiredText(body, "path"));
-      if (!typed.startsWith("/")) throw new Refusal(422, "RelativePath", `a project path must be absolute; got '${typed}'`);
-      path = trimmedPath(typed);
-    } else if (body.source === "github") {
-      repo = requiredText(body, "repo");
-      const parent = body.parent === undefined || body.parent === null ? DEMO_HOME : expandDemoHome(requiredText(body, "parent"));
-      if (!GITHUB_REPO.test(repo)) throw new Refusal(422, "InvalidRepo", `'${repo}' is not 'owner/name'`);
-      if (!parent.startsWith("/")) throw new Refusal(422, "RelativePath", `the folder to clone into must be absolute; got '${parent}'`);
-      path = `${trimmedPath(parent) === "/" ? "" : trimmedPath(parent)}/${repo.split("/")[1]!}`;
-    } else {
-      throw new Refusal(400, "InvalidRequest", "'source' must be 'local' or 'github'");
-    }
-    const id = projectIdOfPath(path);
-    reload(nowMs);
-    const at = editAt(nowMs);
-    const world = worldAt(at);
-    if (projectIdsOf(world).includes(id)) {
-      const taken = projectIn(world, id, nowMs)?.project.path ?? path;
-      throw new Refusal(409, "AlreadyRegistered", `project '${id}' at ${taken} is already registered`);
-    }
-    if (projectIdsOf(world).length - DEMO_PROJECT_IDS.length >= DEMO_MAX_ADDED_PROJECTS) {
-      throw new Refusal(409, "DemoProjectsFull", `this demo has ${DEMO_MAX_ADDED_PROJECTS} added projects already, the most it takes`);
-    }
-    if (start.edits.length >= DEMO_MAX_EDITS) throw new Refusal(409, "DemoLogFull", EDITS_FULL);
-    appendEdit({ kind: "add-project", at, project: id, path, repo });
-    const after = projectIn(worldAt(at), id, nowMs);
-    if (after === undefined) throw new Refusal(409, "AlreadyRegistered", `project '${id}' could not be added`);
-    return json({ project: after.project, status: after.setup.status } satisfies AddProjectResult, 201);
-  };
-
-  /** A global write the live server answers locally: Add project and its folder dialog. */
-  const globalEditRow = async (row: RouteRow, request: Request, nowMs: number): Promise<Response> => {
-    try {
-      switch (`${row.method} ${row.path}`) {
-        case "POST /api/projects":
-          return await addProjectRow(request, nowMs);
-        case "POST /api/projects/pick-folder":
-          // A browser has no native folder dialog to open: as if it closed without a choice.
-          return json({ path: null } satisfies FolderPickResult);
-      }
-    } catch (error) {
-      if (error instanceof Refusal) return refusalOf(error);
-      throw error;
-    }
-    return notInDemo(row);
-  };
-
-  /**
-   * One project-scoped write, the lineup read or a chat, answered from that
-   * project's facts; the reads are handlers (`world-reads.ts`, `pages.ts`).
+   * The lineup read and its writes or a chat, answered from that project's
+   * facts; the reads and the other writes are handlers (`world-reads.ts`,
+   * `pages.ts`, `controls.ts`, `edits.ts`).
    */
   const projectRow = async (facts: DemoProjectFacts, row: RouteRow, match: RouteMatch, request: Request, nowMs: number): Promise<Response> => {
-    if (PROJECT_EDIT_ROWS.has(`${row.method} ${row.path}`)) return editRow(facts, row, request, nowMs);
     if (LINEUP_ROWS.has(`${row.method} ${row.path}`)) return lineupRow(facts, `${row.method} ${row.path}`, request, nowMs);
     if (CHAT_ROWS.has(row.path)) return chat(facts, row.path as DemoChatPath, match.params.id, request, nowMs);
     return notInDemo(row);
   };
 
-  /** One global write; the global reads are handlers (`world-reads.ts`). */
-  const globalRow = async (row: RouteRow, request: Request, nowMs: number): Promise<Response> => {
-    if (row.kind === "local-only") return globalEditRow(row, request, nowMs);
-    return notInDemo(row);
-  };
+  /** A global row no handler answers; the global reads and writes are handlers (`world-reads.ts`, `edits.ts`). */
+  const globalRow = async (row: RouteRow): Promise<Response> => notInDemo(row);
 
   /** The store as the handlers' writes see it (`DemoLog`): the store itself and `start` stay here. */
   const log: DemoLog = {
@@ -1314,6 +906,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       return responseOf(await decision({ row, params: match.params, loop: loopOf(row, match.params, search), search, context }));
     } catch (error) {
       if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
+      // An onboarding refusal (`edits.ts`) carries its `problems`, which a `RouteRefusal` has no room for.
+      if (error instanceof Refusal) return refusalOf(error);
       throw error;
     }
   };
@@ -1364,7 +958,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (global !== null) {
       const row = pick(request, global);
       if (row instanceof Response) return row;
-      return (await handled(null, row, global, request, nowMs)) ?? globalRow(row, request, nowMs);
+      return (await handled(null, row, global, request, nowMs)) ?? globalRow(row);
     }
     // An unscoped project path means the first project, as the preview reads it.
     const match = routeOf(pathname, "project");

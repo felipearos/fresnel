@@ -9,14 +9,15 @@
  * just that it is refused. A handler answers its row, typed by it (the page
  * reads are `pages.ts`'s `DEMO_PAGE_READS`, the world's `world-reads.ts`'s
  * `DEMO_WORLD_READS`, the loop controls `controls.ts`'s
- * `DEMO_CONTROL_WRITES`), and the router dispatches it. `FALL_THROUGH` means
+ * `DEMO_CONTROL_WRITES`, the roster and onboarding edits `edits.ts`'s
+ * `DEMO_EDITS`), and the router dispatches it. `FALL_THROUGH` means
  * the row is still answered by `router.ts`'s own code; later tickets replace
  * each with a handler. The demo keeps its own decision type rather than
  * `RouteWorld` because a refusal here carries the visitor's reason, which
  * `NOT_SERVED` has no room for.
  *
- * Browser-safe: it imports the route table and the page, world and control
- * handlers, and only types from the router's side.
+ * Browser-safe: it imports the route table and the page, world, control and
+ * edit handlers, and only types from the router's side.
  */
 import { FALL_THROUGH, type RouteHandler, type RouteId, type RouteRow } from "../route-table";
 import type { DemoPageContext } from "./page-context";
@@ -24,6 +25,7 @@ import type { NotificationsView, PendingAgentView } from "../contracts";
 import { DEMO_PAGE_READS } from "./pages";
 import type { DemoCommand } from "./bad-day";
 import { DEMO_CONTROL_WRITES } from "./controls";
+import { DEMO_EDITS } from "./edits";
 import type { DemoEdit, DemoProjectFacts, DemoWorld } from "./world";
 import { DEMO_WORLD_READS } from "./world-reads";
 
@@ -155,8 +157,8 @@ export const DEMO_DECISIONS: DemoDecisions = {
 
   // The roster: agents and their pages.
   "GET /api/agents": DEMO_WORLD_READS["GET /api/agents"],
-  "POST /api/agents": FALL_THROUGH,
-  "POST /api/agents/delete": FALL_THROUGH,
+  "POST /api/agents": DEMO_EDITS["POST /api/agents"],
+  "POST /api/agents/delete": DEMO_EDITS["POST /api/agents/delete"],
   "GET /api/agents/preflight": DEMO_WORLD_READS["GET /api/agents/preflight"],
   "POST /api/agents/start": DEMO_CONTROL_WRITES["POST /api/agents/start"],
   "GET /api/agents/guide": DEMO_PAGE_READS["GET /api/agents/guide"],
@@ -179,21 +181,21 @@ export const DEMO_DECISIONS: DemoDecisions = {
 
   // Projects and onboarding (#104).
   "GET /api/projects": DEMO_WORLD_READS["GET /api/projects"],
-  "POST /api/projects": FALL_THROUGH,
+  "POST /api/projects": DEMO_EDITS["POST /api/projects"],
   "GET /api/projects/health": DEMO_WORLD_READS["GET /api/projects/health"],
   "POST /api/projects/remove": refuse("It would unregister a project from the machine; the demo's Reset clears the projects you added."),
-  "POST /api/projects/pick-folder": FALL_THROUGH,
+  "POST /api/projects/pick-folder": DEMO_EDITS["POST /api/projects/pick-folder"],
   "GET /api/projects/sources": DEMO_WORLD_READS["GET /api/projects/sources"],
   "GET /api/github/repos": DEMO_WORLD_READS["GET /api/github/repos"],
   "GET /api/roots": refuse("It lists the folders on the machine that hold project checkouts, and the demo has no machine behind it."),
   "GET /api/setup": DEMO_WORLD_READS["GET /api/setup"],
-  "POST /api/setup": FALL_THROUGH,
+  "POST /api/setup": DEMO_EDITS["POST /api/setup"],
   "GET /api/setup/defaults": DEMO_WORLD_READS["GET /api/setup/defaults"],
-  "POST /api/setup/validate": FALL_THROUGH,
-  "POST /api/setup/tracker/test": FALL_THROUGH,
-  "POST /api/setup/tracker/save": FALL_THROUGH,
-  "POST /api/setup/tracker/remove": FALL_THROUGH,
-  "POST /api/setup/secrets/test": FALL_THROUGH,
+  "POST /api/setup/validate": DEMO_EDITS["POST /api/setup/validate"],
+  "POST /api/setup/tracker/test": DEMO_EDITS["POST /api/setup/tracker/test"],
+  "POST /api/setup/tracker/save": DEMO_EDITS["POST /api/setup/tracker/save"],
+  "POST /api/setup/tracker/remove": DEMO_EDITS["POST /api/setup/tracker/remove"],
+  "POST /api/setup/secrets/test": DEMO_EDITS["POST /api/setup/secrets/test"],
 
   // Settings, gates and worktrees.
   "GET /api/settings": DEMO_PAGE_READS["GET /api/settings"],
