@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { PullDetailView } from "./contracts";
+import type { ControlResult, DashboardOverview, PullDetailView } from "./contracts";
 import {
   FALL_THROUGH,
   NOT_SERVED,
   ROUTE_TABLE,
   dispatchRoute,
   routeIdOf,
-  type NotYetNamed,
+  type NotJson,
   type RouteId,
   type RouteResponse,
   type RouteWorld,
@@ -32,13 +32,15 @@ describe("route registry identities", () => {
     expect(ids).toContain("POST /api/control");
   });
 
-  it("types RouteId as a closed union and names the pull rows' answers", () => {
+  it("types RouteId as a closed union and names every row's answer", () => {
     const known: RouteId = "GET /api/pull";
     // @ts-expect-error -- not a row of the table
     const unknown: RouteId = "GET /api/nope";
     const named: RouteResponse<"GET /api/pull"> = {} as PullDetailView;
-    const unnamed: RouteResponse<"POST /api/control"> = {} as NotYetNamed;
-    expect([known, unknown, named, unnamed]).toHaveLength(4);
+    const command: RouteResponse<"POST /api/control"> = {} as ControlResult;
+    const overview: RouteResponse<"GET /api/loops"> = {} as DashboardOverview;
+    const stream: RouteResponse<"GET /api/stream"> = {} as NotJson;
+    expect([known, unknown, named, command, overview, stream]).toHaveLength(6);
   });
 });
 
@@ -46,10 +48,11 @@ describe("dispatchRoute", () => {
   it("decodes segments and resolves the loop from the path", async () => {
     const world: RouteWorld<{ who: string }> = {
       ...worldOf(FALL_THROUGH),
-      "GET /api/loops/<loop>/output": ({ params, loop }) => ({ body: { params, loop } }),
+      // The output row is not JSON, so the handler answers a string.
+      "GET /api/loops/<loop>/output": ({ params, loop }) => ({ body: JSON.stringify({ params, loop }) }),
     };
     const result = await dispatchRoute(world, request("GET", "/api/loops/a%20b/output"));
-    expect(result).toEqual({ kind: "answer", status: 200, headers: {}, body: { params: { loop: "a b" }, loop: "a b" } });
+    expect(result).toEqual({ kind: "answer", status: 200, headers: {}, body: JSON.stringify({ params: { loop: "a b" }, loop: "a b" }) });
   });
 
   it("resolves the loop from the query on a `?loop=` row", async () => {
@@ -92,10 +95,13 @@ describe("dispatchRoute", () => {
   it("calls the handler with the world's context and defaults the status to 200", async () => {
     const world: RouteWorld<{ who: string }> = {
       ...worldOf(NOT_SERVED),
-      "POST /api/control": async ({ context, row }) => ({ headers: { "x-who": context.who }, body: routeIdOf(row) }),
+      "POST /api/control": async ({ context, row }) => ({
+        headers: { "x-who": context.who, "x-row": routeIdOf(row) },
+        body: {} as ControlResult,
+      }),
     };
     const result = await dispatchRoute(world, request("POST", "/api/control"));
-    expect(result).toEqual({ kind: "answer", status: 200, headers: { "x-who": "test" }, body: "POST /api/control" });
+    expect(result).toEqual({ kind: "answer", status: 200, headers: { "x-who": "test", "x-row": "POST /api/control" }, body: {} });
   });
 
   it("passes a handler's own status through", async () => {
@@ -128,7 +134,7 @@ describe("dispatchRoute", () => {
 });
 
 describe("RouteWorld at compile time", () => {
-  it("refuses a world missing a row and a named row's wrong body", () => {
+  it("refuses a world missing a row and a row's wrong body", () => {
     const { "GET /api/pull": _dropped, ...missing } = worldOf(FALL_THROUGH);
     // @ts-expect-error -- "GET /api/pull" has no decision
     const incomplete: RouteWorld<{ who: string }> = missing;
@@ -138,6 +144,10 @@ describe("RouteWorld at compile time", () => {
       "GET /api/pull": () => ({ body: { nope: 1 } }),
       // @ts-expect-error -- GET /api/pull/diff answers a PullDiffView
       "GET /api/pull/diff": () => ({ body: { nope: 1 } }),
+      // @ts-expect-error -- POST /api/control answers a ControlResult
+      "POST /api/control": () => ({ body: { nope: 1 } }),
+      // @ts-expect-error -- GET /api/stream answers no JSON: a string, a stream or no body
+      "GET /api/stream": () => ({ body: { nope: 1 } }),
     };
     expect([_dropped, incomplete, wrongBody]).toHaveLength(3);
   });

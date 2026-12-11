@@ -86,8 +86,8 @@ const ALLOWED: Record<string, string[]> = {
   "contracts.ts": [],
   // The command body parsers: the remote function imports them too, so they reach nothing but the contracts.
   "command-requests.ts": ["./contracts"],
-  // The route index: the remote function imports it and the UI's browser bundle will, so it reaches only the contracts, the parser leaf and the overview projection.
-  "route-table.ts": ["./command-requests", "./contracts", "./overview"],
+  // The route index: the remote function imports it and the UI's browser bundle will, so it reaches only the contracts, the parser leaf, the overview projection and the lineup's contracts, a leaf it imports for its types only (pinned below).
+  "route-table.ts": ["../lineup/contracts", "./command-requests", "./contracts", "./overview"],
   // The local route world (#350) and its feature groups: decisions over the
   // route table only; the PR tab's group holds the one adapter it calls.
   "local-world.ts": ["./agents-group", "./automations-group", "./chat-group", "./claude-accounts-group", "./connectors-group", "./control-group", "./doctor-group", "./evals-group", "./host-settings-group", "./intake-group", "./jav-group", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./ticket-detail-group", "./route-table"],
@@ -512,6 +512,18 @@ describe("the GUI imports no ralph TypeScript", () => {
     // this file still green. Every other reach-across here is pinned by a
     // positive assertion; this is that assertion.
     expect(importsOf(readFileSync(join(HERE, "..", "records/learnings.ts"), "utf8"))).toEqual([]);
+  });
+
+  it("pins that the route table takes the lineup's contracts for their types only", () => {
+    // `../lineup/contracts` is allow-listed for `route-table.ts` because the
+    // import is erased: the module has runtime exports (`isRecord`,
+    // `lineupIssues`, …) that must not ride into the Vercel function or the
+    // browser bundle. The allow-list checks specifiers, not `import type`, so
+    // this does; and the leaf itself must keep importing nothing (#299).
+    const imports = [...source("route-table.ts").matchAll(/^import\s+(type\s+)?[^;]*?from\s+["']\.\.\/lineup\/contracts["']/gm)];
+    expect(imports).toHaveLength(1);
+    expect(imports[0]![1]).toBe("type ");
+    expect(importsOf(readFileSync(join(HERE, "..", "lineup/contracts.ts"), "utf8"))).toEqual([]);
   });
 
   it("does not cross the process boundary by import", () => {
