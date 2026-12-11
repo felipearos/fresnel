@@ -10,6 +10,7 @@ import {
   type GateOutcome,
   type GateWorld,
   type PollAnswer,
+  type PollContext,
 } from "./gate-runner";
 
 // In process: a fake clock that moves only when the runner naps, so an
@@ -28,6 +29,8 @@ interface Fake {
   err: string[];
   naps: number[];
   polls: () => number;
+  /** The context each poll was called with, in order. */
+  contexts: PollContext[];
 }
 
 /**
@@ -48,6 +51,7 @@ function fake(
   const out: string[] = [];
   const err: string[] = [];
   const naps: number[] = [];
+  const contexts: PollContext[] = [];
   const world: GateWorld = {
     now: () => new Date(clock),
     nap: async (seconds) => {
@@ -65,7 +69,8 @@ function fake(
   const gate: GateDefinition = {
     name: NAME,
     defaultPollSeconds: 300,
-    poll: async () => {
+    poll: async (context) => {
+      contexts.push(context);
       asked += 1;
       const step = script[asked - 1];
       if (step === undefined) {
@@ -77,7 +82,7 @@ function fake(
       return step;
     },
   };
-  return { world, gate, out, err, naps, polls: () => asked };
+  return { world, gate, out, err, naps, polls: () => asked, contexts };
 }
 
 const idle = (reason = IDLE, waitSeconds?: number): PollAnswer =>
@@ -205,6 +210,80 @@ describe("secret re-read", () => {
   });
 });
 
+describe("hold hand-backs (#771)", () => {
+  const HELD = "frontier ticket #42 held since 2026-12-08T10:00:00Z (3h)";
+
+  it("ends a blocking wait on a spent hold budget after idle polls, without sleeping after it", async () => {
+    const f = fake([idle(), idle(), { kind: "hold-budget", held: HELD }]);
+    expect(await finish(f, [])).toBe(0);
+    expect(f.out).toEqual([
+      `reviewer-gate: ${IDLE} at 2026-12-08T12:00:00Z — waiting 300s (poll 1, idle 0s)`,
+      `reviewer-gate: ${IDLE} at 2026-12-08T12:05:00Z — waiting 300s (poll 2, idle 5m)`,
+      `reviewer-gate: hold budget spent — ${HELD} — after poll 3`,
+    ]);
+    // Two idle intervals slept, none after the answering poll.
+    expect(f.naps.reduce((a, b) => a + b, 0)).toBe(600);
+    expect(f.polls()).toBe(3);
+  });
+
+  it("words the budget line with the resumed poll count", async () => {
+    const since = String(START.getTime() / 1000 - 600);
+    const f = fake([{ kind: "hold-budget", held: HELD }], {
+      env: { RALPH_GATE_POLLS: "5", RALPH_GATE_WAITING_SINCE: since },
+    });
+    expect(await finish(f, [])).toBe(0);
+    expect(f.out).toEqual([`reviewer-gate: hold budget spent — ${HELD} — after poll 6`]);
+    expect(f.naps).toEqual([]);
+  });
+
+  it("ends a blocking wait on a released hold", async () => {
+    const f = fake([idle(), { kind: "hold-released", reason: "ticket #42 was closed" }]);
+    expect(await finish(f, [])).toBe(0);
+    expect(f.out.at(-1)).toBe("reviewer-gate: hold released — ticket #42 was closed");
+    expect(f.out).toHaveLength(2);
+  });
+
+  it("ends a single ask on either hand-back, exit 0, poll 1", async () => {
+    const budget = fake([{ kind: "hold-budget", held: HELD }]);
+    expect(await runGate(budget.gate, ["--once"], budget.world)).toEqual({ kind: "hold-budget", held: HELD, poll: 1 });
+    const released = fake([{ kind: "hold-released", reason: "gone" }]);
+    expect(await finish(released, ["--once"])).toBe(0);
+    expect(released.out).toEqual(["reviewer-gate: hold released — gone"]);
+  });
+});
+
+describe("the poll's context", () => {
+  it("counts blocking polls from the resumed first poll, with the argv interval", async () => {
+    const since = String(START.getTime() / 1000 - 600);
+    const f = fake([idle(), idle(), work], { env: { RALPH_GATE_POLLS: "2", RALPH_GATE_WAITING_SINCE: since } });
+    await finish(f, ["60"]);
+    expect(f.contexts).toEqual([
+      { once: false, poll: 3, intervalSeconds: 60 },
+      { once: false, poll: 4, intervalSeconds: 60 },
+      { once: false, poll: 5, intervalSeconds: 60 },
+    ]);
+  });
+
+  it("counts a fresh wait from 1 with the default interval", async () => {
+    const f = fake([idle(), work]);
+    await finish(f, []);
+    expect(f.contexts).toEqual([
+      { once: false, poll: 1, intervalSeconds: 300 },
+      { once: false, poll: 2, intervalSeconds: 300 },
+    ]);
+  });
+
+  it("tells a single ask it is one, at poll 1, whatever the resumed count", async () => {
+    const env = { RALPH_GATE_POLLS: "5", RALPH_GATE_WAITING_SINCE: String(START.getTime() / 1000) };
+    const withArgv = fake([work], { env });
+    await finish(withArgv, ["--once", "90"]);
+    expect(withArgv.contexts).toEqual([{ once: true, poll: 1, intervalSeconds: 90 }]);
+    const byDefault = fake([work]);
+    await finish(byDefault, ["--once"]);
+    expect(byDefault.contexts).toEqual([{ once: true, poll: 1, intervalSeconds: 300 }]);
+  });
+});
+
 describe("a single ask (--once)", () => {
   it("reports work, exit 0", async () => {
     const f = fake([work]);
@@ -267,6 +346,14 @@ describe("outcome lines and statuses", () => {
     expect(exitStatus({ kind: "control" })).toBe(0);
     expect(exitStatus({ kind: "orphaned", pid: 1 })).toBe(0);
     expect(exitStatus({ kind: "secret-reread", waitSeconds: 1, poll: 1 })).toBe(0);
+    expect(outcomeLine(NAME, { kind: "hold-budget", held: "frontier ticket #42 held since 2026-12-08T10:00:00Z (3h)", poll: 7 })).toBe(
+      "reviewer-gate: hold budget spent — frontier ticket #42 held since 2026-12-08T10:00:00Z (3h) — after poll 7",
+    );
+    expect(outcomeLine(NAME, { kind: "hold-released", reason: "ticket #42 was closed", poll: 2 })).toBe(
+      "reviewer-gate: hold released — ticket #42 was closed",
+    );
+    expect(exitStatus({ kind: "hold-budget", held: "h", poll: 1 })).toBe(0);
+    expect(exitStatus({ kind: "hold-released", reason: "r", poll: 1 })).toBe(0);
   });
 });
 
@@ -332,6 +419,17 @@ describe("the outcome file (#316)", () => {
     );
     expect(outcomeFileText(NAME, { kind: "secret-reread", waitSeconds: -3, poll: 1 })).toContain("\nwait=0\n");
     expect(outcomeFileText(NAME, { kind: "broken", reason: "config unreadable" })).toBeNull();
+  });
+
+  it("writes both hold hand-backs exactly, flattening a multi-line reason", () => {
+    expect(outcomeFileText(NAME, { kind: "hold-budget", held: "frontier ticket #42 held since 2026-12-08T10:00:00Z (3h)", poll: 6 })).toBe(
+      "version=1\ngate=reviewer-gate\noutcome=hold-budget\nreason=frontier ticket #42 held since 2026-12-08T10:00:00Z (3h)\npoll=6\nend\n",
+    );
+    expect(outcomeFileText(NAME, { kind: "hold-released", reason: "ticket #42 was closed", poll: 2 })).toBe(
+      "version=1\ngate=reviewer-gate\noutcome=hold-released\nreason=ticket #42 was closed\npoll=2\nend\n",
+    );
+    expect(outcomeFileText(NAME, { kind: "hold-budget", held: "a\nb", poll: 1 })).toContain("\nreason=a b\npoll=1\n");
+    expect(outcomeFileText(NAME, { kind: "hold-released", reason: "a\r\n\nb", poll: 1 })).toContain("\nreason=a b\npoll=1\n");
   });
 
   it("flattens a multi-line case or reason to one line", () => {
