@@ -252,6 +252,7 @@ const NOT_FORM_EDITED: Record<string, string> = {
   loops: "the roster, edited by the Agents page",
   plugins: "plugin wiring, edited in the config file",
   executorGuard: "permission rails, edited in the config file",
+  prodExplain: "names the read-only production secret the prod-explain broker reads; the credential stays on the host",
   ciDoctor: "role config, edited in the config file",
   prMedic: "role config, edited in the config file",
   clerk: "role config, edited in the config file",
