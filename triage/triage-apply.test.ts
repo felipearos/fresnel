@@ -229,6 +229,32 @@ describe("release", () => {
     await release(plan, { labels: new Set() }, deps, 0);
     expect(calls.some((call) => call.includes("--remove-label"))).toBe(false);
   });
+
+  it("takes the claim off every batch-mate still carrying it, once, and reports a failure", async () => {
+    const batchPlan = {
+      ...plan,
+      ops: [{ op: "remove-label" as const, opId: "r1", issue: 14, label: "tessa-wip" }],
+    };
+    const { calls, sleeps, deps } = harness((args) =>
+      args[1] === "edit" && args[2] === "15" ? { ok: false, stdout: "", stderr: "HTTP 500" } : ok(""),
+    );
+    const problems = await release(batchPlan, { labels: new Set(["tessa-wip"]) }, deps, 7, [
+      { number: 13, labels: new Set(["tessa-wip"]) },
+      // Already removed by the plan's own op: a second removal would 404.
+      { number: 14, labels: new Set(["tessa-wip"]) },
+      { number: 15, labels: new Set(["tessa-wip", "spec"]) },
+      // Never carried this loop's claim.
+      { number: 16, labels: new Set(["rafa-wip"]) },
+    ]);
+    const removals = calls.filter((call) => call.includes("--remove-label"));
+    expect(removals).toEqual([
+      ["issue", "edit", "12", "--remove-label", "tessa-wip"],
+      ["issue", "edit", "13", "--remove-label", "tessa-wip"],
+      ["issue", "edit", "15", "--remove-label", "tessa-wip"],
+    ]);
+    expect(sleeps.slice(0, 3)).toEqual([7, 7, 7]);
+    expect(problems).toEqual(["could not remove tessa-wip from #15: HTTP 500"]);
+  });
 });
 
 describe("the CLI refuses before it writes", () => {

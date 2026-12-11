@@ -43,6 +43,7 @@ import { roleLabels, javDifficultyLabels } from "../loop/preflight";
 import { loopsWithRole } from "../models/roster";
 import { formatTriageMarker, triageBodyHash } from "./triage-marker";
 import type { IssueComment } from "../claims/block-reason";
+import { leasePathFromGit, readLeaseStore, unitLeasesOf } from "../claims/claim-lease";
 import { createTracker, TrackerUnavailableError, type Tracker } from "../tracker/index";
 import { applySteps, restoreBodies, type ApplyIo, type IssueState } from "./apply";
 import { carriesOpMarker, opMarker } from "./body";
@@ -358,7 +359,13 @@ async function main(argv: string[]): Promise<number> {
     );
   }
 
-  const releaseProblems = await release(plan, tickets.get(plan.unit) ?? null);
+  const releaseProblems = await release(
+    plan,
+    tickets.get(plan.unit) ?? null,
+    io,
+    writeSpacingMs(),
+    batchMatesOf(plan.unit, tickets),
+  );
   if (verdict === "inconclusive") {
     // Said out loud rather than silently treated as green: the writes stand,
     // but nothing has confirmed the backlog still reads.
@@ -401,7 +408,7 @@ async function applyKeyed(
       tracker,
       rules: { scopeLabel, apps: config.appLabels ?? null, loop: process.env.RALPH_LOOP_NAME?.trim() || null, autoReady: triageRules(config).autoReady },
       dryRun: flags.dryRun,
-      releaseLease: (unit) => void run("bun", [harnessPath("claims/claim-lease.ts"), "release", String(unit)]),
+      releaseLease: (unit) => void run("bun", [harnessPath("claims/claim-lease.ts"), "release", String(unit), "--unit"]),
       sleep: io.sleep,
       spacingMs: writeSpacingMs(),
     });
@@ -433,7 +440,36 @@ async function applyKeyed(
 }
 
 /**
- * The last three writes: the claim label comes off, the lease is released, and
+ * The other tickets this run's unit claimed, read from the lease store each
+ * claim wrote (#282), with the labels the census saw on them.
+ *
+ * Empty on any fault — no run or loop in the environment, an unreadable store:
+ * the unit's own release still runs, and a mate's lease still lapses on its TTL,
+ * where a throw here would leave the marker unwritten (house rule 1).
+ */
+function batchMatesOf(
+  unit: number,
+  tickets: ReadonlyMap<number, { labels: ReadonlySet<string> }>,
+): { number: number; labels: ReadonlySet<string> }[] {
+  const run = process.env.RALPH_RUN_ID?.trim();
+  const loop = process.env.RALPH_LOOP_NAME?.trim();
+  if (!run || !loop) return [];
+  try {
+    return unitLeasesOf(readLeaseStore(leasePathFromGit()), unit, { run, loop })
+      .map((lease) => lease.issue)
+      .filter((issue) => issue !== unit)
+      .flatMap((issue) => {
+        const ticket = tickets.get(issue);
+        return ticket === undefined ? [] : [{ number: issue, labels: ticket.labels }];
+      });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The last three writes: the claim label comes off every ticket of the unit,
+ * the unit's leases are released, and
  * the marker comment records the decision.
  *
  * The marker goes LAST and carries the hash of the body as this apply left it.
@@ -446,21 +482,34 @@ export async function release(
   unit: { labels: ReadonlySet<string> } | null,
   deps: ApplyIo = io,
   spacing: number = writeSpacingMs(),
+  batchMates: readonly { number: number; labels: ReadonlySet<string> }[] = [],
 ): Promise<string[]> {
   const problems: string[] = [];
   const wip = `${plan.loop}-wip`;
-  if (unit !== null && unit.labels.has(wip)) {
-    const removed = await deps.gh(["issue", "edit", String(plan.unit), "--remove-label", wip]);
+  // A mate whose `-wip` the plan already removed is skipped: the census label
+  // predates the apply, and `gh` fails removing a label that is not there.
+  const removedByPlan = new Set(
+    plan.ops.flatMap((op) => (op.op === "remove-label" && op.label === wip ? [op.issue] : [])),
+  );
+  const claimed = [
+    ...(unit !== null && unit.labels.has(wip) ? [plan.unit] : []),
+    ...batchMates
+      .filter((mate) => mate.number !== plan.unit && mate.labels.has(wip) && !removedByPlan.has(mate.number))
+      .map((mate) => mate.number),
+  ];
+  for (const issue of claimed) {
+    const removed = await deps.gh(["issue", "edit", String(issue), "--remove-label", wip]);
     // Reported rather than swallowed: a `-wip` still on the issue is a claim
     // nobody holds, and the frontier hides the ticket from every loop.
-    if (!removed.ok) problems.push(`could not remove ${wip} from #${plan.unit}: ${removed.stderr.trim()}`);
+    if (!removed.ok) problems.push(`could not remove ${wip} from #${issue}: ${removed.stderr.trim()}`);
     await deps.sleep(spacing);
   }
   // Best effort, and deliberately not fatal: the lease has a TTL, so a failed
   // release costs the next claimant a wait, where a failed RELEASE that aborted
   // the apply would leave the `-wip` off and the marker unwritten. Not routed
   // through `deps`, because it is not a GitHub write.
-  run("bun", [harnessPath("claims/claim-lease.ts"), "release", String(plan.unit)]);
+  // `--unit` drops every lease the unit's claim wrote, not only its own.
+  run("bun", [harnessPath("claims/claim-lease.ts"), "release", String(plan.unit), "--unit"]);
 
   const body = await deps.gh(["issue", "view", String(plan.unit), "--json", "body", "--jq", ".body"]);
   const labels = await deps.gh(["issue", "view", String(plan.unit), "--json", "labels", "--jq", ".labels[].name"]);

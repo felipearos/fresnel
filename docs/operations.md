@@ -3285,8 +3285,11 @@ The tool is the one place the rules live:
   changed is restored and the tool exits 6; a created issue is not restorable,
   which is why its op marker goes above the first heading rather than inside
   the last section. A throttled or unrunnable check reverts nothing and is
-  reported as unverified. Then the `<loop>-wip` comes off, the lease is
-  released, and the marker comment lands.
+  reported as unverified. Then the `<loop>-wip` comes off every ticket of the
+  unit (a batch-mate the plan already unlabelled is left alone), every lease
+  the unit's claim wrote is released (`claims/claim-lease.ts release <unit>
+  --unit`, the tickets read from the lease store under this run and loop), and
+  the marker comment lands.
 
 A refusal writes nothing at all. Exit codes: 0 applied, 1 a write failed,
 3 refused, 6 reverted, 64 usage, 75 rate limited.
