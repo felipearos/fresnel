@@ -222,6 +222,30 @@ export function withLeaseStoreLock<T>(path: string, critical: () => T): T | unde
   try { return critical(); } finally { closeSync(fd); try { unlinkSync(lock); } catch {} }
 }
 
+/**
+ * `withLeaseStoreLock`, waiting a bounded while for the lock to come free.
+ *
+ * For `release`, whose caller runs it once and moves on: the lock is the one
+ * every loop's `--take-one` holds for its whole walk (ten live reads and ten
+ * label writes for a routing batch), so a single try routinely meets it held,
+ * and a release lost that way left a whole unit's leases renewed by the
+ * heartbeat behind tickets whose `-wip` had already come off (#282). Bounded,
+ * so a lock left by a crashed process costs a wait, never a hang.
+ */
+export function withLeaseStoreLockWaiting<T>(
+  path: string,
+  critical: () => T,
+  options: { attempts?: number; waitMs?: number } = {},
+): T | undefined {
+  const attempts = options.attempts ?? 75;
+  const waitMs = options.waitMs ?? 200;
+  for (let attempt = 1; ; attempt++) {
+    const outcome = withLeaseStoreLock(path, critical);
+    if (outcome !== undefined || attempt >= attempts) return outcome;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+  }
+}
+
 export interface LeaseClaimInput {
   issue: number;
   run: string;
@@ -659,7 +683,7 @@ async function main(): Promise<void> {
     const issue = Number(process.argv[3]);
     if (!Number.isInteger(issue) || issue <= 0) throw new Error("release needs an issue number");
     if (process.argv.includes("--unit")) {
-      const released = withLeaseStoreLock(path, () => {
+      const released = withLeaseStoreLockWaiting(path, () => {
         const result = releaseUnit(readLeaseStore(path), issue, { run, loop });
         if (result.released.length > 0) writeLeaseStore(path, result.store);
         return result.released;
@@ -669,7 +693,7 @@ async function main(): Promise<void> {
       for (const each of released) console.log(`claim-lease: released #${each}`);
       return;
     }
-    const outcome = withLeaseStoreLock(path, () => {
+    const outcome = withLeaseStoreLockWaiting(path, () => {
       const result = releaseLease(readLeaseStore(path), issue, { run, loop });
       if (result.released) writeLeaseStore(path, result.store);
       return result.released;

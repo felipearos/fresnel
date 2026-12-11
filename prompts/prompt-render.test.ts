@@ -474,6 +474,17 @@ describe('rendering for Loggd', () => {
     expect(out).toContain('Never run it bare: a bare run assigns every READY NOW ticket to the project\'s owner');
   });
 
+  // #282: the batch's other claims hung on the model's plan and on a hand-run
+  // lease release; the apply releases every one of them now, so the triager is
+  // told so and no longer told to do it by hand.
+  it('tells the triager its whole batch is released for it', () => {
+    const triager = render(null, project, ['--role', 'triager']);
+    expect(triager.status, triager.stderr).toBe(0);
+    const out = triager.stdout.replace(/\s+/g, ' ');
+    expect(out).toContain("**A batch's claims are released for you.**");
+    expect(out).not.toContain('claim-lease.ts" release <n>');
+  });
+
   // #424: once a medic adopts a dead loop's PR, the owner's iteration is the
   // last fence when the gate could not read the PRs — so it must see labels
   // and be told to leave the PR, its claim and its branch alone.

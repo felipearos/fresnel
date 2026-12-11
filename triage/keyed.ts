@@ -56,6 +56,12 @@ export interface KeyedApplyDeps {
   dryRun: boolean;
   /** The claim lease's release. Best effort: the lease has a TTL. */
   releaseLease: (unit: number) => void;
+  /**
+   * The other tickets this run's unit claimed (#282), read from the lease
+   * store. Their `-wip` comes off here too, so the release does not hang on
+   * the model's plan. Absent or empty for a unit of one.
+   */
+  batchMates?: readonly number[];
   sleep: (ms: number) => Promise<void>;
   spacingMs: number;
 }
@@ -224,6 +230,18 @@ export async function applyKeyedPlan(plan: TriagePlan, deps: KeyedApplyDeps): Pr
         // Reported rather than swallowed: a `-wip` still on the issue is a claim
         // nobody holds, and the frontier hides the ticket from every loop.
         problems.push(`could not remove ${wip} from ${tracker.ref(plan.unit)}: ${messageOf(error)}`);
+      }
+    }
+    // Each mate is read before its removal: a label that is not there is not
+    // a write to make, and a failure is reported like the unit's own.
+    for (const mate of deps.batchMates ?? []) {
+      if (mate === plan.unit) continue;
+      try {
+        const held = await tracker.issue(mate);
+        if (held.labels.includes(wip)) await write(() => tracker.removeLabels(mate, [wip]));
+      } catch (error) {
+        if (error instanceof TrackerUnavailableError) throw error;
+        problems.push(`could not remove ${wip} from ${tracker.ref(mate)}: ${messageOf(error)}`);
       }
     }
     // Best effort, and deliberately not fatal: the lease has a TTL, where an

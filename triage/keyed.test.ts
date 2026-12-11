@@ -96,6 +96,26 @@ describe("applyKeyedPlan: propose", () => {
     expect(released).toEqual([UNIT]);
   });
 
+  it("takes the claim off every batch-mate still carrying it (#282)", async () => {
+    const tracker = createFakeTracker({
+      kind: "linear",
+      key: "AND",
+      issues: [
+        { number: UNIT, body: REPORT, labels: ["slack-intake", SCOPE, `${LOOP}-wip`] },
+        { number: UNIT + 1, body: "another", labels: [SCOPE, `${LOOP}-wip`] },
+        { number: UNIT + 2, body: "a third", labels: [SCOPE, "rafa-wip"] },
+      ],
+    });
+    const { deps } = depsFor(tracker, { batchMates: [UNIT, UNIT + 1, UNIT + 2] });
+
+    const result = await applyKeyedPlan(proposePlan(), deps);
+
+    expect(result).toMatchObject({ outcome: "applied", problem: null });
+    expect(tracker.issues.get(UNIT + 1)!.labels).not.toContain(`${LOOP}-wip`);
+    // Another loop's claim is never this release's to take.
+    expect(tracker.issues.get(UNIT + 2)!.labels).toContain("rafa-wip");
+  });
+
   it("labels it ready-for-agent under autoReady", async () => {
     const tracker = fakeWith();
     const { deps } = depsFor(tracker, { rules: { scopeLabel: SCOPE, apps: APP_LABELS, loop: LOOP, autoReady: true } });

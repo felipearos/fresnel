@@ -4105,6 +4105,16 @@ an expired lease is still offered even with no label on the issue, and a store
 that will not parse falls back to offering the ticket rather than fencing every
 loop off every candidate.
 
+A run holds one **unit** at a time, not one ticket (#282). A triager's routing
+batch is claimed one ticket after another, and each lease records the ticket
+the unit is named by; claiming the next unit ends the run's other leases, but
+never those of the unit it is claiming, and the heartbeat renews every lease of
+the unit the run is working. `bun ~/ralph/claims/claim-lease.ts release <n>`
+drops this run's lease on `<n>`; with `--unit` it drops every lease of the unit
+`<n>` names, which is how `triage-apply.ts` releases a whole batch. Both wait a
+bounded while (about 15 seconds) for the claim lock a `--take-one` may be
+holding, then fail with "the lease store was locked; try again".
+
 A role also declares its **intake**: which command the supervisor runs to decide
 whether to spend an iteration, and which of the frontier's buckets that
 iteration may claim from. `--intake-gate-of <loop>` prints the first — a coder's

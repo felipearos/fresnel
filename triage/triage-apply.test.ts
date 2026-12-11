@@ -192,12 +192,19 @@ describe("release", () => {
     return { calls, sleeps, deps };
   };
   const ok = (stdout = ""): GhResult => ({ ok: true, stdout, stderr: "" });
+  // Never the real CLI: it would release this checkout's own leases under the
+  // RALPH_RUN_ID the suite inherits.
+  const released: number[] = [];
+  const leasesReleased = (unit: number) => {
+    released.push(unit);
+    return { ok: true, stderr: "" };
+  };
 
   it("takes the claim off, paces the writes, and leaves one marker carrying the op id", async () => {
     const { calls, sleeps, deps } = harness((args) =>
       args[4] === "comments" ? ok("") : args[4] === "body" ? ok("the body") : args[4] === "labels" ? ok("spec\n") : ok(),
     );
-    const problems = await release(plan, { labels: new Set(["tessa-wip"]) }, deps, 1500);
+    const problems = await release(plan, { labels: new Set(["tessa-wip"]) }, deps, 1500, [], leasesReleased);
     expect(problems).toEqual([]);
     expect(calls[0]).toEqual(["issue", "edit", "12", "--remove-label", "tessa-wip"]);
     const comment = calls.find((call) => call[1] === "comment")!;
@@ -211,7 +218,7 @@ describe("release", () => {
     const { calls, deps } = harness((args) =>
       args[4] === "comments" ? ok("older text <!-- ralph:triage-op id=release-2 -->") : ok(),
     );
-    const problems = await release(plan, null, deps, 0);
+    const problems = await release(plan, null, deps, 0, [], leasesReleased);
     expect(problems).toEqual([]);
     expect(calls.some((call) => call[1] === "comment")).toBe(false);
   });
@@ -220,13 +227,13 @@ describe("release", () => {
     const { deps } = harness((args) =>
       args[1] === "edit" ? { ok: false, stdout: "", stderr: "HTTP 500" } : ok(""),
     );
-    const problems = await release(plan, { labels: new Set(["tessa-wip"]) }, deps, 0);
+    const problems = await release(plan, { labels: new Set(["tessa-wip"]) }, deps, 0, [], leasesReleased);
     expect(problems[0]).toContain("could not remove tessa-wip");
   });
 
   it("leaves a claim it does not carry alone", async () => {
     const { calls, deps } = harness(() => ok(""));
-    await release(plan, { labels: new Set() }, deps, 0);
+    await release(plan, { labels: new Set() }, deps, 0, [], leasesReleased);
     expect(calls.some((call) => call.includes("--remove-label"))).toBe(false);
   });
 
@@ -245,7 +252,7 @@ describe("release", () => {
       { number: 15, labels: new Set(["tessa-wip", "spec"]) },
       // Never carried this loop's claim.
       { number: 16, labels: new Set(["rafa-wip"]) },
-    ]);
+    ], leasesReleased);
     const removals = calls.filter((call) => call.includes("--remove-label"));
     expect(removals).toEqual([
       ["issue", "edit", "12", "--remove-label", "tessa-wip"],
@@ -254,6 +261,21 @@ describe("release", () => {
     ]);
     expect(sleeps.slice(0, 3)).toEqual([7, 7, 7]);
     expect(problems).toEqual(["could not remove tessa-wip from #15: HTTP 500"]);
+    expect(released.at(-1)).toBe(12);
+  });
+
+  it("leaves the unit's own claim alone when the plan already took it off", async () => {
+    const own = { ...plan, ops: [{ op: "remove-label" as const, opId: "r1", issue: 12, label: "tessa-wip" }] };
+    const { calls, deps } = harness(() => ok(""));
+    const problems = await release(own, { labels: new Set(["tessa-wip"]) }, deps, 0, [], leasesReleased);
+    expect(calls.some((call) => call.includes("--remove-label"))).toBe(false);
+    expect(problems).toEqual([]);
+  });
+
+  it("reports a unit whose leases could not be released", async () => {
+    const { deps } = harness(() => ok(""));
+    const problems = await release(plan, null, deps, 0, [], () => ({ ok: false, stderr: "claim-lease: the lease store was locked; try again\n" }));
+    expect(problems).toEqual(["could not release the leases of #12's unit: claim-lease: the lease store was locked; try again"]);
   });
 });
 

@@ -409,6 +409,7 @@ async function applyKeyed(
       rules: { scopeLabel, apps: config.appLabels ?? null, loop: process.env.RALPH_LOOP_NAME?.trim() || null, autoReady: triageRules(config).autoReady },
       dryRun: flags.dryRun,
       releaseLease: (unit) => void run("bun", [harnessPath("claims/claim-lease.ts"), "release", String(unit), "--unit"]),
+      batchMates: batchMatesOf(plan.unit, null).map((mate) => mate.number),
       sleep: io.sleep,
       spacingMs: writeSpacingMs(),
     });
@@ -439,6 +440,10 @@ async function applyKeyed(
   return report(body, flags, result.problem === null ? summary : `${summary}\n  - ${result.problem}`);
 }
 
+/** Release every lease of `unit` this run holds, through the CLI. Not a GitHub write. */
+const releaseUnitLeases = (unit: number): { ok: boolean; stderr: string } =>
+  run("bun", [harnessPath("claims/claim-lease.ts"), "release", String(unit), "--unit"]);
+
 /**
  * The other tickets this run's unit claimed, read from the lease store each
  * claim wrote (#282), with the labels the census saw on them.
@@ -449,16 +454,20 @@ async function applyKeyed(
  */
 function batchMatesOf(
   unit: number,
-  tickets: ReadonlyMap<number, { labels: ReadonlySet<string> }>,
+  // Null on Linear or Jira, which reads each mate's labels from the tracker
+  // itself: the census is GitHub's.
+  tickets: ReadonlyMap<number, { labels: ReadonlySet<string> }> | null,
 ): { number: number; labels: ReadonlySet<string> }[] {
-  const run = process.env.RALPH_RUN_ID?.trim();
-  const loop = process.env.RALPH_LOOP_NAME?.trim();
-  if (!run || !loop) return [];
+  // Read exactly as `claim-lease.ts` reads them, so both name one identity.
+  const runId = process.env.RALPH_RUN_ID;
+  const loop = process.env.RALPH_LOOP_NAME;
+  if (!runId || !loop) return [];
   try {
-    return unitLeasesOf(readLeaseStore(leasePathFromGit()), unit, { run, loop })
+    return unitLeasesOf(readLeaseStore(leasePathFromGit()), unit, { run: runId, loop })
       .map((lease) => lease.issue)
       .filter((issue) => issue !== unit)
       .flatMap((issue) => {
+        if (tickets === null) return [{ number: issue, labels: new Set<string>() }];
         const ticket = tickets.get(issue);
         return ticket === undefined ? [] : [{ number: issue, labels: ticket.labels }];
       });
@@ -483,16 +492,18 @@ export async function release(
   deps: ApplyIo = io,
   spacing: number = writeSpacingMs(),
   batchMates: readonly { number: number; labels: ReadonlySet<string> }[] = [],
+  releaseLeases: (unit: number) => { ok: boolean; stderr: string } = releaseUnitLeases,
 ): Promise<string[]> {
   const problems: string[] = [];
   const wip = `${plan.loop}-wip`;
-  // A mate whose `-wip` the plan already removed is skipped: the census label
+  // A ticket whose `-wip` the plan already removed is skipped, the unit's own
+  // included: the census label
   // predates the apply, and `gh` fails removing a label that is not there.
   const removedByPlan = new Set(
     plan.ops.flatMap((op) => (op.op === "remove-label" && op.label === wip ? [op.issue] : [])),
   );
   const claimed = [
-    ...(unit !== null && unit.labels.has(wip) ? [plan.unit] : []),
+    ...(unit !== null && unit.labels.has(wip) && !removedByPlan.has(plan.unit) ? [plan.unit] : []),
     ...batchMates
       .filter((mate) => mate.number !== plan.unit && mate.labels.has(wip) && !removedByPlan.has(mate.number))
       .map((mate) => mate.number),
@@ -508,8 +519,12 @@ export async function release(
   // release costs the next claimant a wait, where a failed RELEASE that aborted
   // the apply would leave the `-wip` off and the marker unwritten. Not routed
   // through `deps`, because it is not a GitHub write.
-  // `--unit` drops every lease the unit's claim wrote, not only its own.
-  run("bun", [harnessPath("claims/claim-lease.ts"), "release", String(plan.unit), "--unit"]);
+  // `--unit` drops every lease the unit's claim wrote, not only its own. A
+  // failure is said rather than swallowed: the labels above are already off,
+  // and leases left behind them read as held to every coder for the rest of
+  // this run.
+  const leases = releaseLeases(plan.unit);
+  if (!leases.ok) problems.push(`could not release the leases of #${plan.unit}'s unit: ${leases.stderr.trim() || "claim-lease.ts failed"}`);
 
   const body = await deps.gh(["issue", "view", String(plan.unit), "--json", "body", "--jq", ".body"]);
   const labels = await deps.gh(["issue", "view", String(plan.unit), "--json", "labels", "--jq", ".labels[].name"]);
