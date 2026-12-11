@@ -3649,7 +3649,9 @@ while [ "$i" -lt "$MAX" ]; do
   fi
   # A pr-medic's case is an operator's pull request, which its gate has already
   # claimed: `operator PR #<n> on <branch> — <reason>` (`pr-medic/gate.ts`'s
-  # `caseText`). The number and the reason (`red: <checks>`, `conflicting`, or
+  # `caseText`). Its gate describes it in fields since #321 (`intake.pr`,
+  # `intake.reason`, `watch_pr`); the patterns below serve a gate run without
+  # an outcome file. The number and the reason (`red: <checks>`, `conflicting`, or
   # both) go to the session as fields of their own, so its prompt reads them
   # rather than parsing prose. Matched on the branch being one word, which git
   # guarantees, so a reason holding anything at all reads back whole. Empty for
