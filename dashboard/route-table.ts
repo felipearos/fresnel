@@ -856,7 +856,7 @@ export interface RouteRefusal {
   status: number;
   headers?: Record<string, string>;
   error: string;
-  /** Said beside `error` when the surface's refusals carry one (the chat's `{ error, message }`). */
+  /** Said beside `error` when the surface's refusals carry one, answered as `{ error, message }` (the chat's, and the control route's 4xx). */
   message?: string;
 }
 

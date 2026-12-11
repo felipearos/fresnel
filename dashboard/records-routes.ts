@@ -17,7 +17,7 @@
  */
 import type { Dashboard, HistoryView, MarkReadResult, NotificationFeed, NotificationsView } from "./contracts";
 import { ControlRouteError, json, parseMarkRead, readBody } from "./command-requests";
-import { targetFor } from "./control-routes";
+import { targetFor } from "./control-group";
 import type { RecordsAdapter } from "./records-adapter";
 import { parseAlertQuery } from "./alert-filter";
 import { historyView, mergeFeeds, notificationFeed, RECENT_LIMIT } from "./records";
