@@ -526,6 +526,84 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     expect(problems).toEqual([]);
   });
 
+  // The save below changes the shared world's models.json; the reset test after
+  // this one throws that world away, so no later test reads the saved lineup.
+  it("keeps a lineup edit across closing the sheet, then saves it, in the kitchen-sink project", async () => {
+    const target = shared!.page;
+    await target.goto(`${origin}/p/${SHOWCASE_ID}/`);
+    expect(await rendered(target)).toBe(true);
+    // A coder of the kitchen-sink roster, read through the demo's own fetch.
+    const loop = await target.evaluate(async (project) => {
+      const response = await fetch(`/api/p/${project}/agents`);
+      if (!response.ok) return null;
+      const body = (await response.json()) as { roster?: { name: string; role: string }[] };
+      return (body.roster ?? []).find((entry) => entry.role === "coder")?.name ?? null;
+    }, SHOWCASE_ID);
+    expect(loop, `the ${SHOWCASE_ID} project has no coder loop`).not.toBeNull();
+    drain(shared!, "before the lineup sheet");
+    const sheet = target.locator('[data-slot="sheet-content"]');
+    // The save bar: its live region holds the change count, the verdict and the saved line.
+    const bar = sheet.locator('[aria-live="polite"]').first();
+    // The executor, not the orchestrator: its save is "Save lineup", not "Save for next start".
+    const model = sheet.getByRole("combobox", { name: "Executor model" });
+    const problems: string[] = [];
+
+    const open = async (): Promise<void> => {
+      const card = target.locator(`[tabindex="0"][aria-label="${loop} actions"]`).first();
+      await expect.poll(() => card.isVisible(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+      await card.click({ button: "right" });
+      await target.getByRole("menuitem", { name: /^Models/ }).click();
+      await expect.poll(() => sheet.isVisible(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+      // The models are asked of the harnesses first: the cell is a Select once they answered.
+      await expect.poll(() => model.isVisible(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+    };
+    const close = async (): Promise<void> => {
+      await target.keyboard.press("Escape");
+      await expect.poll(() => sheet.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+    };
+
+    await open();
+    problems.push(...(await sheetProblems(shared!, `/p/${SHOWCASE_ID}/ lineup editor of ${loop}`)));
+    const before = (await model.innerText()).trim();
+
+    // Another model of the executor's list: the first option that is not the one shown, nor "Other id…".
+    await model.click();
+    const options = target.getByRole("option");
+    await expect.poll(() => options.count(), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(1);
+    const texts = await options.allInnerTexts();
+    const pick = texts.findIndex((text) => text.trim() !== "Other id…" && !text.includes(before));
+    expect(pick, `no other executor model to pick than ${before}: ${texts.join(" | ")}`).toBeGreaterThanOrEqual(0);
+    await options.nth(pick).click();
+    await expect.poll(async () => (await model.innerText()).trim(), { timeout: RENDER_TIMEOUT_MS }).not.toBe(before);
+    const chosen = (await model.innerText()).trim();
+
+    // The bar counts the change, and the preview (after its debounce) calls the draft valid.
+    await expect.poll(() => bar.innerText(), { timeout: RENDER_TIMEOUT_MS }).toContain("1 unsaved change");
+    await expect.poll(() => bar.innerText(), { timeout: RENDER_TIMEOUT_MS }).toContain("Valid");
+
+    // Closing the sheet keeps the draft: reopened, the edit and its count are still there.
+    await close();
+    await open();
+    await expect.poll(() => bar.innerText(), { timeout: RENDER_TIMEOUT_MS }).toContain("1 unsaved change");
+    expect((await model.innerText()).trim()).toBe(chosen);
+
+    // Saved, the bar says so.
+    const save = sheet.getByRole("button", { name: "Save lineup" });
+    await expect.poll(() => save.isEnabled(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+    await save.click();
+    await expect.poll(() => bar.innerText(), { timeout: RENDER_TIMEOUT_MS }).toContain("Saved 1 change at");
+
+    // Reopened after the save: nothing unsaved, and the cell shows the saved model.
+    await close();
+    await open();
+    await expect.poll(() => bar.innerText(), { timeout: RENDER_TIMEOUT_MS }).toContain("No unsaved changes");
+    expect((await model.innerText()).trim()).toBe(chosen);
+    problems.push(...(await sheetProblems(shared!, `/p/${SHOWCASE_ID}/ lineup editor of ${loop}, after the save`)));
+    await close();
+
+    expect(problems).toEqual([]);
+  });
+
   it("resets the demo to a fresh world", async () => {
     const target = shared!.page;
     await target.goto(`${origin}/p/${DEMO_PROJECT_IDS[0]}/`);
