@@ -1,19 +1,10 @@
 /**
- * The rows `server.ts` answers itself (#350): the snapshot and derived reads,
- * the stream and the output. Each is still on the chain.
+ * The one row `server.ts` still answers itself (#350): the projects' health.
+ * The snapshot and derived reads, the stream and the output are decided by
+ * their own groups (#354); this one stays on the chain until its ticket moves it.
  */
 import { FALL_THROUGH, type RouteWorld } from "./route-table";
 
 export const serverGroup = {
-  "GET /api/dashboard": FALL_THROUGH,
-  "GET /api/loops": FALL_THROUGH,
-  "GET /api/stream": FALL_THROUGH,
-  "GET /api/ownership": FALL_THROUGH,
-  "GET /api/frontier": FALL_THROUGH,
-  "GET /api/controls": FALL_THROUGH,
-  "GET /api/loops/<loop>": FALL_THROUGH,
-  "GET /api/loops/<loop>/control": FALL_THROUGH,
-  "GET /api/loops/<loop>/output": FALL_THROUGH,
-  "GET /api/usage": FALL_THROUGH,
   "GET /api/projects/health": FALL_THROUGH,
 } as const satisfies Partial<RouteWorld>;
