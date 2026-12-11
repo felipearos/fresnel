@@ -59,6 +59,11 @@
  * mode. It never reorders the frontier; it only withholds named tickets from
  * the atomic claim.
  *
+ * `--recover <number>` re-leases a ticket a restarted supervisor still holds by
+ * its own `<loop>-wip` label, so another loop cannot reclaim it as a dead
+ * claim once the old run's lease lapses (#275). One JSON line,
+ * `{"number","label","recovered","refusal"}`; see `recoverOwnClaim`.
+ *
  * Both claim paths — this one and the maintainer's bulk claim — write under
  * the lock in `withClaimLock`, which is where the reasoning about concurrent
  * callers lives.
@@ -3911,6 +3916,152 @@ export async function claimByNumberWithLock(
   });
 }
 
+/** The answer to `--recover <n>`: one JSON line, recovered or refused. */
+export interface RecoverOwnClaimOutcome {
+  number: number;
+  label: string;
+  recovered: boolean;
+  /** Why the claim could not be recovered, or null when it was. */
+  refusal: string | null;
+}
+
+/** The reads and writes `recoverOwnClaim` needs, injected so a test can drive a store of its own. */
+export interface RecoverOwnClaimIo {
+  readLive(n: number): Promise<LiveIssue>;
+  /** The lease the store holds for `n`, whoever holds it. */
+  leaseOf(n: number): ClaimLease | undefined;
+  /** Who this process is to the lease store: `leaseIdentity()` in production. */
+  identity: { run: string; loop: string };
+  /** Write this run's lease for `n`, over whatever lease of this loop is there. */
+  takeLease(n: number, label: string): void;
+  clock?: () => LeaseClock;
+}
+
+/**
+ * Re-lease a ticket a restarted supervisor found by its own `<loop>-wip`
+ * label (#275).
+ *
+ * The probe recovers the ticket by label alone, and the new run's
+ * `RALPH_RUN_ID` matches no lease, so the heartbeat renews nothing — and once
+ * the old run's 120 s lease lapses, another loop's `takeOne` reads it as a
+ * dead claim, releases it and builds the same ticket. Writing a lease for this
+ * run, under the claim lock that reclaim runs under, is what closes that gap.
+ *
+ * A previous run of THIS loop is this loop: its lease, lapsed or live, is
+ * taken over. Another loop's live lease is not: the ticket is refused and
+ * nothing is written. The label is left where it is on purpose — a coder that
+ * reclaimed the ticket already took it off, and the other holder that leaves
+ * it on is a pr-medic adopting this loop's PR, whose hand-back the label is
+ * how this loop finds its work again. Nothing else is written on success
+ * either: the label is already ours and the tracker state moved when the
+ * ticket was first claimed.
+ */
+export async function recoverOwnClaim(
+  number: number,
+  label: string,
+  io: RecoverOwnClaimIo,
+): Promise<RecoverOwnClaimOutcome> {
+  const refused = (refusal: string): RecoverOwnClaimOutcome => ({ number, label, recovered: false, refusal });
+  const live = await io.readLive(number);
+  const closed = closedObstruction(live);
+  if (closed !== null) return refused(closed);
+  // Somebody released the claim between the probe and now — the label is the
+  // claim, so without it there is nothing of ours to recover.
+  if (!live.labels.some((l) => l.name === label)) return refused(`claim label ${label} is gone`);
+  const lease = io.leaseOf(number);
+  if (lease !== undefined && lease.loop !== io.identity.loop) {
+    const clock = io.clock ?? ((): LeaseClock => ({ nowMs: Date.now() }));
+    // One reading of the holder, as in `claimLeaseIo`: deciding and explaining
+    // from two could straddle its exit.
+    const status = leaseStatus(lease, clock());
+    if (status !== "expired") return refused(leaseHeldReason(status, number));
+  }
+  io.takeLease(number, label);
+  return { number, label, recovered: true, refusal: null };
+}
+
+/**
+ * The lease side of `recoverOwnClaim`'s `io`, against one store path and one
+ * identity — a factory for the reason `claimLeaseIo` is one: a test must drive
+ * it against a store of its own, never the one the live loops share.
+ */
+export function recoverLeaseIo(options: {
+  path: string;
+  identity: { run: string; loop: string };
+  clock?: () => LeaseClock;
+}): Pick<RecoverOwnClaimIo, "leaseOf" | "identity" | "takeLease" | "clock"> {
+  const clock = options.clock ?? ((): LeaseClock => ({ nowMs: Date.now() }));
+  const { identity } = options;
+  return {
+    leaseOf: (n: number): ClaimLease | undefined => readLeaseStore(options.path).leases[String(n)],
+    identity,
+    clock,
+    takeLease: (n: number, claim: string): void => {
+      const store = readLeaseStore(options.path);
+      const existing = store.leases[String(n)];
+      // `claimLease` answers "held" for a live lease of another RUN of this
+      // loop, which is exactly the lease a restarted supervisor finds. Marking
+      // that predecessor lapsed in the copy we write lets `claimLease` replace
+      // it as it would any expired lease, so its attempt is still recorded in
+      // the new lease's history rather than deleted.
+      if (existing !== undefined && existing.loop === identity.loop && existing.run !== identity.run) {
+        store.leases[String(n)] = { ...existing, pid: null, expiresAt: new Date(0).toISOString() };
+      }
+      const details = currentGitDetails();
+      const result = claimLease(store, {
+        issue: n,
+        run: identity.run,
+        loop: identity.loop,
+        pid: Number(process.env.RALPH_SUPERVISOR_PID) || process.pid,
+        host: process.env.HOSTNAME,
+        worktree: details.worktree,
+        branch: details.branch,
+        claim,
+        nowMs: clock().nowMs,
+      });
+      if (result.outcome === "held") throw new Error(leaseHeldReason(result.status, n));
+      writeLeaseStore(options.path, store);
+    },
+  };
+}
+
+/**
+ * `recoverOwnClaim` against the real tracker and the host's lease store, under
+ * the claim lock `takeOne` claims under. That shared lock is the point: an
+ * expired-lease reclaim by another loop and this recovery cannot interleave,
+ * so either the reclaim took the label first (and the re-read here refuses) or
+ * this lease lands first (and the reclaim's re-read sees it live).
+ */
+export async function recoverOwnClaimWithLock(
+  number: number,
+  options: { label?: string } = {},
+): Promise<RecoverOwnClaimOutcome> {
+  const label = options.label ?? wipLabelFor(currentLoop());
+  // The same refusal `claimByNumberWithLock` makes: a lease written under a
+  // label no fence reads says the issue is held while every loop walks over it.
+  if (!wipLabels().includes(label)) {
+    throw new Error(
+      `${label} is not a claim label of this project's loops (${wipLabels().join(", ")}) — ` +
+        "a claim no fence reads would leave the issue open to every other loop",
+    );
+  }
+  const io: RecoverOwnClaimIo = {
+    readLive: readLiveIssue,
+    ...recoverLeaseIo({ path: leasePathFromGit(), identity: leaseIdentity() }),
+  };
+  return withClaimLock(await claimLockPath(), async () => {
+    try {
+      return await recoverOwnClaim(number, label, io);
+    } catch (error) {
+      // As in `claimByNumberWithLock`: a lease another loop took between the
+      // decision and the write is "somebody else has it", an answer.
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.startsWith("lease ")) return { number, label, recovered: false, refusal: message };
+      throw error;
+    }
+  });
+}
+
 const CLAIM_LOCK_NAME = "next-tasks-claim.lock";
 /** How long to wait for the holder before giving up. */
 const CLAIM_LOCK_TIMEOUT_MS = 60_000;
@@ -4130,6 +4281,11 @@ export interface Flags {
    * behaves exactly as before.
    */
   role: Role;
+  /**
+   * `--recover <n>`: re-lease issue n for this run (#275). Absent rather than
+   * null when unset, so a caller that never asked sees the flags it always saw.
+   */
+  recover?: number;
 }
 
 /**
@@ -4145,21 +4301,30 @@ export function loopReadOnly(
   env: Record<string, string | undefined>,
 ): { flags: Flags; notice: string | null } {
   const runId = env.RALPH_RUN_ID?.trim() ?? "";
-  if (runId === "" || flags.takeOne || flags.dryRun) return { flags, notice: null };
+  if (runId === "" || flags.takeOne || flags.dryRun || flags.recover !== undefined) return { flags, notice: null };
   return {
     flags: { ...flags, dryRun: true },
     notice: `frontier: running inside a Ralph loop (RALPH_RUN_ID=${runId}), so this run is read-only, as --dry-run. Use --take-one to claim.`,
   };
 }
 
-const KNOWN_FLAGS = ["--dry-run", "--tree", "--take-one", "--exclude", "--json", "--role"] as const;
+const KNOWN_FLAGS = ["--dry-run", "--tree", "--take-one", "--exclude", "--json", "--role", "--recover"] as const;
 
 export function parseFlags(argv: string[]): Flags {
   const excluded: number[] = [];
   const unknown: string[] = [];
   let role: Role = DEFAULT_ROLE;
+  let recover: number | undefined;
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i]!;
+    if (flag === "--recover") {
+      const value = argv[++i];
+      if (value === undefined || !/^\d+$/.test(value) || Number(value) < 1) {
+        throw new Error(`--recover requires a positive issue number; received ${value ?? "nothing"}`);
+      }
+      recover = Number(value);
+      continue;
+    }
     if (flag === "--role") {
       const named = argv[++i];
       // An unrecognised role is refused rather than defaulted: defaulting would
@@ -4186,6 +4351,12 @@ export function parseFlags(argv: string[]): Flags {
     throw new Error(`unknown flag${unknown.length === 1 ? "" : "s"}: ${unknown.join(" ")}`);
   }
   const takeOne = argv.includes("--take-one");
+  // Recovery answers for one issue the caller already holds, in its own JSON
+  // line; letting a frontier mode ride along would hand the gate two answers.
+  if (recover !== undefined) {
+    const others = ["--take-one", "--dry-run", "--tree", "--json", "--exclude", "--role"].filter((f) => argv.includes(f));
+    if (others.length > 0) throw new Error(`--recover cannot be combined with ${others.join(", ")}`);
+  }
   // The tree is a drawing for a human and single-ticket mode is consumed by a
   // program, so picking one silently hands a caller the other's output.
   if (takeOne && argv.includes("--tree")) {
@@ -4216,6 +4387,7 @@ export function parseFlags(argv: string[]): Flags {
     json,
     excluded: [...new Set(excluded)],
     role,
+    ...(recover === undefined ? {} : { recover }),
   };
 }
 
@@ -4490,6 +4662,15 @@ async function main(): Promise<void> {
   const { flags, notice } = loopReadOnly(parseFlags(process.argv.slice(2)), process.env);
   if (notice !== null) console.error(notice);
   const { dryRun, tree: asTree, takeOne: asTakeOne, json: asJson, excluded, role } = flags;
+
+  // Before the census: recovery reads one issue live and needs no frontier. A
+  // refusal is an answer (exit 0); a failure throws to stderr and a non-zero
+  // exit, which the gate reads as "unknown" and falls back on.
+  if (flags.recover !== undefined) {
+    const outcome = await recoverOwnClaimWithLock(flags.recover);
+    console.log(JSON.stringify({ number: outcome.number, label: outcome.label, recovered: outcome.recovered, refusal: outcome.refusal }));
+    return;
+  }
 
   let inputs: Awaited<ReturnType<typeof readFrontierInputs>>;
   try {
