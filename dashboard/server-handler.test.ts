@@ -58,6 +58,8 @@ import {
   type WorldScript,
 } from "./adapter-script";
 import { composeServer, processFactories, type ServerDeps } from "./compose";
+import { createLearningsFileAdapter } from "./learnings-file-adapter";
+import { createProjectSleepAdapter } from "./project-sleep-adapter";
 import type { RuntimeSnapshot } from "./contracts";
 import { configFromEnv } from "./config";
 import { CONTROL_SURFACE, type Invocation } from "./control-adapter";
@@ -245,6 +247,8 @@ function scriptedServer(
         },
       };
     },
+    projectSleepAdapter: createProjectSleepAdapter,
+    learningsFileAdapter: createLearningsFileAdapter,
     factories: {
       ...processFactories,
       // The pane's redactor and a chat's runner own a child whose streams an

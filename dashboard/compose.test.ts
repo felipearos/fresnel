@@ -14,6 +14,8 @@ import { basename, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { composeServer, type ServerDeps } from "./compose";
+import { createLearningsFileAdapter } from "./learnings-file-adapter";
+import { createProjectSleepAdapter } from "./project-sleep-adapter";
 import { coderRoster, type RuntimeSnapshot } from "./contracts";
 import type { Invocation } from "./control-adapter";
 import type { ProjectEntry, ProjectRegistry, RegisteredProject } from "./projects";
@@ -177,6 +179,8 @@ function compose(entries: ProjectEntry[], worktree = tempDir("wt")) {
     lineup,
     executor,
     ralphAdapter,
+    projectSleepAdapter: createProjectSleepAdapter,
+    learningsFileAdapter: createLearningsFileAdapter,
     factories,
     log,
   });

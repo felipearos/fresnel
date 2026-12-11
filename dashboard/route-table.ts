@@ -851,6 +851,7 @@ export interface RouteAnswer<Body> {
 /**
  * A handler's refusal: an error status whose body is `{ error }` (and its `message`, when given), whatever
  * the row's own body type (a malformed query's 400, an upstream read's 502).
+ * Without `message` the body carries no `message` key at all.
  */
 export interface RouteRefusal {
   status: number;

@@ -93,10 +93,11 @@ import { isShellPath, OUTPUT_PATH, SCOPED_API_PATH, SCOPED_PAGE_PATH } from "./r
 import { isLineupPath } from "./server";
 import type { RecordsAdapter } from "./records-adapter";
 import { handleRecordsRoute, isRecordsPath } from "./records-routes";
-import type { ProjectSleepAdapter } from "./project-sleep-adapter";
+import { createProjectSleepAdapter, type ProjectSleepAdapter } from "./project-sleep-adapter";
 import { handleProjectSleepRoute } from "./project-sleep-routes";
 import { canonicalTimeZone } from "./host-settings";
 import { HOST_SETTINGS_PATH, parseHostSettingsRequest } from "./host-settings-routes";
+import { createLearningsFileAdapter } from "./learnings-file-adapter";
 import { handleLearningsFileRoute } from "./learnings-file-routes";
 import { RALPH_HOME } from "../loop/paths";
 import { ControlRouteError, invalid, parseProjectEdit, readBody, type DispatchRequest } from "./command-requests";
@@ -1805,6 +1806,8 @@ export function previewServerDeps(): ServerDeps {
         ServerDeps["ralphAdapter"]
       >;
     },
+    projectSleepAdapter: createProjectSleepAdapter,
+    learningsFileAdapter: createLearningsFileAdapter,
     factories: {
       interrupt: unreachable("interrupt"),
       // The preview's UsageBar refuses to run, so there is no reading to remember.

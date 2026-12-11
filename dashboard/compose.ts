@@ -40,11 +40,11 @@ import type { InterruptFactory, LifecycleFactory } from "./lifecycle-routes";
 import { createOnboarding } from "./onboarding";
 import { createAutomationsAdapter } from "./automations-adapter";
 import { createOnboardingAdapter } from "./onboarding-adapter";
-import { createProjectSleepAdapter } from "./project-sleep-adapter";
+import type { createProjectSleepAdapter } from "./project-sleep-adapter";
 import { createClaudeAccountsAdapter } from "./claude-accounts-adapter";
 import { CONNECTORS_TIMEOUT_MS, createConnectorsAdapter } from "./connectors-adapter";
 import { createEvalsAdapter } from "./evals-adapter";
-import { createLearningsFileAdapter } from "./learnings-file-adapter";
+import type { createLearningsFileAdapter } from "./learnings-file-adapter";
 import type { ProjectEntry, ProjectRegistry, RegisteredProject } from "./projects";
 import { createRecordsAdapter } from "./records-adapter";
 import {
@@ -113,6 +113,18 @@ export interface ServerDeps {
    * world). Its exec is always `deps.executor()`'s.
    */
   ralphAdapter: typeof createRalphAdapter;
+  /**
+   * The project sleep's factory, a dep of its own because the design preview
+   * answers the sleep from canned in-memory state. Its exec is the sleep
+   * executor's.
+   */
+  projectSleepAdapter: typeof createProjectSleepAdapter;
+  /**
+   * The learnings-filing factory, a dep of its own because the design preview
+   * answers the filing from canned in-memory state. Its exec is the
+   * learnings-file executor's.
+   */
+  learningsFileAdapter: typeof createLearningsFileAdapter;
   factories: ExecFreeFactories;
   log?: { out(line: string): void; err(line: string): void };
   /** The change stream's timings, file watch and log (#724); absent, its defaults, logging to `log.err`. */
@@ -243,7 +255,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     // (#729): another project's page hears it move within a second.
     // One marker per repo, so the registered checkout speaks for every
     // worktree and loop of the project.
-    const sleepCli = createProjectSleepAdapter({
+    const sleepCli = deps.projectSleepAdapter({
       cliDir: harness,
       root: project.path,
       ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
@@ -329,7 +341,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       }),
       // The same harness checkout the snapshot reads the learnings from, so
       // the entry the button names is the one the publisher edits.
-      learningsFile: createLearningsFileAdapter({
+      learningsFile: deps.learningsFileAdapter({
         cliDir: config.cliDir,
         root: project.path,
         ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
