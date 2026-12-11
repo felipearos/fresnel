@@ -2,6 +2,12 @@
  * The demo's request handler (#99): the dashboard's API answered in the
  * browser from the simulated world in `./world`, with no server behind it.
  *
+ * A registry adapter (#311): a request is matched to its route-table row and
+ * answered by that row's handler in `DEMO_DECISIONS`, or refused with the
+ * row's reason. The router keeps the store, the clock and the chats and fills
+ * each handler's `DemoContext`; its only route outside the registry is the
+ * demo's clock (and Reset, which clears the store).
+ *
  * Every view is DERIVED by the live dashboard's own pure functions from the
  * world's raw facts (`aggregateDashboard`, the route table's projections,
  * `composeControlViews`, `readProjectHealth`, `foldCiHealth` over the
@@ -14,7 +20,7 @@
  * decision as data, one entry per row the compiler checks, and
  * `parity.test.ts` pins it against every row of the route table.
  *
- * The loop controls are answered (#103): `/api/control`, `/api/start`,
+ * The loop controls are answered (#103, `controls.ts`): `/api/control`, `/api/start`,
  * `/api/restart`, `/api/stop-now` and `/api/resume-work` parse their body with
  * the live parsers, and on `legacy-portal` append a `DemoCommand` to the
  * operator's log, kept in the store beside the origin; every read replays the
@@ -37,7 +43,8 @@
  *
  * The chat panel is answered too (#105): start, view, events, turn and close
  * (`./chat`'s handlers, on the context's `chat`), over canned turns that
- * name the project and what the loop is doing at the instant of the turn. Chats are kept in memory per router, not
+ * name the project and what the loop is doing at the instant of the turn.
+ * Chats are kept in memory per router, not
  * in the store, as the live server keeps them; Fix, Stop & fix and Unblock &
  * resume stay refused.
  *
@@ -70,10 +77,11 @@ import {
 } from "../contracts";
 import { mergeFeeds, notificationFeed } from "../records";
 import {
-  FALL_THROUGH,
   loopOf,
   matchRoute,
   type RouteAnswer,
+  type RouteHandler,
+  type RouteId,
   type RouteMatch,
   type RouteRaw,
   type RouteRefusal,
@@ -591,9 +599,6 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       pendingViewOf(id, name, lastAddOf(start.edits, id, name)),
     );
 
-  /** A global row no handler answers; the global reads and writes are handlers (`world-reads.ts`, `edits.ts`). */
-  const globalRow = async (row: RouteRow): Promise<Response> => notInDemo(row);
-
   /** The store as the handlers' writes see it (`DemoLog`): the store itself and `start` stay here. */
   const log: DemoLog = {
     reload,
@@ -616,8 +621,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     pausedMark,
   };
 
-  /** The row for this method, the live 405 when the path has others, or the refusal. */
-  const pick = (request: Request, match: RouteMatch): RouteRow | Response => {
+  /** The row for this method and its handler, the live 405 when the path has others, or the refusal. */
+  const pick = (request: Request, match: RouteMatch): { row: RouteRow; handler: RouteHandler<RouteId, DemoContext> } | Response => {
     const row = match.rows.find((entry) => entry.method === request.method);
     if (row === undefined) {
       return new Response(JSON.stringify({ error: "method not allowed" }), {
@@ -625,20 +630,23 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         headers: { "content-type": "application/json; charset=utf-8", allow: match.rows.map((entry) => entry.method).join(", ") },
       });
     }
-    // Only a row the mapping answers (a handler, or FALL_THROUGH to the code
-    // above) goes on; a refusal, or an entry missing at runtime, is the 501.
+    // Only a row the mapping answers with a handler goes on; a refusal, or an
+    // entry missing at runtime, is the 501.
     const decision = decisionOf(row);
-    return decision === FALL_THROUGH || typeof decision === "function" ? row : notInDemo(row);
+    return typeof decision === "function" ? { row, handler: decision } : notInDemo(row);
   };
 
   /**
-   * The row's handler, when its decision is one, called with the context the
-   * router fills; null when the row falls through. `facts` is the project the
-   * request is scoped to, null on a global row.
+   * The row's handler, called with the context the router fills. `facts` is
+   * the project the request is scoped to, null on a global row.
    */
-  const handled = async (facts: DemoProjectFacts | null, row: RouteRow, match: RouteMatch, request: Request, nowMs: number): Promise<Response | null> => {
-    const decision = decisionOf(row);
-    if (typeof decision !== "function") return null;
+  const handled = async (
+    facts: DemoProjectFacts | null,
+    { row, handler }: { row: RouteRow; handler: RouteHandler<RouteId, DemoContext> },
+    match: RouteMatch,
+    request: Request,
+    nowMs: number,
+  ): Promise<Response> => {
     const search = new URL(request.url).searchParams;
     const project = (): DemoProjectFacts => {
       if (facts === null) throw new Error(`${row.method} ${row.path} is a global row: it has no project`);
@@ -658,7 +666,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       chat,
     };
     try {
-      return responseOf(await decision({ row, params: match.params, loop: loopOf(row, match.params, search), search, context }));
+      return responseOf(await handler({ row, params: match.params, loop: loopOf(row, match.params, search), search, context }));
     } catch (error) {
       if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
       // An onboarding refusal (`edits.ts`) carries its `problems`, which a `RouteRefusal` has no room for.
@@ -668,9 +676,6 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       throw error;
     }
   };
-
-  const answerProject = async (facts: DemoProjectFacts, row: RouteRow, match: RouteMatch, request: Request, nowMs: number): Promise<Response> =>
-    (await handled(facts, row, match, request, nowMs)) ?? notInDemo(row);
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -707,20 +712,19 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       if (facts === undefined) return json({ error: "UnknownProject", message: `no project '${id}' in the demo` }, 404);
       const match = routeOf(`/api${scoped[2] ?? ""}`, "project");
       if (match === null) return notFound();
-      const row = pick(request, match);
-      return row instanceof Response ? row : answerProject(facts, row, match, request, nowMs);
+      const picked = pick(request, match);
+      return picked instanceof Response ? picked : handled(facts, picked, match, request, nowMs);
     }
 
     const global = routeOf(pathname, "global");
     if (global !== null) {
-      const row = pick(request, global);
-      if (row instanceof Response) return row;
-      return (await handled(null, row, global, request, nowMs)) ?? globalRow(row);
+      const picked = pick(request, global);
+      return picked instanceof Response ? picked : handled(null, picked, global, request, nowMs);
     }
     // An unscoped project path means the first project, as the preview reads it.
     const match = routeOf(pathname, "project");
     if (match === null) return notFound();
-    const row = pick(request, match);
-    return row instanceof Response ? row : answerProject(factsAt(nowMs, DEMO_PROJECT_IDS[0])[0]!, row, match, request, nowMs);
+    const picked = pick(request, match);
+    return picked instanceof Response ? picked : handled(factsAt(nowMs, DEMO_PROJECT_IDS[0])[0]!, picked, match, request, nowMs);
   };
 }

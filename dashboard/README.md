@@ -2485,7 +2485,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   merged PRs), so a poll of the busy project stays small, and a read
   scoped to one project replays only that project. `sim.ts` holds
   what the simulations share (seeded streams, jitter, the loop and control
-  builders). `router.ts` answers the shell's `/api` reads from it, every view
+  builders). `router.ts` is a registry adapter: it matches a request to its
+  route-table row and calls that row's handler from `DEMO_DECISIONS` (below)
+  with a `DemoContext`, and its only route outside the registry is the demo's
+  clock (and Reset). The handlers answer the shell's `/api` reads, every view
   derived by the live dashboard's own pure functions (`aggregateDashboard`,
   the route table's projections, `composeControlViews`,
   `readProjectHealth`, `foldCiHealth` over the raw ci-doctor store (the
@@ -2493,15 +2496,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `ci-health.ts` keeps the disk read and re-exports it),
   `notificationFeed` and `mergeFeeds` over each loop's raw feed,
   `historyView`, and the Sentinel panel shaped as the live `sentinelPanel`
-  answers it, built in the router since the live one needs a filesystem). It
-  also answers the five loop-control routes (`/api/control`, `/api/start`,
+  answers it, built in the router since the live one needs a filesystem).
+  `demo/controls.ts` (`DEMO_CONTROL_WRITES`) answers the five loop-control routes (`/api/control`, `/api/start`,
   `/api/restart`, `/api/stop-now`, `/api/resume-work`) and
   `GET /api/loops/<loop>/checkout`: a control body is judged by the live
   parser, and on `legacy-portal` it joins the command log at the current
   simulated instant and is answered from the replay in the route's own
   result shape; on any other project it is answered `refused`, saying
-  controls act on legacy-portal, and recorded nowhere. It answers the
-  roster and onboarding writes (#104) too: Add agent (`POST /api/agents`,
+  controls act on legacy-portal, and recorded nowhere. `demo/edits.ts`
+  (`DEMO_EDITS`) answers the roster and onboarding writes (#104): Add agent (`POST /api/agents`,
   then its pending card, preflight and `POST /api/agents/start`) and Delete
   agent on a crew project or one set up in the demo (coders only; `tiny-cli`
   and `legacy-portal` keep their crews), Add project with what its dialog
@@ -2530,7 +2533,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   The lineup editor (#105) is answered on every project: `GET /api/lineup`,
   `POST /api/lineup/preview` and `POST /api/lineup/save` return the live
   `LineupRead`, `LineupPreview` and `LineupSave` over the demo's own
-  `models.json` (`DEMO_MODELS_JSON` in `demo/router.ts`: a complete coder
+  `models.json` (`DEMO_MODELS_JSON` in `demo/lineup-routes.ts`, whose
+  `DEMO_LINEUP_ROUTES` answer them: a complete coder
   `default` on Claude and no project blocks). The loop's role is the
   roster's, so a triager reads the triager's stages; a loop off the roster
   is a 404. A candidate is judged as the live preview judges it, the project
@@ -2551,8 +2555,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   The world's reads (the dashboard and its derived views, the controls, a
   loop's control, checkout, history and alerts, the roster, setup and
   panels, projects and their health, Add project's sources, automations) are
-  handlers typed by their rows in `demo/world-reads.ts`; the lineup read and
-  the chat stay the router's own, since they share state with their writes.
+  handlers typed by their rows in `demo/world-reads.ts`. The writes, the
+  lineup editor and the chat (`demo/chat.ts`'s `DEMO_CHAT_ROUTES`) are
+  handlers too: they reach the simulated store through the context's
+  `DemoLog` (re-read it, append a command or an edit, the world at an
+  instant), which keeps the store itself the router's, and the chats through
+  the context's per-router `chat`.
   The pages no simulation drives are answered by `demo/pages.ts`'s
   `DEMO_PAGE_READS`, handlers typed by their rows, from fixed facts beside
   the clock, built from a `DemoPageContext` (`demo/page-context.ts`: the
@@ -2575,10 +2583,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   is refused with `501 NotInDemo`, whose `message` is that row's own reason,
   the sentence the visitor reads. `demo/decisions.ts`'s `DEMO_DECISIONS`
   gives every route-table row one decision: a refusal with the visitor's
-  reason, a handler typed by the row (`demo/world-reads.ts` and
-  `demo/pages.ts`, each a map that `satisfies DemoHandlers`, called with a
-  `DemoContext` the router fills), or still answered by the router until a
-  handler replaces it (the writes, the lineup read and the chat). A row
+  reason, or a handler typed by the row (`demo/world-reads.ts`,
+  `demo/pages.ts`, `demo/controls.ts`, `demo/edits.ts`,
+  `demo/lineup-routes.ts` and `demo/chat.ts`, each a map that `satisfies
+  DemoHandlers`, called with a `DemoContext` the router fills); there is no
+  third decision, so the router keeps no set of rows and no switch on a
+  method and path of its own (#311). A row
   missing from it fails to compile, and the router reads it to dispatch,
   answer or refuse; `demo/refusals.ts` is the refused rows' reasons read
   off it as a table keyed `"<METHOD> <path>"`. `index.html` loads

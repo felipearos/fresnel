@@ -12,15 +12,16 @@
  * `DEMO_CONTROL_WRITES`, the roster and onboarding edits `edits.ts`'s
  * `DEMO_EDITS`, the lineup editor `lineup-routes.ts`'s `DEMO_LINEUP_ROUTES`,
  * the chat `chat.ts`'s `DEMO_CHAT_ROUTES`), and the router dispatches it.
- * `FALL_THROUGH` means the row is still answered by `router.ts`'s own code;
- * no row is left on it. The demo keeps its own decision type rather than
+ * There is no third decision: a row the router itself answered until #311
+ * has no "still answered by the router" to fall back on, so a row the table
+ * gains does not compile here until it has a handler or a refusal. The demo keeps its own decision type rather than
  * `RouteWorld` because a refusal here carries the visitor's reason, which
  * `NOT_SERVED` has no room for.
  *
  * Browser-safe: it imports the route table and the page, world, control,
  * edit, lineup and chat handlers, and only types from the router's side.
  */
-import { FALL_THROUGH, type RouteHandler, type RouteId, type RouteRow } from "../route-table";
+import type { RouteHandler, RouteId, RouteRow } from "../route-table";
 import type { DemoPageContext } from "./page-context";
 import type { NotificationsView, PendingAgentView } from "../contracts";
 import { DEMO_PAGE_READS } from "./pages";
@@ -106,7 +107,7 @@ export interface DemoRefusal {
 
 export const refuse = (reason: string): DemoRefusal => ({ refuse: reason });
 
-export type DemoDecision<Id extends RouteId> = RouteHandler<Id, DemoContext> | DemoRefusal | typeof FALL_THROUGH;
+export type DemoDecision<Id extends RouteId> = RouteHandler<Id, DemoContext> | DemoRefusal;
 
 /** Some rows' handlers, each typed by its own row: a key that is no row, or a body of the wrong shape, fails to compile. */
 export type DemoHandlers = { readonly [Id in RouteId]?: RouteHandler<Id, DemoContext> };
