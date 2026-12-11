@@ -35,7 +35,8 @@ const store = (...leases: ClaimLease[]): LeaseStore => ({
 const stamped = (loop: string, number: number, headRefName: string): OpenPr => ({
   number,
   headRefName,
-  body: `Closes #42\n\n🤖 ${loop[0]!.toUpperCase()}${loop.slice(1)} loop — run 2026-12-10`,
+  // It closes the ticket its branch names, as a loop's PR does.
+  body: `Closes #${/\/(\d+)/.exec(headRefName)?.[1] ?? ""}\n\n🤖 ${loop[0]!.toUpperCase()}${loop.slice(1)} loop — run 2026-12-10`,
 });
 
 const input = (over: Partial<ResumeHolderInput> = {}): ResumeHolderInput => ({
@@ -45,7 +46,7 @@ const input = (over: Partial<ResumeHolderInput> = {}): ResumeHolderInput => ({
   labels: [],
   leases: store(),
   clock,
-  prs: [],
+  prs: () => [],
   ...over,
 });
 
@@ -62,12 +63,16 @@ describe("resumeHolder", () => {
     expect(resumeHolder(input({ labels: ["remo-wip"], leases: store(lease("remo", 42, -60_000)), clock: dead }))).toBeNull();
   });
 
-  it("does not count another loop's -wip with no lease", () => {
-    expect(resumeHolder(input({ labels: ["remo-wip"] }))).toBeNull();
+  it("counts another loop's -wip with no lease, as the frontier does", () => {
+    expect(resumeHolder(input({ labels: ["remo-wip"] }))).toEqual({
+      loop: "remo",
+      why: "#42 carries remo-wip with no lease on this host",
+    });
   });
 
-  it("does not count a -wip whose lease belongs to a different loop", () => {
-    expect(resumeHolder(input({ labels: ["remo-wip"], leases: store(lease("rafa", 42, 60_000)) }))).toBeNull();
+  it("does not count another loop's -wip once this loop's own lease is the expired one under it", () => {
+    const dead: LeaseClock = { nowMs: NOW, pidAlive: () => false };
+    expect(resumeHolder(input({ labels: ["remo-wip"], leases: store(lease("ralph", 42, -60_000)), clock: dead }))).toBeNull();
   });
 
   it("never counts its own -wip", () => {
@@ -75,23 +80,23 @@ describe("resumeHolder", () => {
   });
 
   it("names another loop whose stamped PR is open on the ticket's branch", () => {
-    expect(resumeHolder(input({ prs: [stamped("remo", 57, "remo/42-fix-thing")] }))).toEqual({
+    expect(resumeHolder(input({ prs: () => [stamped("remo", 57, "remo/42-fix-thing")] }))).toEqual({
       loop: "remo",
       why: "remo's PR #57 is open on #42",
     });
-    expect(resumeHolder(input({ prs: [stamped("rafa", 58, "rafa/42")] }))?.loop).toBe("rafa");
+    expect(resumeHolder(input({ prs: () => [stamped("rafa", 58, "rafa/42")] }))?.loop).toBe("rafa");
   });
 
   it("ignores a PR for a different ticket", () => {
-    expect(resumeHolder(input({ prs: [stamped("remo", 57, "remo/420-x")] }))).toBeNull();
+    expect(resumeHolder(input({ prs: () => [stamped("remo", 57, "remo/420-x")] }))).toBeNull();
   });
 
   it("never counts its own PR", () => {
-    expect(resumeHolder(input({ prs: [stamped("ralph", 57, "ralph/42-x")] }))).toBeNull();
+    expect(resumeHolder(input({ prs: () => [stamped("ralph", 57, "ralph/42-x")] }))).toBeNull();
   });
 
   it("ignores an unstamped PR", () => {
-    expect(resumeHolder(input({ prs: [{ number: 57, headRefName: "remo/42-x", body: "Closes #42" }] }))).toBeNull();
+    expect(resumeHolder(input({ prs: () => [{ number: 57, headRefName: "remo/42-x", body: "Closes #42" }] }))).toBeNull();
   });
 
   it("reads labels before PRs", () => {
@@ -99,9 +104,16 @@ describe("resumeHolder", () => {
       resumeHolder(input({
         labels: ["rafa-wip"],
         leases: store(lease("rafa", 42, 60_000)),
-        prs: [stamped("remo", 57, "remo/42-x")],
+        prs: () => { throw new Error("gh pr list exited 1"); },
       }))?.loop,
     ).toBe("rafa");
+  });
+
+  it("names another loop whose stamped PR closes the ticket from another branch", () => {
+    const pr = { number: 59, headRefName: "remo/41-unit", body: "Fixes #41\nCloses #42\n\n🤖 Remo loop — run x" };
+    expect(resumeHolder(input({ prs: () => [pr] }))).toEqual({ loop: "remo", why: "remo's PR #59 is open on #42" });
+    const quoted = { ...pr, body: "Closes #41, after `Closes #42`\n\n🤖 Remo loop — run x" };
+    expect(resumeHolder(input({ prs: () => [quoted] }))).toBeNull();
   });
 });
 

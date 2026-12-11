@@ -39,7 +39,8 @@ export interface ResumeHolderInput {
   labels: readonly string[];
   leases: LeaseStore;
   clock: LeaseClock;
-  prs: readonly OpenPr[];
+  /** Open PRs, read only when the labels name no holder. */
+  prs: () => readonly OpenPr[];
 }
 
 export interface ResumeHolder {
@@ -60,32 +61,42 @@ const stampOf = (body: string, roster: readonly string[]): string | null => {
   return stamp.exec(body)?.[1]?.toLowerCase() ?? null;
 };
 
+/** A PR body that closes `ticket` (`Closes #42`), outside code spans. */
+const closes = (body: string, ticket: number): boolean =>
+  new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s+#${ticket}\\b`, "i")
+    .test(body.replace(/```[\s\S]*?```/g, "").replace(/`[^`]*`/g, ""));
+
 /**
- * The other loop holding `ticket`, or null. Labels are read before PRs, since
- * a live claim is the stronger signal. A `-wip` label alone is not a holder:
- * a loop that died leaves its label behind, so only a lease of that same loop
- * that is not yet expired makes it one.
+ * The other loop holding `ticket`, or null. Labels are read before PRs, and a
+ * holder they name settles it without the PR read, so a failed `gh` call
+ * cannot throw away a hold the labels already proved.
+ *
+ * Another loop's `-wip` holds the ticket exactly as it does in the frontier's
+ * `isClaimed` (`frontier/next-tasks.ts`): unless the lease under its number has
+ * expired. No lease at all is still a claim — the holder may keep its store in
+ * another checkout — and an expired one is what the frontier reclaims.
  */
 export function resumeHolder(input: ResumeHolderInput): ResumeHolder | null {
   const self = input.loop.toLowerCase();
   const others = input.roster.map((name) => name.toLowerCase()).filter((name) => name !== self);
   const labels = new Set(input.labels.map((label) => label.toLowerCase()));
-  const leases = Object.values(input.leases.leases).filter((lease) => lease.issue === input.ticket);
+  const lease = input.leases.leases[String(input.ticket)];
+  const expired = lease !== undefined && leaseStatus(lease, input.clock) === "expired";
 
-  for (const other of others) {
-    if (!labels.has(`${other}-wip`)) continue;
-    const live = leases.some(
-      (lease) => lease.loop.toLowerCase() === other && leaseStatus(lease, input.clock) !== "expired",
-    );
-    if (live) return { loop: other, why: `#${input.ticket} carries ${other}-wip with a live lease` };
+  if (!expired) {
+    for (const other of others) {
+      if (!labels.has(`${other}-wip`)) continue;
+      const why = lease === undefined ? "with no lease on this host" : "with a live lease";
+      return { loop: other, why: `#${input.ticket} carries ${other}-wip ${why}` };
+    }
   }
 
-  for (const pr of input.prs) {
-    const owner = stampOf(pr.body ?? "", input.roster);
+  for (const pr of input.prs()) {
+    const owner = stampOf(pr.body, input.roster);
     if (!owner || owner === self || !others.includes(owner)) continue;
     const head = pr.headRefName.toLowerCase();
     const branch = `${owner}/${input.ticket}`;
-    if (head === branch || head.startsWith(`${branch}-`)) {
+    if (head === branch || head.startsWith(`${branch}-`) || closes(pr.body, input.ticket)) {
       return { loop: owner, why: `${owner}'s PR #${pr.number} is open on #${input.ticket}` };
     }
   }
@@ -104,8 +115,10 @@ export interface ResumeHolderDeps {
   err: (line: string) => void;
 }
 
-// A read that has not answered in 15s will not; the caller falls back.
-const SPAWN_TIMEOUT_MS = 15_000;
+// A read that has not answered in 10s will not; the caller falls back. Two
+// reads run in turn, inside the supervisor's own bound of twice its probe
+// timeout, so both fit with room for bun to start.
+const SPAWN_TIMEOUT_MS = 10_000;
 
 const runJson = (what: string, command: string, args: string[]): unknown => {
   const result = spawnSync(command, args, {
@@ -173,7 +186,7 @@ export function main(argv: readonly string[], deps: ResumeHolderDeps = defaultDe
       labels: deps.labels(ticket),
       leases: deps.leases(),
       clock: { nowMs: deps.now() },
-      prs: deps.prs(),
+      prs: deps.prs,
     });
     deps.out(holder ? `held\t${holder.loop}\t${holder.why}` : "free");
     return 0;

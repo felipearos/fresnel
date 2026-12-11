@@ -4433,7 +4433,8 @@ uncommitted changes and unpushed commits, and offers **Resume work** and
 then leaves HEAD where it is: it never resets or fast-forwards to `origin/main`.
 The new run reconnects that one ticket's claim, even a lease that lapsed
 meanwhile, as long as no other run has taken it. If another loop has taken it
-(its `-wip` with a live lease, or its stamped open PR on the ticket),
+(its `-wip`, unless the lease under the ticket has expired, as the frontier
+reads a claim; or its stamped open PR on the ticket's branch or closing it),
 `claims/resume-holder.ts` says so before the resume: the supervisor log reads
 `Resume work drops #<n> — <why>`, and the iteration runs on what the gate
 answered instead. A check that cannot read the tracker, the lease store or the

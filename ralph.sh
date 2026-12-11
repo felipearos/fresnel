@@ -1656,12 +1656,19 @@ phase_resume() {
     # on one ticket (#281). Held: drop the resume, and the iteration runs on
     # what the gate answered. A read that fails or says anything else is
     # unknown, and Resume work goes ahead as it always did.
-    local holder held held_by held_why
-    holder="$(timeout "${RALPH_RECOVERY_PROBE_TIMEOUT:-15}" \
+    local holder held held_by held_why bound="${RALPH_RECOVERY_PROBE_TIMEOUT:-15}"
+    # Twice the probe bound: it makes two reads in turn, the issue's labels and,
+    # only when they name nobody, the open PRs. A bound that is not a whole
+    # number of seconds would read as 0 — no bound at all — so it is 15 then.
+    [[ "$bound" =~ ^[1-9][0-9]*$ ]] || bound=15
+    holder="$(timeout "$(( bound * 2 ))" \
       bun "${RALPH_HOME}/claims/resume-holder.ts" "$RALPH_RESUME_ISSUE" 2>> "$SUPERVISOR_LOG" | head -n 1 || true)"
     IFS=$'\t' read -r held held_by held_why <<< "$holder"
     if [ "${held:-}" = held ] && [ -n "${held_by:-}" ]; then
       say "${LOOP_DISPLAY}: Resume work drops #${RALPH_RESUME_ISSUE} — ${held_why:-${held_by} holds it}; iteration ${i} goes by the gate's answer instead."
+      # Nor may the lease renewals pick this ticket's lapsed claim back up:
+      # they revive it only for the ticket Resume work names.
+      export RALPH_RESUME_WORK=0 RALPH_RESUME_ISSUE=""
       return 0
     fi
     ticket="$RALPH_RESUME_ISSUE"

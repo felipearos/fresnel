@@ -1017,10 +1017,6 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // The real speed ledger only when a test asks for it, like the lease:
     // two writes per iteration in every test would be load for nothing.
     `  *speed.ts) [ -n "\${REAL_SPEED:-}" ] && exec ${JSON.stringify(REAL_BUN)} "$@"; exit 0 ;;`,
-    // The park sweep (#775), whose own behaviour `claims/park-probe.test.ts` pins:
-    // here it only has to be called, and to be harmless however it ends.
-    // REAL_PARK_SWEEP runs real bun on the scratch harness, which carries no
-    // `claims/park-probe.ts` — a missing file; FAKE_PARK_SWEEP_CRASH dies on a signal.
     // Who holds Resume work's ticket now (#281), whose reads
     // `claims/resume-holder.test.ts` pins: FAKE_RESUME_HOLDER is its line as
     // printed, FAKE_RESUME_HOLDER_EXIT a failed read. Unset, it prints nothing,
@@ -1028,6 +1024,10 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '  *resume-holder.ts)',
     '    [ -n "${FAKE_RESUME_HOLDER:-}" ] && printf \'%s\\n\' "$FAKE_RESUME_HOLDER"',
     '    exit ${FAKE_RESUME_HOLDER_EXIT:-0} ;;',
+    // The park sweep (#775), whose own behaviour `claims/park-probe.test.ts` pins:
+    // here it only has to be called, and to be harmless however it ends.
+    // REAL_PARK_SWEEP runs real bun on the scratch harness, which carries no
+    // `claims/park-probe.ts` — a missing file; FAKE_PARK_SWEEP_CRASH dies on a signal.
     '  *park-probe.ts)',
     `    [ -n "\${REAL_PARK_SWEEP:-}" ] && exec ${JSON.stringify(REAL_BUN)} "$@"`,
     '    [ -n "${FAKE_PARK_SWEEP_CRASH:-}" ] && kill -SEGV $$',
