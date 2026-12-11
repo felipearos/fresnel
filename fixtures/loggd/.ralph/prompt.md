@@ -217,20 +217,14 @@ Then read `bk-log.ts`'s `known:` line under each failing test first: it is
    counts as a strike (harness §5.4).
 
 <!-- ralph:section CODEX -->
-5. **Codex reviews every push on its own; answer it, never wait for it.**
-   The Codex connector reviews each PR head without being asked, usually
-   within the hour, and leaves its findings as inline review threads with a
-   P1–P3 badge. Do not comment `@codex review` and do not wait or poll for
-   a review that has not arrived: §5 step 6's review-thread check judges
-   whatever is there when you check it. Between 2026-10-05 and 10-09 these
-   loops merged with 52 of 74 Codex threads unanswered, 11 of them P1,
-   because this section still said Codex's quota was out. It is not.
-
-   Every Codex thread the check lists gets the treatment step 6 describes:
-   fix real P1/P2s with a test (P3s by judgment), and reply on every thread,
-   `Fixed in <sha>.` or why the finding does not hold. There is no mandatory
-   confirming review after a fix; the next green CI and an empty
-   review-thread check are the gate.
+5. **No automatic review runs on the PR; never wait for one.** Loggd
+   stopped using the Codex connector's review on 9 Dec 2026, and the next
+   automatic reviewer is non-blocking (#3618). The local three-axis review in
+   step 1 is the review of record: after the push, go straight to the CI
+   wait, then to step 6's review-thread check, which judges whatever threads
+   are there when you check. A thread someone does open (a rebase marks it
+   outdated, but it still counts) gets step 6's treatment: fix a real finding
+   with a test, or reply with why it does not hold.
 
 <!-- ralph:section MERGE_PROTECTION -->
 GitHub's `Protect main` ruleset
@@ -263,10 +257,6 @@ Here the re-queue command is
          run Playwright here, so a failed e2e job counts as not reproducing
          only when the failing spec is a known flake (see the flaky-spec rule
          above) and your diff does not touch it.
-
-<!-- ralph:section CODEX_REBASE -->
-A rebase marks open Codex threads outdated, but they still count:
-     answer each one (the finding may still hold), as §5 step 6 says.
 
 <!-- ralph:section JOURNAL_GLOSSARY -->
 If this ticket settled a domain term — a concept the code now names one way
