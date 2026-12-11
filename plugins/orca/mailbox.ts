@@ -437,7 +437,10 @@ function reconcileGates(
     }
   };
 
-  const held = record?.hold?.kind === "approval" ? record.hold.gate : null;
+  // A pause taken over the gate's question keeps it (#278), and Orca's answer
+  // to it is still delivered: approve leaves the pause, deny stops the loop.
+  const question = record?.hold?.kind === "approval" ? record.hold : (record?.hold?.question ?? null);
+  const held = question?.gate ?? null;
   if (held !== null) {
     const gate = gates.find((row) => row.id === held);
     if (gate === undefined || gate.status === "pending") return next;

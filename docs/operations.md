@@ -4188,6 +4188,15 @@ task permissions. A command for an old owner must not silently control a new
 run. Inspect the recorded outcome: an unreachable owner is not a confirmed stop.
 Repeated delivery must not repeat an already applied command.
 
+A pause and an open question (a gate's, or a `request-approval`) do not
+cancel each other. Pausing a loop that is waiting for approval keeps the
+question under the pause, and `approve` or `deny` still answer it while the
+loop is paused: approve leaves it paused with the gate answered, deny stops it
+as blocked and lifts the pause with it. A `resume` over a paused question lifts the pause and puts the
+question back; it never answers one, so a `resume` sent while the loop is
+waiting for approval is refused with a pointer to `approve` or `deny`. A
+scheduled or hand-sent `resume` therefore cannot walk a loop past a gate.
+
 ### Putting a project to sleep
 
 ```bash
