@@ -20,14 +20,22 @@
  * the live one does, with the live refusals, and answers that the demo writes
  * no code: there is no worktree, branch or PR behind it.
  *
+ * Each route is a handler typed by its row (`DEMO_CHAT_ROUTES`), calling the
+ * router's per-router chats (`DemoContext.chat`). A refusal is a
+ * `RouteRefusal` in the live `{ error, message }` shape; an invalid body
+ * throws `ControlRouteError`, which the router answers.
+ *
  * Browser-safe on purpose, like the router that wires it: no Node or Bun
- * module, and the clock is the router's.
+ * module, and the clock is the router's. It imports `decisions.ts` for types
+ * only, since `decisions.ts` imports this module.
  */
 import { aggregateDashboard } from "../aggregate";
 import { connectorAppName, connectorSeedTitle, connectorSlug, CONNECTOR_SLOTS, isConnectorSlot, type ConnectorSlot } from "../chat-connector-seed";
 import { seedOutline } from "../chat-seed";
-import { ControlRouteError, invalid, json, optionalText, readBody } from "../command-requests";
+import { invalid, optionalText, readBody } from "../command-requests";
 import type { ChatEvent, ChatEventsPage, ChatView, DashboardLoop, StartedChat } from "../contracts";
+import type { RouteAnswer, RouteRefusal } from "../route-table";
+import type { DemoHandlers } from "./decisions";
 import type { DemoProjectFacts } from "./world";
 
 /** How long an events read with nothing new waits before it answers empty: the live `CHAT_POLL_MS`. */
@@ -41,9 +49,6 @@ interface DemoChat {
   waiters: (() => void)[];
   turns: number;
 }
-
-/** The chat route a request is for, in the route table's spelling. */
-export type DemoChatPath = "/api/chat" | "/api/chat/<id>" | "/api/chat/<id>/events" | "/api/chat/<id>/turn";
 
 const assistant = (text: string): string => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } });
 /** The turn's end, with a believable wall time (the answer is canned and instant): the panel says how long a turn took. */
@@ -85,8 +90,8 @@ export function demoLookAround(facts: DemoProjectFacts, loopName: string, nowMs:
   ];
 }
 
-const unknownChat = (): Response => json({ error: "UnknownChat", message: "no such chat: it ended, or the dashboard restarted" }, 404);
-const unknownLoop = (loop: string): Response => json({ error: "UnknownLoop", message: `no loop '${loop}' in the roster` }, 404);
+const unknownChat = (): RouteRefusal => ({ status: 404, error: "UnknownChat", message: "no such chat: it ended, or the dashboard restarted" });
+const unknownLoop = (loop: string): RouteRefusal => ({ status: 404, error: "UnknownLoop", message: `no loop '${loop}' in the roster` });
 
 /** `chat-group.ts`'s `parseCreate`, refusal for refusal: null when the body has no `create`. */
 function demoCreate(fields: Record<string, unknown>): { app: string; slot: ConnectorSlot } | null {
@@ -147,7 +152,20 @@ export function demoReply(facts: DemoProjectFacts, loopName: string, text: strin
   return `${intro} This is the demo, so my answers are canned: ask me why I am stuck, what I am doing, or what comes next.`;
 }
 
-export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, id: string | undefined, request: Request, nowMs: number) => Promise<Response> {
+/**
+ * One router's chats: start, view, close, turn and events, each answered for
+ * the project the request is scoped to. A chat is its project's: another
+ * project's id is as unknown as a made-up one, as `ChatSessions.get` refuses it.
+ */
+export interface DemoChats {
+  start(facts: DemoProjectFacts, request: Request, nowMs: number): Promise<RouteAnswer<StartedChat> | RouteRefusal>;
+  view(facts: DemoProjectFacts, id: string | undefined): RouteAnswer<ChatView> | RouteRefusal;
+  close(facts: DemoProjectFacts, id: string | undefined): RouteAnswer<null> | RouteRefusal;
+  turn(facts: DemoProjectFacts, id: string | undefined, request: Request, nowMs: number): Promise<RouteAnswer<null> | RouteRefusal>;
+  events(facts: DemoProjectFacts, id: string | undefined, request: Request): Promise<RouteAnswer<ChatEventsPage> | RouteRefusal>;
+}
+
+export function createDemoChat(): DemoChats {
   const chats = new Map<string, DemoChat>();
   let minted = 0;
 
@@ -164,7 +182,7 @@ export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, 
     status: chat.view.status,
   });
 
-  const start = async (facts: DemoProjectFacts, request: Request, nowMs: number): Promise<Response> => {
+  const start = async (facts: DemoProjectFacts, request: Request, nowMs: number): Promise<RouteAnswer<StartedChat> | RouteRefusal> => {
     const body = await readBody(request);
     if (typeof body !== "object" || body === null || Array.isArray(body)) throw invalid("the request body must be a JSON object");
     const fields = body as Record<string, unknown>;
@@ -215,11 +233,11 @@ export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, 
       waiters: [],
       turns: 0,
     });
-    return json(started, 201);
+    return { status: 201, body: started };
   };
 
   /** A Create with agent chat: no loop and no ticket, and a worktree and branch that only name what the live one would make. */
-  const startCreate = (facts: DemoProjectFacts, app: string, slot: ConnectorSlot): Response => {
+  const startCreate = (facts: DemoProjectFacts, app: string, slot: ConnectorSlot): RouteAnswer<StartedChat> => {
     minted += 1;
     const id = `demo-${minted}`;
     const slug = `${connectorSlug(app)}-demo`;
@@ -254,10 +272,10 @@ export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, 
       waiters: [],
       turns: 0,
     });
-    return json(started, 201);
+    return { status: 201, body: started };
   };
 
-  const turn = async (chat: DemoChat, facts: DemoProjectFacts, request: Request, nowMs: number): Promise<Response> => {
+  const turn = async (chat: DemoChat, facts: DemoProjectFacts, request: Request, nowMs: number): Promise<RouteAnswer<null> | RouteRefusal> => {
     const body = await readBody(request);
     if (typeof body !== "object" || body === null || Array.isArray(body)) throw invalid("the request body must be a JSON object");
     const text = optionalText(body as Record<string, unknown>, "text");
@@ -289,11 +307,11 @@ export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, 
     // A few seconds, varied by the question so two turns do not read the same.
     emit(chat, "agent", result("ok", 2_400 + ((text.length * 397) % 6_000)), nowMs);
     emit(chat, "turn-end", "", nowMs);
-    return new Response(null, { status: 202 });
+    return { status: 202, body: null };
   };
 
   /** The page after `after`, at once when it holds an event, else when one lands, the read aborts or the cap passes. */
-  const events = async (chat: DemoChat, request: Request): Promise<Response> => {
+  const events = async (chat: DemoChat, request: Request): Promise<RouteAnswer<ChatEventsPage>> => {
     const raw = new URL(request.url).searchParams.get("after") ?? "0";
     const after = Number(raw);
     if (raw.trim() === "" || !Number.isInteger(after) || after < 0) throw invalid("'after' must be a sequence number");
@@ -314,27 +332,46 @@ export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, 
         request.signal.addEventListener("abort", done, { once: true });
       });
     }
-    return json(page(chat, after));
+    return { body: page(chat, after) };
   };
 
-  return async (facts, path, id, request, nowMs) => {
-    try {
-      if (path === "/api/chat") return await start(facts, request, nowMs);
-      const chat = id === undefined ? undefined : chats.get(id);
-      // A chat is its project's: another project's id is as unknown as a made-up one, as `ChatSessions.get` refuses it.
-      if (chat === undefined || chat.project !== facts.project.id) return unknownChat();
-      if (path === "/api/chat/<id>/turn") return await turn(chat, facts, request, nowMs);
-      if (path === "/api/chat/<id>/events") return await events(chat, request);
-      if (request.method === "DELETE") {
-        chats.delete(chat.view.id);
-        chat.view.status = "closed";
-        wake(chat);
-        return new Response(null, { status: 204 });
-      }
-      return json({ ...chat.view, events: [...chat.events] } satisfies ChatView);
-    } catch (error) {
-      if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
-      throw error;
-    }
+  /** The project's chat by its id, or undefined for one closed, made up or another project's. */
+  const chatOf = (facts: DemoProjectFacts, id: string | undefined): DemoChat | undefined => {
+    const chat = id === undefined ? undefined : chats.get(id);
+    return chat === undefined || chat.project !== facts.project.id ? undefined : chat;
+  };
+
+  return {
+    start,
+    view: (facts, id) => {
+      const chat = chatOf(facts, id);
+      if (chat === undefined) return unknownChat();
+      return { body: { ...chat.view, events: [...chat.events] } };
+    },
+    close: (facts, id) => {
+      const chat = chatOf(facts, id);
+      if (chat === undefined) return unknownChat();
+      chats.delete(chat.view.id);
+      chat.view.status = "closed";
+      wake(chat);
+      return { status: 204, body: null };
+    },
+    turn: async (facts, id, request, nowMs) => {
+      const chat = chatOf(facts, id);
+      return chat === undefined ? unknownChat() : turn(chat, facts, request, nowMs);
+    },
+    events: async (facts, id, request) => {
+      const chat = chatOf(facts, id);
+      return chat === undefined ? unknownChat() : events(chat, request);
+    },
   };
 }
+
+/** The chat rows the demo answers, each calling the router's chats; the rest of the chat's routes are refused. */
+export const DEMO_CHAT_ROUTES = {
+  "POST /api/chat": ({ context }) => context.chat.start(context.project(), context.request, context.nowMs),
+  "GET /api/chat/<id>": ({ params, context }) => context.chat.view(context.project(), params.id),
+  "DELETE /api/chat/<id>": ({ params, context }) => context.chat.close(context.project(), params.id),
+  "POST /api/chat/<id>/turn": ({ params, context }) => context.chat.turn(context.project(), params.id, context.request, context.nowMs),
+  "GET /api/chat/<id>/events": ({ params, context }) => context.chat.events(context.project(), params.id, context.request),
+} satisfies DemoHandlers;

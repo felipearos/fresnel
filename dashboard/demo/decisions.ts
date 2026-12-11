@@ -10,22 +10,25 @@
  * reads are `pages.ts`'s `DEMO_PAGE_READS`, the world's `world-reads.ts`'s
  * `DEMO_WORLD_READS`, the loop controls `controls.ts`'s
  * `DEMO_CONTROL_WRITES`, the roster and onboarding edits `edits.ts`'s
- * `DEMO_EDITS`), and the router dispatches it. `FALL_THROUGH` means
- * the row is still answered by `router.ts`'s own code; later tickets replace
- * each with a handler. The demo keeps its own decision type rather than
+ * `DEMO_EDITS`, the lineup editor `lineup-routes.ts`'s `DEMO_LINEUP_ROUTES`,
+ * the chat `chat.ts`'s `DEMO_CHAT_ROUTES`), and the router dispatches it.
+ * `FALL_THROUGH` means the row is still answered by `router.ts`'s own code;
+ * no row is left on it. The demo keeps its own decision type rather than
  * `RouteWorld` because a refusal here carries the visitor's reason, which
  * `NOT_SERVED` has no room for.
  *
- * Browser-safe: it imports the route table and the page, world, control and
- * edit handlers, and only types from the router's side.
+ * Browser-safe: it imports the route table and the page, world, control,
+ * edit, lineup and chat handlers, and only types from the router's side.
  */
 import { FALL_THROUGH, type RouteHandler, type RouteId, type RouteRow } from "../route-table";
 import type { DemoPageContext } from "./page-context";
 import type { NotificationsView, PendingAgentView } from "../contracts";
 import { DEMO_PAGE_READS } from "./pages";
 import type { DemoCommand } from "./bad-day";
+import { DEMO_CHAT_ROUTES, type DemoChats } from "./chat";
 import { DEMO_CONTROL_WRITES } from "./controls";
 import { DEMO_EDITS } from "./edits";
+import { DEMO_LINEUP_ROUTES } from "./lineup-routes";
 import type { DemoEdit, DemoProjectFacts, DemoWorld } from "./world";
 import { DEMO_WORLD_READS } from "./world-reads";
 
@@ -89,6 +92,11 @@ export interface DemoContext {
   feeds: () => NotificationsView;
   /** The simulated store a write reads and appends to. */
   log: DemoLog;
+  /**
+   * The router's chats, kept in memory and never in the store: a chat ends
+   * with the page, as a live one ends with a dashboard restart.
+   */
+  chat: DemoChats;
 }
 
 /** A row the demo refuses, with the visitor's reason. */
@@ -214,9 +222,9 @@ export const DEMO_DECISIONS: DemoDecisions = {
 
   // Models: usage, the lineup, Jav and accounts.
   "GET /api/usage": DEMO_PAGE_READS["GET /api/usage"],
-  "GET /api/lineup": FALL_THROUGH,
-  "POST /api/lineup/preview": FALL_THROUGH,
-  "POST /api/lineup/save": FALL_THROUGH,
+  "GET /api/lineup": DEMO_LINEUP_ROUTES["GET /api/lineup"],
+  "POST /api/lineup/preview": DEMO_LINEUP_ROUTES["POST /api/lineup/preview"],
+  "POST /api/lineup/save": DEMO_LINEUP_ROUTES["POST /api/lineup/save"],
   "POST /api/lineup/edit": refuse("It would rewrite the machine's model lineup file by hand; the lineup editor's Save shows the same change."),
   "GET /api/lineup/catalog": DEMO_WORLD_READS["GET /api/lineup/catalog"],
   "GET /api/lineup/updates": DEMO_WORLD_READS["GET /api/lineup/updates"],
@@ -274,11 +282,11 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "GET /api/ticket": refuse("A ticket's full view is read from the project's tracker on the machine, and the demo's tickets are simulated."),
 
   // The chat panel (#105): questions answered, steering refused.
-  "POST /api/chat": FALL_THROUGH,
-  "GET /api/chat/<id>": FALL_THROUGH,
-  "DELETE /api/chat/<id>": FALL_THROUGH,
-  "POST /api/chat/<id>/turn": FALL_THROUGH,
-  "GET /api/chat/<id>/events": FALL_THROUGH,
+  "POST /api/chat": DEMO_CHAT_ROUTES["POST /api/chat"],
+  "GET /api/chat/<id>": DEMO_CHAT_ROUTES["GET /api/chat/<id>"],
+  "DELETE /api/chat/<id>": DEMO_CHAT_ROUTES["DELETE /api/chat/<id>"],
+  "POST /api/chat/<id>/turn": DEMO_CHAT_ROUTES["POST /api/chat/<id>/turn"],
+  "GET /api/chat/<id>/events": DEMO_CHAT_ROUTES["GET /api/chat/<id>/events"],
   "POST /api/chat/<id>/mode": refuse(CHAT_STEER),
   "POST /api/chat/<id>/stop-and-fix": refuse(CHAT_STEER),
   "POST /api/chat/<id>/handback": refuse(CHAT_STEER),
