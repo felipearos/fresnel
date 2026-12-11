@@ -15,8 +15,8 @@
  *
  * `previewWorld` turns the decisions into the `RouteWorld` the dispatcher
  * reads: a composed row becomes a handler that forwards, a not-previewed row
- * one that refuses with the 404. A not-previewed row is deliberately not `NOT_SERVED`: the dispatcher drops those before it
- * matches, so a path with one served method would answer its other, listed
+ * one that refuses with the 404. A not-previewed row is deliberately not
+ * `NOT_SERVED`: the dispatcher drops those before it matches, so a path with one served method would answer its other, listed
  * method a 405 instead of the 404, and an unserved path would lose its row.
  * A method the table lists for no row of a path answers the dispatcher's 405,
  * as production's registry does; the page sends none.

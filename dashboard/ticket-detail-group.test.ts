@@ -57,8 +57,9 @@ describe("the side panel's ticket tab, through the local server", () => {
 });
 
 describe("a project with none of the seven small features' adapters (#351)", () => {
-  // A group without its dependency decides NOT_SERVED: the server's generic
-  // 404, for a write as for a read, never the chain's 405.
+  // A group without its dependency decides NOT_SERVED, so its paths are
+  // refused as any path nothing serves: a read is the generic 404, a write the
+  // GET-only 405.
   const bare = createHandler({
     projects: () => [
       {
@@ -82,7 +83,7 @@ describe("a project with none of the seven small features' adapters (#351)", () 
     ["POST", "/connectors/save"],
     ["POST", "/learnings/file"],
     ["POST", "/doctor"],
-  ])("answers %s %s with the generic 404", async (method, path) => {
+  ])("refuses %s %s as a path nothing serves", async (method, path) => {
     const response = await bare(
       new Request(`http://127.0.0.1/api/p/${PROJECT}${path}`, {
         method,
@@ -90,7 +91,13 @@ describe("a project with none of the seven small features' adapters (#351)", () 
         ...(method === "GET" ? {} : { body: "{}" }),
       }),
     );
-    expect(response.status).toBe(404);
-    expect(await response.json()).toEqual({ error: "not found" });
+    if (method === "GET") {
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "not found" });
+    } else {
+      expect(response.status).toBe(405);
+      expect(response.headers.get("allow")).toBe("GET");
+      expect(await response.text()).toBe("method not allowed");
+    }
   });
 });

@@ -105,7 +105,7 @@ const ALLOWED: Record<string, string[]> = {
   // dispatch, nothing more; `./local-world` for its context type alone.
   "control-group.ts": ["./command-requests", "./contracts", "./control-adapter", "./dispatch", "./local-world", "./route-table"],
   "doctor-group.ts": ["./command-requests", "./contracts", "./control-group", "./doctor-adapter", "./local-world", "./route-table"],
-  // The project's reads the chain answered inline (#354): each group reaches the
+  // The project's reads (#354): each group reaches the
   // one module whose function it calls, and `./local-world` for its context type.
   "control-view-group.ts": ["./contracts", "./control-adapter", "./control-view", "./local-world", "./route-table"],
   "dashboard-group.ts": ["./contracts", "./local-world", "./route-table"],

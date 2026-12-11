@@ -61,7 +61,7 @@ export interface RosterRouteContext {
 export interface AgentsRosterDeps {
   /** Build what agent dispatch runs against, per request. */
   agents: () => AgentsDeps;
-  /** Absent, `POST /api/agents/start` falls through. */
+  /** Absent, `POST /api/agents/start` is not served. */
   lifecycle?: LifecycleFactory;
   /** The project's registry id, handed on to a started loop. */
   project?: string;

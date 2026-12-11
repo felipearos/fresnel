@@ -1,8 +1,8 @@
 // @vitest-environment node
 /**
  * The Create with agent routes (#167), driven in-process through the composed
- * local server (`createHandler`): start and mode answer through the chat
- * group's handlers (#365), Stop & fix and the handback through the chain.
+ * local server (`createHandler`): start, mode, Stop & fix and the handback all
+ * answer through the chat group's handlers (#365, #366).
  *
  * No turn is sent, so no process is spawned: the `claude` and redactor given
  * to the registry throw if anything asks for one. The project adapter's
