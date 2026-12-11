@@ -86,7 +86,7 @@ import type {
 import { createProcessExecutor, type ControlStatusRead } from "./control-adapter";
 import type { ChatSessions } from "./chat";
 import { composeServer, processFactories } from "./compose";
-import { HANDBACK_PATH, handleChatRoute, type HandbackFactory } from "./chat-routes";
+import { HANDBACK_PATH, type HandbackFactory } from "./chat-group";
 import type { ControlsFactory } from "./control-group";
 import { composeControlView, composeControlViews } from "./control-view";
 import { handleDoctorRoute, type DoctorFactory } from "./doctor-routes";
@@ -633,6 +633,7 @@ function createProjectHandler({
             dashboard,
             ...(projectId === undefined ? {} : { project: projectId }),
             ...(fix === undefined ? {} : { fix }),
+            ...(handback === undefined ? {} : { handback }),
             now: () => new Date(now().nowMs),
           },
         }),
@@ -681,6 +682,13 @@ function createProjectHandler({
     const { pathname, searchParams: search } = new URL(request.url);
     if (lineup !== undefined && isLineupPath(pathname)) return lineup(request);
     try {
+      // Unblock & resume ends in a start, so it is gated as one; its handler
+      // is the registry's, which answers before the chain, so the gate runs
+      // here, ahead of the registry, rather than beside the chain's starts.
+      if (onboarding !== undefined && project !== undefined && request.method === "POST" && HANDBACK_PATH.test(pathname)) {
+        const refused = await refuseUnlessReady(project, onboarding);
+        if (refused !== null) return refused;
+      }
       const registered = await fromRegistry(request, pathname, search);
       if (registered !== null) return registered;
       if (jav !== undefined) {
@@ -718,8 +726,7 @@ function createProjectHandler({
       if (onboarding !== undefined && project !== undefined) {
         const routed = await handleSetupRoute(request, pathname, project, onboarding);
         if (routed !== null) return routed;
-        // Unblock & resume ends in a start, so it is gated as one.
-        const starts = [START_PATH, RESTART_PATH, RESUME_WORK_PATH, START_AGENT_PATH].includes(pathname) || HANDBACK_PATH.test(pathname);
+        const starts = [START_PATH, RESTART_PATH, RESUME_WORK_PATH, START_AGENT_PATH].includes(pathname);
         if (request.method === "POST" && starts) {
           const refused = await refuseUnlessReady(project, onboarding);
           if (refused !== null) return refused;
@@ -754,19 +761,6 @@ function createProjectHandler({
       }
       if (doctor !== undefined) {
         const routed = await handleDoctorRoute(request, pathname, { doctor, dashboard });
-        if (routed !== null) return routed;
-      }
-      if (chats !== undefined) {
-        const routed = await handleChatRoute(request, pathname, {
-          chats,
-          dashboard,
-          ...(projectId === undefined ? {} : { project: projectId }),
-          // Fix's supervisor check and Stop & fix's stop run against the same
-          // adapters the lifecycle routes do; without them Fix stays locked.
-          ...(fix === undefined ? {} : { fix }),
-          ...(handback === undefined ? {} : { handback }),
-          now: () => new Date(now().nowMs),
-        });
         if (routed !== null) return routed;
       }
       if (records !== undefined) {

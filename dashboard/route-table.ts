@@ -641,7 +641,7 @@ const ROWS = [
   // One ticket in full for its tab (ticket-detail-routes.ts), open or closed,
   // read through the project's tracker with this machine's credentials.
   answers<TicketDetailView>()(localOnly("project", "GET", "/api/ticket")),
-  // The unblocker chat (chat-routes.ts) runs claude sessions on the machine:
+  // The unblocker chat (chat-group.ts) runs claude sessions on the machine:
   // a session, its turns and its event stream exist only there, so none of
   // it is collected or relayed.
   answers<StartedChat>()(localOnly("project", "POST", "/api/chat")),

@@ -98,7 +98,7 @@ import {
   type StartedChat as HarnessStartedChat,
 } from "./chat";
 import type { HandbackResult as HarnessHandbackResult } from "./chat-handback";
-import type { StopAndFixAnswer as HarnessStopAndFixAnswer } from "./chat-routes";
+import type { StopAndFixAnswer as HarnessStopAndFixAnswer } from "./chat-group";
 
 import {
   STORE_RELATIVE_PATH as CONTRACT_STORE_PATH,
@@ -349,7 +349,7 @@ describe("the dashboard's copies of the harness enumerations", () => {
 
 /*
  * The unblocker chat's wire shapes (#256). The page reads `contracts.ts`'s
- * copies; the server writes `chat.ts`'s, `chat-routes.ts`'s and
+ * copies; the server writes `chat.ts`'s, `chat-group.ts`'s and
  * `chat-handback.ts`'s. Mutual assignability is the fence: a field added,
  * dropped or retyped on either side fails the TYPECHECK on one of these lines,
  * and the runtime lists are pinned in order, since the panel draws the
@@ -368,7 +368,7 @@ const CHAT_SHAPES_AGREE: [
 ] = [true, true, true, true, true, true, true, true];
 
 describe("the dashboard's copy of the chat's wire shapes", () => {
-  it("agrees with chat.ts, chat-routes.ts and chat-handback.ts field for field", () => {
+  it("agrees with chat.ts, chat-group.ts and chat-handback.ts field for field", () => {
     expect(CHAT_SHAPES_AGREE.every(Boolean)).toBe(true);
   });
 

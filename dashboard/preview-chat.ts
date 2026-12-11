@@ -1,5 +1,5 @@
 /**
- * The design preview's unblocker chat: `chat-routes.ts`'s routes over canned
+ * The design preview's unblocker chat: `chat-group.ts`'s routes over canned
  * answers, in memory, so the panel can be clicked through (and smoke-tested,
  * `ui/chat.e2e.test.ts`) without a `claude` or a redactor.
  *

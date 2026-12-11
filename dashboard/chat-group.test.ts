@@ -3,7 +3,8 @@
  * The chat feature group (`chat-group.ts`, #365) through the composed local
  * server (`createHandler`): start, read, close, turn, events and mode answer
  * through the group's handlers once the server is given its `chats`, and the
- * generic 404 without them.
+ * generic 404 without them. Stop & fix and the handback are the group's
+ * handlers too (#366); `chat-fix.test.ts` and `chat-handback.test.ts` cover them.
  *
  * Only Create with agent chats are opened, so no loop is looked up and no
  * process is spawned: the `claude` and redactor given to the registry throw
