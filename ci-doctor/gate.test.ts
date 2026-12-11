@@ -14,29 +14,31 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  CONTROL_PENDING_LINE,
   DEFAULT_POLL_SECONDS,
   actionable,
   checkReadings,
+  ciDoctorGate,
+  configuredPollSeconds,
   decide,
   incidents,
   parkedFrom,
   recurred,
   subjectOf,
   jittered,
-  pollSeconds,
+  noCache,
   testIdOf,
   throttleWaitSeconds,
-  verdictLine,
-  waitingLine,
   weigh,
-  workLine,
+  type Cached,
   type ParkedTicket,
+  type Polled,
   type Probes,
   type PullRequestWithChecks,
   type RegistryIssue,
   type Verdict,
 } from "./gate";
+import { finishGate, outcomeFileText, outcomeLine, runGate, runnerWaitingLine, type GateWorld } from "../loop/gate-runner";
+import type { RetryResult } from "./retry";
 import { supervisorGone, supervisorPidFrom } from "../frontier/frontier-gate";
 import { emptyStore, failureSignature, type BuildRecord, type Case, type CiHealthStore, type Evidence } from "./store";
 import { checkIncidents, classify, mergeCases } from "./classify";
@@ -105,7 +107,13 @@ describe("the six priorities, in order", () => {
         store: storeWith({ [`regression:${FLAKE}`]: caseOf({ kind: "regression", state: "candidate" }) }),
       }),
     );
-    expect(verdict).toEqual({ work: true, why: "Ralph PR #12 to shepherd", key: null });
+    expect(verdict).toEqual({
+      work: true,
+      why: "Ralph PR #12 to shepherd",
+      key: null,
+      // The supervisor's backoff watches the PR, and the loop already holds it.
+      fields: { watchPr: 12, held: true },
+    });
   });
 
   it("leaves the other loop's pull request and a stamped draft alone", () => {
@@ -128,6 +136,7 @@ describe("the six priorities, in order", () => {
     expect(verdict.why).toContain("issue #901 carries this loop's unfinished claim");
     // A claim is held by its label; leasing it too would be a second claim.
     expect(verdict.key).toBeNull();
+    expect(verdict.fields).toEqual({ held: true });
   });
 
   it("does not read another loop's claim as its own", () => {
@@ -151,6 +160,8 @@ describe("the six priorities, in order", () => {
       why: `regression on main — ${FLAKE} has no open ci-health issue`,
       key,
     });
+    // A store case carries neither mark: no PR to watch, nothing held yet.
+    expect(verdict).not.toHaveProperty("fields");
   });
 
   it("leaves a regression that already has an open issue", () => {
@@ -432,42 +443,59 @@ describe("the lines the supervisor reads", () => {
   const CONTROL_LINE = /^[A-Za-z0-9_.-]+: control command waiting/;
 
   it("carry a case the supervisor can read off them", () => {
-    const verdict: Verdict = { work: true, why: "Ralph PR #12 to shepherd", key: null };
-    expect(CASE_LINE.exec(workLine(verdict))?.[1]).toBe("Ralph PR #12 to shepherd");
-    expect(CASE_LINE.exec(verdictLine(verdict))?.[1]).toBe("Ralph PR #12 to shepherd");
+    const line = outcomeLine("ci-doctor-gate", { kind: "work", case: "Ralph PR #12 to shepherd", fields: { watchPr: 12, held: true } });
+    expect(CASE_LINE.exec(line)?.[1]).toBe("Ralph PR #12 to shepherd");
     // And `SHEPHERD_PR`'s own pattern, off the same line.
-    expect(/PR #(\d+) to shepherd/.exec(workLine(verdict))?.[1]).toBe("12");
+    expect(/PR #(\d+) to shepherd/.exec(line)?.[1]).toBe("12");
   });
 
   it("never read as a case when there is none", () => {
-    const line = verdictLine({ work: false, why: "CI is healthy", key: null });
+    const line = outcomeLine("ci-doctor-gate", { kind: "nothing", reason: "CI is healthy" });
     expect(line).toBe("ci-doctor-gate: nothing to do — CI is healthy");
     expect(CASE_LINE.test(line)).toBe(false);
   });
 
   it("hand back to the control checkpoint in the shape ralph.sh matches", () => {
-    expect(CONTROL_LINE.test(CONTROL_PENDING_LINE)).toBe(true);
-    expect(CASE_LINE.test(CONTROL_PENDING_LINE)).toBe(false);
+    const line = outcomeLine("ci-doctor-gate", { kind: "control" });
+    expect(line).toBe("ci-doctor-gate: control command waiting — handing back to the supervisor");
+    expect(CONTROL_LINE.test(line)).toBe(true);
+    expect(CASE_LINE.test(line)).toBe(false);
   });
 
   it("prove an idle doctor is alive rather than dead", () => {
-    const line = waitingLine(
-      { work: false, why: "CI is healthy", key: null },
-      { poll: 7, waitingSince: new Date(NOW - 4500_000), now: new Date(NOW), waitSeconds: 312 },
-    );
+    const line = runnerWaitingLine("ci-doctor-gate", "CI is healthy", {
+      poll: 7,
+      waitingSince: new Date(NOW - 4500_000),
+      now: new Date(NOW),
+      waitSeconds: 312,
+    });
     expect(line).toBe("ci-doctor-gate: CI is healthy at 2026-09-30T10:00:00Z — waiting 312s (poll 7, idle 1h15m)");
     expect(CASE_LINE.test(line)).toBe(false);
   });
 });
 
 describe("the poll interval", () => {
-  it("prefers what the project configured, then the supervisor's, then 300s", () => {
-    expect(pollSeconds({ ciDoctor: { pollSeconds: 120 } }, "600")).toBe(120);
-    expect(pollSeconds({}, "600")).toBe(600);
-    expect(pollSeconds(null, undefined)).toBe(DEFAULT_POLL_SECONDS);
+  it("prefers what the project configured, then the supervisor's, then 300s", async () => {
+    // Read off the first waiting line, with the jitter pinned to none.
+    const waited = async (config: unknown, argv: string[]): Promise<string | undefined> => {
+      const f = fakeWorld();
+      const gate = ciDoctorGate({ poll: scripted([idlePoll(), workPoll(OWN_PR)]).poll, configured: configuredPollSeconds(config), random: () => 0.5 });
+      await runGate(gate, argv, f.world);
+      return /waiting (\d+)s/.exec(f.out[0] ?? "")?.[1];
+    };
+    expect(await waited({ ciDoctor: { pollSeconds: 120 } }, ["600"])).toBe("120");
+    expect(await waited({}, ["600"])).toBe("600");
+    expect(await waited(null, [])).toBe(String(DEFAULT_POLL_SECONDS));
     // Nonsense in either place falls through rather than throwing: a gate that
     // threw every cycle would poll GitHub in a tight loop.
-    expect(pollSeconds({ ciDoctor: { pollSeconds: "soon" } }, "0")).toBe(DEFAULT_POLL_SECONDS);
+    expect(await waited({ ciDoctor: { pollSeconds: "soon" } }, ["0"])).toBe(String(DEFAULT_POLL_SECONDS));
+    expect(configuredPollSeconds({ ciDoctor: { pollSeconds: 120.7 } })).toBe(120);
+    expect(configuredPollSeconds({ ciDoctor: { pollSeconds: 0 } })).toBeNull();
+    expect(configuredPollSeconds({ ciDoctor: { pollSeconds: Infinity } })).toBeNull();
+    expect(configuredPollSeconds(null)).toBeNull();
+    // The definition's own interval, used when argv names none.
+    expect(ciDoctorGate({ poll: scripted([]).poll, configured: 120 }).defaultPollSeconds).toBe(120);
+    expect(ciDoctorGate({ poll: scripted([]).poll, configured: null }).defaultPollSeconds).toBe(DEFAULT_POLL_SECONDS);
   });
 
   it("jitters ±20% so the doctor drifts off its own coders' beat", () => {
@@ -501,18 +529,29 @@ describe("small pieces", () => {
   // coder's, so its parent is an intermediate bash that outlives a killed
   // supervisor. Imported from `../frontier-gate` so a future split of the two
   // gates keeps them on one definition of liveness.
-  it("asks the supervisor's pid, not its own parent, whether the supervisor is gone", () => {
+  it("asks the supervisor's pid, not its own parent, whether the supervisor is gone", async () => {
     expect(supervisorPidFrom({ RALPH_SUPERVISOR_PID: "4321" }, 99)).toBe(4321);
     expect(supervisorGone(process.pid)).toBe(false);
-    // Read from the source, because the helpers alone would stay green with
-    // this gate reverted to `process.ppid` — and a reverted doctor's gate is
-    // the whole bug back. Spawning the doctor needs a store, a fake `gh` and a
-    // clock, so the shape is pinned the way the repo pins its other shapes;
-    // `frontier/frontier-gate.test.ts` proves the running behaviour once, on the coder.
+    // Driven through the runner (#320), because the helpers alone would stay
+    // green with this gate reverted to `process.ppid` — and a reverted
+    // doctor's gate is the whole bug back.
+    const f = fakeWorld({ RALPH_SUPERVISOR_PID: "4321" });
+    const asked: number[] = [];
+    const world: GateWorld = {
+      ...f.world,
+      ppid: 99,
+      supervisorGone: (pid) => {
+        asked.push(pid);
+        return true;
+      },
+    };
+    const outcome = await runGate(ciDoctorGate({ poll: scripted([idlePoll()]).poll, configured: null }), ["60"], world);
+    expect(outcome).toEqual({ kind: "orphaned", pid: 4321 });
+    expect(asked).toEqual([4321]);
+    // And `main` runs that runner, not a wait of its own.
     const source = readFileSync(join(__dirname, "gate.ts"), "utf8");
-    expect(source).toContain("const supervisorPid = supervisorPidFrom(process.env, process.ppid);");
-    expect(source).toContain("if (supervisorGone(supervisorPid)) return \"orphaned\" as const;");
-    expect(source).not.toContain("const supervisorPid = process.ppid;");
+    expect(source).toContain("await gateMain(");
+    expect(source).not.toContain("process.ppid");
   });
 
 });
@@ -615,5 +654,155 @@ describe("a red run and a rejection keyed on the failure signature (#57)", () =>
     expect(store.cases[`flake:${FLAKE}`]).toMatchObject({ state: "confirmed" });
     expect(store.cases[`flake:${FLAKE}`]?.rule).toContain("same tree, both colours");
     expect(decide(probes({ store })).why.startsWith(`confirmed flake ${FLAKE} — `)).toBe(true);
+  });
+});
+
+/* --------------------------------------------------------------------------
+ * The gate on the runner (#320), in process: a fake clock that moves only when
+ * the runner naps, and a scripted poll in place of GitHub.
+ * ----------------------------------------------------------------------- */
+
+const START = new Date("2026-12-08T12:00:00Z");
+
+function fakeWorld(env: NodeJS.ProcessEnv = {}): { world: GateWorld; out: string[]; err: string[]; naps: number[] } {
+  let clock = START.getTime();
+  const out: string[] = [];
+  const err: string[] = [];
+  const naps: number[] = [];
+  const world: GateWorld = {
+    now: () => new Date(clock),
+    nap: async (seconds) => {
+      naps.push(seconds);
+      clock += seconds * 1000;
+    },
+    controlPending: () => false,
+    supervisorGone: () => false,
+    env,
+    ppid: 1,
+    out: (line) => out.push(line),
+    err: (line) => err.push(line),
+  };
+  return { world, out, err, naps };
+}
+
+const retried = (outcome: RetryResult["outcome"], why: string): RetryResult => ({ outcome, why, retried: null, ghCalls: 0 });
+
+function idlePoll(over: Partial<Verdict> = {}, retry: RetryResult | null = null): Omit<Polled, "cached"> {
+  return { verdict: { work: false, why: "CI is healthy", key: null, ...over }, calls: 0, retried: retry };
+}
+
+function workPoll(verdict: Verdict, retry: RetryResult | null = null): Omit<Polled, "cached"> {
+  return { verdict, calls: 0, retried: retry };
+}
+
+/**
+ * A poll that answers from a script, stamping each answer with a cache of its
+ * own so a test can see which cache the next poll was handed. A script that
+ * runs out throws, which a blocking run logs and a single ask reports broken;
+ * every test below ends on work or `--once` before that.
+ */
+function scripted(script: Omit<Polled, "cached">[]): { poll: (cached: Cached) => Promise<Polled>; received: Cached[] } {
+  const received: Cached[] = [];
+  return {
+    received,
+    poll: async (cached) => {
+      received.push(cached);
+      const step = script[received.length - 1];
+      if (step === undefined) throw new Error("script exhausted");
+      return { ...step, cached: { prs: null, registry: null, open: [{ number: received.length, loop: "ralph" }] } };
+    },
+  };
+}
+
+const OWN_PR: Verdict = { work: true, why: "Ralph PR #12 to shepherd", key: null, fields: { watchPr: 12, held: true } };
+
+describe("the gate on the runner (#320)", () => {
+  it("hands each poll the read cache the previous poll returned", async () => {
+    const f = fakeWorld();
+    const s = scripted([idlePoll(), idlePoll(), workPoll(OWN_PR)]);
+    await runGate(ciDoctorGate({ poll: s.poll, configured: null, random: () => 0.5 }), ["60"], f.world);
+    expect(s.received).toEqual([
+      noCache(),
+      { prs: null, registry: null, open: [{ number: 1, loop: "ralph" }] },
+      { prs: null, registry: null, open: [{ number: 2, loop: "ralph" }] },
+    ]);
+  });
+
+  it("prints a retry line when it changes, not when it repeats", async () => {
+    const f = fakeWorld();
+    const busy = retried("busy", "another doctor holds the retry");
+    const s = scripted([idlePoll({}, busy), idlePoll({}, busy), idlePoll(), idlePoll({}, busy), workPoll(OWN_PR)]);
+    const outcome = await runGate(ciDoctorGate({ poll: s.poll, configured: null, random: () => 0.5 }), ["60"], f.world);
+    finishGate("ci-doctor-gate", outcome, f.world);
+    const BUSY = "ci-doctor-gate: retry busy — another doctor holds the retry";
+    expect(f.out.map((line) => (line.startsWith("ci-doctor-gate: CI is healthy") ? "waiting" : line))).toEqual([
+      BUSY,
+      "waiting",
+      // Repeated: not printed.
+      "waiting",
+      // No retry ran: nothing printed, and the memory resets.
+      "waiting",
+      // So the same answer again is news.
+      BUSY,
+      "waiting",
+      "ci-doctor-gate: work available — Ralph PR #12 to shepherd",
+    ]);
+  });
+
+  it("prints the retry line on a single ask, before the verdict", async () => {
+    const f = fakeWorld();
+    const s = scripted([idlePoll({}, retried("none", "nothing to retry"))]);
+    const status = finishGate("ci-doctor-gate", await runGate(ciDoctorGate({ poll: s.poll, configured: null }), ["--once"], f.world), f.world);
+    expect(status).toBe(1);
+    expect(f.out).toEqual(["ci-doctor-gate: retry none — nothing to retry", "ci-doctor-gate: nothing to do — CI is healthy"]);
+    expect(f.naps).toEqual([]);
+  });
+
+  it("reports a throwing poll on a single ask as broken, exit 2", async () => {
+    const f = fakeWorld();
+    const status = finishGate("ci-doctor-gate", await runGate(ciDoctorGate({ poll: scripted([]).poll, configured: null }), ["--once"], f.world), f.world);
+    expect(status).toBe(2);
+    expect(f.err).toEqual(["script exhausted"]);
+    expect(f.out).toEqual([]);
+  });
+
+  const UNREAD = { RALPH_SECRET_REREAD: "1", RALPH_ROLE_SECRETS_GATE: "GH_TOKEN", RALPH_ROLE_SECRETS_UNREAD: "GH_TOKEN" };
+
+  it("waits out a throttled poll by what GitHub asked for, in the waiting line and the hand-back", async () => {
+    const f = fakeWorld(UNREAD);
+    const s = scripted([idlePoll({ why: "GitHub rate-limited the doctor's read (GitHub asked for 90s)", rateLimited: true, retryAfterSeconds: 90 })]);
+    const outcome = await runGate(ciDoctorGate({ poll: s.poll, configured: null, random: () => 0 }), ["300"], f.world);
+    expect(finishGate("ci-doctor-gate", outcome, f.world)).toBe(0);
+    expect(f.out).toEqual([
+      "ci-doctor-gate: GitHub rate-limited the doctor's read (GitHub asked for 90s) at 2026-12-08T12:00:00Z — waiting 90s (poll 1, idle 0s)",
+      "ci-doctor-gate: secret re-read due — handing back to the supervisor — poll again in 90s — after poll 1",
+    ]);
+  });
+
+  it("jitters a normal poll's wait, in the waiting line and the hand-back", async () => {
+    const f = fakeWorld(UNREAD);
+    const outcome = await runGate(ciDoctorGate({ poll: scripted([idlePoll()]).poll, configured: null, random: () => 0 }), ["300"], f.world);
+    finishGate("ci-doctor-gate", outcome, f.world);
+    expect(f.out).toEqual([
+      "ci-doctor-gate: CI is healthy at 2026-12-08T12:00:00Z — waiting 240s (poll 1, idle 0s)",
+      "ci-doctor-gate: secret re-read due — handing back to the supervisor — poll again in 240s — after poll 1",
+    ]);
+  });
+
+  it("describes every case by fields, marking only its own PR and its own claim", async () => {
+    const outcomeOf = async (verdict: Verdict) => {
+      const f = fakeWorld();
+      return runGate(ciDoctorGate({ poll: scripted([workPoll(verdict)]).poll, configured: null }), [], f.world);
+    };
+    expect(await outcomeOf(OWN_PR)).toEqual({ kind: "work", case: "Ralph PR #12 to shepherd", fields: { watchPr: 12, held: true } });
+    const claim: Verdict = { work: true, why: "issue #901 carries this loop's unfinished claim", key: null, fields: { held: true } };
+    expect(await outcomeOf(claim)).toEqual({ kind: "work", case: claim.why, fields: { held: true } });
+    const regression: Verdict = { work: true, why: `regression on main — ${FLAKE} has no open ci-health issue`, key: `regression:${FLAKE}` };
+    const outcome = await outcomeOf(regression);
+    expect(outcome).toEqual({ kind: "work", case: regression.why, fields: {} });
+    const text = outcomeFileText("ci-doctor-gate", outcome) ?? "";
+    expect(text.split("\n")).toContain("fields=yes");
+    expect(text).not.toMatch(/^watch_pr=/m);
+    expect(text).not.toMatch(/^held=/m);
   });
 });
