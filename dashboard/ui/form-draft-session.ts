@@ -161,6 +161,28 @@ export function settleWrite<Answer>(
   return settleResult(result, answer);
 }
 
+/** What one command's answer settles to, before a form reads it (#335). */
+export type CommandSettled<T> =
+  | { kind: "cancelled"; error: CommandError }
+  | { kind: "refused"; error: CommandError }
+  | { kind: "answered"; value: T };
+
+/**
+ * The settle every one-off command shares (#335), so each connector form reads
+ * a cancel, a refusal and an empty answer the same way instead of by hand. It
+ * sits on `settleResult`, so it agrees with every other write on what those
+ * are; it differs only in keeping a cancel's error, so a step that follows a
+ * landed one can still say it was not done.
+ */
+export function settleCommand<T>(result: Result<T | null, CommandError>): CommandSettled<T> {
+  if (!result.ok && result.error.kind === "Aborted") return { kind: "cancelled", error: result.error };
+  // Any non-null value is the answer: the caller reads its own fields.
+  const settled = settleResult<T>(result, (value) => value as T);
+  if (settled?.ok) return { kind: "answered", value: settled.answer };
+  // settleResult reads only a cancel as nothing, and that returned above.
+  return { kind: "refused", error: settled?.error ?? EMPTY_ANSWER };
+}
+
 /** The draft form's settle step, on top of `settleResult`, exported so it is tested directly. */
 export function settleAnswer<Answer>(
   result: Result<unknown, CommandError>,

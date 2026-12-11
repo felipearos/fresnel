@@ -28,10 +28,11 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { SecretsConnectReport, SetupDefaultsView, TrackerConnectReport } from "../contracts";
+import type { SecretsConnectReport, SetupDefaultsView, TrackerConnectReport, TrackerSaveResult } from "../contracts";
 import { CommandNotice, send } from "./command";
-import { EMPTY_ANSWER, type CommandError } from "./command-model";
+import type { CommandError } from "./command-model";
 import { ConnectorMark } from "./connector-marks";
+import { settleCommand } from "./form-draft-session";
 import { connectRequest, defaultStates, EMPTY_TRACKER, vaultOptions, type TrackerDraft } from "./onboarding-model";
 
 type EnvFile = NonNullable<SetupDefaultsView["envFiles"]>[number];
@@ -138,16 +139,9 @@ export function TrackerConnect({
   const test = async (withKey: TrackerDraft): Promise<TrackerConnectReport | null> => {
     const request = connectRequest(withKey);
     if (request === null) return null;
-    const answer = await send<TrackerConnectReport>("/api/setup/tracker/test", request);
-    if (!answer.ok) {
-      setFailure(answer.error);
-      return null;
-    }
-    if (answer.value === null) {
-      setFailure(EMPTY_ANSWER);
-      return null;
-    }
-    return answer.value;
+    const answer = settleCommand(await send<TrackerConnectReport>("/api/setup/tracker/test", request));
+    if (answer.kind === "refused") setFailure(answer.error);
+    return answer.kind === "answered" ? answer.value : null;
   };
 
   /**
@@ -188,12 +182,12 @@ export function TrackerConnect({
       setReport(tested);
       return;
     }
-    const stored = await send("/api/setup/tracker/save", connectRequest(base));
+    const stored = settleCommand(await send<TrackerSaveResult>("/api/setup/tracker/save", connectRequest(base)));
     // Changed meanwhile: the answer is about a tracker the form no longer holds.
     if (turn !== connects.current) return;
     setBusy(null);
-    if (!stored.ok) {
-      setFailure(stored.error);
+    if (stored.kind !== "answered") {
+      if (stored.kind === "refused") setFailure(stored.error);
       return;
     }
     setReport(tested);
@@ -459,16 +453,9 @@ export function DopplerConnect({ value, onChange }: { value: DopplerScope; onCha
 
   const ask = async (project?: string): Promise<DopplerReport | null> => {
     setFailure(null);
-    const answer = await send<DopplerReport>("/api/setup/secrets/test", { runner: "doppler", ...(project ? { project } : {}) });
-    if (!answer.ok) {
-      setFailure(answer.error);
-      return null;
-    }
-    if (answer.value === null) {
-      setFailure(EMPTY_ANSWER);
-      return null;
-    }
-    return answer.value;
+    const answer = settleCommand(await send<DopplerReport>("/api/setup/secrets/test", { runner: "doppler", ...(project ? { project } : {}) }));
+    if (answer.kind === "refused") setFailure(answer.error);
+    return answer.kind === "answered" ? answer.value : null;
   };
 
   /** A project's configs, the only one picked for the operator. */
@@ -602,14 +589,10 @@ export function OnePasswordConnect({ value, onChange }: { value: OnePasswordScop
   const connect = async () => {
     setFailure(null);
     setBusy(true);
-    const answer = await send<OnePasswordReport>("/api/setup/secrets/test", { runner: "1password" });
+    const answer = settleCommand(await send<OnePasswordReport>("/api/setup/secrets/test", { runner: "1password" }));
     setBusy(false);
-    if (!answer.ok) {
-      setFailure(answer.error);
-      return;
-    }
-    if (answer.value === null) {
-      setFailure(EMPTY_ANSWER);
+    if (answer.kind !== "answered") {
+        if (answer.kind === "refused") setFailure(answer.error);
       return;
     }
     const listed = answer.value;

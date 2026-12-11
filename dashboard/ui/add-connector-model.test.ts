@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { NO_VERIFIER, type ConnectorView, type ConnectorsView, type ProposeProjectResult, type RosterPrView, type RulesSaveResult } from "../contracts";
 import { CONNECTOR_SLOTS } from "../chat-connector-seed";
+import { EMPTY_ANSWER, noticeText } from "./command-model";
 import { EMPTY_TRACKER } from "./onboarding-model";
 import {
   ALL_SLOTS,
@@ -81,6 +82,7 @@ import {
   sentinelConnectBody,
   sentryProblems,
   setupNotice,
+  setupNotOpened,
   slotChips,
   heldByPendingPr,
   keptNotice,
@@ -832,5 +834,20 @@ describe("the Create with agent card (#167)", () => {
     }
     expect(createAgentDraft("Acme", "")).toEqual({ ok: false, why: CREATE_SLOT_MISSING });
     expect(createAgentDraft("Acme", "pager")).toEqual({ ok: false, why: CREATE_SLOT_MISSING });
+  });
+});
+
+describe("setupNotOpened", () => {
+  const why = noticeText(EMPTY_ANSWER);
+
+  it("says the token is stored when it was", () => {
+    expect(setupNotOpened(why, true)).toEqual({
+      tone: "bad",
+      text: "Token stored on this host, but the setup PR was not opened: Malformed: the server answered with an empty body",
+    });
+  });
+
+  it("says only the PR when nothing was stored", () => {
+    expect(setupNotOpened(why, false)).toEqual({ tone: "bad", text: "The setup PR was not opened: Malformed: the server answered with an empty body" });
   });
 });
