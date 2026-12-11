@@ -2617,16 +2617,14 @@ describe("a verifier watch, from a merged PR to its verdict", () => {
     };
     /**
      * The session: `decide` on the check-in the gate answered with, as ralph.sh
-     * hands it over: the case in RALPH_INTAKE_CASE and each intake field as
-     * RALPH_INTAKE_<FIELD> (#318).
+     * hands it over: each intake field as RALPH_INTAKE_<FIELD> (#318). The case
+     * text it also exports is left out here, so the check-in can only come from
+     * the variables.
      */
     const decide = (offset: number, extra: string[] = []) => {
       const answer = verifierAnswerOf({ work: true, why: caseOf(offset) });
       const intake = answer.kind === "work" ? answer.fields?.intake ?? {} : {};
-      const env = {
-        RALPH_INTAKE_CASE: caseOf(offset),
-        ...Object.fromEntries(Object.entries(intake).map(([name, value]) => [`RALPH_INTAKE_${name.toUpperCase()}`, value])),
-      };
+      const env = Object.fromEntries(Object.entries(intake).map(([name, value]) => [`RALPH_INTAKE_${name.toUpperCase()}`, value]));
       return runCheckin(["decide", ...extra], { storePath, rules, env, now: () => new Date(clock.now) });
     };
     let files = 0;

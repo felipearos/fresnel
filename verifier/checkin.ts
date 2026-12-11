@@ -332,7 +332,13 @@ export async function run(argv: readonly string[], deps: CheckinDeps): Promise<R
   const target = targetOf(args.caseText, deps.env);
   if ("text" in target) {
     const { text } = target;
-    return fail(USAGE_EXIT, `${PREFIX}: ${text === "" ? "no case given and RALPH_INTAKE_CASE is not set" : `not a verifier case: ${JSON.stringify(text)}`}\n${USAGE}`);
+    // Set but unusable intake variables are named, so a hand run is not sent
+    // looking at RALPH_INTAKE_CASE alone; with none set the message is as it was.
+    const intakeSet = [deps.env.RALPH_INTAKE_PR, deps.env.RALPH_INTAKE_OFFSET_HOURS].some((value) => (value?.trim() ?? "") !== "");
+    const none = intakeSet
+      ? "no case given: RALPH_INTAKE_PR and RALPH_INTAKE_OFFSET_HOURS name no check-in and RALPH_INTAKE_CASE is not set"
+      : "no case given and RALPH_INTAKE_CASE is not set";
+    return fail(USAGE_EXIT, `${PREFIX}: ${text === "" ? none : `not a verifier case: ${JSON.stringify(text)}`}\n${USAGE}`);
   }
   const { pr, offsetHours } = target;
   const key = checkInKey(pr, offsetHours);

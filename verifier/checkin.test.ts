@@ -412,6 +412,13 @@ describe("where the case comes from (#318)", () => {
     }
   });
 
+  it("names the intake variables when they are set but name no check-in and there is no case text", async () => {
+    const path = await watchStore();
+    const ran = await run(["show"], deps(path, { env: intake("12x", "6") }));
+    expect(ran.code).toBe(2);
+    expect(ran.stderr).toContain("no case given: RALPH_INTAKE_PR and RALPH_INTAKE_OFFSET_HOURS name no check-in and RALPH_INTAKE_CASE is not set");
+  });
+
   it("lets a case on the command line beat the variables", async () => {
     const path = await watchStore();
     await hand(path, 1);

@@ -7,7 +7,8 @@ iteration, then stop and report.
 
 Your case is not a backlog ticket. The intake gate (`verifier/gate.ts`) picks
 one check-in — a merged pull request and the ticket it closes — and hands it
-over in the `RALPH_INTAKE_*` variables; **`$RALPH_INTAKE_CASE` names it**.
+over in the `RALPH_INTAKE_*` variables; **`$RALPH_INTAKE_PR` and
+`$RALPH_INTAKE_OFFSET_HOURS` name it**, and `$RALPH_INTAKE_CASE` in a sentence.
 
 The harness that runs you lives at **`$RALPH_HOME`**; the project is the
 current worktree, **`$RALPH_PROJECT`**. Everything you leave behind goes under
