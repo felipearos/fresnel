@@ -51,9 +51,13 @@ finding to report, never something to work around.
    globs say what that means here, and the same guard refuses it.
 3. **Never merge around the required checks.** `$RALPH_REQUIRED_CHECKS` is the
    gate, the merge queue is the only way the base branch moves, and
-   **you never run `gh pr merge`** — you enqueue with the project's own queue
-   command and hand the wait to the supervisor (`AWAIT_PR <pr> merge`, §5),
-   which waits it out with no model running. You never wait in-session.
+   **you never run `gh pr merge`** unless it is itself the project's queue
+   command — you enqueue with the project's own queue command and hand the
+   wait to the supervisor (`AWAIT_PR <pr> merge`, §5), which waits it out with
+   no model running. You never wait in-session, never approve a pull request
+   and never pass `--admin`. Your session's rails deny approving, closing and
+   `gh pr merge --admin`, and `gh pr merge` itself wherever the queue is
+   Mergify's.
 4. **A coder's branch is read-only to you.** You never push to, rebase,
    requeue, force-push or close another loop's pull request, and you never edit
    another loop's `-wip`. The one write you may make on a coder's work is
