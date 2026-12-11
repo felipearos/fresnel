@@ -18,10 +18,14 @@
  *    are endings the loop chose, so they stay stopped — with one exception
  *    (#6, reversing #520's rule for shutdowns only): an `interrupted` the
  *    supervisor's own trap recorded on a SIGTERM BEFORE the host's current
- *    boot was the shutdown, not a choice, and a dead loop with that ending is
- *    restarted. A record that does not say who stopped it or with which
- *    signal, or a boot or stop time that cannot be read, stays stopped as
- *    before. Liveness `unknown` is "could not tell", which `classifyLoop` may
+ *    boot, while systemd said the host was `stopping` (`hostStopping: true`,
+ *    #284), was the shutdown, not a choice, and a dead loop with that ending
+ *    is restarted. Before #284 the boot time alone decided, so a manual kill
+ *    read as a shutdown once the host next rebooted; now a kill on a running
+ *    host (`hostStopping: false`) stays stopped across any later reboot. A
+ *    record that does not say who stopped it, with which signal or whether
+ *    the host was stopping, or a boot or stop time that cannot be read, stays
+ *    stopped as before. Liveness `unknown` is "could not tell", which `classifyLoop` may
  *    still call `stale` on an old heartbeat — a heartbeat nobody could read
  *    is not evidence a supervisor is gone. A worktree with no record at all was never started here, so it is
  *    not restarted either.
@@ -529,8 +533,10 @@ export interface ReconcileDeps {
   said?: Said;
   /**
    * When the host booted, in epoch milliseconds, or null when it cannot be
-   * read. A self-recorded SIGTERM `interrupted` older than this was the host
-   * shutdown and is restarted (#6). The server injects `readBootTimeMs`
+   * read. A self-recorded SIGTERM `interrupted` older than this, recorded
+   * while systemd said the host was stopping, was the host shutdown and is
+   * restarted (#6, #284: the trap records whether systemd said so; without it
+   * a kill reads as a shutdown after the next reboot). The server injects `readBootTimeMs`
    * (`lifecycle-adapter.ts`), so this module touches no file; absent, it is a
    * boot time nobody could read, and such a stop stays stopped.
    */
@@ -640,8 +646,9 @@ export function decide(report: LoopStateReport, bootMs: number | null = null): V
 
 /**
  * An `interrupted` ending (#6): restarted only when the supervisor's own trap
- * recorded a SIGTERM before the host's current boot — the shutdown stopped it,
- * nobody chose to. A manual kill after boot, an operator's Stop, SIGINT or
+ * recorded a SIGTERM before the host's current boot while systemd said the
+ * host was stopping (#284) — the shutdown stopped it, nobody chose to. A
+ * manual kill (before or after the boot), an operator's Stop, SIGINT or
  * SIGHUP, and every record that cannot prove the shutdown stay stopped.
  */
 function decideInterrupted(
@@ -661,6 +668,17 @@ function decideInterrupted(
   const stoppedAt = Date.parse(stop.at);
   if (Number.isNaN(stoppedAt)) return { restart: false, why: `${why}; its stop time could not be read, so it stays stopped` };
   if (stoppedAt >= bootMs) return { restart: false, why };
+  // The boot time alone cannot tell a shutdown from a kill the host later
+  // rebooted past (#284): only the trap's reading of systemd can.
+  if (stop.hostStopping === false) {
+    return { restart: false, why: `${why}; it was killed on a running host, not stopped by a shutdown, so it stays stopped` };
+  }
+  if (stop.hostStopping !== true) {
+    return {
+      restart: false,
+      why: `${why}; its record does not say whether the host was shutting down, so it stays stopped`,
+    };
+  }
   // Liveness exactly as the no-stopReason path reads it: a supervisor that is
   // there, or could not be seen, is never started beside.
   if (report.liveness === "alive") return { restart: false, why: "supervisor alive" };

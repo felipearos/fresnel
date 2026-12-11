@@ -3033,20 +3033,27 @@ runs immediately, which is what covers both of those, and then every
   came back at boot as every loop restarted, the ones meant to be off
   included. SIGKILL, an OOM kill and a power cut leave no ending, and stay
   restarted.
-- **A shutdown is restarted at the next boot; a kill is not (#6).** A dead
-  loop whose ending is a self-recorded SIGTERM `interrupted` stopped *before*
-  the host's current boot (`btime` in `/proc/stat`) was stopped by the
-  shutdown, not by anyone, and is restarted through the same bounded path as
+- **A shutdown is restarted at the next boot; a kill is not (#6, #284).** The
+  trap asks systemd (`systemctl is-system-running`) whether the host is going
+  down and records the answer as `stopReason.hostStopping`: `true` when it
+  said `stopping`, `false` when it said `running`. A dead loop whose ending is
+  a self-recorded SIGTERM `interrupted` stopped *before* the host's current
+  boot (`btime` in `/proc/stat`) while systemd said `stopping` was stopped by
+  the shutdown, not by anyone, and is restarted through the same bounded path as
   a death, with the journal line `reconcile: <p>/<l> was stopped by the host
   shutdown before this boot — restarting`. This reverses #520's rule for
   shutdowns only: on 2026-11-22 it kept both coders down for ten hours after
   a reboot with a green PR waiting. These stay stopped, as before: Stop now
   (operator-recorded, and a stop still pending on the control record blocks
   any restart), a SIGTERM, SIGINT or SIGHUP recorded after the current boot
-  (a manual `kill`), and every other ending. An `interrupted` record written
-  before #6 (no `signal` or `self`), a boot time that cannot be read, or a
-  stop time that will not parse also stays stopped, and the line that says so
-  names why.
+  (a manual `kill`), a SIGTERM recorded on a running host
+  (`hostStopping: false`, a manual `kill`) even once the host has rebooted
+  since — before #284 the boot time alone decided, so a kill read as a
+  shutdown after the next reboot — and every other ending. An `interrupted`
+  record written before #6 (no `signal` or `self`), one that does not say
+  whether the host was stopping (written before #284, or systemd could not be
+  asked), a boot time that cannot be read, or a stop time that will not parse
+  also stays stopped, and the line that says so names why.
 - **Through the Start button's own path.** `gatedStart` into `start()`, so a
   restart cannot step around the new-agent gate, the supervisor lock or
   `start.sh`'s duplicate prevention. A `prepareStart` refusal is an attempt

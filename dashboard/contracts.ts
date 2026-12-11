@@ -250,6 +250,10 @@ export interface StopReason {
   // optional and the reconciler treats their absence as "not known".
   signal?: string;
   self?: boolean;
+  // Whether systemd said the host was stopping when the trap caught the signal
+  // (#284): `true` a shutdown, `false` a kill on a running host, absent when it
+  // could not be asked or on records written before #284.
+  hostStopping?: boolean;
 }
 
 export interface LoopEvent {
