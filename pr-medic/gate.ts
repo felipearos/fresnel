@@ -669,12 +669,19 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
     // returning owner off its own branch (`frontier/frontier-gate.ts`'s `adoptedBy`).
     // The draft is the operator's call; the medic lets go of it.
     if (await letGo(named, `#${named.number} is a draft`) === "throttled") return finish(throttled());
-  } else if (held !== null && named !== undefined && agentOwner(named.headRefName, rules.loops) === null) {
+  } else if (
+    held !== null &&
+    named !== undefined &&
+    agentOwner(named.headRefName, rules.loops) === null &&
+    !operatorBranch(named.headRefName, rules.branches)
+  ) {
     // The operator removed the adopted PR's owner from the roster: the branch
     // is no loop's now, `assess` skips it before it reads the holder, and
     // `push.ts` refuses a push to it, so keeping the adoption could never
     // finish it — the medic would say "already adopting" forever. It lets go,
-    // and the PR is the operator's (#288).
+    // and the PR is the operator's (#288). A branch a `prMedic.branches` glob
+    // now matches is kept: `assess` already resumed it as this loop's claim,
+    // and releasing it here would start an iteration on a PR with no `-wip`.
     if (await letGo(named, `#${named.number} ${named.headRefName}'s owner left the roster`) === "throttled") return finish(throttled());
   }
 
