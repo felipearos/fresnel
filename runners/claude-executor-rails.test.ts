@@ -329,6 +329,21 @@ describe("pr-medic orchestrator rails", () => {
     "git push --force-with-lease=felipearosr/7-feature:abc1234 origin HEAD",
     "git push -f",
     "bun run typecheck && git push -q origin HEAD 2>&1 | tail -2",
+    // Merging, approving and closing a pull request (#277), in the habitual
+    // spellings and their `gh api` forms.
+    "gh pr merge 2197 --squash",
+    "gh pr merge 2197 --auto --squash",
+    "gh pr merge",
+    "gh pr close 2197",
+    "gh pr review 2197 --approve",
+    "gh pr review 2197 -a",
+    'gh pr comment 2197 --body "@mergifyio queue"',
+    'gh pr comment 2197 --body "@mergifyio requeue"',
+    "gh api -X PUT repos/example-org/acme-app/pulls/2197/merge",
+    "gh api repos/example-org/acme-app/pulls/2197/reviews -f event=APPROVE",
+    "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { enqueuePullRequest(input: {}) { clientMutationId } }'",
   ])("denies `%s`", (command) => {
     expect(denyingRules(command, medic)).not.toEqual([]);
   });
@@ -340,8 +355,56 @@ describe("pr-medic orchestrator rails", () => {
     "git fetch origin && git rebase origin/main",
     "git log --oneline origin/felipearosr/7-feature..HEAD",
     "gh pr comment 2197 --body-file /tmp/note.md",
+    // Reading a pull request and commenting on one stay open (#277).
+    "gh pr view 2197 --json mergeable,mergeStateStatus",
+    'gh pr review 2197 --comment --body "see the fix"',
+    "gh pr checks 2197",
+    "gh api repos/example-org/acme-app/pulls/2197/comments",
   ])("allows `%s`", (command) => {
     expect(denyingRules(command, medic)).toEqual([]);
+  });
+});
+
+/**
+ * The ci-doctor's ORCHESTRATOR rails (`ci-doctor/orchestrator-settings.json`,
+ * #277): it fixes a red base branch on a pull request of its own and enqueues
+ * it with the project's queue command, so that flow stays open, while
+ * approving, closing and merging around the queue are denied.
+ */
+describe("ci-doctor orchestrator rails", () => {
+  const doctor = bashRulesOf(
+    (JSON.parse(readFileSync(join(HOME, "ci-doctor", "orchestrator-settings.json"), "utf8")) as { permissions: { deny: string[] } })
+      .permissions.deny,
+  );
+
+  it.each([
+    "gh pr close 4821",
+    "gh pr review 4821 --approve",
+    "gh pr review 4821 -a",
+    "gh pr merge 4821 --admin --squash",
+    "gh api -X PUT repos/example-org/acme-app/pulls/4821/merge",
+    "gh api repos/example-org/acme-app/pulls/4821/reviews -f event=APPROVE",
+    "doppler secrets",
+  ])("denies `%s`", (command) => {
+    expect(denyingRules(command, doctor)).not.toEqual([]);
+  });
+
+  it.each([
+    'gh pr comment 4821 --body "@mergifyio queue"',
+    'gh pr comment 4821 --body "@mergifyio requeue"',
+    "gh pr create --base main --title x --body-file .ralph/logs/pr.md",
+    "gh pr edit 4821 --add-label doco-done",
+    "gh pr view 4821 --json mergeable",
+    "git push origin HEAD",
+  ])("allows `%s`", (command) => {
+    expect(denyingRules(command, doctor)).toEqual([]);
+  });
+
+  it("leaves plain `gh pr merge` to ralph.sh", () => {
+    // Under `mergeMethod: "github-queue"` `gh pr merge` IS the queue command
+    // the doctor enqueues with; `ralph.sh` adds the deny with
+    // `--disallowedTools` only where the queue is Mergify's.
+    expect(denyingRules("gh pr merge 4821", doctor)).toEqual([]);
   });
 });
 
@@ -571,7 +634,7 @@ describe("claude orchestrator rails", () => {
 
   it("is repeated by every role file that replaces it", () => {
     for (const role of ["pr-medic/orchestrator-settings.json", "clerk/orchestrator-settings.json", "verifier/orchestrator-settings.json",
-      "sentinel/orchestrator-settings.json", "reviewer/orchestrator-settings.json"]) {
+      "sentinel/orchestrator-settings.json", "reviewer/orchestrator-settings.json", "ci-doctor/orchestrator-settings.json"]) {
       for (const rule of harness) expect(file(role)).toContain(rule);
     }
   });

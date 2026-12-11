@@ -315,7 +315,7 @@ describe('loop identity', () => {
   const sessionArgv = (run: Run): string[] =>
     run.argv.filter((line) => line.startsWith('claude argv=')).map((line) => line.replace('claude argv=', ''));
 
-  it("hands the pr-medic's session its own rails, and every other role's session the harness rails", () => {
+  it("hands the pr-medic's and the ci-doctor's sessions their own rails, and every other role's session the harness rails", () => {
     const work = withMedic();
     const medic = runSupervisor(work, ['1'], {
       RALPH_LOOP_NAME: 'medi',
@@ -332,10 +332,23 @@ describe('loop identity', () => {
     expect(sessionArgv(medic)[0]).not.toContain('runners/claude-orchestrator-settings.json');
     expect(sessionArgv(medic)[0]?.match(/--settings/g) ?? []).toHaveLength(1);
 
+    // The ci-doctor carries a file of its own too (#277), in place of the
+    // harness file, and so exactly one `--settings`.
+    const doctorWork = withMedic();
+    const doctor = runSupervisor(doctorWork, ['1'], {
+      RALPH_LOOP_NAME: 'doco',
+      FAKE_GATE_OUTPUT: 'ci-doctor-gate: work available — build 4821 on main is red',
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+    });
+    expect(doctor.status).toBe(0);
+    expect(sessionArgv(doctor)).toHaveLength(1);
+    expect(sessionArgv(doctor)[0]).toContain(`--settings ${join(doctorWork.home, 'ci-doctor', 'orchestrator-settings.json')}`);
+    expect(sessionArgv(doctor)[0]).not.toContain('runners/claude-orchestrator-settings.json');
+    expect(sessionArgv(doctor)[0]?.match(/--settings/g) ?? []).toHaveLength(1);
+
     for (const [loop, gate] of [
       ['nova', 'frontier-gate: work available — frontier ticket #612 — dup rows'],
       ['tria', 'triage-gate: work available — 3 issues to triage'],
-      ['doco', 'ci-doctor-gate: work available — build 4821 on main is red'],
     ] as const) {
       // Its own scratch harness, so the path asserted below is this run's.
       const roleWork = withMedic();
@@ -344,6 +357,7 @@ describe('loop identity', () => {
       expect(sessionArgv(run)).toHaveLength(1);
       expect(sessionArgv(run)[0]).toContain(`--settings ${join(roleWork.home, 'runners/claude-orchestrator-settings.json')}`);
       expect(sessionArgv(run)[0]).not.toContain('pr-medic/orchestrator-settings.json');
+      expect(sessionArgv(run)[0]).not.toContain('ci-doctor/orchestrator-settings.json');
       expect(sessionArgv(run)[0]?.match(/--settings/g) ?? []).toHaveLength(1);
     }
   });
@@ -859,6 +873,37 @@ describe('loop identity', () => {
     const loop = runSupervisor(scratchWorktree(), ['1'], { FAKE_FIRST_SIGIL: '<ralph>DONE</ralph>' });
     expect(loop.status, loop.stderr).toBe(0);
     expect(sessionArgv(loop)[0]).not.toContain('--disallowedTools');
+  });
+
+  /**
+   * The ci-doctor enqueues its own pull request and never merges one (#277).
+   * Under Mergify (the default, an absent `mergeMethod`) `gh pr merge` is no
+   * part of its flow, so `ralph.sh` denies it; under `github-queue` that
+   * command IS the queue command, so it stays open. A coder's session never
+   * gets the flag from this.
+   */
+  it("denies a ci-doctor gh pr merge under the Mergify queue, and not under GitHub's", () => {
+    const deny = '--disallowedTools Bash(gh pr merge:*) Bash(gh pr merge *)';
+    const doctor = (mergeMethod?: string) => {
+      const work = withMedic();
+      if (mergeMethod) {
+        const config = JSON.parse(readFileSync(join(work.root, '.ralph', 'config.json'), 'utf8')) as Record<string, unknown>;
+        writeFileSync(join(work.root, '.ralph', 'config.json'), JSON.stringify({ ...config, mergeMethod }));
+      }
+      return work;
+    };
+    const session = (mergeMethod: string | undefined, loop: string, gate: string): string => {
+      const run = runSupervisor(doctor(mergeMethod), ['1'], { RALPH_LOOP_NAME: loop, FAKE_GATE_OUTPUT: gate, FAKE_SIGIL: '<ralph>DONE</ralph>' });
+      expect(run.status, run.stderr).toBe(0);
+      expect(sessionArgv(run)).toHaveLength(1);
+      return sessionArgv(run)[0] ?? '';
+    };
+    const DOCO = 'ci-doctor-gate: work available — build 4821 on main is red';
+
+    expect(session(undefined, 'doco', DOCO)).toContain(deny);
+    expect(session('mergify', 'doco', DOCO)).toContain(deny);
+    expect(session('github-queue', 'doco', DOCO)).not.toContain('--disallowedTools');
+    expect(session(undefined, 'nova', 'frontier-gate: work available — frontier ticket #612 — dup rows')).not.toContain('--disallowedTools');
   });
 
   it('starts a codex orchestrator with no rails, saying so once, for a role that needs none', () => {
