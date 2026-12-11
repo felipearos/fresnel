@@ -60,7 +60,7 @@
  */
 import { createRalphAdapter, RalphContractError, type RalphAdapter } from "./adapter";
 import { gatedStart, type AgentsDeps, type ProjectRegistryWrite } from "./agents";
-import { handleAgentRoute, handleProjectRemoval, START_AGENT_PATH, type AgentsFactory } from "./agents-routes";
+import { handleAgentRoute, handleProjectRemoval, type AgentsFactory } from "./agents-routes";
 import { aggregateDashboard } from "./aggregate";
 import { buildShell, type Asset } from "./build";
 import { compressible, createAssetCompressionCache, leaveUncompressed, negotiate, withCompression, type AssetCompressionCache } from "./compression";
@@ -82,7 +82,7 @@ import type {
 import { createProcessExecutor, type ControlStatusRead } from "./control-adapter";
 import type { ChatSessions } from "./chat";
 import { composeServer, processFactories } from "./compose";
-import { HANDBACK_PATH, type HandbackFactory } from "./chat-group";
+import type { HandbackFactory } from "./chat-group";
 import type { ControlsFactory } from "./control-group";
 import type { DoctorFactory } from "./doctor-group";
 import { createGateRunner, type GateRunner } from "./gate-run";
@@ -752,20 +752,27 @@ function createProjectHandler({
     });
   };
 
+  // Whether the row this request reaches ends in a loop start. A malformed
+  // segment is not gated: the chain answers it as it always has.
+  const needsReadyProject = (method: string, pathname: string): boolean => {
+    try {
+      return matchRoute(pathname, "project")?.rows.find((entry) => entry.method === method)?.needsReadyProject ?? false;
+    } catch {
+      return false;
+    }
+  };
+
   const handle = async (request: Request): Promise<Response> => {
     const { pathname, searchParams: search } = new URL(request.url);
     if (lineup !== undefined && isLineupPath(pathname)) return lineup(request);
     try {
-      // The readiness gate runs ahead of the registry: the lifecycle rows answer
-      // there now (#357), and a start on a project that is not ready is refused
-      // before any of them is reached. Unblock & resume ends in a start, so it
-      // is gated as one.
-      if (onboarding !== undefined && project !== undefined) {
-        const starts = ["/api/start", "/api/restart", "/api/resume-work", START_AGENT_PATH].includes(pathname) || HANDBACK_PATH.test(pathname);
-        if (request.method === "POST" && starts) {
-          const refused = await refuseUnlessReady(project, onboarding);
-          if (refused !== null) return refused;
-        }
+      // The readiness gate runs ahead of the registry and the chain: a row
+      // marked `needsReadyProject` ends in a loop start (Unblock & resume
+      // among them), so on a project that is not set up it is refused before
+      // its handler, the chain or the registry's "not configured" 404 (#357).
+      if (onboarding !== undefined && project !== undefined && needsReadyProject(request.method, pathname)) {
+        const refused = await refuseUnlessReady(project, onboarding);
+        if (refused !== null) return refused;
       }
       const registered = await fromRegistry(request, pathname, search);
       if (registered !== null) return registered;

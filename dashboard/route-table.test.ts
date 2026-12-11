@@ -23,6 +23,7 @@ import {
   RELAY_ROUTES,
   ROUTE_TABLE,
   routeFlags,
+  routeIdOf,
   SNAPSHOT_ROUTES,
   snapshotKeyOf,
   type RouteRow,
@@ -241,6 +242,22 @@ describe("ROUTE_TABLE", () => {
       const expected = row.scope !== "loop" ? null : row.path === "/api/lineup" ? "query" : "path";
       expect(row.loopFrom, row.path).toBe(expected);
     }
+  });
+
+  it("marks exactly the rows that end in a loop start as needing a ready project", () => {
+    // Stop now and the checkout read start nothing, so a project that is not set up may still use them.
+    const marked = ROUTE_TABLE.filter((row) => row.needsReadyProject).map(routeIdOf);
+    expect(marked.sort()).toEqual(
+      [
+        "POST /api/start",
+        "POST /api/restart",
+        "POST /api/resume-work",
+        "POST /api/agents/start",
+        "POST /api/chat/<id>/handback",
+      ].sort(),
+    );
+    expect(marked).not.toContain("POST /api/stop-now");
+    expect(marked).not.toContain("GET /api/loops/<loop>/checkout");
   });
 });
 
