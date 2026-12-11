@@ -231,13 +231,15 @@ export function withLeaseStoreLock<T>(path: string, critical: () => T): T | unde
  * and a release lost that way left a whole unit's leases renewed by the
  * heartbeat behind tickets whose `-wip` had already come off (#282). Bounded,
  * so a lock left by a crashed process costs a wait, never a hang.
+ * About ten seconds: `ralph.sh` runs a plain `release` under `timeout 15`, and
+ * the wait has to end inside it.
  */
 export function withLeaseStoreLockWaiting<T>(
   path: string,
   critical: () => T,
   options: { attempts?: number; waitMs?: number } = {},
 ): T | undefined {
-  const attempts = options.attempts ?? 75;
+  const attempts = options.attempts ?? 50;
   const waitMs = options.waitMs ?? 200;
   for (let attempt = 1; ; attempt++) {
     const outcome = withLeaseStoreLock(path, critical);

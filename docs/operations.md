@@ -4112,7 +4112,7 @@ never those of the unit it is claiming, and the heartbeat renews every lease of
 the unit the run is working. `bun ~/ralph/claims/claim-lease.ts release <n>`
 drops this run's lease on `<n>`; with `--unit` it drops every lease of the unit
 `<n>` names, which is how `triage-apply.ts` releases a whole batch. Both wait a
-bounded while (about 15 seconds) for the claim lock a `--take-one` may be
+bounded while (about 10 seconds) for the claim lock a `--take-one` may be
 holding, then fail with "the lease store was locked; try again".
 
 A role also declares its **intake**: which command the supervisor runs to decide
