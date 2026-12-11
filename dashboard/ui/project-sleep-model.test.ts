@@ -139,6 +139,12 @@ describe("one toggle's answer", () => {
     expect(settleToggle(true, { ok: true, value: { ...AWAKE, problem: "no bun" } })).toEqual({ ok: false, message: "no bun" });
   });
 
+  it("is null, nothing to show, when the request was cancelled", () => {
+    const cancelled = { ok: false as const, error: { kind: "Aborted", message: "the request was cancelled", status: null } };
+    expect(settleToggle(true, cancelled)).toBeNull();
+    expect(settleToggle(false, cancelled)).toBeNull();
+  });
+
   it("fails a timed sleep when the standing sleep kept another wake time, or none", () => {
     const until = "2026-12-07T11:00:00.000Z";
     expect(settleToggle(true, { ok: true, value: { ...ASLEEP, until: "2026-12-07T11:00:00Z" } }, until)).toEqual({ ok: true });

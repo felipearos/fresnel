@@ -132,6 +132,8 @@ export function ProjectSleepDialog({
     refresh();
     onSettled?.();
     const settled = settleToggle(true, result, wake.until === null ? null : wake.until.toISOString());
+    // A cancelled request is the operator's own doing: no failure text, and the dialog stays open.
+    if (settled === null) return;
     if (settled.ok) {
       sleptToast(project);
       close();
@@ -211,6 +213,8 @@ export async function wakeProject(project: string, refresh: () => void): Promise
   const result = await send<ProjectSleepView>("/api/sleep", WAKE_BODY, { project });
   refresh();
   const settled = settleToggle(false, result);
+  // A cancelled request is the operator's own doing: no toast.
+  if (settled === null) return false;
   toast(
     settled.ok
       ? { tone: "success", title: `${project} is awake`, description: "Agents go on with their next iteration.", key: `sleep:${project}` }
