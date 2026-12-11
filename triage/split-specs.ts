@@ -1,0 +1,210 @@
+/**
+ * The split-spec closer (#348).
+ *
+ * When the triager splits a ticket, the parent gets the `spec` label and each
+ * child is created with a triage-op marker naming the parent. Nothing closed
+ * the spec once its last child closed, so every ticket blocked by the spec
+ * stayed blocked for good. One pass here closes a spec whose recorded
+ * children are all closed, and reopens a spec this step closed when one of
+ * its children has since reopened.
+ *
+ * "Recorded" is deliberate: only a child whose body names the parent through
+ * the triager's own marker (or a `Split from #N` line) counts. A hand-written
+ * spec has none, so it is never closed behind a person's back.
+ */
+import { SPEC_LABEL } from "../frontier/next-tasks";
+import { TrackerUnavailableError, type Tracker, type TrackerClosedIssue, type TrackerIssue } from "../tracker/types";
+
+/** Marks a spec this step closed: the only closed specs a reopen may touch. */
+export const SPEC_DRAINED_LABEL = "spec-drained";
+/** A person's "leave this alone". */
+export const HOLD_LABEL = "hold";
+
+const CLOSED_MARKER = "<!-- ralph:split-spec closed -->";
+const REOPENED_MARKER = "<!-- ralph:split-spec reopened -->";
+
+// The triager's create op id is `create-<parent>-<slug>`.
+const OP_MARKER = /<!--\s*ralph:triage-op id=create-(\d+)-/;
+const SPLIT_FROM = /^split from #(\d+)\.?\s*$/im;
+
+/**
+ * The issue a triager-created child was split from, or null. Never reads
+ * `## Parent`: a child's `## Parent` can name its grandparent, the epic the
+ * spec itself belongs to.
+ */
+export function splitParentOf(body: string): number | null {
+  const marker = OP_MARKER.exec(body);
+  if (marker) return Number(marker[1]);
+  const line = SPLIT_FROM.exec(body);
+  if (line) return Number(line[1]);
+  return null;
+}
+
+export interface SplitSpecInput {
+  open: TrackerIssue[];
+  closed: TrackerClosedIssue[];
+  /** Numbers of CLOSED issues carrying `spec-drained`. */
+  drainedClosed: ReadonlySet<number>;
+}
+
+export interface SplitSpecCandidate {
+  number: number;
+  children: number[];
+}
+
+export interface SplitSpecPlan {
+  close: SplitSpecCandidate[];
+  reopen: SplitSpecCandidate[];
+}
+
+/** A label that means someone (a loop or a person) is on it, or it is parked. */
+const fenced = (labels: readonly string[]): boolean =>
+  labels.includes(HOLD_LABEL) || labels.some((label) => label.endsWith("-wip") || label.endsWith("-blocked"));
+
+const closable = (labels: readonly string[]): boolean => labels.includes(SPEC_LABEL) && !fenced(labels);
+
+export function planSplitSpecs({ open, closed, drainedClosed }: SplitSpecInput): SplitSpecPlan {
+  const openChildren = new Map<number, number[]>();
+  const closedChildren = new Map<number, number[]>();
+  const record = (into: Map<number, number[]>, parent: number, child: number): void => {
+    const list = into.get(parent) ?? [];
+    list.push(child);
+    into.set(parent, list);
+  };
+  for (const issue of open) {
+    const parent = splitParentOf(issue.body);
+    if (parent !== null && parent !== issue.number) record(openChildren, parent, issue.number);
+  }
+  for (const issue of closed) {
+    const parent = splitParentOf(issue.body);
+    if (parent !== null && parent !== issue.number) record(closedChildren, parent, issue.number);
+  }
+  const sorted = (list: number[] | undefined): number[] => [...(list ?? [])].sort((a, b) => a - b);
+
+  const close: SplitSpecCandidate[] = [];
+  for (const issue of open) {
+    if (!closable(issue.labels) || issue.assignees.length > 0) continue;
+    if ((openChildren.get(issue.number)?.length ?? 0) > 0) continue;
+    const children = sorted(closedChildren.get(issue.number));
+    if (children.length === 0) continue;
+    close.push({ number: issue.number, children });
+  }
+
+  const reopen: SplitSpecCandidate[] = [];
+  for (const number of [...drainedClosed].sort((a, b) => a - b)) {
+    const children = sorted(openChildren.get(number));
+    if (children.length > 0) reopen.push({ number, children });
+  }
+
+  return { close: close.sort((a, b) => a.number - b.number), reopen };
+}
+
+export interface SplitSpecDeps {
+  tracker: Tracker;
+  log: (line: string) => void;
+}
+
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * One pass. Never throws: a failed read ends the pass with one log line, and
+ * a failed write on one spec is logged and the pass goes on to the next.
+ */
+export async function splitSpecPass({ tracker, log }: SplitSpecDeps): Promise<void> {
+  let plan: SplitSpecPlan;
+  try {
+    const open = await tracker.openIssues();
+    // The delta-cached closed census: no other closed read, it is the costly one.
+    const closed = await tracker.closedIssues();
+    const drained = await tracker.withLabel(SPEC_DRAINED_LABEL, { state: "closed", limit: 100 });
+    plan = planSplitSpecs({ open, closed, drainedClosed: new Set(drained.map((issue) => issue.number)) });
+  } catch (error) {
+    log(`split-specs: pass skipped, tracker read failed: ${message(error)}`);
+    return;
+  }
+
+  let labelsEnsured = false;
+  for (const candidate of plan.close) {
+    try {
+      // The plan came from a census that can be minutes old: re-read the
+      // spec and every child right before writing, so a child reopened or a
+      // spec claimed in between is never closed over.
+      const spec = await tracker.live(candidate.number);
+      if (spec.state !== "open") {
+        log(`split-specs: skipped ${tracker.ref(candidate.number)}: already closed`);
+        continue;
+      }
+      if (!closable(spec.labels)) {
+        log(`split-specs: skipped ${tracker.ref(candidate.number)}: no longer an unfenced spec (${spec.labels.join(", ")})`);
+        continue;
+      }
+      let reopenedChild: number | null = null;
+      for (const child of candidate.children) {
+        if ((await tracker.live(child)).state !== "closed") {
+          reopenedChild = child;
+          break;
+        }
+      }
+      if (reopenedChild !== null) {
+        log(`split-specs: skipped ${tracker.ref(candidate.number)}: child ${tracker.ref(reopenedChild)} is open again`);
+        continue;
+      }
+      if (!labelsEnsured) {
+        const { missing } = await tracker.ensureLabels([SPEC_DRAINED_LABEL]);
+        labelsEnsured = true;
+        if (missing.length > 0) log(`split-specs: could not create label ${missing.join(", ")}`);
+      }
+      const body = [
+        "Every child this spec was split into is closed, so the spec closes:",
+        "",
+        ...candidate.children.map((child) => `- ${tracker.ref(child)}`),
+        "",
+        CLOSED_MARKER,
+      ].join("\n");
+      await tracker.comment(candidate.number, body);
+      await tracker.done(candidate.number, SPEC_DRAINED_LABEL);
+      log(`split-specs: closed ${tracker.ref(candidate.number)} (children ${candidate.children.map((c) => tracker.ref(c)).join(", ")} all closed)`);
+    } catch (error) {
+      if (error instanceof TrackerUnavailableError) {
+        log(`split-specs: pass ended, tracker unavailable: ${error.message}`);
+        return;
+      }
+      log(`split-specs: failed to close ${tracker.ref(candidate.number)}: ${message(error)}`);
+    }
+  }
+
+  for (const candidate of plan.reopen) {
+    try {
+      const spec = await tracker.live(candidate.number);
+      if (spec.state !== "closed") {
+        log(`split-specs: skipped reopening ${tracker.ref(candidate.number)}: already open`);
+        continue;
+      }
+      const reopened: number[] = [];
+      for (const child of candidate.children) {
+        if ((await tracker.live(child)).state === "open") reopened.push(child);
+      }
+      if (reopened.length === 0) {
+        log(`split-specs: skipped reopening ${tracker.ref(candidate.number)}: no child is open any more`);
+        continue;
+      }
+      await tracker.reopen(candidate.number);
+      await tracker.removeLabels(candidate.number, [SPEC_DRAINED_LABEL]);
+      const body = [
+        "A child this spec was split into is open again, so the spec reopens:",
+        "",
+        ...reopened.map((child) => `- ${tracker.ref(child)}`),
+        "",
+        REOPENED_MARKER,
+      ].join("\n");
+      await tracker.comment(candidate.number, body);
+      log(`split-specs: reopened ${tracker.ref(candidate.number)} (child ${reopened.map((c) => tracker.ref(c)).join(", ")} open again)`);
+    } catch (error) {
+      if (error instanceof TrackerUnavailableError) {
+        log(`split-specs: pass ended, tracker unavailable: ${error.message}`);
+        return;
+      }
+      log(`split-specs: failed to reopen ${tracker.ref(candidate.number)}: ${message(error)}`);
+    }
+  }
+}
