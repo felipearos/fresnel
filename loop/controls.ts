@@ -541,7 +541,9 @@ export interface AbandonedClaim {
  * file in the inbox so it is read again, which is right while the lock is held
  * for the milliseconds a claim writer holds it — and wrong for ever if a
  * writer was SIGKILLed and left `next-tasks-claim.lock` behind, because
- * `claims/claim-lease.ts` never breaks a lock. From the operator's side those two look
+ * `claims/claim-lease.ts` never breaks a lock for an operator command (only the
+ * heartbeat's pulse breaks one whose holder is dead, #283, and it may not run
+ * in time). From the operator's side those two look
  * identical: a command that simply never happens. So the attempts are counted,
  * and once they stop being explicable as contention the loop says so.
  */
@@ -579,7 +581,8 @@ export interface ControlState {
  * Five, so an ordinary lock collision — held for the milliseconds a claim
  * writer or a heartbeat holds it — never gets near it.
  *
- * There has to be a limit: `claims/claim-lease.ts` deliberately never breaks a lock,
+ * There has to be a limit: `claims/claim-lease.ts` deliberately never breaks a lock
+ * for an operator command (only the heartbeat's pulse breaks an abandoned one, #283),
  * so a writer killed with SIGKILL leaves a lock that is never coming back, and
  * a command waiting on it for ever is an inbox file that never settles and a
  * board that reports it as pending for ever.
