@@ -92,7 +92,16 @@ export const withOpMarker = (text: string, opId: string): string =>
  * dies for every loop on the project. Nor could the apply undo it: only
  * `set-section` ops keep a before-image, so a created body is not restorable.
  */
-export const issueBodyWithOpMarker = (body: string, opId: string): string =>
-  `${opMarker(opId)}\n\n${body.replace(/^\s+/, "")}`;
+export const issueBodyWithOpMarker = (body: string, opId: string, splitFrom?: number): string =>
+  `${opMarker(opId)}\n\n${splitFrom === undefined ? "" : `${splitFromLine(splitFrom)}\n\n`}${body.replace(/^\s+/, "")}`;
+
+/**
+ * The line a split child carries under its marker, naming the spec it was
+ * split from. The split-spec closer (`triage/split-specs.ts`) finds a child's
+ * spec by it, so the link no longer rests on the model naming its create op
+ * `create-<spec>-…`. Above the first heading for the marker's reason, and
+ * never `## Parent`, which can name the grandparent.
+ */
+export const splitFromLine = (spec: number): string => `Split from #${spec}.`;
 
 export const carriesOpMarker = (text: string, opId: string): boolean => text.includes(opMarker(opId));
