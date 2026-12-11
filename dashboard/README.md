@@ -3515,17 +3515,16 @@ dashboard's contracts, parser leaf and overview projection it may reach.
 The local server is one world of that registry (#350). `local-world.ts`
 builds its `RouteWorld` from feature groups, one module per feature beside
 that feature's adapter or route module (`pull-detail-group.ts`,
-`evals-group.ts`, `agents-roster-group.ts`, `jav-group.ts`, `server-group.ts`
-for the one row `server.ts` still answers itself, `remote-only-group.ts`, …),
-so each later migration edits its own file. A
+`evals-group.ts`, `agents-roster-group.ts`, `jav-group.ts`, `projects-group.ts`,
+`remote-only-group.ts`, …), so each later migration edits its own file. A
 group gives each of its rows one decision: a handler, `NOT_SERVED` (on rows
 the hosted function alone serves, and on a group's rows whose own dependency
 is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
 Every row is still on the chain except the PR tab's two reads, the Evals
 tab's reads and writes, the control command (`control-group.ts`, #356), the
 lifecycle rows (`lifecycle-group.ts`, #357), seven small per-project features (#351),
-the project's reads (#354), the records (#355), the chat's eight rows and the
-agents roster's rows. The evals feature group, `evals-group.ts` (#368),
+the project's reads (#354), the records and the projects' two top-level reads
+(#355), the chat's eight rows and the agents roster's rows. The evals feature group, `evals-group.ts` (#368),
 answers `GET /api/evals`, `/api/evals/patches`, `/api/evals/patch`,
 `/api/evals/set`, `/api/evals/set/case`, `/api/evals/suggestions`,
 `/api/evals/inbox` and `/api/evals/proposals` over `evals-adapter.ts`, and
@@ -3550,8 +3549,10 @@ factory and the dashboard read, answers the notification feeds
 (`/api/notifications`, `/api/loops/<loop>/notifications`), a loop's audit
 history (`/api/loops/<loop>/history`) and the read mark (`POST
 /api/notifications/read`); without the records configured its rows are not
-served, so they answer the generic 404. `server-group.ts` keeps only
-`/api/projects/health` on the chain. A read group with no dependency (no
+served, so they answer the generic 404. `projects-group.ts` (#355), given
+the registry's reads, answers the two top-level reads, `/api/projects` and
+`/api/projects/health`; `createHandler` dispatches them with the registry's
+global scope once it has read the registry, before any project is chosen. A read group with no dependency (no
 `usage`, `stream` or `output` given) does not serve its rows, so they answer
 the generic 404; a non-GET on a read's path is still the 405. The kept
 runtime read (`kept`, `readFresh`, `read`, the `forget` on writes) stays in

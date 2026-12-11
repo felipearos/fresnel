@@ -40,7 +40,9 @@
  * `/api/p/:project/…`, each project served by its own adapter. An unknown
  * project is a 404. Unscoped legacy URLs keep working: a page redirects into
  * the first registered project, and an API path is answered as that
- * project's. `GET /api/projects` lists the registered projects.
+ * project's. `GET /api/projects` lists the registered projects; it and
+ * `GET /api/projects/health` are answered by the projects group
+ * (`projects-group.ts`), dispatched with the registry's global scope.
  *
  * Only the project the page shows gets the full snapshot, and only when the
  * page asks for it. Every other project is read through `GET
@@ -72,7 +74,6 @@ import type {
   LoopRetryView,
   PlanUsageView,
   ProjectHealthView,
-  ProjectsHealthView,
   DailySpendView,
   RuntimeLoop,
   SpendWindows,
@@ -86,7 +87,6 @@ import type { HandbackFactory } from "./chat-group";
 import type { ControlsFactory } from "./control-group";
 import type { DoctorFactory } from "./doctor-group";
 import { createGateRunner, type GateRunner } from "./gate-run";
-import { unknownHealth } from "./health";
 import type { Emit, Follower } from "./iteration-output";
 import { JavError, type JavAdapter } from "./jav-adapter";
 import { createProjectSleepAdapter, type ProjectSleepAdapter } from "./project-sleep-adapter";
@@ -125,7 +125,7 @@ import {
   type SnapshotProducer,
   type StreamForward,
 } from "./snapshot-stream";
-import { hostAllowed, isShellPath, isTopLevelPage, PROJECTS_HEALTH_PATH, sameSiteWrite, SCOPED_API_PATH, SCOPED_PAGE_PATH } from "./routes";
+import { hostAllowed, isShellPath, isTopLevelPage, sameSiteWrite, SCOPED_API_PATH, SCOPED_PAGE_PATH } from "./routes";
 import { accountPlan, mergeDaily, sumSpend } from "./usage";
 import { createLineupAdapter } from "../lineup/adapter";
 import { configFromEnv as lineupConfigFromEnv } from "../lineup/config";
@@ -414,8 +414,8 @@ const json = (body: unknown, status = 200): Response =>
 
 /**
  * The reads that answer in the chain's readable (indented) format, as the
- * inline block wrote them before they moved to their groups (#354), refusals
- * included. The overview (`GET /api/loops`) is the page's most frequent read
+ * inline block (#354) and `records-routes.ts` (#355) wrote them before they
+ * moved to their groups, refusals included. The overview (`GET /api/loops`) is the page's most frequent read
  * and stays compact (#67); every other registry read is compact (#351).
  */
 const READABLE_READS: ReadonlySet<RouteId> = new Set<RouteId>([
@@ -1160,23 +1160,33 @@ export function createHandler({
         return failure(error);
       }
     }
-    if (pathname === PROJECTS_HEALTH_PATH) {
-      if (request.method !== "GET") return getOnly();
-      // The selected project is left out: the page already polls its full snapshot.
-      const selected = url.searchParams.get("selected");
-      const others = registered.filter((scope) => scope.project.id !== selected && scope.health !== undefined);
-      const health = await Promise.all(
-        others.map((scope) =>
-          scope.health!().catch((error: unknown) =>
-            unknownHealth(scope.project.id, new Date().toISOString(), error instanceof Error ? error.message : String(error)),
-          ),
-        ),
-      );
-      return json({ selected, projects: health } satisfies ProjectsHealthView);
-    }
-    if (pathname === "/api/projects") {
-      if (request.method !== "GET") return getOnly();
-      return json({ projects: registered.map((scope) => scope.project) });
+    // The two top-level reads of the registered projects, decided by the
+    // projects group with the global scope (#355): only a row it answers is
+    // matched, so the other global rows (removal, onboarding's add,
+    // automations, the host's settings) stay with the chain above and below.
+    const global = localWorld({
+      projects: {
+        projects: () => registered.map((scope) => scope.project),
+        health: () => registered.map((scope) => ({ id: scope.project.id, health: scope.health })),
+      },
+    });
+    const globalMatch = matchRoute(pathname, "global", (entry) => typeof global[routeIdOf(entry)] === "function");
+    if (globalMatch !== null) {
+      // Both reads are GET-only, as their inline branches were.
+      if (!globalMatch.rows.some((entry) => entry.method === request.method)) return getOnly();
+      const dispatched = await dispatchRoute(global, {
+        method: request.method,
+        unscopedPath: pathname,
+        scope: "global",
+        search: url.searchParams,
+        context: { request },
+      });
+      if (dispatched.kind === "raw") return dispatched.response;
+      if (dispatched.kind === "answer") {
+        const answered = json(dispatched.body, dispatched.status);
+        for (const [name, value] of Object.entries(dispatched.headers)) answered.headers.set(name, value);
+        return answered;
+      }
     }
 
     const api = SCOPED_API_PATH.exec(pathname);

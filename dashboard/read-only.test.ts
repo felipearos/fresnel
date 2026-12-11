@@ -91,7 +91,7 @@ const ALLOWED: Record<string, string[]> = {
   // The local route world (#350) and its feature groups: decisions over the
   // route table only; a group that answers its rows (#351, #354) holds the one
   // adapter or read it calls, and the world names each adapter's type to hand it on.
-  "local-world.ts": ["./agents-group", "./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./host-settings-group", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
+  "local-world.ts": ["./agents-group", "./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./host-settings-group", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
   "agents-group.ts": ["./route-table"],
   // The Agents roster rows and project removal (#359): decisions over the
   // agents adapter's dispatch, like `agents-routes.ts`, answered through the route table.
@@ -124,7 +124,7 @@ const ALLOWED: Record<string, string[]> = {
   "project-sleep-group.ts": ["./command-requests", "./contracts", "./local-world", "./project-sleep-adapter", "./route-table", "./ui/wake-time"],
   "records-group.ts": ["./alert-filter", "./command-requests", "./contracts", "./control-group", "./local-world", "./records-adapter", "./records", "./route-table"],
   "remote-only-group.ts": ["./route-table"],
-  "server-group.ts": ["./route-table"],
+  "projects-group.ts": ["./contracts", "./health", "./local-world", "./route-table"],
   "ticket-detail-group.ts": ["./local-world", "./route-table", "./ticket-detail-adapter"],
   "pull-detail-group.ts": ["./contracts", "./pull-detail-adapter", "./route-table"],
   // The overview projection behind `/api/loops` (#67): the route table calls it, so it reaches only the contracts.
