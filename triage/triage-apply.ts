@@ -272,6 +272,9 @@ async function main(argv: string[]): Promise<number> {
     census.natives,
     new Set(census.closed.map((issue) => issue.number)),
     census.openPrs,
+    new Map(),
+    // The frontier's own reading of a cut census, so a plan is judged on the graph the loops see.
+    { openCensusCut: census.openCensusCut },
   );
 
   const problems = validatePlan({

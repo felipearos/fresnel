@@ -2890,6 +2890,13 @@ full read and rewrite the file (write-then-rename, so concurrent loops never
 leave a torn one). Deleting the file is always safe. Linear and Jira projects
 read their closed issues as before. See `tracker/closed-census.ts`.
 
+The open issues are read newest first and stop at 500 (`OPEN_ISSUE_CENSUS_LIMIT`
+in `tracker/github.ts`). When more remain, the frontier prints `warning: the
+open-issue census hit its 500-issue bound` on stderr, and a `## Blocked by` ref
+older than every issue the census holds, found in neither census and not an open
+PR, counts as an open blocker rather than as resolved (#286): it may be an old
+open issue past the cut. A newer unseen ref still gates nothing, as before.
+
 An iteration yields at each boundary between its five phases (select,
 implement, verify, review, finish): it writes a handoff note
 (`.ralph/logs/phase-<n>-<phase>.md`) and ends with

@@ -40,6 +40,7 @@ import { cleanupFixtures, scratchProject, writeProjectConfig } from '../dashboar
 
 import {
   readFrontierInputs,
+  readOpenIssuesWithBlockers,
   buildDependents,
   claimLeaseIo,
   buildTickets,
@@ -109,7 +110,7 @@ import {
   closableParent,
 } from './next-tasks';
 import { RateLimitedError } from './github-rate-limit';
-import { createGithubTracker } from '../tracker/github';
+import { OPEN_ISSUE_CENSUS_LIMIT, createGithubTracker } from '../tracker/github';
 import { decide, frontierOutcome } from './frontier-gate';
 import type { IssueComment } from '../claims/block-reason';
 import type { BranchClaim } from './branch-claims';
@@ -3849,7 +3850,7 @@ describe('readFrontierInputs', () => {
     closed.resolve(JSON.stringify(closedIssues));
     prs.resolve(JSON.stringify(openPrs));
     const inputs = await result;
-    expect(inputs).toEqual({ raw, closed: closedIssues, openPrs, natives: expectedNatives });
+    expect(inputs).toEqual({ raw, closed: closedIssues, openPrs, natives: expectedNatives, openCensusCut: false });
     // Four calls for ten tickets, and no per-ticket dependency read at all.
     expect(commands).toHaveLength(4);
     expect(nativeCalls).toEqual([]);
@@ -3928,6 +3929,42 @@ describe('readFrontierInputs', () => {
       { number: 375, closingIssuesReferences: [], references: [{ number: 373 }] },
       { number: 376, closingIssuesReferences: [{ number: 12 }] },
     ]);
+  });
+
+  /** A census of `total` open issues served in pages of `size`, newest first. */
+  function census(total: number, size = 100) {
+    const all = Array.from({ length: total }, (_, n) => issue(total - n, `ticket ${total - n}`, ''));
+    return async (args: string[]): Promise<string> => {
+      if (args[0] !== 'api') return '[]';
+      const cursor = args.find((arg) => arg.startsWith('after='));
+      const start = cursor === undefined ? 0 : Number(cursor.slice('after='.length));
+      const end = start + size;
+      return page(all.slice(start, end).map((r) => ({ raw: r })), end < total ? String(end) : null);
+    };
+  }
+
+  it('says the open-issue census was cut when its pages run past the bound', async () => {
+    // Newest first: what falls past the bound is the OLDEST open issues, and
+    // an old open blocker missing from the census would stop blocking.
+    // Pages of 100 hit the bound on a page boundary with another page waiting;
+    // pages of 120 hit it mid-page with nodes left unread.
+    for (const size of [100, 120]) {
+      const gh = census(OPEN_ISSUE_CENSUS_LIMIT + 1, size);
+      expect((await readOpenIssuesWithBlockers({ gh })).truncated).toBe(true);
+      const inputs = await readFrontierInputs({ gh, nativeBlockers: async () => [] });
+      expect(inputs.raw).toHaveLength(OPEN_ISSUE_CENSUS_LIMIT);
+      expect(inputs.openCensusCut).toBe(true);
+    }
+  });
+
+  it('does not call a census cut that ends at or under the bound', async () => {
+    for (const total of [OPEN_ISSUE_CENSUS_LIMIT, OPEN_ISSUE_CENSUS_LIMIT - 1, 3]) {
+      const gh = census(total);
+      expect((await readOpenIssuesWithBlockers({ gh })).truncated).toBe(false);
+      const inputs = await readFrontierInputs({ gh, nativeBlockers: async () => [] });
+      expect(inputs.raw).toHaveLength(total);
+      expect(inputs.openCensusCut).toBe(false);
+    }
   });
 
   it('passes a throttled read through as RateLimitedError', async () => {
