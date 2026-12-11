@@ -637,16 +637,18 @@ sentinel"), so run it at most once by hand.
 A gate on the gate runner (`loop/gate-runner.ts`; the reviewer's, the
 verifier's, the sentinel's, the ci-doctor's, the pr-medic's, the clerk's, the coder's and, through the coder's poll, the triager's; docs/operations.md, "The gate
 runner") ends the way every other gate on it
-does: `--once` exits 0 on `work available — …`,
-1 on `nothing to do — …`, and 2 with the reason on stderr when the gate is
-broken. A new role's gate is built on the runner: it supplies its name, its
+does: `--once` exits 0 on work (printing `work available — …`),
+1 on nothing to do (`nothing to do — …`), and 2 with the reason on stderr when
+the gate is broken. A new role's gate is built on the runner: it supplies its name, its
 default poll interval and one poll, and its test file runs the shared gate
 contract suite (`loop/gate-contract.ts`) against it. It reports its outcome
 through the runner: given `RALPH_GATE_OUTCOME_FILE`, the runner writes the
-outcome as fields, and a poll's work answer can describe its work in them (the
+outcome as fields, and a poll's work answer describes its work in them (the
 ticket, the claim, the PR to watch, whether the loop holds it, and intake
-fields for the session) instead of in prose the supervisor parses
-(docs/operations.md, "The outcome file").
+fields for the session). The supervisor reads only that file and the exit
+status (#325): a field the answer leaves out is not applicable, its printed
+lines are for the operator, and exit 0 with no usable file is retried and then
+stops the loop as a broken gate (docs/operations.md, "The outcome file").
 
 You want `preflight: ready — N checks passed`. Warnings (e.g. `buildkite-logs`)
 don't stop the start. The gate prints either `work available — frontier

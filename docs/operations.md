@@ -433,8 +433,10 @@ coder alone; [GitHub side](#github-side) describes what each of them does.
 ### The gate runner
 
 An intake gate blocks between iterations until its role has work, and
-`ralph.sh` reads it through its exit status and its last line, and, for a gate
-on the runner, its outcome file (below). The wait
+`ralph.sh` reads its verdict from its outcome file (below) and its exit status
+alone (#325). The gate's printed lines are for the operator; gates keep
+printing them unchanged, which also serves a supervisor from before #325 that
+is still running. The wait
 itself is one module, `loop/gate-runner.ts` (#315): a role's gate gives it the
 gate's name (the prefix of its lines), the role's default poll interval, and a
 poll that answers *work* (the case text), *idle* (a reason, and optionally its
@@ -526,7 +528,7 @@ ask, blocking or `--once`, the supervisor removes any earlier file and names a
 path in **`RALPH_GATE_OUTCOME_FILE`** (`.ralph/logs/.gate-outcome-<pid>`).
 Given the path, the runner writes the outcome there, whole to a temporary file
 renamed into place, before it prints its last line; without it, it writes
-nothing and prints exactly what it printed before. A file that cannot be
+nothing and prints exactly what it prints with it. A file that cannot be
 written costs one line just before the last (`<gate>: could not write the outcome file …`),
 and the lines and the exit status are unchanged. A broken gate writes no file.
 
@@ -537,9 +539,9 @@ version=1
 gate=<gate name>
 outcome=<work | nothing | control | supervisor-gone | secret-reread | hold-budget | hold-released>
 case=<case text>                       work
-fields=<yes | no>                      work: is the work described by fields?
-ticket=<n>  claimed=yes  watch_pr=<n>  held=yes        work, fields=yes; each optional
-intake.<name>=<value>                  work, fields=yes; any number
+fields=<yes | no>                      work: written, no longer consulted (#325)
+ticket=<n>  claimed=yes  watch_pr=<n>  held=yes        work; each optional
+intake.<name>=<value>                  work; any number
 reason=<text>                          nothing (only from --once)
 pid=<n>                                supervisor-gone
 wait=<seconds>  poll=<n>               secret-reread
@@ -550,15 +552,29 @@ end
 (one field per line; the table above only groups them). The supervisor reads
 it with shell built-ins, and only when it is whole: the `version=1` line
 first, the `end` line last, an outcome it knows. Unknown keys are skipped.
-Anything else (no file, no end marker, an unknown version or outcome) and the
-whole file is ignored, and the supervisor reads the gate's last line exactly
-as it did before, so an older gate under a newer supervisor, or a newer gate
-under an older one, still works. The supervisor log says which it used:
+Anything else (no file, no end marker, an unknown version or outcome) is no
+usable file. The supervisor log says which it found:
 `gate outcome: read from the outcome file (<outcome>)` or
-`gate outcome: read from the gate's last line`.
+`gate outcome: no usable outcome file`.
 
-From a usable file the outcome decides what happens next, and the line is not
-consulted: `work` spawns, `control` goes back to the control checkpoint,
+Exit 0 with no usable file is a gate that did not reach a verdict (#325), and
+the supervisor never spawns a session on a guess. It takes the same bounded
+retry as a failed exit: the say line `<loop>: the intake gate did not reach a
+verdict (status 0) — retrying in <n>s (try <k> of <N>)`, a `gate-retry`
+record, and the try's note in `.ralph/logs/runner-failures.jsonl`, which
+quotes the gate's last line. After
+`RALPH_GATE_RETRY_MAX` tries it says `the intake gate failed to start;
+stopping.`, records a `gate-broken` stop and exits 1, with no session spent.
+A single ask that exits 1 is "nothing to do" and needs no file.
+
+What to do: the gate is not writing its file. Usually that is a gate older
+than #316 under this supervisor (a worktree or harness checkout left behind),
+less often a gate killed mid-write or a full disk. Update the worktree and the
+harness so the gate runs on the runner (`loop/gate-runner.ts`), read the
+gate's own lines in the supervisor log, then restart the loop with
+`start.sh`.
+
+The outcome decides what happens next, and the lines are never consulted: `work` spawns, `control` goes back to the control checkpoint,
 `secret-reread` re-reads the secrets and sleeps the rest of `wait` (resuming
 the wait at poll `poll`), `nothing` is a single ask's empty verdict.
 `hold-budget` tells the operator once (the `gate-hold-exhausted` push), marks
@@ -567,11 +583,12 @@ wait at poll `poll`; `hold-released` marks the record released, says why from
 `reason`, and asks again (#324). A single `--once` ask never holds, so a
 `--once` file naming either is ignored as unusable there.
 
-Work with `fields=yes` is *described*: the supervisor takes the frontier
-ticket the claim-race check asks about from `ticket`, whether the gate already
-holds its claim from `claimed`, the pull request the backoff watches from
-`watch_pr` and nothing else, and whether a usage drain may take it from
-`held`; it does not parse the case text for any of them. The coder's gate,
+A work outcome's details come only from its fields, and an absent field means
+"not applicable": the supervisor takes the frontier ticket the claim-race
+check asks about from `ticket`, whether the gate already holds its claim from
+`claimed`, the pull request the backoff watches from `watch_pr` and nothing
+else, and whether a usage drain may take it from `held`. It never parses the
+case text, which reaches the session as `RALPH_INTAKE_CASE` as it is. The coder's gate,
 and the triager's through it, describes its work since #324: a frontier
 ticket as `ticket`, plus `claimed=yes` when its claim run took it; a claimed
 closable spec as `claimed=yes` only; its own PR as `watch_pr` and `held=yes`;
@@ -592,10 +609,7 @@ watches it as before; it does not set `held`. The clerk's gate describes
 what it hands over as `intake.kind`, `report-batch` or `code-context`, and a
 code-context case's `intake.ticket_key` (`RALPH_INTAKE_KIND`,
 `RALPH_INTAKE_TICKET_KEY`), and the supervisor picks a code-context
-iteration from those fields, reading the case text (`code context <KEY> (`)
-only for a case that is not described. Work with
-`fields=no` is read from its case text with the patterns the line always
-used. `RALPH_INTAKE_CASE` carries the case either way.
+iteration from those fields alone.
 
 ### The prompt a role renders
 
@@ -1143,8 +1157,8 @@ medic's `-wip` beside its own takes its own back. The case line is
 #321) also describes the work as fields: `intake.pr` and `intake.reason`, which
 `ralph.sh` exports as `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON` (`red:
 <checks>`, `conflicting`, or both), and `watch_pr`, the PR the backoff watches
-as the one the iteration must move. A supervisor given no outcome file still
-cuts both out of the case line. A PR this loop
+as the one the iteration must move. The supervisor reads them from those
+fields alone, never from the case line (#325). A PR this loop
 already labelled is resumed without a second claim — including a green one, so
 the iteration can release it.
 
@@ -1705,8 +1719,7 @@ frames for a video when `ffmpeg` is installed), write
 `clerk-gate: work available — code context OAI-62 (pwa)`, described in its
 outcome file as `intake.kind=code-context` and `intake.ticket_key=OAI-62` (a
 report batch is `intake.kind=report-batch`; #322). The supervisor picks the
-session from those fields, and from the case text only when the case is not
-described (no usable outcome file, or one without `fields=yes`). It runs
+session from those fields alone (#325). It runs
 THAT iteration with [`prompts/clerk-code-context.md`](../prompts/clerk-code-context.md)
 on the lineup's `code-context` model, under the clerk's own rails
 (`clerk/orchestrator-settings.json`: no web tools, no `curl`/`wget`, no
@@ -2709,8 +2722,7 @@ a coder the supervisor's gate is what runs it (#5): `ralph.sh` calls
 frontier ticket with a real `--take-one`, under the run's lease, only at the
 moment it reports it. Its line then ends `claim held by this loop`, and the
 session resumes that claim instead of claiming; the supervisor learns it from
-the outcome file's `claimed=yes` (#324), and from that suffix only when the
-file is not usable. A lost race is a no-work poll,
+the outcome file's `claimed=yes` (#324) alone, never from the line. A lost race is a no-work poll,
 so no session is spent on it. A hand-run `frontier/frontier-gate.ts --once` passes no
 `--claim` and claims nothing; neither does a usage drain. When the gate could
 not read the open PRs or the loop's claim list it does not claim either, and
@@ -2859,7 +2871,7 @@ changes.
 
 At `percent` the loop **drains**: it takes no new ticket and spawns only on
 work it already holds (a PR of its own to shepherd, its unfinished claim, local
-recovery work). Once nothing held is left, or at `hardPercent`, it **parks**:
+recovery work), which the gate marks `held=yes` in its outcome file. Once nothing held is left, or at `hardPercent`, it **parks**:
 no model, claim kept, until the window resets plus
 `RALPH_USAGE_RESET_MARGIN_SECONDS`. Roles other than the coder have no held
 work to drain, so for them the stop parks straight away. The reading is the
@@ -3658,8 +3670,9 @@ from `origin/<baseBranch>`. Child issues under a spec share one staffing group
 unless explicitly and consistently split through their `## Staffing group`
 sections. Different worktrees do not make competing edits safe.
 
-The gate's exit is a verdict: work available, or (`--once`) nothing to do.
-Anything else means it never got to ask, and that is sometimes transient —
+The gate's verdict is its exit with its outcome file: work available, or
+(`--once`) nothing to do. Anything else means it never got to ask (or, exit 0
+with no usable outcome file, never reached a verdict; "The outcome file"), and that is sometimes transient —
 loggd's rafa took `ETXTBSY: text file is busy, posix_spawn 'bun'` while idle at
 the gate on 2026-10-07, with the self-hosted runner writing at the time, and
 the supervisor stopped for 25 minutes over a frontier that was merely empty. So
@@ -4406,8 +4419,8 @@ may never hand back `AWAIT_PR` opens no pull request, so its gate spends no
 a violation of its own `clean-detached` invariant, named in the gate's waiting
 line and repaired by the supervisor whenever an iteration next ends.
 Difficulty routing (Jav) narrows a coder's intake only. Whichever gate answers,
-the supervisor reads its `work available — <case>` line (or, from a gate on the runner, its outcome file: "The outcome file") the same way and hands
-the case to the iteration as `RALPH_INTAKE_CASE`; a pr-medic's case is also split into `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON`, and a verifier's arrives as `RALPH_INTAKE_PR` and `RALPH_INTAKE_OFFSET_HOURS` too (`verifier/checkin.ts` reads those first and falls back to the case text, which is all a supervisor started before #318 hands over), and a sentinel's as `RALPH_INTAKE_REPORTER` and `RALPH_INTAKE_ISSUE_ID` (`sentinel/issue.ts`, the same fallback, #319), and a reviewer's as `RALPH_INTAKE_PR` and `RALPH_INTAKE_HEAD` (`reviewer/review.ts`, the same fallback, #317). The ci-doctor's prompt reads
+the supervisor reads its outcome file ("The outcome file") the same way and hands
+the `case` field to the iteration as `RALPH_INTAKE_CASE`; a pr-medic's case also arrives as `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON`, and a verifier's arrives as `RALPH_INTAKE_PR` and `RALPH_INTAKE_OFFSET_HOURS` too (`verifier/checkin.ts` reads those first and falls back to the case text, which is all a supervisor started before #318 hands over), and a sentinel's as `RALPH_INTAKE_REPORTER` and `RALPH_INTAKE_ISSUE_ID` (`sentinel/issue.ts`, the same fallback, #319), and a reviewer's as `RALPH_INTAKE_PR` and `RALPH_INTAKE_HEAD` (`reviewer/review.ts`, the same fallback, #317). The ci-doctor's prompt reads
 it as the first thing it does (`prompts/ci-doctor.md` §0), because a red build
 is not a ticket number it could look up; a coder's prompt reads the backlog and
 ignores it.
@@ -4426,7 +4439,7 @@ a case another doctor already holds. Every case it hands over is described by
 fields in the outcome file: its own pull request names that PR as the one the
 backoff watches (`watch_pr`) and marks the work held (`held=yes`, which a
 usage drain takes), its own unfinished claim is marked held, and every other
-case carries neither, the answers `ralph.sh`'s case-text patterns gave.
+case carries neither.
 
 Two bounds make it safe to poll forever. A **case lease** in the store
 (`ci-doctor/case-lease.ts`, 120 s, renewed by the heartbeat) is what stops two
