@@ -16,8 +16,6 @@ import type {
   DashboardLoop,
   DashboardOverview,
   FrontierRead,
-  PullDetailView,
-  PullDiffView,
   TicketDetailView,
   GithubReposView,
   ProjectSourcesView,
@@ -55,6 +53,7 @@ import type {
   EvalProposalsView,
 } from "../contracts";
 import type { HarnessCatalogView, LineupRead, ModelUpdatesView } from "../../lineup/contracts";
+import type { RouteResponse } from "../route-table";
 import { apiPath } from "./project-model";
 
 export interface ReadTarget<T> {
@@ -121,7 +120,7 @@ export function frontierRead(project: string): ReadTarget<FrontierRead | null> {
 export const PULL_POLL_MS = 30_000;
 
 /** One PR in full, for the side panel's PR tab, while that tab is shown. Local only. */
-export function pullRead(project: string, number: number): ReadTarget<PullDetailView> {
+export function pullRead(project: string, number: number): ReadTarget<RouteResponse<"GET /api/pull">> {
   return { url: apiPath(project, `/api/pull?number=${number}`), intervalMs: PULL_POLL_MS };
 }
 
@@ -134,7 +133,7 @@ export function ticketRead(project: string, number: number): ReadTarget<TicketDe
 }
 
 /** One PR's patch, read when its Code tab opens and again only on Refresh. Local only. */
-export function pullDiffRead(project: string, number: number): ReadTarget<PullDiffView> {
+export function pullDiffRead(project: string, number: number): ReadTarget<RouteResponse<"GET /api/pull/diff">> {
   return oneShot(apiPath(project, `/api/pull/diff?number=${number}`));
 }
 
