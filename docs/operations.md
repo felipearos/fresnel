@@ -576,7 +576,9 @@ unset before the next ask, so it never reaches the next gate or session; an
 intake field holding a PR number never makes the backoff watch it: the
 verifier's gate describes its check-in as `intake.pr` and `intake.offset_hours`
 (`RALPH_INTAKE_PR`, `RALPH_INTAKE_OFFSET_HOURS`) and names no `watch_pr`, so
-the backoff watches nothing for that role. The pr-medic's gate describes its
+the backoff watches nothing for that role; the reviewer's gate likewise
+describes its pull request as `intake.pr` and `intake.head` (`RALPH_INTAKE_PR`,
+`RALPH_INTAKE_HEAD`, #317) and names no `watch_pr`. The pr-medic's gate describes its
 pull request as `intake.pr` and `intake.reason` (`RALPH_INTAKE_PR`,
 `RALPH_INTAKE_REASON`) and names the same PR in `watch_pr`, so the backoff
 watches it as before; it does not set `held`. The clerk's gate describes
@@ -2482,7 +2484,10 @@ other tools on the host — go to code that settled.
 
 **The iteration.** The gate (`reviewer/gate.ts`) lists open pull requests,
 records each head in `<git-common-dir>/ralph/reviewer-pulls.json`, leases the
-oldest settled one and hands it over in `RALPH_INTAKE_CASE`. The session runs
+oldest settled one and hands it over as intake fields: the number in
+`RALPH_INTAKE_PR` and the full head sha in `RALPH_INTAKE_HEAD` (#317), beside
+the sentence in `RALPH_INTAKE_CASE`, which is all a supervisor started before
+#317 hands over and which `reviewer/review.ts` falls back to. The session runs
 `bun "$RALPH_HOME/reviewer/review.ts" run`, which checks the head out in a
 throwaway worktree per reviewer and axis and runs them at once through
 `loop/inspect.sh` with the reviewer's runner and model (its logs and reports
@@ -4393,7 +4398,7 @@ a violation of its own `clean-detached` invariant, named in the gate's waiting
 line and repaired by the supervisor whenever an iteration next ends.
 Difficulty routing (Jav) narrows a coder's intake only. Whichever gate answers,
 the supervisor reads its `work available — <case>` line (or, from a gate on the runner, its outcome file: "The outcome file") the same way and hands
-the case to the iteration as `RALPH_INTAKE_CASE`; a pr-medic's case is also split into `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON`, and a verifier's arrives as `RALPH_INTAKE_PR` and `RALPH_INTAKE_OFFSET_HOURS` too (`verifier/checkin.ts` reads those first and falls back to the case text, which is all a supervisor started before #318 hands over), and a sentinel's as `RALPH_INTAKE_REPORTER` and `RALPH_INTAKE_ISSUE_ID` (`sentinel/issue.ts`, the same fallback, #319). The ci-doctor's prompt reads
+the case to the iteration as `RALPH_INTAKE_CASE`; a pr-medic's case is also split into `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON`, and a verifier's arrives as `RALPH_INTAKE_PR` and `RALPH_INTAKE_OFFSET_HOURS` too (`verifier/checkin.ts` reads those first and falls back to the case text, which is all a supervisor started before #318 hands over), and a sentinel's as `RALPH_INTAKE_REPORTER` and `RALPH_INTAKE_ISSUE_ID` (`sentinel/issue.ts`, the same fallback, #319), and a reviewer's as `RALPH_INTAKE_PR` and `RALPH_INTAKE_HEAD` (`reviewer/review.ts`, the same fallback, #317). The ci-doctor's prompt reads
 it as the first thing it does (`prompts/ci-doctor.md` §0), because a red build
 is not a ticket number it could look up; a coder's prompt reads the backlog and
 ignores it.

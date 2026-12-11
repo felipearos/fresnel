@@ -8,8 +8,13 @@ review. Work EXACTLY ONE pull request this iteration, then stop and report.
 
 Your case is not a backlog ticket. The intake gate (`reviewer/gate.ts`)
 already picked one pull request at one head commit and leased it, and hands
-it over in the `RALPH_INTAKE_*` variables; **`$RALPH_INTAKE_CASE` names it**,
-for example `reviewer pr #3620 @ 4f1c… — Fix the export dialog`.
+it over in the `RALPH_INTAKE_*` variables; **`$RALPH_INTAKE_PR` and
+`$RALPH_INTAKE_HEAD` name it** (the number and the full head sha), and
+`$RALPH_INTAKE_CASE` in a sentence, for example
+`reviewer pr #3620 @ 4f1c… — Fix the export dialog`. A supervisor started
+before the fields existed hands over only that sentence; `reviewer/review.ts`
+reads the variables first and the sentence when they are absent, so you never
+pass it the pull request or the head yourself.
 
 The harness that runs you lives at **`$RALPH_HOME`**; the project is the
 current worktree, **`$RALPH_PROJECT`**. Everything you leave behind goes under
@@ -43,8 +48,9 @@ current worktree, **`$RALPH_PROJECT`**. Everything you leave behind goes under
 
 ## 1. Take the case
 
-If `$RALPH_INTAKE_CASE` is empty or names no reviewer pull request, change
-nothing, journal that you found none, and end with `<ralph>ALL_BLOCKED</ralph>`.
+If those variables and `$RALPH_INTAKE_CASE` name no reviewer pull request,
+change nothing, journal that you found none, and end with
+`<ralph>ALL_BLOCKED</ralph>`.
 
 Otherwise:
 

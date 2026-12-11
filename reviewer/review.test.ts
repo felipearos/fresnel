@@ -8,7 +8,8 @@
 import { describe, expect, it } from "vitest";
 
 import { parseReport } from "./findings";
-import { attemptBudget, AXIS_TIMEOUT_SECONDS, briefFor, MIN_ATTEMPT_SECONDS, PRIMARY_SHARE_SECONDS } from "./review";
+import { caseText } from "./gate";
+import { attemptBudget, AXIS_TIMEOUT_SECONDS, briefFor, MIN_ATTEMPT_SECONDS, PRIMARY_SHARE_SECONDS, theCase } from "./review";
 
 const SHA = "c".repeat(40);
 
@@ -66,5 +67,37 @@ describe("an axis's time", () => {
 
   it("fits the session's eighteen-minute tool call, the inspect leash included", () => {
     expect(AXIS_TIMEOUT_SECONDS + 120).toBeLessThan(18 * 60);
+  });
+});
+
+describe("the case (#317)", () => {
+  const OTHER = "e".repeat(40);
+  const caseLine = caseText({ number: 9, head: OTHER, title: "Another pull request" });
+
+  it("comes from the intake variables alone", () => {
+    expect(theCase([], { RALPH_INTAKE_PR: "41", RALPH_INTAKE_HEAD: SHA })).toEqual({ number: 41, head: SHA });
+    // The case text names another pull request: only the variables could have named #41.
+    expect(theCase([], { RALPH_INTAKE_PR: "41", RALPH_INTAKE_HEAD: SHA, RALPH_INTAKE_CASE: caseLine })).toEqual({ number: 41, head: SHA });
+  });
+
+  it("comes from the case text when the variables are absent, as an older supervisor hands it", () => {
+    expect(theCase([], { RALPH_INTAKE_CASE: caseLine })).toEqual({ number: 9, head: OTHER });
+  });
+
+  it("comes from the case text when a variable is malformed or missing, never an error", () => {
+    for (const env of [
+      { RALPH_INTAKE_PR: "41", RALPH_INTAKE_HEAD: SHA.slice(1) },
+      { RALPH_INTAKE_PR: "12x", RALPH_INTAKE_HEAD: SHA },
+      { RALPH_INTAKE_PR: "0", RALPH_INTAKE_HEAD: SHA },
+      { RALPH_INTAKE_PR: "41" },
+    ]) {
+      expect(theCase([], { ...env, RALPH_INTAKE_CASE: caseLine })).toEqual({ number: 9, head: OTHER });
+    }
+    expect(theCase([], { RALPH_INTAKE_PR: "12x", RALPH_INTAKE_HEAD: SHA })).toBeNull();
+  });
+
+  it("comes from --pr and --head on the command line before anything else", () => {
+    const env = { RALPH_INTAKE_PR: "41", RALPH_INTAKE_HEAD: SHA, RALPH_INTAKE_CASE: caseLine };
+    expect(theCase(["--pr", "5", "--head", "f".repeat(40)], env)).toEqual({ number: 5, head: "f".repeat(40) });
   });
 });

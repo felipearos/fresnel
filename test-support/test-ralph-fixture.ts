@@ -562,6 +562,9 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '  else printf \'%s\\n\' "$FAKE_PR_VIEW" | sed "s/HEADSHA/head0/"; fi',
     '  exit 0',
     'fi',
+    // `gh pr list` answers with FAKE_PR_LIST, verbatim, when a test sets it:
+    // the open pull requests a real reviewer gate lists (#317).
+    'if [ "$1 $2" = "pr list" ] && [ -n "${FAKE_PR_LIST:-}" ]; then printf \'%s\\n\' "$FAKE_PR_LIST"; exit 0; fi',
     'if [ -n "${FAKE_OWN_CLAIM:-}" ]; then echo 1; else echo 0; fi',
   ]);
 
@@ -1064,7 +1067,10 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // coder's gate (#316): a gate on the real runner, asked by the real
     // supervisor, with the gate's own arguments. FAKE_GATE_SCRIPT_NO_OUTCOME
     // runs it as a supervisor from before #316 would, with no outcome path.
-    'if [ -n "${FAKE_GATE_SCRIPT:-}" ] && [ "${1##*/}" = frontier-gate.ts ]; then',
+    // FAKE_GATE_SCRIPT_FOR=<path under the harness> stands it in for that
+    // gate instead, such as `reviewer/gate.ts` (#317).
+    'case "$1" in */"${FAKE_GATE_SCRIPT_FOR:-frontier-gate.ts}") gate_stand_in=1 ;; *) gate_stand_in= ;; esac',
+    'if [ -n "${FAKE_GATE_SCRIPT:-}" ] && [ -n "$gate_stand_in" ]; then',
     '  shift',
     '  [ -n "${FAKE_GATE_SCRIPT_NO_OUTCOME:-}" ] && unset RALPH_GATE_OUTCOME_FILE',
     `  exec ${JSON.stringify(REAL_BUN)} "$FAKE_GATE_SCRIPT" "$@"`,
