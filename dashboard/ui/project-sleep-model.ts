@@ -7,7 +7,8 @@
  * each parks at its next iteration boundary until the project is woken.
  */
 import { PROJECT_SLEEP_WHY_MAX, type ProjectSleepView } from "../contracts";
-import { EMPTY_ANSWER, noticeText, type CommandError, type Result } from "./command-model";
+import { noticeText, type CommandError, type Result } from "./command-model";
+import { readAnswer, settleResult } from "./form-draft-session";
 import { browserTimeZone } from "./host-settings-model";
 import type { Read } from "./query-reads";
 import { formatRelative, formatWake, tomorrowAt, wakeIn, zonedTimeToInstant } from "./wake-time";
@@ -144,7 +145,8 @@ export function whyHint(why: string): string | null {
 /**
  * One toggle's answer: ok only when the CLI ran and the project is now in the
  * state asked for. A view carrying a `problem` is a 200 the page must still
- * show as a failure, since the marker may not have been written.
+ * show as a failure, since the marker may not have been written. Null is a
+ * cancelled request: the operator's own doing, nothing to show.
  *
  * `wantedUntil` is the wake time a timed sleep sent. A sleep already standing
  * is kept as it is, so an answer with another wake time (or none) means the
@@ -154,10 +156,12 @@ export function settleToggle(
   wanted: boolean,
   result: Result<ProjectSleepView | null, CommandError>,
   wantedUntil: string | null = null,
-): { ok: true } | { ok: false; message: string } {
-  if (!result.ok) return { ok: false, message: noticeText(result.error) };
-  const view = result.value;
-  if (view === null) return { ok: false, message: noticeText(EMPTY_ANSWER) };
+): null | { ok: true } | { ok: false; message: string } {
+  // Cancelled, refused and empty are told apart by the shared settle step (#336), not here.
+  const settled = settleResult(result, readAnswer<ProjectSleepView>);
+  if (settled === null) return null;
+  if (!settled.ok) return { ok: false, message: noticeText(settled.error) };
+  const view = settled.answer;
   if (view.problem !== null) return { ok: false, message: view.problem };
   if (view.asleep !== wanted) return { ok: false, message: `The project is still ${view.asleep ? "asleep" : "awake"}.` };
   if (wantedUntil !== null && (view.until === null || Date.parse(view.until) !== Date.parse(wantedUntil))) {

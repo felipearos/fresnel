@@ -36,6 +36,7 @@ import { Confirming } from "./agents";
 import { FormSection } from "./form-section";
 import { LocalOnlyNote, useCommand, useCommandAvailability } from "./command";
 import { noticeText } from "./command-model";
+import { settleWrite } from "./form-draft-session";
 import {
   ALL_AGENTS,
   accountOptions,
@@ -75,6 +76,13 @@ const PATH = "/api/claude-accounts";
 /** How long a "Saved" line and its Undo stay on a row. */
 const SAVED_MS = 8_000;
 
+/** The route's answer when it carries what a line needs; else null, an unreadable answer. */
+function readAccountsAnswer(value: unknown): ClaudeAccountsAnswer | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { ok, message } = value as { ok?: unknown; message?: unknown };
+  return typeof ok === "boolean" && typeof message === "string" ? (value as ClaudeAccountsAnswer) : null;
+}
+
 type Said = { ok: boolean; text: string } | null;
 /** Which half a page shows: a project's agents, or the machine's accounts. */
 type Show = "agents" | "accounts";
@@ -84,11 +92,11 @@ function useAccountsCommand(project: string, refresh: () => void) {
   const command = useCommand(PATH);
   const run = async (request: ClaudeAccountsRequest): Promise<Said> => {
     const result = await command.send<ClaudeAccountsAnswer>(request, { project });
-    refresh();
-    if (!result.ok) return result.error.kind === "Aborted" ? null : { ok: false, text: noticeText(result.error) };
-    const answer = result.value;
-    if (answer === null) return { ok: false, text: "The server answered nothing" };
-    return { ok: answer.ok, text: answer.message };
+    // The shared settle step (#336): a cancel shows nothing, an empty answer says so in the command module's words.
+    const settled = settleWrite(result, readAccountsAnswer, refresh);
+    if (settled === null) return null;
+    if (!settled.ok) return { ok: false, text: noticeText(settled.error) };
+    return { ok: settled.answer.ok, text: settled.answer.message };
   };
   /** Several changes in order, stopping at the first refusal: "Register all", "Switch them". */
   const runAll = async (requests: readonly ClaudeAccountsRequest[]): Promise<Said> => {

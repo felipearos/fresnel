@@ -85,6 +85,7 @@ import { api } from "./api";
 // Aliased: this file already has its own `CommandNotice`, the answered-command panel.
 import { CommandNotice as CommandErrorNotice, useCommand } from "./command";
 import { decodeAnswer, EMPTY_ANSWER, noticeText } from "./command-model";
+import { readAnswer, settleResult } from "./form-draft-session";
 import { RELAY_QUEUED } from "./remote-model";
 import { LineupLoading } from "./split-loading";
 import { useTimeFormat } from "./use-reads";
@@ -780,18 +781,20 @@ export function Controls({
       try {
         const [url, payload] = requestFor(entry, action, body);
         // The module follows a relay and reports it queued; it never throws.
-        const answer = await command.send<Answer>(payload, { onQueued: () => dispatch({ type: "queued" }) }, url);
-        // Every control route answers a result: an empty 2xx is no answer at all.
-        if (answer.ok && answer.value === null) {
-          dispatch({ type: "failed", error: { kind: "Malformed", message: "the route answered with no result", status: null } });
+        const result = await command.send<Answer>(payload, { onQueued: () => dispatch({ type: "queued" }) }, url);
+        // The shared settle step tells a cancel, a refusal and an empty answer apart (#336).
+        const settled = settleResult(result, readAnswer<Answer>);
+        if (settled === null) {
+          // A cancelled send shows nothing, and a chain stops as on a failure.
+          dispatch({ type: "cancelled" });
           return null;
         }
-        if (answer.ok) {
-          dispatch({ type: "answer", answer: answer.value! });
-          return answer.value!;
+        if (!settled.ok) {
+          dispatch({ type: "failed", error: settled.error });
+          return null;
         }
-        dispatch({ type: "failed", error: answer.error });
-        return null;
+        dispatch({ type: "answer", answer: settled.answer });
+        return settled.answer;
       } finally {
         onSent();
       }

@@ -33,6 +33,7 @@ import {
 } from "./feed-model";
 import { CommandNotice, useCommand, type Command } from "./command";
 import type { CommandError } from "./command-model";
+import { readAnswer, settleResult } from "./form-draft-session";
 import { RELAY_QUEUED } from "./remote-model";
 import { IssueLink } from "./label";
 import { SkeletonRows } from "./loading";
@@ -103,8 +104,11 @@ async function markRead(
 ): Promise<CommandError | string | null> {
   for (const mark of marks) {
     const result = await command.send<{ why?: string | null }>(mark, { onQueued });
-    if (!result.ok) return result.error.kind === "Aborted" ? null : result.error;
-    if (result.value?.why) return result.value.why;
+    // The shared settle step (#336): a cancel shows nothing, an empty answer is a failure, never a mark taken.
+    const settled = settleResult(result, readAnswer<{ why?: string | null }>);
+    if (settled === null) return null;
+    if (!settled.ok) return settled.error;
+    if (settled.answer.why) return settled.answer.why;
   }
   return null;
 }

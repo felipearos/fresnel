@@ -2849,6 +2849,18 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   form runs on it too (#332), handing in its per-key rebase and after-save
   rules (`settingsFields` in `ui/settings-form-model.ts`); a refused or
   cancelled proposal now re-reads the settings too.
+  Writes with no draft settle through the same step (#336): `settleResult`
+  turns a command result into nothing (a cancelled request), a refusal (the
+  command error, or `EMPTY_ANSWER` for an empty or unreadable answer) or the
+  answer, and `settleWrite` re-reads what the write makes stale first,
+  whatever the answer; `settleAnswer` sits on `settleResult`. The project
+  sleep toggle and dialog, the Claude accounts rows, the loop controls (a
+  cancelled send is a `cancelled` event that keeps the last answer), the
+  Agents page's actions (`saidOf` in `ui/agents.tsx`), the doctor, the feed's
+  mark-read, filing a learning, and the settings page's gate run and stop,
+  worktrees folder, worktree cleanup and restarts all use it, and keep their
+  own checks on a real answer. A cancelled request shows nothing on any of
+  them.
 - `ui/shell-parts.tsx` — the small display helpers both the shell and the
   controls draw with (tones, the status and role badges, the observer's
   reading, ages), kept apart so `ui/controls.tsx` never imports `ui/app.tsx`

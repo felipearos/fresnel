@@ -2,7 +2,8 @@
  * The life of a form's draft (#328), out of the views that each kept it by
  * hand: seeded from the first read, rebased on each later read only where that
  * loses nothing, saved through the command module, and settled into the one
- * notice or refusal the form shows.
+ * notice or refusal the form shows. Its lower settle step (`settleResult`,
+ * `settleWrite`) is also the one every write with no draft goes through (#336).
  *
  * Pure and framework-free: the send, the re-read and the clock are handed in,
  * and a view subscribes to the snapshot (shaped for `useSyncExternalStore`).
@@ -106,7 +107,61 @@ export interface FormDraftSession<View, Form, Body, Answer> {
   dismiss(): void;
 }
 
-/** The one settle step, exported so it is tested directly. */
+/**
+ * The reader most writes hand the settle step: their routes answer an object,
+ * so an object is the answer and anything else is unreadable (the step then
+ * says so in the command module's words). A view whose answer needs a field
+ * checks it on top of this.
+ */
+export const readAnswer = <T>(value: unknown): T | null => (typeof value === "object" && value !== null ? (value as T) : null);
+
+/** A write's result as one of three things: nothing to show (cancelled), a refusal, or an answer. */
+export type Settled<Answer> = null | { ok: false; error: CommandError } | { ok: true; answer: Answer };
+
+/**
+ * The lower settle step every write goes through, with a draft or without
+ * (#336): the one place a cancelled request, a refusal and an empty answer are
+ * told apart. Never throws.
+ */
+export function settleResult<Answer>(result: Result<unknown, CommandError>, answer: (value: unknown) => Answer | null): Settled<Answer> {
+  if (!result.ok) {
+    // A cancelled send is the operator's own doing: nothing to show.
+    if (result.error.kind === "Aborted") return null;
+    return { ok: false, error: result.error };
+  }
+  // A 2xx the caller cannot read is a failure, never read as a write that happened.
+  if (result.value === null) return { ok: false, error: EMPTY_ANSWER };
+  let read: Answer | null;
+  try {
+    read = answer(result.value);
+  } catch {
+    // A reader that trips over a missing field is the same unreadable answer, never a throw that leaves a view busy.
+    return { ok: false, error: EMPTY_ANSWER };
+  }
+  if (read === null) return { ok: false, error: EMPTY_ANSWER };
+  return { ok: true, answer: read };
+}
+
+/**
+ * Settle a write with no draft (a toggle, a one-click action, a confirm
+ * dialog): re-read what it makes stale first, whatever the answer, since a
+ * refused or cancelled write may still have landed upstream.
+ */
+export function settleWrite<Answer>(
+  result: Result<unknown, CommandError>,
+  answer: (value: unknown) => Answer | null,
+  refresh: () => void,
+): Settled<Answer> {
+  try {
+    refresh();
+  } catch {
+    // A re-read that fails to start is the read's own problem (it shows its
+    // own error); the write's outcome must still be shown, not lost to it.
+  }
+  return settleResult(result, answer);
+}
+
+/** The draft form's settle step, on top of `settleResult`, exported so it is tested directly. */
 export function settleAnswer<Answer>(
   result: Result<unknown, CommandError>,
   verb: string,
@@ -114,18 +169,13 @@ export function settleAnswer<Answer>(
   settle: (a: Answer) => { landed: boolean; notice: SaveNotice },
   at: number,
 ): { outcome: Outcome | null; landed: boolean } {
-  if (!result.ok) {
-    // A cancelled send is the operator's own doing: nothing to show.
-    if (result.error.kind === "Aborted") return { outcome: null, landed: false };
-    return { outcome: { kind: "refused", verb, error: result.error, at }, landed: false };
-  }
-  // A 2xx the form cannot read is a failure, never read as a save that happened.
-  const read = result.value === null ? null : answer(result.value);
-  if (read === null) return { outcome: { kind: "refused", verb, error: EMPTY_ANSWER, at }, landed: false };
+  const settledResult = settleResult(result, answer);
+  if (settledResult === null) return { outcome: null, landed: false };
+  if (!settledResult.ok) return { outcome: { kind: "refused", verb, error: settledResult.error, at }, landed: false };
   // A settle that cannot read the answer (a field its notice needs is missing) is the same failure, never a throw that leaves the form busy.
   let settled: { landed: boolean; notice: SaveNotice };
   try {
-    settled = settle(read);
+    settled = settle(settledResult.answer);
   } catch {
     return { outcome: { kind: "refused", verb, error: EMPTY_ANSWER, at }, landed: false };
   }
