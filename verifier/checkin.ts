@@ -13,7 +13,10 @@
  *   bun verifier/checkin.ts show   [<case>] [--json]
  *   bun verifier/checkin.ts decide [<case>] [--acceptance <file>] [--json]
  *
- * `<case>` defaults to `$RALPH_INTAKE_CASE`, the line the gate answered with.
+ * `<case>` defaults to the intake variables the supervisor exports from the
+ * gate's answer (`$RALPH_INTAKE_PR`, `$RALPH_INTAKE_OFFSET_HOURS`, #318),
+ * then to `$RALPH_INTAKE_CASE`, the line the gate answered with: a supervisor
+ * started before the fields existed hands only the case text.
  *
  * It writes ONLY the watch store: the decision, and the check-in's lease
  * dropped in the same critical section, since the supervisor's heartbeat
@@ -73,7 +76,7 @@ export const ACCEPTANCE_EXIT = 4;
 const USAGE = [
   "usage: bun verifier/checkin.ts show   [<case>] [--json]",
   "       bun verifier/checkin.ts decide [<case>] [--acceptance <file>] [--json]",
-  "  <case> (default $RALPH_INTAKE_CASE): \"verifier check-in +<hours>h of PR #<n> (<ticket>), deploy <id>\"",
+  "  <case> (default $RALPH_INTAKE_PR and $RALPH_INTAKE_OFFSET_HOURS, then $RALPH_INTAKE_CASE): \"verifier check-in +<hours>h of PR #<n> (<ticket>), deploy <id>\"",
 ].join("\n");
 
 export interface CheckinDeps {
@@ -119,6 +122,31 @@ export function parseArgs(argv: readonly string[]): Args | null {
     }
   }
   return { verb, caseText, acceptance, json };
+}
+
+const INTAKE_PR = /^[1-9]\d*$/;
+// The number shape `parseCase` accepts for the offset, so either source names the same check-ins.
+const INTAKE_OFFSET = /^\d+(?:\.\d+)?$/;
+
+/**
+ * The check-in this run is about, or the text that named none ("" when
+ * nothing named one). A case on the command line always wins; else the
+ * intake variables, when both are present and well formed; else
+ * `$RALPH_INTAKE_CASE`, which an older supervisor hands alone. A malformed or
+ * half-present pair falls back to the case text rather than failing: the case
+ * text names the same check-in.
+ */
+export function targetOf(
+  caseText: string | null,
+  env: NodeJS.ProcessEnv,
+): { pr: number; offsetHours: number } | { text: string } {
+  if (caseText === null) {
+    const pr = env.RALPH_INTAKE_PR?.trim() ?? "";
+    const offset = env.RALPH_INTAKE_OFFSET_HOURS?.trim() ?? "";
+    if (INTAKE_PR.test(pr) && INTAKE_OFFSET.test(offset)) return { pr: Number(pr), offsetHours: Number(offset) };
+  }
+  const text = caseText ?? env.RALPH_INTAKE_CASE?.trim() ?? "";
+  return (text === "" ? null : parseCase(text)) ?? { text };
 }
 
 const ok = (stdout: string): Ran => ({ code: 0, stdout: `${stdout}\n`, stderr: "" });
@@ -301,9 +329,9 @@ function decide(
 export async function run(argv: readonly string[], deps: CheckinDeps): Promise<Ran> {
   const args = parseArgs(argv);
   if (args === null) return fail(USAGE_EXIT, USAGE);
-  const text = args.caseText ?? deps.env.RALPH_INTAKE_CASE?.trim() ?? "";
-  const target = text === "" ? null : parseCase(text);
-  if (target === null) {
+  const target = targetOf(args.caseText, deps.env);
+  if ("text" in target) {
+    const { text } = target;
     return fail(USAGE_EXIT, `${PREFIX}: ${text === "" ? "no case given and RALPH_INTAKE_CASE is not set" : `not a verifier case: ${JSON.stringify(text)}`}\n${USAGE}`);
   }
   const { pr, offsetHours } = target;

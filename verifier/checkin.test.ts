@@ -13,7 +13,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import type { VerifierRules } from "../loop/project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { parseAcceptance, run, type CheckinDeps } from "./checkin";
+import { parseAcceptance, run, targetOf, type CheckinDeps } from "./checkin";
 import type { GatheredHealth, GatheredTraffic } from "./sentry";
 import type { DeployedPr, SentryIssue } from "./verdict";
 import { openWatches, readStore, recordEvidence, STORE_RELATIVE_PATH, withStore, type Lease, type Watch } from "./watches";
@@ -343,6 +343,76 @@ describe("decide's errors", () => {
     const ran = await run(["decide"], deps(path, { env: { RALPH_INTAKE_CASE: caseOf(1) } }));
     expect(ran.code).toBe(0);
     expect(ran.stdout).toContain(`PR #${PR} +1h → pending`);
+  });
+});
+
+describe("where the case comes from (#318)", () => {
+  /** The intake variables the supervisor exports from the gate's `pr` and `offset_hours` fields. */
+  const intake = (pr: string, offset: string) => ({ RALPH_INTAKE_PR: pr, RALPH_INTAKE_OFFSET_HOURS: offset });
+
+  it("reads the intake variables, with no RALPH_INTAKE_CASE at all", async () => {
+    const path = await watchStore();
+    await hand(path, 6);
+    const ran = await run(["decide"], deps(path, { env: intake(String(PR), "6") }));
+    expect(ran.code).toBe(0);
+    expect(ran.stdout).toContain(`PR #${PR} +6h → pending`);
+  });
+
+  it("prefers the intake variables to the case text when both are set", async () => {
+    const path = await watchStore();
+    await hand(path, 6);
+    const ran = await run(["decide"], deps(path, { env: { ...intake(String(PR), "6"), RALPH_INTAKE_CASE: caseOf(1) } }));
+    expect(ran.code).toBe(0);
+    expect(ran.stdout).toContain(`PR #${PR} +6h → pending`);
+  });
+
+  it("falls back to the case text when the variables are absent", async () => {
+    const path = await watchStore();
+    await hand(path, 1);
+    const ran = await run(["decide"], deps(path, { env: { RALPH_INTAKE_CASE: caseOf(1) } }));
+    expect(ran.code).toBe(0);
+    expect(ran.stdout).toContain(`PR #${PR} +1h → pending`);
+  });
+
+  it("falls back to the case text, silently, when one variable is malformed", async () => {
+    const path = await watchStore();
+    await hand(path, 1);
+    for (const env of [intake("12x", "6"), intake(String(PR), ""), { RALPH_INTAKE_PR: String(PR) }]) {
+      const ran = await run(["show", "--json"], deps(path, { env: { ...env, RALPH_INTAKE_CASE: caseOf(1) } }));
+      expect(ran.code).toBe(0);
+      expect(ran.stderr).toBe("");
+      expect(JSON.parse(ran.stdout).checkIn.offsetHours).toBe(1);
+    }
+  });
+
+  it("lets a case on the command line beat the variables", async () => {
+    const path = await watchStore();
+    await hand(path, 1);
+    const ran = await run(["decide", caseOf(1)], deps(path, { env: { ...intake(String(PR), "6"), RALPH_INTAKE_CASE: caseOf(6) } }));
+    expect(ran.code).toBe(0);
+    expect(ran.stdout).toContain(`PR #${PR} +1h → pending`);
+    // A bad command-line case is still a usage error, whatever the variables say.
+    const bad = await run(["decide", "fix the login page"], deps(path, { env: intake(String(PR), "1") }));
+    expect(bad.code).toBe(2);
+    expect(bad.stderr).toContain('not a verifier case: "fix the login page"');
+  });
+
+  it("targetOf: the command line, then both variables well formed, then the case text", () => {
+    const env = { ...intake("7", "1.5"), RALPH_INTAKE_CASE: caseOf(24) };
+    expect(targetOf(caseOf(1), env)).toEqual({ pr: PR, offsetHours: 1 });
+    expect(targetOf(null, env)).toEqual({ pr: 7, offsetHours: 1.5 });
+    expect(targetOf(null, { ...env, RALPH_INTAKE_PR: " 7 " })).toEqual({ pr: 7, offsetHours: 1.5 });
+    for (const bad of [intake("0", "6"), intake("07", "6"), intake("-1", "6"), intake("12x", "6"), intake("7", ""), intake("7", "1."), intake("7", "+6")]) {
+      expect(targetOf(null, { ...bad, RALPH_INTAKE_CASE: caseOf(24) })).toEqual({ pr: PR, offsetHours: 24 });
+    }
+    expect(targetOf(null, { RALPH_INTAKE_OFFSET_HOURS: "6", RALPH_INTAKE_CASE: caseOf(24) })).toEqual({ pr: PR, offsetHours: 24 });
+  });
+
+  it("targetOf: names the text that failed, or none", () => {
+    expect(targetOf(null, {})).toEqual({ text: "" });
+    expect(targetOf(null, intake("12x", "6"))).toEqual({ text: "" });
+    expect(targetOf("fix it", intake(String(PR), "6"))).toEqual({ text: "fix it" });
+    expect(targetOf(null, { RALPH_INTAKE_CASE: " nope " })).toEqual({ text: "nope" });
   });
 
   it("exits 4 on an invalid acceptance file, for the session to fix and run again", async () => {
