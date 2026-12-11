@@ -41,8 +41,8 @@ records), `dispatch.ts` (a pure, injectable layer that turns
 command file in the loop's `.ralph/control/inbox/` and a recorded outcome),
 and `control-group.ts` (the HTTP write endpoint, a thin route registry handler
 over dispatch). Start and restart-to-apply are
-`lifecycle-adapter.ts`, `lifecycle.ts` and `lifecycle-routes.ts` in the same
-shape. The **lineup editor** (`../lineup/`), mounted under `/api/lineup*`, edits
+`lifecycle-adapter.ts`, `lifecycle.ts` and `lifecycle-group.ts` (route
+registry handlers) in the same shape. The **lineup editor** (`../lineup/`), mounted under `/api/lineup*`, edits
 `models.json` — which model runs which stage of a loop, on which harness —
 through the editor's own validate-then-atomic-write path, and nothing else; each
 loop page carries its form. The feed's read mark
@@ -3336,11 +3336,17 @@ killed with `kill -9`.
   target, `interrupt-adapter.test.ts` the checks and the signal against real
   processes, and `interrupt-channel.test.ts` the whole of it — with Resume work
   — against the real `start.sh`, `flock` and `loop/controls.ts`.
-- `lifecycle-routes.ts` — the start/restart/Stop now/Resume work endpoints and
-  the checkout report: validate the request (loop, the server-enforced restart
-  and Stop now confirmations), resolve the loop to its checkout, call `start`,
-  `restartToApply`, `stopNow`, `resumeWork` or `readCheckout`, and serialize. It names no command,
-  flag or environment variable. The server sets Bun's idle timeout to its
+- `lifecycle-group.ts` — the start/restart/Stop now/Resume work endpoints and
+  the checkout report, their handlers in the route registry (#357); the
+  dispatcher owns the path, the method, the 405 and the loop segment's
+  decoding. Each handler validates the request (loop, the server-enforced
+  restart and Stop now confirmations), resolves the loop to its checkout,
+  calls `start`, `restartToApply`, `stopNow`, `resumeWork` or `readCheckout`,
+  and answers the result, or a refusal as `{ error, message }`. Without a
+  lifecycle factory its rows fall through, and so does Stop now without an
+  interrupt factory. It is also the home of `LifecycleFactory`,
+  `InterruptFactory` and `GatedStart`. It names no command, flag or
+  environment variable. The server sets Bun's idle timeout to its
   maximum (255s) as a safeguard for a restart's long wait.
 
 `lifecycle.test.ts` asserts the ordering through the shared recording executor
@@ -3497,7 +3503,10 @@ group gives each of its rows one decision: a handler, `NOT_SERVED` (on rows
 the hosted function alone serves, and on a group's rows whose own dependency
 is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
 Every row is still on the chain except the PR tab's two reads, the control
-command (`control-group.ts`, #356), seven small per-project features (#351),
+command (`control-group.ts`, #356), the lifecycle rows (`lifecycle-group.ts`,
+#357; the project's readiness gate runs ahead of the registry, so a start on
+a project that is not ready is still refused), seven small per-project
+features (#351),
 the project's reads (#354) and the chat's eight rows. The seven are each a
 function of their one adapter: `ticket-detail-group.ts` (the ticket tab's
 read), `jav-group.ts` (the routing's read and save), `project-sleep-group.ts`
@@ -3525,7 +3534,7 @@ feature group, `chat-group.ts` (#365, #366), answers start, read, close,
 turn, events, mode, Stop & fix and the handback through handlers, and no
 chat row falls through. The handback ends in a start, so
 `createProjectHandler` runs the readiness gate on it before the registry
-answers, as the chain gates Start. `createProjectHandler` asks the registry
+answers, as it does the lifecycle starts. `createProjectHandler` asks the registry
 first, but only on a path a handler decides, so a path still on the chain
 never sees the dispatcher's 405 or a decoding error; everything else falls
 back to the existing `handle*Route` chain. A handler receives the request
