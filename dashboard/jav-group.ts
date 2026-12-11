@@ -32,7 +32,9 @@ export function javGroup(jav: JavAdapter | undefined): JavRows {
       // The refusal every write answers with (`{ error, message, problems }`),
       // so the page's command module lists the problems; the save's own fields
       // stay. It carries more than a `RouteRefusal` can, so it is an answer
-      // with a 400; held in a local first, a `JavSaveResult` with extra keys.
+      // with a 400. Held in a local first because an object literal returned
+      // directly would fail the excess-property check against the row's
+      // `JavSaveResult`; a variable is a `JavSaveResult` with extra keys.
       const refused = { error: "JavInvalid", message: "the routing was refused", ...saved };
       return { status: 400, body: refused };
     },

@@ -3492,7 +3492,8 @@ it carries a message. A write's answer is indented, as the chain's `json()`
 writes it, since the relay hands the remote page the local command's answer
 byte for byte; a read's stays compact. A group whose own dependency is
 missing decides one of two ways: the chat group (no `chats` given to
-`createHandler`) decides `NOT_SERVED`, and a path whose every row is not
+`createHandler`) and the seven small features' groups (no adapter for the
+project) decide `NOT_SERVED`, and a path whose every row is not
 served answers the server's generic 404 `{ "error": "not found" }`; the PR
 group (no `pulls` for the project) and the control group (no controls) fall
 through, as the chain skipped that route. `local-world.test.ts` pins that
