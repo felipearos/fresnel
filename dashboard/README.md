@@ -2793,7 +2793,13 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   answer into the one notice or refusal the form shows, and the refresh of
   the reads a save makes stale. A form supplies only its fields: how a form
   is built from the read, compared, checked, turned into a body, and how its
-  answer is read and settled. The session is given the send (the command
+  answer is read and settled; checking and the body also get the newest
+  read. A form may bring three rules of its own (#332): `rebase` (in place
+  of the built-in rule, on every read after the first), `afterSave` (on a
+  landed save, against the newest read rather than the one at Send, in
+  place of waiting for the next read), and `keepsOutcome` (the notice stays
+  through edits, a reset and a cancelled send until `dismiss()`). The
+  always-follow field is optional. The session is given the send (the command
   module's, which never throws), the refresh and the clock, so it is pure and
   node-tested in `form-draft-session.test.ts`; `ui/form-draft.ts` binds it to
   the command hook and the read hooks and holds no rule of its own. Today the
@@ -2808,7 +2814,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   answer is a refusal carrying the command module's `EMPTY_ANSWER`, and the
   reads refresh after every sent save, landed or not. The project settings
   form runs on it too (#332), handing in its per-key rebase and after-save
-  rules (`settingsFields` in `ui/settings-form-model.ts`).
+  rules (`settingsFields` in `ui/settings-form-model.ts`); a refused or
+  cancelled proposal now re-reads the settings too.
 - `ui/shell-parts.tsx` — the small display helpers both the shell and the
   controls draw with (tones, the status and role badges, the observer's
   reading, ages), kept apart so `ui/controls.tsx` never imports `ui/app.tsx`

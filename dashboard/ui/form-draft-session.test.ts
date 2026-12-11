@@ -361,6 +361,26 @@ describe("every settle outcome of a sent save", () => {
   }
 });
 
+describe("a settle that throws", () => {
+  it("is refused as an empty answer, and the form is not left busy", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "mine", b: "two" });
+    const throwing = () => {
+      throw new TypeError("no warnings");
+    };
+    expect(settleAnswer(COMMITTED, "saved", FIELDS.answer, throwing, 1000)).toEqual({
+      outcome: { kind: "refused", verb: "saved", error: EMPTY_ANSWER, at: 1000 },
+      landed: false,
+    });
+    const sending = h.session.sendOther("switched", { rules: VIEW }, throwing);
+    h.answer(COMMITTED);
+    await sending;
+    expect(h.session.snapshot().busy).toBeNull();
+    expect(h.session.snapshot().outcome).toMatchObject({ kind: "refused", error: EMPTY_ANSWER });
+  });
+});
+
 describe("the second body (the kill switch)", () => {
   it("sends the given body, never the draft, keeps the draft and refreshes", async () => {
     const h = harness();

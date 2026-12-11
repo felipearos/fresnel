@@ -594,6 +594,18 @@ describe("the settings form on the form draft session", () => {
     expect(h.session.snapshot().outcome).toMatchObject({ notice: { tone: "bad", text: "Not proposed: nothing has changed" } });
   });
 
+  it("names an unreadable config rather than saying nothing has changed", async () => {
+    const h = harness();
+    h.session.read(view());
+    editDraft(h.session, (d) => {
+      d.project.displayName = "Acme web";
+    });
+    h.session.read({ ...view(), config: null });
+    await h.session.save();
+    expect(h.sent).toEqual([]);
+    expect(h.session.snapshot().outcome).toMatchObject({ notice: { tone: "bad", text: "Not proposed: the config could not be read" } });
+  });
+
   it("resets the draft to the newest read", () => {
     const h = harness();
     h.session.read(view());

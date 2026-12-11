@@ -640,6 +640,8 @@ export const settingsFields: FormFields<ProjectSettingsView, SettingsDraft, Proj
   problems: (form, view) => (view === undefined ? [] : settingsEditProblems(form, view)),
   body: (form, view) => (view === undefined || view.config === null ? null : settingsEditFromDraft(form, view)),
   notSaved(form, view) {
+    // No config to propose against: the edit is not "nothing", the config is unreadable.
+    if (view !== undefined && view.config === null) return { tone: "bad", text: "Not proposed: the config could not be read" };
     const problems = view === undefined ? [] : settingsEditProblems(form, view);
     return { tone: "bad", text: `Not proposed: ${problems.length > 0 ? problems.join("; ") : "nothing has changed"}` };
   },

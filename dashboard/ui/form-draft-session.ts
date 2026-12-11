@@ -113,7 +113,13 @@ export function settleAnswer<Answer>(
   // A 2xx the form cannot read is a failure, never read as a save that happened.
   const read = result.value === null ? null : answer(result.value);
   if (read === null) return { outcome: { kind: "refused", verb, error: EMPTY_ANSWER, at }, landed: false };
-  const settled = settle(read);
+  // A settle that cannot read the answer (a field its notice needs is missing) is the same failure, never a throw that leaves the form busy.
+  let settled: { landed: boolean; notice: SaveNotice };
+  try {
+    settled = settle(read);
+  } catch {
+    return { outcome: { kind: "refused", verb, error: EMPTY_ANSWER, at }, landed: false };
+  }
   return { outcome: { kind: "notice", verb, notice: settled.notice, at }, landed: settled.landed };
 }
 
