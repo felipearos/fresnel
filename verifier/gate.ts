@@ -3,13 +3,20 @@
  * The verifier's intake gate: block until a merged pull request needs a look
  * in production, then hand it over (felipearos/ralph#560).
  *
- * Same contract as `frontier/frontier-gate.ts`, `ci-doctor/gate.ts` and
- * `clerk/gate.ts`, and for their reason: a model turn spent learning that
- * nothing merged is a turn the gate could have answered with no model at all.
- * So the gate asks, and the supervisor spawns an iteration only on its
- * `work available — …` line. It honours the control inbox, stops when its
- * supervisor is gone, and an unreadable probe is "nothing to do this poll",
- * never a spawn and never a throw out of the poll.
+ * Same reason as every intake gate: a model turn spent learning that nothing
+ * merged is a turn the gate could have answered with no model at all. So the
+ * gate answers one poll, and the wait is the gate runner's
+ * (`loop/gate-runner.ts`, #315/#318): it honours the control inbox, stops
+ * when its supervisor is gone, and prints every line `ralph.sh` matches, so
+ * the verifier's wait cannot drift from the other roles'. The supervisor
+ * spawns an iteration only on work. An unreadable probe is "nothing to do
+ * this poll", never a spawn and never a throw out of the poll.
+ *
+ * Work is described by fields as well as by the case line: intake `pr` and
+ * `offset_hours`, which the supervisor exports to the session as
+ * `RALPH_INTAKE_PR` and `RALPH_INTAKE_OFFSET_HOURS`, so the session need not
+ * parse the case. The backoff watches nothing for this role: the PR is
+ * already merged.
  *
  * Each poll opens a watch for every qualifying merged pull request whose
  * production deploy has landed (felipearos/ralph#563), timing its check-ins
@@ -35,17 +42,7 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-import {
-  controlSliceSeconds,
-  formatDuration,
-  gateResume,
-  secretRereadDue,
-  secretRereadLine,
-  sleepInSlices,
-  supervisorGone,
-  supervisorPidFrom,
-} from "../frontier/frontier-gate";
-import { hasPendingControl } from "../loop/control-inbox";
+import { gateMain, pollSeconds, realWorld, type PollAnswer } from "../loop/gate-runner";
 import { push, type PushInput } from "../loop/push-notification";
 import { projectRoot } from "../loop/paths";
 import { currentProjectId } from "../loop/project-id";
@@ -532,27 +529,24 @@ const firstLine = (text: string): string => text.split("\n")[0] ?? "";
 
 const PREFIX = "verifier-gate";
 
-export const verdictLine = (verdict: Verdict): string =>
-  `${PREFIX}: ${verdict.work ? "work available" : "nothing to do"} — ${verdict.why}`;
-
-/** Matched by `ralph.sh`, which goes back to its control checkpoint instead of spawning. */
-export const CONTROL_PENDING_LINE = `${PREFIX}: control command waiting — handing back to the supervisor`;
-
-export function waitingLine(
-  verdict: Verdict,
-  state: { poll: number; waitingSince: Date; now: Date; waitSeconds: number },
-): string {
-  const idle = Math.max(0, Math.round((state.now.getTime() - state.waitingSince.getTime()) / 1000));
-  const at = state.now.toISOString().replace(/\.\d+Z$/, "Z");
-  return `${PREFIX}: ${verdict.why} at ${at} — waiting ${state.waitSeconds}s (poll ${state.poll}, idle ${formatDuration(idle)})`;
-}
-
 /** From the role descriptor, as every role's is: `roles/roles.ts` says how long a role's gate waits. */
 export const DEFAULT_POLL_SECONDS = roleDescriptor("verifier").pollSeconds;
 
-export function pollSeconds(argv: string | undefined): number {
-  if (argv !== undefined && /^\d+$/.test(argv) && Number(argv) >= 1) return Number(argv);
-  return DEFAULT_POLL_SECONDS;
+/**
+ * A poll's verdict as the gate runner reads it. Work carries the check-in as
+ * intake fields; no `watchPr`, since the backoff must not watch a merged PR.
+ * A case that does not parse (it always should) still hands the work over,
+ * with no fields, rather than losing it.
+ */
+export function answerOf(verdict: Verdict): PollAnswer {
+  if (!verdict.work) return { kind: "idle", reason: verdict.why };
+  const parsed = parseCase(verdict.why);
+  if (parsed === null) return { kind: "work", case: verdict.why };
+  return {
+    kind: "work",
+    case: verdict.why,
+    fields: { intake: { pr: String(parsed.pr), offset_hours: String(parsed.offsetHours) } },
+  };
 }
 
 /** The real `gh`, run in the project, bounded so a hung call is a failed read rather than a hung gate. */
@@ -700,7 +694,9 @@ async function main(): Promise<void> {
   // worktree: a restart after a hand-over must not fall back to old rules.
   const start = freshestConfig(root, "verifier");
   let deps = wire(root, process.env, start.config);
-  const interval = pollSeconds(argv.find((arg) => !arg.startsWith("--")));
+  // The runner reads the same interval for its wait; the live rules need it
+  // too, so a fetch of origin is never more frequent than a poll.
+  const interval = pollSeconds(argv.find((arg) => !arg.startsWith("--")), DEFAULT_POLL_SECONDS);
   // Every poll reads the rules from origin first (#788): a merged change
   // applies on the next poll, and one that does not validate is ignored.
   const live = createLiveRules({
@@ -714,44 +710,20 @@ async function main(): Promise<void> {
   const fresh = (): Promise<PollDeps> =>
     withLiveRules(live, deps, (config) => wire(root, process.env, config), (line) => console.log(`${PREFIX}: ${line}`));
 
-  if (argv.includes("--once")) {
-    deps = await fresh();
-    const verdict = await poll(deps);
-    console.log(verdictLine(verdict));
-    process.exitCode = verdict.work ? 0 : 1;
-    return;
-  }
-
-  const { waitingSince, firstPoll } = gateResume(process.env, new Date());
-  const supervisorPid = supervisorPidFrom(process.env, process.ppid);
-  const slice = controlSliceSeconds(process.env.RALPH_CONTROL_POLL_SECONDS);
-
-  for (let count = firstPoll; ; count++) {
-    deps = await fresh();
-    const verdict = await poll(deps);
-    if (verdict.work) {
-      console.log(verdictLine(verdict));
-      return;
-    }
-    console.log(waitingLine(verdict, { poll: count, waitingSince, now: new Date(), waitSeconds: interval }));
-    // No sleep here: the supervisor re-reads its unread secrets (#759), then runs the gate again.
-    if (secretRereadDue(process.env, count)) {
-      console.log(secretRereadLine(PREFIX, interval, count));
-      return;
-    }
-    const woke = await sleepInSlices(interval, slice, () => {
-      if (supervisorGone(supervisorPid)) return "orphaned" as const;
-      return hasPendingControl(root) ? ("control" as const) : null;
-    });
-    if (woke === "orphaned") {
-      console.log(`${PREFIX}: supervisor ${supervisorPid} is gone — stopping.`);
-      return;
-    }
-    if (woke === "control") {
-      console.log(CONTROL_PENDING_LINE);
-      return;
-    }
-  }
+  // The wait, the control hand-back and every line `ralph.sh` matches are the
+  // runner's (#315/#318); the gate only answers one poll, on freshly read rules.
+  await gateMain(
+    {
+      name: PREFIX,
+      defaultPollSeconds: DEFAULT_POLL_SECONDS,
+      poll: async () => {
+        deps = await fresh();
+        return answerOf(await poll(deps));
+      },
+    },
+    argv,
+    realWorld(root),
+  );
 }
 
 if (import.meta.main) {
