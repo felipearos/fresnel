@@ -14,10 +14,10 @@
 #
 # The record also says whether the host was going down (#284): systemd's
 # `is-system-running` prints `stopping` only during a shutdown or a reboot,
-# while an operator's `kill` sees `running` (or `degraded`, …). So the
+# while an operator's `kill` sees `running` (or `degraded`). So the
 # reconciler can restart the first after the boot and leave the second down.
-# When systemd cannot be asked — no systemctl, `offline`, `unknown`, no answer
-# — the record carries no word either way, and the reconciler falls back to
+# When systemd cannot be asked or says anything else — no systemctl,
+# `offline`, `unknown`, `maintenance`, no answer — the record carries no word either way, and the reconciler falls back to
 # the boot time alone, as before #284: a shutdown still comes back, and only a
 # kill systemd saw on a running host is known to be one.
 #
@@ -65,8 +65,11 @@ end_on_signal() { # <name> <number>
   system_state="$(timeout 2 systemctl is-system-running 2>/dev/null || true)"
   case "${system_state}" in
     stopping) host_stopping=(--host-stopping yes) ;;
-    "" | offline | unknown) ;;
-    *) host_stopping=(--host-stopping no) ;;
+    # Only a host in normal service makes a SIGTERM somebody's `kill`. In
+    # `maintenance` (rescue, emergency) or while booting, systemd itself may
+    # be stopping the loop, so no word is recorded and the boot-time rule holds.
+    running | degraded) host_stopping=(--host-stopping no) ;;
+    *) ;;
   esac
   timeout "${RALPH_SIGNAL_RECORD_TIMEOUT:-5}" bun "${RALPH_HOME}/loop/controls.ts" interrupted --self "$$" \
     --signal "${1}" ${host_stopping[@]+"${host_stopping[@]}"} --key "signal-${RALPH_RUN_ID}" \

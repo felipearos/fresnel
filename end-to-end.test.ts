@@ -2080,6 +2080,12 @@ describe("a loop ended by a signal stays stopped, and one killed outright is res
     expect(termed.raised("loop-restarted")).toEqual([]);
     expect(termed.pidOf()).toBe(termedPid);
 
+    // The host rebooted after the kill: a kill still, so it stays down (#284).
+    const stoppedAt = Date.parse(String((state.stopReason as { at?: string } | null)?.at));
+    const rebooted = await termed.pass(() => new Date(), () => stoppedAt + 60_000);
+    expect(rebooted.attempts, JSON.stringify(rebooted)).toEqual([]);
+    expect(termed.raised("loop-restarted")).toEqual([]);
+
     const back = await killed.pass(() => new Date());
     expect(back.attempts[0], JSON.stringify(back)).toMatchObject({ outcome: "restarted", run: "ralph-run-killed" });
     const live = killed.pidOf();

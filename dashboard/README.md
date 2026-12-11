@@ -3043,8 +3043,9 @@ runs immediately, which is what covers both of those, and then every
   a reboot with a green PR waiting. The boot time alone cannot tell a
   shutdown from a manual `kill` the host later rebooted past, so the trap
   also asks systemd (`systemctl is-system-running`) and records the answer as
-  `stopReason.hostStopping`: `true` when it said `stopping`, `false` on any
-  other state (`running`, `degraded`, …). A SIGTERM recorded with
+  `stopReason.hostStopping`: `true` when it said `stopping`, `false` when it
+  said `running` or `degraded`, nothing otherwise (`maintenance` in a
+  rescue, or no answer). A SIGTERM recorded with
   `hostStopping: false` was a kill and stays stopped across any later reboot.
   A record with no reading (a supervisor started before #284, a host without
   systemd, or systemd that could not answer) keeps the boot-time rule, so the
