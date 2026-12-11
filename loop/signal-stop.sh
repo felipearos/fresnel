@@ -12,10 +12,18 @@
 # Resume work, nothing released. Only a death no trap sees — SIGKILL, an OOM
 # kill, a power cut — still reads as a death the reconciler restarts.
 #
+# The record also says whether the host was going down (#284): systemd's
+# `is-system-running` prints `stopping` only during a shutdown or a reboot,
+# while an operator's `kill` sees `running` (or `degraded`, …). So the
+# reconciler can restart the first after the boot and leave the second down.
+# When systemd cannot be asked — no systemctl, `offline`, `unknown`, no answer
+# — the record carries no word either way, and the reconciler keeps the loop
+# stopped: a stop nobody can classify is not restarted.
+#
 # Bounded, because systemd waits for it at shutdown and Stop now follows its
-# SIGTERM with SIGKILL ten seconds later: the children are told first, the
-# record gets RALPH_SIGNAL_RECORD_TIMEOUT seconds, and the EXIT trap does the
-# rest. The normal exit path never comes here: EXIT is a separate trap.
+# SIGTERM with SIGKILL ten seconds later: the children are told first, systemd
+# gets two seconds, the record RALPH_SIGNAL_RECORD_TIMEOUT seconds, and the
+# EXIT trap does the rest. The normal exit path never comes here: EXIT is a separate trap.
 #
 # Bash runs a trap only once the foreground command has returned, which is why
 # `orchestrator_turn` waits on its turn with `wait` rather than in the
@@ -50,8 +58,17 @@ end_on_signal() { # <name> <number>
   # Once: systemd or Stop now may signal again while this is recording.
   trap '' TERM INT HUP
   signal_descendants
+  # The printed word, not the exit code: it exits non-zero for most states.
+  local system_state host_stopping=()
+  system_state="$(timeout 2 systemctl is-system-running 2>/dev/null || true)"
+  case "${system_state}" in
+    stopping) host_stopping=(--host-stopping yes) ;;
+    "" | offline | unknown) ;;
+    *) host_stopping=(--host-stopping no) ;;
+  esac
   timeout "${RALPH_SIGNAL_RECORD_TIMEOUT:-5}" bun "${RALPH_HOME}/loop/controls.ts" interrupted --self "$$" \
-    --signal "${1}" --key "signal-${RALPH_RUN_ID}" --why "stopped by ${1} (a shutdown, a reboot or a kill)" >/dev/null 2>&1 || true
+    --signal "${1}" ${host_stopping[@]+"${host_stopping[@]}"} --key "signal-${RALPH_RUN_ID}" \
+    --why "stopped by ${1} (a shutdown, a reboot or a kill)" >/dev/null 2>&1 || true
   # Straight to the file: the terminal a SIGHUP came from is gone.
   printf '%s\n' "${LOOP_DISPLAY:-ralph}: ${1} received — recorded as interrupted; Start or Resume work picks it up." \
     >> "${SUPERVISOR_LOG:-/dev/null}" 2>/dev/null || true

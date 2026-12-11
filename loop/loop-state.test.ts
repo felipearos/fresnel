@@ -256,6 +256,21 @@ describe("reading a record", () => {
     expect(stop({ signal: "" })).not.toHaveProperty("signal");
   });
 
+  it("keeps a stop's hostStopping only when it is a boolean (#284)", () => {
+    const stop = (extra: Record<string, unknown>) =>
+      parseLoopState(
+        JSON.stringify({ ...state(), stopReason: { kind: "interrupted", why: "w", at: minutesAgo(1), ...extra } }),
+      )?.stopReason;
+    expect(stop({})).not.toHaveProperty("hostStopping");
+    expect(stop({ hostStopping: true })).toMatchObject({ hostStopping: true });
+    expect(stop({ hostStopping: false })).toMatchObject({ hostStopping: false });
+    expect(stop({ hostStopping: "yes" })).not.toHaveProperty("hostStopping");
+    const timeless = parseLoopState(
+      JSON.stringify({ ...state(), stopReason: { kind: "interrupted", why: "w", hostStopping: true } }),
+    )?.stopReason;
+    expect(timeless).not.toHaveProperty("hostStopping");
+  });
+
   it("drops a stop's signal and self when its own stop time is missing (#6)", () => {
     // The heartbeat stands in for a missing time, and the reconciler would read
     // it as when the shutdown stopped the loop.

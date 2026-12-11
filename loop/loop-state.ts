@@ -251,6 +251,15 @@ export interface StopReason {
    */
   signal?: string;
   self?: boolean;
+  /**
+   * Whether systemd said the host was shutting down when the trap caught the
+   * signal (`is-system-running` printed `stopping`): `true` for a shutdown or
+   * a reboot, `false` for a `kill` on a running host (#284). Absent on records
+   * written before #284, on a malformed value, and when systemd could not be
+   * asked; the reconciler then keeps the loop stopped, since it cannot tell a
+   * shutdown from a kill.
+   */
+  hostStopping?: boolean;
 }
 
 export interface LoopEvent {
@@ -544,6 +553,9 @@ export function parseLoopState(raw: string): LoopState | null {
             ? { signal: stopRaw.signal }
             : {}),
           ...(typeof stopRaw.at === "string" && typeof stopRaw.self === "boolean" ? { self: stopRaw.self } : {}),
+          ...(typeof stopRaw.at === "string" && typeof stopRaw.hostStopping === "boolean"
+            ? { hostStopping: stopRaw.hostStopping }
+            : {}),
         }
       : null;
 
@@ -1191,7 +1203,7 @@ export interface RecordPatch {
   stage?: Stage;
   iteration?: { index: number; max: number | null };
   branch?: string | null;
-  stop?: { kind: StopKind; why: string; signal?: string; self?: boolean };
+  stop?: { kind: StopKind; why: string; signal?: string; self?: boolean; hostStopping?: boolean };
   session?: string;
   phase?: Phase;
   resumedAt?: Phase;
@@ -1263,6 +1275,7 @@ export function applyRecord(
           at: nowIso,
           ...(patch.stop.signal !== undefined ? { signal: patch.stop.signal } : {}),
           ...(patch.stop.self !== undefined ? { self: patch.stop.self } : {}),
+          ...(patch.stop.hostStopping !== undefined ? { hostStopping: patch.stop.hostStopping } : {}),
         }
       : (prior?.stopReason ?? null),
     ...(session !== undefined ? { session } : {}),
