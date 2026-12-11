@@ -211,25 +211,16 @@ lists **every** number the claim was written on. For staffing that one ticket is
 a spec parent whose whole tree the claim fences off; for routing, `tickets` is a
 batch of up to ten, all of them now carrying your `-wip`.
 
-**A batch's claims are yours to release, all but one**, and each claim is two
-things. `triage-apply.ts` releases `plan.unit` — its label and its lease — and
-nothing else. So for every OTHER number in `tickets`:
+**A batch's claims are released for you.** Once the apply succeeds,
+`triage-apply.ts` takes your `-wip` off every ticket of the unit and releases
+every lease the claim wrote, not only `plan.unit`'s. You need no `remove-label`
+ops and no `claim-lease.ts release` for the batch (a `remove-label` of your own
+`-wip` is still allowed, and harmless).
 
-- the plan carries a `remove-label` op for `$RALPH_LOOP_NAME-wip` (removing your
-  own claim label is allowed; removing another loop's is refused), and
-- you release its lease by hand, once the apply has succeeded:
-
-  ```bash
-  bun "$RALPH_HOME/claims/claim-lease.ts" release <n>
-  ```
-
-The lease is the half that is easy to miss and the half that has no label to
-explain it: while this loop's supervisor is alive its lease reads as *slow* rather
-than expired, so a coder that tries to claim the ticket is told it is held — by a
-triager that finished with it. A batch left that way is invisible to every loop
-for the rest of the run. Releasing a lease by hand is allowed for exactly this
-reason; it is not a GitHub write, and `release` is the command for a run giving up
-its own claim.
+It matters because a lease is the half of a claim no label explains: while this
+loop's supervisor is alive a leftover lease reads as *slow* rather than expired,
+so a coder that tries to claim the ticket is told it is held — by a triager that
+finished with it, and the batch is invisible to every loop for the rest of the run.
 
 Then comment on the unit's issue, naming yourself: "$RALPH_LOOP_NAME loop
 triaging this." plus a token footer from `"$RALPH_HOME/usage/usage.py" --step "claim

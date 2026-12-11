@@ -13,7 +13,10 @@ import {
   reclaimVerdict,
   reconnectLease,
   releaseLease,
+  releaseUnit,
   renewLease,
+  unitLeasesOf,
+  workingLeasesOf,
   CLAIM_REFUSED_EXIT,
   type ClaimLease,
   type LeaseStore,
@@ -241,12 +244,81 @@ describe("the heartbeat of a resumed run", () => {
 });
 
 describe("one ticket per run", () => {
-  it("ends the run's other leases when it claims the next ticket", () => {
+  it("ends the run's other leases when it claims the next ticket outside their unit", () => {
     const store: LeaseStore = { version: 1, leases: {} };
     claimLease(store, { ...input(1_000), issue: 700 });
     claimLease(store, { ...input(1_000), issue: 800, run: "rafa-run-1", loop: "rafa" });
     claimLease(store, { ...input(1_500), issue: 701 });
     expect(Object.keys(store.leases).sort()).toEqual(["701", "800"]);
+    // Each its own unit is still one ticket at a time.
+    claimLease(store, { ...input(2_000), issue: 702, unit: 702 });
+    expect(Object.keys(store.leases).sort()).toEqual(["702", "800"]);
+    expect(store.leases["800"]).not.toHaveProperty("unit");
+  });
+
+  it("keeps a lease behind every label it wrote", () => {
+    const store: LeaseStore = { version: 1, leases: {} };
+    claimLease(store, { ...input(1_000), issue: 650, run: "ralph-run-2" });
+    for (const issue of [701, 702, 703]) claimLease(store, { ...input(1_000 + issue), issue, unit: 701 });
+    expect(Object.keys(store.leases).sort()).toEqual(["650", "701", "702", "703"]);
+    expect(store.leases["702"]!.unit).toBe(701);
+    claimLease(store, { ...input(2_000), issue: 800 });
+    expect(Object.keys(store.leases).sort()).toEqual(["650", "800"]);
+    for (const issue of [701, 702, 703]) claimLease(store, { ...input(3_000 + issue), issue, unit: 701 });
+    claimLease(store, { ...input(4_000), issue: 800, unit: 800 });
+    expect(Object.keys(store.leases).sort()).toEqual(["650", "800"]);
+  });
+
+  it("works the whole unit of the current lease, and only the current lease outside one", () => {
+    const store: LeaseStore = { version: 1, leases: {} };
+    const me = { run: "ralph-run-1", loop: "ralph" };
+    claimLease(store, { ...input(1_000), issue: 700 });
+    expect(workingLeasesOf(store, me).map((lease) => lease.issue)).toEqual([700]);
+    for (const issue of [701, 702, 703]) claimLease(store, { ...input(1_000 + issue), issue, unit: 701 });
+    claimLease(store, { ...input(1_000), issue: 704, unit: 701, run: "ralph-run-2" });
+    expect(workingLeasesOf(store, me).map((lease) => lease.issue).sort()).toEqual([701, 702, 703]);
+    expect(unitLeasesOf(store, 701, { run: "ralph-run-2", loop: "ralph" }).map((lease) => lease.issue)).toEqual([704]);
+    expect(workingLeasesOf(store, { run: "ralph-run-9", loop: "ralph" })).toEqual([]);
+  });
+
+  it("releases a unit's leases of its own run and loop only", () => {
+    const store: LeaseStore = { version: 1, leases: {} };
+    for (const issue of [701, 702]) claimLease(store, { ...input(1_000 + issue), issue, unit: 701 });
+    claimLease(store, { ...input(1_000), issue: 703, unit: 701, run: "ralph-run-2" });
+    claimLease(store, { ...input(1_000), issue: 704, unit: 701, loop: "rafa" });
+    claimLease(store, { ...input(1_000), issue: 900, unit: 900, run: "ralph-run-3" });
+    const result = releaseUnit(store, 701, { run: "ralph-run-1", loop: "ralph" });
+    expect(result.released).toEqual([701, 702]);
+    expect(Object.keys(result.store.leases).sort()).toEqual(["703", "704", "900"]);
+    // Pure, like releaseLease.
+    expect(store.leases["701"]).toBeDefined();
+    const none = releaseUnit(store, 800, { run: "ralph-run-1", loop: "ralph" });
+    expect(none).toEqual({ store, released: [] });
+  });
+
+  it("releases a whole unit from the command line", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ralph-lease-unit-")));
+    try {
+      const store: LeaseStore = { version: 1, leases: {} };
+      for (const issue of [701, 702]) claimLease(store, { ...input(1_000 + issue), issue, unit: 701, worktree: root });
+      claimLease(store, { ...input(1_000), issue: 703, unit: 701, run: "ralph-run-2", worktree: root });
+      const path = join(root, ".ralph-claim-leases.json");
+      writeFileSync(path, JSON.stringify(store));
+      const release = (issue: number) => spawnSync(process.env.RALPH_TEST_BUN ?? "bun", [join(dirname(__dirname), "claims/claim-lease.ts"), "release", String(issue), "--unit"], {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, GIT_CEILING_DIRECTORIES: tmpdir(), RALPH_RUN_ID: "ralph-run-1", RALPH_LOOP_NAME: "ralph" },
+      });
+      const first = release(701);
+      expect(first.status, first.stderr).toBe(0);
+      expect(first.stdout.trim().split("\n")).toEqual(["claim-lease: released #701", "claim-lease: released #702"]);
+      expect(Object.keys((JSON.parse(readFileSync(path, "utf8")) as LeaseStore).leases)).toEqual(["703"]);
+      const again = release(701);
+      expect(again.status, again.stderr).toBe(0);
+      expect(again.stdout.trim()).toBe("claim-lease: no lease to release for #701");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("lets a run claim again a ticket it still holds a live lease on", () => {
