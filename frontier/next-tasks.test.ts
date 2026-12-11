@@ -58,6 +58,8 @@ import {
   loopClaimObstruction,
   loopReadOnly,
   parseFlags,
+  recoverLeaseIo,
+  recoverOwnClaim,
   parseBodyReferences,
   parseParent,
   parseProseBlockers,
@@ -2631,6 +2633,177 @@ describe('takeOne against the lease store (#328)', () => {
   });
 });
 
+/**
+ * #275 — a supervisor that restarts after its lease lapsed finds its ticket by
+ * its own `-wip` label, but its new run id matches no lease, so the heartbeat
+ * renews nothing and another loop's `takeOne` reclaims the "dead" claim. The
+ * recovery writes this run's lease. Every test drives a store of its own, for
+ * the reason the #328 block above gives.
+ */
+describe('recoverOwnClaim (#275)', () => {
+  const T0 = Date.parse('2026-12-10T02:00:00Z');
+  /** Past run A's one-second lease, inside run B's fresh one. */
+  const LATER = T0 + 60_000;
+  const dirs: string[] = [];
+  afterAll(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+  const runA = { run: 'rafa-run-A', loop: 'rafa' };
+  const runB = { run: 'rafa-run-B', loop: 'rafa' };
+  const remo = { run: 'remo-run-1', loop: 'remo' };
+  const at = (nowMs: number) => () => ({ nowMs });
+
+  const storeWith = (
+    leases: { issue: number; run: string; loop: string; pid: number | null; leaseMs?: number }[],
+  ): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'ralph-recover-lease-'));
+    dirs.push(dir);
+    const store: LeaseStore = { version: 1, leases: {} };
+    for (const lease of leases) {
+      claimLease(store, {
+        issue: lease.issue,
+        run: lease.run,
+        loop: lease.loop,
+        pid: lease.pid,
+        worktree: dir,
+        branch: null,
+        claim: `${lease.loop}-wip`,
+        nowMs: T0,
+        leaseMs: lease.leaseMs,
+      });
+    }
+    const path = join(dir, 'ralph-claim-leases.json');
+    writeLeaseStore(path, store);
+    return path;
+  };
+
+  /** Run A's lease, lapsed: a null pid is a supervisor that is gone. */
+  const lapsedRunA = () => storeWith([{ issue: 20, ...runA, pid: null, leaseMs: 1_000 }]);
+
+  const labelsOf = (hub: ReturnType<typeof fakeHub>, n: number) => hub.state.get(n)?.labels ?? [];
+  const dropFrom = (hub: ReturnType<typeof fakeHub>) => async (n: number, label: string): Promise<void> => {
+    const now = hub.state.get(n);
+    if (now) hub.state.set(n, { ...now, labels: now.labels.filter((l) => l !== label) });
+  };
+
+  const recoverIo = (hub: ReturnType<typeof fakeHub>, path: string, identity = runB) => ({
+    readLive: hub.io.readLive,
+    ...recoverLeaseIo({ path, identity, clock: at(LATER) }),
+    dropLabel: dropFrom(hub),
+  });
+
+  /** Remo's real `takeOne`, over the same store and clock, with the release landing on the fake hub. */
+  const remoTakes = (hub: ReturnType<typeof fakeHub>, path: string) => {
+    const leases = claimLeaseIo({ path, identity: remo, clock: at(LATER) });
+    return takeOne(
+      readyUnits(takeOneCandidates(frontierOf([issue(20, 'the only slice', '## Parent\n\n#2\n')]).frontier)),
+      {
+        ...hub.io,
+        ...leases,
+        releaseExpired: async (n: number): Promise<void> => {
+          const lease = readLeaseStore(path).leases[String(n)];
+          if (lease) await dropFrom(hub)(n, lease.claim);
+        },
+      },
+    );
+  };
+
+  it('is not taken from a restarted supervisor that recovered it after the lease lapsed', async () => {
+    const hub = fakeHub({ 20: { labels: ['rafa-wip'] } });
+    const path = lapsedRunA();
+
+    const recovered = await recoverOwnClaim(20, 'rafa-wip', recoverIo(hub, path));
+    expect(recovered).toEqual({ number: 20, label: 'rafa-wip', recovered: true, refusal: null });
+    const lease = readLeaseStore(path).leases['20']!;
+    expect(lease.run).toBe(runB.run);
+    expect(leaseStatus(lease, { nowMs: LATER })).not.toBe('expired');
+    // Run A's attempt is kept as history, not deleted.
+    expect(lease.history.map((h) => h.run)).toEqual([runA.run]);
+
+    const outcome = await remoTakes(hub, path);
+    expect(outcome.ticket).toBeNull();
+    expect(outcome.obstructed).toEqual([{ number: 20, reason: 'labeled rafa-wip' }]);
+    expect(hub.writes).toEqual([]);
+    expect(labelsOf(hub, 20)).toContain('rafa-wip');
+  });
+
+  it('is taken by another loop when nobody recovered it — the gap the recovery closes', async () => {
+    const hub = fakeHub({ 20: { labels: ['rafa-wip'] } });
+    const path = lapsedRunA();
+
+    const outcome = await remoTakes(hub, path);
+
+    expect(outcome.ticket?.number).toBe(20);
+    expect(hub.writes).toEqual([20]);
+    expect(labelsOf(hub, 20)).not.toContain('rafa-wip');
+  });
+
+  it('takes over a live lease of a previous run of this loop', async () => {
+    // `claimLease` alone would answer "held": run A is a different run.
+    const hub = fakeHub({ 20: { labels: ['rafa-wip'] } });
+    const path = storeWith([{ issue: 20, ...runA, pid: process.pid }]);
+
+    const recovered = await recoverOwnClaim(20, 'rafa-wip', recoverIo(hub, path));
+
+    expect(recovered.recovered).toBe(true);
+    expect(readLeaseStore(path).leases['20']?.run).toBe(runB.run);
+  });
+
+  it('refuses when the claim label is gone, and writes nothing', async () => {
+    const hub = fakeHub({ 20: { labels: [] } });
+    const path = lapsedRunA();
+    const before = readFileSync(path, 'utf8');
+
+    const outcome = await recoverOwnClaim(20, 'rafa-wip', recoverIo(hub, path));
+
+    expect(outcome.recovered).toBe(false);
+    expect(outcome.refusal).toContain('rafa-wip');
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    expect(labelsOf(hub, 20)).toEqual([]);
+  });
+
+  it('refuses when another loop holds a live lease, and takes its own label off', async () => {
+    const hub = fakeHub({ 20: { labels: ['rafa-wip'] } });
+    const path = storeWith([{ issue: 20, ...remo, pid: process.pid }]);
+    const before = readFileSync(path, 'utf8');
+
+    const outcome = await recoverOwnClaim(20, 'rafa-wip', recoverIo(hub, path));
+
+    expect(outcome).toEqual({
+      number: 20,
+      label: 'rafa-wip',
+      recovered: false,
+      refusal: leaseHeldReason('active', 20),
+    });
+    expect(labelsOf(hub, 20)).not.toContain('rafa-wip');
+    expect(readFileSync(path, 'utf8')).toBe(before);
+  });
+
+  it('recovers past another loop\'s expired lease without touching any label', async () => {
+    const hub = fakeHub({ 20: { labels: ['rafa-wip'] } });
+    const path = storeWith([{ issue: 20, ...remo, pid: null, leaseMs: 1_000 }]);
+
+    const outcome = await recoverOwnClaim(20, 'rafa-wip', recoverIo(hub, path));
+
+    expect(outcome.recovered).toBe(true);
+    expect(readLeaseStore(path).leases['20']?.run).toBe(runB.run);
+    expect(labelsOf(hub, 20)).toEqual(['rafa-wip']);
+  });
+
+  it('refuses a closed ticket and touches nothing', async () => {
+    const hub = fakeHub({ 20: { labels: ['rafa-wip'] } });
+    const path = lapsedRunA();
+    const before = readFileSync(path, 'utf8');
+    const io = recoverIo(hub, path);
+    io.readLive = async (n: number): Promise<LiveIssue> => ({ ...(await hub.io.readLive(n)), state: 'closed' });
+
+    const outcome = await recoverOwnClaim(20, 'rafa-wip', io);
+
+    expect(outcome).toEqual({ number: 20, label: 'rafa-wip', recovered: false, refusal: 'closed' });
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    expect(labelsOf(hub, 20)).toEqual(['rafa-wip']);
+  });
+});
+
 describe('a second caller against the same frontier', () => {
   it('is refused the first caller\'s ticket and handed another tree', async () => {
     const raw = twoTrees();
@@ -2941,6 +3114,18 @@ describe('withClaimLock', () => {
 describe('parseFlags', () => {
   it('defaults to the human frontier that writes assignee claims', () => {
     expect(parseFlags([])).toEqual({ dryRun: false, tree: false, takeOne: false, json: false, excluded: [], role: 'coder' });
+  });
+
+  it('reads --recover alone, and refuses it beside any frontier mode (#275)', () => {
+    expect(parseFlags(['--recover', '20']).recover).toBe(20);
+    expect(() => parseFlags(['--recover'])).toThrow(/--recover requires a positive issue number/);
+    expect(() => parseFlags(['--recover', 'x'])).toThrow(/--recover requires a positive issue number/);
+    for (const other of [['--take-one'], ['--dry-run'], ['--tree'], ['--dry-run', '--json']]) {
+      expect(() => parseFlags(['--recover', '20', ...other])).toThrow(/--recover cannot be combined/);
+    }
+    // A loop session's read-only fence must not turn a recovery into a dry run.
+    const flags = parseFlags(['--recover', '20']);
+    expect(loopReadOnly(flags, { RALPH_RUN_ID: 'rafa-run-B' })).toEqual({ flags, notice: null });
   });
 
   it('reads each mode', () => {
