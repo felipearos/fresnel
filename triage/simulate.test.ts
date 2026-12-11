@@ -321,3 +321,19 @@ describe("substitute — unblock", () => {
     expect(input.raw[0]!.labels.map((label) => label.name)).toEqual(["ready-for-agent", "rafa-blocked"]);
   });
 });
+
+describe("a cut open-issue census", () => {
+  it("holds a ticket behind an unseen older blocker, before and after an op, as the frontier does", () => {
+    const start: Census = {
+      raw: [issue(600, "## Blocked by\n\n- #3\n", ["ready-for-agent"]), issue(601, "Other.\n", ["ready-for-agent"])],
+      natives: [[], []],
+      closed: [],
+      openPrs: [],
+      openCensusCut: true,
+    };
+    const before = frontierOf(start);
+    expect("frontier" in before && before.frontier.readyTasks.map((t) => t.number)).not.toContain(600);
+    const next = substitute(start, plan([{ op: "set-section", opId: "s1", issue: 601, heading: "Staffing group", mode: "replace", body: "web" }]));
+    expect(next.openCensusCut).toBe(true);
+  });
+});
