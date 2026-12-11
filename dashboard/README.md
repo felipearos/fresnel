@@ -2267,8 +2267,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `chat-handback.ts` — Unblock & resume's sequence over the lifecycle module
   and `chat-handback-adapter.ts`, which is the one module naming its `gh`
   writes, the journal publisher and the draft it writes for it.
-- `chat-routes.ts` — the chat endpoints: validate, call `ChatSessions`,
-  serialize, and `evidenceOf` — the block record, ticket and journal off the
+- `chat-routes.ts` — the chat's parsers and Fix checks, the two endpoints
+  still on the chain (Stop & fix and the handback; the other six are
+  `chat-group.ts`'s registry handlers, #365), and `evidenceOf` — the block record, ticket and journal off the
   dashboard snapshot the page is drawn from. Unknown project, loop and chat id
   are each refused by the mechanism that already owns them.
 - `server.ts` — a thin HTTP adapter: parse the request, call the aggregation,
@@ -3416,16 +3417,26 @@ builds its `RouteWorld` from feature groups, one module per feature beside
 that feature's adapter or route module (`pull-detail-group.ts`,
 `jav-group.ts`, `server-group.ts` for the rows `server.ts` answers itself,
 `remote-only-group.ts`, …), so each later migration edits its own file. A
-group gives each of its rows one decision: a handler, `NOT_SERVED` (allowed
-only on rows the hosted function alone serves), or the temporary
-`FALL_THROUGH`, "still on the chain". Every row is still on the chain except
-the PR tab's two reads. `createProjectHandler` asks the registry first, but
-only on a path a handler decides, so a path still on the chain never sees the
-dispatcher's 405 or a decoding error; everything else falls back to the
-existing `handle*Route` chain. A handler answers its row's body type, or a
-refusal (`{ status, error }`) sent as a JSON `{ error }`. A group whose
-dependency is missing (no `pulls` for the project) falls through, as the
-chain skipped that route. `local-world.test.ts` pins that every row is
-decided by exactly one group, and its `@ts-expect-error` shows the real
-mapping fails to compile with a row missing; `pull-detail-group.test.ts`
-asks the composed `createHandler` for both PR reads.
+group gives each of its rows one decision: a handler, `NOT_SERVED` (on rows
+the hosted function alone serves, and on a group's rows whose own dependency
+is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
+Every row is still on the chain except the PR tab's two reads and six of the
+chat's rows: the chat feature group, `chat-group.ts` (#365), answers start,
+read, close, turn, events and mode through handlers, while Stop & fix and
+the handback are still on the chain (`handleChatRoute`). `createProjectHandler`
+asks the registry first, but only on a path a handler decides, so a path
+still on the chain never sees the dispatcher's 405 or a decoding error;
+everything else falls back to the existing `handle*Route` chain. A handler
+receives the request through the local world's context (`{ request }`), for
+its body and its abort signal, and answers its row's body type or a refusal
+(`{ status, error, message? }`) sent as a JSON `{ error }`, or
+`{ error, message }` when it carries a message. A group whose own dependency
+is missing decides one of two ways: the chat group (no `chats` given to
+`createHandler`) decides `NOT_SERVED`, and a path whose every row is not
+served answers the server's generic 404 `{ "error": "not found" }`; the PR
+group (no `pulls` for the project) falls through, as the chain skipped that
+route. `local-world.test.ts` pins that every row is decided by exactly one
+group, and its `@ts-expect-error` shows the real mapping fails to compile
+with a row missing; `pull-detail-group.test.ts` asks the composed
+`createHandler` for both PR reads, and `chat-group.test.ts` and
+`chat-create-routes.test.ts` drive the chat through it.

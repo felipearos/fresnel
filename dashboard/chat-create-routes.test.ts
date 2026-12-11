@@ -1,12 +1,15 @@
 // @vitest-environment node
 /**
- * The Create with agent routes (#167), driven in-process through
- * `handleChatRoute`.
+ * The Create with agent routes (#167), driven in-process through the composed
+ * local server (`createHandler`): start and mode answer through the chat
+ * group's handlers (#365), Stop & fix and the handback through the chain.
  *
  * No turn is sent, so no process is spawned: the `claude` and redactor given
- * to the registry throw if anything asks for one. The roster read throws too,
- * so "a Create chat's mode, stop and handback are refused before any loop is
- * looked up" is checked by the stub never being called.
+ * to the registry throw if anything asks for one. The project adapter's
+ * roster read throws too, so "a Create chat's mode, stop and handback are
+ * refused before any loop is looked up" is checked by it never being called.
+ * No onboarding is given: its gate would answer the handback before the chat's
+ * own 409 could.
  */
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,9 +17,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ChatSessions } from "./chat";
-import { CHAT_PATH, handleChatRoute, parseCreate } from "./chat-routes";
+import { CHAT_PATH, parseCreate } from "./chat-routes";
 import { ControlRouteError } from "./command-requests";
-import type { Dashboard } from "./contracts";
+import { createHandler, type ProjectScope } from "./server";
 
 const ID = "0123abcd-ffff-4fff-8fff-0123456789ab";
 
@@ -52,16 +55,17 @@ function chatsFor(): ChatSessions {
 
 function handlerFor(chats: ChatSessions): { handler: (request: Request) => Promise<Response>; dashboardReads: () => number } {
   let reads = 0;
-  const dashboard = async (): Promise<Dashboard> => {
-    reads += 1;
-    throw new Error("a Create chat has no loop to look up");
+  const scope: ProjectScope = {
+    project: { id: "alpha", path: "/nonexistent/chat-create-routes/alpha", addedAt: "2026-10-01T00:00:00.000Z", source: "local" },
+    adapter: {
+      read: async () => {
+        reads += 1;
+        throw new Error("a Create chat has no loop to look up");
+      },
+    },
   };
-  const handler = async (request: Request): Promise<Response> => {
-    const routed = await handleChatRoute(request, new URL(request.url).pathname, { chats, dashboard });
-    if (routed === null) throw new Error(`not a chat route: ${request.url}`);
-    return routed;
-  };
-  return { handler, dashboardReads: () => reads };
+  const handler = createHandler({ projects: () => [scope], shell: "<html>shell</html>", chats });
+  return { handler: async (request) => handler(request), dashboardReads: () => reads };
 }
 
 const call = async <T,>(
@@ -73,7 +77,8 @@ const call = async <T,>(
   const response = await handler(
     new Request(`http://127.0.0.1${path}`, {
       method,
-      ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
+      headers: { "sec-fetch-site": "same-origin", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }),
   );
   const text = await response.text();

@@ -849,13 +849,15 @@ export interface RouteAnswer<Body> {
 }
 
 /**
- * A handler's refusal: an error status whose body is `{ error }`, whatever
+ * A handler's refusal: an error status whose body is `{ error }` (and its `message`, when given), whatever
  * the row's own body type (a malformed query's 400, an upstream read's 502).
  */
 export interface RouteRefusal {
   status: number;
   headers?: Record<string, string>;
   error: string;
+  /** Said beside `error` when the surface's refusals carry one (the chat's `{ error, message }`). */
+  message?: string;
 }
 
 /** What a handler is called with: the row, its decoded segments, its loop and query, and the world's context. */
@@ -928,6 +930,9 @@ export async function dispatchRoute<C>(world: RouteWorld<C>, request: RouteDispa
   if (decision === NOT_SERVED) return { kind: "not-found" };
   if (decision === FALL_THROUGH) return { kind: "fall-through", row: entry, params: match.params, loop };
   const answer = await decision({ row: entry, params: match.params, loop, search: request.search, context: request.context });
-  if ("error" in answer) return { kind: "answer", status: answer.status, headers: answer.headers ?? {}, body: { error: answer.error } };
+  if ("error" in answer) {
+    const body = answer.message === undefined ? { error: answer.error } : { error: answer.error, message: answer.message };
+    return { kind: "answer", status: answer.status, headers: answer.headers ?? {}, body };
+  }
   return { kind: "answer", status: answer.status ?? 200, headers: answer.headers ?? {}, body: answer.body };
 }
