@@ -4432,7 +4432,12 @@ uncommitted changes and unpushed commits, and offers **Resume work** and
 `RALPH_RESUME_WORK=1` and `RALPH_RESUME_ISSUE` naming the ticket. `ralph.sh`
 then leaves HEAD where it is: it never resets or fast-forwards to `origin/main`.
 The new run reconnects that one ticket's claim, even a lease that lapsed
-meanwhile, as long as no other run has taken it. Release gives the ticket back
+meanwhile, as long as no other run has taken it. If another loop has taken it
+(its `-wip` with a live lease, or its stamped open PR on the ticket),
+`claims/resume-holder.ts` says so before the resume: the supervisor log reads
+`Resume work drops #<n> — <why>`, and the iteration runs on what the gate
+answered instead. A check that cannot read the tracker, the lease store or the
+open PRs resumes as before. Release gives the ticket back
 and leaves the branch and commits as they are. Do not reset to `origin/main`
 while recovery work remains. A clean checkout behind main must be refreshed
 before starting; a mid-ticket checkout must be recovered first.

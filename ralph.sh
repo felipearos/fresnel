@@ -1651,6 +1651,19 @@ phase_resume() {
   RESUME_PROMPT=""
   RESUME_WHY=""
   if [ "$i" -eq 1 ] && [ "${RALPH_RESUME_WORK:-0}" = "1" ] && [[ "${RALPH_RESUME_ISSUE:-}" =~ ^[1-9][0-9]*$ ]]; then
+    # While this loop was stopped, another one may have taken the ticket — a
+    # lapsed lease is reclaimable — and resuming onto it would put two loops
+    # on one ticket (#281). Held: drop the resume, and the iteration runs on
+    # what the gate answered. A read that fails or says anything else is
+    # unknown, and Resume work goes ahead as it always did.
+    local holder held held_by held_why
+    holder="$(timeout "${RALPH_RECOVERY_PROBE_TIMEOUT:-15}" \
+      bun "${RALPH_HOME}/claims/resume-holder.ts" "$RALPH_RESUME_ISSUE" 2>> "$SUPERVISOR_LOG" | head -n 1 || true)"
+    IFS=$'\t' read -r held held_by held_why <<< "$holder"
+    if [ "${held:-}" = held ] && [ -n "${held_by:-}" ]; then
+      say "${LOOP_DISPLAY}: Resume work drops #${RALPH_RESUME_ISSUE} — ${held_why:-${held_by} holds it}; iteration ${i} goes by the gate's answer instead."
+      return 0
+    fi
     ticket="$RALPH_RESUME_ISSUE"
   elif ledger_on_disk; then
     ticket="$(timeout "${RALPH_RECOVERY_PROBE_TIMEOUT:-15}" \
