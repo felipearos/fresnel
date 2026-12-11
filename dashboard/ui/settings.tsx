@@ -86,10 +86,10 @@ import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
 import { isRemote } from "./api";
 import { CommandNotice, useCommand, useCommandAvailability } from "./command";
-import type { CommandError, CommandPath } from "./command-model";
+import { noticeText, type CommandError, type CommandPath } from "./command-model";
 import { ConnectorsPage } from "./connectors";
 import { useFormDraft } from "./form-draft";
-import { settleWrite } from "./form-draft-session";
+import { settleResult, settleWrite } from "./form-draft-session";
 import { FormSection, SettingsHeading } from "./form-section";
 import { reportSectionChanges } from "./settings-changes";
 import { projectSection, type ProjectSectionId } from "./settings-sections";
@@ -273,7 +273,7 @@ export function ProjectSettings({ project, section }: { project: string; section
           )}
         </Alert>
       )}
-      {draftSection && <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} onDismiss={readOnly ? null : dismissPr} />}
+      {draftSection && <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} reload={settings.reload} onDismiss={readOnly ? null : dismissPr} />}
       <div className="min-w-0 space-y-8 pb-4">
         {/* The section's heading is the page's own and draws at once; only its fields wait on the read. */}
         {draftSection &&
@@ -434,11 +434,14 @@ function SettingsPrStrip({
   project,
   items,
   loops,
+  reload,
   onDismiss,
 }: {
   project: string;
   items: SettingsPrItem[];
   loops: string[];
+  /** Re-reads the settings, whose running loops a restart changes. */
+  reload: () => void;
   onDismiss: ((url: string) => void) | null;
 }) {
   if (items.length === 0) return null;
@@ -472,7 +475,7 @@ function SettingsPrStrip({
               </Button>
             )}
           </div>
-          {item.stage === "merged" && <RestartLoops project={project} loops={loops} />}
+          {item.stage === "merged" && <RestartLoops project={project} loops={loops} reload={reload} />}
         </li>
       ))}
     </ul>
@@ -485,7 +488,7 @@ function SettingsPrStrip({
  * after a confirm that names them. Where that command is not offered, the
  * agents page, which restarts each loop, is a link away.
  */
-function RestartLoops({ project, loops }: { project: string; loops: string[] }) {
+function RestartLoops({ project, loops, reload }: { project: string; loops: string[]; reload: () => void }) {
   const restart = useCommand("/api/restart");
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -511,15 +514,16 @@ function RestartLoops({ project, loops }: { project: string; loops: string[] }) 
     // One at a time, in order: each restart reads its own loop's checkout, and a stack of them at once is load nobody asked for.
     for (const loop of loops) {
       setBusy(loop);
-      const result = await restart.send<RestartResult>({ loop, why: "restarted from Settings to apply a merged settings PR", confirm: true });
-      const line: ReturnType<typeof restartLine> = result.ok
-        ? result.value === null
-          ? { loop, tone: "warn", text: "sent; no answer yet" }
-          : restartLine(result.value)
-        : { loop, tone: "bad", text: result.error.kind === "Aborted" ? "not sent" : "refused" };
+      const result = await restart.send<unknown>({ loop, why: "restarted from Settings to apply a merged settings PR", confirm: true });
+      const settled = settleResult(result, readAnswer<RestartResult>);
+      // A cancelled send is the operator giving up: no line, and no further restarts.
+      if (settled === null) break;
+      const line: ReturnType<typeof restartLine> = settled.ok ? restartLine(settled.answer) : { loop, tone: "bad", text: noticeText(settled.error) };
       setLines((current) => [...current, line]);
     }
     setBusy(null);
+    // Re-read whatever the answers (#336): a refused or cancelled restart may still have landed.
+    reload();
   };
 
   return (
@@ -775,6 +779,17 @@ function useNow(on: boolean): number {
   return now;
 }
 
+/**
+ * A gate run or stop answer: an object carrying `run`, the run as it stands or
+ * null (no run in flight, a stop's ordinary answer). An answer with no `run` is no answer.
+ */
+const readGateRun = <T extends { run: GateRunView | null }>(value: unknown): T | null => {
+  const answer = readAnswer<Partial<T>>(value);
+  if (answer === null || !("run" in answer)) return null;
+  // `typeof null` is "object" too: a null run is a readable answer.
+  return typeof answer.run === "object" ? (answer as T) : null;
+};
+
 function GatesBand({
   view,
   draft,
@@ -808,26 +823,30 @@ function GatesBand({
 
   const start = async (body: { gate: string } | { all: true }) => {
     setRefusal(null);
-    const result = await running.send<Partial<GateRunAnswer>>(body);
-    if (!result.ok) {
-      if (result.error.kind !== "Aborted") setRefusal(result.error);
-      refresh();
+    const result = await running.send<unknown>(body);
+    // Refreshed whatever the answer: a refused start may be another tab's run, which must still be seen.
+    const settled = settleWrite(result, readGateRun<GateRunAnswer>, refresh);
+    if (settled === null) return;
+    if (!settled.ok) {
+      setRefusal(settled.error);
       return;
     }
     // The answer is the run as it started; the poll takes it from there.
-    if (result.value?.run) setRun(result.value.run);
+    if (settled.answer.run !== null) setRun(settled.answer.run);
   };
 
   const stop = async () => {
     setRefusal(null);
-    const result = await stopping.send<Partial<GateRunStopAnswer>>({});
-    if (!result.ok) {
-      if (result.error.kind !== "Aborted") setRefusal(result.error);
+    const result = await stopping.send<unknown>({});
+    // Refreshed whatever the answer: a refused or cancelled stop may still have landed.
+    const settled = settleWrite(result, readGateRun<GateRunStopAnswer>, refresh);
+    if (settled === null) return;
+    if (!settled.ok) {
+      setRefusal(settled.error);
       return;
     }
     // The run settles once its group is gone; the poll reads that.
-    if (result.value?.run) setRun(result.value.run);
-    refresh();
+    if (settled.answer.run !== null) setRun(settled.answer.run);
   };
 
   const setGates = (next: SettingsDraft["gates"]["gates"]) => change((current) => ({ ...current, gates: { ...current.gates, gates: next } }));
@@ -1581,6 +1600,12 @@ function useFolderCheck(project: string, folder: string, ask: boolean): Worktree
   return check;
 }
 
+/** The folder save's answer: an object naming the folder now in effect; anything else is no answer. */
+const readWorktreesAnswer = (value: unknown): SetWorktreesResult | null => {
+  const answer = readAnswer<Partial<SetWorktreesResult>>(value);
+  return answer !== null && typeof answer.worktreesDir === "string" ? (answer as SetWorktreesResult) : null;
+};
+
 /**
  * The folder lives in the registry, not in the config, so it saves on its own
  * rather than through the config PR. It reads as the folder in effect, with a
@@ -1608,20 +1633,20 @@ function WorktreesFolder({ project, view, reload }: { project: string; view: Pro
 
   const commit = async (body: { folder: string | null }) => {
     setSave({ kind: "saving" });
-    const result = await setting.send<Partial<SetWorktreesResult>>(body);
-    // A refusal sets no new snapshot, so the draft stays as typed.
-    if (!result.ok) {
-      setSave(result.error.kind === "Aborted" ? { kind: "idle" } : { kind: "refused", error: result.error });
+    const result = await setting.send<unknown>(body);
+    // Re-read whatever the answer, since a refused save may still have landed.
+    // The draft is local state no read feeds, so a failure leaves it as typed.
+    const settled = settleWrite(result, readWorktreesAnswer, reload);
+    if (settled === null) {
+      setSave({ kind: "idle" });
       return;
     }
-    const answer = result.value;
-    if (answer === null || answer.worktreesDir === undefined) {
-      setSave({ kind: "done", notice: { tone: "bad", text: "Not saved: the server answered nothing" } });
+    if (!settled.ok) {
+      setSave({ kind: "refused", error: settled.error });
       return;
     }
-    setSave({ kind: "done", notice: worktreesSaveNotice(answer as SetWorktreesResult) });
+    setSave({ kind: "done", notice: worktreesSaveNotice(settled.answer) });
     setEditing(false);
-    reload();
   };
 
   return (
