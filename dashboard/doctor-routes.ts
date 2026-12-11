@@ -19,7 +19,7 @@
  */
 import { DOCTOR_ACTIONS, type Dashboard, type DoctorAction, type DoctorView } from "./contracts";
 import { ControlRouteError, invalid, json, optionalText, readBody } from "./command-requests";
-import { targetFor, type ControlTarget } from "./control-routes";
+import { targetFor, type ControlTarget } from "./control-group";
 import { DOCTOR_SURFACE, type DoctorAdapter, type DoctorRequest } from "./doctor-adapter";
 
 export const DOCTOR_PATH = "/api/doctor";

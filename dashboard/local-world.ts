@@ -9,7 +9,7 @@ import { automationsGroup } from "./automations-group";
 import { chatGroup, type ChatContext, type ChatGroupDeps } from "./chat-group";
 import { claudeAccountsGroup } from "./claude-accounts-group";
 import { connectorsGroup } from "./connectors-group";
-import { controlGroup } from "./control-group";
+import { controlGroup, type ControlGroupDeps } from "./control-group";
 import { doctorGroup } from "./doctor-group";
 import { evalsGroup } from "./evals-group";
 import { hostSettingsGroup } from "./host-settings-group";
@@ -32,9 +32,10 @@ import type { RouteWorld } from "./route-table";
 export interface LocalWorldDeps {
   pullDetail?: PullDetailAdapter;
   chat?: ChatGroupDeps;
+  control?: ControlGroupDeps;
 }
 
-/** What every local handler is called with: the HTTP request, for its body and its abort signal. */
+/** What every local handler is called with: the HTTP request, for its body (a write row reads it) and its abort signal. */
 export type LocalContext = ChatContext;
 
 export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
@@ -48,7 +49,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...connectorsGroup,
     ...learningsFileGroup,
     ...evalsGroup,
-    ...controlGroup,
+    ...controlGroup(deps.control),
     ...onboardingGroup,
     ...agentsGroup,
     ...lifecycleGroup,

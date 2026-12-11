@@ -19,7 +19,7 @@ import * as automationsRoutes from "./automations-routes";
 import { ChatSessions } from "./chat";
 import * as chatRoutes from "./chat-routes";
 import { coderRoster, type RuntimeSnapshot } from "./contracts";
-import * as controlRoutes from "./control-routes";
+import * as controlGroup from "./control-group";
 import * as doctorRoutes from "./doctor-routes";
 import * as hostSettingsRoutes from "./host-settings-routes";
 import * as intakeRoutes from "./intake-routes";
@@ -209,7 +209,7 @@ const MODULES = {
   agentsRoutes,
   automationsRoutes,
   chatRoutes,
-  controlRoutes,
+  controlGroup,
   doctorRoutes,
   hostSettingsRoutes,
   intakeRoutes,
@@ -245,8 +245,9 @@ const CANDIDATES: readonly string[] = [
     `/api/loops/${LOOP}/notifications`,
     `/api/loops/${LOOP}/output`,
     "/api/stream",
-    // Answered by the route registry (pull-detail-group.ts), not a route
-    // module, so no module constant names them.
+    // Answered by the route registry (pull-detail-group.ts,
+    // control-group.ts), not a route module, so no module constant names them.
+    "/api/control",
     "/api/pull",
     "/api/pull/diff",
   ]),
