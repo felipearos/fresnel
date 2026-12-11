@@ -78,7 +78,9 @@ consequences worth knowing before you commit to one:
 - A **ci-doctor** works cases on its own: it reviews the classification its
   gate proposed, fixes a confirmed in-scope flake through the coder's phases,
   files anything out of scope, and unparks a coder ticket parked on a flake
-  (`prompts/ci-doctor.md`). Its gate also re-runs one candidate flake's failed
+  (`prompts/ci-doctor.md`). Its gate (`ci-doctor/gate.ts`, on the gate
+  runner) marks its own PR and its own claim as held work in the outcome
+  file, and names its own PR as the one the backoff watches. It also re-runs one candidate flake's failed
   job, with no model turn and only while the host is idle, when the project has
   stored a `write_builds`-only `RALPH_BUILDKITE_RETRY_TOKEN`. On a confirmed
   regression on main with an unambiguous culprit it opens a revert pull request
@@ -633,7 +635,7 @@ a work answer spends one of the issue's two session attempts (docs/operations.md
 sentinel"), so run it at most once by hand.
 
 A gate on the gate runner (`loop/gate-runner.ts`; the reviewer's, the
-verifier's, the sentinel's, the coder's and, through the coder's poll, the triager's; docs/operations.md, "The gate
+verifier's, the sentinel's, the ci-doctor's, the coder's and, through the coder's poll, the triager's; docs/operations.md, "The gate
 runner") ends the way every other gate on it
 does: `--once` exits 0 on `work available — …`,
 1 on `nothing to do — …`, and 2 with the reason on stderr when the gate is
