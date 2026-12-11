@@ -32,7 +32,7 @@
  * so once, at the top, and shows the values as text rather than as a wall of
  * disabled inputs.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -64,7 +64,6 @@ import type {
   GateRunStopAnswer,
   GateRunView,
   ProjectSettingsView,
-  ProposeProjectResult,
   RestartResult,
   SettingsSuggestionsView,
   SetWorktreesResult,
@@ -89,6 +88,7 @@ import { isRemote } from "./api";
 import { CommandNotice, useCommand, useCommandAvailability } from "./command";
 import type { CommandError, CommandPath } from "./command-model";
 import { ConnectorsPage } from "./connectors";
+import { useFormDraft } from "./form-draft";
 import { FormSection, SettingsHeading } from "./form-section";
 import { reportSectionChanges } from "./settings-changes";
 import { projectSection, type ProjectSectionId } from "./settings-sections";
@@ -114,17 +114,15 @@ import {
   gateRowState,
   gatesFormList,
   kebabName,
-  projectSaveNotice,
   SETUP_DEFAULT_SECONDS,
   settingsChangeRows,
   settingsDraftFromView,
+  settingsFields,
   relayedEditTooLarge,
   settingsEditFromDraft,
   settingsEditProblems,
   settingsChangeTotal,
   settingsSectionChanges,
-  rebaseSettingsDraft,
-  settledSettingsDraft,
   setupBudget,
   stepRowState,
   worktreesFolderProblems,
@@ -183,7 +181,7 @@ const SECTION_VIA: Record<ProjectSectionId, "pr" | "machine" | "read"> = {
   danger: "machine",
 };
 
-/** A proposal's answer, kept until the operator dismisses it rather than cleared by the next keystroke. */
+/** A proposal's answer, as the PendingBar shows it. */
 type Sent = { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError };
 
 export function ProjectSettings({ project, section }: { project: string; section: ProjectSectionId }) {
@@ -203,20 +201,25 @@ export function ProjectSettings({ project, section }: { project: string; section
   const suggestions = suggestionsRead.state === "loading" ? null : suggestionsRead.data;
   const [dismissedPrs, dismissPr] = useDismissedPrs(project);
 
-  // Seeded per snapshot: a new read replaces a draft only while it holds no
-  // edit, so a poll landing mid-edit never wipes what was typed.
-  const [draft, setDraft] = useState<SettingsDraft | null>(null);
-  const seededFrom = useRef<ProjectSettingsView | null>(null);
-  useEffect(() => {
-    if (view === null) return;
-    // Captured now: the updater may run after the ref below moves on.
-    const from = seededFrom.current;
-    setDraft((previous) => (previous === null || from === null ? settingsDraftFromView(view) : rebaseSettingsDraft(previous, from, view)));
-    seededFrom.current = view;
-  }, [view]);
-  const change: ChangeDraft = useCallback((update) => setDraft((current) => (current === null ? current : update(current))), []);
-
-  const [sent, setSent] = useState<Sent | null>(null);
+  // The form draft session (#332) seeds the draft from the first read and
+  // carries it onto each later one per key, so a poll landing mid-edit never
+  // wipes what was typed; a landed proposal takes the sent keys back to the view.
+  const { state, session } = useFormDraft(settingsFields, read, proposing, settings.reload);
+  const draft = state.draft;
+  const change: ChangeDraft = useCallback(
+    (update) => {
+      const current = session.snapshot().draft;
+      if (current !== null) session.edit(update(current));
+    },
+    [session],
+  );
+  // A proposal's answer, kept until the operator dismisses it rather than cleared by the next keystroke.
+  const sent: Sent | null =
+    state.outcome === null
+      ? null
+      : state.outcome.kind === "refused"
+        ? { kind: "refused", error: state.outcome.error }
+        : { kind: "done", notice: state.outcome.notice };
   const [reviewing, setReviewing] = useState(false);
 
   const editable = view !== null && view.config !== null && draft !== null;
@@ -231,40 +234,11 @@ export function ProjectSettings({ project, section }: { project: string; section
   const prunable = cleanUpCandidates(view).length;
   const strip = settingsPrStrip(view?.settingsPrs, dismissedPrs);
 
-  const discard = () => {
-    if (view !== null) setDraft(settingsDraftFromView(view));
-  };
+  const discard = () => session.reset();
 
   const propose = async () => {
-    if (edit === null || messages.length > 0 || draft === null || view === null) return;
-    // What this request sends, kept to settle against: the operator may type on while it is in flight.
-    const submitted = draft;
-    const sentFrom = view;
-    const result = await proposing.send<Partial<ProposeProjectResult>>(edit);
+    await session.save();
     setReviewing(false);
-    // A refusal sets no new snapshot, so the draft stays as typed.
-    if (!result.ok) {
-      if (result.error.kind !== "Aborted") setSent({ kind: "refused", error: result.error });
-      return;
-    }
-    const body = result.value;
-    if (body === null || body.outcome === undefined) {
-      setSent({ kind: "done", notice: { tone: "bad", text: "Not proposed: the proposal answered nothing" } });
-      return;
-    }
-    setSent({ kind: "done", notice: projectSaveNotice(body as ProposeProjectResult) });
-    // Proposed: the PR holds what was sent, so those keys go back to what a
-    // loop reads (the base branch's config) rather than offering the same PR
-    // again; a key edited while the request was in flight keeps that edit.
-    if (body.outcome === "proposed" || body.outcome === "reused") {
-      // Against the newest snapshot the draft was rebased onto, not the one
-      // at Send: a snapshot that landed meanwhile is what the loops read now,
-      // and settling a sent key back to an older value would make that value
-      // look like an edit the next proposal sends.
-      const latest = seededFrom.current ?? sentFrom;
-      setDraft((current) => (current === null ? current : settledSettingsDraft(current, submitted, latest)));
-      settings.reload();
-    }
   };
 
   // The sidebar flags the sections the unsent draft touches; cleared when the page goes.
@@ -330,7 +304,7 @@ export function ProjectSettings({ project, section }: { project: string; section
                 </>
               }
             >
-              {/* A draft not seeded yet (the render before the seeding effect) is the read still landing, not a broken config. */}
+              {/* A draft not seeded yet (the render before the session takes the read) is the read still landing, not a broken config. */}
               {view === null || (view.config !== null && draft === null) ? (
                 <SkeletonFields count={3} className="grid gap-4" />
               ) : view.config === null || draft === null ? (
@@ -394,7 +368,7 @@ export function ProjectSettings({ project, section }: { project: string; section
             tooLong={tooLong}
             loose={problems.filter((problem) => problem.field.kind === "other")}
             sent={sent}
-            onDismiss={() => setSent(null)}
+            onDismiss={() => session.dismiss()}
             onDiscard={discard}
             onReview={() => setReviewing(true)}
           />

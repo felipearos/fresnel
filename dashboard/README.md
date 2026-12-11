@@ -2806,7 +2806,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   through a read.
   Moving a form onto it changes two things on purpose: an empty or unreadable
   answer is a refusal carrying the command module's `EMPTY_ANSWER`, and the
-  reads refresh after every sent save, landed or not.
+  reads refresh after every sent save, landed or not. The project settings
+  form runs on it too (#332), handing in its per-key rebase and after-save
+  rules (`settingsFields` in `ui/settings-form-model.ts`).
 - `ui/shell-parts.tsx` — the small display helpers both the shell and the
   controls draw with (tones, the status and role badges, the observer's
   reading, ages), kept apart so `ui/controls.tsx` never imports `ui/app.tsx`

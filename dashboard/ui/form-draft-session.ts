@@ -26,8 +26,8 @@ export interface FormFields<View, Form, Body, Answer> {
   problems(form: Form, view?: View): string[];
   /** The request body; null = none can be built. `view` as in `problems`. */
   body(form: Form, view?: View): Body | null;
-  /** The form's "Not saved: …" notice for a save refused before sending. */
-  notSaved(form: Form): SaveNotice;
+  /** The form's "Not saved: …" notice for a save refused before sending. `view` as in `problems`. */
+  notSaved(form: Form, view?: View): SaveNotice;
   /** The answer the form can read, or null when it lacks the field it needs. */
   answer(value: unknown): Answer | null;
   settle(answer: Answer): { landed: boolean; notice: SaveNotice };
@@ -233,7 +233,7 @@ export function createFormDraftSession<View, Form, Body, Answer>(
       if (busy !== null || draft === null || view === null) return;
       const body = fields.problems(draft, view).length > 0 ? null : fields.body(draft, view);
       if (body === null) {
-        outcome = { kind: "notice", verb: "saved", notice: fields.notSaved(draft), at: deps.now() };
+        outcome = { kind: "notice", verb: "saved", notice: fields.notSaved(draft, view), at: deps.now() };
         changed();
         return;
       }
