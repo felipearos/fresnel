@@ -1103,7 +1103,10 @@ The iteration ends an adoption as it ends any case (`case.ts done`, `blocked`,
 no longer unattended the gate hands the PR over as `handback: <loop> is back`
 and `case.ts handback` comments once and drops the claim with no push. An
 adopted PR the operator closes is released by the gate on a re-read that shows
-it is not open — never on its absence from the capped list. The medic still
+it is not open — never on its absence from the capped list. An adoption
+whose owner the operator removed from the roster is released at the next poll
+that lists it — lease and `-wip`, both or neither, a half-done release
+finished by the poll after — and the PR is left to the operator (#288). The medic still
 merges nothing. `push.ts` lifts its glob and owner refusals only for an
 adopted push (owner unattended, `-wip` present), and refuses when the
 unattended set cannot be read.

@@ -568,6 +568,57 @@ describe("poll — adopting an unattended loop's PR (#425)", () => {
     expect(readStore(deps.storePath).medicAdoptions).toEqual({});
   });
 
+  it("lets go of an adoption whose owner left the roster, so the medic can adopt again", async () => {
+    // `gone` is no roster loop: the operator removed the owner of #3001. The
+    // first list hides ralph's #3002, so the release's note is the idle why;
+    // the second poll shows it and must be free to adopt it.
+    let firstList = true;
+    const github = hub(
+      [loopPr({ number: 3001, headRefName: "gone/12-x", labels: [{ name: "medi-wip" }] }), loopPr({ number: 3002, headRefName: "ralph/14-y" })],
+      {
+        fail: (args) => {
+          if (args[0] !== "pr" || args[1] !== "list" || !firstList) return null;
+          firstList = false;
+          return ok([github.listed(3001)]);
+        },
+      },
+    );
+    const { deps, leasePath, leases } = adopting(github.gh);
+    const store: LeaseStore = { version: 1, leases: {} };
+    claimLease(store, { issue: 12, run: IDENTITY.run, loop: IDENTITY.loop, pid: SUPERVISOR, worktree: "/tmp/medi", branch: "gone/12-x", nowMs: T0 - 60_000 });
+    writeLeaseStore(leasePath, store);
+    await withStore(deps.storePath, (open) => {
+      open.medicAdoptions = { medi: { pr: 3001, head: HEAD, issue: 12 } };
+    });
+    const first = await poll(deps, noCache());
+    expect(first.verdict.why).toContain("#3001 gone/12-x's owner left the roster — adoption released");
+    expect(github.labels(3001)).toEqual([]);
+    expect(leases().leases["12"]).toBeUndefined();
+    expect(readStore(deps.storePath).medicAdoptions).toEqual({});
+    const second = await poll(deps, noCache());
+    expect(second.verdict).toMatchObject({ work: true, pr: 3002 });
+    expect(readStore(deps.storePath).medicAdoptions?.medi?.pr).toBe(3002);
+  });
+
+  it("keeps an adoption whose removed owner's branches a prMedic.branches glob now names", async () => {
+    // The operator handed `gone/*` to the medic: the branch is an operator
+    // branch now, `assess` resumes it as this loop's claim, and the claim
+    // must keep its -wip and lease for the iteration it starts.
+    const github = hub([loopPr({ number: 3001, headRefName: "gone/12-x", labels: [{ name: "medi-wip" }] })]);
+    const { deps, leasePath, leases } = adopting(github.gh, { rules: { ...RULES, branches: [...RULES.branches, "gone/*"] } });
+    const store: LeaseStore = { version: 1, leases: {} };
+    claimLease(store, { issue: 12, run: IDENTITY.run, loop: IDENTITY.loop, pid: SUPERVISOR, worktree: "/tmp/medi", branch: "gone/12-x", nowMs: T0 - 60_000 });
+    writeLeaseStore(leasePath, store);
+    await withStore(deps.storePath, (open) => {
+      open.medicAdoptions = { medi: { pr: 3001, head: HEAD, issue: 12 } };
+    });
+    const { verdict } = await poll(deps, noCache());
+    expect(verdict).toMatchObject({ work: true, pr: 3001, resumed: true });
+    expect(github.labels(3001)).toEqual(["medi-wip"]);
+    expect(leases().leases["12"]).toBeDefined();
+    expect(readStore(deps.storePath).medicAdoptions?.medi?.pr).toBe(3001);
+  });
+
   it("adopts no second PR while the store records an adoption", async () => {
     const github = hub([loopPr({ number: 3001, labels: [{ name: "medi-wip" }], statusCheckRollup: PENDING }), loopPr({ number: 3002, headRefName: "ralph/14-y" })]);
     const { deps, leases } = adopting(github.gh);
