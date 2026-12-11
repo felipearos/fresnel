@@ -459,8 +459,8 @@ since <time> (<age>) — after poll <k>`, `<k>` the resumed poll count) and
 *hold released* (`<gate>: hold released — <reason>`). Both end the wait at
 once with exit 0, with no waiting line and no sleep.
 
-The reviewer's gate and the coder's gate run on it (#323), and the triager's
-gate reaches it through the coder's poll: it adds only its hand-off pass
+The reviewer's gate, the verifier's (#318) and the coder's gate run on it
+(#323), and the triager's gate reaches it through the coder's poll: it adds only its hand-off pass
 before each poll, and its wait lines keep the `frontier-gate` prefix. The
 coder's poll (`coderPoll` in `frontier/frontier-gate.ts`) carries what the
 coder's gate does around a probe: the park sweep (blocking waits only, when
@@ -472,8 +472,8 @@ The other gates still carry their own copy of the wait and reach the moved
 helpers through `frontier/frontier-gate.ts` under their old names, until each
 moves. Every gate on the runner passes the shared gate contract suite
 (`loop/gate-contract.ts`), run against the real gate as a process in a scratch
-project (`reviewer/gate-contract.test.ts`, `frontier/gate-contract.test.ts`,
-`triage/gate-contract.test.ts`; the last two with fake `gh`, `bun` and `git`
+project (`reviewer/gate-contract.test.ts`, `verifier/gate-contract.test.ts`,
+`frontier/gate-contract.test.ts`, `triage/gate-contract.test.ts`; the last two with fake `gh`, `bun` and `git`
 from `test-support/fake-gate-bin.ts`).
 
 #### The outcome file
@@ -530,7 +530,10 @@ holds its claim from `claimed`, the pull request the backoff watches from
 `intake.<name>` field (a name of `[a-z][a-z0-9_]*`, never `case`) reaches the
 session as the **intake variable** `RALPH_INTAKE_<NAME>`, uppercased, and is
 unset before the next ask, so it never reaches the next gate or session; an
-intake field holding a PR number never makes the backoff watch it. Work with
+intake field holding a PR number never makes the backoff watch it: the
+verifier's gate describes its check-in as `intake.pr` and `intake.offset_hours`
+(`RALPH_INTAKE_PR`, `RALPH_INTAKE_OFFSET_HOURS`) and names no `watch_pr`, so
+the backoff watches nothing for that role. Work with
 `fields=no` is read from its case text with the patterns the line always
 used. `RALPH_INTAKE_CASE` carries the case either way.
 
@@ -4258,7 +4261,7 @@ a violation of its own `clean-detached` invariant, named in the gate's waiting
 line and repaired by the supervisor whenever an iteration next ends.
 Difficulty routing (Jav) narrows a coder's intake only. Whichever gate answers,
 the supervisor reads its `work available — <case>` line (or, from a gate on the runner, its outcome file: "The outcome file") the same way and hands
-the case to the iteration as `RALPH_INTAKE_CASE`; a pr-medic's case is also split into `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON`. The ci-doctor's prompt reads
+the case to the iteration as `RALPH_INTAKE_CASE`; a pr-medic's case is also split into `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON`, and a verifier's arrives as `RALPH_INTAKE_PR` and `RALPH_INTAKE_OFFSET_HOURS` too (`verifier/checkin.ts` reads those first and falls back to the case text, which is all a supervisor started before #318 hands over). The ci-doctor's prompt reads
 it as the first thing it does (`prompts/ci-doctor.md` §0), because a red build
 is not a ticket number it could look up; a coder's prompt reads the backlog and
 ignores it.
