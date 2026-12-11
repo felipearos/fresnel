@@ -1612,7 +1612,9 @@ function wire(root: string, env: NodeJS.ProcessEnv): PollDeps {
         stop: "blocked",
         issuedAt: new Date().toISOString(),
         via: PREFIX,
-      }) !== null,
+        // writeInboxCommand answers null when the stop landed and a reason when
+        // it did not, so a null here is the queued stop (#322).
+      }) === null,
     filesRoot: root,
     pulls: (nowMs) => readPulls({ cachePath: pullsCachePath(clerkStorePath(loop, root)), repos: rules.prRepos ?? [], nowMs }),
     kpi:
