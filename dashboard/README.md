@@ -3245,7 +3245,8 @@ reconcile suites script their executor with `recording-executor.ts` too.
 `route-coverage.test.ts` also records how every row of `ROUTE_TABLE`
 (remote-only rows too) answers GET, POST and DELETE on the local server over
 stub dependencies: the status, the `allow` and `content-type` headers, and
-the `error` name of a JSON refusal, never its message. The baseline,
+the `error` field of a JSON refusal (its name, or the sentence the few routes
+that put one there send), never its `message`. The baseline,
 `route-baseline.json`, pins the layer the route registry's dispatcher takes
 over — method checks, `allow`, body and query validation, not-found answers —
 and every run fails naming the row, method and fact that changed. It is
