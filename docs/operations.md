@@ -4662,6 +4662,87 @@ which is every coder and triager, reads no file and takes no lock.
 If recovery reports a stale `next-tasks-claim.lock`, verify no writer owns it
 before clearing it, then reissue the command. Never break a lock to beat a live owner.
 
+## Production plans
+
+A loop that tunes a query wants the plan production would run, not the plan
+its own small database runs. `prod-explain` (`tools/prod-explain.ts`, with
+`tools/prod-explain/`; #346) gets it that plan without handing it the
+production URL. The broker is a long-lived process that holds a read-only
+connection string. A loop's client sends it a statement and gets back the
+`EXPLAIN (ANALYZE, BUFFERS)` text and nothing else: no rows, no URL.
+
+It is off until the project's `.ralph/config.json` has a `prodExplain` block
+(the `prodExplain` row in [Per-project setup](#per-project-setup)):
+
+```json
+"secrets": { "runner": "doppler", "project": "acme-web", "config": "dev",
+  "withhold": ["AGENT_READONLY_DATABASE_URL"] },
+"prodExplain": { "secret": "AGENT_READONLY_DATABASE_URL", "config": "prd", "plansPerHour": 30 }
+```
+
+The secret must be in `secrets.withhold`, so it is never injected into a loop,
+and it should be a role that can only read, with no grants on tables holding
+data a plan has no business touching.
+
+**The operator starts the broker** from a worktree of the project, outside any
+loop, in their own shell or in a systemd user unit they write:
+
+```bash
+cd ~/acme-web && bun ~/ralph/tools/prod-explain.ts serve
+# prod-explain: serving acme-web on /run/user/1000/ralph/prod-explain-acme-web.sock; audit at ~/.local/state/ralph/prod-explain/acme-web.jsonl
+```
+
+It reads the secret once, in-process, through the project's own `secrets`
+source (`prodExplain.config` replacing the Doppler config when set), and
+keeps it only in memory: never in its environment, a file or a line it
+prints. It refuses to start when `RALPH_LOOP_NAME` is set (exit 2). SIGINT
+or SIGTERM closes the socket and the connection.
+
+**A loop runs the client:**
+
+```bash
+bun $RALPH_HOME/tools/prod-explain.ts --statement query.sql --params '[42, "active"]'
+echo 'SELECT ...' | bun $RALPH_HOME/tools/prod-explain.ts --statement - --params @params.json --ticket 346
+```
+
+The loop is `RALPH_LOOP_NAME` (`operator` outside one); the ticket is
+`--ticket`, else the `<loop>/<n>-…` branch's number.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | the plan on stdout |
+| 1 | the broker answered an error (scrubbed of the URL) |
+| 2 | usage error; `serve` inside a loop |
+| 3 | no `prodExplain` block in this project |
+| 4 | the broker is not running (the message names the `serve` command); for `serve`, the secret could not be read |
+| 5 | the statement was refused |
+| 6 | this loop's plans for the hour are spent |
+| 7 | the plan timed out |
+
+**The rails**, each of which holds without the others:
+
+- The credential lives only in the broker process. A loop sends
+  `{ loop, ticket, statement, params }` over a unix socket (mode 0600, in
+  `$XDG_RUNTIME_DIR/ralph/`) and never sees it.
+- The statement guard (`tools/prod-explain/statement.ts`) accepts one
+  read-only `SELECT` or refuses it, in the client and again in the broker;
+  the plan then runs in a `BEGIN READ ONLY` transaction, as the read-only
+  role.
+- Plans only: the broker returns the `EXPLAIN` text, never a result row.
+- A 10s statement timeout, set on the connection and in the transaction.
+- `plansPerHour` per loop (default 30), one plan at a time over one
+  connection.
+- Every request leaves an audit line in
+  `$XDG_STATE_HOME/ralph/prod-explain/<project>.jsonl` (default
+  `~/.local/state/…`): the time, loop, ticket, the statement's hash, the
+  params and the outcome, never the statement text or the URL.
+
+**The caveat.** The broker runs as the same OS user as the loops. The
+secret's isolation rests on it living only in that process's memory, plus
+the permission rails that deny a loop the secrets manager's CLI, not on OS
+separation: a loop that could read another process's memory or run the
+secrets manager as that user would reach it.
+
 ## Running a second loop
 
 Use a separate worktree and a supported identity. Never check `main` out in the
