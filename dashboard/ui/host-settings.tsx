@@ -154,7 +154,8 @@ function TimeZoneSection() {
               )}
               {outcome?.kind === "refused" && <span className={cn("text-xs", TONE_TEXT.bad)}>{plainNotice(outcome.error)}</span>}
             </div>
-            {draft?.mode === "named" && pick !== "" && !pickKnown && <p className={cn("text-xs", TONE_TEXT.warn)}>Not a time zone this browser knows: pick one from the list.</p>}
+            {/* The model's problems, in its words; held back while the field is empty, which Save already refuses. */}
+            {pick !== "" && state.problems.length > 0 && <p className={cn("text-xs", TONE_TEXT.warn)}>{state.problems.join(" ")}</p>}
             {/* The effective zone falls back to the browser's until the stored one is read, so its clock waits too. */}
             {view === null ? <Skeleton aria-hidden="true" className="h-3.5 w-56" /> : <ZoneClock zone={effective} now={now} label="Now:" />}
             {/* The pick not saved yet, so its clock can be checked before it applies to every page. */}

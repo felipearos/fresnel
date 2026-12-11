@@ -137,6 +137,8 @@ export function createFormDraftSession<View, Form, Body, Answer>(
 
   const send = async (verb: string, label: string, body: Body, settle: (a: Answer) => { landed: boolean; notice: SaveNotice }): Promise<boolean> => {
     busy = label;
+    // A new send owes a new outcome: the last one must not sit beside "Saving…".
+    outcome = null;
     changed();
     const result = await deps.send(body);
     const settled = settleAnswer(result, verb, fields.answer, settle, deps.now());
@@ -157,11 +159,13 @@ export function createFormDraftSession<View, Form, Body, Answer>(
       const next = fields.fromView(view);
       // The draft follows a new read only where that loses nothing: an untouched
       // draft, or one the read now holds because it was just saved. An edited
-      // draft keeps its edits and only takes the always-follow field.
-      const follow =
-        draft === null ||
-        (base !== null && fields.changedCount(draft, base) === 0) ||
-        (followDraft !== null && fields.changedCount(draft, followDraft) === 0);
+      // draft keeps its edits and only takes the always-follow field. A read
+      // that brings the same value back changes nothing to follow, so the draft
+      // is kept as typed: "untouched" is judged by `changedCount`, which may not
+      // see every keystroke (the time zone compares zones, not spellings, #331).
+      const justSaved = followDraft !== null && draft !== null && fields.changedCount(draft, followDraft) === 0;
+      const sameRead = base !== null && fields.changedCount(next, base) === 0;
+      const follow = draft === null || justSaved || (!sameRead && base !== null && fields.changedCount(draft, base) === 0);
       if (follow || draft === null) draft = next;
       else if (fields.follows !== undefined) {
         const kept: Form = { ...draft };

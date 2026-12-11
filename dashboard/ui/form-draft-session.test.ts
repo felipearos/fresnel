@@ -139,6 +139,23 @@ describe("seeding and rebasing", () => {
     expect(snap.base).toEqual({ on: false, a: "one", b: "theirs" });
   });
 
+  it("keeps a draft as typed when the read brings the same value back, still taking the always-follow field", () => {
+    // A count that does not see every keystroke (the time zone compares zones, not spellings, #331).
+    const fields: FormFields<View, Form, Body, Answer> = {
+      ...FIELDS,
+      changedCount: (x, y) => (x.a.toLowerCase() !== y.a.toLowerCase() ? 1 : 0) + (x.b !== y.b ? 1 : 0),
+    };
+    const session = createFormDraftSession(fields, { send: () => Promise.resolve(COMMITTED), refresh: () => {}, now: () => 0 });
+    session.read(VIEW);
+    session.edit({ on: true, a: "ONE", b: "two" });
+    expect(session.snapshot().dirty).toBe(0);
+    session.read({ on: false, a: "one", b: "two" });
+    expect(session.snapshot().draft).toEqual({ on: false, a: "ONE", b: "two" });
+    // A read that brings a different value still replaces a draft the count calls untouched.
+    session.read({ on: false, a: "new", b: "two" });
+    expect(session.snapshot().draft).toEqual({ on: false, a: "new", b: "two" });
+  });
+
   it("takes the read after a landed save when the draft equals what was sent", async () => {
     const h = harness();
     h.session.read(VIEW);
@@ -192,6 +209,20 @@ describe("dirty around a save", () => {
     h.session.read({ on: true, a: "mine", b: "two" });
     expect(h.session.snapshot().draft).toEqual({ on: true, a: "mine", b: "later" });
     expect(h.session.snapshot().dirty).toBe(1);
+  });
+
+  it("clears the last outcome when a new send starts", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "mine", b: "two" });
+    await saveWith(h, { ok: false, error: DOWN });
+    expect(h.session.snapshot().outcome?.kind).toBe("refused");
+    const saving = h.session.save();
+    expect(h.session.snapshot().busy).toBe("save");
+    expect(h.session.snapshot().outcome).toBeNull();
+    h.answer(COMMITTED);
+    await saving;
+    expect(h.session.snapshot().outcome?.kind).toBe("notice");
   });
 
   it("clears the outcome on an edit while no send is in flight", async () => {

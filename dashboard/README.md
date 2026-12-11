@@ -2788,7 +2788,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   rebase rule (a new read replaces an untouched or just-saved draft, even
   after a failed re-read in between, and an
   edited draft keeps its edits and takes only the always-follow field, the
-  kill switch), the dirty count, the problems, the save, the settle of its
+  kill switch; a read that brings the same value back leaves the draft as
+  typed, since a form's compare may not see every keystroke), the dirty count, the problems, the save, the settle of its
   answer into the one notice or refusal the form shows, and the refresh of
   the reads a save makes stale. A form supplies only its fields: how a form
   is built from the read, compared, checked, turned into a body, and how its
