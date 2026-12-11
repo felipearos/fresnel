@@ -240,6 +240,36 @@ describe('loop identity', () => {
     expect(settles.some((l) => l.includes('--pr 2197'))).toBe(false);
   });
 
+  it("hands a described reviewer case's pull request and head to the session, and watches no PR (#317)", () => {
+    const head = '4f1c2a9b8e7d6c5b4a39281706f5e4d3c2b1a098';
+    const work = scratchWorktree();
+    writeFileSync(
+      join(work.root, '.ralph', 'config.json'),
+      JSON.stringify({ ...FIXTURE_CONFIG, loops: ['nova', { name: 'revi', role: 'reviewer' }] }),
+    );
+    // The fixture stubs no reviewer prompt (the fake renderer only reads it)
+    // and copies no reviewer rails, which every reviewer start reads.
+    writeFileSync(join(work.home, 'prompts', 'reviewer.md'), 'a stub reviewer prompt\n');
+    mkdirSync(join(work.home, 'reviewer'), { recursive: true });
+    cpSync(join(HARNESS, 'reviewer', 'orchestrator-settings.json'), join(work.home, 'reviewer', 'orchestrator-settings.json'));
+    const caseText = `reviewer pr #2197 @ ${head} — Fix the export dialog`;
+    const run = runSupervisor(work, ['1'], {
+      RALPH_LOOP_NAME: 'revi',
+      FAKE_GATE_OUTPUT: `reviewer-gate: work available — ${caseText}`,
+      FAKE_GATE_OUTCOME_SEQUENCE: ['version=1', 'gate=reviewer-gate', 'outcome=work', `case=${caseText}`, 'fields=yes', 'intake.pr=2197', `intake.head=${head}`, 'end', ''].join('\\n'),
+      // RETRY_LATER settles the backoff whatever the case, so the settle line exists to read.
+      FAKE_SIGIL: '<ralph>RETRY_LATER</ralph>',
+    });
+    expect(run.status).toBe(0);
+    expect(run.argv).toContain('gate outcome-file=set');
+    expect(intakeField(run, 'intake-pr')).toEqual(['2197']);
+    expect(run.argv).toContain(`claude intake-env=RALPH_INTAKE_HEAD=${head}`);
+    // The reviewer's work answer names no watch_pr, so the backoff watches nothing.
+    const settles = run.argv.filter((l) => l.includes('backoff.ts settle'));
+    expect(settles.length).toBeGreaterThan(0);
+    expect(settles.some((l) => l.includes('--pr'))).toBe(false);
+  });
+
   /**
    * Sigils, phases, secrets, the worktree invariant and the host lease are the
    * supervisor's last per-role behaviours (#140). Each is read off the role
