@@ -74,14 +74,74 @@ describe("changing mode on a queued read", () => {
   });
 
   it("still waits for the merge once the pushed commit itself is queued", async () => {
+    // Held for the grace polls (2), the queued signal is real, not left over.
     const result = await wait(
       options({ head: "new" }),
       sequence([
+        snapshot({ head: "new", labels: ["queued"] }),
         snapshot({ head: "new", labels: ["queued"] }),
         snapshot({ head: "new", state: "MERGED", mergedAt: "2026-12-11T00:00:00Z" }),
       ]),
     );
     expect(result.outcome).toBe("merged");
     expect(result.mode).toBe("merge");
+  });
+});
+
+describe("a queue signal left over from the previous head (#423)", () => {
+  const pending = [{ name: "Vercel", state: "pending" as const, url: null }];
+  const passed = [{ name: "Vercel", state: "pass" as const, url: null }];
+
+  it("mergify: a `queued` label lingering on the pushed head for a poll does not skip its CI", async () => {
+    const result = await wait(
+      options({ head: "new" }),
+      sequence([
+        snapshot({ head: "new", labels: ["queued"], checks: pending }),
+        snapshot({ head: "new", checks: passed }),
+      ]),
+    );
+    expect(result.outcome).toBe("green");
+    expect(result.mode).toBe("ci");
+  });
+
+  it("github-queue: a stale inQueue read with the pushed head does not skip its CI", async () => {
+    const result = await wait(
+      options({ head: "new", method: "github-queue" }),
+      sequence([
+        snapshot({ head: "new", inQueue: true, checks: pending }),
+        snapshot({ head: "new", inQueue: false, checks: passed }),
+      ]),
+    );
+    expect(result.outcome).toBe("green");
+    expect(result.mode).toBe("ci");
+  });
+
+  it("a real dequeue of the pushed commit is still dequeued", async () => {
+    const result = await wait(
+      options({ head: "new" }),
+      sequence([
+        snapshot({ head: "new", checks: pending }),
+        snapshot({ head: "new", labels: ["queued"], checks: passed }),
+        snapshot({ head: "new", checks: passed }),
+      ]),
+    );
+    expect(result.outcome).toBe("dequeued");
+    expect(result.mode).toBe("merge");
+  });
+
+  it("a queued signal on the pushed head that holds for the grace polls switches to the merge wait", async () => {
+    const result = await wait(
+      options({ head: "new", gracePolls: 3 }),
+      sequence([
+        snapshot({ head: "new", labels: ["queued"], checks: pending }),
+        snapshot({ head: "new", labels: ["queued"], checks: pending }),
+        snapshot({ head: "new", labels: ["queued"], checks: pending }),
+        snapshot({ head: "new", state: "MERGED", mergedAt: "2026-12-11T00:00:00Z" }),
+      ]),
+    );
+    expect(result.outcome).toBe("merged");
+    expect(result.mode).toBe("merge");
+    // Two unconfirmed reads judged as CI, then the merge poll that switched.
+    expect(result.polls).toBe(3);
   });
 });

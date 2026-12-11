@@ -160,6 +160,22 @@ export function parseInQueue(raw: string): boolean | null {
 }
 
 /**
+ * The graphql answer's `isInMergeQueue` alone, or null for anything that is
+ * not one (the same null rules as `parseInQueue`). A pending auto-merge does
+ * not count here: the request survives a push, so a CI wait reading it would
+ * take the new commit for a queued one before its CI ran (`ci/pr-wait.ts`).
+ */
+export function parseIsInMergeQueue(raw: string): boolean | null {
+  try {
+    const parsed = JSON.parse(raw) as { data?: { repository?: { pullRequest?: { isInMergeQueue?: unknown } } } } | null;
+    const value = parsed?.data?.repository?.pullRequest?.isInMergeQueue;
+    return typeof value === "boolean" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * What a dequeue means in words, per method. Mergify's text is what it always
  * was; the others name their own mechanism, since "read Mergify's comment"
  * sends the next session to a comment that will never exist.

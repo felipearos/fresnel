@@ -20,7 +20,9 @@
  *          counts. A PR that enters the queue meanwhile (a queue rule that
  *          enqueues settled PRs by itself) switches to merge mode, but only
  *          once a read has shown the pushed commit: a stale read of the
- *          previous, queued head never does.
+ *          previous, queued head never does. Nor does a queued read of the
+ *          pushed commit until it is confirmed: a read since showed it out of
+ *          the queue, or it held for the grace polls (#423).
  *   merge  the queue, exactly as `ci/merge-wait.ts` judges it — this reuses its
  *          `judge`, so the two cannot disagree about what `dequeued` means.
  *
@@ -83,6 +85,7 @@ import {
   judge,
   methodFromEnv,
   parseInQueue,
+  parseIsInMergeQueue,
   parseMethod,
   type Labels,
   type Progress,
@@ -558,7 +561,12 @@ export function readSnapshot(
   if (!got.ok) return got;
   // A merged or closed PR is judged on its state; the queue read adds nothing.
   if (got.snapshot.state !== "OPEN") return got;
-  const inQueue = queue.ok ? parseInQueue(queue.stdout) : null;
+  // While CI runs only the queue itself counts: a pending auto-merge request
+  // survives a push, so counting it would switch a CI wait to merge mode on
+  // its very first read and leave the pushed commit's CI unjudged (#423).
+  // The merge wait keeps counting it (see `parseInQueue`).
+  const parse = mode === "ci" ? parseIsInMergeQueue : parseInQueue;
+  const inQueue = queue.ok ? parse(queue.stdout) : null;
   if (inQueue !== null) return { ...got, snapshot: { ...got.snapshot, inQueue } };
   const error = queue.ok
     ? `unparseable gh api graphql output: ${queue.stdout.trim().slice(0, 200)}`
@@ -608,6 +616,8 @@ export async function wait(
   let ciPolls = 0;
   let mismatchPolls = 0;
   let sawOwnHead = false;
+  let sawOwnUnqueued = false;
+  let queuedPolls = 0;
   let conflictPolls = 0;
   let missingPolls = 0;
   const missingLimit = options.missingPolls ?? DEFAULT_MISSING_POLLS;
@@ -660,7 +670,21 @@ export async function wait(
       // branch, which still means the PR is in the queue.
       const ownHead = options.head === null || snapshot.head === options.head;
       if (ownHead) sawOwnHead = true;
-      if (mode === "ci" && (ownHead || sawOwnHead) && isQueued(snapshot, options.labels)) {
+      // Nor does a queued read of the pushed head switch by itself while it
+      // may be left over from the previous head (#423). Under github-queue the
+      // queue is read before the PR, so a push between the two reads pairs
+      // the pushed head with the old head's place in the queue; under Mergify
+      // `headRefOid` moves on the push but the `queued` label goes seconds
+      // later. Either clears within a poll or two. So the signal counts once
+      // a read since the pushed head was seen showed the PR out of the queue
+      // (the push took it out; queued again is a real re-queue, or the
+      // queue's own update of the branch), or once it has held `gracePolls`
+      // reads. Until then the poll is judged as CI of the pushed head.
+      const queuedNow = (ownHead || sawOwnHead) && isQueued(snapshot, options.labels);
+      if (mode === "ci" && sawOwnHead && !queuedNow) sawOwnUnqueued = true;
+      queuedPolls = queuedNow ? queuedPolls + 1 : 0;
+      const confirmed = options.head === null || sawOwnUnqueued || queuedPolls >= options.gracePolls;
+      if (mode === "ci" && queuedNow && confirmed) {
         mode = "merge";
         conflictPolls = 0;
         missingPolls = 0;
