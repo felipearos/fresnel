@@ -137,12 +137,6 @@ export function takeAdoptedLease(path: string, input: AdoptInput): AdoptResult {
   try {
     const result = withLeaseStoreLock(path, (): AdoptResult => {
       const store = readLeaseStore(path);
-      // The supervisor's heartbeat renews only the run's newest lease, so a
-      // second adoption would let the first one expire under the medic.
-      const current = currentLeaseOf(store, identity);
-      if (current !== null && current.issue !== issue) {
-        return { ok: false, why: `${identity.loop} already holds the adopted lease on #${current.issue}` };
-      }
       // A restart comes back within seconds, inside the old run's lease term:
       // left in place, that lease would refuse the take and lapse mid-iteration
       // with no lease of this run's to replace it. Marking it lapsed in the copy
@@ -156,6 +150,14 @@ export function takeAdoptedLease(path: string, input: AdoptInput): AdoptResult {
       const clock = { nowMs, ...(pidAlive ? { pidAlive } : {}) };
       if (existing && !own && leaseBlocksClaim(existing, clock)) {
         return { ok: false, why: `#${issue} is held by ${existing.loop} (${leaseStatus(existing, clock)})`, heldBy: existing.loop };
+      }
+      // The supervisor's heartbeat renews only the run's newest lease, so a
+      // second adoption would let the first one expire under the medic. Asked
+      // after the ticket's own lease, so another loop's is always named
+      // (`heldBy`) and a resume yields to it.
+      const current = currentLeaseOf(store, identity);
+      if (current !== null && current.issue !== issue) {
+        return { ok: false, why: `${identity.loop} already holds the adopted lease on #${current.issue}` };
       }
       const claimed = claimLease(store, { issue, run: identity.run, loop: identity.loop, pid: identity.pid, worktree, branch, nowMs });
       if (claimed.outcome === "held") {
