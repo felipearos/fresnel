@@ -13,6 +13,8 @@ import { claudeAccountsGroup } from "./claude-accounts-group";
 import type { ConnectorsAdapter } from "./connectors-adapter";
 import { connectorsGroup } from "./connectors-group";
 import { controlGroup, type ControlGroupDeps } from "./control-group";
+import { controlViewGroup, type ControlViewGroupDeps } from "./control-view-group";
+import { dashboardGroup, type DashboardGroupDeps } from "./dashboard-group";
 import { doctorGroup, type DoctorGroupDeps } from "./doctor-group";
 import { evalsGroup } from "./evals-group";
 import { hostSettingsGroup } from "./host-settings-group";
@@ -24,6 +26,7 @@ import { learningsFileGroup } from "./learnings-file-group";
 import { lifecycleGroup } from "./lifecycle-group";
 import { lineupGroup } from "./lineup-group";
 import { onboardingGroup } from "./onboarding-group";
+import { outputGroup, type OutputGroupDeps } from "./output-group";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import { projectSleepGroup } from "./project-sleep-group";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
@@ -31,8 +34,10 @@ import { pullDetailGroup } from "./pull-detail-group";
 import { recordsGroup } from "./records-group";
 import { remoteOnlyGroup } from "./remote-only-group";
 import { serverGroup } from "./server-group";
+import { streamGroup, type StreamGroupDeps } from "./stream-group";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
 import { ticketDetailGroup } from "./ticket-detail-group";
+import { usageGroup, type UsageGroupDeps } from "./usage-group";
 import type { RouteWorld } from "./route-table";
 
 /** What the groups that hold handlers need, keyed by the group's name. */
@@ -47,6 +52,11 @@ export interface LocalWorldDeps {
   connectors?: ConnectorsAdapter;
   learningsFile?: LearningsFileAdapter;
   doctor?: DoctorGroupDeps;
+  dashboard?: DashboardGroupDeps;
+  controlView?: ControlViewGroupDeps;
+  usage?: UsageGroupDeps;
+  stream?: StreamGroupDeps;
+  output?: OutputGroupDeps;
 }
 
 /** What every local handler is called with: the HTTP request, for its body (a write row reads it) and its abort signal. */
@@ -55,6 +65,11 @@ export type LocalContext = ChatContext;
 export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
   return {
     ...serverGroup,
+    ...dashboardGroup(deps.dashboard),
+    ...controlViewGroup(deps.controlView),
+    ...usageGroup(deps.usage),
+    ...streamGroup(deps.stream),
+    ...outputGroup(deps.output),
     ...javGroup(deps.jav),
     ...intakeGroup,
     ...ticketDetailGroup(deps.ticketDetail),

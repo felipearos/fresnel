@@ -9,6 +9,8 @@ import { chatGroup, type ChatGroupDeps } from "./chat-group";
 import { claudeAccountsGroup } from "./claude-accounts-group";
 import { connectorsGroup } from "./connectors-group";
 import { controlGroup, type ControlGroupDeps } from "./control-group";
+import { controlViewGroup, type ControlViewGroupDeps } from "./control-view-group";
+import { dashboardGroup, type DashboardGroupDeps } from "./dashboard-group";
 import { doctorGroup } from "./doctor-group";
 import { evalsGroup } from "./evals-group";
 import { hostSettingsGroup } from "./host-settings-group";
@@ -18,11 +20,14 @@ import { learningsFileGroup } from "./learnings-file-group";
 import { lifecycleGroup } from "./lifecycle-group";
 import { lineupGroup } from "./lineup-group";
 import { onboardingGroup } from "./onboarding-group";
+import { outputGroup, type OutputGroupDeps } from "./output-group";
 import { projectSleepGroup } from "./project-sleep-group";
 import { recordsGroup } from "./records-group";
 import { remoteOnlyGroup } from "./remote-only-group";
 import { serverGroup } from "./server-group";
+import { streamGroup, type StreamGroupDeps } from "./stream-group";
 import { ticketDetailGroup } from "./ticket-detail-group";
+import { usageGroup, type UsageGroupDeps } from "./usage-group";
 import { FALL_THROUGH, NOT_SERVED, ROUTE_TABLE, routeIdOf, type RouteId, type RouteWorld } from "./route-table";
 
 const PULL_ROWS: readonly RouteId[] = ["GET /api/pull", "GET /api/pull/diff"];
@@ -54,8 +59,21 @@ const SMALL_ROWS: readonly RouteId[] = [
   "POST /api/learnings/file",
   "POST /api/doctor",
 ];
+/** The project's reads the chain answered inline (#354), handlers once their reads are given. */
+const READ_ROWS: readonly RouteId[] = [
+  "GET /api/dashboard",
+  "GET /api/loops",
+  "GET /api/ownership",
+  "GET /api/frontier",
+  "GET /api/loops/<loop>",
+  "GET /api/controls",
+  "GET /api/loops/<loop>/control",
+  "GET /api/usage",
+  "GET /api/stream",
+  "GET /api/loops/<loop>/output",
+];
 /** What a world with none of their dependencies decides NOT_SERVED. */
-const UNSERVED_BARE: readonly RouteId[] = [...CHAT_ROWS, ...SMALL_ROWS];
+const UNSERVED_BARE: readonly RouteId[] = [...CHAT_ROWS, ...SMALL_ROWS, ...READ_ROWS];
 /** A bare world's decision for a row: not served for a group missing its dependency, else on the chain. */
 const bareDecision = (id: RouteId) => (UNSERVED_BARE.includes(id) ? NOT_SERVED : FALL_THROUGH);
 
@@ -87,6 +105,15 @@ const small = {
   learningsFile: {},
   doctor: {},
 } as Required<Pick<LocalWorldDeps, "ticketDetail" | "jav" | "projectSleep" | "claudeAccounts" | "connectors" | "learningsFile" | "doctor">>;
+
+// Never called: the fakes only make the read rows handlers.
+const reads = {
+  dashboard: {} as DashboardGroupDeps,
+  controlView: {} as ControlViewGroupDeps,
+  usage: {} as UsageGroupDeps,
+  stream: {} as StreamGroupDeps,
+  output: {} as OutputGroupDeps,
+};
 
 /** The groups that need no dependency; the PR, chat and control rows' groups are functions of their deps. */
 const GROUPS: Record<string, object> = {
@@ -153,13 +180,22 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (CHAT_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(SMALL_ROWS.includes(id) ? NOT_SERVED : FALL_THROUGH);
+      else expect(served[id], id).toBe([...SMALL_ROWS, ...READ_ROWS].includes(id) ? NOT_SERVED : FALL_THROUGH);
     }
     const both = localWorld({ pullDetail: pulls, chat });
     for (const id of [...PULL_ROWS, ...CHAT_ROWS]) expect(typeof both[id], id).toBe("function");
   });
 
-  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's and the seven small features' rows)", () => {
+  it("makes every read row a handler once its read is given, and nothing else", () => {
+    const served = localWorld(reads);
+    for (const entry of ROUTE_TABLE) {
+      const id = routeIdOf(entry);
+      if (READ_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
+      else expect(served[id], id).toBe(bareDecision(id));
+    }
+  });
+
+  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's, the seven small features' and the reads' rows)", () => {
     for (const world of [localWorld({}), localWorld({ pullDetail: pulls }), localWorld({ chat }), localWorld({ pullDetail: pulls, chat })]) {
       for (const entry of ROUTE_TABLE) {
         const id = routeIdOf(entry);
@@ -167,7 +203,7 @@ describe("the local world", () => {
       }
     }
     // With every dependency given, only the remote-only rows are not served.
-    for (const [id, decision] of Object.entries(localWorld({ chat, ...small }))) {
+    for (const [id, decision] of Object.entries(localWorld({ chat, ...small, ...reads }))) {
       if (decision === NOT_SERVED) expect(ROUTE_TABLE.find((entry) => routeIdOf(entry) === id)?.kind, id).toBe("remote-only");
     }
   });
@@ -185,6 +221,11 @@ describe("the local world", () => {
       ...Object.keys(connectorsGroup(small.connectors)),
       ...Object.keys(learningsFileGroup(small.learningsFile)),
       ...Object.keys(doctorGroup(small.doctor)),
+      ...Object.keys(dashboardGroup(reads.dashboard)),
+      ...Object.keys(controlViewGroup(reads.controlView)),
+      ...Object.keys(usageGroup(reads.usage)),
+      ...Object.keys(streamGroup(reads.stream)),
+      ...Object.keys(outputGroup(reads.output)),
     ];
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys.sort()).toEqual(ROUTE_TABLE.map(routeIdOf).sort());

@@ -68,18 +68,14 @@ import { configFromEnv, DashboardConfigError } from "./config";
 import type {
   AccountUsageView,
   Clock,
-  ControlsView,
   Dashboard,
   LoopRetryView,
   PlanUsageView,
   ProjectHealthView,
   ProjectsHealthView,
-  ProjectUsageReport,
   DailySpendView,
-  MachineSpendView,
   RuntimeLoop,
   SpendWindows,
-  UsageBarView,
   UsageReport,
   Env,
 } from "./contracts";
@@ -88,11 +84,10 @@ import type { ChatSessions } from "./chat";
 import { composeServer, processFactories } from "./compose";
 import { HANDBACK_PATH, type HandbackFactory } from "./chat-group";
 import type { ControlsFactory } from "./control-group";
-import { composeControlView, composeControlViews } from "./control-view";
 import type { DoctorFactory } from "./doctor-group";
 import { createGateRunner, type GateRunner } from "./gate-run";
 import { unknownHealth } from "./health";
-import { outputResponse, type Emit, type Follower } from "./iteration-output";
+import type { Emit, Follower } from "./iteration-output";
 import { JavError, type JavAdapter } from "./jav-adapter";
 import { createProjectSleepAdapter, type ProjectSleepAdapter } from "./project-sleep-adapter";
 import type { AutomationsAdapter } from "./automations-adapter";
@@ -127,7 +122,8 @@ import {
 } from "./reconcile";
 import { createProjectRegistry, ProjectRegistryError, projectsFile, type RegisteredProject } from "./projects";
 import { localWorld } from "./local-world";
-import { dispatchRoute, loopOf, matchRoute, NOT_SERVED, PROJECTIONS, routeIdOf, type RouteRow } from "./route-table";
+import type { AccountRead, OwnSpend, UsageBarRead } from "./usage-group";
+import { dispatchRoute, matchRoute, NOT_SERVED, routeIdOf, type RouteId, type RouteRow } from "./route-table";
 import {
   createSnapshotHub,
   snapshotWatchDirs,
@@ -317,7 +313,7 @@ export interface HandlerOptions {
    * the providers' own limit windows, which no loop's logs hold for Codex.
    * Absent, the usage route carries none.
    */
-  usagebar?: { usage(): Promise<UsageBarView>; cost(): Promise<MachineSpendView> };
+  usagebar?: UsageBarRead;
   /**
    * Follow one worktree's iteration log, served at `/api/loops/:name/output`.
    * Read-only: it tails a log through the harness's redactor. Unmounted, the
@@ -416,19 +412,39 @@ const getOnly = (): Response => new Response("method not allowed", { status: 405
  */
 const hostFromUrl = (url: string): string | null => (URL.canParse(url) ? new URL(url).host : null);
 
-/**
- * `compact` drops the indentation: the overview (`/api/loops`, #67) is the
- * page's most frequent read, and on a busy project indentation alone is a
- * large share of its bytes. Every other route keeps its readable format.
- */
-const json = (body: unknown, status = 200, compact = false): Response =>
-  new Response(compact ? JSON.stringify(body) : JSON.stringify(body, null, 2), {
+/** The chain's readable format; the registry's compact reads are written in `fromRegistry` (`READABLE_READS`). */
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body, null, 2), {
     status,
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
   });
 
-/** A project's own spend, as its usage report carries it; a partial reader may lack either. */
-type OwnSpend = { spend?: SpendWindows; daily?: DailySpendView[] };
+
+/**
+ * The reads that answer in the chain's readable (indented) format, as the
+ * inline block wrote them before they moved to their groups (#354), refusals
+ * included. The overview (`GET /api/loops`) is the page's most frequent read
+ * and stays compact (#67); every other registry read is compact (#351).
+ */
+const READABLE_READS: ReadonlySet<RouteId> = new Set<RouteId>([
+  "GET /api/dashboard",
+  "GET /api/ownership",
+  "GET /api/frontier",
+  "GET /api/loops/<loop>",
+  "GET /api/controls",
+  "GET /api/loops/<loop>/control",
+  "GET /api/usage",
+  "GET /api/stream",
+  "GET /api/loops/<loop>/output",
+]);
+
+/**
+ * The project's reads that moved off the chain's inline block (#354): GET-only
+ * paths, so another method is the chain's 405 whether or not the group's
+ * dependency is configured, and a `null` body is the read's JSON answer (the
+ * frontier's, when there is none), not an empty one.
+ */
+const PROJECT_READS: ReadonlySet<RouteId> = new Set<RouteId>([...READABLE_READS, "GET /api/loops"]);
 
 type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usage" | "shell" | "assets" | "agents" | "registry" | "hosts"> & {
   adapter: RalphAdapter;
@@ -441,7 +457,7 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
   /** The unblocker chat's live sessions, shared across this project's requests. */
   chats?: ChatSessions;
   /** The account's plan and spend across every project, given this project's own reading. */
-  account?: (own: PlanUsageView | null, ownSpend: OwnSpend | undefined) => Promise<AccountUsageView>;
+  account?: AccountRead;
   /** The clerk's intake page, read-only. */
   intake?: IntakeAdapter;
   /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are 404. */
@@ -639,15 +655,34 @@ function createProjectHandler({
     connectors,
     learningsFile,
     doctor: doctor === undefined ? undefined : { doctor, dashboard },
+    // The project's reads (#354): each group is handed the kept runtime read
+    // above, never a copy, so a write's `forget` reaches every one of them.
+    dashboard: { dashboard },
+    controlView: { read, status: readStatus, now },
+    ...(usage === undefined
+      ? {}
+      : {
+          usage: {
+            usage,
+            ...(account === undefined ? {} : { account }),
+            ...(usagebar === undefined ? {} : { usagebar }),
+          },
+        }),
+    ...(stream === undefined ? {} : { stream: { stream } }),
+    ...(output === undefined ? {} : { output: { output, dashboard } }),
   });
+  const isRead = (entry: RouteRow): boolean => PROJECT_READS.has(routeIdOf(entry));
   const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
   const unserved = (entry: RouteRow): boolean => world[routeIdOf(entry)] === NOT_SERVED;
   // A path whose every row its group does not serve (the group's dependency is
   // not configured) answers the generic 404, never the chain. A malformed
   // segment is left to the chain, which answers it as it always has.
-  const servesNothing = (pathname: string): boolean => {
+  const servesNothing = (pathname: string, method: string): boolean => {
     try {
       const rows = matchRoute(pathname, "project")?.rows ?? [];
+      // A read's path is GET-only: another method is the chain's 405, as it
+      // was before the reads had groups (#354), configured or not.
+      if (method !== "GET" && rows.length > 0 && rows.every(isRead)) return false;
       return rows.length > 0 && rows.every(unserved);
     } catch {
       return false;
@@ -656,26 +691,52 @@ function createProjectHandler({
   // Only a path a handler decides goes to the dispatcher: on a path still on
   // the chain its 405, or a malformed segment's URIError, must never answer.
   const fromRegistry = async (request: Request, pathname: string, search: URLSearchParams): Promise<Response | null> => {
-    if (matchRoute(pathname, "project", handled) === null) return servesNothing(pathname) ? json({ error: "not found" }, 404) : null;
-    const dispatched = await dispatchRoute(world, {
-      method: request.method,
-      unscopedPath: pathname,
-      scope: "project",
-      search,
-      context: { request },
-    });
+    let match: ReturnType<typeof matchRoute>;
+    try {
+      match = matchRoute(pathname, "project", handled);
+    } catch (error) {
+      // A malformed segment on a read's path: a GET is the decoder's 500, as
+      // the chain answered it, but another method stays the chain's 405 (#354).
+      if (request.method !== "GET") return null;
+      throw error;
+    }
+    if (match === null) return servesNothing(pathname, request.method) ? json({ error: "not found" }, 404) : null;
+    const dispatch = (): ReturnType<typeof dispatchRoute> =>
+      dispatchRoute(world, {
+        method: request.method,
+        unscopedPath: pathname,
+        scope: "project",
+        search,
+        context: { request },
+      });
+    let dispatched: Awaited<ReturnType<typeof dispatchRoute>>;
+    if (request.method === "GET" && onboarding !== undefined && project !== undefined) {
+      try {
+        dispatched = await dispatch();
+      } catch (error) {
+        // A project that is not set up has no config to read: its reads say
+        // `ProjectNotReady`, as a start does, rather than failing.
+        const explained = await explainUnlessReady(project, onboarding);
+        if (explained !== null) return explained;
+        throw error;
+      }
+    } else {
+      dispatched = await dispatch();
+    }
     if (dispatched.kind === "raw") return dispatched.response;
     if (dispatched.kind !== "answer") return null;
     const { status, headers, body } = dispatched;
-    // A 202 or 204 carries no body, and a stream is handed over as it is.
-    if (body === null || body instanceof ReadableStream) return new Response(body as ReadableStream<Uint8Array> | null, { status, headers });
+    const row = match.rows.find((entry) => entry.method === request.method);
+    // A 202 or 204 carries no body, and a stream is handed over as it is. A
+    // read's `null` is its JSON answer (the frontier's, when there is none).
+    if ((body === null && (row === undefined || !isRead(row))) || body instanceof ReadableStream) return new Response(body as ReadableStream<Uint8Array> | null, { status, headers });
     if (typeof body === "string") return new Response(body, { status, headers });
     // A write answers in the chain's readable format: the relay hands the
     // remote page the local command's answer byte for byte, and its tests
-    // compare the two. Every read is compact, whatever its chain module wrote
-    // (the sleep, accounts, Connectors and Jav reads were indented there; the
-    // parsed answer is the same, #351).
-    const text = request.method === "GET" ? JSON.stringify(body) : JSON.stringify(body, null, 2);
+    // compare the two. A read keeps the form it had on the chain, except the
+    // small features' reads, compact since #351 (the parsed answer is the same).
+    const readable = request.method !== "GET" || (row !== undefined && READABLE_READS.has(routeIdOf(row)));
+    const text = readable ? JSON.stringify(body, null, 2) : JSON.stringify(body);
     return new Response(text, {
       status,
       headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
@@ -749,81 +810,6 @@ function createProjectHandler({
       }
       if (request.method !== "GET") {
         return getOnly();
-      }
-      // The paths come from the route table (#630): the GET row on the path,
-      // dispatched on what it does. A row the chain above should have answered
-      // (its module unconfigured here) falls through to the generic 404. Only
-      // the GET rows this block serves are matched, so a malformed escape on a
-      // path it does not serve (`/api/commands/%E0`) is that 404, not the
-      // decoder's 500.
-      const match = matchRoute(
-        pathname,
-        "project",
-        (entry) =>
-          entry.method === "GET" &&
-          (entry.kind === "snapshot" || entry.kind === "derived" || entry.kind === "output" || entry.kind === "stream"),
-      );
-      const row = match?.rows.find((entry) => entry.method === "GET");
-      if (match !== null && row !== undefined) {
-        const { params } = match;
-        if (row.kind === "snapshot" && row.key === "usage") {
-          if (usage === undefined) return json({ error: "not found" }, 404);
-          const report = await usage();
-          // The account and UsageBar reads degrade on their own: none throws,
-          // and neither UsageBar read waits on a slow CLI, so the project's
-          // spend is never held back by another project or by UsageBar.
-          const [accountView, usagebarView, machineView] = await Promise.all([
-            account === undefined ? undefined : account(report.plan ?? null, report),
-            usagebar?.usage(),
-            usagebar?.cost(),
-          ]);
-          return json({
-            ...report,
-            ...(accountView === undefined ? {} : { account: accountView }),
-            ...(usagebarView === undefined ? {} : { usagebar: usagebarView }),
-            ...(machineView === undefined ? {} : { machineSpend: machineView }),
-          } satisfies ProjectUsageReport);
-        }
-        if (row.kind === "snapshot" && row.key === "dashboard") {
-          return json(await dashboard());
-        }
-        if (row.kind === "snapshot" && row.key === "controls") {
-          // Every loop's control view from one runtime read, not one per loop.
-          const loops = await composeControlViews(await read(), readStatus, now());
-          return json({ loops } satisfies ControlsView);
-        }
-        if (row.kind === "snapshot" && row.key === "control/<loop>") {
-          const name = loopOf(row, params, search);
-          const view = await composeControlView(await read(), name, readStatus, now());
-          return view === null ? json({ error: `no loop '${name}'` }, 404) : json(view);
-        }
-        if (row.kind === "derived" && row.source === "dashboard") {
-          const loop = loopOf(row, params, search);
-          const projected = PROJECTIONS[row.projection](await dashboard(), { loop, search });
-          return projected.found
-            ? json(projected.body, 200, row.projection === "overview")
-            : json({ error: `no loop '${loop}'` }, 404);
-        }
-        if (row.kind === "stream" && stream !== undefined) {
-          try {
-            return stream(request.signal);
-          } catch (error) {
-            // The page treats any non-stream answer as "poll instead": a hub
-            // that cannot be made costs live updates, never the request.
-            return json({ error: "StreamUnavailable", message: error instanceof Error ? error.message : String(error) }, 503);
-          }
-        }
-        if (row.kind === "output" && output !== undefined) {
-          const name = loopOf(row, params, search);
-          const panel = (await dashboard()).loops.find((entry) => entry.loop === name);
-          if (panel === undefined) return json({ error: `no loop '${name}'` }, 404);
-          const worktree = panel.worktree;
-          return outputResponse((emit) => {
-            if (worktree !== null) return output(worktree, emit);
-            emit({ kind: "reset", log: null, reason: "No checkout is attributed to this loop, so it has no log." });
-            return { stop: () => undefined };
-          }, request.signal);
-        }
       }
       return json({ error: "not found" }, 404);
     } catch (error) {
