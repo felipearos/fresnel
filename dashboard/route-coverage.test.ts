@@ -18,8 +18,6 @@ import * as automationsRoutes from "./automations-routes";
 import { ChatSessions } from "./chat";
 import { coderRoster, type RuntimeSnapshot } from "./contracts";
 import * as controlGroup from "./control-group";
-import * as hostSettingsRoutes from "./host-settings-routes";
-import * as intakeRoutes from "./intake-routes";
 import * as lifecycleGroup from "./lifecycle-group";
 import * as onboardingRoutes from "./onboarding-routes";
 import { matchRoute, ROUTE_TABLE, type RouteMethod, type RouteRow } from "./route-table";
@@ -199,8 +197,6 @@ describe("every table row is answered by the local server", () => {
 const MODULES = {
   automationsRoutes,
   controlGroup,
-  hostSettingsRoutes,
-  intakeRoutes,
   lifecycleGroup,
   onboardingRoutes,
   routes,
@@ -233,7 +229,8 @@ const CANDIDATES: readonly string[] = [
     // control-group.ts, lifecycle-group.ts, ticket-detail-group.ts,
     // jav-group.ts, project-sleep-group.ts, claude-accounts-group.ts,
     // connectors-group.ts, learnings-file-group.ts, doctor-group.ts,
-    // records-group.ts), not a route module, so no module constant names them.
+    // records-group.ts, host-settings-group.ts, intake-group.ts), not a
+    // route module, so no module constant names them.
     "/api/control",
     "/api/start",
     "/api/restart",
@@ -285,6 +282,10 @@ const CANDIDATES: readonly string[] = [
     "/api/settings/worktrees/check",
     "/api/settings/worktrees/cleanup",
     "/api/projects/remove",
+    "/api/host-settings",
+    "/api/intake",
+    "/api/intake/metrics",
+    "/api/intake/session",
   ]),
 ];
 

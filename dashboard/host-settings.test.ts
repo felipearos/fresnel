@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Env } from "./contracts";
 import { canonicalTimeZone, HostSettingsError, hostSettingsFile, readHostSettings, writeHostSettings } from "./host-settings";
-import { HOST_SETTINGS_PATH, handleHostSettingsRoute } from "./host-settings-routes";
+import { ProjectRegistryError } from "./projects";
+import { createHandler, type HandlerOptions } from "./server";
+
+const PATH = "/api/host-settings";
 
 let dir: string;
 let env: Env;
@@ -26,7 +29,11 @@ const store = (text: string): void => {
 };
 
 const post = (body: string): Request =>
-  new Request(`http://127.0.0.1${HOST_SETTINGS_PATH}`, { method: "POST", body, headers: { "content-type": "application/json" } });
+  new Request(`http://127.0.0.1${PATH}`, {
+    method: "POST",
+    body,
+    headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+  });
 
 describe("hostSettingsFile", () => {
   it("honours XDG_CONFIG_HOME", () => {
@@ -88,21 +95,22 @@ describe("writeHostSettings", () => {
   });
 });
 
-describe("handleHostSettingsRoute", () => {
-  it("leaves other paths alone", async () => {
-    expect(await handleHostSettingsRoute(new Request("http://127.0.0.1/api/projects"), "/api/projects", { env })).toBeNull();
-  });
+describe("the host settings route", () => {
+  const handlerOf = (projects: HandlerOptions["projects"] = () => [], withEnv = true) =>
+    createHandler({ projects, shell: "<html>shell</html>", ...(withEnv ? { hostSettingsEnv: env } : {}) });
+  const get = (): Request => new Request(`http://127.0.0.1${PATH}`);
+  const send = (method: string): Request => new Request(`http://127.0.0.1${PATH}`, { method, headers: { "sec-fetch-site": "same-origin" } });
 
   it("answers GET with the view", async () => {
-    const response = await handleHostSettingsRoute(new Request(`http://127.0.0.1${HOST_SETTINGS_PATH}`), HOST_SETTINGS_PATH, { env });
-    expect(response?.status).toBe(200);
-    expect(await response?.json()).toEqual({ version: 1, timeZone: null });
+    const response = await handlerOf()(get());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ version: 1, timeZone: null });
   });
 
   it("answers POST with the new view", async () => {
-    const response = await handleHostSettingsRoute(post(JSON.stringify({ timeZone: "America/Santiago" })), HOST_SETTINGS_PATH, { env });
-    expect(response?.status).toBe(200);
-    expect(await response?.json()).toEqual({ version: 1, timeZone: "America/Santiago" });
+    const response = await handlerOf()(post(JSON.stringify({ timeZone: "America/Santiago" })));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ version: 1, timeZone: "America/Santiago" });
     expect(readHostSettings(env).timeZone).toBe("America/Santiago");
   });
 
@@ -112,16 +120,46 @@ describe("handleHostSettingsRoute", () => {
     ["a non-string zone", JSON.stringify({ timeZone: 7 })],
     ["a body that is not JSON", "not json"],
   ])("answers POST with %s as 400", async (_what, body) => {
-    const response = await handleHostSettingsRoute(post(body), HOST_SETTINGS_PATH, { env });
-    expect(response?.status).toBe(400);
-    const answer = (await response?.json()) as { error: string; message: string };
+    const response = await handlerOf()(post(body));
+    expect(response.status).toBe(400);
+    const answer = (await response.json()) as { error: string; message: string };
     expect(answer.error).toBe("ControlRequestError");
     expect(answer.message.length).toBeGreaterThan(0);
     expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null });
   });
 
   it("answers other methods with 405", async () => {
-    const response = await handleHostSettingsRoute(new Request(`http://127.0.0.1${HOST_SETTINGS_PATH}`, { method: "DELETE" }), HOST_SETTINGS_PATH, { env });
-    expect(response?.status).toBe(405);
+    const response = await handlerOf()(send("DELETE"));
+    expect(response.status).toBe(405);
+  });
+
+  it.each<[string, HandlerOptions["projects"]]>([
+    ["no project registered", () => []],
+    [
+      "an unreadable project list",
+      async () => {
+        throw new Error("EACCES: permission denied, open 'projects.json'");
+      },
+    ],
+    [
+      "a malformed project list",
+      async () => {
+        throw new ProjectRegistryError("projects.json is not a project list");
+      },
+    ],
+  ])("still answers GET and POST with %s", async (_what, projects) => {
+    const handler = handlerOf(projects);
+    const read = await handler(get());
+    expect(read.status).toBe(200);
+    expect(await read.json()).toEqual({ version: 1, timeZone: null });
+    const written = await handler(post(JSON.stringify({ timeZone: "America/Santiago" })));
+    expect(written.status).toBe(200);
+    expect(await written.json()).toEqual({ version: 1, timeZone: "America/Santiago" });
+  });
+
+  it("answers the generic 404 without host settings", async () => {
+    const response = await handlerOf(() => [], false)(get());
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "not found" });
   });
 });

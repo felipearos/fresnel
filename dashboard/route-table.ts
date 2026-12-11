@@ -687,7 +687,7 @@ const ROWS = [
   answers<FolderPickResult>()(localOnly("global", "POST", "/api/projects/pick-folder")),
   answers<GithubReposView>()(localOnly("global", "GET", "/api/github/repos")),
   answers<ProjectSourcesView>()(localOnly("global", "GET", "/api/projects/sources")),
-  // The machine's settings (host-settings-routes.ts): the read is relayed, so
+  // The machine's settings (host-settings-group.ts): the read is relayed, so
   // the remote page shows times in the host's zone; the write is the machine's.
   answers<HostSettingsView>()(snapshot("global", "/api/host-settings", "_/host-settings")),
   answers<HostSettingsView>()(localOnly("global", "POST", "/api/host-settings")),
