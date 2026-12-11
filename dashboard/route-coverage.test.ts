@@ -23,7 +23,6 @@ import * as controlRoutes from "./control-routes";
 import * as doctorRoutes from "./doctor-routes";
 import * as hostSettingsRoutes from "./host-settings-routes";
 import * as intakeRoutes from "./intake-routes";
-import * as pullDetailRoutes from "./pull-detail-routes";
 import * as ticketDetailRoutes from "./ticket-detail-routes";
 import * as javRoutes from "./jav-routes";
 import * as lifecycleRoutes from "./lifecycle-routes";
@@ -214,7 +213,6 @@ const MODULES = {
   doctorRoutes,
   hostSettingsRoutes,
   intakeRoutes,
-  pullDetailRoutes,
   ticketDetailRoutes,
   javRoutes,
   lifecycleRoutes,
@@ -247,6 +245,10 @@ const CANDIDATES: readonly string[] = [
     `/api/loops/${LOOP}/notifications`,
     `/api/loops/${LOOP}/output`,
     "/api/stream",
+    // Answered by the route registry (pull-detail-group.ts), not a route
+    // module, so no module constant names them.
+    "/api/pull",
+    "/api/pull/diff",
   ]),
 ];
 

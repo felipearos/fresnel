@@ -110,7 +110,6 @@ import { handleEvalsRoute } from "./evals-routes";
 import type { IntakeAdapter } from "./intake-adapter";
 import { handleIntakeRoute } from "./intake-routes";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
-import { handlePullDetailRoute } from "./pull-detail-routes";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
 import { handleTicketDetailRoute } from "./ticket-detail-routes";
 import {
@@ -133,7 +132,8 @@ import {
   schedule,
 } from "./reconcile";
 import { createProjectRegistry, ProjectRegistryError, projectsFile, type RegisteredProject } from "./projects";
-import { loopOf, matchRoute, PROJECTIONS } from "./route-table";
+import { localWorld } from "./local-world";
+import { dispatchRoute, loopOf, matchRoute, PROJECTIONS, routeIdOf, type RouteRow } from "./route-table";
 import {
   createSnapshotHub,
   snapshotWatchDirs,
@@ -619,20 +619,42 @@ function createProjectHandler({
   };
   snapshotSource?.(freshDashboard);
 
+  // The route registry's answers for this project (#350); a row whose group
+  // falls through is still served by the chain below.
+  const world = localWorld({ pullDetail: pulls });
+  const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
+  // Only a path a handler decides goes to the dispatcher: on a path still on
+  // the chain its 405, or a malformed segment's URIError, must never answer.
+  const fromRegistry = async (request: Request, pathname: string, search: URLSearchParams): Promise<Response | null> => {
+    if (matchRoute(pathname, "project", handled) === null) return null;
+    const dispatched = await dispatchRoute(world, {
+      method: request.method,
+      unscopedPath: pathname,
+      scope: "project",
+      search,
+      context: undefined,
+    });
+    if (dispatched.kind !== "answer") return null;
+    const { status, headers, body } = dispatched;
+    if (typeof body === "string") return new Response(body, { status, headers });
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+    });
+  };
+
   const handle = async (request: Request): Promise<Response> => {
     const { pathname, searchParams: search } = new URL(request.url);
     if (lineup !== undefined && isLineupPath(pathname)) return lineup(request);
     try {
+      const registered = await fromRegistry(request, pathname, search);
+      if (registered !== null) return registered;
       if (jav !== undefined) {
         const routed = await handleJavRoute(request, pathname, jav);
         if (routed !== null) return routed;
       }
       if (intake !== undefined) {
         const routed = await handleIntakeRoute(request, pathname, intake);
-        if (routed !== null) return routed;
-      }
-      if (pulls !== undefined) {
-        const routed = await handlePullDetailRoute(request, pathname, pulls);
         if (routed !== null) return routed;
       }
       if (tickets !== undefined) {
