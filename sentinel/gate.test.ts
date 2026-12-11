@@ -18,7 +18,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createLiveRules, MIN_FETCH_INTERVAL_MS, withLiveRules } from "../loop/live-rules";
 import { parseProjectConfig, sentinelRules, type SentinelRules } from "../loop/project-config";
 import type { PushInput } from "../loop/push-notification";
-import { secretRereadLine } from "../frontier/frontier-gate";
+import { runnerWaitingLine, secretRereadLine } from "../loop/gate-runner";
 import { createFakeReporter } from "../reporter/fake";
 import { posthogEmulator } from "../reporter/posthog-emulator";
 import type { Fetch, Reporter } from "../reporter/types";
@@ -29,6 +29,7 @@ import { subprocessSuite } from "../test-support/test-timeouts";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import { SENTINEL_LABEL } from "./file";
 import {
+  answerOf,
   caseText,
   disabledWhy,
   parseCase,
@@ -38,7 +39,6 @@ import {
   REGRESSION_GRACE_HOURS,
   SENTRY_API_ENV,
   SENTRY_TOKEN_ENV,
-  waitingLine,
   type PollDeps,
   type Verdict,
   wire,
@@ -223,6 +223,26 @@ describe("sentinel/gate caseText", () => {
   });
 });
 
+describe("a poll's answer to the gate runner (#319)", () => {
+  it("hands an issue over with its reporter and id as intake fields, watching nothing", () => {
+    const why = "sentinel issue sentry:4512 — TypeError: x is undefined";
+    const answer = answerOf({ work: true, why });
+    expect(answer).toEqual({ kind: "work", case: why, fields: { intake: { reporter: "sentry", issue_id: "4512" } } });
+    if (answer.kind !== "work") throw new Error("not work");
+    expect(answer.fields?.watchPr).toBeUndefined();
+    // The fields name the issue parseCase reads from the same case.
+    expect(`${answer.fields?.intake?.reporter}:${answer.fields?.intake?.issue_id}`).toBe(parseCase(why));
+  });
+
+  it("maps a quiet poll to its reason", () => {
+    expect(answerOf({ work: false, why: "no qualifying issues" })).toEqual({ kind: "idle", reason: "no qualifying issues" });
+  });
+
+  it("still hands over a case it cannot parse, with no fields", () => {
+    expect(answerOf({ work: true, why: "sentinel issue sentry:42" })).toEqual({ kind: "work", case: "sentinel issue sentry:42" });
+  });
+});
+
 describe("the gate CLI", () => {
   const HOME = join(__dirname, "..");
   const GATE = join(HOME, "sentinel", "gate.ts");
@@ -369,6 +389,25 @@ describe("the gate CLI", () => {
     const store = readStore(storeOf(root));
     expect(store.issues["sentry:4512"]?.evidence?.issueId).toBe("4512");
     expect(store.leases["sentry:4512"]).toMatchObject({ run: "run-cli", loop: "senti" });
+  });
+
+  it("writes the issue as intake fields to the outcome file on --once (#319)", async () => {
+    const root = project();
+    const outcome = join(root, "gate-outcome");
+    const { server, base } = await sentry(seedOf([issueWith("4513", "RangeError: bad length", 12)]));
+    let run;
+    try {
+      run = await once(root, gateEnv(root, { [SENTRY_TOKEN_ENV]: "test-token", [SENTRY_API_ENV]: base, RALPH_GATE_OUTCOME_FILE: outcome }));
+    } finally {
+      await close(server);
+    }
+    expect(run.err).toBe("");
+    expect(run.code).toBe(0);
+    const text = readFileSync(outcome, "utf8");
+    expect(text).toContain("fields=yes\n");
+    expect(text).toContain("intake.reporter=sentry\n");
+    expect(text).toContain("intake.issue_id=4513\n");
+    expect(text).not.toContain("watch_pr=");
   });
 
   it("leases a qualifying PostHog issue on --once and stores its evidence (#163)", async () => {
@@ -731,7 +770,7 @@ describe("sentinel/gate switched off (#789)", () => {
     expect(pushes).toEqual([]);
     expect(readFileSync(storePath, "utf8")).toBe(before);
     // The line the supervisor's log shows every poll.
-    expect(waitingLine(verdict, { poll: 4, waitingSince: NOW, now: NOW, waitSeconds: 300 })).toBe(
+    expect(runnerWaitingLine("sentinel-gate", verdict.why, { poll: 4, waitingSince: NOW, now: NOW, waitSeconds: 300 })).toBe(
       "sentinel-gate: disabled in config — not polling Sentry at 2026-11-04T12:00:00Z — waiting 300s (poll 4, idle 0s)",
     );
 

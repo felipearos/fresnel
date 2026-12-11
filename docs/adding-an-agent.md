@@ -108,9 +108,11 @@ consequences worth knowing before you commit to one:
   detached.
 - A **sentinel** writes no code either, and its session makes no tracker
   write: it diagnoses one production error the gate stored and drafts a ticket
-  for it. The gate (`sentinel/gate.ts`) reads the reporter, decides what
-  qualifies, files the `ready-for-human` ticket, dedupes and comments on
-  recurrences. Run one per project (nothing enforces it). Its lineup names the
+  for it. The gate (`sentinel/gate.ts`, on the gate runner) reads the
+  reporter, decides what qualifies, files the `ready-for-human` ticket,
+  dedupes and comments on recurrences, and hands each issue to the session as
+  `RALPH_INTAKE_REPORTER` and `RALPH_INTAKE_ISSUE_ID` beside
+  `RALPH_INTAKE_CASE`. Run one per project (nothing enforces it). Its lineup names the
   orchestrator alone (step 7), it takes no Jav route (step 8), and it leaves
   its worktree clean and detached; its own list is below.
 
@@ -631,7 +633,7 @@ a work answer spends one of the issue's two session attempts (docs/operations.md
 sentinel"), so run it at most once by hand.
 
 A gate on the gate runner (`loop/gate-runner.ts`; the reviewer's, the
-verifier's, the coder's and, through the coder's poll, the triager's; docs/operations.md, "The gate
+verifier's, the sentinel's, the coder's and, through the coder's poll, the triager's; docs/operations.md, "The gate
 runner") ends the way every other gate on it
 does: `--once` exits 0 on `work available — …`,
 1 on `nothing to do — …`, and 2 with the reason on stderr when the gate is
