@@ -17,9 +17,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ChatSessions } from "./chat";
-import { CHAT_PATH, parseCreate } from "./chat-group";
+import { parseCreate } from "./chat-group";
 import { ControlRouteError } from "./command-requests";
 import { createHandler, type ProjectScope } from "./server";
+
+const CHAT_PATH = "/api/chat";
 
 const ID = "0123abcd-ffff-4fff-8fff-0123456789ab";
 

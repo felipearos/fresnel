@@ -50,10 +50,6 @@ import { targetFor } from "./control-group";
 import { CONNECTOR_SLOTS, connectorAppName, isConnectorSlot, type ConnectorSlot } from "./chat-connector-seed";
 import { NOT_SERVED, type RouteRefusal, type RouteWorld } from "./route-table";
 
-export const CHAT_PATH = "/api/chat";
-/** Unblock & resume starts a loop, so `server.ts` gates it on a ready project as it gates Start. */
-export const HANDBACK_PATH = /^\/api\/chat\/[^/]+\/handback$/;
-
 /** The longest summary a handback posts: a decision, not a transcript. */
 const HANDBACK_SUMMARY_CHARS = 8_000;
 
