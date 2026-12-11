@@ -19,7 +19,7 @@ import type { Asset } from "./build";
 import { ChatSessions, createChatRunner } from "./chat";
 import { createConnectorChatAdapter, defaultConnectorRoot } from "./connector-chat-adapter";
 import { createHandbackAdapter } from "./chat-handback-adapter";
-import type { HandbackFactory } from "./chat-routes";
+import type { HandbackFactory } from "./chat-group";
 import type { DashboardConfig } from "./config";
 import type { ProjectSleepView } from "./contracts";
 import { createRalphControlAdapter, type ControlStatusRead } from "./control-adapter";

@@ -5,7 +5,7 @@
  * executor rails, so it may only run while nothing else does: spec #251
  * decided that Fix needs a STOPPED loop. This module answers the two questions
  * that decision raises, and changes nothing in the chat itself — the routes
- * (`chat-routes.ts`) switch the mode on its answers.
+ * (`chat-group.ts`) switch the mode on its answers.
  *
  * - **Is the loop stopped?** `fixGate` reads the supervisor's liveness through
  *   `lifecycle.ts`'s `readLiveness`, the same `loop-state status` read Resume

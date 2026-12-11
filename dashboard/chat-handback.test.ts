@@ -31,7 +31,7 @@ import {
   type HandbackResult,
 } from "./chat-handback";
 import { createHandbackAdapter, HANDBACK_SURFACE, PUBLISH_ENV } from "./chat-handback-adapter";
-import type { HandbackFactory } from "./chat-routes";
+import type { HandbackFactory } from "./chat-group";
 import { HANDBACK_DRAFT_PROMPT } from "./chat-seed";
 import { LOOP_ROLES, type Liveness, type LoopRole, type RuntimeSnapshot } from "./contracts";
 import { createRalphControlAdapter, type ExecResult, type Executor, type Invocation } from "./control-adapter";

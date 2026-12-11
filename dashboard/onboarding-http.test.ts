@@ -1051,6 +1051,50 @@ describe("the start gate", () => {
     expect(await response.json()).toMatchObject({ error: "ProjectStatusUnknown", message: expect.stringContaining("git timed out") });
     expect(lifecycle).not.toHaveBeenCalled();
   });
+
+  // Unblock & resume ends in a start. Its handler is the registry's, which
+  // answers before the chain, so the gate has to run ahead of it (#366).
+  it("gates the chat's handback the same way, before its handler reads the chat", async () => {
+    const lifecycle = vi.fn(() => {
+      throw new Error("reached");
+    });
+    const handback = vi.fn(() => {
+      throw new Error("reached");
+    });
+    const failing = new Proxy({} as never, {
+      get: () => async () => {
+        throw new Error("git timed out");
+      },
+    });
+    const chats = new Proxy({} as never, {
+      get: () => () => {
+        throw new Error("the handback handler was reached");
+      },
+    });
+    const handler = createHandler({
+      projects: () => [
+        {
+          project: { id: "widget", path: "/nowhere", addedAt: "2026-09-23T00:00:00.000Z", source: "local" },
+          adapter: { read: async () => ({ roster: coderRoster("ralph"), loops: [], reconciliation: { orphaned: [], prunable: [] } }) },
+        },
+      ],
+      shell: "",
+      onboarding: failing,
+      lifecycle,
+      chats,
+      handback,
+    });
+    const response = await handler(
+      new Request("http://127.0.0.1/api/p/widget/chat/c1/handback", {
+        method: "POST",
+        body: JSON.stringify({ summary: "go on", confirm: true }),
+      }),
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: "ProjectStatusUnknown", message: expect.stringContaining("git timed out") });
+    expect(lifecycle).not.toHaveBeenCalled();
+    expect(handback).not.toHaveBeenCalled();
+  });
 });
 
 describe("without onboarding mounted", () => {
