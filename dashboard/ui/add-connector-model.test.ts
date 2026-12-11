@@ -661,7 +661,7 @@ describe("Vercel, Buildkite, Slack and GitHub Actions (#162)", () => {
 
   it("keeps Slack's settings when the PR switching it off was not opened or refused", () => {
     expect(slackDisconnectNotice(null, null, "Network down")).toMatchObject({ tone: "bad", text: expect.stringContaining("Network down") });
-    expect(slackDisconnectNotice(null, null).text).toContain("stored settings are kept");
+    expect(slackDisconnectNotice(null, null, "Network down").text).toContain("stored settings are kept");
     expect(slackDisconnectNotice(refused, null)).toMatchObject({ tone: "bad", text: expect.stringContaining(refused.why) });
     expect(slackDisconnectNotice(refused, null).text).toContain("stored settings are kept");
     expect(slackDisconnectNotice(failed, null)).toMatchObject({ tone: "warn", text: expect.stringContaining("stored settings are kept") });

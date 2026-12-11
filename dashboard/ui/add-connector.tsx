@@ -109,6 +109,7 @@ import {
   slotChips,
   heldByPendingPr,
   keptNotice,
+  type Settled,
   switchedOff,
   testNotice,
   tokenRequest,
@@ -139,7 +140,7 @@ const TRACKER_REMOVE_ROUTE = "/api/setup/tracker/remove";
  * or the failure text. A cancelled second step is a failure too, so the notice
  * still says what the first step did.
  */
-function stepParts<T>(settled: CommandSettled<T>): [T | null, string | null] {
+function stepParts<T>(settled: CommandSettled<T>): Settled<T> {
   return settled.kind === "answered" ? [settled.value, null] : [null, noticeText(settled.error)];
 }
 
@@ -919,9 +920,10 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
   const reporter = async (connector: "sentry" | "posthog") => {
     const off = settleCommand(await remove.send<RulesSaveResult>(SENTINEL_DISCONNECT_BODY, {}, SENTINEL_ROUTE));
     if (off.kind === "cancelled") return;
-    const [result, offFailure] = stepParts(off);
+    const step = stepParts(off);
+    const [result] = step;
     if (!switchedOff(result)) {
-      onNotice(keptNotice(result, offFailure));
+      onNotice(keptNotice(...step));
     } else {
       const removed = settleCommand(await remove.send<ConnectorRemoveResult>({ connector }));
       onNotice(disconnectNotice(result, ...stepParts(removed)));
@@ -931,8 +933,12 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     const out = settleCommand(await remove.send<ProposeProjectResult>(trackerDisconnectBody(from), {}, CONNECTOR_ROUTE));
     if (out.kind === "cancelled") return;
     const [result, outFailure] = stepParts(out);
+    if (result === null) {
+      onNotice(trackerDisconnectNotice(card.name, null, null, outFailure));
+      return;
+    }
     if (!trackerCredentialFree(result)) {
-      onNotice(trackerDisconnectNotice(card.name, result, null, outFailure));
+      onNotice(trackerDisconnectNotice(card.name, result, null));
       return;
     }
     const removed = settleCommand(await remove.send<TrackerRemoveResult>({}, {}, TRACKER_REMOVE_ROUTE));
@@ -953,8 +959,12 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     const out = settleCommand(await remove.send<ProposeProjectResult>(connector === "slack" ? SLACK_OFF_BODY : DISCORD_OFF_BODY, {}, CONNECTOR_ROUTE));
     if (out.kind === "cancelled") return;
     const [result, outFailure] = stepParts(out);
+    if (result === null) {
+      onNotice(chatDisconnectNotice(card.name, null, null, outFailure));
+      return;
+    }
     if (!chatSettingsFree(result)) {
-      onNotice(chatDisconnectNotice(card.name, result, null, outFailure));
+      onNotice(chatDisconnectNotice(card.name, result, null));
       return;
     }
     const removed = settleCommand(await remove.send<ConnectorRemoveResult>({ connector }));
