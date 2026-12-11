@@ -428,6 +428,34 @@ own `<loop>-wip`, `<loop>-blocked` and `<loop>-done` whatever its role. The
 behaviours in the last four rows are the ones the supervisor used to hold for a
 coder alone; [GitHub side](#github-side) describes what each of them does.
 
+### The gate runner
+
+An intake gate blocks between iterations until its role has work, and
+`ralph.sh` reads it only through its exit status and its last line. The wait
+itself is one module, `loop/gate-runner.ts` (#315): a role's gate gives it the
+gate's name (the prefix of its lines), the role's default poll interval, and a
+poll that answers *work* (the case text), *idle* (a reason, and optionally its
+own wait before the next poll) or *broken* (a reason). The runner owns the
+rest: the single ask (`--once`: exit 0 with `<gate>: work available — …`,
+exit 1 with `<gate>: nothing to do — …`, exit 2 with the reason on stderr when
+broken), the blocking loop and its waiting line
+(`<gate>: <reason> at <time> — waiting <n>s (poll <k>, idle <d>)`), resuming a
+wait across hand-backs (`RALPH_GATE_WAITING_SINCE`, `RALPH_GATE_POLLS`),
+sleeping in `RALPH_CONTROL_POLL_SECONDS` slices, the control hand-back
+(`<gate>: control command waiting — handing back to the supervisor`), the stop
+when the supervisor is gone (`<gate>: supervisor <pid> is gone — stopping.`),
+and the secret re-read hand-back (polls 1, 2, 4, 8, then every 12th from 24,
+only with `RALPH_SECRET_REREAD=1` and an unread secret the gate uses). A poll
+that throws during a blocking wait is one idle poll, logged as
+`the poll failed: …`, and the wait goes on.
+
+The reviewer's gate runs on it today; the other six gates still carry their
+own copy of the wait and reach the moved helpers through
+`frontier/frontier-gate.ts` under their old names, until each moves. Every
+gate on the runner passes the shared gate contract suite
+(`loop/gate-contract.ts`), run against the real gate as a process in a scratch
+project (`reviewer/gate-contract.test.ts`).
+
 ### The prompt a role renders
 
 [Per-project setup](#per-project-setup) covers the templates, the fragment
