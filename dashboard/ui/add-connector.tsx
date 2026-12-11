@@ -105,6 +105,7 @@ import {
   sentinelConnectBody,
   sentryProblems,
   setupNotice,
+  setupNotOpened,
   slotChips,
   heldByPendingPr,
   keptNotice,
@@ -120,6 +121,7 @@ import {
 } from "./add-connector-model";
 import { LocalOnlyNote, useCommand } from "./command";
 import { noticeText } from "./command-model";
+import { settleCommand, type Settled } from "./form-draft-session";
 import { ConnectorTile, DopplerConnect, OnePasswordConnect, TrackerConnect, type DopplerScope, type OnePasswordScope } from "./connector-forms";
 import { ConnectorMark } from "./connector-marks";
 import { EMPTY_TRACKER, trackerHold, type TrackerDraft } from "./onboarding-model";
@@ -131,6 +133,11 @@ import { useSentinel } from "./use-reads";
 const SENTINEL_ROUTE = "/api/agents/sentinel";
 const CONNECTOR_ROUTE = "/api/settings/connector";
 const TRACKER_REMOVE_ROUTE = "/api/setup/tracker/remove";
+
+/** A settled disconnect step as the model's notice builders read it: the value, or the failure text. */
+function stepParts<T>(settled: Exclude<Settled<T>, { kind: "cancelled" }>): [T | null, string | null] {
+  return settled.kind === "answered" ? [settled.value, null] : [null, noticeText(settled.error)];
+}
 
 function Field({
   id,
@@ -195,15 +202,10 @@ function SentryConnect({ onBack, onChanged }: { onBack: () => void; onChanged: (
     const body = tokenRequest(form);
     if (body === null) return;
     setBusy("test");
-    const result = await test.send<ConnectorTestResult>(body);
+    const result = settleCommand(await test.send<ConnectorTestResult>(body));
     setBusy(null);
-    if (!result.ok) {
-      if (result.error.kind !== "Aborted") setNotice({ tone: "bad", text: noticeText(result.error) });
-      setTested(false);
-      return;
-    }
-    if (result.value === null) {
-      setNotice({ tone: "bad", text: "The server answered nothing" });
+    if (result.kind !== "answered") {
+      if (result.kind === "refused") setNotice({ tone: "bad", text: noticeText(result.error) });
       setTested(false);
       return;
     }
@@ -222,9 +224,9 @@ function SentryConnect({ onBack, onChanged }: { onBack: () => void; onChanged: (
     }
     setBusy("connect");
     try {
-      const saved = await test.send<ConnectorSaveResult>(body, {}, "/api/connectors/save");
-      if (!saved.ok || saved.value === null) {
-        setNotice({ tone: "bad", text: saved.ok ? "The server answered nothing" : noticeText(saved.error) });
+      const saved = settleCommand(await test.send<ConnectorSaveResult>(body, {}, "/api/connectors/save"));
+      if (saved.kind !== "answered") {
+        if (saved.kind === "refused") setNotice({ tone: "bad", text: noticeText(saved.error) });
         return;
       }
       const next = afterSave(saved.value);
@@ -238,11 +240,10 @@ function SentryConnect({ onBack, onChanged }: { onBack: () => void; onChanged: (
       if (next.kind === "done") {
         setNotice(next.notice);
       } else {
-        const setup = await test.send<RulesSaveResult>(sentinelConnectBody(form), {}, SENTINEL_ROUTE);
-        if (!setup.ok || setup.value === null) {
-          const why = setup.ok ? "the server answered nothing" : noticeText(setup.error);
-          setNotice({ tone: "bad", text: `Token stored on this host, but the setup PR was not opened: ${why}` });
-        } else {
+        const setup = settleCommand(await test.send<RulesSaveResult>(sentinelConnectBody(form), {}, SENTINEL_ROUTE));
+        if (setup.kind === "refused") {
+          setNotice(setupNotOpened(noticeText(setup.error), true));
+        } else if (setup.kind === "answered") {
           setNotice(setupNotice(setup.value));
         }
       }
@@ -365,15 +366,10 @@ function PostHogConnect({ onBack, onChanged }: { onBack: () => void; onChanged: 
     const body = postHogTokenRequest(form);
     if (body === null) return;
     setBusy("test");
-    const result = await test.send<ConnectorTestResult>(body);
+    const result = settleCommand(await test.send<ConnectorTestResult>(body));
     setBusy(null);
-    if (!result.ok) {
-      if (result.error.kind !== "Aborted") setNotice({ tone: "bad", text: noticeText(result.error) });
-      setTested(false);
-      return;
-    }
-    if (result.value === null) {
-      setNotice({ tone: "bad", text: "The server answered nothing" });
+    if (result.kind !== "answered") {
+      if (result.kind === "refused") setNotice({ tone: "bad", text: noticeText(result.error) });
       setTested(false);
       return;
     }
@@ -392,9 +388,9 @@ function PostHogConnect({ onBack, onChanged }: { onBack: () => void; onChanged: 
     }
     setBusy("connect");
     try {
-      const saved = await test.send<ConnectorSaveResult>(body, {}, "/api/connectors/save");
-      if (!saved.ok || saved.value === null) {
-        setNotice({ tone: "bad", text: saved.ok ? "The server answered nothing" : noticeText(saved.error) });
+      const saved = settleCommand(await test.send<ConnectorSaveResult>(body, {}, "/api/connectors/save"));
+      if (saved.kind !== "answered") {
+        if (saved.kind === "refused") setNotice({ tone: "bad", text: noticeText(saved.error) });
         return;
       }
       const next = afterSave(saved.value, "PostHog");
@@ -408,11 +404,10 @@ function PostHogConnect({ onBack, onChanged }: { onBack: () => void; onChanged: 
       if (next.kind === "done") {
         setNotice(next.notice);
       } else {
-        const setup = await test.send<RulesSaveResult>(postHogConnectBody(form), {}, SENTINEL_ROUTE);
-        if (!setup.ok || setup.value === null) {
-          const why = setup.ok ? "the server answered nothing" : noticeText(setup.error);
-          setNotice({ tone: "bad", text: `Token stored on this host, but the setup PR was not opened: ${why}` });
-        } else {
+        const setup = settleCommand(await test.send<RulesSaveResult>(postHogConnectBody(form), {}, SENTINEL_ROUTE));
+        if (setup.kind === "refused") {
+          setNotice(setupNotOpened(noticeText(setup.error), true));
+        } else if (setup.kind === "answered") {
           setNotice(setupNotice(setup.value, "PostHog"));
         }
       }
@@ -501,11 +496,9 @@ function TrackerAdd({ kind, name, onBack, onChanged }: { kind: "linear" | "jira"
 
   const open = async () => {
     if (trackerHold(draft, saved) !== null) return;
-    const result = await propose.send<ProposeProjectResult>(trackerConnectBody(draft));
-    if (!result.ok || result.value === null) {
-      if (!result.ok && result.error.kind === "Aborted") return;
-      const why = result.ok ? "the server answered nothing" : noticeText(result.error);
-      setNotice({ tone: "bad", text: `Token stored on this host, but the setup PR was not opened: ${why}` });
+    const result = settleCommand(await propose.send<ProposeProjectResult>(trackerConnectBody(draft)));
+    if (result.kind !== "answered") {
+      if (result.kind === "refused") setNotice(setupNotOpened(noticeText(result.error), true));
       return;
     }
     setNotice(configNotice(name, result.value, { stored: true }));
@@ -544,10 +537,9 @@ function DopplerAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () =
 
   const open = async () => {
     if (body === null) return;
-    const result = await propose.send<ProposeProjectResult>(body);
-    if (!result.ok || result.value === null) {
-      if (!result.ok && result.error.kind === "Aborted") return;
-      setNotice({ tone: "bad", text: `The setup PR was not opened: ${result.ok ? "the server answered nothing" : noticeText(result.error)}` });
+    const result = settleCommand(await propose.send<ProposeProjectResult>(body));
+    if (result.kind !== "answered") {
+      if (result.kind === "refused") setNotice(setupNotOpened(noticeText(result.error), false));
       return;
     }
     setNotice(configNotice("Doppler", result.value, { stored: false }));
@@ -586,10 +578,9 @@ function OnePasswordAdd({ onBack, onChanged }: { onBack: () => void; onChanged: 
 
   const open = async () => {
     if (body === null) return;
-    const result = await propose.send<ProposeProjectResult>(body);
-    if (!result.ok || result.value === null) {
-      if (!result.ok && result.error.kind === "Aborted") return;
-      setNotice({ tone: "bad", text: `The setup PR was not opened: ${result.ok ? "the server answered nothing" : noticeText(result.error)}` });
+    const result = settleCommand(await propose.send<ProposeProjectResult>(body));
+    if (result.kind !== "answered") {
+      if (result.kind === "refused") setNotice(setupNotOpened(noticeText(result.error), false));
       return;
     }
     setNotice(configNotice("1Password", result.value, { stored: false }));
@@ -678,15 +669,10 @@ function TokenAdd<K extends string>({
     const body = request(form);
     if (body === null) return;
     setBusy("test");
-    const result = await test.send<ConnectorTestResult>(body);
+    const result = settleCommand(await test.send<ConnectorTestResult>(body));
     setBusy(null);
-    if (!result.ok) {
-      if (result.error.kind !== "Aborted") setNotice({ tone: "bad", text: noticeText(result.error) });
-      setTested(false);
-      return;
-    }
-    if (result.value === null) {
-      setNotice({ tone: "bad", text: "The server answered nothing" });
+    if (result.kind !== "answered") {
+      if (result.kind === "refused") setNotice({ tone: "bad", text: noticeText(result.error) });
       setTested(false);
       return;
     }
@@ -700,9 +686,9 @@ function TokenAdd<K extends string>({
     if (body === null) return;
     setBusy("connect");
     try {
-      const saved = await test.send<ConnectorSaveResult>(body, {}, "/api/connectors/save");
-      if (!saved.ok || saved.value === null) {
-        setNotice({ tone: "bad", text: saved.ok ? "The server answered nothing" : noticeText(saved.error) });
+      const saved = settleCommand(await test.send<ConnectorSaveResult>(body, {}, "/api/connectors/save"));
+      if (saved.kind !== "answered") {
+        if (saved.kind === "refused") setNotice({ tone: "bad", text: noticeText(saved.error) });
         return;
       }
       const next = afterTokenSave(name, saved.value);
@@ -720,11 +706,10 @@ function TokenAdd<K extends string>({
       } else {
         // `form` is the one this Connect sent: the clear above lands on the next render.
         const setupBody = typeof configBody === "function" ? configBody(form) : configBody;
-        const setup = await test.send<ProposeProjectResult>(setupBody, {}, CONNECTOR_ROUTE);
-        if (!setup.ok || setup.value === null) {
-          const why = setup.ok ? "the server answered nothing" : noticeText(setup.error);
-          setNotice({ tone: "bad", text: `Token stored on this host, but the setup PR was not opened: ${why}` });
-        } else {
+        const setup = settleCommand(await test.send<ProposeProjectResult>(setupBody, {}, CONNECTOR_ROUTE));
+        if (setup.kind === "refused") {
+          setNotice(setupNotOpened(noticeText(setup.error), true));
+        } else if (setup.kind === "answered") {
           setNotice(configNotice(name, setup.value, { stored: true }));
         }
       }
@@ -925,47 +910,56 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
   const remove = useCommand("/api/connectors/remove");
   const [confirming, setConfirming] = useState(false);
   const reporter = async (connector: "sentry" | "posthog") => {
-    const off = await remove.send<RulesSaveResult>(SENTINEL_DISCONNECT_BODY, {}, SENTINEL_ROUTE);
-    const result = off.ok ? off.value : null;
+    const off = settleCommand(await remove.send<RulesSaveResult>(SENTINEL_DISCONNECT_BODY, {}, SENTINEL_ROUTE));
+    if (off.kind === "cancelled") return;
+    const [result, offFailure] = stepParts(off);
     if (!switchedOff(result)) {
-      onNotice(keptNotice(result, off.ok ? null : noticeText(off.error)));
+      onNotice(keptNotice(result, offFailure));
     } else {
-      const removed = await remove.send<ConnectorRemoveResult>({ connector });
-      onNotice(disconnectNotice(result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
+      const removed = settleCommand(await remove.send<ConnectorRemoveResult>({ connector }));
+      if (removed.kind === "cancelled") return;
+      onNotice(disconnectNotice(result, ...stepParts(removed)));
     }
   };
   const tracker = async (from: "linear" | "jira") => {
-    const out = await remove.send<ProposeProjectResult>(trackerDisconnectBody(from), {}, CONNECTOR_ROUTE);
-    const result = out.ok ? out.value : null;
+    const out = settleCommand(await remove.send<ProposeProjectResult>(trackerDisconnectBody(from), {}, CONNECTOR_ROUTE));
+    if (out.kind === "cancelled") return;
+    const [result, outFailure] = stepParts(out);
     if (!trackerCredentialFree(result)) {
-      onNotice(trackerDisconnectNotice(card.name, result, null, out.ok ? null : noticeText(out.error)));
+      onNotice(trackerDisconnectNotice(card.name, result, null, outFailure));
       return;
     }
-    const removed = await remove.send<TrackerRemoveResult>({}, {}, TRACKER_REMOVE_ROUTE);
-    onNotice(trackerDisconnectNotice(card.name, result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
+    const removed = settleCommand(await remove.send<TrackerRemoveResult>({}, {}, TRACKER_REMOVE_ROUTE));
+    if (removed.kind === "cancelled") return;
+    onNotice(trackerDisconnectNotice(card.name, result, ...stepParts(removed)));
   };
   const doppler = async () => {
-    const out = await remove.send<ProposeProjectResult>(dopplerDisconnectBody(), {}, CONNECTOR_ROUTE);
-    onNotice(dopplerDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
+    const out = settleCommand(await remove.send<ProposeProjectResult>(dopplerDisconnectBody(), {}, CONNECTOR_ROUTE));
+    if (out.kind === "cancelled") return;
+    onNotice(dopplerDisconnectNotice(...stepParts(out)));
   };
   const token = async (connector: "vercel" | "netlify" | "buildkite" | "sentry" | "posthog") => {
-    const removed = await remove.send<ConnectorRemoveResult>({ connector });
-    onNotice(tokenRemoveNotice(removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
+    const removed = settleCommand(await remove.send<ConnectorRemoveResult>({ connector }));
+    if (removed.kind === "cancelled") return;
+    onNotice(tokenRemoveNotice(...stepParts(removed)));
   };
   // Slack and Discord share one plugins switch-off: the PR first, the stored settings only once the base has it off.
   const chat = async (connector: "slack" | "discord") => {
-    const out = await remove.send<ProposeProjectResult>(connector === "slack" ? SLACK_OFF_BODY : DISCORD_OFF_BODY, {}, CONNECTOR_ROUTE);
-    const result = out.ok ? out.value : null;
+    const out = settleCommand(await remove.send<ProposeProjectResult>(connector === "slack" ? SLACK_OFF_BODY : DISCORD_OFF_BODY, {}, CONNECTOR_ROUTE));
+    if (out.kind === "cancelled") return;
+    const [result, outFailure] = stepParts(out);
     if (!chatSettingsFree(result)) {
-      onNotice(chatDisconnectNotice(card.name, result, null, out.ok ? null : noticeText(out.error)));
+      onNotice(chatDisconnectNotice(card.name, result, null, outFailure));
       return;
     }
-    const removed = await remove.send<ConnectorRemoveResult>({ connector });
-    onNotice(chatDisconnectNotice(card.name, result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
+    const removed = settleCommand(await remove.send<ConnectorRemoveResult>({ connector }));
+    if (removed.kind === "cancelled") return;
+    onNotice(chatDisconnectNotice(card.name, result, ...stepParts(removed)));
   };
   const onePassword = async () => {
-    const out = await remove.send<ProposeProjectResult>(onePasswordDisconnectBody(), {}, CONNECTOR_ROUTE);
-    onNotice(onePasswordDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
+    const out = settleCommand(await remove.send<ProposeProjectResult>(onePasswordDisconnectBody(), {}, CONNECTOR_ROUTE));
+    if (out.kind === "cancelled") return;
+    onNotice(onePasswordDisconnectNotice(...stepParts(out)));
   };
   const run = async () => {
     if ((card.id === "sentry" || card.id === "posthog") && !switchesSentinelOff(card)) await token(card.id);
