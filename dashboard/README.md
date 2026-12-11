@@ -2788,7 +2788,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   rebase rule (a new read replaces an untouched or just-saved draft, even
   after a failed re-read in between, and an
   edited draft keeps its edits and takes only the always-follow field, the
-  kill switch), the dirty count, the problems, the save, the settle of its
+  kill switch; a read that brings the same value back leaves the draft as
+  typed, since a form's compare may not see every keystroke), the dirty count, the problems, the save, the settle of its
   answer into the one notice or refusal the form shows, and the refresh of
   the reads a save makes stale. A form supplies only its fields: how a form
   is built from the read, compared, checked, turned into a body, and how its
@@ -2796,10 +2797,13 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   module's, which never throws), the refresh and the clock, so it is pure and
   node-tested in `form-draft-session.test.ts`; `ui/form-draft.ts` binds it to
   the command hook and the read hooks and holds no rule of its own. Today the
-  reviewer (#328), sentinel and verifier (#329) rules forms run on it, each
-  through its form model's `*Fields`; the other forms follow under #327. The
-  sentinel and verifier sheets show the connect panel instead of the form when
-  the project has no rules block, and report no unsaved changes while they do.
+  reviewer (#328), sentinel and verifier (#329) rules forms and the host time
+  zone form (#331) run on it, each through its form model's `*Fields`; the
+  other forms follow under #327. The sentinel and verifier sheets show the
+  connect panel instead of the form when the project has no rules block, and
+  report no unsaved changes while they do. A form with no always-follow field
+  (the time zone) omits `follows`, so an edited draft keeps every field
+  through a read.
   Moving a form onto it changes two things on purpose: an empty or unreadable
   answer is a refusal carrying the command module's `EMPTY_ANSWER`, and the
   reads refresh after every sent save, landed or not.
