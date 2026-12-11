@@ -2242,8 +2242,17 @@ export function createPreviewRouter(
     const ask = (scope: "global" | "project") =>
       dispatchRoute(world, { method: request.method, unscopedPath: pathname, scope, search: url.searchParams, context });
     // An unscoped path is a global row's, or else the default project's, as it always was.
-    let routed = await ask(scoped ? "project" : "global");
-    if (routed.kind === "not-found" && !scoped) routed = await ask("project");
+    let routed: Awaited<ReturnType<typeof ask>>;
+    try {
+      routed = await ask(scoped ? "project" : "global");
+      if (routed.kind === "not-found" && !scoped) routed = await ask("project");
+    } catch (error) {
+      // A malformed escape in a path segment (`/api/commands/%E0`): the
+      // dispatcher's decoder throws, and the preview answers the 404 it
+      // always gave such a path rather than a crashed request.
+      if (error instanceof URIError) return json({ error: "not found" }, 404);
+      throw error;
+    }
     if (routed.kind === "answer") return respond(routed.status, routed.headers, routed.body);
     if (routed.kind === "fall-through" && decisionKind(decisions[routeIdOf(routed.row)]) === "composed") {
       return forward(project, pathname, request, url.search);

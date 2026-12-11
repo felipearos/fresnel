@@ -18,8 +18,10 @@
  * reads. Composed and not-previewed rows both become `FALL_THROUGH`, so the
  * dispatcher hands the row back and the preview decides. A not-previewed row
  * is deliberately not `NOT_SERVED`: the dispatcher drops those before it
- * matches, so a path with one served method would answer the other method a
- * 405 instead of today's 404, and an unserved path would lose its row.
+ * matches, so a path with one served method would answer its other, listed
+ * method a 405 instead of the 404, and an unserved path would lose its row.
+ * A method the table lists for no row of a path answers the dispatcher's 405,
+ * as production's registry does; the page sends none.
  *
  * It may import only `./route-table`.
  */

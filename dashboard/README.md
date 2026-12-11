@@ -2285,14 +2285,16 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `compose.ts` — `composeServer(deps)`, the server's wiring (#624): every
   adapter, the per-project scopes, and the guarded reconcile and
   migration-watchdog passes. Its deps are the config, the registry, the shell,
-  one Executor factory keyed by timeout, the RalphAdapter factory, and the
-  factories that run no executor (records, chat runner, redactor, follower,
+  one Executor factory keyed by timeout, the RalphAdapter, project sleep and
+  learnings-filing factories (deps of their own so the design preview can
+  answer them from canned state, #302), and the factories that run no executor (records, chat runner, redactor, follower,
   usage, lineup handler, interrupt); every other adapter is built inside it
   from its real factory over that Executor factory (#626). It reads no
   environment and names no Bun API, so `compose.test.ts` and
   `server-handler.test.ts` drive it in-process under Node. The design preview
-  composes it too, over a canned project read and an executor that answers
-  only onboarding's set-up probes (#625).
+  composes it too, over a canned project read, an in-memory sleep per
+  project, a canned learnings filer and an executor that answers only
+  onboarding's set-up probes (#625, #302).
 - `usage.ts` — reported cost and plan usage, tailed read-only from each loop's
   `.ralph/logs` (`iter-*.events.jsonl` and `usage-ledger.tsv`). Nothing is
   priced here: a cost is a reported one or it is absent.

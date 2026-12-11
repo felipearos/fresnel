@@ -206,6 +206,13 @@ describe("the preview covers the route table", () => {
     expect(await response.json()).toEqual({ error: "not found" });
   });
 
+  it("answers a malformed escape in a path segment with the 404, not a crashed request", async () => {
+    // The registry's decoder throws on it; the preview always answered the fall-through 404.
+    const response = await router(new Request(`${BASE}/api/p/preview/commands/%E0`));
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "not found" });
+  });
+
   it.each(["/api/ownership", "/api/frontier"])("answers POST %s with the server's 405", async (path) => {
     const response = await router(new Request(urlFor(path, "project"), { method: "POST", body: "{}" }));
     expect(response.status).toBe(405);
