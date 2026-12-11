@@ -201,9 +201,10 @@ export interface Tracker {
    */
   handoff(number: number, doneLabel: string, claimLabel: string): Promise<TrackerTransition>;
   /**
-   * Stuck: `claimLabel` (the calling loop's `<loop>-wip`) removed if carried
-   * and `stuckLabel` added. The state is left for a human. Only the caller's
-   * claim, for the reason `handoff` gives (#274).
+   * Stuck: `stuckLabel` added, then `claimLabel` (the calling loop's
+   * `<loop>-wip`) removed if carried. The state is left for a human. Only the
+   * caller's claim, for the reason `handoff` gives (#274). Add first (#279): a
+   * failed write leaves the claim or both labels, never neither.
    */
   blocked(number: number, stuckLabel: string, claimLabel: string): Promise<TrackerTransition>;
 
