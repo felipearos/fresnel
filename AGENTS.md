@@ -151,6 +151,8 @@ folder by what it does; tests sit beside their sources.
   `name-guard.ts` is the pre-push hook that refuses a push naming a client
   (house rule 5); install it in every clone a loop pushes from with
   `bun tools/name-guard.ts --install`.
+  `prod-explain.ts` (with `tools/prod-explain/`) is the production EXPLAIN
+  broker and its client (#346).
 - `.ralph/` — this repository's own project config: ralph is a Ralph project.
 - `.claude/skills/` — procedures a Claude Code session loads on demand
   (Agent Skills format): `ticket-pickup-check` says whether a loop will take
