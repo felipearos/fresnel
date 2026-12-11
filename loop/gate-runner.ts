@@ -7,7 +7,8 @@
  * re-read on schedule, sleep in slices that watch the control inbox and the
  * supervisor, and stop when either calls. This module owns that wait once. A
  * gate gives it a name (its line prefix), a default poll interval (its role
- * descriptor's `pollSeconds`) and a poll; the runner does the rest and prints
+ * descriptor's `pollSeconds`) and a poll, which it calls with the run's
+ * context (`PollContext`); the runner does the rest and prints
  * the lines `ralph.sh` matches, character for character, and, given
  * `RALPH_GATE_OUTCOME_FILE`, writes the same outcome as fields (#316).
  *
@@ -198,19 +199,38 @@ export interface WorkFields {
   intake?: Record<string, string>;
 }
 
-/** What one poll answers: only what a gate on the runner needs today, so the runner stays as small as its callers. */
+/**
+ * What one poll answers: only what a gate on the runner needs today, so the
+ * runner stays as small as its callers. Work, idle or broken; and, for a role
+ * that holds a ticket (#771's hold record), the two hand-backs that end a
+ * hold: its budget spent, or the hold released.
+ */
 export type PollAnswer =
   | { kind: "work"; case: string; fields?: WorkFields }
   // `waitSeconds`: this poll names its own wait (a throttled read, say).
   | { kind: "idle"; reason: string; waitSeconds?: number }
-  | { kind: "broken"; reason: string };
+  | { kind: "broken"; reason: string }
+  // `held`: the text between the dashes of the budget line, e.g.
+  // `frontier ticket #42 held since 2026-12-08T10:00:00Z (3h)`.
+  | { kind: "hold-budget"; held: string }
+  | { kind: "hold-released"; reason: string };
+
+/** What the runner tells each poll about the run it belongs to. */
+export interface PollContext {
+  /** A single ask (`--once`): no hold, no park sweep, a claim run that cannot answer falls back. */
+  once: boolean;
+  /** The poll number, resumed across hand-backs (`gateResume`); 1 on a single ask. */
+  poll: number;
+  /** The interval this run waits between polls (argv, else `defaultPollSeconds`). */
+  intervalSeconds: number;
+}
 
 export interface GateDefinition {
   /** The line prefix, e.g. `reviewer-gate`; `ralph.sh` matches lines on it. */
   name: string;
   /** The role descriptor's `pollSeconds`, used when argv names no interval. */
   defaultPollSeconds: number;
-  poll: () => Promise<PollAnswer>;
+  poll: (context: PollContext) => Promise<PollAnswer>;
 }
 
 /**
@@ -278,7 +298,10 @@ export type GateOutcome =
   | { kind: "broken"; reason: string }
   | { kind: "control" }
   | { kind: "orphaned"; pid: number }
-  | { kind: "secret-reread"; waitSeconds: number; poll: number };
+  | { kind: "secret-reread"; waitSeconds: number; poll: number }
+  /** `poll`: the runner's resumed count for the poll that answered. */
+  | { kind: "hold-budget"; held: string; poll: number }
+  | { kind: "hold-released"; reason: string; poll: number };
 
 /** The poll interval from argv: a positive whole number, else the gate's default. */
 export function pollSeconds(arg: string | undefined, fallback: number): number {
@@ -291,30 +314,44 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 /** The first non-empty line, so a multi-line error keeps the waiting line on one line. */
 const firstLine = (text: string): string => text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";
 
-function waitingLine(name: string, reason: string, state: { poll: number; waitingSince: Date; now: Date; waitSeconds: number }): string {
+/**
+ * The waiting line a blocking wait prints after each idle poll. Exported so a
+ * gate not yet on the runner (the coder's) prints the same characters.
+ */
+export function runnerWaitingLine(name: string, reason: string, state: { poll: number; waitingSince: Date; now: Date; waitSeconds: number }): string {
   const idle = Math.max(0, Math.round((state.now.getTime() - state.waitingSince.getTime()) / 1000));
   const at = state.now.toISOString().replace(/\.\d+Z$/, "Z");
   return `${name}: ${reason} at ${at} — waiting ${state.waitSeconds}s (poll ${state.poll}, idle ${formatDuration(idle)})`;
 }
 
+/** A hold hand-back as the outcome it ends the run on, stamped with the poll that answered. */
+function holdOutcome(answer: PollAnswer & { kind: "hold-budget" | "hold-released" }, poll: number): GateOutcome {
+  return answer.kind === "hold-budget"
+    ? { kind: "hold-budget", held: answer.held, poll }
+    : { kind: "hold-released", reason: answer.reason, poll };
+}
+
 /**
  * Ask once (`--once`) or wait until there is work, a command, a secret
- * re-read or no supervisor. Never throws for a poll error (house rule 1): a
- * single ask reports it as broken, a blocking wait logs it and polls again.
+ * re-read, a hold hand-back or no supervisor. Never throws for a poll error
+ * (house rule 1): a single ask reports it as broken, a blocking wait logs it
+ * and polls again.
  */
 export async function runGate(gate: GateDefinition, argv: string[], world: GateWorld): Promise<GateOutcome> {
+  const interval = pollSeconds(argv.find((arg) => !arg.startsWith("--")), gate.defaultPollSeconds);
+
   if (argv.includes("--once")) {
     let answer: PollAnswer;
     try {
-      answer = await gate.poll();
+      answer = await gate.poll({ once: true, poll: 1, intervalSeconds: interval });
     } catch (error) {
       return { kind: "broken", reason: messageOf(error) };
     }
     if (answer.kind === "idle") return { kind: "nothing", reason: answer.reason };
+    if (answer.kind === "hold-budget" || answer.kind === "hold-released") return holdOutcome(answer, 1);
     return answer;
   }
 
-  const interval = pollSeconds(argv.find((arg) => !arg.startsWith("--")), gate.defaultPollSeconds);
   const { waitingSince, firstPoll } = gateResume(world.env, world.now());
   const pid = supervisorPidFrom(world.env, world.ppid);
   const slice = controlSliceSeconds(world.env.RALPH_CONTROL_POLL_SECONDS);
@@ -322,14 +359,16 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
   for (let count = firstPoll; ; count++) {
     let answer: PollAnswer;
     try {
-      answer = await gate.poll();
+      answer = await gate.poll({ once: false, poll: count, intervalSeconds: interval });
     } catch (error) {
       // A failed read is one bad poll, not the end of an overnight wait.
       answer = { kind: "idle", reason: `the poll failed: ${firstLine(messageOf(error))}` };
     }
+    // A hold hand-back ends the wait at once: no waiting line, no sleep.
+    if (answer.kind === "hold-budget" || answer.kind === "hold-released") return holdOutcome(answer, count);
     if (answer.kind !== "idle") return answer;
     const wait = answer.waitSeconds ?? interval;
-    world.out(waitingLine(gate.name, answer.reason, { poll: count, waitingSince, now: world.now(), waitSeconds: wait }));
+    world.out(runnerWaitingLine(gate.name, answer.reason, { poll: count, waitingSince, now: world.now(), waitSeconds: wait }));
     // No sleep before this hand-back: the supervisor re-reads its unread
     // secrets, then sleeps what is left of `wait` itself.
     if (secretRereadDue(world.env, count)) return { kind: "secret-reread", waitSeconds: wait, poll: count };
@@ -359,12 +398,16 @@ export function outcomeLine(name: string, outcome: GateOutcome): string {
       return `${name}: supervisor ${outcome.pid} is gone — stopping.`;
     case "secret-reread":
       return secretRereadLine(name, outcome.waitSeconds, outcome.poll);
+    case "hold-budget":
+      return `${name}: hold budget spent — ${outcome.held} — after poll ${outcome.poll}`;
+    case "hold-released":
+      return `${name}: hold released — ${outcome.reason}`;
   }
 }
 
 /**
  * The exit status `ralph.sh` reads: 0 hands back (work, or a reason to return
- * to the supervisor), 1 is a single ask's "nothing", 2 a broken gate.
+ * to the supervisor, a hold hand-back among them), 1 is a single ask's "nothing", 2 a broken gate.
  */
 export function exitStatus(outcome: GateOutcome): number {
   if (outcome.kind === "nothing") return 1;
@@ -420,6 +463,14 @@ export function outcomeFileText(name: string, outcome: GateOutcome): string | nu
     case "secret-reread":
       // Rounded as `secretRereadLine` rounds it, so file and line agree.
       lines.push("outcome=secret-reread", `wait=${Math.max(0, Math.round(outcome.waitSeconds))}`, `poll=${outcome.poll}`);
+      break;
+    // `ralph.sh` does not take these values yet and falls back to the last
+    // line, which words them as the coder's gate always has.
+    case "hold-budget":
+      lines.push("outcome=hold-budget", `reason=${oneLine(outcome.held)}`, `poll=${outcome.poll}`);
+      break;
+    case "hold-released":
+      lines.push("outcome=hold-released", `reason=${oneLine(outcome.reason)}`, `poll=${outcome.poll}`);
       break;
   }
   lines.push("end");
