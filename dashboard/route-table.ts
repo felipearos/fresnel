@@ -565,11 +565,11 @@ const ROWS = [
   answers<{ progress: AddProgressView | null }>()(localOnly("project", "GET", "/api/agents/progress")),
   // The verifier's rules are read off the machine's base branch and its POST
   // opens a PR there, so neither is in the snapshot nor relayed
-  // (agents-routes.ts VERIFIER_PATH).
+  // (agents-roster-group.ts).
   answers<VerifierView>()(localOnly("project", "GET", "/api/agents/verifier")),
   answers<ProposeVerifierResult>()(localOnly("project", "POST", "/api/agents/verifier")),
   // The sentinel's rules form likewise: read off the machine's base branch,
-  // and its POST opens a PR there (agents-routes.ts SENTINEL_PATH). Only the
+  // and its POST opens a PR there (agents-roster-group.ts). Only the
   // panel's GET /api/sentinel is relayed.
   answers<SentinelView>()(localOnly("project", "GET", "/api/agents/sentinel")),
   answers<ProposeSentinelResult>()(localOnly("project", "POST", "/api/agents/sentinel")),
@@ -648,7 +648,7 @@ const ROWS = [
   // relayed, so the remote page offers no File ticket.
   answers<LearningFiledView>()(localOnly("project", "POST", "/api/learnings/file")),
 
-  // Read off the machine's GitHub CLI (agents-routes.ts LABELS_PATH), so it is
+  // Read off the machine's GitHub CLI (agents-roster-group.ts), so it is
   // neither in the snapshot nor relayed.
   answers<LabelsView>()(localOnly("project", "GET", "/api/labels")),
   // One PR in full and its patch, for the side panel's PR tab

@@ -6,6 +6,7 @@ import { localWorld, type LocalWorldDeps } from "./local-world";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import { pullDetailGroup } from "./pull-detail-group";
 import { agentsGroup } from "./agents-group";
+import { agentsRosterGroup } from "./agents-roster-group";
 import { automationsGroup } from "./automations-group";
 import { chatGroup, type ChatGroupDeps } from "./chat-group";
 import { claudeAccountsGroup } from "./claude-accounts-group";
@@ -295,6 +296,7 @@ describe("the local world", () => {
       ...Object.keys(outputGroup(reads.output)),
       ...Object.keys(lifecycleGroup(lifecycle)),
       ...Object.keys(evalsGroup(evals)),
+      ...Object.keys(agentsRosterGroup(undefined, undefined)),
     ];
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys.sort()).toEqual(ROUTE_TABLE.map(routeIdOf).sort());

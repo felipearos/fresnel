@@ -6,6 +6,7 @@
  * registry's `RouteWorld`, so a row no group decides is a compile error here.
  */
 import { agentsGroup } from "./agents-group";
+import { agentsRosterGroup, type AgentsRosterDeps, type ProjectRemovalDeps } from "./agents-roster-group";
 import { automationsGroup } from "./automations-group";
 import { chatGroup, type ChatContext, type ChatGroupDeps } from "./chat-group";
 import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
@@ -60,6 +61,8 @@ export interface LocalWorldDeps {
   output?: OutputGroupDeps;
   lifecycle?: LifecycleGroupDeps;
   evals?: EvalsAdapter;
+  agentsRoster?: AgentsRosterDeps;
+  projectRemoval?: ProjectRemovalDeps;
 }
 
 /** What every local handler is called with: the HTTP request, for its body (a write row reads it) and its abort signal. */
@@ -92,6 +95,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...hostSettingsGroup,
     ...automationsGroup,
     ...pullDetailGroup(deps.pullDetail),
+    ...agentsRosterGroup(deps.agentsRoster, deps.projectRemoval),
     ...remoteOnlyGroup,
   };
 }
