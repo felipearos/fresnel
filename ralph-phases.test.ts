@@ -735,7 +735,7 @@ describe('resuming an interrupted ticket', () => {
     expect(turns(unclaimed)[0]).not.toContain('# Resuming');
   });
 
-  it("uses the ledger for Stop now's interrupted ticket, without asking the tracker", () => {
+  it("uses the ledger for Stop now's interrupted ticket when no other loop holds it", () => {
     const work = scratchWorktree();
     interrupted(work, 42);
     const run = runSupervisor(work, ['1'], {
@@ -757,6 +757,49 @@ describe('resuming an interrupted ticket', () => {
     expect(bare.status, bare.stdout).toBe(0);
     expect(turns(bare)[0]).not.toContain('# Resuming');
     expect(bare.stdout).toContain('#42 is not resumed from its phase ledger — #42 has no phase ledger');
+  });
+
+  it('does not resume a ticket another loop claimed while this one was stopped', () => {
+    const work = scratchWorktree();
+    interrupted(work, 42);
+    const run = runSupervisor(work, ['1'], {
+      RALPH_RESUME_WORK: '1',
+      RALPH_RESUME_ISSUE: '42',
+      FAKE_BRANCH: BRANCH,
+      FAKE_RESUME_HOLDER: 'held\tremo\t#42 carries remo-wip with a live lease',
+      FAKE_SIGIL: '<ralph>COMPLETE</ralph>',
+    });
+    expect(run.status, run.stdout).toBe(0);
+    expect(run.argv.some((line) => line.includes('resume-holder.ts 42'))).toBe(true);
+    // The resume is dropped before the ledger is even read: the session is the
+    // whole prompt, on whatever the gate answered.
+    expect(run.argv.some((line) => line.includes('phase-prompt.ts resume'))).toBe(false);
+    expect(turns(run)).toHaveLength(1);
+    expect(turns(run)[0]).not.toContain('# Resuming');
+    expect(turns(run)[0]).toContain('rendered:a stub prompt');
+    expect(run.stdout).toContain("Resume work drops #42 — #42 carries remo-wip with a live lease; iteration 1 goes by the gate's answer instead.");
+    const start = records(run).find((line) => line.includes('--event iteration-start'))!;
+    expect(start).toContain('--phase select');
+    expect(start).not.toContain('--resumed-at');
+  });
+
+  it.each([
+    ['fails', { FAKE_RESUME_HOLDER_EXIT: '1' }],
+    ['answers nothing it knows', { FAKE_RESUME_HOLDER: 'maybe' }],
+    ['says free', { FAKE_RESUME_HOLDER: 'free' }],
+  ])('resumes as before when the holder check %s', (_name, env) => {
+    const work = scratchWorktree();
+    interrupted(work, 42);
+    const run = runSupervisor(work, ['1'], {
+      RALPH_RESUME_WORK: '1',
+      RALPH_RESUME_ISSUE: '42',
+      FAKE_BRANCH: BRANCH,
+      FAKE_SIGIL: '<ralph>COMPLETE</ralph>',
+      ...env,
+    });
+    expect(run.status, run.stdout).toBe(0);
+    expect(turns(run)[0]).toContain('# Resuming #42 at the `review` phase');
+    expect(run.stdout).not.toContain('Resume work drops');
   });
 
   it('records the branch and head each boundary finished on', () => {
