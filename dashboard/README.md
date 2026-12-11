@@ -3552,8 +3552,8 @@ history (`/api/loops/<loop>/history`) and the read mark (`POST
 served, so they answer the generic 404. `projects-group.ts` (#355), given
 the registry's reads, answers the two top-level reads, `/api/projects` and
 `/api/projects/health`; `createHandler` dispatches them with the registry's
-global scope once it has read the registry, before any project is chosen. A read group with no dependency (no
-`usage`, `stream` or `output` given) does not serve its rows, so they answer
+global scope once it has read the registry, before any project is chosen.
+A read group with no dependency (no `usage`, `stream` or `output` given) does not serve its rows, so they answer
 the generic 404; a non-GET on a read's path is still the 405. The kept
 runtime read (`kept`, `readFresh`, `read`, the `forget` on writes) stays in
 `createProjectHandler`, which hands `read` and `dashboard` to the groups, so

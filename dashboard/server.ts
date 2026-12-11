@@ -414,8 +414,8 @@ const json = (body: unknown, status = 200): Response =>
 
 /**
  * The reads that answer in the chain's readable (indented) format, as the
- * inline block (#354) and `records-routes.ts` (#355) wrote them before they
- * moved to their groups, refusals included. The overview (`GET /api/loops`) is the page's most frequent read
+ * inline block (#354) and the records' chain handler (#355) wrote them before
+ * they moved to their groups, refusals included. The overview (`GET /api/loops`) is the page's most frequent read
  * and stays compact (#67); every other registry read is compact (#351).
  */
 const READABLE_READS: ReadonlySet<RouteId> = new Set<RouteId>([
@@ -1172,7 +1172,9 @@ export function createHandler({
     });
     const globalMatch = matchRoute(pathname, "global", (entry) => typeof global[routeIdOf(entry)] === "function");
     if (globalMatch !== null) {
-      // Both reads are GET-only, as their inline branches were.
+      // Both reads are GET-only, as their inline branches were. Answered here,
+      // not by the dispatcher, whose plain-text 405 the JSON writer below
+      // would otherwise quote as a string.
       if (!globalMatch.rows.some((entry) => entry.method === request.method)) return getOnly();
       const dispatched = await dispatchRoute(global, {
         method: request.method,
