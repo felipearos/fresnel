@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ControlResult, DashboardOverview, PullDetailView } from "./contracts";
 import {
-  FALL_THROUGH,
   NOT_SERVED,
   ROUTE_TABLE,
   dispatchRoute,
@@ -9,12 +8,21 @@ import {
   type NotJson,
   type RouteId,
   type RouteIdOfKind,
+  type RouteRequest,
   type RouteResponse,
   type RouteWorld,
 } from "./route-table";
 
+/**
+ * A handler for any row, which answers what the dispatcher handed it. Its body
+ * is no row's own type, so `worldOf` casts it and the worlds built on it stay typed.
+ */
+const HANDLED = ({ row, params, loop }: Pick<RouteRequest<unknown>, "row" | "params" | "loop">) => ({
+  body: { row: routeIdOf(row), params, loop },
+});
+
 /** Every row of the real table decided the same way, to override a few. */
-const worldOf = (decision: typeof FALL_THROUGH | typeof NOT_SERVED): RouteWorld<{ who: string }> =>
+const worldOf = (decision: typeof HANDLED | typeof NOT_SERVED): RouteWorld<{ who: string }> =>
   Object.fromEntries(ROUTE_TABLE.map((entry) => [routeIdOf(entry), decision])) as RouteWorld<{ who: string }>;
 
 const request = (method: string, unscopedPath: string, search = "", scope: "global" | "project" = "project") => ({
@@ -67,7 +75,7 @@ describe("dispatchRoute", () => {
   it("hands a handler's raw Response back as it is", async () => {
     const response = new Response("raw body", { status: 203 });
     const world: RouteWorld<{ who: string }> = {
-      ...worldOf(FALL_THROUGH),
+      ...worldOf(HANDLED),
       "GET /api/stream": () => ({ raw: response }),
     };
     const result = await dispatchRoute(world, request("GET", "/api/stream"));
@@ -78,7 +86,7 @@ describe("dispatchRoute", () => {
 
   it("decodes segments and resolves the loop from the path", async () => {
     const world: RouteWorld<{ who: string }> = {
-      ...worldOf(FALL_THROUGH),
+      ...worldOf(HANDLED),
       // The output row is not JSON, so the handler answers a string.
       "GET /api/loops/<loop>/output": ({ params, loop }) => ({ body: JSON.stringify({ params, loop }) }),
     };
@@ -87,26 +95,15 @@ describe("dispatchRoute", () => {
   });
 
   it("resolves the loop from the query on a `?loop=` row", async () => {
-    const result = await dispatchRoute(worldOf(FALL_THROUGH), request("GET", "/api/lineup", "loop=rico"));
-    expect(result).toMatchObject({ kind: "fall-through", loop: "rico", params: {} });
-    if (result.kind !== "fall-through") throw new Error("expected fall-through");
-    expect(routeIdOf(result.row)).toBe("GET /api/lineup");
-  });
-
-  it("returns a fall-through decision as a fall-through, not an answer", async () => {
-    const result = await dispatchRoute(worldOf(FALL_THROUGH), request("GET", "/api/loops/x/history"));
-    expect(result.kind).toBe("fall-through");
-    if (result.kind !== "fall-through") throw new Error("expected fall-through");
-    expect(routeIdOf(result.row)).toBe("GET /api/loops/<loop>/history");
-    expect(result.params).toEqual({ loop: "x" });
-    expect(result.loop).toBe("x");
+    const result = await dispatchRoute(worldOf(HANDLED), request("GET", "/api/lineup", "loop=rico"));
+    expect(result).toEqual({ kind: "answer", status: 200, headers: {}, body: { row: "GET /api/lineup", params: {}, loop: "rico" } });
   });
 
   it("answers 405 with the path's kept methods in table order", async () => {
-    const all = await dispatchRoute(worldOf(FALL_THROUGH), request("PUT", "/api/chat/abc"));
+    const all = await dispatchRoute(worldOf(HANDLED), request("PUT", "/api/chat/abc"));
     expect(all).toEqual({ kind: "answer", status: 405, headers: { allow: "GET, DELETE" }, body: "method not allowed" });
     // A row the world does not serve drops out of `allow`, and its method is a 405 too.
-    const world: RouteWorld<{ who: string }> = { ...worldOf(FALL_THROUGH), "DELETE /api/chat/<id>": NOT_SERVED };
+    const world: RouteWorld<{ who: string }> = { ...worldOf(HANDLED), "DELETE /api/chat/<id>": NOT_SERVED };
     const kept = await dispatchRoute(world, request("DELETE", "/api/chat/abc"));
     expect(kept).toEqual({ kind: "answer", status: 405, headers: { allow: "GET" }, body: "method not allowed" });
   });
@@ -115,12 +112,12 @@ describe("dispatchRoute", () => {
     const result = await dispatchRoute(worldOf(NOT_SERVED), request("GET", "/api/loops/%E0%A4%A/output"));
     expect(result).toEqual({ kind: "not-found" });
     // On a served path the decoder's error reaches the caller, as matchRoute throws it.
-    await expect(dispatchRoute(worldOf(FALL_THROUGH), request("GET", "/api/loops/%E0%A4%A/output"))).rejects.toThrow(URIError);
+    await expect(dispatchRoute(worldOf(HANDLED), request("GET", "/api/loops/%E0%A4%A/output"))).rejects.toThrow(URIError);
   });
 
   it("answers not-found for a path no row matches, and keeps scopes apart", async () => {
-    expect(await dispatchRoute(worldOf(FALL_THROUGH), request("GET", "/api/nope"))).toEqual({ kind: "not-found" });
-    expect(await dispatchRoute(worldOf(FALL_THROUGH), request("GET", "/api/dashboard", "", "global"))).toEqual({ kind: "not-found" });
+    expect(await dispatchRoute(worldOf(HANDLED), request("GET", "/api/nope"))).toEqual({ kind: "not-found" });
+    expect(await dispatchRoute(worldOf(HANDLED), request("GET", "/api/dashboard", "", "global"))).toEqual({ kind: "not-found" });
   });
 
   it("calls the handler with the world's context and defaults the status to 200", async () => {
@@ -216,11 +213,11 @@ describe("dispatchRoute", () => {
 
 describe("RouteWorld at compile time", () => {
   it("refuses a world missing a row and a row's wrong body", () => {
-    const { "GET /api/pull": _dropped, ...missing } = worldOf(FALL_THROUGH);
+    const { "GET /api/pull": _dropped, ...missing } = worldOf(HANDLED);
     // @ts-expect-error -- "GET /api/pull" has no decision
     const incomplete: RouteWorld<{ who: string }> = missing;
     const wrongBody: RouteWorld<{ who: string }> = {
-      ...worldOf(FALL_THROUGH),
+      ...worldOf(HANDLED),
       // @ts-expect-error -- GET /api/pull answers a PullDetailView
       "GET /api/pull": () => ({ body: { nope: 1 } }),
       // @ts-expect-error -- GET /api/pull/diff answers a PullDiffView
@@ -236,9 +233,9 @@ describe("RouteWorld at compile time", () => {
 
 describe("a world built at runtime", () => {
   it("reads a row it lacks as not served, not as a crash", async () => {
-    const { "GET /api/pull": _dropped, ...rest } = worldOf(FALL_THROUGH);
+    const { "GET /api/pull": _dropped, ...rest } = worldOf(HANDLED);
     const partial = rest as unknown as RouteWorld<{ who: string }>;
     expect(await dispatchRoute(partial, request("GET", "/api/pull"))).toEqual({ kind: "not-found" });
-    expect(_dropped).toBe(FALL_THROUGH);
+    expect(_dropped).toBe(HANDLED);
   });
 });

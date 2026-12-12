@@ -15,10 +15,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ChatSessions, type ChatEvent } from "./chat";
-import { CHAT_PATH, evidenceOf } from "./chat-group";
+import { evidenceOf } from "./chat-group";
 import { coderRoster, type Dashboard, type JournalEntryView, type RuntimeSnapshot, type StuckReason } from "./contracts";
 import { createHandler } from "./server";
 import { subprocessSuite } from "../test-support/test-timeouts";
+
+const CHAT_PATH = "/api/chat";
 
 subprocessSuite("runs chat routes over real child processes");
 

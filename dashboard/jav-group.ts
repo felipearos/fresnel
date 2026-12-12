@@ -3,8 +3,7 @@
  * `POST /api/jav/save` validates and writes it, over the Jav adapter. The
  * candidate is judged by `models/jav.ts`, and a refused one is a 400 carrying
  * every problem, with the file untouched. The dispatcher owns the path and
- * the 405. Without an adapter both rows are not served, so the server answers
- * its generic 404.
+ * the 405. Without an adapter both rows are not served.
  */
 import type { LocalContext } from "./local-world";
 import type { JavAdapter } from "./jav-adapter";

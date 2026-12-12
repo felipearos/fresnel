@@ -9,7 +9,7 @@
  * not that shape, or a zone the runtime does not know, is a 400 in the same
  * `{ error, message }` body the other routes answer; a write the disk refused
  * is a 500. The dispatcher owns the path and the 405. Without the server's
- * environment both rows are not served, so the server answers its generic 404.
+ * environment both rows are not served.
  */
 import type { LocalContext } from "./local-world";
 import type { Env, HostSettingsRequest } from "./contracts";

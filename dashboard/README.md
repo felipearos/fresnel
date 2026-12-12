@@ -2239,8 +2239,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   405. The handler validates the request (loop, action, `issue`'s type, the
   server-enforced confirmation for stop, abandon and release), resolves the
   loop to its checkout, calls `dispatch`, and answers the result, or a
-  refusal as `{ error, message }`. Without controls configured the row falls
-  through. It is also the home of `targetFor`, `ControlTarget` and
+  refusal as `{ error, message }`. Without controls configured the row is not
+  served. It is also the home of `targetFor`, `ControlTarget` and
   `ControlsFactory`, which the lifecycle, doctor, chat and records routes
   resolve a loop through. No control logic and no CLI names.
 - `dashboard-group.ts` — the dashboard read and its projections in the route
@@ -2298,9 +2298,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   #366): its parsers, Fix checks, Stop & fix and the handback, and
   `evidenceOf` — the block record, ticket and journal off the dashboard
   snapshot the page is drawn from. Unknown project, loop and chat id are each
-  refused by the mechanism that already owns them. `HANDBACK_PATH` stays here
-  for `server.ts`, which runs the readiness gate on the handback ahead of the
-  registry, since the handback ends in a start.
+  refused by the mechanism that already owns them. The handback ends in a
+  start, so its row is marked `needsReadyProject`.
 - `server.ts` — a thin HTTP adapter: parse the request, call the aggregation,
   the control view or the control route, serialize. No projection logic, no
   subprocess. Its `main()` only reads the environment, builds the shell and
@@ -2375,13 +2374,13 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
     per project, and filing a learning over a
     canned filer that answers a made-up issue after about 600 ms, so the
     pending state shows and nothing is filed.
-  - **not previewed**, with its reason: the fall-through
+  - **not previewed**, with its reason: the
     `{ error: "not found" }` 404.
 
   The setup preview mode (`RALPH_PREVIEW_SETUP=1`), the lineup hand-off
   (`isLineupPath`, answered unscoped by the lineup editor), the shell pages,
   the build version route and the assets are answered before the registry.
-  The preview imports no route module. Its canned commands change the
+  Its canned commands change the
   in-memory loops the next read derives from, and nudge the router's
   change-stream hub, since no file moves: `/api/stream` is served from the
   same composed snapshot, so Approve reaches the sidebar in about a second.
@@ -2408,8 +2407,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `preview-decisions.ts` — the shape of the preview's decisions: `COMPOSED`,
   `notPreviewed(reason)`, the `PreviewDecisions` type that requires a key for
   every `RouteId`, `decisionKind`, and `previewWorld`, which turns the
-  decisions into the `RouteWorld` the dispatcher reads (composed and
-  not-previewed rows both fall through to the preview). It imports only
+  decisions into the `RouteWorld` the dispatcher reads (a composed row is a
+  handler that forwards, a not-previewed one a refusal with the 404). It imports only
   `route-table.ts`.
 - `dev.ts` — `bun run dashboard:dev` serves `ui/` from source under Vite's
   dev server, with hot module replacement, so a UI edit shows up in place
@@ -3157,15 +3156,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `/api/sentinel`) and `POST /api/projects/remove` as route registry
   handlers (#359): validate, call `agents.ts`, answer its typed result. A
   `ControlRouteError` becomes a refusal carrying its name and message.
-  Without the agents adapter every roster row falls through, as does a new
-  agent's start without a lifecycle and the removal without a registry.
+  Without the agents adapter no roster row is served, nor is a new agent's
+  start without a lifecycle or the removal without a registry.
   `agents-roster-group.test.ts` asks the composed `createHandler` for them.
 - `settings-group.ts` — the Settings rows (`/api/settings*` and
   `GET /api/reviewer`) as route registry handlers (#360): validate, call
   `agents.ts`, `settings.ts`, the gate runner or the worktree cleanup, answer
   the typed result; a `ControlRouteError` becomes a refusal. Without the
-  agents adapter every Settings row falls through, as do the gate rows
-  without a gate runner and the worktrees folder rows without a registry.
+  agents adapter no Settings row is served, nor are the gate rows without a
+  gate runner or the worktrees folder rows without a registry.
   It also holds `AgentsFactory`, what `server.ts` is handed to build agent
   dispatch per request. `gate-run-routes.test.ts` and
   `settings-reads-routes.test.ts` ask the composed `createHandler` for them.
@@ -3363,7 +3362,7 @@ killed with `kill -9`.
   restart and Stop now confirmations), resolves the loop to its checkout,
   calls `start`, `restartToApply`, `stopNow`, `resumeWork` or `readCheckout`,
   and answers the result, or a refusal as `{ error, message }`. Without a
-  lifecycle factory its rows fall through, and so does Stop now without an
+  lifecycle factory its rows are not served, nor is Stop now without an
   interrupt factory. It is also the home of `LifecycleFactory`,
   `InterruptFactory` and `GatedStart`. It names no command, flag or
   environment variable. The server sets Bun's idle timeout to its
@@ -3421,6 +3420,123 @@ tick. The watchdog follows the reconciler's off switch:
 proves the restart dedupe and the plugin delivery with the real
 `loop/push-notification.ts`.
 
+### The route registry
+
+`route-table.ts` is the one list of the dashboard's HTTP routes: a row per
+method and path, with its policy (a snapshot, a projection of one, a relayed
+command, local-only, the output or change stream, remote-only) and the type it
+answers. Each row has a `"<METHOD> <path>"` identity (`RouteId`, a closed
+union). A surface describes itself as a decision for every identity, and the
+compiler refuses one that leaves a row out. There are four adapters:
+
+| Adapter | Where its decisions are | A decision is |
+| --- | --- | --- |
+| The local server | `local-world.ts`, built from the feature groups (`*-group.ts`) | a handler, or `NOT_SERVED` |
+| The design preview | `preview.ts`, in the shape of `preview-decisions.ts` | canned, `COMPOSED`, or `notPreviewed(reason)` |
+| The demo | `demo/decisions.ts` | a handler, or a refusal with the visitor's reason |
+| The hosted function | `remote/handler.ts` | derived from the row's policy; a remote-only row by its own handler |
+
+`dispatchRoute` answers one request from a `RouteWorld`: it matches the path,
+decodes its segments, resolves the loop, and answers the 405 with `allow` in
+table order. Rows the world does not serve are dropped before any segment is
+decoded. A handler answers its row's body type, a raw `Response`
+(`{ raw }`, for a stream or a stored gzip snapshot) handed back as it is, or a
+refusal (`{ status, error, message?, extra? }`) sent as
+`{ error, message, ...extra }`. The demo matches its rows itself, since its
+refusals carry a reason.
+
+**To add a route:**
+
+1. Add one row to `ROWS` in `route-table.ts`, with `answers<T>()` naming its
+   response type. Mark it `needsReadyProject` if it ends in a loop start.
+2. Write its handler in the feature's `*-group.ts`, and a `NOT_SERVED` for it
+   where the group's dependency is absent. A new feature is a new group,
+   spread in `localWorld`, with its dependency in `LocalWorldDeps` and handed
+   over by `createProjectHandler` (or by `createHandler`, for a top-level row).
+3. Decide it in the preview (`preview.ts`) and in the demo (a handler in one
+   of the maps `demo/decisions.ts` spreads, or a refusal). The hosted function
+   needs a handler only for a remote-only row.
+4. Pin any new command line, and a new module's imports, in
+   `read-only.test.ts`, which also lists the paths that must stay local-only
+   or relayed.
+5. If the route brings a new state of the page, add an example to the demo's
+   `kitchen-sink` project (`demo/showcase.ts`).
+
+The typecheck fails, naming the row, until the local server, the preview and
+the demo have decided it.
+
+A row's response type is the one statement of what a path answers (#299). It
+is the type the local server serialises for that path; a row that no `answers`
+names does not compile, and a derived row's projection is checked against its
+row's type (`ProjectionBody`). The page's reads (`ui/reads.ts`) name no
+contract type of their own: each is `ReadTarget<RouteResponse<"GET …">>` for
+the row of the URL it reads, so a row whose type drifts from what the page
+expects fails the page's typecheck. A row that does not answer JSON (the
+change stream, a loop's output, the eval patch's diff, the chat rows that
+answer no body) is typed `NotJson`. The registry takes the lineup's types from
+`lineup/contracts.ts` (a leaf, imported for its types only so none of its
+runtime code reaches the bundles), the one import outside the dashboard's
+contracts, parser leaf and overview projection it may reach.
+
+On the local server:
+
+- **Where nothing serves the path**, a read is the generic 404
+  `{ "error": "not found" }` and a write a 405 with `allow: GET`. That is an
+  unknown path, a remote-only row, and a row whose group's dependency is not
+  configured. A write to a path with a malformed escape is refused the same
+  way.
+- **The readiness gate** runs before the registry. On a project that is not
+  set up, a row marked `needsReadyProject` (Start, Restart, Resume work, the
+  agent start, the chat's handback) is refused (`refuseUnlessReady`: a 503
+  `ProjectStatusUnknown` or a 409 `ProjectNotReady`) before its handler runs
+  (#357). A read that fails on such a project is explained as
+  `ProjectNotReady` too.
+- **Top-level rows** are asked in two worlds by `createHandler`. The host
+  settings come first, from the server's own environment, so an unreadable or
+  malformed `projects.json` takes down only the rest. Once the project list is
+  read, a second world answers the projects' list and health, adding and
+  removing a project, the folder picker, the repository list, the sources and
+  the automations. Everything else is a project's, answered by
+  `createProjectHandler`.
+- **The kept runtime read** (`kept`, `readFresh`, `read`, the `forget` on
+  writes) stays in `createProjectHandler`, which hands `read` and `dashboard`
+  to the groups, so no group keeps a snapshot of its own.
+- **The format**: a write's answer is indented, since the relay hands the
+  remote page the local command's answer byte for byte. A read is compact,
+  except those `server.ts` names in `READABLE_READS`; the overview
+  (`/api/loops`), the page's most frequent read, is compact (#67).
+- **The lineup** rows hand the request to the editor's own handler
+  (`lineup/server.ts`). A lineup request the table has no row for, an
+  off-table `/api/lineup/*` sub-path or a method its path does not serve, goes
+  to the editor before the registry, so the editor answers its own 404 or 405.
+- **The intake's metrics and session** rows are remote-only by policy but have
+  local handlers, because the bridge collects the metrics from the local
+  server.
+
+`route-registry.test.ts` pins the identities and the dispatcher; its
+`@ts-expect-error` lines are the compile-time fixture: a world missing a row,
+or a handler answering the wrong body, does not typecheck.
+`route-table.test.ts` pins the policy: the intake rows, the relayed commands
+against the contract's command kinds, the bridge's lists, matching and
+decoding, the projections and the import graph. `route-coverage.test.ts`
+walks the registry and asks the composed server for every row but the
+remote-only ones, and pins what an unserved path answers.
+`local-world.test.ts` pins that each row belongs to exactly one group, and that
+with every dependency given only the remote-only group's rows are not served;
+`lineup-group.test.ts` that every route of the editor has a row. Each group's
+own suite drives its rows through `createHandler`.
+
+The remote dashboard's hosted function (`remote/handler.ts`) is a registry
+adapter too (#300). Its world decides every row from the row's policy: a
+snapshot is read from the store, a derived row projected, a command relayed,
+a local-only row a 403, the output withheld and the stream unavailable. The
+hosted-only rows are answered from a mapping keyed by
+`RouteIdOfKind<"remote-only">`, so a new one without a handler fails to
+compile. The intake surface and the unconfigured
+function decide their few rows and `NOT_SERVED` for the rest, so the
+dispatcher drops the others before decoding. Their answers are raw
+(`{ raw: Response }`).
+
 ## Tests
 
 ```bash
@@ -3476,181 +3592,3 @@ place: the `executor:` dependency it hands `composeServer`. `compose.ts`, the
 composition, takes the port's `Executor` type alone, binds each executor it is
 given once, and names it after that only as an adapter factory's `exec:`. The route, lifecycle, dispatch, doctor and
 reconcile suites script their executor with `recording-executor.ts` too.
-
-`route-coverage.test.ts` also records how every row of `ROUTE_TABLE`
-(remote-only rows too) answers GET, POST and DELETE on the local server over
-stub dependencies: the status, the `allow` and `content-type` headers, and
-the `error` field of a JSON refusal (its name, or the sentence the few routes
-that put one there send), never its `message`. The baseline,
-`route-baseline.json`, pins the layer the route registry's dispatcher takes
-over — method checks, `allow`, body and query validation, not-found answers —
-and every run fails naming the row, method and fact that changed. It is
-generated from the table, never typed by hand: regenerate it with
-`ROUTE_BASELINE=update bun x vitest run dashboard/route-coverage.test.ts`; a
-plain run never rewrites it, and fails when it is missing. It is temporary
-scaffolding for the route registry migration (#296), deleted when that
-migration's contract step lands.
-
-`route-registry.test.ts` pins the route registry `route-table.ts` grows into
-(#349): each row's `"<METHOD> <path>"` identity (`RouteId`, a closed union),
-the body type a row answers with (`RouteResponse`, or `NotJson` for the
-change stream, a loop's output stream, the eval patch's diff and the chat
-rows that answer no body), and `dispatchRoute`,
-which answers one request from a `RouteWorld` (a handler, `NOT_SERVED` or
-`FALL_THROUGH` for every identity): matching, segment decoding, loop
-resolution, the 405 with its `allow` header in table order, unserved rows
-dropped before any segment is decoded, a fall-through the caller tells
-apart from an answer, and a raw answer (`RouteRaw`, `{ raw: Response }`)
-handed back as it is, for a row whose answer is not a JSON body (a stream,
-a stored gzip snapshot). The brand also carries each row's policy kind, so
-`RouteIdOfKind<"remote-only">` is exactly the remote-only rows. Its
-`@ts-expect-error` lines are the compile-time fixture: a world missing a row,
-or a handler answering the wrong body, does not typecheck.
-
-A row that ends in a loop start carries `needsReadyProject` (#357): Start,
-Restart, Resume work, the agent start and the chat's handback; Stop now and
-the checkout read do not. The local server reads the mark and, on a project
-that is not set up, refuses a marked row (`refuseUnlessReady`: a 503
-`ProjectStatusUnknown` or a 409 `ProjectNotReady`) before its handler, the
-chain or the registry's "not configured" 404 runs.
-
-A row's response type is the one statement of what a path answers (#299).
-Every row names it with `answers<T>()`, the type the local server serialises
-for that path; a row the row helpers build but no `answers` names does not
-compile, and a derived row's projection is checked against its row's type
-(`ProjectionBody`). The page's reads (`ui/reads.ts`) name no contract type of
-their own: each is `ReadTarget<RouteResponse<"GET …">>` for the row of the URL
-it reads, so a row whose type drifts from what the page expects fails the
-page's typecheck. The registry takes the lineup's types from
-`lineup/contracts.ts` (a leaf, imported for its types only so none of its
-runtime code reaches the bundles), the one import outside the
-dashboard's contracts, parser leaf and overview projection it may reach.
-
-The local server is one world of that registry (#350). `local-world.ts`
-builds its `RouteWorld` from feature groups, one module per feature beside
-that feature's adapter or route module (`pull-detail-group.ts`,
-`evals-group.ts`, `agents-roster-group.ts`, `settings-group.ts`, `jav-group.ts`,
-`projects-group.ts`, `remote-only-group.ts`, …), so each later migration edits
-its own file. A
-group gives each of its rows one decision: a handler, `NOT_SERVED` (on rows
-the hosted function alone serves, and on a group's rows whose own dependency
-is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
-Every row is still on the chain except the PR tab's two reads, the Evals
-tab's reads and writes, the control command (`control-group.ts`, #356), the
-lifecycle rows (`lifecycle-group.ts`, #357), seven small per-project features (#351),
-the project's reads (#354), the records and the projects' two top-level reads
-(#355), the host settings, the intake reads and the lineup's rows (#352),
-every onboarding row (`onboarding-group.ts`, #306), the five automations rows
-(`automations-group.ts`, #306), the chat's eight rows, the agents roster's
-rows and the Settings rows. The evals feature group, `evals-group.ts` (#368),
-answers `GET /api/evals`, `/api/evals/patches`, `/api/evals/patch`,
-`/api/evals/set`, `/api/evals/set/case`, `/api/evals/suggestions`,
-`/api/evals/inbox` and `/api/evals/proposals` over `evals-adapter.ts`, and
-the tab's thirteen writes (#369), each parsing its body with the parser its
-row's relay uses; without an adapter it decides `NOT_SERVED` for all
-twenty-one rows. The seven small features are each a
-function of their one adapter: `ticket-detail-group.ts` (the ticket tab's
-read), `jav-group.ts` (the routing's read and save), `project-sleep-group.ts`
-(the project's sleep, read and set), `claude-accounts-group.ts` (the host's
-Claude accounts, read and changed), `connectors-group.ts` (the Connectors'
-read, test, save and remove), `learnings-file-group.ts` (filing a learning as
-a ticket) and `doctor-group.ts` (the plugin doctor, given the doctor factory
-and the dashboard read to resolve the loop). Each holds the request parser its
-module had, and decides `NOT_SERVED` for its rows when its dependency is not
-configured, so they answer the generic 404. The project's reads are answered
-by five groups: `dashboard-group.ts` (`/api/dashboard` and the overview,
-ownership, frontier and loop panel projected from it), `control-view-group.ts`
-(`/api/controls` and `/api/loops/<loop>/control`), `usage-group.ts`
-(`/api/usage`), `stream-group.ts` (`/api/stream`) and `output-group.ts`
-(`/api/loops/<loop>/output`). `records-group.ts` (#355), given the records
-factory and the dashboard read, answers the notification feeds
-(`/api/notifications`, `/api/loops/<loop>/notifications`), a loop's audit
-history (`/api/loops/<loop>/history`) and the read mark (`POST
-/api/notifications/read`); without the records configured its rows are not
-served, so they answer the generic 404. `projects-group.ts` (#355), given
-the registry's reads, answers the two top-level reads, `/api/projects` and
-`/api/projects/health`; `createHandler` dispatches them with the registry's
-global scope once it has read the registry, before any project is chosen.
-A read group with no dependency (no `usage`, `stream` or `output` given) does not serve its rows, so they answer
-the generic 404; a non-GET on a read's path is still the 405. The kept
-runtime read (`kept`, `readFresh`, `read`, the `forget` on writes) stays in
-`createProjectHandler`, which hands `read` and `dashboard` to the groups, so
-no group keeps a snapshot of its own. A read that fails on a project that is
-not set up is explained (`ProjectNotReady`) by the registry step itself,
-before the error reaches the handler's own catch. Three more groups are functions
-of a dependency the server holds (#352). `host-settings-group.ts` reads and
-writes the host's settings, given `hostSettingsEnv`. `createHandler`
-dispatches those two rows from a world built from the server's own
-dependencies alone, before it reads the project registry, so an unreadable
-or malformed `projects.json` takes down only the project-scoped rows.
-`intake-group.ts` answers the intake page's tickets, metrics and `local`
-session over the intake adapter. The metrics and session rows are
-hosted-only by policy, but the bridge collects the metrics from the local
-server, so a hosted-only row may carry a local handler. `lineup-group.ts`
-hands each lineup row to the editor's own handler (`lineup/server.ts`).
-A lineup request the table has no row for, an off-table `/api/lineup/*`
-sub-path or a method its path does not serve, goes to the editor before
-the registry, so the editor still answers its own 404 or 405. The chat
-feature group, `chat-group.ts` (#365, #366), answers start, read, close,
-turn, events, mode, Stop & fix and the handback through handlers, and no
-chat row falls through. The agents roster group, `agents-roster-group.ts`
-(#359), answers Add agent, Delete agent worktree, a new agent's Start and
-project removal. The Settings group, `settings-group.ts` (#360), answers the
-Settings page's overview, prompts, suggestions, the Reviewer panel, gate
-runs, the worktrees folder and its check and cleanup, and the project and
-connector proposals; its reads are compact, as every registry read is outside
-`READABLE_READS`. `createProjectHandler` asks the registry first, but only on
-a path a handler decides, so a path still on the chain never sees the
-dispatcher's 405 or a decoding error; everything else falls back to the
-existing `handle*Route` chain. The readiness gate runs before the registry
-on every row the route table marks `needsReadyProject` (#357), a new agent's
-Start among them. The top-level handler (`createHandler`) asks a world with
-the `global` scope the same way (`answerFromRegistry`), twice: first the host
-world above, which answers the host settings alone, before the registry is
-read; then, once the project list is read, the project list and health,
-project removal (only when both `agents` and `registry` are given), adding a
-project, the folder picker, the repository list, the sources and the
-automations. A failure in one of their handlers is answered as the server's
-failure response. A handler receives the request through the local world's context
-(`{ request }`), for its body and its abort signal, and answers its row's
-body type, a raw `Response` handed back as it is, or a refusal
-(`{ status, error, message?, extra? }`) sent as a JSON `{ error }`, or
-`{ error, message }` when it carries a message, with any `extra` fields after
-them. A write's answer is indented, as the chain's `json()`
-writes it, since the relay hands the remote page the local command's answer
-byte for byte. A read keeps the form it had on the chain: the project's
-reads moved in #354 are indented as `json()` wrote them, refusals included,
-except the overview (`/api/loops`), the page's most frequent read, which
-stays compact (#67); every other read is compact. `server.ts` names the
-indented reads in `READABLE_READS`. A group whose own dependency is
-missing decides one of two ways: the chat group (no `chats` given to
-`createHandler`), the seven small features' groups (no adapter for the
-project), the host settings' group (no `hostSettingsEnv`), the intake group
-(no intake adapter), the onboarding group (no `onboarding`) and the automations
-group (no `automations`) decide `NOT_SERVED`, and a path whose every row is not
-served answers the server's generic 404 `{ "error": "not found" }`; the PR
-group (no `pulls` for the project), the evals group (no `evals`), the
-control group (no controls), the roster group and the Settings group (no
-`agents`) and the lineup group (no editor mounted) fall through, as the chain
-skipped those routes.
-`local-world.test.ts` pins that every row is decided by exactly one group,
-and its `@ts-expect-error` shows the real mapping fails to compile with a
-row missing; `pull-detail-group.test.ts` asks the composed `createHandler`
-for both PR reads, `evals.test.ts` for the eval
-reads, `chat-group.test.ts` and `chat-create-routes.test.ts` drive the
-chat through it, `agents-roster-group.test.ts` the roster,
-`lineup-group.test.ts` the lineup's hand-off, and
-`onboarding-http.test.ts`, `project-routes.test.ts`,
-`folder-picker.test.ts`, `tracker-connect.test.ts` and
-`automations-group.test.ts` drive onboarding and the automations through it.
-
-The remote dashboard's hosted function (`remote/handler.ts`) is a registry
-adapter too (#300). Its world decides every row from the row's policy: a
-snapshot is read from the store, a derived row projected, a command relayed,
-a local-only row a 403, the output withheld and the stream unavailable. The
-hosted-only rows are answered from a mapping keyed by
-`RouteIdOfKind<"remote-only">`, so a new one without a handler fails to
-compile. The intake surface and the unconfigured
-function decide their few rows and `NOT_SERVED` for the rest, so the
-dispatcher drops the others before decoding. Their answers are raw
-(`{ raw: Response }`).

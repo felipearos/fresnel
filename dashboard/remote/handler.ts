@@ -796,8 +796,7 @@ type RemoteOnlyHandlers = { readonly [Id in RouteIdOfKind<"remote-only">]: Remot
 
 /**
  * A dispatch as a response. Every remote decision answers raw, so an
- * `answer` is the dispatcher's own 405; the remote world never falls through,
- * so a fall-through is a 404 only to stay total.
+ * `answer` is the dispatcher's own 405.
  */
 function responseOf(dispatched: RouteDispatch): Response {
   switch (dispatched.kind) {
@@ -807,7 +806,6 @@ function responseOf(dispatched: RouteDispatch): Response {
       const { status, headers, body } = dispatched;
       return typeof body === "string" ? new Response(body, { status, headers }) : json(body, status, headers);
     }
-    case "fall-through":
     case "not-found":
       return notFound();
   }

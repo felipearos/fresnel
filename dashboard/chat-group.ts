@@ -13,12 +13,11 @@
  *   POST   /api/chat/:id/handback      `{ draft: true }` → `{ draft }`, the agent's decision summary;
  *                                       `{ summary, confirm: true }` → Unblock & resume (`chat-handback.ts`)
  *
- * All eight rows are handlers, and no chat row falls through to the chain.
+ * All eight rows are handlers.
  * The dispatcher owns the path, the 405 and the decoded chat id; a handler
  * reads the body or the query and answers. A `ChatError` or
  * `ControlRouteError` thrown on the way is the refusal it names,
- * `{ error, message }`. Without the chat's deps the eight rows are not served,
- * so the server answers its generic 404.
+ * `{ error, message }`. Without the chat's deps the eight rows are not served.
  *
  * The turn route answers 202 rather than the answer itself: a turn takes as
  * long as a model does, and a request held open for it would be
@@ -49,10 +48,6 @@ import type { ChatEvidence } from "./chat-seed";
 import { targetFor } from "./control-group";
 import { CONNECTOR_SLOTS, connectorAppName, isConnectorSlot, type ConnectorSlot } from "./chat-connector-seed";
 import { NOT_SERVED, type RouteRefusal, type RouteWorld } from "./route-table";
-
-export const CHAT_PATH = "/api/chat";
-/** Unblock & resume starts a loop, so `server.ts` gates it on a ready project as it gates Start. */
-export const HANDBACK_PATH = /^\/api\/chat\/[^/]+\/handback$/;
 
 /** The longest summary a handback posts: a decision, not a transcript. */
 const HANDBACK_SUMMARY_CHARS = 8_000;

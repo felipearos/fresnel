@@ -140,7 +140,14 @@ folder by what it does; tests sit beside their sources.
   loops when the secrets manager has no entry.
 - `dashboard/` — the local operator page (Bun HTTP + React). It shells out to
   the CLIs above and never imports ralph TypeScript (`dashboard/read-only.test.ts`
-  pins that). `dashboard/remote/` and `api/index.ts` are the Vercel-hosted
+  pins that). Every HTTP route is one row of the route registry
+  (`dashboard/route-table.ts`), decided by four adapters: the local server's
+  feature groups (`*-group.ts`, put together in `local-world.ts`), the design
+  preview, the demo and the hosted function. To add one, follow "The route
+  registry" in `dashboard/README.md`: the row with its response type, a
+  handler in the feature's group, a decision in the preview and in the demo,
+  and the `read-only.test.ts` pins for a new command line.
+  `dashboard/remote/` and `api/index.ts` are the Vercel-hosted
   remote dashboard; `dashboard/demo/` is the demo, the shell over a simulated
   factory in the browser (`bun run dashboard:demo`, `bun run demo:build`; its
   `kitchen-sink` project, `demo/showcase.ts`, holds every state the page

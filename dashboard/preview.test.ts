@@ -68,8 +68,8 @@ const plain = DECIDED.filter(
 const notPreviewedRows = DECIDED.filter(({ kind }) => kind === "not-previewed");
 /** The not-previewed rows the router hands to the lineup editor before it dispatches. */
 const lineupRows = notPreviewedRows.filter(({ path }) => isLineupPath(path)).map(({ path }) => path);
-/** Every other not-previewed row: the fall-through 404. */
-const fallThroughRows = notPreviewedRows.filter(({ path }) => !isLineupPath(path)).map(({ row }) => row);
+/** Every other not-previewed row: the generic 404. */
+const missingRows = notPreviewedRows.filter(({ path }) => !isLineupPath(path)).map(({ row }) => row);
 
 describe("the preview covers the route table", () => {
   it("decides every row of the route table, and only those", () => {
@@ -194,20 +194,20 @@ describe("the preview covers the route table", () => {
     expect(await response.json()).toMatchObject({ id, loop: LOOP });
   });
 
-  it("reaches the chat module for an unknown chat's events, not the fall-through", async () => {
+  it("reaches the chat module for an unknown chat's events, not the generic 404", async () => {
     const response = await router(new Request(`${BASE}/api/p/preview/chat/nope/events?after=0`));
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ error: "UnknownChat" });
   });
 
-  it.each(fallThroughRows.map((row) => [row.path, row] as const))("leaves GET %s to the fall-through 404", async (_path, row) => {
+  it.each(missingRows.map((row) => [row.path, row] as const))("answers GET %s with the generic 404", async (_path, row) => {
     const response = await router(new Request(urlOfRow(row)));
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: "not found" });
   });
 
   it("answers a malformed escape in a path segment with the 404, not a crashed request", async () => {
-    // The registry's decoder throws on it; the preview always answered the fall-through 404.
+    // The registry's decoder throws on it; the preview answers it as a path it does not serve.
     const response = await router(new Request(`${BASE}/api/p/preview/commands/%E0`));
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: "not found" });
@@ -290,13 +290,10 @@ describe("the preview's shell", () => {
   });
 });
 
-const COMMANDS = [
-  ["/api/control", "control"],
-  ["/api/start", "start"],
-  ["/api/restart", "restart"],
-  ["/api/stop-now", "stop-now"],
-  ["/api/resume-work", "resume-work"],
-] as const;
+/** The relayed commands the preview answers itself, walked off the registry. */
+const COMMANDS = ROUTE_TABLE.flatMap((row) =>
+  row.kind === "command" && decisionKind(router.decisions[routeIdOf(row)]) === "canned" ? [[row.path, row.command] as const] : [],
+);
 
 const post = (path: string, body: string): Promise<Response> =>
   router(new Request(`${BASE}/api/p/preview${path.slice("/api".length)}`, { method: "POST", body }));
@@ -332,7 +329,8 @@ describe("the preview's command bodies match production", () => {
     expect(await response.json()).toMatchObject({ error: "ConfirmationRequired" });
   });
 
-  const wellFormed: Record<(typeof COMMANDS)[number][0], Record<string, unknown>> = {
+  /** The commands that name a loop, each with the rest of a body its parser takes. */
+  const wellFormed: Record<string, Record<string, unknown>> = {
     "/api/control": { action: "pause" },
     "/api/start": {},
     "/api/restart": { confirm: true },
@@ -340,7 +338,12 @@ describe("the preview's command bodies match production", () => {
     "/api/resume-work": {},
   };
 
-  it.each(COMMANDS)("POST %s names an unknown loop with a 404", async (path) => {
+  it("has a body for every canned command but the Settings proposal, which names no loop", () => {
+    const naming = COMMANDS.filter(([, kind]) => kind !== "settings-propose").map(([path]) => path);
+    expect(Object.keys(wellFormed).sort()).toEqual(naming.sort());
+  });
+
+  it.each(Object.keys(wellFormed))("POST %s names an unknown loop with a 404", async (path) => {
     const response = await post(path, JSON.stringify({ loop: "nobody", ...wellFormed[path] }));
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ error: "UnknownLoop" });
@@ -348,7 +351,7 @@ describe("the preview's command bodies match production", () => {
 
   // These act on the module's canned loops, so only the status is pinned: the
   // outcome depends on what an earlier case left the loop in.
-  it.each(COMMANDS)("POST %s acts on a known loop", async (path) => {
+  it.each(Object.keys(wellFormed))("POST %s acts on a known loop", async (path) => {
     const response = await post(path, JSON.stringify({ loop: LOOP, ...wellFormed[path] }));
     expect(response.status).toBe(200);
   });

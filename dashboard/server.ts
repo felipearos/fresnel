@@ -115,7 +115,7 @@ import {
 import { createProjectRegistry, ProjectRegistryError, projectsFile, type RegisteredProject } from "./projects";
 import { localWorld, type LocalContext } from "./local-world";
 import type { AccountRead, OwnSpend, UsageBarRead } from "./usage-group";
-import { dispatchRoute, matchRoute, NOT_SERVED, routeIdOf, type RouteDispatch, type RouteId, type RouteRow, type RouteWorld } from "./route-table";
+import { dispatchRoute, matchRoute, routeIdOf, type RouteDispatch, type RouteId, type RouteRow, type RouteWorld } from "./route-table";
 import {
   createSnapshotHub,
   snapshotWatchDirs,
@@ -159,32 +159,32 @@ export interface ProjectScope {
   lineup?: (request: Request) => Promise<Response>;
   /** Jav pinned to this project's block in `jav.json`. Absent, the shared `jav` does. */
   jav?: JavAdapter;
-  /** The clerk's intake page, under `/api/intake*` (felipearos/ralph#459). Absent, those paths are 404. */
+  /** The clerk's intake page, under `/api/intake*` (felipearos/ralph#459). Absent, those paths are not served. */
   intake?: IntakeAdapter;
-  /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are 404. */
+  /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are not served. */
   pulls?: PullDetailAdapter;
-  /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is 404. */
+  /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is not served. */
   tickets?: TicketDetailAdapter;
   /**
    * The project's sleep at `/api/sleep`: one marker every loop of the project
-   * reads at its iteration boundary. Absent, the path is 404.
+   * reads at its iteration boundary. Absent, the path is not served.
    */
   sleep?: ProjectSleepAdapter;
   /**
    * The host's Claude accounts and which one each loop of the project runs
-   * on, at `/api/claude-accounts`. Absent, the path is 404.
+   * on, at `/api/claude-accounts`. Absent, the path is not served.
    */
   claudeAccounts?: ClaudeAccountsAdapter;
   /**
    * The project's Connectors and whether each is connected, at
    * `/api/connectors` (#159), and a Connector's token tested, saved or
    * removed in the host connector store at `/api/connectors/{test,save,remove}`
-   * (#160). Absent, the paths are 404.
+   * (#160). Absent, the paths are not served.
    */
   connectors?: ConnectorsAdapter;
-  /** Filing one learning as a ticket at `/api/learnings/file`. Absent, the path is 404. */
+  /** Filing one learning as a ticket at `/api/learnings/file`. Absent, the path is not served. */
   learningsFile?: LearningsFileAdapter;
-  /** The Evals tab's runs at `/api/evals*` (#801). Absent, those paths are 404. */
+  /** The Evals tab's runs at `/api/evals*` (#801). Absent, those paths are not served. */
   evals?: EvalsAdapter;
   /**
    * The project's health for the switcher while another project is shown:
@@ -297,7 +297,7 @@ export interface HandlerOptions {
   /**
    * The `adapter` shorthand's usage and reported cost, served at
    * `/api/usage`. Read-only: it tails the loops' own logs. Unmounted, the path
-   * is 404.
+   * is not served.
    */
   usage?: () => Promise<UsageReport>;
   /**
@@ -309,14 +309,14 @@ export interface HandlerOptions {
   /**
    * Follow one worktree's iteration log, served at `/api/loops/:name/output`.
    * Read-only: it tails a log through the harness's redactor. Unmounted, the
-   * path is 404.
+   * path is not served.
    */
   output?: (worktree: string, emit: Emit) => Follower;
   /**
    * A loop checkout's notification feed and audit history, served at
    * `/api/notifications`, `/api/loops/:name/notifications` and
    * `/api/loops/:name/history`, with the read mark at `POST
-   * /api/notifications/read`. Unmounted, the paths are 404.
+   * /api/notifications/read`. Unmounted, the paths are not served.
    */
   records?: RecordsFactory;
   /**
@@ -329,7 +329,7 @@ export interface HandlerOptions {
   /**
    * The unblocker chat's live sessions (`chat.ts`), served at `/api/chat*`.
    * One registry for the whole server, because a chat id is only meaningful
-   * to the process that minted it. Unmounted, the paths are 404.
+   * to the process that minted it. Unmounted, the paths are not served.
    */
   chats?: ChatSessions;
   /**
@@ -391,6 +391,7 @@ export type SnapshotStreamOptions = Pick<SnapshotHubOptions, "debounceMs" | "min
 export const isLineupPath = (pathname: string): boolean =>
   pathname === "/api/roots" || pathname === "/api/lineup" || pathname.startsWith("/api/lineup/");
 
+/** The refusal of a write to a page, or to a path nothing serves; a served path's 405 is the dispatcher's. */
 const getOnly = (): Response => new Response("method not allowed", { status: 405, headers: { allow: "GET" } });
 
 /**
@@ -404,19 +405,18 @@ const getOnly = (): Response => new Response("method not allowed", { status: 405
  */
 const hostFromUrl = (url: string): string | null => (URL.canParse(url) ? new URL(url).host : null);
 
-/** The chain's readable format; the registry's compact reads are written in `fromRegistry` (`READABLE_READS`). */
+/** The server's own answers, indented as a write's is (`READABLE_READS` names the reads that are too). */
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body, null, 2), {
     status,
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
   });
 
-
 /**
- * The reads that answer in the chain's readable (indented) format, as the
- * inline block (#354) and the records' chain handler (#355) wrote them before
- * they moved to their groups, refusals included. The overview (`GET /api/loops`) is the page's most frequent read
- * and stays compact (#67); every other registry read is compact (#351).
+ * The reads that answer in the readable (indented) format, refusals included:
+ * the project's reads (#354) and the records (#355). The overview (`GET
+ * /api/loops`) is the page's most frequent read and stays compact (#67), as
+ * does every other registry read (#351).
  */
 const READABLE_READS: ReadonlySet<RouteId> = new Set<RouteId>([
   "GET /api/dashboard",
@@ -433,14 +433,6 @@ const READABLE_READS: ReadonlySet<RouteId> = new Set<RouteId>([
   "GET /api/loops/<loop>/history",
 ]);
 
-/**
- * The project's reads that moved off the chain's inline block (#354): GET-only
- * paths, so another method is the chain's 405 whether or not the group's
- * dependency is configured, and a `null` body is the read's JSON answer (the
- * frontier's, when there is none), not an empty one.
- */
-const PROJECT_READS: ReadonlySet<RouteId> = new Set<RouteId>([...READABLE_READS, "GET /api/loops"]);
-
 type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usage" | "shell" | "assets" | "agents" | "registry" | "hosts"> & {
   adapter: RalphAdapter;
   /** The project, whose registry id is stamped on every lifecycle target. */
@@ -455,9 +447,9 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
   account?: AccountRead;
   /** The clerk's intake page, read-only. */
   intake?: IntakeAdapter;
-  /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are 404. */
+  /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are not served. */
   pulls?: PullDetailAdapter;
-  /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is 404. */
+  /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is not served. */
   tickets?: TicketDetailAdapter;
   /** The project's sleep, read and set through the harness's CLI. */
   sleep?: ProjectSleepAdapter;
@@ -485,12 +477,21 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
   stream?: (signal: AbortSignal) => Response;
 };
 
+/** The answer where nothing serves the path: a read is the generic 404, a write the GET-only refusal. */
+const notServed = (method: string): Response => (method === "GET" ? json({ error: "not found" }, 404) : getOnly());
+
+/** The table's rows at a path in one scope, or null when one of its segments is a malformed escape. */
+function rowsAt(pathname: string, scope: "global" | "project"): readonly RouteRow[] | null {
+  try {
+    return matchRoute(pathname, scope)?.rows ?? [];
+  } catch {
+    return null;
+  }
+}
+
 /**
- * The registry's answer to a request (#350), or null for the chain to carry
- * on. Only a path a handler decides goes to the dispatcher: on a path still on
- * the chain its 405, or a malformed segment's URIError, must never answer. A
- * path whose every row its group does not serve (the group's dependency is
- * not configured) answers the generic 404, never the chain.
+ * A world's answer to a request (#350), or null when it serves no row at the
+ * path, which the caller then answers as any path nothing serves.
  */
 async function answerFromRegistry(
   world: RouteWorld<LocalContext>,
@@ -499,37 +500,31 @@ async function answerFromRegistry(
   pathname: string,
   search: URLSearchParams,
 ): Promise<Response | null> {
-  const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
-  const unserved = (entry: RouteRow): boolean => world[routeIdOf(entry)] === NOT_SERVED;
-  // A malformed segment is left to the chain, which answers it as it always has.
-  const servesNothing = (): boolean => {
-    try {
-      const rows = matchRoute(pathname, scope)?.rows ?? [];
-      return rows.length > 0 && rows.every(unserved);
-    } catch {
-      return false;
-    }
-  };
-  if (matchRoute(pathname, scope, handled) === null) return servesNothing() ? json({ error: "not found" }, 404) : null;
+  const rows = rowsAt(pathname, scope);
+  // A malformed segment names nothing a write could act on, so a write there
+  // is refused as on a path nothing serves; a read is the decoder's 500 (#354).
+  if (rows === null && request.method !== "GET") return null;
   const dispatched = await dispatchRoute(world, { method: request.method, unscopedPath: pathname, scope, search, context: { request } });
+  if (dispatched.kind === "not-found") return null;
   if (dispatched.kind === "raw") return dispatched.response;
-  return dispatched.kind === "answer" ? responseOf(dispatched, request.method) : null;
+  return responseOf(dispatched, rows?.find((row) => row.method === request.method));
 }
 
 /**
  * A dispatched answer as the HTTP response: no body (a 202 or 204) and a
  * stream as they are, a string as it is, anything else as no-store JSON.
- * A write answers in the chain's readable format: the relay hands the remote
- * page the local command's answer byte for byte, and its tests compare the
- * two. Every read is compact, whatever its chain module wrote (the sleep,
- * accounts, Connectors and Jav reads were indented there; the parsed answer
- * is the same, #351).
+ * A write answers in the readable format: the relay hands the remote page the
+ * local command's answer byte for byte, and its tests compare the two. A read
+ * is compact unless `READABLE_READS` names it. `row` is the one that
+ * answered; the dispatcher's own 405 has none.
  */
-function responseOf({ status, headers, body }: Extract<RouteDispatch, { kind: "answer" }>, method: string): Response {
-  if (body === null || body instanceof ReadableStream) return new Response(body as ReadableStream<Uint8Array> | null, { status, headers });
+function responseOf({ status, headers, body }: Extract<RouteDispatch, { kind: "answer" }>, row: RouteRow | undefined): Response {
+  const readableRead = row !== undefined && READABLE_READS.has(routeIdOf(row));
+  // These reads' `null` is their JSON answer (the frontier's, when there is none), not an empty body.
+  if ((body === null && !readableRead) || body instanceof ReadableStream) return new Response(body as ReadableStream<Uint8Array> | null, { status, headers });
   if (typeof body === "string") return new Response(body, { status, headers });
-  const text = method === "GET" ? JSON.stringify(body) : JSON.stringify(body, null, 2);
-  return new Response(text, {
+  const readable = readableRead || row?.method !== "GET";
+  return new Response(readable ? JSON.stringify(body, null, 2) : JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
   });
@@ -674,8 +669,6 @@ function createProjectHandler({
   };
   snapshotSource?.(freshDashboard);
 
-  // The route registry's answers for this project (#350); a row whose group
-  // falls through is still served by the chain below.
   // Fix runs under this project's id, as the lifecycle routes start a loop.
   const fix = lifecycle === undefined ? undefined : projectId === undefined ? lifecycle : (target: Parameters<typeof lifecycle>[0]) => lifecycle({ ...target, project: projectId });
   const lifecycleDeps: LifecycleGroupDeps | undefined =
@@ -693,6 +686,7 @@ function createProjectHandler({
           dashboard,
           now: () => new Date(now().nowMs),
         };
+  // The route registry's answers for this project (#350).
   const world = localWorld({
     pullDetail: pulls,
     evals,
@@ -754,100 +748,17 @@ function createProjectHandler({
     ...(lineup === undefined ? {} : { lineup }),
     ...(onboarding === undefined || project === undefined ? {} : { onboarding: { onboarding, project } }),
   });
-  const isRead = (entry: RouteRow): boolean => PROJECT_READS.has(routeIdOf(entry));
-  const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
-  const unserved = (entry: RouteRow): boolean => world[routeIdOf(entry)] === NOT_SERVED;
-  // A path whose every row its group does not serve (the group's dependency is
-  // not configured) answers the generic 404, never the chain. A malformed
-  // segment is left to the chain, which answers it as it always has.
-  const servesNothing = (pathname: string, method: string): boolean => {
-    try {
-      const rows = matchRoute(pathname, "project")?.rows ?? [];
-      // A read's path is GET-only: another method is the chain's 405, as it
-      // was before the reads had groups (#354), configured or not.
-      if (method !== "GET" && rows.length > 0 && rows.every(isRead)) return false;
-      return rows.length > 0 && rows.every(unserved);
-    } catch {
-      return false;
-    }
-  };
-  // Only a path a handler decides goes to the dispatcher: on a path still on
-  // the chain its 405, or a malformed segment's URIError, must never answer.
-  const fromRegistry = async (request: Request, pathname: string, search: URLSearchParams): Promise<Response | null> => {
-    let match: ReturnType<typeof matchRoute>;
-    try {
-      match = matchRoute(pathname, "project", handled);
-    } catch (error) {
-      // A malformed segment on a read's path: a GET is the decoder's 500, as
-      // the chain answered it, but another method stays the chain's 405 (#354).
-      if (request.method !== "GET") return null;
-      throw error;
-    }
-    if (match === null) return servesNothing(pathname, request.method) ? json({ error: "not found" }, 404) : null;
-    const dispatch = (): ReturnType<typeof dispatchRoute> =>
-      dispatchRoute(world, {
-        method: request.method,
-        unscopedPath: pathname,
-        scope: "project",
-        search,
-        context: { request },
-      });
-    let dispatched: Awaited<ReturnType<typeof dispatchRoute>>;
-    if (request.method === "GET" && onboarding !== undefined && project !== undefined) {
-      try {
-        dispatched = await dispatch();
-      } catch (error) {
-        // A project that is not set up has no config to read: its reads say
-        // `ProjectNotReady`, as a start does, rather than failing.
-        const explained = await explainUnlessReady(project, onboarding);
-        if (explained !== null) return explained;
-        throw error;
-      }
-    } else {
-      dispatched = await dispatch();
-    }
-    if (dispatched.kind === "raw") return dispatched.response;
-    if (dispatched.kind !== "answer") return null;
-    const { status, headers, body } = dispatched;
-    const row = match.rows.find((entry) => entry.method === request.method);
-    // A 202 or 204 carries no body, and a stream is handed over as it is. A
-    // read's `null` is its JSON answer (the frontier's, when there is none).
-    if ((body === null && (row === undefined || !isRead(row))) || body instanceof ReadableStream) return new Response(body as ReadableStream<Uint8Array> | null, { status, headers });
-    if (typeof body === "string") return new Response(body, { status, headers });
-    // A write answers in the chain's readable format: the relay hands the
-    // remote page the local command's answer byte for byte, and its tests
-    // compare the two. A read keeps the form it had on the chain, except the
-    // small features' reads, compact since #351 (the parsed answer is the same).
-    const readable = request.method !== "GET" || (row !== undefined && READABLE_READS.has(routeIdOf(row)));
-    const text = readable ? JSON.stringify(body, null, 2) : JSON.stringify(body);
-    return new Response(text, {
-      status,
-      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
-    });
-  };
-  // Whether the table has a row for this method on a lineup path; a lineup
-  // path has no placeholder, so matching it decodes nothing and cannot throw.
-  const lineupRowFor = (method: string, pathname: string): boolean =>
-    matchRoute(pathname, "project")?.rows.some((entry) => entry.method === method) ?? false;
-
-  // Whether the row this request reaches ends in a loop start. A malformed
-  // segment is not gated: the chain answers it as it always has.
-  const needsReadyProject = (method: string, pathname: string): boolean => {
-    try {
-      return matchRoute(pathname, "project")?.rows.find((entry) => entry.method === method)?.needsReadyProject ?? false;
-    } catch {
-      return false;
-    }
-  };
+  const rowFor = (method: string, pathname: string): RouteRow | undefined =>
+    rowsAt(pathname, "project")?.find((entry) => entry.method === method);
 
   const handle = async (request: Request): Promise<Response> => {
     const { pathname, searchParams: search } = new URL(request.url);
     try {
-      // The readiness gate runs ahead of the registry and the chain: a row
-      // marked `needsReadyProject` ends in a loop start (Unblock & resume
-      // among them), so on a project that is not set up it is refused before
-      // its handler, the chain or the registry's "not configured" 404 (#357).
-      if (onboarding !== undefined && project !== undefined && needsReadyProject(request.method, pathname)) {
+      // The readiness gate runs ahead of the registry: a row marked
+      // `needsReadyProject` ends in a loop start (Unblock & resume among
+      // them), so on a project that is not set up it is refused before its
+      // handler, or the refusal of a row that is not configured (#357).
+      if (onboarding !== undefined && project !== undefined && rowFor(request.method, pathname)?.needsReadyProject === true) {
         const refused = await refuseUnlessReady(project, onboarding);
         if (refused !== null) return refused;
       }
@@ -855,13 +766,10 @@ function createProjectHandler({
       // registry has no row for (an off-table sub-path, or a method its path
       // does not serve) goes to the editor before the registry, so it answers
       // its own 404 or 405 rather than the dispatcher's.
-      if (lineup !== undefined && isLineupPath(pathname) && !lineupRowFor(request.method, pathname)) return lineup(request);
-      const registered = await fromRegistry(request, pathname, search);
-      if (registered !== null) return registered;
-      if (request.method !== "GET") {
-        return getOnly();
-      }
-      return json({ error: "not found" }, 404);
+      if (lineup !== undefined && isLineupPath(pathname) && rowFor(request.method, pathname) === undefined) return lineup(request);
+      const answered = await answerFromRegistry(world, "project", request, pathname, search);
+      if (answered !== null) return answered;
+      return notServed(request.method);
     } catch (error) {
       // A project that is not set up has no config to read: its reads say
       // `ProjectNotReady`, as a start does, rather than failing.
@@ -1176,6 +1084,8 @@ export function createHandler({
     } catch (error) {
       return failure(error);
     }
+    // A top-level path whose dependency is not configured is no project's to answer.
+    if (matchRoute(pathname, "global") !== null) return notServed(request.method);
 
     const api = SCOPED_API_PATH.exec(pathname);
     if (api !== null) {

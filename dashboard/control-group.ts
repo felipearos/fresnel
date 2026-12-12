@@ -23,15 +23,14 @@
  * Whether a command is applied, replayed, refused, deferred or refused for a
  * replaced run is dispatch's answer, returned as a 200 with that outcome. No
  * CLI, flag or environment variable is named here, and nothing signals a
- * process. Without controls configured the row falls through to the chain,
- * which answers its 404.
+ * process. Without controls configured the row is not served.
  */
 import { ControlRouteError, parseControlRequest, readBody } from "./command-requests";
 import type { Dashboard, Liveness } from "./contracts";
 import type { ControlAdapter } from "./control-adapter";
 import { DispatchRequestError, dispatch } from "./dispatch";
 import type { LocalContext } from "./local-world";
-import { FALL_THROUGH, type RouteWorld } from "./route-table";
+import { NOT_SERVED, type RouteWorld } from "./route-table";
 
 /** The loop a command is addressed to, as the runtime read discovered it. */
 export interface ControlTarget {
@@ -77,7 +76,7 @@ type ControlRows = Pick<RouteWorld<LocalContext>, "POST /api/control">;
  * own error mapping, so contract drift still surfaces as a 500.
  */
 export function controlGroup(deps: ControlGroupDeps | undefined): ControlRows {
-  if (deps === undefined) return { "POST /api/control": FALL_THROUGH };
+  if (deps === undefined) return { "POST /api/control": NOT_SERVED };
   return {
     // The row's type is `ControlResult`, the answer the page reads through `contracts.ts`, so the two stay in step.
     "POST /api/control": async ({ context }) => {

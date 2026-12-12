@@ -1,7 +1,7 @@
 /**
  * The side panel's PR tab through the composed local server (#350): the
  * registry's `pull-detail-group.ts` answers `GET /api/pull` and
- * `GET /api/pull/diff` under a project's scope, as its old route module did.
+ * `GET /api/pull/diff` under a project's scope.
  */
 import { describe, expect, it, vi } from "vitest";
 

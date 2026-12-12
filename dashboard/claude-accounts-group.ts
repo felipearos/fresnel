@@ -17,7 +17,7 @@
  * answered 200 with `ok: false` and the CLI's reason, so the page shows why.
  * The dispatcher owns the path and the 405; a malformed body is the
  * `ControlRouteError` refusal it names. Without an adapter the rows are not
- * served, so the server answers its generic 404.
+ * served.
  */
 import type { LocalContext } from "./local-world";
 import {

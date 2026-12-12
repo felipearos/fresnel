@@ -94,8 +94,8 @@ describe("a new agent's start on a project that is not set up", () => {
 describe("POST /api/projects/remove", () => {
   const removal = post("/api/projects/remove", { project: PROJECT.id, confirm: true });
 
-  /** What the chain's tail answers a top-level POST nothing serves: a 405. */
-  const tail = async () => {
+  /** What the server answers a top-level POST nothing serves: a 405. */
+  const unserved = async () => {
     const response = await handlerWith({})(post("/api/projects/nothing-here", {}));
     return { status: response.status, body: await response.text() };
   };
@@ -103,8 +103,8 @@ describe("POST /api/projects/remove", () => {
   it("is skipped without the agents adapter, as before the registry", async () => {
     const { registry, remove } = registryFake();
     const response = await handlerWith({ registry })(removal);
-    const expected = await tail();
-    // The tail: a POST nothing serves there is a 405, never a removal.
+    const expected = await unserved();
+    // A POST nothing serves is a 405, never a removal.
     expect(response.status).toBe(405);
     expect(response.status).toBe(expected.status);
     expect(await response.text()).toBe(expected.body);
@@ -114,8 +114,8 @@ describe("POST /api/projects/remove", () => {
   it("is skipped without the project registry, as before the registry", async () => {
     const agents = vi.fn((): AgentsDeps => ({ agents: unreachable<AgentsDeps["agents"]>("agents") }));
     const response = await handlerWith({ agents })(removal);
-    const expected = await tail();
-    // The tail: a POST nothing serves there is a 405, never a removal.
+    const expected = await unserved();
+    // A POST nothing serves is a 405, never a removal.
     expect(response.status).toBe(405);
     expect(response.status).toBe(expected.status);
     expect(await response.text()).toBe(expected.body);

@@ -41,10 +41,8 @@
  * refusal carrying its name and message; anything else propagates to the
  * server's 500. The dispatcher owns the paths, the methods and the 405s.
  *
- * Without the agents adapter every Settings row falls through to the chain,
- * as do the gate rows without a gate runner and the worktrees folder rows
- * without a registry: the chain's tail then answers them as an unconfigured
- * server always has.
+ * Without the agents adapter no Settings row is served, nor are the gate
+ * rows without a gate runner or the worktrees folder rows without a registry.
  */
 import type { SetWorktreesResult } from "./contracts";
 import { ControlRouteError, invalid, optionalText, parseConnectorEdit, parseProjectEdit, readBody } from "./command-requests";
@@ -54,7 +52,7 @@ import { projectSuggestions } from "./settings-suggestions";
 import { projectPrompts } from "./settings-prompts";
 import { cleanUpWorktrees } from "./worktree-cleanup";
 import type { GateRunner } from "./gate-run";
-import { FALL_THROUGH, type RouteRefusal, type RouteRequest, type RouteWorld } from "./route-table";
+import { NOT_SERVED, type RouteRefusal, type RouteRequest, type RouteWorld } from "./route-table";
 
 /** Build what agent dispatch runs against for this project. */
 export type AgentsFactory = () => AgentsDeps;
@@ -128,8 +126,7 @@ const confirmed = (body: Record<string, unknown>, what: string): void => {
 /**
  * A client error thrown anywhere in a handler (a bad body, a missing
  * confirmation, an unknown gate) answers as the refusal it names, with its
- * message beside the error, as the chain's route answered it; any other
- * error is the server's 500.
+ * message beside the error; any other error is the server's 500.
  */
 const refusing =
   <Answer>(handler: (request: RouteRequest<SettingsRouteContext>) => Promise<Answer>) =>
@@ -145,9 +142,9 @@ const refusing =
 function gateRows(settings: SettingsGroupDeps, runner: GateRunner | undefined): Pick<SettingsRows, "GET /api/settings/gates/run" | "POST /api/settings/gates/run" | "POST /api/settings/gates/stop"> {
   if (runner === undefined) {
     return {
-      "GET /api/settings/gates/run": FALL_THROUGH,
-      "POST /api/settings/gates/run": FALL_THROUGH,
-      "POST /api/settings/gates/stop": FALL_THROUGH,
+      "GET /api/settings/gates/run": NOT_SERVED,
+      "POST /api/settings/gates/run": NOT_SERVED,
+      "POST /api/settings/gates/stop": NOT_SERVED,
     };
   }
   // The main checkout is both where the gate runs and the runner's key,
@@ -208,8 +205,8 @@ function worktreesFolderRows(
 ): Pick<SettingsRows, "POST /api/settings/worktrees" | "GET /api/settings/worktrees/check"> {
   if (registry === undefined) {
     return {
-      "POST /api/settings/worktrees": FALL_THROUGH,
-      "GET /api/settings/worktrees/check": FALL_THROUGH,
+      "POST /api/settings/worktrees": NOT_SERVED,
+      "GET /api/settings/worktrees/check": NOT_SERVED,
     };
   }
   return {
@@ -266,18 +263,18 @@ function worktreesFolderRows(
 export function settingsGroup(settings: SettingsGroupDeps | undefined): SettingsRows {
   if (settings === undefined) {
     return {
-      "POST /api/settings/project": FALL_THROUGH,
-      "GET /api/settings": FALL_THROUGH,
-      "GET /api/settings/prompts": FALL_THROUGH,
-      "GET /api/reviewer": FALL_THROUGH,
-      "GET /api/settings/gates/run": FALL_THROUGH,
-      "POST /api/settings/gates/run": FALL_THROUGH,
-      "POST /api/settings/gates/stop": FALL_THROUGH,
-      "GET /api/settings/suggestions": FALL_THROUGH,
-      "POST /api/settings/worktrees": FALL_THROUGH,
-      "GET /api/settings/worktrees/check": FALL_THROUGH,
-      "POST /api/settings/worktrees/cleanup": FALL_THROUGH,
-      "POST /api/settings/connector": FALL_THROUGH,
+      "POST /api/settings/project": NOT_SERVED,
+      "GET /api/settings": NOT_SERVED,
+      "GET /api/settings/prompts": NOT_SERVED,
+      "GET /api/reviewer": NOT_SERVED,
+      "GET /api/settings/gates/run": NOT_SERVED,
+      "POST /api/settings/gates/run": NOT_SERVED,
+      "POST /api/settings/gates/stop": NOT_SERVED,
+      "GET /api/settings/suggestions": NOT_SERVED,
+      "POST /api/settings/worktrees": NOT_SERVED,
+      "GET /api/settings/worktrees/check": NOT_SERVED,
+      "POST /api/settings/worktrees/cleanup": NOT_SERVED,
+      "POST /api/settings/connector": NOT_SERVED,
     };
   }
   return {

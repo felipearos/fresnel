@@ -15,7 +15,7 @@
  * The one write is the read mark, which records only what the operator has
  * seen. No projection logic lives here and no process is run. The dispatcher
  * owns the paths, the methods and the 405; without the records configured
- * every row is not served, so the server answers its generic 404.
+ * every row is not served.
  */
 import { parseAlertQuery } from "./alert-filter";
 import { ControlRouteError, parseMarkRead, readBody } from "./command-requests";

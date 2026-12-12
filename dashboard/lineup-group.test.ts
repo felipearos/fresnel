@@ -6,8 +6,9 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import { createHandler as createLineupHandler } from "../lineup/server";
+import { createHandler as createLineupHandler, ROUTES as LINEUP_ROUTES } from "../lineup/server";
 import { coderRoster, type Clock, type RuntimeSnapshot } from "./contracts";
+import { ROUTE_TABLE, routeIdOf } from "./route-table";
 import { createHandler } from "./server";
 
 const runtime: RuntimeSnapshot = { roster: coderRoster("ralph"), loops: [], reconciliation: { orphaned: [], prunable: [] } };
@@ -30,6 +31,13 @@ describe("the lineup rows on the local server", () => {
       if (method !== "HEAD") expect(await response.text(), `${method} ${path}`).toBe("lineup");
     }
     expect(lineup).toHaveBeenCalledTimes(5);
+  });
+
+  it("has a table row for every route of the editor", () => {
+    // The editor is handed requests the table lacks, so a route it alone knows
+    // would answer here and be missing from the preview, the demo and the remote.
+    const ids: string[] = ROUTE_TABLE.map(routeIdOf);
+    for (const [path, method] of Object.entries(LINEUP_ROUTES)) expect(ids).toContain(`${method} ${path}`);
   });
 
   it("answers the editor's own 404 and 405 with the real editor mounted", async () => {

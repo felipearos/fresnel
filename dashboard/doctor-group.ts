@@ -18,7 +18,7 @@
  * to its checkout, runs the doctor and serializes. The dispatcher owns the
  * path and the 405; a malformed body or an unknown loop is the
  * `ControlRouteError` refusal it names. Without its dependencies the row is
- * not served, so the server answers its generic 404.
+ * not served.
  */
 import type { LocalContext } from "./local-world";
 import { DOCTOR_ACTIONS, type Dashboard, type DoctorAction } from "./contracts";

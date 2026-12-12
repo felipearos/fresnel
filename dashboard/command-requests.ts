@@ -892,8 +892,8 @@ export function parseEvalProposalOpenPr(raw: unknown): { proposal: string } {
 
 /**
  * The host's settings write (`POST /api/host-settings`): the time zone, or
- * null for Automatic. Kept here, not in its route module, so the design
- * preview parses it as production does without importing a route.
+ * null for Automatic. Kept here, not in its feature group, so the design
+ * preview parses it as production does without importing a group.
  */
 export function parseHostSettingsRequest(body: unknown): HostSettingsRequest {
   if (!isObject(body)) throw invalid("the request body must be a JSON object");

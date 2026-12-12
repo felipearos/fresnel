@@ -12,7 +12,7 @@
  * The token is never echoed back, in a 400 or anywhere else.
  *
  * The dispatcher owns the path and the 405. Without an adapter the four rows
- * are not served, so the server answers its generic 404.
+ * are not served.
  */
 import type { LocalContext } from "./local-world";
 import { ControlRouteError, invalid, readBody } from "./command-requests";

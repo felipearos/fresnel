@@ -4,7 +4,7 @@
  * over as they are. A hub that cannot be made is a 503 `StreamUnavailable`:
  * the page treats any non-stream answer as "poll instead", so a broken stream
  * costs live updates, never the request. Without a stream the row is not
- * served, so the server answers its generic 404.
+ * served.
  */
 import type { LocalContext } from "./local-world";
 import { NOT_SERVED, type RouteWorld } from "./route-table";

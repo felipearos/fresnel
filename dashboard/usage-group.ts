@@ -2,8 +2,7 @@
  * The project's usage page as a registry decision (#354): the project's own
  * spend from its loops' logs, with the account's plan across every project and
  * the machine's UsageBar reading merged beside it when those are configured.
- * Without the project's usage read the row is not served, so the server
- * answers its generic 404.
+ * Without the project's usage read the row is not served.
  */
 import type {
   AccountUsageView,

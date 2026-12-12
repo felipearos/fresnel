@@ -1052,8 +1052,8 @@ describe("the start gate", () => {
     expect(lifecycle).not.toHaveBeenCalled();
   });
 
-  // Unblock & resume ends in a start. Its handler is the registry's, which
-  // answers before the chain, so the gate has to run ahead of it (#366).
+  // Unblock & resume ends in a start. Its handler would answer the
+  // request, so the gate has to run ahead of the registry (#366).
   it("gates the chat's handback the same way, before its handler reads the chat", async () => {
     const lifecycle = vi.fn(() => {
       throw new Error("reached");

@@ -21,8 +21,7 @@
  * else. A CLI that failed is a view with a `problem`, answered 200 like any
  * other view, so the page shows why rather than a bare error. The dispatcher
  * owns the path and the 405; a malformed body is the `ControlRouteError`
- * refusal it names. Without an adapter the rows are not served, so the server
- * answers its generic 404.
+ * refusal it names. Without an adapter the rows are not served.
  */
 import type { LocalContext } from "./local-world";
 import { PROJECT_SLEEP_WHY_MAX } from "./contracts";
