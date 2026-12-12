@@ -159,32 +159,32 @@ export interface ProjectScope {
   lineup?: (request: Request) => Promise<Response>;
   /** Jav pinned to this project's block in `jav.json`. Absent, the shared `jav` does. */
   jav?: JavAdapter;
-  /** The clerk's intake page, under `/api/intake*` (felipearos/ralph#459). Absent, those paths are 404. */
+  /** The clerk's intake page, under `/api/intake*` (felipearos/ralph#459). Absent, those paths are not served. */
   intake?: IntakeAdapter;
-  /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are 404. */
+  /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are not served. */
   pulls?: PullDetailAdapter;
-  /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is 404. */
+  /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is not served. */
   tickets?: TicketDetailAdapter;
   /**
    * The project's sleep at `/api/sleep`: one marker every loop of the project
-   * reads at its iteration boundary. Absent, the path is 404.
+   * reads at its iteration boundary. Absent, the path is not served.
    */
   sleep?: ProjectSleepAdapter;
   /**
    * The host's Claude accounts and which one each loop of the project runs
-   * on, at `/api/claude-accounts`. Absent, the path is 404.
+   * on, at `/api/claude-accounts`. Absent, the path is not served.
    */
   claudeAccounts?: ClaudeAccountsAdapter;
   /**
    * The project's Connectors and whether each is connected, at
    * `/api/connectors` (#159), and a Connector's token tested, saved or
    * removed in the host connector store at `/api/connectors/{test,save,remove}`
-   * (#160). Absent, the paths are 404.
+   * (#160). Absent, the paths are not served.
    */
   connectors?: ConnectorsAdapter;
-  /** Filing one learning as a ticket at `/api/learnings/file`. Absent, the path is 404. */
+  /** Filing one learning as a ticket at `/api/learnings/file`. Absent, the path is not served. */
   learningsFile?: LearningsFileAdapter;
-  /** The Evals tab's runs at `/api/evals*` (#801). Absent, those paths are 404. */
+  /** The Evals tab's runs at `/api/evals*` (#801). Absent, those paths are not served. */
   evals?: EvalsAdapter;
   /**
    * The project's health for the switcher while another project is shown:
@@ -297,7 +297,7 @@ export interface HandlerOptions {
   /**
    * The `adapter` shorthand's usage and reported cost, served at
    * `/api/usage`. Read-only: it tails the loops' own logs. Unmounted, the path
-   * is 404.
+   * is not served.
    */
   usage?: () => Promise<UsageReport>;
   /**
@@ -309,14 +309,14 @@ export interface HandlerOptions {
   /**
    * Follow one worktree's iteration log, served at `/api/loops/:name/output`.
    * Read-only: it tails a log through the harness's redactor. Unmounted, the
-   * path is 404.
+   * path is not served.
    */
   output?: (worktree: string, emit: Emit) => Follower;
   /**
    * A loop checkout's notification feed and audit history, served at
    * `/api/notifications`, `/api/loops/:name/notifications` and
    * `/api/loops/:name/history`, with the read mark at `POST
-   * /api/notifications/read`. Unmounted, the paths are 404.
+   * /api/notifications/read`. Unmounted, the paths are not served.
    */
   records?: RecordsFactory;
   /**
@@ -329,7 +329,7 @@ export interface HandlerOptions {
   /**
    * The unblocker chat's live sessions (`chat.ts`), served at `/api/chat*`.
    * One registry for the whole server, because a chat id is only meaningful
-   * to the process that minted it. Unmounted, the paths are 404.
+   * to the process that minted it. Unmounted, the paths are not served.
    */
   chats?: ChatSessions;
   /**
@@ -447,9 +447,9 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
   account?: AccountRead;
   /** The clerk's intake page, read-only. */
   intake?: IntakeAdapter;
-  /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are 404. */
+  /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are not served. */
   pulls?: PullDetailAdapter;
-  /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is 404. */
+  /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is not served. */
   tickets?: TicketDetailAdapter;
   /** The project's sleep, read and set through the harness's CLI. */
   sleep?: ProjectSleepAdapter;

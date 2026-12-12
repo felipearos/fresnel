@@ -919,8 +919,9 @@ export type RouteHandler<Id extends RouteId, C> = (
 export type RouteDecision<Id extends RouteId, C> = RouteHandler<Id, C> | typeof NOT_SERVED;
 
 /**
- * One surface's answer to every row: a handler or `NOT_SERVED`. Every identity is a required key, so a row added to the
- * table is a type error in each world until that world decides it.
+ * One surface's answer to every row: a handler or `NOT_SERVED`. Every
+ * identity is a required key, so a row added to the table is a type error in
+ * each world until that world decides it.
  */
 export type RouteWorld<C = unknown> = { readonly [Id in RouteId]: RouteDecision<Id, C> };
 

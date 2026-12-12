@@ -11,8 +11,7 @@
  * yet the local server answers them: the bridge collects the metrics from it,
  * and the page reads the session on either surface. A hosted-only row may
  * carry a local handler. The dispatcher owns the paths and the 405. Without
- * an adapter all three rows are not served, so the server answers its generic
- * 404.
+ * an adapter all three rows are not served.
  */
 import type { LocalContext } from "./local-world";
 import type { IntakeSessionView } from "./contracts";

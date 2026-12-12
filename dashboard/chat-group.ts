@@ -17,8 +17,7 @@
  * The dispatcher owns the path, the 405 and the decoded chat id; a handler
  * reads the body or the query and answers. A `ChatError` or
  * `ControlRouteError` thrown on the way is the refusal it names,
- * `{ error, message }`. Without the chat's deps the eight rows are not served,
- * so the server answers its generic 404.
+ * `{ error, message }`. Without the chat's deps the eight rows are not served.
  *
  * The turn route answers 202 rather than the answer itself: a turn takes as
  * long as a model does, and a request held open for it would be

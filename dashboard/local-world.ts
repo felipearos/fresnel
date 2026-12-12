@@ -2,8 +2,9 @@
  * The local server's route world (#350): every row of the route table, decided
  * by its feature group, which sits beside its feature's adapter. A group is a
  * function of its dependency: it answers its rows through handlers, and
- * decides `NOT_SERVED` for them when the dependency is not configured. The return type is the
- * registry's `RouteWorld`, so a row no group decides is a compile error here.
+ * decides `NOT_SERVED` for them when the dependency is not configured. The
+ * return type is the registry's `RouteWorld`, so a row no group decides is a
+ * compile error here.
  */
 import { agentsRosterGroup, type AgentsRosterDeps, type ProjectRemovalDeps } from "./agents-roster-group";
 import { automationsGroup, type AutomationsGroupDeps } from "./automations-group";

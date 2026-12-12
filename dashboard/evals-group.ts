@@ -24,7 +24,7 @@
  * or a PR makes a case, is the harness's answer, returned as the view. A
  * `ControlRouteError` (bad JSON, a malformed body, a refused read) answers as
  * its own refusal. The dispatcher owns the paths and the 405. Without an
- * adapter no row is served, so the server answers its generic 404.
+ * adapter no row is served.
  */
 import {
   ControlRouteError, EVAL_CASE_ID_SHAPE, invalid, parseEvalImprovePropose, parseEvalInboxAdd, parseEvalInboxEntry, parseEvalProposalOpenPr, parseEvalSetAdd, parseEvalSetCalibrate, parseEvalSetCheck, parseEvalSetEdit, parseEvalSetKeep, parseEvalSetRetire, parseEvalStart, parseEvalStop, readBody,

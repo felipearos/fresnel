@@ -10,7 +10,7 @@
  * Filing is idempotent in the harness, so a double click files one ticket.
  * The dispatcher owns the path and the 405; a malformed body is the
  * `ControlRouteError` refusal it names. Without an adapter the row is not
- * served, so the server answers its generic 404.
+ * served.
  */
 import type { LocalContext } from "./local-world";
 import { ControlRouteError, invalid, optionalText, readBody } from "./command-requests";

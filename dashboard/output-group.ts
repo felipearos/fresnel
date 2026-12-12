@@ -4,7 +4,7 @@
  * streamed (`iteration-output.ts`) until the client goes. A loop with no
  * checkout gets one `reset` saying why rather than an empty stream; a name
  * outside the dashboard is the loop's 404. Without an output follower the row
- * is not served, so the server answers its generic 404.
+ * is not served.
  */
 import type { Dashboard } from "./contracts";
 import { outputResponse, type Emit, type Follower } from "./iteration-output";

@@ -2380,7 +2380,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   The setup preview mode (`RALPH_PREVIEW_SETUP=1`), the lineup hand-off
   (`isLineupPath`, answered unscoped by the lineup editor), the shell pages,
   the build version route and the assets are answered before the registry.
-  The preview imports no route module. Its canned commands change the
+  Its canned commands change the
   in-memory loops the next read derives from, and nudge the router's
   change-stream hub, since no file moves: `/api/stream` is served from the
   same composed snapshot, so Approve reaches the sidebar in about a second.

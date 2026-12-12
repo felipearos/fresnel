@@ -1,7 +1,7 @@
 /**
  * The side panel's ticket tab through the composed local server (#351): the
  * registry's `ticket-detail-group.ts` answers `GET /api/ticket` under a
- * project's scope, as its old route module did.
+ * project's scope.
  */
 import { describe, expect, it, vi } from "vitest";
 

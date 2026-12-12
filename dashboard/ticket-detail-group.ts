@@ -5,8 +5,7 @@
  * with a 403 (`route-table.ts`), since it runs the tracker with this machine's
  * credentials. The dispatcher owns the path and the 405; a `number` that is
  * not a ticket number is a 400 refusal, and a ticket the tracker could not
- * read a 502 carrying its problem. Without an adapter the row is not served,
- * so the server answers its generic 404.
+ * read a 502 carrying its problem. Without an adapter the row is not served.
  */
 import type { LocalContext } from "./local-world";
 import { NOT_SERVED, type RouteWorld } from "./route-table";
