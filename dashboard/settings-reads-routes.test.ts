@@ -163,7 +163,7 @@ describe("GET /api/settings/worktrees/check", () => {
   });
 
   it("is not served without a registry to check against", async () => {
-    // The single-project shorthand hands the group no registry: the chain's generic 404.
+    // The single-project shorthand hands the group no registry, and a read nothing serves is the generic 404.
     const local = createHandler({ adapter: ADAPTER, shell: "<html>shell</html>", agents: fakeAgents(dir(), { config: [], env: [] }) });
     const response = await get(local, SETTINGS_WORKTREES_CHECK_PATH, "?folder=%2Fa");
     expect(response.status).toBe(404);

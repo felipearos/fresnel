@@ -9,10 +9,9 @@
  * carrying its name and message; anything else propagates to the server's
  * 500. The dispatcher owns the paths and the 405s.
  *
- * Without the agents adapter every roster row falls through to the chain, as
- * does `POST /api/agents/start` without a lifecycle and the removal row
- * without a registry: the chain's tail then answers them as an unconfigured
- * server always has. The Settings rows are `settings-group.ts`'s.
+ * Without the agents adapter no roster row is served, nor is `POST
+ * /api/agents/start` without a lifecycle or the removal row without a
+ * registry. The Settings rows are `settings-group.ts`'s.
  */
 import {
   LOOP_ROLES,
@@ -51,7 +50,7 @@ import {
   type RulesReadOptions,
 } from "./agents";
 import type { LifecycleFactory } from "./lifecycle-group";
-import { FALL_THROUGH, type RouteRefusal, type RouteRequest, type RouteWorld } from "./route-table";
+import { NOT_SERVED, type RouteRefusal, type RouteRequest, type RouteWorld } from "./route-table";
 
 /** What a roster handler reads off the request: its body, for the POSTs. */
 export interface RosterRouteContext {
@@ -62,7 +61,7 @@ export interface RosterRouteContext {
 export interface AgentsRosterDeps {
   /** Build what agent dispatch runs against, per request. */
   agents: () => AgentsDeps;
-  /** Absent, `POST /api/agents/start` falls through. */
+  /** Absent, `POST /api/agents/start` is not served. */
   lifecycle?: LifecycleFactory;
   /** The project's registry id, handed on to a started loop. */
   project?: string;
@@ -140,8 +139,7 @@ const confirmed = (body: Record<string, unknown>, what: string): void => {
 /**
  * A client error thrown anywhere in a handler (a bad body, a missing
  * confirmation, an unknown agent) answers as the refusal it names, with its
- * message beside the error, as the chain's routes answered it; any other
- * error is the server's 500.
+ * message beside the error; any other error is the server's 500.
  */
 const refusing =
   <Answer>(handler: (request: RouteRequest<RosterRouteContext>) => Promise<Answer>) =>
@@ -181,26 +179,26 @@ const proposeRules = async (
 function rosterRows(roster: AgentsRosterDeps | undefined): Pick<AgentsRosterRows, RosterRowId> {
   if (roster === undefined) {
     return {
-      "GET /api/agents": FALL_THROUGH,
-      "POST /api/agents": FALL_THROUGH,
-      "POST /api/agents/delete": FALL_THROUGH,
-      "POST /api/agents/start": FALL_THROUGH,
-      "GET /api/agents/guide": FALL_THROUGH,
-      "GET /api/agents/preflight": FALL_THROUGH,
-      "GET /api/agents/progress": FALL_THROUGH,
-      "POST /api/agents/merge": FALL_THROUGH,
-      "POST /api/agents/labels": FALL_THROUGH,
-      "POST /api/agents/roster-pr": FALL_THROUGH,
-      "POST /api/agents/checkout": FALL_THROUGH,
-      "POST /api/agents/setup": FALL_THROUGH,
-      "GET /api/agents/verifier": FALL_THROUGH,
-      "POST /api/agents/verifier": FALL_THROUGH,
-      "GET /api/agents/sentinel": FALL_THROUGH,
-      "POST /api/agents/sentinel": FALL_THROUGH,
-      "GET /api/agents/reviewer": FALL_THROUGH,
-      "POST /api/agents/reviewer": FALL_THROUGH,
-      "GET /api/labels": FALL_THROUGH,
-      "GET /api/sentinel": FALL_THROUGH,
+      "GET /api/agents": NOT_SERVED,
+      "POST /api/agents": NOT_SERVED,
+      "POST /api/agents/delete": NOT_SERVED,
+      "POST /api/agents/start": NOT_SERVED,
+      "GET /api/agents/guide": NOT_SERVED,
+      "GET /api/agents/preflight": NOT_SERVED,
+      "GET /api/agents/progress": NOT_SERVED,
+      "POST /api/agents/merge": NOT_SERVED,
+      "POST /api/agents/labels": NOT_SERVED,
+      "POST /api/agents/roster-pr": NOT_SERVED,
+      "POST /api/agents/checkout": NOT_SERVED,
+      "POST /api/agents/setup": NOT_SERVED,
+      "GET /api/agents/verifier": NOT_SERVED,
+      "POST /api/agents/verifier": NOT_SERVED,
+      "GET /api/agents/sentinel": NOT_SERVED,
+      "POST /api/agents/sentinel": NOT_SERVED,
+      "GET /api/agents/reviewer": NOT_SERVED,
+      "POST /api/agents/reviewer": NOT_SERVED,
+      "GET /api/labels": NOT_SERVED,
+      "GET /api/sentinel": NOT_SERVED,
     };
   }
   const { lifecycle } = roster;
@@ -220,7 +218,7 @@ function rosterRows(roster: AgentsRosterDeps | undefined): Pick<AgentsRosterRows
     }),
     "POST /api/agents/start":
       lifecycle === undefined
-        ? FALL_THROUGH
+        ? NOT_SERVED
         : refusing(async ({ context }) => {
             const deps = roster.agents();
             const { name } = parseAgentName(await readBody(context.request));
@@ -317,7 +315,7 @@ function rosterRows(roster: AgentsRosterDeps | undefined): Pick<AgentsRosterRows
 }
 
 function removalRow(removal: ProjectRemovalDeps | undefined): Pick<AgentsRosterRows, RemovalRowId> {
-  if (removal === undefined) return { "POST /api/projects/remove": FALL_THROUGH };
+  if (removal === undefined) return { "POST /api/projects/remove": NOT_SERVED };
   return {
     "POST /api/projects/remove": refusing(async ({ context }) => {
       const raw = await readBody(context.request);

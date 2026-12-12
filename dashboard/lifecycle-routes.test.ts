@@ -559,7 +559,7 @@ describe("POST /api/stop-now and POST /api/resume-work", () => {
   });
 
   it("is not served without a Stop now factory", async () => {
-    // Unmounted, the path falls through to the server's GET-only answer.
+    // A write to a path nothing serves is the server's GET-only 405.
     const h = harness("stop-now-unmounted");
     expect((await post(h, "/api/stop-now", { loop: "ralph", confirm: true })).status).toBe(405);
     expect(h.calls).toEqual([]);

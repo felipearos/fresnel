@@ -3,11 +3,11 @@
  * `number` from the query (a 400 refusal unless it is a PR number), then
  * answers the adapter's PR or patch; a PR gh could not read is a 502 refusal
  * carrying its problem. The dispatcher owns the path and the 405. Without an
- * adapter both rows fall through to the chain, which then answers neither.
+ * adapter neither row is served.
  */
 import type { PullDetailView } from "./contracts";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
-import { FALL_THROUGH, type RouteWorld } from "./route-table";
+import { NOT_SERVED, type RouteWorld } from "./route-table";
 
 type PullDetailRows = Pick<RouteWorld, "GET /api/pull" | "GET /api/pull/diff">;
 
@@ -20,7 +20,7 @@ const numberOf = (search: URLSearchParams): number | null => {
 };
 
 export function pullDetailGroup(pulls: PullDetailAdapter | undefined): PullDetailRows {
-  if (pulls === undefined) return { "GET /api/pull": FALL_THROUGH, "GET /api/pull/diff": FALL_THROUGH };
+  if (pulls === undefined) return { "GET /api/pull": NOT_SERVED, "GET /api/pull/diff": NOT_SERVED };
   return {
     "GET /api/pull": async ({ search }) => {
       const number = numberOf(search);

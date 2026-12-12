@@ -94,7 +94,7 @@ async function expectPostOnly(response: Response, label?: string) {
   expect(response.headers.get("allow"), label).toBe("POST");
 }
 
-/** A 405 the registry's dispatcher answers for a read asked with another method. */
+/** The 405 of a read asked with another method, and of a write nothing serves. */
 async function expectGetOnly(response: Response, label?: string) {
   expect(response.status, label).toBe(405);
   expect(response.headers.get("allow"), label).toBe("GET");
@@ -323,7 +323,7 @@ describe("the evals routes through createHandler", () => {
     expect((await route(evals, "POST", "/api/evals/stop", { run: "../x" })).status).toBe(400);
   });
 
-  it("answers the generic not found for every read and write when the project has no evals adapter (#368, #369)", async () => {
+  it("answers every read with the generic 404 and every write with the GET-only 405 when the project has no evals adapter (#368, #369)", async () => {
     const scope: ProjectScope = {
       project: { id: PROJECT, path: "/nonexistent/evals/alpha", addedAt: "2026-10-01T00:00:00.000Z", source: "local" },
       adapter: {
@@ -344,8 +344,8 @@ describe("the evals routes through createHandler", () => {
           method: "POST", headers: { "sec-fetch-site": "same-origin", "content-type": "application/json" }, body: "{}",
         }),
       );
-      expect(response.status, path).toBe(404);
-      expect(await response.json(), path).toEqual({ error: "not found" });
+      await expectGetOnly(response, path);
+      expect(await response.text(), path).toBe("method not allowed");
     }
   });
 

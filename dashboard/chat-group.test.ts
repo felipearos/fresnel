@@ -2,9 +2,9 @@
 /**
  * The chat feature group (`chat-group.ts`, #365) through the composed local
  * server (`createHandler`): start, read, close, turn, events and mode answer
- * through the group's handlers once the server is given its `chats`, and the
- * generic 404 without them. Stop & fix and the handback are the group's
- * handlers too (#366); `chat-fix.test.ts` and `chat-handback.test.ts` cover them.
+ * through the group's handlers once the server is given its `chats`; without
+ * them a read is the generic 404 and a write the GET-only 405. Stop & fix and
+ * the handback are the group's handlers too (#366); `chat-fix.test.ts` and `chat-handback.test.ts` cover them.
  *
  * Only Create with agent chats are opened, so no loop is looked up and no
  * process is spawned: the `claude` and redactor given to the registry throw
@@ -122,13 +122,16 @@ const ROUTES: ReadonlyArray<readonly [method: string, tail: string, body?: unkno
 ];
 
 describe("the chat group without chats", () => {
-  it("answers each of its six routes with the generic 404, scoped and unscoped", async () => {
+  it("answers a read with the generic 404 and a write with the GET-only 405, scoped and unscoped", async () => {
     const local = machine();
     for (const [method, tail, body] of ROUTES) {
       for (const prefix of ["/api", "/api/p/alpha", "/api/p/beta"]) {
         const path = `${prefix}/chat${tail}`;
-        const response = await call(local, method, path, body);
-        expect([method, path, response.status, response.body]).toEqual([method, path, 404, { error: "not found" }]);
+        const response = await local(request(method, path, body));
+        const { status, body: answered } = await answer(response);
+        expect([method, path, status, response.headers.get("allow"), answered]).toEqual(
+          method === "GET" ? [method, path, 404, null, { error: "not found" }] : [method, path, 405, "GET", "method not allowed"],
+        );
       }
     }
   });

@@ -96,8 +96,8 @@ import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import { canonicalTimeZone } from "./host-settings";
 import { RALPH_HOME } from "../loop/paths";
 import { ControlRouteError, invalid, parseHostSettingsRequest, parseProjectEdit, readBody, type DispatchRequest } from "./command-requests";
-import { dispatchRoute, routeIdOf, type RouteRefusal, type RouteRequest } from "./route-table";
-import { COMPOSED, decisionKind, notPreviewed, previewWorld, type PreviewDecisions } from "./preview-decisions";
+import { dispatchRoute, type RouteRefusal, type RouteRequest } from "./route-table";
+import { COMPOSED, notPreviewed, previewWorld, type PreviewDecisions } from "./preview-decisions";
 import { createSnapshotHub, streamResponse, type SnapshotHub } from "./snapshot-stream";
 
 const PORT = Number(process.env.RALPH_PREVIEW_PORT ?? 8792);
@@ -1832,6 +1832,8 @@ export function previewServerDeps(): ServerDeps {
 export interface PreviewContext {
   request: Request;
   world: PreviewWorld;
+  /** The request's path without its `/api/p/<id>` scope, as a composed row forwards it. */
+  pathname: string;
 }
 
 /* Why a row is not previewed: one sentence per cause, shared by the rows it covers. */
@@ -2234,11 +2236,11 @@ export function createPreviewRouter(
     "POST /api/intake/logout": notPreviewed(REMOTE_ONLY_WRITE),
     "GET /api/commands/<id>": notPreviewed("remote-only: a relayed command's status lives on the hosted function"),
   };
-  const world = previewWorld(decisions);
+  const world = previewWorld(decisions, ({ request, world: project, pathname }) => forward(project, pathname, request, new URL(request.url).search));
 
-  /** A registry path's answer: the row's canned handler, the composed server, or the fall-through 404. */
+  /** A registry path's answer: the row's canned handler, the composed server, or the 404. */
   const dispatch = async (request: Request, project: PreviewWorld, pathname: string, url: URL, scoped: boolean): Promise<Response> => {
-    const context: PreviewContext = { request, world: project };
+    const context: PreviewContext = { request, world: project, pathname };
     const ask = (scope: "global" | "project") =>
       dispatchRoute(world, { method: request.method, unscopedPath: pathname, scope, search: url.searchParams, context });
     // An unscoped path is a global row's, or else the default project's, as it always was.
@@ -2254,9 +2256,7 @@ export function createPreviewRouter(
       throw error;
     }
     if (routed.kind === "answer") return respond(routed.status, routed.headers, routed.body);
-    if (routed.kind === "fall-through" && decisionKind(decisions[routeIdOf(routed.row)]) === "composed") {
-      return forward(project, pathname, request, url.search);
-    }
+    if (routed.kind === "raw") return routed.response;
     return json({ error: "not found" }, 404);
   };
 

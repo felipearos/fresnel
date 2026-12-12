@@ -27,16 +27,10 @@ export const isShellPath = (pathname: string): boolean => SHELL_PAGES.has(pathna
 const TOP_LEVEL_PAGES = new Set(["/", "/factory", "/settings"]);
 export const isTopLevelPage = (pathname: string): boolean => TOP_LEVEL_PAGES.has(pathname) || SETTINGS_SECTION_PATH.test(pathname);
 
-/** Every other project's health, for the switcher. Served at the top level, not per project. */
-export const PROJECTS_HEALTH_PATH = "/api/projects/health";
-
 /** `/api/p/:project/…`: an API route scoped to one project. */
 export const SCOPED_API_PATH = /^\/api\/p\/([^/]+)(\/.*)?$/;
 /** `/p/:project/…`: a page scoped to one project. */
 export const SCOPED_PAGE_PATH = /^\/p\/([^/]+)(\/.*)?$/;
-
-/** A loop's iteration log, as server-sent events. */
-export const OUTPUT_PATH = /^\/api\/loops\/([^/]+)\/output$/;
 
 /**
  * The `Host` names the local server answers to. A browser page whose name was

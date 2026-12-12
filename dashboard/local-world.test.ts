@@ -6,7 +6,7 @@ import { localWorld, type LocalWorldDeps } from "./local-world";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import { pullDetailGroup } from "./pull-detail-group";
 import type { AgentsDeps } from "./agents";
-import { agentsRosterGroup } from "./agents-roster-group";
+import { agentsRosterGroup, type ProjectRemovalDeps } from "./agents-roster-group";
 import { automationsGroup, type AutomationsGroupDeps } from "./automations-group";
 import { chatGroup, type ChatGroupDeps } from "./chat-group";
 import { claudeAccountsGroup } from "./claude-accounts-group";
@@ -33,7 +33,7 @@ import { settingsGroup } from "./settings-group";
 import { streamGroup, type StreamGroupDeps } from "./stream-group";
 import { ticketDetailGroup } from "./ticket-detail-group";
 import { usageGroup, type UsageGroupDeps } from "./usage-group";
-import { FALL_THROUGH, NOT_SERVED, ROUTE_TABLE, dispatchRoute, routeIdOf, type RouteId, type RouteWorld } from "./route-table";
+import { NOT_SERVED, ROUTE_TABLE, dispatchRoute, routeIdOf, type RouteId, type RouteWorld } from "./route-table";
 
 const PULL_ROWS: readonly RouteId[] = ["GET /api/pull", "GET /api/pull/diff"];
 /** The chat's rows its group answers once the chat is configured. */
@@ -64,7 +64,7 @@ const SMALL_ROWS: readonly RouteId[] = [
   "POST /api/learnings/file",
   "POST /api/doctor",
 ];
-/** The project's reads the chain answered inline (#354), handlers once their reads are given. */
+/** The project's reads (#354), handlers once their reads are given. */
 const READ_ROWS: readonly RouteId[] = [
   "GET /api/dashboard",
   "GET /api/loops",
@@ -118,7 +118,7 @@ const HOST_ROWS: readonly RouteId[] = [
   "GET /api/intake/metrics",
   "GET /api/intake/session",
 ];
-/** The lineup's rows (#352): handed to the editor once it is given; without it they fall through, as the chain answered them. */
+/** The lineup's rows (#352): handed to the editor once it is given, not served without it. */
 const LINEUP_ROWS: readonly RouteId[] = [
   "GET /api/lineup",
   "GET /api/roots",
@@ -154,22 +154,7 @@ const AUTOMATIONS_ROWS: readonly RouteId[] = [
   "POST /api/automations/enabled",
   "POST /api/automations/run",
 ];
-/** The rows a group leaves unserved while its dependency is not configured. */
-const UNCONFIGURED_ROWS: readonly RouteId[] = [
-  ...CHAT_ROWS,
-  ...SMALL_ROWS,
-  ...READ_ROWS,
-  ...EVALS_ROWS,
-  ...RECORDS_ROWS,
-  ...PROJECTS_ROWS,
-  ...HOST_ROWS,
-  ...SETUP_ROWS,
-  ...ADD_PROJECT_ROWS,
-  ...AUTOMATIONS_ROWS,
-];
-/** How a world with none of the groups' dependencies decides a row. */
-const bareDecision = (id: RouteId) => (UNCONFIGURED_ROWS.includes(id) ? NOT_SERVED : FALL_THROUGH);
-/** The lifecycle rows, on the chain without a lifecycle factory; Stop now also needs an interrupt factory. */
+/** The lifecycle rows, not served without a lifecycle factory; Stop now also needs an interrupt factory. */
 const LIFECYCLE_ROWS: readonly RouteId[] = [
   "POST /api/start",
   "POST /api/restart",
@@ -272,6 +257,29 @@ const host: Required<Pick<LocalWorldDeps, "hostSettings" | "intake" | "lineup">>
   lineup: async () => new Response(null),
 };
 
+// Never called. `Required`, so a dependency added to the world has to be given here too.
+const everything: Required<LocalWorldDeps> = {
+  pullDetail: pulls,
+  chat,
+  control,
+  ...small,
+  ...reads,
+  lifecycle,
+  evals,
+  agentsRoster: { agents: () => ({}) as AgentsDeps, lifecycle: lifecycle.lifecycle },
+  projectRemoval: {} as ProjectRemovalDeps,
+  records,
+  projects,
+  settings: {
+    agents: () => ({}) as AgentsDeps,
+    gates: {} as GateRunner,
+    registry: { setWorktrees: () => ({}), checkWorktrees: () => ({ problem: null, willCreate: false }) },
+  },
+  ...host,
+  onboarding,
+  automations,
+};
+
 /** The groups that need no dependency; the groups that hold handlers are functions of their deps. */
 const GROUPS: Record<string, object> = {
   remoteOnlyGroup,
@@ -285,11 +293,11 @@ describe("the local world", () => {
     }
   });
 
-  it("bare, the chat's, the seven small features', the reads', the host settings', the intake, onboarding's and the automations' rows are not served, and every other row falls through", () => {
+  it("serves no row bare", () => {
     const bare = localWorld({});
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
-      expect(bare[id], id).toBe(bareDecision(id));
+      expect(bare[id], id).toBe(NOT_SERVED);
     }
   });
 
@@ -298,7 +306,7 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (SMALL_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(bareDecision(id));
+      else expect(served[id], id).toBe(NOT_SERVED);
     }
   });
 
@@ -307,7 +315,7 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (HOST_ROWS.includes(id) || LINEUP_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(bareDecision(id));
+      else expect(served[id], id).toBe(NOT_SERVED);
     }
   });
 
@@ -323,8 +331,8 @@ describe("the local world", () => {
         expect(top[id], id).toBe(NOT_SERVED);
         expect(typeof scoped[id], id).toBe("function");
       } else {
-        expect(top[id], id).toBe(bareDecision(id));
-        expect(scoped[id], id).toBe(bareDecision(id));
+        expect(top[id], id).toBe(NOT_SERVED);
+        expect(scoped[id], id).toBe(NOT_SERVED);
       }
     }
   });
@@ -334,7 +342,7 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (AUTOMATIONS_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(bareDecision(id));
+      else expect(served[id], id).toBe(NOT_SERVED);
     }
   });
 
@@ -343,7 +351,7 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (PULL_ROWS.includes(id) || EVALS_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(bareDecision(id));
+      else expect(served[id], id).toBe(NOT_SERVED);
     }
   });
 
@@ -352,7 +360,7 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (CONTROL_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(bareDecision(id));
+      else expect(served[id], id).toBe(NOT_SERVED);
     }
     const all = localWorld({ pullDetail: pulls, chat, control, lifecycle });
     for (const id of [...PULL_ROWS, ...CHAT_ROWS, ...CONTROL_ROWS, ...LIFECYCLE_ROWS]) expect(typeof all[id], id).toBe("function");
@@ -363,24 +371,24 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (LIFECYCLE_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(bareDecision(id));
+      else expect(served[id], id).toBe(NOT_SERVED);
     }
   });
 
-  it("leaves Stop now on the chain without an interrupt factory, and the other lifecycle rows handlers", () => {
+  it("leaves Stop now not served without an interrupt factory, and the other lifecycle rows handlers", () => {
     const served = localWorld({ lifecycle: lifecycleWithoutInterrupt });
     for (const id of LIFECYCLE_ROWS) {
-      if (id === "POST /api/stop-now") expect(served[id], id).toBe(FALL_THROUGH);
+      if (id === "POST /api/stop-now") expect(served[id], id).toBe(NOT_SERVED);
       else expect(typeof served[id], id).toBe("function");
     }
   });
 
-  it("makes every chat row a handler once the chat is given, and leaves none on the chain", () => {
+  it("makes every chat row a handler once the chat is given, and nothing else", () => {
     const served = localWorld({ chat });
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (CHAT_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(bareDecision(id));
+      else expect(served[id], id).toBe(NOT_SERVED);
     }
     const both = localWorld({ pullDetail: pulls, evals, chat });
     for (const id of [...PULL_ROWS, ...EVALS_ROWS, ...CHAT_ROWS]) expect(typeof both[id], id).toBe("function");
@@ -391,7 +399,7 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (READ_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(bareDecision(id));
+      else expect(served[id], id).toBe(NOT_SERVED);
     }
   });
 
@@ -400,7 +408,7 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (RECORDS_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(bareDecision(id));
+      else expect(served[id], id).toBe(NOT_SERVED);
     }
   });
 
@@ -409,24 +417,14 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (PROJECTS_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(bareDecision(id));
+      else expect(served[id], id).toBe(NOT_SERVED);
     }
   });
 
-  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's, the seven small features', the reads', the evals', the records', the projects', the host settings', the intake, onboarding's and the automations')", () => {
-    for (const world of [localWorld({}), localWorld({ pullDetail: pulls, evals }), localWorld({ chat }), localWorld({ pullDetail: pulls, evals, chat })]) {
-      for (const entry of ROUTE_TABLE) {
-        const id = routeIdOf(entry);
-        if (world[id] === NOT_SERVED) expect(entry.kind === "remote-only" || UNCONFIGURED_ROWS.includes(id), id).toBe(true);
-      }
-    }
-    // With every dependency given, only remote-only rows are not served. The
-    // intake metrics and session rows are remote-only by kind yet handlers
-    // here (the bridge collects the metrics from the local server), so the
-    // check runs one way: every NOT_SERVED row is remote-only.
-    for (const [id, decision] of Object.entries(localWorld({ chat, ...small, ...reads, evals, records, projects, onboarding, automations, ...host }))) {
-      if (decision === NOT_SERVED) expect(ROUTE_TABLE.find((entry) => routeIdOf(entry) === id)?.kind, id).toBe("remote-only");
-    }
+  it("with every dependency given, leaves exactly the remote-only group's rows not served", () => {
+    const full = localWorld(everything);
+    const unserved = ROUTE_TABLE.map(routeIdOf).filter((id) => full[id] === NOT_SERVED);
+    expect(unserved.sort()).toEqual(Object.keys(remoteOnlyGroup).sort());
   });
 
   it("gives each row to one group", () => {
@@ -469,14 +467,14 @@ describe("the Settings group (#360)", () => {
   const GATE_ROWS = ["GET /api/settings/gates/run", "POST /api/settings/gates/run", "POST /api/settings/gates/stop"];
   const FOLDER_ROWS = ["POST /api/settings/worktrees", "GET /api/settings/worktrees/check"];
 
-  it("falls every row through without the agents adapter", () => {
-    for (const decision of Object.values(settingsGroup(undefined))) expect(decision).toBe(FALL_THROUGH);
+  it("serves no row without the agents adapter", () => {
+    for (const decision of Object.values(settingsGroup(undefined))) expect(decision).toBe(NOT_SERVED);
   });
 
   it("serves the gate rows only with a gate runner, and the worktrees folder rows only with a registry", () => {
     const bare = settingsGroup({ agents });
     for (const [id, decision] of Object.entries(bare)) {
-      if ([...GATE_ROWS, ...FOLDER_ROWS].includes(id)) expect(decision, id).toBe(FALL_THROUGH);
+      if ([...GATE_ROWS, ...FOLDER_ROWS].includes(id)) expect(decision, id).toBe(NOT_SERVED);
       else expect(typeof decision, id).toBe("function");
     }
     const full = settingsGroup({ agents, gates: {} as GateRunner, registry: { setWorktrees: () => ({}), checkWorktrees: () => ({ problem: null, willCreate: false }) } });

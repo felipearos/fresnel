@@ -5,12 +5,10 @@
  * path has one method. A request with no row here (an off-table
  * `/api/lineup/*` sub-path, or a method its path does not serve) is handed to
  * the editor by the server before the registry, so the editor answers it as
- * it always has. Without the editor every row falls through, as the PR and
- * control groups do: the chain answers its GET-only 405 or 404, as it did when
- * no editor was mounted.
+ * it always has. Without the editor no row is served.
  */
 import type { LocalContext } from "./local-world";
-import { FALL_THROUGH, type RouteRaw, type RouteRequest, type RouteWorld } from "./route-table";
+import { NOT_SERVED, type RouteRaw, type RouteRequest, type RouteWorld } from "./route-table";
 
 type LineupId =
   | "GET /api/lineup"
@@ -27,14 +25,14 @@ type LineupRows = Pick<RouteWorld<LocalContext>, LineupId>;
 export function lineupGroup(lineup: ((request: Request) => Promise<Response>) | undefined): LineupRows {
   if (lineup === undefined) {
     return {
-      "GET /api/lineup": FALL_THROUGH,
-      "GET /api/roots": FALL_THROUGH,
-      "GET /api/lineup/catalog": FALL_THROUGH,
-      "GET /api/lineup/updates": FALL_THROUGH,
-      "POST /api/lineup/preview": FALL_THROUGH,
-      "POST /api/lineup/edit": FALL_THROUGH,
-      "POST /api/lineup/save": FALL_THROUGH,
-      "POST /api/lineup/updates/answer": FALL_THROUGH,
+      "GET /api/lineup": NOT_SERVED,
+      "GET /api/roots": NOT_SERVED,
+      "GET /api/lineup/catalog": NOT_SERVED,
+      "GET /api/lineup/updates": NOT_SERVED,
+      "POST /api/lineup/preview": NOT_SERVED,
+      "POST /api/lineup/edit": NOT_SERVED,
+      "POST /api/lineup/save": NOT_SERVED,
+      "POST /api/lineup/updates/answer": NOT_SERVED,
     };
   }
   // One handler for every row: a raw answer is not checked against the row's body type.

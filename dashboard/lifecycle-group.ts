@@ -31,9 +31,8 @@
  * Resume work needs no confirmation: like start, it is refused over a live
  * supervisor.
  *
- * Without a lifecycle factory every row falls through to the chain, which
- * answers a POST its 405 as it always has; without an interrupt factory only
- * Stop now does.
+ * Without a lifecycle factory no row is served; without an interrupt factory
+ * only Stop now is not.
  */
 import {
   ControlRouteError,
@@ -48,7 +47,7 @@ import { targetFor, type ControlTarget } from "./control-group";
 import { stopNow, type InterruptDeps } from "./interrupt";
 import { readCheckout, restartToApply, resumeWork, start, type LifecycleDeps } from "./lifecycle";
 import type { LocalContext } from "./local-world";
-import { FALL_THROUGH, type RouteRefusal, type RouteWorld } from "./route-table";
+import { NOT_SERVED, type RouteRefusal, type RouteWorld } from "./route-table";
 
 /**
  * Build what lifecycle dispatch runs against for one loop's checkout: the
@@ -104,11 +103,11 @@ async function refusing<T>(answer: () => Promise<T>): Promise<T | RouteRefusal> 
 export function lifecycleGroup(deps: LifecycleGroupDeps | undefined): LifecycleRows {
   if (deps === undefined) {
     return {
-      "POST /api/start": FALL_THROUGH,
-      "POST /api/restart": FALL_THROUGH,
-      "POST /api/stop-now": FALL_THROUGH,
-      "POST /api/resume-work": FALL_THROUGH,
-      "GET /api/loops/<loop>/checkout": FALL_THROUGH,
+      "POST /api/start": NOT_SERVED,
+      "POST /api/restart": NOT_SERVED,
+      "POST /api/stop-now": NOT_SERVED,
+      "POST /api/resume-work": NOT_SERVED,
+      "GET /api/loops/<loop>/checkout": NOT_SERVED,
     };
   }
   const { interrupt } = deps;
@@ -135,7 +134,7 @@ export function lifecycleGroup(deps: LifecycleGroupDeps | undefined): LifecycleR
       }),
     "POST /api/stop-now":
       interrupt === undefined
-        ? FALL_THROUGH
+        ? NOT_SERVED
         : ({ context }) =>
             refusing(async () => {
               const command = parseStopNowRequest(await readBody(context.request));
