@@ -12,6 +12,7 @@ split.
 - **Fix:** https://github.com/felipearos/loggd/issues/4737
 - **Seen again:** 2026-12-13
 - **Seen again:** 2026-12-13
+- **Seen again:** 2026-12-13
 
 ### A merge-queue build registered as a pull-request build fails migration-apply (2026-12-10)
 <!-- learning: queue-build-registered-as-pr-build -->
