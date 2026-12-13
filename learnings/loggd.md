@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### The queue's migration-apply hook cannot connect to production (2026-12-13)
+<!-- learning: migration-apply-econnrefused -->
+- **Seen:** PR #4603 (migration 0102, classifier-safe) dequeued 2026-12-13 16:03Z. Queue builds 6402 and 6403 failed only `migration-apply`: the agent's pre-command hook printed "Migration apply failed: diagnostic message omitted code=ECONNREFUSED name=Error". Nothing was applied. In the same job the read-only ledger check reached the pooler on port 6543, and the status page showed no incident, so the apply credential's target is the suspect (not proven: the failure line names no host). `ci-log.ts` without `--grep` shows only the later "auto-apply disabled or refused" line, which hides this one.
+- **Workaround:** run `ci-log.ts <build> --job migration-apply --grep 'apply'` and look for ECONNREFUSED. The diff is not at fault: do not rebase or push. Write retry-blocker.json with key `ci:buildkite/loggd:migration-apply`, keep the claim, end RETRY_LATER. An operator checks `migration-apply/database-url` on the agent host, or applies the migration by hand; then post `@mergifyio requeue` once. A queue build without a new migration is not affected.
+- **Fix:** https://github.com/felipearos/loggd/issues/4737
+
 ### A merge-queue build registered as a pull-request build fails migration-apply (2026-12-10)
 <!-- learning: queue-build-registered-as-pr-build -->
 - **Seen:** PR #4400 dequeued 2026-12-10 09:23Z, Buildkite build 6074 (branch mergify/merge-queue/b9cec41f2a, draft PR #4408): only `migration-apply` failed, with "migrate agent: refused this job (a pull-request build)". The build carried BUILDKITE_PULL_REQUEST set, so the agent's environment hook refused it. Queue builds 6048, 6053 and 6065 the same morning passed that hook, which points to Buildkite creating the build from the draft PR's webhook instead of the branch push.
