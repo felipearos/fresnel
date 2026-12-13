@@ -129,6 +129,14 @@ export interface BackoffState {
   since: string;
   /** What the backoff waits on, or null when nothing named it. */
   blocker: BlockerRef | null;
+  /**
+   * Whether a settle on this blocker saw the key's check failing on `pr`.
+   * Without it that check passing says nothing about the blocker: a step that
+   * runs only in the merge queue fails while the PR stays green (#552). It is
+   * the check, not the step: the rollup does not say which step was red, so a
+   * PR red on another step of the same check still arms the probe.
+   */
+  prFailing?: boolean;
 }
 
 export interface BackoffConfig {
@@ -291,6 +299,8 @@ export interface SettleInput {
   now: string;
   /** What the iteration is waiting on; it is recorded, and decides nothing. */
   blocker?: BlockerRef | null;
+  /** The PR's checks after the iteration, or null when there is no PR or no read. */
+  checks?: Check[] | null;
 }
 
 /**
@@ -316,6 +326,13 @@ export function settle(prev: BackoffState | null, input: SettleInput): BackoffSt
   } else return null;
 
   const sameTarget = prev !== null && prev.pr === input.pr;
+  // A pending or unread check says nothing new: a rerun of a red one is still
+  // the failure an earlier settle on this blocker saw.
+  const ci = parseCiKey(input.blocker?.key ?? "");
+  const seen = ci === null ? [] : (input.checks ?? []).filter((check) => keyCheck(check.name) === ci.check).map((check) => check.state);
+  const prFailing =
+    seen.includes("fail") ||
+    (!seen.includes("pass") && sameTarget && prev.prFailing === true && prev.blocker?.key === input.blocker?.key);
   return {
     version: 1,
     reason,
@@ -325,6 +342,7 @@ export function settle(prev: BackoffState | null, input: SettleInput): BackoffSt
     waitedSeconds: sameTarget ? prev.waitedSeconds : 0,
     since: sameTarget ? prev.since : input.now,
     blocker: input.blocker ?? null,
+    prFailing,
   };
 }
 
@@ -425,7 +443,13 @@ export async function backoffWait(
         return true;
       }
       const latest = now ?? seen;
-      const probe = { ...latest, key: ref.key, pr: state.pr, clearedBy: latest.clearedBy ?? ref.clearedBy };
+      const probe = {
+        ...latest,
+        key: ref.key,
+        pr: state.pr,
+        prFailing: state.prFailing === true,
+        clearedBy: latest.clearedBy ?? ref.clearedBy,
+      };
       if (!(await shared.cleared(probe))) return false;
     } catch (error) {
       deps.log(`backoff: could not probe the shared blocker (${message(error)}) — trying again next poll.`);
@@ -840,7 +864,7 @@ export interface SharedWait {
   /** Claim `exhaustedNotified` for everyone; true when THIS call set it. */
   markExhausted: () => Promise<boolean>;
   /** The three clear probes: the PR's own check, the base head, the reference. */
-  cleared: (probe: SharedBlockerView & { key: string; pr: number | null }) => Promise<boolean>;
+  cleared: (probe: SharedBlockerView & { key: string; pr: number | null; prFailing: boolean }) => Promise<boolean>;
 }
 
 export interface ProbeReader {
@@ -850,6 +874,11 @@ export interface ProbeReader {
   baseChecks: () => Promise<{ sha: string; checks: Check[] } | null>;
   /** A referenced PR's state: merged, closed or open. */
   prState: (repo: string, number: number) => Promise<"merged" | "closed" | "open" | null>;
+  /**
+   * An issue's state. `prState` reads the pulls endpoint, which answers null
+   * for an issue number, so a reference to an issue needs its own read.
+   */
+  issueState: (repo: string, number: number) => Promise<"closed" | "open" | null>;
 }
 
 /** `ci:<check>:<step>` split in two; null for any key `isSharedBlockerKey` would not share. */
@@ -908,13 +937,16 @@ const checkPasses = (checks: Check[] | null, check: string): boolean =>
 /**
  * The default `SharedWait["cleared"]`. `repo` resolves a bare `#n`. The base
  * probe is armed only when the episode saw the base red: a green new head
- * says nothing about a cause that was never on the base. Never throws.
+ * says nothing about a cause that was never on the base. The PR probe is
+ * armed the same way, only when this loop saw its own PR red: a step that
+ * fails only in merge-queue builds leaves every PR green, and that green is
+ * no proof it was fixed (#552). Never throws.
  */
 export function clearedProbe(reader: ProbeReader, repo: string | null): SharedWait["cleared"] {
   return async (probe) => {
     const ci = parseCiKey(probe.key);
     const ownPr = async (): Promise<boolean> => {
-      if (ci === null || probe.pr === null) return false;
+      if (ci === null || probe.pr === null || !probe.prFailing) return false;
       return checkPasses(await reader.prChecks(probe.pr), ci.check);
     };
     const base = async (): Promise<boolean> => {
@@ -927,7 +959,11 @@ export function clearedProbe(reader: ProbeReader, repo: string | null): SharedWa
       const target = parseClearedBy(probe.clearedBy ?? (own ? (own[1] as string) : null), repo);
       if (target === null) return false;
       const state = await reader.prState(target.repo, target.number);
-      return state === "merged" || state === "closed";
+      if (state === "merged" || state === "closed") return true;
+      // `clearedBy` may name an issue, which the pulls endpoint does not know.
+      // A reference is GitHub's `owner/repo#n` by grammar, often in another
+      // repository, so this is not a read of the project's tracker.
+      return state === null && (await reader.issueState(target.repo, target.number)) === "closed";
     };
     for (const read of [ownPr, base, reference]) {
       try {
@@ -1024,6 +1060,11 @@ export function defaultProbeReader(env: Record<string, string | undefined>, cwd:
         if (pr.state === "closed") return "closed";
         if (pr.state === "open") return "open";
         return null;
+      }),
+    issueState: (repo, number) =>
+      quietly(() => {
+        const issue = ghJson(`repos/${repo}/issues/${number}`, env, cwd);
+        return issue.state === "closed" ? "closed" : issue.state === "open" ? "open" : null;
       }),
   };
 }
@@ -1129,6 +1170,7 @@ export async function main(
         after,
         now: new Date().toISOString(),
         blocker,
+        checks: snapshot?.checks ?? null,
       });
       writeState(path, next);
       if (next !== null) {

@@ -117,11 +117,13 @@ export function join(store: Store, input: JoinInput, now: string): Blocker {
 
   // A new key, or a cleared one coming back: a new episode. Waiters from the
   // cleared episode are dropped, because one that has not polled since the
-  // clear must not count as the new episode's second waiter.
+  // clear must not count as the new episode's second waiter. So is its
+  // `clearedBy`: that reference may be what closed, and would clear the new
+  // episode on its first poll, over and over (#552).
   const blocker: Blocker = {
     key: input.key,
     summary: input.summary || existing?.summary || input.key,
-    clearedBy: input.clearedBy || existing?.clearedBy || null,
+    clearedBy: input.clearedBy || null,
     first: now,
     baseSha: input.baseSha ?? null,
     baseFailing: input.baseFailing ?? null,
