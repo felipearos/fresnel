@@ -10,6 +10,7 @@ split.
 - **Seen:** PR #4603 (migration 0102, classifier-safe) dequeued 2026-12-13 16:03Z. Queue builds 6402 and 6403 failed only `migration-apply`: the agent's pre-command hook printed "Migration apply failed: diagnostic message omitted code=ECONNREFUSED name=Error". Nothing was applied. In the same job the read-only ledger check reached the pooler on port 6543, and the status page showed no incident, so the apply credential's target is the suspect (not proven: the failure line names no host). `ci-log.ts` without `--grep` shows only the later "auto-apply disabled or refused" line, which hides this one.
 - **Workaround:** run `ci-log.ts <build> --job migration-apply --grep 'apply'` and look for ECONNREFUSED. The diff is not at fault: do not rebase or push. Write retry-blocker.json with key `ci:buildkite/loggd:migration-apply`, keep the claim, end RETRY_LATER. An operator checks `migration-apply/database-url` on the agent host, or applies the migration by hand; then post `@mergifyio requeue` once. A queue build without a new migration is not affected.
 - **Fix:** https://github.com/felipearos/loggd/issues/4737
+- **Seen again:** 2026-12-13
 
 ### A merge-queue build registered as a pull-request build fails migration-apply (2026-12-10)
 <!-- learning: queue-build-registered-as-pr-build -->
