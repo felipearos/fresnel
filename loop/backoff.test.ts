@@ -174,6 +174,29 @@ describe('settling an iteration', () => {
   });
 });
 
+describe('whether the PR was seen failing the blocker’s check (#552)', () => {
+  const blocker = { key: 'ci:buildkite/loggd:migration-apply', summary: 's', clearedBy: null, shared: true };
+  const on = (state: Check['state'], name = 'Buildkite/Loggd'): Check[] => [{ name, state, url: null }];
+  const after = (prev: BackoffState | null, checks: Check[] | null, over: Partial<Parameters<typeof settle>[1]> = {}) =>
+    settle(prev, { sigil: 'retry-later', pr: 12, before: null, after: 'x', now: NOW, blocker, checks, ...over });
+
+  it('is true only once the check was read red', () => {
+    expect(after(null, on('fail'))?.prFailing).toBe(true);
+    for (const checks of [on('pass'), on('pending'), on('fail', 'vercel'), null]) {
+      expect(after(null, checks)?.prFailing).toBe(false);
+    }
+  });
+
+  it('outlives a rerun or an unread PR, not a green check, another PR or another blocker', () => {
+    const red = after(null, on('fail'));
+    expect(after(red, on('pending'))?.prFailing).toBe(true);
+    expect(after(red, null)?.prFailing).toBe(true);
+    expect(after(red, on('pass'))?.prFailing).toBe(false);
+    expect(after(red, null, { pr: 13 })?.prFailing).toBe(false);
+    expect(after(red, null, { blocker: { ...blocker, key: 'ci:buildkite/loggd:e2e' } })?.prFailing).toBe(false);
+  });
+});
+
 describe('the wait schedule', () => {
   it('doubles from the base and holds at the ceiling', () => {
     expect([1, 2, 3, 4, 5, 6, 9].map((s) => delaySeconds(s, config))).toEqual([300, 600, 1200, 2400, 3600, 3600, 3600]);
@@ -301,7 +324,6 @@ describe('waiting on a shared blocker (#431)', () => {
     clearedBy: null,
     baseSha: null,
     baseFailing: null,
-    greenPr: false,
     waiters: ['rafa', 'ralph'],
     ...over,
   });
@@ -509,6 +531,13 @@ describe('waiting on a shared blocker (#431)', () => {
     expect(second.outcome).toBe('changed');
     expect(b.slept).toEqual([60, 60]);
     expect(probe.markCleared).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[true, true], [false, false], [undefined, false]])('tells the probe whether the PR was seen red: %s', async (prFailing, asked) => {
+    const shared = seam(async () => view(), async () => true);
+    const { d } = deps({ shared });
+    await backoffWait(waiting({ prFailing }), config, d);
+    expect(shared.cleared).toHaveBeenCalledWith(expect.objectContaining({ key: KEY, pr: 12, prFailing: asked }));
   });
 });
 
@@ -796,40 +825,23 @@ describe('sharing a blocker with the other loops of the project', () => {
     expect(readStore(h.storePath).blockers[KEY]?.waiters.ralph?.pr).toBe(12);
   });
 
-  it('records that a waiter was blocked while the key’s check was green on its own PR (#552)', async () => {
-    const h = harness();
-    const join = (loop: string, checks: Parameters<typeof shareBlocker>[5]) =>
-      shareBlocker(null, state(12, KEY), loopEnv(loop), project(), h.deps, checks);
-    const recorded = () => readStore(h.storePath).blockers[KEY]?.greenPr;
-
-    // Unread, red, or green on another check: the PR's check may still prove a clear.
-    await join('ralph', null);
-    await join('ralph', [{ name: 'buildkite/loggd', state: 'fail', url: null }, { name: 'vercel', state: 'pass', url: null }]);
-    expect(recorded()).toBe(false);
-    await join('rafa', [{ name: 'Buildkite/Loggd', state: 'pass', url: null }]);
-    expect(recorded()).toBe(true);
-    // Ralph's red PR does not take back what rafa's showed.
-    await join('ralph', [{ name: 'buildkite/loggd', state: 'fail', url: null }]);
-    expect(recorded()).toBe(true);
-  });
-
-  it('settle hands the shepherd PR’s checks to the store (#552)', async () => {
+  it.each([['SUCCESS', false], ['FAILURE', true]] as const)('settle records a %s check on the shepherd PR as prFailing %s (#552)', async (checkState, prFailing) => {
     const h = harness();
     const rafa = loopOn('rafa');
     const bin = join(rafa.cwd, 'bin');
     mkdirSync(bin);
     const pr = {
       state: 'OPEN', mergedAt: null, labels: [], headRefOid: 'abc', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN',
-      statusCheckRollup: [{ __typename: 'StatusContext', context: 'buildkite/loggd', state: 'SUCCESS' }],
+      statusCheckRollup: [{ __typename: 'StatusContext', context: 'buildkite/loggd', state: checkState }],
     };
     writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${JSON.stringify(pr)}'\n`, { mode: 0o755 });
     vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
     try {
-      await settleAs(rafa.cwd, rafa.env, h.deps, ['--sigil', 'retry-later', '--pr', '12', '--blocker-file', 'retry-blocker.json']);
+      const args = ['--sigil', 'retry-later', '--pr', '12', '--blocker-file', 'retry-blocker.json'];
+      expect((await settleAs(rafa.cwd, rafa.env, h.deps, args)).state).toMatchObject({ pr: 12, prFailing });
     } finally {
       vi.unstubAllEnvs();
     }
-    expect(readStore(h.storePath).blockers[KEY]).toMatchObject({ greenPr: true, waiters: { rafa: { pr: 12 } } });
   });
 
   it('never joins a shared:false blocker, nor looks up the base for it', async () => {
@@ -1105,7 +1117,6 @@ describe('the clear probe for a shared blocker (#431)', () => {
     clearedBy: null,
     baseSha: null,
     baseFailing: null,
-    greenPr: false,
     waiters: ['rafa', 'ralph'],
     ...over,
   });
@@ -1125,28 +1136,28 @@ describe('the clear probe for a shared blocker (#431)', () => {
   describe('the PR’s own check', () => {
     it('clears when the key’s check passes on the PR', async () => {
       const fake = reader({ prChecks: async () => [check('buildkite/loggd', 'pass')] });
-      expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: 12 })).toBe(true);
+      expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: 12, prFailing: true })).toBe(true);
       expect(fake.prChecks).toHaveBeenCalledWith(12);
     });
 
     it.each(['pending', 'fail', 'skip'] as const)('does not clear while the check is %s', async (state) => {
       const fake = reader({ prChecks: async () => [check('buildkite/loggd', state)] });
-      expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: 12 })).toBe(false);
+      expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: 12, prFailing: true })).toBe(false);
     });
 
     it('does not clear when the key’s check is absent, even with another check green', async () => {
       const fake = reader({ prChecks: async () => [check('vercel', 'pass')] });
-      expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: 12 })).toBe(false);
+      expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: 12, prFailing: true })).toBe(false);
     });
 
     it('matches a differently cased and punctuated check name', async () => {
       const fake = reader({ prChecks: async () => [check('Buildkite/Loggd', 'pass')] });
-      expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: 12 })).toBe(true);
+      expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: 12, prFailing: true })).toBe(true);
     });
 
     it('is not asked without a PR', async () => {
       const fake = reader({ prChecks: async () => [check('buildkite/loggd', 'pass')] });
-      expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: null })).toBe(false);
+      expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: null, prFailing: false })).toBe(false);
       expect(fake.prChecks).not.toHaveBeenCalled();
     });
   });
@@ -1155,7 +1166,7 @@ describe('the clear probe for a shared blocker (#431)', () => {
   describe('a failure the PR’s own check does not show', () => {
     const QUEUE_KEY = 'ci:buildkite/loggd:migration-apply';
     const green = async () => [check('buildkite/loggd', 'pass')];
-    const probe = { ...view({ greenPr: true, clearedBy: '#9' }), key: QUEUE_KEY, pr: 12 };
+    const probe = { ...view({ clearedBy: '#9' }), key: QUEUE_KEY, pr: 12, prFailing: false };
 
     it('is not cleared by a green PR while the clearedBy ticket is open, and is once it closes', async () => {
       const open = reader({ prChecks: green, issueState: async () => 'open' });
@@ -1218,72 +1229,72 @@ describe('the clear probe for a shared blocker (#431)', () => {
 
     it('clears when the base was red and a new head passes the key’s check', async () => {
       const fake = reader({ baseChecks: async () => ({ sha: 'bbb', checks: [check('buildkite/loggd', 'pass')] }) });
-      expect(await clearedProbe(fake, 'o/r')({ ...view(red), key: KEY, pr: null })).toBe(true);
+      expect(await clearedProbe(fake, 'o/r')({ ...view(red), key: KEY, pr: null, prFailing: false })).toBe(true);
     });
 
     it('does not clear on a new green head when the base was never red', async () => {
       const fake = reader({ baseChecks: async () => ({ sha: 'bbb', checks: [check('buildkite/loggd', 'pass')] }) });
-      expect(await clearedProbe(fake, 'o/r')({ ...view({ baseSha: 'aaa', baseFailing: false }), key: KEY, pr: null })).toBe(false);
+      expect(await clearedProbe(fake, 'o/r')({ ...view({ baseSha: 'aaa', baseFailing: false }), key: KEY, pr: null, prFailing: false })).toBe(false);
     });
 
     it('is disabled by a null baseSha', async () => {
       const fake = reader({ baseChecks: async () => ({ sha: 'bbb', checks: [check('buildkite/loggd', 'pass')] }) });
-      expect(await clearedProbe(fake, 'o/r')({ ...view({ baseSha: null, baseFailing: true }), key: KEY, pr: null })).toBe(false);
+      expect(await clearedProbe(fake, 'o/r')({ ...view({ baseSha: null, baseFailing: true }), key: KEY, pr: null, prFailing: false })).toBe(false);
       expect(fake.baseChecks).not.toHaveBeenCalled();
     });
 
     it('is disabled by a null baseFailing', async () => {
       const fake = reader({ baseChecks: async () => ({ sha: 'bbb', checks: [check('buildkite/loggd', 'pass')] }) });
-      expect(await clearedProbe(fake, 'o/r')({ ...view({ baseSha: 'aaa', baseFailing: null }), key: KEY, pr: null })).toBe(false);
+      expect(await clearedProbe(fake, 'o/r')({ ...view({ baseSha: 'aaa', baseFailing: null }), key: KEY, pr: null, prFailing: false })).toBe(false);
       expect(fake.baseChecks).not.toHaveBeenCalled();
     });
 
     it('does not clear on the same head it recorded red', async () => {
       const fake = reader({ baseChecks: async () => ({ sha: 'aaa', checks: [check('buildkite/loggd', 'pass')] }) });
-      expect(await clearedProbe(fake, 'o/r')({ ...view(red), key: KEY, pr: null })).toBe(false);
+      expect(await clearedProbe(fake, 'o/r')({ ...view(red), key: KEY, pr: null, prFailing: false })).toBe(false);
     });
   });
 
   describe('the reference', () => {
     it.each(['merged', 'closed'] as const)('clears when clearedBy is %s, with no PR of its own', async (state) => {
       const fake = reader({ prState: async () => state });
-      expect(await clearedProbe(fake, 'o/r')({ ...view({ clearedBy: 'acme/infra#9' }), key: KEY, pr: null })).toBe(true);
+      expect(await clearedProbe(fake, 'o/r')({ ...view({ clearedBy: 'acme/infra#9' }), key: KEY, pr: null, prFailing: false })).toBe(true);
       expect(fake.prState).toHaveBeenCalledWith('acme/infra', 9);
     });
 
     it('does not clear while the reference is open', async () => {
       const fake = reader({ prState: async () => 'open' });
-      expect(await clearedProbe(fake, 'o/r')({ ...view({ clearedBy: '#9' }), key: KEY, pr: 3 })).toBe(false);
+      expect(await clearedProbe(fake, 'o/r')({ ...view({ clearedBy: '#9' }), key: KEY, pr: 3, prFailing: true })).toBe(false);
     });
 
     it('resolves a bare #n against the project repo', async () => {
       const fake = reader({ prState: async () => 'merged' });
-      expect(await clearedProbe(fake, 'o/r')({ ...view({ clearedBy: '#9' }), key: KEY, pr: null })).toBe(true);
+      expect(await clearedProbe(fake, 'o/r')({ ...view({ clearedBy: '#9' }), key: KEY, pr: null, prFailing: false })).toBe(true);
       expect(fake.prState).toHaveBeenCalledWith('o/r', 9);
     });
 
     it('cannot resolve a bare #n without a project repo', async () => {
       const fake = reader({ prState: async () => 'merged' });
-      expect(await clearedProbe(fake, null)({ ...view({ clearedBy: '#9' }), key: KEY, pr: null })).toBe(false);
+      expect(await clearedProbe(fake, null)({ ...view({ clearedBy: '#9' }), key: KEY, pr: null, prFailing: false })).toBe(false);
       expect(fake.prState).not.toHaveBeenCalled();
     });
 
     it.each(['merged', 'closed'] as const)('probes a ref: key’s own PR when %s', async (state) => {
       const fake = reader({ prState: async () => state });
-      const probe = { ...view(), key: 'ref:acme/infra#42', pr: null };
+      const probe = { ...view(), key: 'ref:acme/infra#42', pr: null, prFailing: false };
       expect(await clearedProbe(fake, null)(probe)).toBe(true);
       expect(fake.prState).toHaveBeenCalledWith('acme/infra', 42);
     });
 
     it('reads an unparseable reference as no clear, without throwing', async () => {
       const fake = reader({ prState: async () => 'merged' });
-      expect(await clearedProbe(fake, 'o/r')({ ...view({ clearedBy: 'the vercel outage' }), key: KEY, pr: null })).toBe(false);
+      expect(await clearedProbe(fake, 'o/r')({ ...view({ clearedBy: 'the vercel outage' }), key: KEY, pr: null, prFailing: false })).toBe(false);
       expect(fake.prState).not.toHaveBeenCalled();
     });
 
     it('reads a null answer as no clear', async () => {
       const fake = reader({ prState: async () => null });
-      expect(await clearedProbe(fake, 'o/r')({ ...view({ clearedBy: '#9' }), key: KEY, pr: null })).toBe(false);
+      expect(await clearedProbe(fake, 'o/r')({ ...view({ clearedBy: '#9' }), key: KEY, pr: null, prFailing: false })).toBe(false);
     });
 
     it('reads a reader that throws or rejects as no clear', async () => {
@@ -1293,7 +1304,7 @@ describe('the clear probe for a shared blocker (#431)', () => {
         prState: () => Promise.reject(new Error('gh exploded')),
         issueState: () => Promise.reject(new Error('gh exploded')),
       };
-      const probe = { ...view({ clearedBy: '#9', baseSha: 'aaa', baseFailing: true }), key: KEY, pr: 12 };
+      const probe = { ...view({ clearedBy: '#9', baseSha: 'aaa', baseFailing: true }), key: KEY, pr: 12, prFailing: true };
       await expect(clearedProbe(throwing, 'o/r')(probe)).resolves.toBe(false);
     });
   });
@@ -1426,7 +1437,6 @@ describe('the wait CLI on a shared blocker (#431)', () => {
             first: OLD,
             baseSha: null,
             baseFailing: null,
-            greenPr: false,
             notified: OLD,
             exhaustedNotified: null,
             clearedAt: null,

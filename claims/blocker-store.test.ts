@@ -120,7 +120,7 @@ describe("mutators", () => {
 
   it("a join on a cleared blocker opens a new episode with only the joining loop", () => {
     const store = emptyStore();
-    join(store, { key: "k", loop: "a", ...here, baseSha: "abc", baseFailing: true }, T0);
+    join(store, { key: "k", loop: "a", ...here, baseSha: "abc", baseFailing: true, clearedBy: "#9" }, T0);
     join(store, { key: "k", loop: "b", ...here }, T0);
     markNotified(store, "k", T0);
     markExhausted(store, "k", T0);
@@ -131,6 +131,8 @@ describe("mutators", () => {
     expect(blocker.first).toBe(T2);
     expect(blocker.baseSha).toBe("def");
     expect(blocker.baseFailing).toBe(false);
+    // #9 may be what closed: kept, it would clear the new episode at once.
+    expect(blocker.clearedBy).toBeNull();
     expect(blocker.notified).toBeNull();
     expect(blocker.exhaustedNotified).toBeNull();
     expect(blocker.clearedAt).toBeNull();
@@ -142,18 +144,6 @@ describe("mutators", () => {
     join(store, { key: "k", loop: "a", ...here }, T2);
     expect(store.blockers.k?.baseSha).toBeNull();
     expect(store.blockers.k?.baseFailing).toBeNull();
-  });
-
-  it("greenPr turns on for the episode, and a new episode starts without it (#552)", () => {
-    const store = emptyStore();
-    join(store, { key: "k", loop: "a", ...here }, T0);
-    expect(store.blockers.k?.greenPr).toBe(false);
-    join(store, { key: "k", loop: "b", ...here, greenPr: true }, T0);
-    join(store, { key: "k", loop: "a", ...here, greenPr: false }, T1);
-    expect(store.blockers.k?.greenPr).toBe(true);
-    markCleared(store, "k", T1);
-    join(store, { key: "k", loop: "a", ...here }, T2);
-    expect(store.blockers.k?.greenPr).toBe(false);
   });
 
   it("markNotified, markExhausted and markCleared set their field once, and a later join keeps them", () => {
