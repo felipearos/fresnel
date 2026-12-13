@@ -5,6 +5,14 @@ how learnings are split.
 
 ## Open: fix these
 
+### A shared blocker on a queue-only step is marked cleared while nothing is fixed (2026-12-13)
+<!-- learning: shared-blocker-cleared-by-green-pr-head -->
+- **Seen:** 2026-12-13, blocker `ci:buildkite/loggd:migration-apply` (loggd #4737, open throughout). The supervisor logs of rafa, ralph and rico print "shared blocker … cleared — cleared for every waiting loop" about a minute into a 3600s shared wait, rafa three times, ralph twice, rico once at 18:35Z (iteration 8, PR #4603). Rico's wake found nothing changed, and #4737 was still open after every one. `clearedProbe` in `loop/backoff.ts` (`ownPr`) is the cause confirmed for #4603: it reports clear when the key's check passes on the waiting PR's own head. `migration-apply` fails only in merge-queue builds, so the PR head is green before, during and after the fault.
+- **Workaround:** do not take that wake as proof. Check the ticket in `clearedBy` and a later queue build that really applied a migration before requeueing; with neither, end RETRY_LATER again.
+- **Fix:** https://github.com/felipearos/fresnel/issues/555
+- **Change:** in `clearedProbe`, arm `ownPr` only when the PR's own check was red when the episode was recorded, as `base` is already armed by `baseFailing`. Otherwise rely on `clearedBy`, and let `prState` read an issue's closed state too, since `pulls/<n>` is a 404 for a ticket such as #4737.
+- **Verify:** a `loop/backoff.test.ts` case with a `ci:` key, a PR head whose check was already green at join and an open `clearedBy` stays uncleared; a head that was red at join and turns green clears; a closed `clearedBy` issue clears.
+
 ### An intended screenshot change parks the ticket: the read token can't fetch artifacts (2026-10-08)
 <!-- learning: bk-read-token-no-artifacts -->
 - **Seen:** loggd #2013 / PR #2182, 2026-10-06. Build 3191 failed only `show detail at 1280px` (`e2e/poster-sizing.spec.ts:324`) on a deliberate desktop layout change. The fix is to commit the run's `-actual.png` as the new baseline, but `RALPH_BUILDKITE_READ_TOKEN` carries only `read_builds` and `read_build_logs`. The artifacts API answers "Your access token doesn't have the read_artifacts scope", so rulo blocked the ticket for a human.
