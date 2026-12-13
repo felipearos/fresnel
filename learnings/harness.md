@@ -5,15 +5,6 @@ how learnings are split.
 
 ## Open: fix these
 
-### A queue-only blocker is called cleared when a waiting loop's PR is green (2026-12-13)
-<!-- learning: shared-blocker-cleared-by-green-pr -->
-- **Seen:** loggd PR #4729, 2026-12-13. The supervisor logged "shared blocker ci:buildkite/loggd:migration-apply was cleared by another loop" while felipearos/loggd#4737 was open with no operator reply and no queue build with a new migration had passed the step. In `loop/backoff.ts`, `clearedProbe`'s `ownPr` returns true when the key's CHECK passes on a waiter's own PR and ignores the key's STEP. `migration-apply` fails only in merge-queue builds, so a green PR says nothing about it. Which waiter's probe cleared the episode was not traced; the code path is the likely cause, not a proven one.
-- **Workaround:** do not treat "cleared" as proof for a queue-only step. Re-read the `clearedBy` ticket, or find a queue build that exercised the step; if neither shows a fix, write the same retry-blocker.json again and end RETRY_LATER.
-- **Fix:** https://github.com/felipearos/fresnel/issues/552
-- **Change:** in `clearedProbe` (`loop/backoff.ts`), do not let a passing check on the waiter's own PR clear a `ci:<check>:<step>` episode when the failure came from a merge-queue build; rely on the `clearedBy` reference, or on a build where that step ran and passed.
-- **Verify:** a unit test of `clearedProbe` with key `ci:buildkite/loggd:migration-apply`, a queue-build failure, a green `buildkite/loggd` on the waiter's PR and an open `clearedBy` ticket returns false; it returns true once the ticket is closed.
-- **Seen again:** 2026-12-13
-
 ### An intended screenshot change parks the ticket: the read token can't fetch artifacts (2026-10-08)
 <!-- learning: bk-read-token-no-artifacts -->
 - **Seen:** loggd #2013 / PR #2182, 2026-10-06. Build 3191 failed only `show detail at 1280px` (`e2e/poster-sizing.spec.ts:324`) on a deliberate desktop layout change. The fix is to commit the run's `-actual.png` as the new baseline, but `RALPH_BUILDKITE_READ_TOKEN` carries only `read_builds` and `read_build_logs`. The artifacts API answers "Your access token doesn't have the read_artifacts scope", so rulo blocked the ticket for a human.
@@ -48,6 +39,8 @@ how learnings are split.
 - **Fix:** #168 includes an opt-in live test. Run it before go-live (#176).
 
 ## Fixed: kept for context
+
+
 
 
 
@@ -134,6 +127,7 @@ how learnings are split.
 | A host lease times out while CI never drains the shared host | #221 |
 | The Qodo merge gate can't be met: Qodo is paused and its tool is missing | #343 |
 | A loop keeps waiting on an old required check until it restarts | #459 |
+| A queue-only blocker is called cleared when a waiting loop's PR is green | #553 |
 
 ## Operator notes
 
