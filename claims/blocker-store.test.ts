@@ -144,6 +144,18 @@ describe("mutators", () => {
     expect(store.blockers.k?.baseFailing).toBeNull();
   });
 
+  it("greenPr turns on for the episode, and a new episode starts without it (#552)", () => {
+    const store = emptyStore();
+    join(store, { key: "k", loop: "a", ...here }, T0);
+    expect(store.blockers.k?.greenPr).toBe(false);
+    join(store, { key: "k", loop: "b", ...here, greenPr: true }, T0);
+    join(store, { key: "k", loop: "a", ...here, greenPr: false }, T1);
+    expect(store.blockers.k?.greenPr).toBe(true);
+    markCleared(store, "k", T1);
+    join(store, { key: "k", loop: "a", ...here }, T2);
+    expect(store.blockers.k?.greenPr).toBe(false);
+  });
+
   it("markNotified, markExhausted and markCleared set their field once, and a later join keeps them", () => {
     const store = emptyStore();
     expect(markNotified(store, "missing", T0)).toBe(false);

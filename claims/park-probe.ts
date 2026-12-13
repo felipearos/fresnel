@@ -72,11 +72,6 @@ export interface PrDraft {
  */
 export interface ParkReader extends ProbeReader {
   /**
-   * An issue's state. `prState` reads the pulls endpoint, which answers null
-   * for an issue number, so a reference to an issue needs its own read.
-   */
-  issueState: (repo: string, number: number) => Promise<"closed" | "open" | null>;
-  /**
    * Whether the job(s) of step key `step` passed in the latest base-branch
    * build of the pipeline the check `buildkite/<pipeline>` names.
    */
@@ -142,8 +137,8 @@ const quietly = async <T>(read: () => T | Promise<T>): Promise<T | null> => {
 };
 
 /**
- * The real reads: `defaultProbeReader` for the three shared ones, bounded
- * `gh api` reads for issues and drafts, the Buildkite API for steps and the
+ * The real reads: `defaultProbeReader` for the four shared ones, a bounded
+ * `gh api` read for drafts, the Buildkite API for steps and the
  * project's Tracker for the ticket's live labels.
  */
 export function defaultParkReader(env: Record<string, string | undefined>, cwd: string): ParkReader {
@@ -151,11 +146,6 @@ export function defaultParkReader(env: Record<string, string | undefined>, cwd: 
   const branch = env.RALPH_BASE_BRANCH?.trim() || "main";
   return {
     ...base,
-    issueState: (repo, number) =>
-      quietly(() => {
-        const issue = ghJson(`repos/${repo}/issues/${number}`, env, cwd);
-        return issue.state === "closed" ? "closed" : issue.state === "open" ? "open" : null;
-      }),
     stepPassed: (check, step) =>
       quietly(async () => {
         const token = tokenFrom(env as NodeJS.ProcessEnv);

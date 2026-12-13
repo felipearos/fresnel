@@ -61,6 +61,12 @@ export interface Blocker {
   baseSha: string | null;
   /** Whether the key's check was failing on `baseSha` then; null is "not known". */
   baseFailing: boolean | null;
+  /**
+   * A waiter joined while the key's check was already green on its own PR, so
+   * the cause fails in a build that PR does not show (the merge queue's) and a
+   * green PR is no proof it went away (#552).
+   */
+  greenPr: boolean;
   notified: string | null;
   exhaustedNotified: string | null;
   clearedAt: string | null;
@@ -82,6 +88,7 @@ export interface JoinInput {
   clearedBy?: string | null;
   baseSha?: string | null;
   baseFailing?: boolean | null;
+  greenPr?: boolean;
 }
 
 export type Alive = (party: { pid: number; host: string }) => boolean;
@@ -97,7 +104,8 @@ export const emptyStore = (): Store => ({ version: 1, blockers: {} });
  * waiter (`lastSeen`, and its pr/pid/host, which a restarted supervisor
  * changes) and fills `summary`/`clearedBy` when given; the episode's own
  * fields — `first`, `baseSha`, `baseFailing` and the set-once marks — stay as
- * they were.
+ * they were. `greenPr` only ever turns on: one waiter that saw its PR green
+ * while blocked settles it for the whole episode.
  */
 export function join(store: Store, input: JoinInput, now: string): Blocker {
   const existing = store.blockers[input.key];
@@ -108,6 +116,7 @@ export function join(store: Store, input: JoinInput, now: string): Blocker {
   if (existing && existing.clearedAt === null) {
     if (input.summary) existing.summary = input.summary;
     if (input.clearedBy) existing.clearedBy = input.clearedBy;
+    if (input.greenPr) existing.greenPr = true;
     const prior = existing.waiters[input.loop];
     existing.waiters[input.loop] = prior
       ? { ...prior, pr: input.pr ?? prior.pr, pid: input.pid, host: input.host, lastSeen: now }
@@ -125,6 +134,7 @@ export function join(store: Store, input: JoinInput, now: string): Blocker {
     first: now,
     baseSha: input.baseSha ?? null,
     baseFailing: input.baseFailing ?? null,
+    greenPr: input.greenPr ?? false,
     notified: null,
     exhaustedNotified: null,
     clearedAt: null,
@@ -216,6 +226,7 @@ function readBlocker(key: string, value: unknown): Blocker | null {
     first: value.first as string,
     baseSha: text(value.baseSha),
     baseFailing: typeof value.baseFailing === "boolean" ? value.baseFailing : null,
+    greenPr: value.greenPr === true,
     notified: text(value.notified),
     exhaustedNotified: text(value.exhaustedNotified),
     clearedAt: text(value.clearedAt),

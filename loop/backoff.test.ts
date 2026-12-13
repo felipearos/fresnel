@@ -301,6 +301,7 @@ describe('waiting on a shared blocker (#431)', () => {
     clearedBy: null,
     baseSha: null,
     baseFailing: null,
+    greenPr: false,
     waiters: ['rafa', 'ralph'],
     ...over,
   });
@@ -795,6 +796,42 @@ describe('sharing a blocker with the other loops of the project', () => {
     expect(readStore(h.storePath).blockers[KEY]?.waiters.ralph?.pr).toBe(12);
   });
 
+  it('records that a waiter was blocked while the key’s check was green on its own PR (#552)', async () => {
+    const h = harness();
+    const join = (loop: string, checks: Parameters<typeof shareBlocker>[5]) =>
+      shareBlocker(null, state(12, KEY), loopEnv(loop), project(), h.deps, checks);
+    const recorded = () => readStore(h.storePath).blockers[KEY]?.greenPr;
+
+    // Unread, red, or green on another check: the PR's check may still prove a clear.
+    await join('ralph', null);
+    await join('ralph', [{ name: 'buildkite/loggd', state: 'fail', url: null }, { name: 'vercel', state: 'pass', url: null }]);
+    expect(recorded()).toBe(false);
+    await join('rafa', [{ name: 'Buildkite/Loggd', state: 'pass', url: null }]);
+    expect(recorded()).toBe(true);
+    // Ralph's red PR does not take back what rafa's showed.
+    await join('ralph', [{ name: 'buildkite/loggd', state: 'fail', url: null }]);
+    expect(recorded()).toBe(true);
+  });
+
+  it('settle hands the shepherd PR’s checks to the store (#552)', async () => {
+    const h = harness();
+    const rafa = loopOn('rafa');
+    const bin = join(rafa.cwd, 'bin');
+    mkdirSync(bin);
+    const pr = {
+      state: 'OPEN', mergedAt: null, labels: [], headRefOid: 'abc', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN',
+      statusCheckRollup: [{ __typename: 'StatusContext', context: 'buildkite/loggd', state: 'SUCCESS' }],
+    };
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${JSON.stringify(pr)}'\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    try {
+      await settleAs(rafa.cwd, rafa.env, h.deps, ['--sigil', 'retry-later', '--pr', '12', '--blocker-file', 'retry-blocker.json']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(readStore(h.storePath).blockers[KEY]).toMatchObject({ greenPr: true, waiters: { rafa: { pr: 12 } } });
+  });
+
   it('never joins a shared:false blocker, nor looks up the base for it', async () => {
     const h = harness();
     const locked: string[] = [];
@@ -1068,6 +1105,7 @@ describe('the clear probe for a shared blocker (#431)', () => {
     clearedBy: null,
     baseSha: null,
     baseFailing: null,
+    greenPr: false,
     waiters: ['rafa', 'ralph'],
     ...over,
   });
@@ -1076,10 +1114,12 @@ describe('the clear probe for a shared blocker (#431)', () => {
     prChecks: ReturnType<typeof vi.fn>;
     baseChecks: ReturnType<typeof vi.fn>;
     prState: ReturnType<typeof vi.fn>;
+    issueState: ReturnType<typeof vi.fn>;
   } => ({
     prChecks: vi.fn(over.prChecks ?? (async () => null)),
     baseChecks: vi.fn(over.baseChecks ?? (async () => null)),
     prState: vi.fn(over.prState ?? (async () => null)),
+    issueState: vi.fn(over.issueState ?? (async () => null)),
   });
 
   describe('the PR’s own check', () => {
@@ -1108,6 +1148,28 @@ describe('the clear probe for a shared blocker (#431)', () => {
       const fake = reader({ prChecks: async () => [check('buildkite/loggd', 'pass')] });
       expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: null })).toBe(false);
       expect(fake.prChecks).not.toHaveBeenCalled();
+    });
+  });
+
+  // A step only the merge queue runs fails while every PR stays green (#552).
+  describe('a failure the PR’s own check does not show', () => {
+    const QUEUE_KEY = 'ci:buildkite/loggd:migration-apply';
+    const green = async () => [check('buildkite/loggd', 'pass')];
+    const probe = { ...view({ greenPr: true, clearedBy: '#9' }), key: QUEUE_KEY, pr: 12 };
+
+    it('is not cleared by a green PR while the clearedBy ticket is open, and is once it closes', async () => {
+      const open = reader({ prChecks: green, issueState: async () => 'open' });
+      expect(await clearedProbe(open, 'o/r')(probe)).toBe(false);
+      expect(open.prChecks).not.toHaveBeenCalled();
+      expect(open.issueState).toHaveBeenCalledWith('o/r', 9);
+
+      const closed = reader({ prChecks: green, issueState: async () => 'closed' });
+      expect(await clearedProbe(closed, 'o/r')(probe)).toBe(true);
+    });
+
+    it('is still cleared by a new green base head when the base was red', async () => {
+      const fake = reader({ baseChecks: async () => ({ sha: 'bbb', checks: [check('buildkite/loggd', 'pass')] }) });
+      expect(await clearedProbe(fake, 'o/r')({ ...probe, baseSha: 'aaa', baseFailing: true })).toBe(true);
     });
   });
 
@@ -1229,6 +1291,7 @@ describe('the clear probe for a shared blocker (#431)', () => {
         prChecks: () => { throw new Error('gh exploded'); },
         baseChecks: async () => { throw new Error('gh exploded'); },
         prState: () => Promise.reject(new Error('gh exploded')),
+        issueState: () => Promise.reject(new Error('gh exploded')),
       };
       const probe = { ...view({ clearedBy: '#9', baseSha: 'aaa', baseFailing: true }), key: KEY, pr: 12 };
       await expect(clearedProbe(throwing, 'o/r')(probe)).resolves.toBe(false);
@@ -1320,6 +1383,7 @@ describe('the wait CLI on a shared blocker (#431)', () => {
     prChecks: async () => null,
     baseChecks: async () => null,
     prState: async () => null,
+    issueState: async () => null,
   };
   const project = (blocker: BackoffState['blocker'], waitedSeconds = 0) => {
     const cwd = join(dir, `project-${++n}`);
@@ -1362,6 +1426,7 @@ describe('the wait CLI on a shared blocker (#431)', () => {
             first: OLD,
             baseSha: null,
             baseFailing: null,
+            greenPr: false,
             notified: OLD,
             exhaustedNotified: null,
             clearedAt: null,
@@ -1481,7 +1546,7 @@ describe('the default clear-probe reader', () => {
   let n = 0;
   const SHA = 'c0ffee1234';
   // `git` and `gh` are stubs on the PATH of the env passed in: no network, no repo.
-  const stubbed = (body: { runs?: unknown[]; statuses?: unknown[]; pull?: unknown; ghExit?: number }) => {
+  const stubbed = (body: { runs?: unknown[]; statuses?: unknown[]; pull?: unknown; issue?: unknown; ghExit?: number }) => {
     const cwd = join(dir, `project-${++n}`);
     const bin = join(cwd, 'bin');
     mkdirSync(join(cwd, '.ralph'), { recursive: true });
@@ -1498,6 +1563,7 @@ describe('the default clear-probe reader', () => {
         `  */check-runs*) echo '${JSON.stringify({ check_runs: body.runs ?? [] })}' ;;`,
         `  */status) echo '${JSON.stringify({ statuses: body.statuses ?? [] })}' ;;`,
         `  */pulls/*) echo '${JSON.stringify(body.pull ?? {})}' ;;`,
+        `  */issues/*) echo '${JSON.stringify(body.issue ?? {})}' ;;`,
         `  */commits/main) echo '${JSON.stringify({ sha: SHA })}' ;;`,
         '  *) exit 3 ;;',
         'esac',
@@ -1530,9 +1596,16 @@ describe('the default clear-probe reader', () => {
     expect(await stubbed({ pull: {} }).prState('o/r', 5)).toBeNull();
   });
 
+  it('reads a referenced issue as closed or open', async () => {
+    expect(await stubbed({ issue: { state: 'closed' } }).issueState('o/r', 5)).toBe('closed');
+    expect(await stubbed({ issue: { state: 'open' } }).issueState('o/r', 5)).toBe('open');
+    expect(await stubbed({ issue: {} }).issueState('o/r', 5)).toBeNull();
+  });
+
   it('answers null instead of throwing when gh fails', async () => {
     const reader = stubbed({ ghExit: 1 });
     expect(await reader.baseChecks()).toBeNull();
+    expect(await reader.issueState('o/r', 5)).toBeNull();
     expect(await reader.prState('o/r', 5)).toBeNull();
   });
 });

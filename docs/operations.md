@@ -2846,7 +2846,10 @@ When two or more loops back off on one shared blocker (a `ci:<check>:<step>` or
 is shared: the interval holds at the ceiling, the budget runs from the
 blocker's first sighting rather than per loop, and the first loop to see it
 clear (the key's check passing on its PR or, when the episode began red there,
-on a new base head; or the named PR merging) clears it for every waiter. A
+on a new base head; or the named PR or issue closing) clears it for every
+waiter. The check on a PR stops counting once a waiter is blocked while its own
+PR is green: the step then fails only in the merge queue's builds, so that
+episode clears on the base head or the named reference alone. A
 shared episode that never clears still stops every loop, but only the first
 records `backoff-exhausted`; the rest record `backoff-exhausted-shared`, which
 pushes no second blocked notification.

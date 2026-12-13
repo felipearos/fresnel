@@ -728,6 +728,10 @@ export function escalationArgv(blocker: Blocker): string[] {
  *
  * Only a `shared: true` blocker is joined: the derived check-only key cannot
  * tell two causes apart, so matching on it would merge unrelated reds.
+ *
+ * `prChecks` is the shepherd PR as this settle read it, or null when there is
+ * none or it could not be read. The key's check already passing there is
+ * recorded on the episode, because it disarms `clearedProbe`'s PR probe.
  */
 export async function shareBlocker(
   prev: BackoffState | null,
@@ -735,6 +739,7 @@ export async function shareBlocker(
   env: Record<string, string | undefined>,
   cwd: string,
   deps: ShareDeps = {},
+  prChecks: Check[] | null = null,
 ): Promise<string[]> {
   const before = sharedKey(prev);
   const after = sharedKey(next);
@@ -762,6 +767,9 @@ export async function shareBlocker(
     }
   }
 
+  const ci = after === null ? null : parseCiKey(after);
+  const greenPr = ci !== null && checkPasses(prChecks, ci.check);
+
   const leaving = before !== null && before !== after ? before : null;
   let escalate: Blocker | null = null;
   try {
@@ -786,6 +794,7 @@ export async function shareBlocker(
             clearedBy: next.blocker.clearedBy,
             baseSha: base.baseSha,
             baseFailing: base.baseFailing,
+            greenPr,
           },
           now,
         );
@@ -829,6 +838,8 @@ export interface SharedBlockerView {
   clearedBy: string | null;
   baseSha: string | null;
   baseFailing: boolean | null;
+  /** A waiter's own PR passed the key's check while it was blocked (#552). */
+  greenPr: boolean;
   waiters: string[];
 }
 
@@ -850,6 +861,11 @@ export interface ProbeReader {
   baseChecks: () => Promise<{ sha: string; checks: Check[] } | null>;
   /** A referenced PR's state: merged, closed or open. */
   prState: (repo: string, number: number) => Promise<"merged" | "closed" | "open" | null>;
+  /**
+   * An issue's state. `prState` reads the pulls endpoint, which answers null
+   * for an issue number, so a reference to an issue needs its own read.
+   */
+  issueState: (repo: string, number: number) => Promise<"closed" | "open" | null>;
 }
 
 /** `ci:<check>:<step>` split in two; null for any key `isSharedBlockerKey` would not share. */
@@ -908,13 +924,16 @@ const checkPasses = (checks: Check[] | null, check: string): boolean =>
 /**
  * The default `SharedWait["cleared"]`. `repo` resolves a bare `#n`. The base
  * probe is armed only when the episode saw the base red: a green new head
- * says nothing about a cause that was never on the base. Never throws.
+ * says nothing about a cause that was never on the base. The PR probe is
+ * disarmed the same way when a waiter's PR was green while it was blocked:
+ * the step failed in a merge-queue build, which no PR's check shows, so the
+ * probe would answer "cleared" on its first poll (#552). Never throws.
  */
 export function clearedProbe(reader: ProbeReader, repo: string | null): SharedWait["cleared"] {
   return async (probe) => {
     const ci = parseCiKey(probe.key);
     const ownPr = async (): Promise<boolean> => {
-      if (ci === null || probe.pr === null) return false;
+      if (ci === null || probe.pr === null || probe.greenPr) return false;
       return checkPasses(await reader.prChecks(probe.pr), ci.check);
     };
     const base = async (): Promise<boolean> => {
@@ -927,7 +946,9 @@ export function clearedProbe(reader: ProbeReader, repo: string | null): SharedWa
       const target = parseClearedBy(probe.clearedBy ?? (own ? (own[1] as string) : null), repo);
       if (target === null) return false;
       const state = await reader.prState(target.repo, target.number);
-      return state === "merged" || state === "closed";
+      if (state === "merged" || state === "closed") return true;
+      // `clearedBy` may name a ticket, which the pulls endpoint does not know.
+      return state === null && (await reader.issueState(target.repo, target.number)) === "closed";
     };
     for (const read of [ownPr, base, reference]) {
       try {
@@ -949,6 +970,7 @@ const blockerView = (blocker: Blocker): SharedBlockerView => ({
   clearedBy: blocker.clearedBy,
   baseSha: blocker.baseSha,
   baseFailing: blocker.baseFailing,
+  greenPr: blocker.greenPr,
   waiters: Object.values(blocker.waiters).map((waiter) => waiter.loop),
 });
 
@@ -1024,6 +1046,11 @@ export function defaultProbeReader(env: Record<string, string | undefined>, cwd:
         if (pr.state === "closed") return "closed";
         if (pr.state === "open") return "open";
         return null;
+      }),
+    issueState: (repo, number) =>
+      quietly(() => {
+        const issue = ghJson(`repos/${repo}/issues/${number}`, env, cwd);
+        return issue.state === "closed" ? "closed" : issue.state === "open" ? "open" : null;
       }),
   };
 }
@@ -1145,7 +1172,7 @@ export async function main(
       }
       // After the settle line, which stays as it was; whatever degrades here
       // adds a line of its own and never changes the exit or the state.
-      for (const line of await shareBlocker(prev, next, env, cwd, deps)) console.log(line);
+      for (const line of await shareBlocker(prev, next, env, cwd, deps, snapshot?.checks ?? null)) console.log(line);
       return 0;
     }
     case "wait": {
