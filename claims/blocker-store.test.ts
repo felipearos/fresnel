@@ -120,7 +120,7 @@ describe("mutators", () => {
 
   it("a join on a cleared blocker opens a new episode with only the joining loop", () => {
     const store = emptyStore();
-    join(store, { key: "k", loop: "a", ...here, baseSha: "abc", baseFailing: true }, T0);
+    join(store, { key: "k", loop: "a", ...here, baseSha: "abc", baseFailing: true, clearedBy: "#9" }, T0);
     join(store, { key: "k", loop: "b", ...here }, T0);
     markNotified(store, "k", T0);
     markExhausted(store, "k", T0);
@@ -131,6 +131,8 @@ describe("mutators", () => {
     expect(blocker.first).toBe(T2);
     expect(blocker.baseSha).toBe("def");
     expect(blocker.baseFailing).toBe(false);
+    // #9 may be what closed: kept, it would clear the new episode at once.
+    expect(blocker.clearedBy).toBeNull();
     expect(blocker.notified).toBeNull();
     expect(blocker.exhaustedNotified).toBeNull();
     expect(blocker.clearedAt).toBeNull();
