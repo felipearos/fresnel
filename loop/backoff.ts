@@ -130,9 +130,11 @@ export interface BackoffState {
   /** What the backoff waits on, or null when nothing named it. */
   blocker: BlockerRef | null;
   /**
-   * Whether a settle on this blocker saw the key's check failing on `pr`. Only
-   * then does that check passing say the blocker cleared: a step that runs
-   * only in the merge queue fails while the PR stays green (#552).
+   * Whether a settle on this blocker saw the key's check failing on `pr`.
+   * Without it that check passing says nothing about the blocker: a step that
+   * runs only in the merge queue fails while the PR stays green (#552). It is
+   * the check, not the step: the rollup does not say which step was red, so a
+   * PR red on another step of the same check still arms the probe.
    */
   prFailing?: boolean;
 }

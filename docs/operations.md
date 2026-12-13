@@ -2849,7 +2849,8 @@ clear (the key's check passing on its PR, when that loop saw it fail there; or
 on a new base head, when the episode began red there; or the named PR or issue
 closing) clears it for every waiter. A step that fails only in the merge
 queue's builds leaves every PR green, so a PR that was never seen red proves
-nothing about it. A
+nothing about it. Only the check is compared, not the step: a PR seen red on
+another step of the same check still counts when it turns green. A
 shared episode that never clears still stops every loop, but only the first
 records `backoff-exhausted`; the rest record `backoff-exhausted-shared`, which
 pushes no second blocked notification.
