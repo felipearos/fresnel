@@ -12,6 +12,7 @@ how learnings are split.
 - **Fix:** https://github.com/felipearos/fresnel/issues/552
 - **Change:** in `clearedProbe` (`loop/backoff.ts`), do not let a passing check on the waiter's own PR clear a `ci:<check>:<step>` episode when the failure came from a merge-queue build; rely on the `clearedBy` reference, or on a build where that step ran and passed.
 - **Verify:** a unit test of `clearedProbe` with key `ci:buildkite/loggd:migration-apply`, a queue-build failure, a green `buildkite/loggd` on the waiter's PR and an open `clearedBy` ticket returns false; it returns true once the ticket is closed.
+- **Seen again:** 2026-12-13
 
 ### An intended screenshot change parks the ticket: the read token can't fetch artifacts (2026-10-08)
 <!-- learning: bk-read-token-no-artifacts -->
