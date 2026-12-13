@@ -11,6 +11,7 @@ split.
 - **Workaround:** run `ci-log.ts <build> --job migration-apply --grep 'apply'` and look for ECONNREFUSED. The diff is not at fault: do not rebase or push. Write retry-blocker.json with key `ci:buildkite/loggd:migration-apply`, keep the claim, end RETRY_LATER. An operator checks `migration-apply/database-url` on the agent host, or applies the migration by hand; then post `@mergifyio requeue` once. A queue build without a new migration is not affected.
 - **Fix:** https://github.com/felipearos/loggd/issues/4737
 - **Seen again:** 2026-12-13
+- **Seen again:** 2026-12-13
 
 ### A merge-queue build registered as a pull-request build fails migration-apply (2026-12-10)
 <!-- learning: queue-build-registered-as-pr-build -->
