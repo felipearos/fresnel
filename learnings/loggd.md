@@ -5,6 +5,14 @@ split.
 
 ## Open: fix these
 
+### BackupCodes.test.tsx fails at random: TwoFactorForm drops a code typed while enrolment is pending (2026-12-14)
+<!-- learning: two-factor-form-drops-code-while-enrol-pending -->
+- **Seen:** merge-queue build 6559 (PRs #4855 + #4857, 2026-12-14), job quality: `src/app/settings/_components/BackupCodes.test.tsx > enrolling through TwoFactorForm > shows staff no error`, "Unable to find an element with the text: ✓ Two-factor authentication is enabled." Neither PR touches those files; they came with #4601. The file passes alone (6 of 6 runs on main plus #4857).
+- **Workaround:** not the diff's failure. The DOM in the log shows the code 123456 filled in and an idle "Verify & enable" button. Re-queue the unchanged head once.
+- **Fix:** https://github.com/felipearos/loggd/issues/4863
+- **Change:** in `src/app/settings/_components/TwoFactorForm.tsx`, `startEnroll` calls `setEnroll` after an `await`, so the code input renders before `isPending` goes back to false, and `verifyEnroll` returns early on `isPending`. A code completed in that window is never submitted, and `onComplete` does not fire again. Make the input unavailable until the enrolment transition has ended, or keep the completed code and submit it when it ends. One code must still be sent only once.
+- **Verify:** a test in `BackupCodes.test.tsx` that fills `#totpCode` from a MutationObserver the moment it appears (the button still reads "Verifying…") and expects two-factor to be enabled. Done that way on 2026-12-14, all three "enrolling through TwoFactorForm" tests failed every time on the current code.
+
 ### Buildkite releases two e2e jobs at once and they destroy each other's Supabase stack (2026-12-14)
 <!-- learning: buildkite-lane-runs-two-jobs -->
 - **Seen:** builds 6535 (PR, rulo/4688) and 6536 (merge queue, PR #4842) both started their e2e job at 2026-12-14 01:17:47Z on two agents, although the step is `concurrency: 1` in `loggd/e2e`. 6535 died with `The container name "/supabase_db_loggd" is already in use`, 6536 with `No such container: supabase_db_loggd`, both at `supabase start`, before any test. The quality lane did the same 20 times on 10 Dec (docs/reports/2026-12-10-merge-queue-throughput.html, item 4); why Buildkite releases two is not established.
