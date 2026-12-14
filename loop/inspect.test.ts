@@ -840,8 +840,11 @@ describe('recording why a stage degraded', () => {
  * the same pair a Claude-hosted run puts in the named agent's definition.
  */
 describe('the Claude inspection process', () => {
-  const argvOf = (args: string[]): string => {
+  const argvOf = (args: string[], builds: string[] = []): string => {
     const dir = scratchDir('claude-inspect-');
+    const versions = join(dir, '.local/share/claude/versions');
+    mkdirSync(versions, { recursive: true });
+    for (const build of builds) writeFileSync(join(versions, build), 'binary', { mode: 0o755 });
     const bin = join(dir, 'bin');
     const home = join(dir, 'claude-home');
     mkdirSync(bin);
@@ -854,7 +857,7 @@ describe('the Claude inspection process', () => {
       cwd: dir,
       encoding: 'utf8',
       input: 'brief',
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: home },
+      env: { ...process.env, HOME: dir, PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: home },
     });
     expect(result.status, result.stderr).toBe(0);
     return result.stdout.split('\n').join(' ');
@@ -870,5 +873,18 @@ describe('the Claude inspection process', () => {
   it('passes no effort when the lineup names none', () => {
     expect(argvOf(['opus'])).not.toContain('--effort');
     expect(argvOf(['opus', ''])).not.toContain('--effort');
+  });
+
+  // A wrapper script finds the real binary under $HOME, which the sandbox hides:
+  // the reviewer's Claude run died on `exec: : not found` (loggd#3618).
+  it('runs the newest native build when claude on PATH is a wrapper script', () => {
+    const argv = argvOf(['opus'], ['2.1.99', '2.1.346', '2.1.345', 'notes']);
+
+    expect(argv).toContain('/ralph-claude/2.1.346 -p');
+    expect(argv).toContain('/.local/share/claude/versions /ralph-claude');
+  });
+
+  it('runs the script itself when there is no native build', () => {
+    expect(argvOf(['opus'])).toContain('/ralph-claude/claude -p');
   });
 });
