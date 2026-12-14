@@ -57,6 +57,7 @@ split.
 - **Seen:** PR #4400 dequeued 2026-12-10 09:23Z, Buildkite build 6074 (branch mergify/merge-queue/b9cec41f2a, draft PR #4408): only `migration-apply` failed, with "migrate agent: refused this job (a pull-request build)". The build carried BUILDKITE_PULL_REQUEST set, so the agent's environment hook refused it. Queue builds 6048, 6053 and 6065 the same morning passed that hook, which points to Buildkite creating the build from the draft PR's webhook instead of the branch push.
 - **Workaround:** No repo fix is needed. Check `bun $RALPH_HOME/ci/ci-log.ts <build>` for that exact refusal line, then post `@mergifyio requeue` once on the unchanged head. Do not rebase or push for it.
 - **Fix:** https://github.com/felipearos/loggd/issues/4410
+- **Seen again:** 2026-12-14
 
 ### Review-visibility migrate batches demand production EXPLAIN plans the loops cannot run (2026-12-09)
 <!-- learning: review-visibility-batches-need-agent-reader-plans -->
