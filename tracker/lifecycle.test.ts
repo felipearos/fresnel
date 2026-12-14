@@ -23,12 +23,14 @@ function project(tracker?: object): string {
   const root = scratchDir("tracker-lifecycle-");
   cpSync(FIXTURE, join(root, ".ralph"), { recursive: true });
   const path = join(root, ".ralph", "config.json");
-  // `sentinel` goes with the non-coder loops: loggd rosters senti and carries
-  // the block since loggd#2909, and a block with no sentinel rostered is refused.
-  const { ciDoctor, prMedic, sentinel, loops, ...rest } = JSON.parse(readFileSync(path, "utf8"));
+  // `sentinel` and `reviewer` go with the non-coder loops: loggd rosters senti
+  // and revi and carries their blocks (loggd#2909, loggd#3618), and a block with
+  // no loop of its role rostered is refused.
+  const { ciDoctor, prMedic, sentinel, reviewer, loops, ...rest } = JSON.parse(readFileSync(path, "utf8"));
   void ciDoctor;
   void prMedic;
   void sentinel;
+  void reviewer;
   writeFileSync(path, JSON.stringify({ ...rest, loops: (loops as unknown[]).filter((loop) => typeof loop === "string"), ...(tracker ? { tracker } : {}) }));
   return root;
 }
