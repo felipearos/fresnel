@@ -5,6 +5,14 @@ split.
 
 ## Open: fix these
 
+### Buildkite releases two e2e jobs at once and they destroy each other's Supabase stack (2026-12-14)
+<!-- learning: buildkite-lane-runs-two-jobs -->
+- **Seen:** builds 6535 (PR, rulo/4688) and 6536 (merge queue, PR #4842) both started their e2e job at 2026-12-14 01:17:47Z on two agents, although the step is `concurrency: 1` in `loggd/e2e`. 6535 died with `The container name "/supabase_db_loggd" is already in use`, 6536 with `No such container: supabase_db_loggd`, both at `supabase start`, before any test. The quality lane did the same 20 times on 10 Dec (docs/reports/2026-12-10-merge-queue-throughput.html, item 4); why Buildkite releases two is not established.
+- **Workaround:** confirm it in `docker logs buildkite-agent`: two e2e jobs "Starting job" in the same second. It is not the diff and no test ran. Requeue the unchanged head once (`@mergifyio requeue`), or re-run the PR build once.
+- **Fix:** https://github.com/felipearos/loggd/issues/4848
+- **Change:** take a host-side lock (`flock` on a path all three agents of the buildkite-agent container share) in the e2e step of `.buildkite/pipeline.yml`, acquired before `supabase:reap` and held until the pre-exit hook has torn the stack down, so a second e2e job waits whatever Buildkite releases.
+- **Verify:** start two e2e-step lock holders at once in the agent container: the second waits until the first's teardown ends, and a killed holder releases the lock; a script test pins both.
+
 ### The installed migration-apply hook predates its fix and still refuses bisection drafts (2026-12-14)
 <!-- learning: migration-apply-installed-hook-stale -->
 - **Seen:** PR #4827, Buildkite build 6520 (2026-12-14): `migration-apply hook: refused: this build is not main plus a batch (main 1d0f727 is not an ancestor)`. Its batch-mate #4826 had squash-merged while the bisection draft #4834 ran; quality and E2E passed in the same build. PRs #4485 and #4509 fixed this on main, but `buildkite-agent-migrate` runs the installed copy in `ops/buildkite/migrate-hooks/pre-command`, dated 2026-11-10, which has neither fix.
