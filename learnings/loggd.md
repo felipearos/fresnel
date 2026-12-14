@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### The installed migration-apply hook predates its fix and still refuses bisection drafts (2026-12-14)
+<!-- learning: migration-apply-installed-hook-stale -->
+- **Seen:** PR #4827, Buildkite build 6520 (2026-12-14): `migration-apply hook: refused: this build is not main plus a batch (main 1d0f727 is not an ancestor)`. Its batch-mate #4826 had squash-merged while the bisection draft #4834 ran; quality and E2E passed in the same build. PRs #4485 and #4509 fixed this on main, but `buildkite-agent-migrate` runs the installed copy in `ops/buildkite/migrate-hooks/pre-command`, dated 2026-11-10, which has neither fix.
+- **Workaround:** If `migration-apply` is the only failed job, its log has that line, and the PR has no migration of its own, nothing in the PR is wrong. Re-queue the unchanged head once with `@mergifyio requeue`: a fresh queue build starts from current main. Do not edit the installed hook from a loop; that agent holds the production migration credential.
+- **Fix:** https://github.com/felipearos/loggd/issues/4840 — The operator reinstalls both agent hooks from main as `docs/buildkite-standby.md` describes ("Merge-queue migration apply hook").
+
 ### The queue's migration-apply hook cannot connect to production (2026-12-13)
 <!-- learning: migration-apply-econnrefused -->
 - **Seen:** three PRs on 2026-12-13, all with a new migration: #4603 (queue builds 6402, 6403), #4601 (6411, 6413) and #4729 (6416). Only `migration-apply` failed: the agent's pre-command hook printed "Migration apply failed: diagnostic message omitted code=ECONNREFUSED name=Error". Nothing was applied. In build 6402's job the read-only ledger check reached the pooler on port 6543, so the apply credential's target is the suspect (not proven: the failure line names no host). `ci-log.ts` without `--grep` shows only the later "auto-apply disabled or refused" line, which hides this one.
