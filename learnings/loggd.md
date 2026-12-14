@@ -12,6 +12,7 @@ split.
 - **Fix:** https://github.com/felipearos/loggd/issues/4863
 - **Change:** in `src/app/settings/_components/TwoFactorForm.tsx`, `startEnroll` calls `setEnroll` after an `await`, so the code input renders before `isPending` goes back to false, and `verifyEnroll` returns early on `isPending`. A code completed in that window is never submitted, and `onComplete` does not fire again. Make the input unavailable until the enrolment transition has ended, or keep the completed code and submit it when it ends. One code must still be sent only once.
 - **Verify:** a test in `BackupCodes.test.tsx` that fills `#totpCode` from a MutationObserver the moment it appears (the button still reads "Verifying…") and expects two-factor to be enabled. Done that way on 2026-12-14, all three "enrolling through TwoFactorForm" tests failed every time on the current code.
+- **Seen again:** 2026-12-14
 
 ### Buildkite releases two e2e jobs at once and they destroy each other's Supabase stack (2026-12-14)
 <!-- learning: buildkite-lane-runs-two-jobs -->
