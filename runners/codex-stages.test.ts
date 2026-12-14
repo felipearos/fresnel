@@ -28,7 +28,9 @@ function fixture() {
   writeFileSync(join(claude, '.credentials.json'), '{}');
   const credential = join(root, 'outside-secret');
   writeFileSync(credential, 'private');
-  const env = fixtureGitEnv({ ...process.env, PATH: `${bin}:${process.env.PATH}`,
+  // HOME too: with the operator's, the stub `claude` script is skipped for the
+  // host's native build (runners/claude-inspect.sh).
+  const env = fixtureGitEnv({ ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH}`,
     CODEX_HOME: codex, CLAUDE_CONFIG_DIR: claude, RALPH_PROJECT: project,
     RALPH_LOOP_NAME: 'ralph', RALPH_RUN_ID: 'codex-stages-test', RALPH_SESSION_ID: 'owned-session',
     RALPH_RUNNER_ORCHESTRATOR: 'codex', RALPH_MODEL_ORCHESTRATOR: 'gpt-5.6-terra',

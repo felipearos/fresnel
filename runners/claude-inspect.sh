@@ -10,6 +10,17 @@ EFFORT="${2:-}"
 EFFORT_ARGS=()
 [ -z "$EFFORT" ] || EFFORT_ARGS=(--effort "$EFFORT")
 CLAUDE_BIN="$(readlink -f "$(command -v claude)")"
+# `claude` on PATH may be a wrapper script (an account router, a version pin)
+# that looks for the real binary under $HOME, which the sandbox hides. Run the
+# native installer's newest build instead, as `claudeBinaryCandidates` in
+# models/harness-catalog.ts does; with no such build the script runs as before.
+if [ "$(head -c 2 "$CLAUDE_BIN" | tr -d '\0')" = '#!' ]; then
+  VERSIONS="${HOME}/.local/share/claude/versions"
+  NEWEST="$({ ls -1 "$VERSIONS" 2>/dev/null || true; } | { grep -E '^[0-9]+(\.[0-9]+)*$' || true; } | sort -V | tail -n 1)"
+  if [ -n "$NEWEST" ] && [ -x "$VERSIONS/$NEWEST" ]; then
+    CLAUDE_BIN="$VERSIONS/$NEWEST"
+  fi
+fi
 CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
 [ -f "$CLAUDE_HOME/.credentials.json" ] || { echo 'inspect: Claude requires a file credential for isolated inspection' >&2; exit 2; }
 ARGS=(--die-with-parent --new-session --unshare-user --uid 0 --gid 0 --unshare-pid

@@ -233,7 +233,7 @@ describe("a reviewer rules save", () => {
     // the defaults filled under it, one rule changed, and the harness's edit.
     const block = { maxPerDay: 20, skipAuthors: ["acme-bot"], docsPattern: "^notes/" };
     const fixture = JSON.parse(readFileSync(join(import.meta.dirname, "..", "fixtures", "loggd", ".ralph", "config.json"), "utf8"));
-    const config = { ...fixture, loops: [...fixture.loops, { name: "revi", role: "reviewer" }], reviewer: block };
+    const config = { ...fixture, reviewer: block };
     const view = narrowReviewerRules(config.reviewer);
     const rules = { ...REVIEWER_RULE_DEFAULTS, ...view, mode: "comment" as const };
     expect(reviewerChanges(view, rules)).toEqual([{ key: "mode", from: "observe", to: "comment" }]);

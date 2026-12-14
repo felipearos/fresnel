@@ -65,8 +65,9 @@ function projectWithFragment(fragment: string): string {
  * The same, with `loops` replaced.
  *
  * `ciDoctor` goes with it unless the new roster names a doctor, `prMedic`
- * unless it names a medic, and `sentinel` unless it names a sentinel: loggd's
- * config carries those blocks since felipearos/ralph#164, #249 and loggd#2909, and `validateProjectConfig` refuses a role
+ * unless it names a medic, `sentinel` unless it names a sentinel, and
+ * `reviewer` unless it names a reviewer: loggd's config carries those blocks
+ * since felipearos/ralph#164, #249, loggd#2909 and loggd#3618, and `validateProjectConfig` refuses a role
  * block no roster entry has the role for — so a coder-only roster written over
  * loggd's would fail the render before any of these tests reached their own
  * subject.
@@ -74,7 +75,7 @@ function projectWithFragment(fragment: string): string {
 function projectWithLoops(loops: unknown[]): string {
   const root = loggdProject();
   const path = join(root, '.ralph', 'config.json');
-  const { ciDoctor, prMedic, sentinel, ...rest } = JSON.parse(readFileSync(path, 'utf8'));
+  const { ciDoctor, prMedic, sentinel, reviewer, ...rest } = JSON.parse(readFileSync(path, 'utf8'));
   const has = (role: string) => loops.some((loop) => typeof loop === 'object' && (loop as { role?: string }).role === role);
   writeFileSync(
     path,
@@ -83,6 +84,7 @@ function projectWithLoops(loops: unknown[]): string {
       ...(has('ci-doctor') ? { ciDoctor } : {}),
       ...(has('pr-medic') ? { prMedic } : {}),
       ...(has('sentinel') && sentinel !== undefined ? { sentinel } : {}),
+      ...(has('reviewer') && reviewer !== undefined ? { reviewer } : {}),
       loops,
     }),
   );
@@ -109,10 +111,11 @@ describe('the generic templates', () => {
 function coderProject(tracker?: object): string {
   const root = loggdProject();
   const path = join(root, '.ralph', 'config.json');
-  const { ciDoctor, prMedic, sentinel, loops, ...rest } = JSON.parse(readFileSync(path, 'utf8'));
+  const { ciDoctor, prMedic, sentinel, reviewer, loops, ...rest } = JSON.parse(readFileSync(path, 'utf8'));
   void ciDoctor;
   void prMedic;
   void sentinel;
+  void reviewer;
   writeFileSync(
     path,
     JSON.stringify({
@@ -2270,7 +2273,7 @@ describe("the sentinel's prompt", () => {
 });
 
 describe("the reviewer's prompt", () => {
-  // Rendered against loggd's fixture with a reviewer rostered (loggd#3618).
+  // Rendered against loggd's fixture, which rosters revi (loggd#3618).
   // The REVIEWER section goes into the temp copy, as the sentinel's does.
   const GUIDANCE = [
     '<!-- ralph:section REVIEWER -->',
@@ -2280,11 +2283,6 @@ describe("the reviewer's prompt", () => {
 
   function reviewerProject(): string {
     const root = loggdProject();
-    const config = JSON.parse(readFileSync(join(root, '.ralph', 'config.json'), 'utf8'));
-    writeFileSync(
-      join(root, '.ralph', 'config.json'),
-      JSON.stringify({ ...config, loops: [...config.loops, { name: 'revi', role: 'reviewer' }] }),
-    );
     const fragment = join(root, '.ralph', 'prompt.md');
     writeFileSync(fragment, `${readFileSync(fragment, 'utf8')}\n${GUIDANCE}\n`);
     return root;
