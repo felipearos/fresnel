@@ -5,6 +5,14 @@ split.
 
 ## Open: fix these
 
+### BackupCodes.test.tsx types the 2FA code before the form can submit it (2026-12-14)
+<!-- learning: backup-codes-enrol-test-pending-race -->
+- **Seen:** Buildkite 6621, quality job, PR #4895 (a diff that touches no settings code): `src/app/settings/_components/BackupCodes.test.tsx > enrolling through TwoFactorForm > shows the codes once, and drops them when the member leaves` could not find `AAAA-BBBB-CCC0`. The saved DOM still shows the enrolment form with 123456 typed in. The same file passed 21/21 three times locally on the same commit. A probe showed the code field is drawn first with the button at "Verifying…" and then again as "Verify & enable": `startEnroll` sets `enroll` inside `startTransition`, so the field appears while `isPending` is still true, and `verifyEnroll` returns early on `isPending`. The test helper `enrol` fills the field as soon as it appears, so on a busy host the code is dropped and nothing sends it again.
+- **Workaround:** not the diff when a branch does not touch `TwoFactorForm` or `BackupCodes`; treat it as a flake and re-run once.
+- **Fix:** https://github.com/felipearos/loggd/issues/4898
+- **Change:** in `src/app/settings/_components/BackupCodes.test.tsx`, make the `enrol` helper wait for the enabled "Verify & enable" button before it changes the "Verification code" field. Only the test needs to change; a person cannot type six digits inside that window.
+- **Verify:** `bun run test src/app/settings/_components/BackupCodes.test.tsx` passes, and the `enrol` helper no longer fires the change while the button reads "Verifying…".
+
 ### BackupCodes.test.tsx fails at random: TwoFactorForm drops a code typed while enrolment is pending (2026-12-14)
 <!-- learning: two-factor-form-drops-code-while-enrol-pending -->
 - **Seen:** merge-queue build 6559 (PRs #4855 + #4857, 2026-12-14), job quality: `src/app/settings/_components/BackupCodes.test.tsx > enrolling through TwoFactorForm > shows staff no error`, "Unable to find an element with the text: ✓ Two-factor authentication is enabled." Neither PR touches those files; they came with #4601. The file passes alone (6 of 6 runs on main plus #4857).
