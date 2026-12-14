@@ -99,8 +99,15 @@
       "role": "sentinel"
     },
     "rico",
-    "rita"
+    "rita",
+    {
+      "name": "revi",
+      "role": "reviewer"
+    }
   ],
+  "reviewer": {
+    "mode": "observe"
+  },
   "sentinel": {
     "reporter": {
       "kind": "sentry",
