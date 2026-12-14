@@ -1618,12 +1618,14 @@ describe('the gate as a process', () => {
     const project = scratchDir('gate-linear-');
     cpSync(join(PROJECT, '.ralph'), join(project, '.ralph'), { recursive: true });
     const configPath = join(project, '.ralph', 'config.json');
-    // `sentinel` goes with the non-coder loops: loggd rosters senti and carries
-    // the block since loggd#2909, and a block with no sentinel rostered is refused.
-    const { ciDoctor, prMedic, sentinel, loops, ...rest } = JSON.parse(readFileSync(configPath, 'utf8'));
+    // `sentinel` and `reviewer` go with the non-coder loops: loggd rosters senti
+    // and revi and carries their blocks (loggd#2909, loggd#3618), and a block with
+    // no loop of its role rostered is refused.
+    const { ciDoctor, prMedic, sentinel, reviewer, loops, ...rest } = JSON.parse(readFileSync(configPath, 'utf8'));
     void ciDoctor;
     void prMedic;
     void sentinel;
+    void reviewer;
     writeFileSync(
       configPath,
       JSON.stringify({

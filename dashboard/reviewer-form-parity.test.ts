@@ -13,12 +13,11 @@ import { formFromView, formProblems, formValues, type ReviewerForm } from "./ui/
  * exactly when the form refuses it, and in the same words; and the form's
  * fields are the schema's rule keys.
  */
-const FIXTURE = JSON.parse(readFileSync(join(import.meta.dirname, "..", "fixtures", "loggd", ".ralph", "config.json"), "utf8")) as {
-  loops: unknown[];
-};
+const FIXTURE = JSON.parse(readFileSync(join(import.meta.dirname, "..", "fixtures", "loggd", ".ralph", "config.json"), "utf8")) as object;
 
+/** Loggd rosters `revi`, so the block is one its config may carry (loggd#3618). */
 const configText = (form: ReviewerForm): string =>
-  JSON.stringify({ ...FIXTURE, loops: [...FIXTURE.loops, { name: "revi", role: "reviewer" }], reviewer: formValues(form) });
+  JSON.stringify({ ...FIXTURE, reviewer: formValues(form) });
 
 const DEFAULTS = formFromView(null);
 const edit = (patch: Partial<ReviewerForm>): ReviewerForm => ({ ...DEFAULTS, ...patch });
