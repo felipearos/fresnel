@@ -5,20 +5,6 @@ split.
 
 ## Open: fix these
 
-### A type error in an E2E-running PR shows no diagnostic in the e2e job (2026-12-14)
-<!-- learning: e2e-type-error-has-no-diagnostic -->
-- **Seen:** PR #4895, build 6618, 2026-12-14. The e2e job stopped at `[WebServer] Failed to type check.` from `next build`, with no file or error code. Playwright ignores a webServer's stdout by default, and that is where the type checker prints. The quality job, which does print the error, had not run when e2e failed.
-- **Workaround:** do not guess from the e2e log. Read the quality job of the same build: `ci-log.ts <build-url> --job quality --grep 'error TS'`. If it has not run, run `bun run typecheck` locally once the host is idle.
-- **Fix:** https://github.com/felipearos/loggd/issues/4904
-- **Change:** in `playwright.config.ts`, set `stdout: "pipe"` on the webServer entry that builds and starts the app.
-- **Verify:** with a deliberate type error in a file `next build` checks, the e2e job's log names the file and the `TS` error code.
-
-
-
-
-
-
-
 ### The installed migration-apply hook predates its fix and still refuses bisection drafts (2026-12-14)
 <!-- learning: migration-apply-installed-hook-stale -->
 - **Seen:** PR #4827, Buildkite build 6520 (2026-12-14): `migration-apply hook: refused: this build is not main plus a batch (main 1d0f727 is not an ancestor)`. Its batch-mate #4826 had squash-merged while the bisection draft #4834 ran; quality and E2E passed in the same build. PRs #4485 and #4509 fixed this on main, but `buildkite-agent-migrate` runs the installed copy in `ops/buildkite/migrate-hooks/pre-command`, dated 2026-11-10, which has neither fix.
@@ -303,6 +289,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -329,6 +317,7 @@ split.
 | ProfileForm.test.tsx checks the Save button before the save has ended | #4967 |
 | BackupCodes.test.tsx fails at random: TwoFactorForm drops a code typed while enrolment is pending | #4965 |
 | BackupCodes.test.tsx types the 2FA code before the form can submit it | #4965 |
+| A type error in an E2E-running PR shows no diagnostic in the e2e job | #4964 |
 
 ## Host hygiene: check these first when loops go slow or red
 
