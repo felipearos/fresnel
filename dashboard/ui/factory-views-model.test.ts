@@ -28,6 +28,9 @@ import {
   type Sample,
   tracks,
   chipTrail,
+  ticketNow,
+  ticketVerdict,
+  ticketWrong,
   TRAIL_STEPS,
 } from "./factory-views-model";
 import type { ProjectRead } from "./factory-model";
@@ -504,6 +507,9 @@ describe("a chip's trail", () => {
       ["merge", null, "merge queue merged", "good", false],
     ]);
     expect(trail.steps[2]!.ms).toBe(3_600_000);
+    // The card's piece of the red wait names what failed and where.
+    expect(trail.steps[1]).toMatchObject({ ended: "red", failed: ["buildkite/acme"], url: "https://ci.example/builds/1" });
+    expect(trail.steps[0]).toMatchObject({ ended: "retry later", failed: [], url: null });
   });
 
   it("draws only the newest unended iteration as running", () => {
@@ -537,5 +543,98 @@ describe("a chip's trail", () => {
     expect(row!.columns.queued[0]!.trail).toBeNull();
     // The overview never carries the trails: only the floor's full frontier read does.
     expect(overviewOf(full).frontier).not.toHaveProperty("trails");
+  });
+});
+
+describe("a ticket card's verdict, state and what went wrong", () => {
+  const NOW_MS = Date.parse("2026-12-03T16:00:00.000Z");
+  const HOUR = 3_600_000;
+  const at = (hoursAgo: number) => new Date(NOW_MS - hoursAgo * HOUR).toISOString();
+  const wait = (mode: "ci" | "merge", outcome: string, endedHoursAgo: number, seconds: number, failed: string[] = []) => ({
+    pr: 90,
+    mode,
+    outcome,
+    endedAt: at(endedHoursAgo),
+    seconds,
+    failed,
+    failedUrl: failed.length > 0 ? "https://ci.example/builds/7" : null,
+  });
+  const card = (
+    pr: TicketChip["pr"],
+    agent: TicketChip["agent"],
+    iterations: { startedAt: string; endedAt: string | null; outcome: string | null }[],
+    waits: ReturnType<typeof wait>[],
+  ) => ({
+    pr,
+    agent,
+    trail: chipTrail(
+      { issue: 42, claimedAt: iterations[0]?.startedAt ?? null, iterations: iterations.map((it, i) => ({ loop: "remo", iteration: i + 1, ...it })), waits, bounces: waits.filter((w) => w.outcome === "red").length },
+      NOW_MS,
+    ),
+  });
+  const remo = { loop: "remo", state: "working" as const, href: "/p/acme/loops/remo" };
+  const pr = (state: NonNullable<TicketChip["pr"]>["state"]) => ({ number: 90, state, url: null });
+
+  it("says where the PR stands from the PR itself, since a wait is only recorded once it ends", () => {
+    expect(ticketNow(null)).toEqual({ text: "No PR yet", tone: "muted" });
+    expect(ticketNow(pr("queued"))).toEqual({ text: "In the merge queue", tone: "info" });
+    expect(ticketNow(pr("failing")).tone).toBe("bad");
+  });
+
+  it("reads a first try with a clean CI run as on track, with nothing gone wrong", () => {
+    const chip = card(pr("queued"), remo, [{ startedAt: at(1), endedAt: null, outcome: null }], [wait("ci", "green", 0.25, 600)]);
+    expect(ticketVerdict(chip, NOW_MS).text).toBe("On track");
+    expect(ticketWrong(chip, NOW_MS)).toBeNull();
+  });
+
+  it("names CI reds and the checks that failed, and reads two or more as slow", () => {
+    const once = card(pr("queued"), remo, [{ startedAt: at(1), endedAt: null, outcome: null }], [wait("ci", "red", 0.5, 600, ["buildkite/acme"])]);
+    expect(ticketWrong(once, NOW_MS)).toEqual({ text: "CI red once (buildkite/acme)", tone: "bad" });
+    expect(ticketVerdict(once, NOW_MS).text).toBe("On track");
+    const twice = card(
+      pr("testing"),
+      remo,
+      [{ startedAt: at(1.5), endedAt: null, outcome: null }],
+      [wait("ci", "red", 1, 600, ["buildkite/acme"]), wait("ci", "red", 0.5, 600, ["buildkite/acme", "lint"])],
+    );
+    expect(ticketWrong(twice, NOW_MS)?.text).toBe("CI red 2x (buildkite/acme, lint)");
+    expect(ticketVerdict(twice, NOW_MS).text).toBe("Slow");
+  });
+
+  it("reads a merge-queue timeout as slow and says how long it sat", () => {
+    const chip = card(
+      pr("queued"),
+      remo,
+      [{ startedAt: at(2.5), endedAt: null, outcome: null }],
+      [wait("ci", "green", 2, 600), wait("merge", "timed out", 1, 3600), wait("merge", "dequeued", 0.5, 600)],
+    );
+    expect(ticketWrong(chip, NOW_MS)).toEqual({ text: "Queue timed out after 1h, dequeued", tone: "warn" });
+    expect(ticketVerdict(chip, NOW_MS)).toEqual({ text: "Slow", tone: "warn" });
+  });
+
+  it("reads a failing PR with nothing running and no agent as stuck, and says for how long", () => {
+    const chip = card(pr("failing"), null, [{ startedAt: at(16.5), endedAt: at(16), outcome: "DONE" }], []);
+    expect(ticketVerdict(chip, NOW_MS)).toEqual({ text: "Stuck", tone: "bad" });
+    expect(ticketWrong(chip, NOW_MS)).toEqual({ text: "No agent on it for 16h", tone: "bad" });
+  });
+
+  it("does not call a ticket stuck while a try runs or its PR is moving", () => {
+    const running = card(pr("failing"), remo, [{ startedAt: at(0.5), endedAt: null, outcome: null }], []);
+    expect(ticketVerdict(running, NOW_MS).text).toBe("On track");
+    const queued = card(pr("queued"), null, [{ startedAt: at(5), endedAt: at(4.5), outcome: "DONE" }], [wait("ci", "green", 4, 600)]);
+    expect(ticketVerdict(queued, NOW_MS).text).not.toBe("Stuck");
+  });
+
+  it("counts tries that ended unfinished when CI is not what sent them back", () => {
+    const chip = card(
+      pr("testing"),
+      remo,
+      [
+        { startedAt: at(2), endedAt: at(1.5), outcome: "RETRY_LATER" },
+        { startedAt: at(1), endedAt: null, outcome: null },
+      ],
+      [],
+    );
+    expect(ticketWrong(chip, NOW_MS)).toEqual({ text: "1 try ended unfinished", tone: "warn" });
   });
 });
