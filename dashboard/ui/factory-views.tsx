@@ -30,7 +30,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { duration } from "./backlog-model";
-import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead } from "./factory-model";
+import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead, SHIPPED_WINDOW_MS } from "./factory-model";
 import {
   age,
   type AgentLine,
@@ -1253,27 +1253,70 @@ function ExpandedQueue({ chips, project }: { chips: readonly TicketChip[]; proje
   );
 }
 
+/** How many merged tickets a bar's card lists before it only counts the rest. */
+const BAR_LIST = 6;
+
+/** One bar's card: its window on the clock and the tickets merged in it. */
+function ShipBarCard({ chips, from, to }: { chips: readonly TicketChip[]; from: number; to: number }) {
+  const tf = useTimeFormat();
+  const listed = chips.slice(0, BAR_LIST);
+  return (
+    <TipCard
+      eyebrow={`${when(tf, new Date(from).toISOString())} to ${tf.time(to)}`}
+      title={chips.length === 0 ? "Nothing merged" : plural(chips.length, "merge")}
+      footer={chips.length > listed.length ? `and ${chips.length - listed.length} more` : undefined}
+    >
+      {listed.length > 0 && (
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 px-3 py-2">
+          {listed.map((chip) => (
+            <div key={chip.key} className="contents">
+              <span className="text-status-good tabular-nums">#{chip.number}</span>
+              <span className="max-w-56 truncate font-sans">{chip.title}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </TipCard>
+  );
+}
+
 function ShipSpark({ chips, nowMs }: { chips: readonly TicketChip[]; nowMs: number }) {
   const buckets = shipBuckets(chips, nowMs);
   const peak = Math.max(1, ...buckets);
   const total = buckets.reduce((sum, count) => sum + count, 0);
-  const hours = 24 / buckets.length;
+  const slice = SHIPPED_WINDOW_MS / buckets.length;
+  // The tickets in each bar, newest first, by the same slicing `shipBuckets` counts with.
+  const inSlot = (index: number) => {
+    const to = nowMs - (buckets.length - 1 - index) * slice;
+    const from = to - slice;
+    const merged = chips
+      .filter((chip) => chip.shippedAt !== null && Date.parse(chip.shippedAt) > from && Date.parse(chip.shippedAt) <= to)
+      .sort((x, y) => Date.parse(y.shippedAt!) - Date.parse(x.shippedAt!));
+    return { from, to, merged };
+  };
   return (
     <div>
       {/* A baseline under every slot, so a quiet day reads as empty rather than as broken stubs. */}
-      <div className="flex h-8 items-end gap-px border-b border-border/60 pb-px" role="img" aria-label={`${plural(total, "merge")} over the last day`}>
+      <div className="flex h-8 items-end gap-px border-b border-border/60" role="img" aria-label={`${plural(total, "merge")} over the last day`}>
         {buckets.map((count, index) => {
-          const ago = (buckets.length - 1 - index) * hours;
+          const slot = inSlot(index);
           return (
-            <span
+            <Tip
               // A bucket is its slot in the day.
               // oxlint-disable-next-line react/no-array-index-key
               key={index}
-              title={`${plural(count, "merge")}, ${ago === 0 ? `the last ${hours}h` : `${ago + hours}h to ${ago}h ago`}`}
-              className={cn("block flex-1 rounded-t-[3px]", count > 0 ? "bg-status-good/70" : "bg-transparent")}
-              // A single merge still stands clear of the baseline next to the day's peak.
-              style={{ height: count > 0 ? `${Math.max(22, (count / peak) * 100)}%` : "0%" }}
-            />
+              card
+              content={<ShipBarCard chips={slot.merged} from={slot.from} to={slot.to} />}
+            >
+              {/* The whole column hovers, so an empty slot has its card too. */}
+              <span className="group/bar flex h-full flex-1 cursor-default items-end pb-px">
+                <span
+                  className={cn("block w-full rounded-t-[3px] transition-colors", count > 0 ? "bg-status-good/70 group-hover/bar:bg-status-good" : "")}
+                  // A single merge still stands clear of the baseline next to the day's peak.
+                  style={{ height: count > 0 ? `${Math.max(22, (count / peak) * 100)}%` : "0%" }}
+                />
+              </span>
+            </Tip>
           );
         })}
       </div>
