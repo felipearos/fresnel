@@ -5,14 +5,6 @@ split.
 
 ## Open: fix these
 
-### ProfileForm.test.tsx checks the Save button before the save has ended (2026-12-14)
-<!-- learning: profile-form-refusal-test-pending-race -->
-- **Seen:** Buildkite 6710, quality job, PR #4954: `src/app/settings/_components/ProfileForm.test.tsx > ProfileForm > toasts a refusal whose reason is invalid_profile_text`, line 207, `expected true to be false`. The PR touches no settings file. The file passed alone 3 of 3 times. A probe that read the button inside the `toast.error` mock found it still disabled there, and enabled a moment later.
-- **Workaround:** not the diff when a branch does not touch `ProfileForm`; re-run CI once.
-- **Fix:** https://github.com/felipearos/loggd/issues/4959
-- **Change:** in `ProfileForm.test.tsx`, the "toasts a refusal whose reason is %s" test waits for the toast and then reads `saveButton().disabled` at once. The component calls `toast.error` inside its transition, so the button is disabled until the transition ends. Wrap the button assertion in `waitFor`, and do the same for any other assertion in the file that reads the button's pending state right after a toast.
-- **Verify:** no test in the file reads the button's pending state outside `waitFor` after waiting on a toast, and the file passes repeated runs with the CPU loaded.
-
 ### A type error in an E2E-running PR shows no diagnostic in the e2e job (2026-12-14)
 <!-- learning: e2e-type-error-has-no-diagnostic -->
 - **Seen:** PR #4895, build 6618, 2026-12-14. The e2e job stopped at `[WebServer] Failed to type check.` from `next build`, with no file or error code. Playwright ignores a webServer's stdout by default, and that is where the type checker prints. The quality job, which does print the error, had not run when e2e failed.
@@ -317,6 +309,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -340,6 +334,7 @@ split.
 | lint-staged refuses commits to e2e specs over the comment allowance | #4519 |
 | The sentinel job's script tests time out at 5000ms when the host is busy | #4539 |
 | Buildkite releases two e2e jobs at once and they destroy each other's Supabase stack | #4960 |
+| ProfileForm.test.tsx checks the Save button before the save has ended | #4967 |
 
 ## Host hygiene: check these first when loops go slow or red
 
