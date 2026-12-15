@@ -7,7 +7,7 @@
  * what they say an agent is doing.
  */
 import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPullRequest, RotateCcw } from "lucide-react";
-import { createContext, type CSSProperties, type ReactNode, useContext } from "react";
+import { createContext, type CSSProperties, type ReactNode, useCallback, useContext, useState } from "react";
 
 import type { DashboardLoop, LoopRole, Phase, PullState } from "../contracts";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +25,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
@@ -37,13 +38,18 @@ import {
   type AttentionGroup,
   type AttentionItem,
   attention,
+  type HeldKind,
   type PipelineRow,
   pipeline,
   type ProjectSummary,
   projectSummaries,
+  queueGroups,
   type Sample,
+  shipBuckets,
   STAGE_COLUMNS,
   type StageColumn,
+  type StageHealth,
+  stageHealth,
   type TicketChip,
   type TrailStep,
   type TicketAsk,
@@ -51,7 +57,7 @@ import {
   type Track,
   tracks,
 } from "./factory-views-model";
-import { InAppLink } from "./in-app-link";
+import { InAppLink, isPlainClick } from "./in-app-link";
 import { Loading, SkeletonRows, SkeletonStats } from "./loading";
 import { projectHue } from "./project-rail-model";
 import { ProjectSleepButton } from "./project-sleep";
@@ -939,7 +945,11 @@ function ChipMenu({ chip, project }: { chip: TicketChip; project: string }) {
   );
 }
 
+/** Opens a chip's drawer: the whole ticket, its trail and where to go next. Null outside the pipeline. */
+const DrawerContext = createContext<((project: string, key: string) => void) | null>(null);
+
 function Chip({ chip, project }: { chip: TicketChip; project: string }) {
+  const openDrawer = useContext(DrawerContext);
   return (
     <ContextMenu>
       <Tip content={<ChipCard chip={chip} />} card>
@@ -947,14 +957,31 @@ function Chip({ chip, project }: { chip: TicketChip; project: string }) {
           <span
             className={cn(
               CHIP,
+              openDrawer !== null && "cursor-pointer hover:bg-muted/60",
               chip.agent && chip.agent.state !== "down" && "border-factory/60 bg-factory/10",
               chip.agent?.state === "blocked" && "border-status-bad/50 bg-status-bad/10",
               chip.pr?.state === "merged" && "border-status-good/30 text-status-good",
               chip.held !== null && "border-dashed text-muted-foreground",
             )}
+            onClick={(event) => {
+              // The agent's name keeps its own link; the rest of the chip opens the drawer.
+              if (openDrawer === null || (event.target as HTMLElement).closest("a") !== null) return;
+              openDrawer(project, chip.key);
+            }}
           >
             {chip.url ? (
-              <a href={chip.url} target="_blank" rel="noreferrer" className="font-mono hover:underline">
+              <a
+                href={chip.url}
+                target="_blank"
+                rel="noreferrer"
+                className="font-mono hover:underline"
+                onClick={(event) => {
+                  // A modified click keeps the browser's meaning: open the tracker.
+                  if (openDrawer === null || !isPlainClick(event)) return;
+                  event.preventDefault();
+                  openDrawer(project, chip.key);
+                }}
+              >
                 #{chip.number}
               </a>
             ) : (
@@ -1000,70 +1027,514 @@ function OverflowCard({ chips, project, column }: { chips: readonly TicketChip[]
   );
 }
 
+function More({ chips, project, column, limit }: { chips: readonly TicketChip[]; project: string; column: StageColumn; limit: number }) {
+  if (chips.length <= limit) return null;
+  return (
+    <Tip content={<OverflowCard chips={chips.slice(limit)} project={project} column={column} />} card>
+      <span className="self-center px-1 text-xs text-muted-foreground tabular-nums">+{chips.length - limit}</span>
+    </Tip>
+  );
+}
+
 function PipelineCell({ chips, project, column }: { chips: readonly TicketChip[]; project: string; column: StageColumn }) {
   if (chips.length === 0) return <span className="text-muted-foreground/50">—</span>;
-  const shown = chips.slice(0, COLUMN_LIMIT);
   return (
     <div className="flex flex-wrap gap-1">
-      {shown.map((chip) => (
+      {chips.slice(0, COLUMN_LIMIT).map((chip) => (
         <Chip key={chip.key} chip={chip} project={project} />
       ))}
-      {chips.length > shown.length && (
-        <Tip content={<OverflowCard chips={chips.slice(COLUMN_LIMIT)} project={project} column={column} />} card>
-          <span className="self-center px-1 text-xs text-muted-foreground tabular-nums">+{chips.length - shown.length}</span>
-        </Tip>
-      )}
+      <More chips={chips} project={project} column={column} limit={COLUMN_LIMIT} />
     </div>
   );
 }
 
+/* ---------------------------------------------------------------- stage health */
+
+/** Each column's header: its count across every project, and the one figure that says how the stage is doing. */
+function StageHead({ column, health, nowMs }: { column: StageColumn; health: StageHealth; nowMs: number }) {
+  const line: ReactNode = (() => {
+    switch (column) {
+      case "queued":
+        return (
+          <>
+            {health.queued.ready} ready · {health.queued.held} held
+          </>
+        );
+      case "coding":
+        return health.coding.count === 0 ? (
+          "nothing in hand"
+        ) : (
+          <>
+            {health.coding.oldestMs !== null && <>oldest {duration(health.coding.oldestMs)} · </>}
+            {plural(health.coding.iterations, "iteration")}
+          </>
+        );
+      case "review":
+        return health.review.count === 0 ? (
+          "no open PR"
+        ) : (
+          <>
+            {health.review.failing > 0 ? (
+              <span className="text-status-bad">{health.review.failing} failing</span>
+            ) : (
+              <span className="text-status-good">none failing</span>
+            )}
+            {health.review.ciMs > 0 && <> · {duration(health.review.ciMs)} on CI</>}
+          </>
+        );
+      case "shipped":
+        return health.shipped.count === 0 ? (
+          "nothing merged"
+        ) : (
+          <>
+            {health.shipped.perHour.toFixed(1)}/h
+            {health.shipped.lastAt !== null && <> · last {age(health.shipped.lastAt, nowMs)} ago</>}
+          </>
+        );
+    }
+  })();
+  return (
+    <div className="py-2 leading-tight">
+      <div className="text-foreground">
+        {COLUMN_TITLE[column]} <span className="text-muted-foreground tabular-nums">{health[column].count}</span>
+      </div>
+      <div className="mt-0.5 truncate text-[11px] tabular-nums">{line}</div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- expanded row */
+
+const HELD_TITLE: Record<HeldKind, string> = {
+  human: "On a person",
+  stuck: "Stuck",
+  blocked: "Blocked behind another",
+  occupied: "Behind a pick",
+};
+
+const STRIP_TONE: Record<TrailStep["tone"], string> = {
+  bad: "bg-status-bad",
+  good: "bg-status-good",
+  muted: "bg-muted-foreground/40",
+};
+
+/** A ticket's trail as one bar: each iteration and wait a segment as long as it took, the live one lit. */
+function TrailStrip({ steps }: { steps: readonly TrailStep[] }) {
+  const shown = steps.slice(-12);
+  if (shown.length === 0) return null;
+  const total = shown.reduce((sum, step) => sum + step.ms, 0) || 1;
+  return (
+    <div className="mt-1.5 flex h-1 gap-px overflow-hidden rounded-full" aria-hidden>
+      {shown.map((step, index) => (
+        <span
+          // The order is the identity: two waits can share a start.
+          // oxlint-disable-next-line react/no-array-index-key
+          key={index}
+          className={cn("block h-full rounded-[1px]", step.live ? "bg-factory" : STRIP_TONE[step.tone])}
+          style={{ flexGrow: Math.max(step.ms / total, 0.04), flexBasis: 0 }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** A chip grown into a card: the title, who holds it, how long, and its trail at a glance. */
+function TicketCard({ chip, project }: { chip: TicketChip; project: string }) {
+  const openDrawer = useContext(DrawerContext);
+  const trail = chip.trail;
+  const held = chip.held !== null;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <button
+          type="button"
+          onClick={() => openDrawer?.(project, chip.key)}
+          className={cn(
+            "block w-full min-w-0 cursor-pointer rounded-md border bg-card px-2 py-1.5 text-left text-xs hover:bg-muted/50",
+            chip.agent && chip.agent.state !== "down" && "border-factory/60",
+            chip.agent?.state === "blocked" && "border-status-bad/50",
+            held && "border-dashed bg-transparent",
+          )}
+        >
+          <div className="flex items-center gap-1.5">
+            {chip.pr && chip.pr.state !== "merged" && <span className={cn("block size-1.5 shrink-0 rounded-full", PR_DOT[chip.pr.state])} />}
+            <span className={cn("font-mono", held && "text-muted-foreground")}>#{chip.number}</span>
+            {trail?.ms != null && <span className="ml-auto text-[10.5px] text-muted-foreground tabular-nums">{duration(trail.ms)}</span>}
+          </div>
+          <div className={cn("mt-0.5 truncate", held && "text-muted-foreground")}>{chip.title}</div>
+          {chip.held !== null && <div className="mt-0.5 truncate text-[10.5px] text-status-warn">{chip.held}</div>}
+          {(chip.agent || (chip.pr && chip.pr.state !== "merged")) && (
+            <div className="mt-1 flex min-w-0 items-center gap-1 overflow-hidden text-[10.5px] whitespace-nowrap text-muted-foreground">
+              {chip.agent ? (
+                <>
+                  <AgentFace project={project} loop={chip.agent.loop} className="size-3.5" />
+                  <span className="text-foreground">{chip.agent.loop}</span>
+                </>
+              ) : (
+                <span>no agent</span>
+              )}
+              {trail !== null && trail.iterations > 0 && <span>· iter {trail.iterations}</span>}
+              {trail?.bounces != null && trail.bounces > 0 && (
+                <span className={trail.bounces >= 3 ? "text-status-bad" : "text-status-warn"}>· {trail.bounces}x back</span>
+              )}
+              {chip.pr && chip.pr.state !== "merged" && <span className="ml-auto shrink-0">PR #{chip.pr.number}</span>}
+            </div>
+          )}
+          {trail !== null && <TrailStrip steps={trail.all} />}
+        </button>
+      </ContextMenuTrigger>
+      <ChipMenu chip={chip} project={project} />
+    </ContextMenu>
+  );
+}
+
+const GROUP_LABEL = "flex items-baseline justify-between text-[11px] text-muted-foreground";
+
+/** How many cards an expanded queue shows per group, and the moving columns in all. */
+const READY_CARDS = 4;
+const HELD_CARDS = 2;
+const MOVING_CARDS = 8;
+const SHIPPED_CHIPS = 9;
+
+function ExpandedQueue({ chips, project }: { chips: readonly TicketChip[]; project: string }) {
+  const { ready, held } = queueGroups(chips);
+  if (chips.length === 0) return <span className="text-muted-foreground/50">—</span>;
+  return (
+    <div className="space-y-2">
+      {ready.length > 0 && (
+        <div className="space-y-1.5">
+          <div className={GROUP_LABEL}>
+            <span>Ready next</span>
+            <span className="tabular-nums">{ready.length}</span>
+          </div>
+          {ready.slice(0, READY_CARDS).map((chip) => (
+            <TicketCard key={chip.key} chip={chip} project={project} />
+          ))}
+          <More chips={ready} project={project} column="queued" limit={READY_CARDS} />
+        </div>
+      )}
+      {held.map((group) => (
+        <div key={group.kind} className="space-y-1.5">
+          <div className={GROUP_LABEL}>
+            <span>{HELD_TITLE[group.kind]}</span>
+            <span className="tabular-nums">{group.chips.length}</span>
+          </div>
+          {group.chips.slice(0, HELD_CARDS).map((chip) => (
+            <TicketCard key={chip.key} chip={chip} project={project} />
+          ))}
+          <More chips={group.chips} project={project} column="queued" limit={HELD_CARDS} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ShipSpark({ chips, nowMs }: { chips: readonly TicketChip[]; nowMs: number }) {
+  const buckets = shipBuckets(chips, nowMs);
+  const peak = Math.max(1, ...buckets);
+  return (
+    <div>
+      <div className="flex h-6 items-end gap-0.5" aria-label="merges per two hours over the last day">
+        {buckets.map((count, index) => (
+          <span
+            // A bucket is its slot in the day.
+            // oxlint-disable-next-line react/no-array-index-key
+            key={index}
+            className={cn("block flex-1 rounded-[1px]", count > 0 ? "bg-status-good/70" : "bg-muted")}
+            style={{ height: `${Math.max(8, (count / peak) * 100)}%` }}
+          />
+        ))}
+      </div>
+      <div className="mt-0.5 flex justify-between text-[10px] text-muted-foreground">
+        <span>24h ago</span>
+        <span>now</span>
+      </div>
+    </div>
+  );
+}
+
+function ExpandedCell({ chips, project, column, nowMs }: { chips: readonly TicketChip[]; project: string; column: StageColumn; nowMs: number }) {
+  if (column === "queued") return <ExpandedQueue chips={chips} project={project} />;
+  if (chips.length === 0) return <span className="text-muted-foreground/50">—</span>;
+  if (column === "shipped") {
+    return (
+      <div className="space-y-2">
+        <ShipSpark chips={chips} nowMs={nowMs} />
+        <div className="flex flex-wrap gap-1">
+          {chips.slice(0, SHIPPED_CHIPS).map((chip) => (
+            <Chip key={chip.key} chip={chip} project={project} />
+          ))}
+          <More chips={chips} project={project} column={column} limit={SHIPPED_CHIPS} />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-1.5">
+      {chips.slice(0, MOVING_CARDS).map((chip) => (
+        <TicketCard key={chip.key} chip={chip} project={project} />
+      ))}
+      <More chips={chips} project={project} column={column} limit={MOVING_CARDS} />
+    </div>
+  );
+}
+
+const EXPANDED_KEY = "ralph.dashboard.pipeline.expanded";
+
+/** Which project rows are open, remembered in this browser; a blocked storage only forgets. */
+function useExpanded(): [ReadonlySet<string>, (id: string) => void] {
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? "[]") as unknown;
+      return new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : []);
+    } catch {
+      return new Set();
+    }
+  });
+  const toggle = useCallback((id: string) => {
+    setOpen((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        localStorage.setItem(EXPANDED_KEY, JSON.stringify([...next]));
+      } catch {
+        // Storage refused: the row still opens, it just will not be remembered.
+      }
+      return next;
+    });
+  }, []);
+  return [open, toggle];
+}
+
+/* ---------------------------------------------------------------- drawer */
+
+const COLUMN_STAGE: Record<StageColumn, string> = {
+  queued: "queued",
+  coding: "being coded",
+  review: "PR open, on CI and merge",
+  shipped: "shipped",
+};
+
+function DrawerRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="contents">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="min-w-0">{children}</span>
+    </div>
+  );
+}
+
+/** One ticket in full: where it stands, who has it, its whole trail and the ways out to it. Only looks; every action is a link. */
+function ChipDrawer({ chip, column, project }: { chip: TicketChip; column: StageColumn; project: string }) {
+  const tf = useTimeFormat();
+  const trail = chip.trail;
+  const build = trail?.failedBuild ?? null;
+  return (
+    <>
+      <SheetHeader className="border-b pb-4">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <ProjectName id={project} quiet compact />
+          <span className="font-mono">#{chip.number}</span>
+          {chip.pr && <span className="font-mono">· PR #{chip.pr.number}</span>}
+        </div>
+        <SheetTitle className="pr-8 text-base leading-snug">{chip.title}</SheetTitle>
+        <SheetDescription className="sr-only">The ticket's stage, agent, pull request and trail.</SheetDescription>
+      </SheetHeader>
+      <div className="flex-1 space-y-5 overflow-y-auto px-4 pt-4 pb-4 text-xs">
+        <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2">
+          <DrawerRow label="Stage">{COLUMN_STAGE[column]}</DrawerRow>
+          {chip.agent && (
+            <DrawerRow label="Agent">
+              <InAppLink href={chip.agent.href} className="inline-flex items-center gap-1.5 hover:underline">
+                <AgentFace project={project} loop={chip.agent.loop} className="size-4" />
+                <span className="font-medium">{chip.agent.loop}</span>
+                <span className="text-muted-foreground">· {AGENT_WORD[chip.agent.state]}</span>
+              </InAppLink>
+            </DrawerRow>
+          )}
+          {chip.pr && (
+            <DrawerRow label="Pull request">
+              <span className="inline-flex items-center gap-1.5">
+                <span className={cn("block size-1.5 rounded-full", PR_DOT[chip.pr.state])} />#{chip.pr.number} · {PR_WORD[chip.pr.state]}
+              </span>
+            </DrawerRow>
+          )}
+          {chip.held !== null && (
+            <DrawerRow label="Held">
+              <span className="text-status-warn">{chip.held}</span>
+            </DrawerRow>
+          )}
+          {trail !== null && trail.iterations > 0 && (
+            <DrawerRow label="Iterations">
+              {trail.iterations}
+              {trail.bounces !== null && trail.bounces > 0 && (
+                <span className={trail.bounces >= 3 ? "text-status-bad" : "text-status-warn"}> · sent back by CI {plural(trail.bounces, "time")}</span>
+              )}
+            </DrawerRow>
+          )}
+          {trail?.ms != null && (
+            <DrawerRow label="On ticket">
+              {duration(trail.ms)}
+              {trail.claimedAt && <span className="text-muted-foreground"> · since {tf.stamp(trail.claimedAt)}</span>}
+            </DrawerRow>
+          )}
+          {trail !== null && (trail.ciMs > 0 || trail.queueMs > 0) && (
+            <DrawerRow label="Waited">
+              {[trail.ciMs > 0 ? `CI ${duration(trail.ciMs)}` : null, trail.queueMs > 0 ? `merge queue ${duration(trail.queueMs)}` : null]
+                .filter(Boolean)
+                .join(" · ")}
+            </DrawerRow>
+          )}
+          {chip.shippedAt !== null && <DrawerRow label="Merged">{tf.stamp(chip.shippedAt)}</DrawerRow>}
+        </div>
+
+        {trail !== null && trail.all.length > 0 && (
+          <div>
+            <div className="mb-1.5 flex items-baseline justify-between text-[11px] text-muted-foreground">
+              <span>Trail</span>
+              <span className="tabular-nums">{plural(trail.all.length, "step")}</span>
+            </div>
+            <TrailStrip steps={trail.all} />
+            <div className="mt-2">
+              {trail.all.map((step, index) => (
+                // The order is the identity: two waits can end in the same second.
+                // oxlint-disable-next-line react/no-array-index-key
+                <TrailLine key={index} step={step} />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      <SheetFooter className="flex-row flex-wrap gap-1.5 border-t">
+        {chip.url !== null && (
+          <Button variant="outline" size="sm" onClick={() => openOut(chip.url!)}>
+            <ExternalLink />
+            Ticket
+          </Button>
+        )}
+        {chip.pr?.url && (
+          <Button variant="outline" size="sm" onClick={() => openOut(chip.pr!.url!)}>
+            <GitPullRequest />
+            PR #{chip.pr.number}
+          </Button>
+        )}
+        {build !== null && (
+          <Button variant="outline" size="sm" onClick={() => openOut(build)}>
+            <CircleX className="text-status-bad" />
+            Failed build
+          </Button>
+        )}
+        {chip.agent && (
+          <Button variant="outline" size="sm" asChild>
+            <InAppLink href={chip.agent.href}>
+              <Activity />
+              {chip.agent.loop}
+            </InAppLink>
+          </Button>
+        )}
+        <Button variant="outline" size="sm" asChild>
+          <InAppLink href={`/p/${encodeURIComponent(project)}`}>
+            <FolderOpen />
+            {project}
+          </InAppLink>
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => copy(chip.url ?? `#${chip.number}`, chip.url ? "the ticket link" : `#${chip.number}`)}>
+          <Copy />
+          Copy
+        </Button>
+      </SheetFooter>
+    </>
+  );
+}
+
+/* ---------------------------------------------------------------- the table */
+
 export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number }) {
   const rows: PipelineRow[] = pipeline(reads, nowMs);
+  const health = stageHealth(rows);
+  const [expanded, toggle] = useExpanded();
+  const [drawer, setDrawer] = useState<{ project: string; key: string } | null>(null);
+  const openDrawer = useCallback((project: string, key: string) => setDrawer({ project, key }), []);
+  // The drawer follows the live chip, so a poll that moves the ticket moves what it shows.
+  const shown = (() => {
+    if (drawer === null) return null;
+    const row = rows.find((candidate) => candidate.id === drawer.project);
+    for (const column of STAGE_COLUMNS) {
+      const chip = row?.columns[column].find((candidate) => candidate.key === drawer.key);
+      if (chip !== undefined) return { chip, column };
+    }
+    return null;
+  })();
   if (rows.length === 0) return <Empty>No project has tickets or a running agent.</Empty>;
   return (
-    <div className="space-y-3">
-      <Framed>
-        <Table className="table-fixed">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
-              {STAGE_COLUMNS.map((column) => (
-                <TableHead key={column} className={HEAD}>
-                  {COLUMN_TITLE[column]}
-                </TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((row) => {
-              const awake = row.bench.filter((agent) => agent.state !== "down");
-              const down = row.bench.length - awake.length;
-              return (
-                <TableRow key={row.id}>
-                  <TableCell className="py-3 pl-4 align-top whitespace-normal">
-                    <ProjectName id={row.id} />
-                    {row.bench.length > 0 && (
-                      <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                        {awake.map((agent) => (
-                          <AgentChip key={agent.key} agent={agent} />
-                        ))}
-                        {down > 0 && <span className="text-xs text-muted-foreground/70">+{down} down</span>}
+    <DrawerContext.Provider value={openDrawer}>
+      <div className="space-y-3">
+        <Framed>
+          <Table className="table-fixed">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
+                {STAGE_COLUMNS.map((column) => (
+                  <TableHead key={column} className={cn(HEAD, "h-auto")}>
+                    <StageHead column={column} health={health} nowMs={nowMs} />
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((row) => {
+                const awake = row.bench.filter((agent) => agent.state !== "down");
+                const down = row.bench.length - awake.length;
+                const open = expanded.has(row.id);
+                return (
+                  <TableRow key={row.id} className={cn(open && "hover:bg-transparent")}>
+                    <TableCell className="py-3 pl-4 align-top whitespace-normal">
+                      <div className="flex items-center gap-1">
+                        <ProjectName id={row.id} />
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          className="ml-auto text-muted-foreground"
+                          aria-expanded={open}
+                          aria-label={open ? `Collapse ${row.id}` : `Expand ${row.id}`}
+                          onClick={() => toggle(row.id)}
+                        >
+                          <ChevronRight className={cn("transition-transform", open && "rotate-90")} />
+                        </Button>
                       </div>
-                    )}
-                  </TableCell>
-                  {STAGE_COLUMNS.map((column) => (
-                    <TableCell key={column} className="py-3 align-top whitespace-normal">
-                      <PipelineCell chips={row.columns[column]} project={row.id} column={column} />
+                      {row.bench.length > 0 && (
+                        <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                          {awake.map((agent) => (
+                            <AgentChip key={agent.key} agent={agent} />
+                          ))}
+                          {down > 0 && <span className="text-xs text-muted-foreground/70">+{down} down</span>}
+                        </div>
+                      )}
                     </TableCell>
-                  ))}
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </Framed>
-      <PipelineKey />
-    </div>
+                    {STAGE_COLUMNS.map((column) => (
+                      <TableCell key={column} className="py-3 align-top whitespace-normal">
+                        {open ? (
+                          <ExpandedCell chips={row.columns[column]} project={row.id} column={column} nowMs={nowMs} />
+                        ) : (
+                          <PipelineCell chips={row.columns[column]} project={row.id} column={column} />
+                        )}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </Framed>
+        <PipelineKey />
+      </div>
+      <Sheet open={shown !== null} onOpenChange={(next) => !next && setDrawer(null)}>
+        <SheetContent className="w-full gap-0 sm:max-w-md">
+          {shown !== null && drawer !== null && <ChipDrawer chip={shown.chip} column={shown.column} project={drawer.project} />}
+        </SheetContent>
+      </Sheet>
+    </DrawerContext.Provider>
   );
 }
 

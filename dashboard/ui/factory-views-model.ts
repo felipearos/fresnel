@@ -297,9 +297,17 @@ export interface TicketChip {
   pr: { number: number; state: PullState; url: string | null } | null;
   /** Why a queued ticket is not moving: blocked, stuck, on a person. Null when it is simply next. */
   held: string | null;
+  /** The kind of hold, so the queue can group its held tickets; null when it is simply next. */
+  heldKind: HeldKind | null;
+  /** When its PR merged, for a shipped ticket; null otherwise. */
+  shippedAt: string | null;
   /** How a claimed ticket has gone since its claim; null when it is not in flight or nothing was read. */
   trail: ChipTrail | null;
 }
+
+/** Why a queued ticket waits, in the order the queue groups them: a person first, since only they can move it. */
+export const HELD_KINDS = ["human", "stuck", "blocked", "occupied"] as const;
+export type HeldKind = (typeof HELD_KINDS)[number];
 
 /** One line of a chip's trail: an iteration a loop ran, or a wait on the ticket's PR. */
 export interface TrailStep {
@@ -333,6 +341,8 @@ export interface ChipTrail {
   /** The newest TRAIL_STEPS steps, oldest first; `earlier` counts the ones cut. */
   steps: TrailStep[];
   earlier: number;
+  /** Every step, oldest first: the drawer draws the whole trail, the tooltip only `steps`. */
+  all: TrailStep[];
 }
 
 /** How many steps a chip's tooltip lists before it says how many came before. */
@@ -412,6 +422,7 @@ export function chipTrail(trail: TicketTrailView, nowMs: number): ChipTrail {
     queueMs: total("merge"),
     steps: steps.slice(-TRAIL_STEPS),
     earlier: Math.max(0, steps.length - TRAIL_STEPS),
+    all: steps,
   };
 }
 
@@ -455,7 +466,13 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
       const line = agentLine(id, loop, nowMs);
       return { loop: line.loop, state: line.state, href: line.href };
     };
-    const chip = (number: number, title: string, agent: TicketChip["agent"], held: string | null): TicketChip => {
+    const chip = (
+      number: number,
+      title: string,
+      agent: TicketChip["agent"],
+      held: string | null,
+      heldKind: HeldKind | null = null,
+    ): TicketChip => {
       const pull = openPr.get(number);
       return {
         key: `${id}:${number}`,
@@ -465,6 +482,8 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         agent,
         pr: pull === undefined ? null : { number: pull.pr, state: pull.state, url: pullUrl(pull.pr) },
         held,
+        heldKind,
+        shippedAt: null,
         trail: held === null ? trailOf(number) : null,
       };
     };
@@ -490,7 +509,16 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
               : node.state === "occupied"
                 ? "waits behind a pick"
                 : null;
-        columns.queued.push(chip(node.number, node.title, null, held));
+        const heldKind: HeldKind | null = node.stuck
+          ? "stuck"
+          : node.human
+            ? "human"
+            : node.state === "blocked"
+              ? "blocked"
+              : node.state === "occupied"
+                ? "occupied"
+                : null;
+        columns.queued.push(chip(node.number, node.title, null, held, heldKind));
       }
     }
     // A non-coder working a ticket the tree does not hold (a PR it tends, a CI case) still rides a chip.
@@ -516,6 +544,8 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         agent: null,
         pr: { number: pull.pr, state: "merged", url: pullUrl(pull.pr) },
         held: null,
+        heldKind: null,
+        shippedAt: pull.mergedAt,
         trail: null,
       });
     }
@@ -536,6 +566,69 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
   return rows
     .filter((row) => size(row) > 0 || alive(row))
     .sort((a, b) => moving(b) - moving(a) || size(b) - size(a) || a.id.localeCompare(b.id));
+}
+
+/** What a stage column's header says across every project: its count and the one figure that tells its health. */
+export interface StageHealth {
+  queued: { count: number; ready: number; held: number };
+  coding: { count: number; oldestMs: number | null; iterations: number };
+  review: { count: number; failing: number; bounces: number; ciMs: number };
+  shipped: { count: number; lastAt: string | null; perHour: number };
+}
+
+export function stageHealth(rows: readonly PipelineRow[]): StageHealth {
+  const all = (column: StageColumn) => rows.flatMap((row) => row.columns[column]);
+  const queued = all("queued");
+  const coding = all("coding");
+  const review = all("review");
+  const shipped = all("shipped");
+  const claimed = coding.map((chip) => chip.trail?.ms ?? null).filter((ms): ms is number => ms !== null);
+  const lastAt = shipped.reduce<string | null>(
+    (last, chip) => (chip.shippedAt !== null && (last === null || Date.parse(chip.shippedAt) > Date.parse(last)) ? chip.shippedAt : last),
+    null,
+  );
+  return {
+    queued: { count: queued.length, ready: queued.filter((chip) => chip.held === null).length, held: queued.filter((chip) => chip.held !== null).length },
+    coding: {
+      count: coding.length,
+      oldestMs: claimed.length === 0 ? null : Math.max(...claimed),
+      iterations: coding.reduce((sum, chip) => sum + (chip.trail?.iterations ?? 0), 0),
+    },
+    review: {
+      count: review.length,
+      failing: review.filter((chip) => chip.pr?.state === "failing").length,
+      bounces: review.reduce((sum, chip) => sum + (chip.trail?.bounces ?? 0), 0),
+      ciMs: review.reduce((sum, chip) => sum + (chip.trail?.ciMs ?? 0), 0),
+    },
+    shipped: { count: shipped.length, lastAt, perHour: shipped.length / (SHIPPED_WINDOW_MS / 3_600_000) },
+  };
+}
+
+export interface QueueGroups {
+  ready: TicketChip[];
+  held: { kind: HeldKind; chips: TicketChip[] }[];
+}
+
+/** A project's queue split into what a loop can take next and what waits, by why it waits. */
+export function queueGroups(chips: readonly TicketChip[]): QueueGroups {
+  return {
+    ready: chips.filter((chip) => chip.held === null),
+    held: HELD_KINDS.map((kind) => ({ kind, chips: chips.filter((chip) => chip.heldKind === kind) })).filter((group) => group.chips.length > 0),
+  };
+}
+
+/** Merges per slice of the shipped window, oldest slice first: the shipped column's sparkline. */
+export function shipBuckets(chips: readonly TicketChip[], nowMs: number, buckets = 12): number[] {
+  const counts: number[] = Array.from({ length: buckets }, () => 0);
+  const slice = SHIPPED_WINDOW_MS / buckets;
+  for (const chip of chips) {
+    if (chip.shippedAt === null) continue;
+    const ago = nowMs - Date.parse(chip.shippedAt);
+    if (!(ago >= 0 && ago <= SHIPPED_WINDOW_MS)) continue;
+    const index = buckets - 1 - Math.min(buckets - 1, Math.floor(ago / slice));
+    counts[index] = (counts[index] ?? 0) + 1;
+  }
+  return counts;
 }
 
 /* ---------------------------------------------------------------- timeline */
