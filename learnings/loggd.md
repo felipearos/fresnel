@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### The quality job's vitest run goes red with every test passing (2026-12-15)
+<!-- learning: quality-vitest-worker-crash-flake -->
+- **Seen:** PR #5016, Buildkite builds 6809 and 6811 (2026-12-15), quality job `bun x vitest run --coverage`. 6809: PGlite migrate `CREATE SCHEMA IF NOT EXISTS "drizzle"` failed with Unhandled Rejection `Z_DATA_ERROR: incorrect data check` in `ContentPreview.integration.test.tsx`. 6811: Test Files 1200 passed (1202), 0 failed tests, `Errors 2` from `[vitest-pool]: Worker forks emitted error. Caused by: Worker exited unexpectedly`. bk-log lists both as flake candidates (8–12 reds/72h); neither touches the diff.
+- **Workaround:** treat as a flake, never a strike: first red re-run once (empty commit naming the build), second red end RETRY_LATER with no re-run, and block only at the fourth flake red, per harness §5.4.
+- **Fix:** https://github.com/felipearos/loggd/issues/5019
+
 ### Quality job test workers crash (SIGSEGV / fork error) in suites the diff does not touch (2026-12-15)
 <!-- learning: ci-quality-test-worker-crash -->
 - **Seen:** PR #5000 (server-only diff), two reds in a row in the Buildkite quality job: build 6783 — vitest "[vitest-pool]: Worker forks emitted error" plus a failing src/components/media/diary-write-failures.test.tsx that passes locally 39/39; build 6785 — mobile jest "A jest worker process … was terminated by another process: signal=SIGSEGV" in __tests__/home-feed-sections.test.tsx, lib/__tests__/watch-region.test.ts, lib/__tests__/episode-scores.test.ts. bk-log history did not show those files red on other branches.
