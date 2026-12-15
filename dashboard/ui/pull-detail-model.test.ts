@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PullThreadView } from "../contracts";
-import { checkDuration, checksLine, displayLogin, foldsAt, labelStyle, parseDiff, pullNumbersOf, splitPath, unquote, tallyChecks, threadsByLine } from "./pull-detail-model";
+import { checkDuration, checksLine, displayLogin, foldsAt, labelStyle, parseDiff, pullNumbersOf, splitPath, unquote, tallyChecks, threadsByLine, visibleText } from "./pull-detail-model";
 
 const PATCH = [
   "diff --git a/src/a.ts b/src/a.ts",
@@ -134,5 +134,13 @@ describe("pullNumbersOf", () => {
     const urls = ["https://github.com/o/r/pull/12", "https://github.com/O/R/pull/13/files", "https://github.com/x/y/pull/9", "https://linear.app/t/issue/ENG-1"];
     expect(pullNumbersOf(urls, "https://github.com/o/r")).toEqual([12, 13]);
     expect(pullNumbersOf(urls, null)).toEqual([12, 13, 9]);
+  });
+});
+
+describe("visibleText", () => {
+  it("drops the loops' hidden markers and keeps what a reader sees", () => {
+    expect(visibleText("<!-- ralph:triage attempt=1 -->\n<!-- ralph:triage-op id=release-1 -->")).toBe("");
+    expect(visibleText("Ready.\n<!-- ralph:x -->")).toBe("Ready.");
+    expect(visibleText("a <!-- one\nline two --> b")).toBe("a  b");
   });
 });

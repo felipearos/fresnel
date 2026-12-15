@@ -239,3 +239,12 @@ export const foldsAt = (body: string): boolean => body.length > FOLD_CHARS || bo
 
 /** The avatar GitHub serves for a login; bots and apps by their app slug. */
 export const avatarUrl = (login: string): string => `https://github.com/${encodeURIComponent(displayLogin(login))}.png?size=48`;
+
+/**
+ * What a comment shows once its HTML comments are gone: the loops leave
+ * machine markers as `<!-- ralph:… -->`, which GitHub and the Markdown
+ * renderer both hide, so a comment holding only markers shows nothing.
+ */
+export function visibleText(body: string): string {
+  return body.replace(/<!--[\s\S]*?-->/g, "").trim();
+}

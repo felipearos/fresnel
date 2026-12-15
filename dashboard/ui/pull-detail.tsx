@@ -87,6 +87,7 @@ import {
   threadSlot,
   type DiffFile,
   type DiffFileStatus,
+  visibleText,
 } from "./pull-detail-model";
 import type { PanelTab, TicketRow } from "./side-panel-model";
 import { shortAge, TICKET_GROUP_WORD } from "./side-panel-model";
@@ -596,7 +597,7 @@ function CommentCard({ comment, flat = false, github = true }: { comment: PullCo
         )}
       </header>
       <div className={cn(!flat && "px-3 py-2.5")}>
-        {comment.body.trim() === "" ? <p className="text-xs text-muted-foreground">No text.</p> : <Folding body={comment.body} />}
+        {visibleText(comment.body) === "" ? <p className="text-xs text-muted-foreground">No text.</p> : <Folding body={comment.body} />}
       </div>
     </article>
   );
@@ -1073,6 +1074,9 @@ export function TicketDetailPanel({
     return [...byNumber.values()];
   }, [pulls, status, detail, number, repoUrl]);
 
+  // A comment holding only the loops' hidden markers draws as an empty card: leave it out, and say how many.
+  const comments = detail === null ? null : detail.comments.filter((comment) => visibleText(comment.body) !== "");
+  const markers = detail === null || comments === null ? 0 : detail.comments.length - comments.length;
   const closed = detail?.state === "closed";
   const look = closed
     ? detail?.closedAs === "canceled"
@@ -1200,14 +1204,14 @@ export function TicketDetailPanel({
                 <Folding body={detail.body} />
               )}
             </SectionBlock>
-            <SectionBlock title="Comments" count={detail?.comments.length}>
-              {detail === null ? (
+            <SectionBlock title="Comments" count={comments?.length}>
+              {detail === null || comments === null ? (
                 pending ? <BodySkeleton /> : <p className="text-xs text-muted-foreground">Not read.</p>
-              ) : detail.comments.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No comments yet.</p>
+              ) : comments.length === 0 ? (
+                <p className="text-xs text-muted-foreground">{markers > 0 ? "Only the loops' hidden markers." : "No comments yet."}</p>
               ) : (
                 <div className="space-y-3">
-                  {detail.comments.map((comment, index) => (
+                  {comments.map((comment, index) => (
                     <CommentCard
                       key={index}
                       github={onGitHub}
@@ -1221,6 +1225,11 @@ export function TicketDetailPanel({
                       }}
                     />
                   ))}
+                  {markers > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      {markers} more from the loops: hidden markers only, nothing to read.
+                    </p>
+                  )}
                 </div>
               )}
             </SectionBlock>
