@@ -13,11 +13,7 @@ split.
 - **Change:** in `playwright.config.ts`, set `stdout: "pipe"` on the webServer entry that builds and starts the app.
 - **Verify:** with a deliberate type error in a file `next build` checks, the e2e job's log names the file and the `TS` error code.
 
-### BackupCodes.test.tsx types the 2FA code before the form can submit it (2026-12-14)
-<!-- learning: backup-codes-enrol-test-pending-race -->
-- **Seen:** the same race as `two-factor-form-drops-code-while-enrol-pending`, below; this entry was filed twice by mistake. Buildkite 6621, quality job, PR #4895: `shows the codes once, and drops them when the member leaves` could not find `AAAA-BBBB-CCC0`. A probe confirmed the cause: the code field is drawn while the button still reads "Verifying…".
-- **Workaround:** not the diff when a branch does not touch `TwoFactorForm` or `BackupCodes`; treat it as a flake and re-run once.
-- **Fix:** https://github.com/felipearos/loggd/issues/4863
+
 
 
 
@@ -305,6 +301,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -330,6 +328,7 @@ split.
 | Buildkite releases two e2e jobs at once and they destroy each other's Supabase stack | #4960 |
 | ProfileForm.test.tsx checks the Save button before the save has ended | #4967 |
 | BackupCodes.test.tsx fails at random: TwoFactorForm drops a code typed while enrolment is pending | #4965 |
+| BackupCodes.test.tsx types the 2FA code before the form can submit it | #4965 |
 
 ## Host hygiene: check these first when loops go slow or red
 
