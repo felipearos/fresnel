@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### Quality job test workers crash (SIGSEGV / fork error) in suites the diff does not touch (2026-12-15)
+<!-- learning: ci-quality-test-worker-crash -->
+- **Seen:** PR #5000 (server-only diff), two reds in a row in the Buildkite quality job: build 6783 — vitest "[vitest-pool]: Worker forks emitted error" plus a failing src/components/media/diary-write-failures.test.tsx that passes locally 39/39; build 6785 — mobile jest "A jest worker process … was terminated by another process: signal=SIGSEGV" in __tests__/home-feed-sections.test.tsx, lib/__tests__/watch-region.test.ts, lib/__tests__/episode-scores.test.ts. bk-log history did not show those files red on other branches.
+- **Workaround:** Treat it as a flake (it is not a strike): read the failing suite's error in `ci-log.ts --full`; if it is a worker crash in a suite the diff does not touch, re-run once, and on a second red end RETRY_LATER rather than blocking.
+- **Fix:** https://github.com/felipearos/loggd/issues/5003
+
 ### The installed migration-apply hook predates its fix and still refuses bisection drafts (2026-12-14)
 <!-- learning: migration-apply-installed-hook-stale -->
 - **Seen:** PR #4827, Buildkite build 6520 (2026-12-14): `migration-apply hook: refused: this build is not main plus a batch (main 1d0f727 is not an ancestor)`. Its batch-mate #4826 had squash-merged while the bisection draft #4834 ran; quality and E2E passed in the same build. PRs #4485 and #4509 fixed this on main, but `buildkite-agent-migrate` runs the installed copy in `ops/buildkite/migrate-hooks/pre-command`, dated 2026-11-10, which has neither fix.
