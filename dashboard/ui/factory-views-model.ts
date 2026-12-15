@@ -323,6 +323,12 @@ export interface TrailStep {
   /** A few words: the loop and how it ended, or the wait's outcome and failed checks. */
   label: string;
   tone: "bad" | "good" | "muted";
+  /** How it ended, in words: an iteration's end ("retry later") or a wait's outcome ("red"); null while running. */
+  ended: string | null;
+  /** The failed checks of a red CI wait; empty otherwise. */
+  failed: string[];
+  /** The failed build's link, for a red CI wait; null otherwise. */
+  url: string | null;
 }
 
 /** A ticket's trail as the pipeline's tooltip reads it. */
@@ -392,6 +398,9 @@ export function chipTrail(trail: TicketTrailView, nowMs: number): ChipTrail {
         live,
         label: how === null ? iteration.loop : `${iteration.loop} · ${how}`,
         tone: live || iteration.outcome === "DONE" ? "muted" : "bad",
+        ended: how,
+        failed: [],
+        url: null,
       };
     }),
     ...trail.waits.map((wait): TrailStep => {
@@ -406,6 +415,9 @@ export function chipTrail(trail: TicketTrailView, nowMs: number): ChipTrail {
         live: false,
         label: `${wait.mode === "ci" ? "CI" : "merge queue"} ${word}${failed}`,
         tone: wait.outcome === "red" || wait.outcome === "conflicting" ? "bad" : wait.outcome === "green" || wait.outcome === "merged" ? "good" : "muted",
+        ended: word,
+        failed: wait.failed,
+        url: wait.failedUrl,
       };
     }),
   ].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
@@ -424,6 +436,81 @@ export function chipTrail(trail: TicketTrailView, nowMs: number): ChipTrail {
     earlier: Math.max(0, steps.length - TRAIL_STEPS),
     all: steps,
   };
+}
+
+/**
+ * What went wrong on a ticket, in one line, or null when nothing did: the
+ * card shows it only then. Worst first: nobody on it, then the merge queue
+ * giving up on it, then CI sending it back, then tries that ended unfinished.
+ */
+export function ticketWrong(chip: Pick<TicketChip, "pr" | "agent" | "trail">, nowMs: number): StatusPart | null {
+  const all = chip.trail?.all ?? [];
+  const issues: StatusPart[] = [];
+  const live = all.some((step) => step.live);
+  const ends = all.map((step) => Date.parse(step.startedAt) + step.ms);
+  const quiet = ends.length > 0 ? nowMs - Math.max(...ends) : 0;
+  if (!live && chip.agent === null && quiet > STUCK_QUIET_MS) issues.push({ text: `No agent on it for ${duration(quiet)}`, tone: "bad" });
+  const merges = all.filter((step) => step.kind === "merge");
+  const timeouts = merges.filter((step) => step.ended === "timed out");
+  if (timeouts.length > 0) {
+    const longest = Math.max(...timeouts.map((step) => step.ms));
+    const dequeued = merges.some((step) => step.ended === "dequeued");
+    issues.push({ text: `Queue timed out${timeouts.length > 1 ? ` ${timeouts.length}x` : ""} after ${duration(longest)}${dequeued ? ", dequeued" : ""}`, tone: "warn" });
+  }
+  const reds = all.filter((step) => step.kind === "ci" && step.ended === "red");
+  if (reds.length > 0) {
+    const checks = [...new Set(reds.flatMap((step) => step.failed))];
+    issues.push({ text: `CI red ${reds.length === 1 ? "once" : `${reds.length}x`}${checks.length > 0 ? ` (${checks.join(", ")})` : ""}`, tone: "bad" });
+  }
+  const retried = all.filter((step) => step.kind === "iteration" && !step.live && step.ended !== "done").length;
+  if (retried > 0 && reds.length === 0) issues.push({ text: `${retried === 1 ? "1 try" : `${retried} tries`} ended unfinished`, tone: "warn" });
+  if (issues.length === 0) return null;
+  return { text: issues.map((issue) => issue.text).join(" · "), tone: issues.some((issue) => issue.tone === "bad") ? "bad" : "warn" };
+}
+
+/** Hours on a ticket past which it reads as slow, and quiet past which it reads as stuck. */
+const SLOW_MS = 3 * 3_600_000;
+const STUCK_QUIET_MS = 2 * 3_600_000;
+
+/**
+ * The card's verdict at a glance: on track, slow, or stuck. Stuck is nothing
+ * running and nothing moving it on; slow is a ticket that keeps coming back,
+ * timed out in the queue, or has run long.
+ */
+export function ticketVerdict(chip: Pick<TicketChip, "pr" | "agent" | "trail">, nowMs: number): StatusPart {
+  const trail = chip.trail;
+  const all = trail?.all ?? [];
+  const live = all.some((step) => step.live);
+  const ends = all.map((step) => Date.parse(step.startedAt) + step.ms);
+  const quiet = ends.length > 0 ? nowMs - Math.max(...ends) : 0;
+  const prMoving = chip.pr !== null && (chip.pr.state === "queued" || chip.pr.state === "testing");
+  if (!live && !prMoving && (chip.pr?.state === "failing" || quiet > STUCK_QUIET_MS)) return { text: "Stuck", tone: "bad" };
+  const timedOut = all.some((step) => step.kind === "merge" && step.ended === "timed out");
+  if ((trail?.bounces ?? 0) >= 2 || timedOut || (trail?.ms ?? 0) > SLOW_MS) return { text: "Slow", tone: "warn" };
+  return { text: "On track", tone: "good" };
+}
+
+/** One piece of a card's status line, coloured by how it went. */
+export interface StatusPart {
+  text: string;
+  tone: "bad" | "good" | "warn" | "muted" | "info";
+}
+
+const PR_NOW: Record<PullState, StatusPart> = {
+  queued: { text: "In the merge queue", tone: "info" },
+  testing: { text: "Checks running", tone: "warn" },
+  failing: { text: "Checks failing", tone: "bad" },
+  green: { text: "Checks green, not queued yet", tone: "good" },
+  open: { text: "PR open", tone: "muted" },
+  merged: { text: "Merged", tone: "good" },
+};
+
+/**
+ * Where a ticket's PR stands right now. Read from the PR, not the trail,
+ * which only learns of a wait once it has ended.
+ */
+export function ticketNow(pr: TicketChip["pr"]): StatusPart {
+  return pr === null ? { text: "No PR yet", tone: "muted" } : PR_NOW[pr.state];
 }
 
 export interface PipelineRow {
