@@ -6,10 +6,10 @@
  * `factory-views-model.ts`, so the views can only differ in layout, never in
  * what they say an agent is doing.
  */
-import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPullRequest, RotateCcw } from "lucide-react";
-import { createContext, type CSSProperties, type ReactNode, useContext } from "react";
+import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPullRequest, RotateCcw, Tag } from "lucide-react";
+import { createContext, type CSSProperties, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
 
-import type { DashboardLoop, LoopRole, Phase, PullState } from "../contracts";
+import type { DashboardLoop, FrontierRead, LoopRole, Phase, PullState } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
@@ -25,11 +25,12 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { duration } from "./backlog-model";
-import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead } from "./factory-model";
+import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead, SHIPPED_WINDOW_MS } from "./factory-model";
 import {
   age,
   type AgentLine,
@@ -37,13 +38,20 @@ import {
   type AttentionGroup,
   type AttentionItem,
   attention,
+  type HeldKind,
+  type LabelStep,
+  labelSteps,
   type PipelineRow,
   pipeline,
   type ProjectSummary,
   projectSummaries,
+  queueGroups,
   type Sample,
+  shipBuckets,
   STAGE_COLUMNS,
   type StageColumn,
+  type StageHealth,
+  stageHealth,
   type TicketChip,
   type TrailStep,
   type TicketAsk,
@@ -51,14 +59,17 @@ import {
   type Track,
   tracks,
 } from "./factory-views-model";
-import { InAppLink } from "./in-app-link";
+import { InAppLink, isPlainClick } from "./in-app-link";
+import { trackerKind } from "./issue-link";
+import { lazyNamed } from "./lazy";
 import { Loading, SkeletonRows, SkeletonStats } from "./loading";
 import { projectHue } from "./project-rail-model";
 import { ProjectSleepButton } from "./project-sleep";
 import { expressionFor } from "./shell-parts";
+import { type PanelTab, ticketRows } from "./side-panel-model";
 import { Tip, TipCard, TipSection } from "./tip";
 import { toast } from "./toast";
-import { useTimeFormat } from "./use-reads";
+import { useTicketDetail, useTimeFormat } from "./use-reads";
 
 export const ROLE_TITLE: Record<LoopRole, string> = {
   coder: "Coders",
@@ -775,6 +786,9 @@ const STEP_TONE: Record<TrailStep["tone"], string> = {
   muted: "text-muted-foreground",
 };
 
+/** The hour alone today, the day with it before: a trail can span days, and a bare 02:27 PM cannot say which. */
+const when = (tf: ReturnType<typeof useTimeFormat>, iso: string): string => (tf.date(iso) === tf.date(Date.now()) ? tf.time(iso) : tf.dayTime(iso));
+
 function TrailLine({ step }: { step: TrailStep }) {
   const tf = useTimeFormat();
   return (
@@ -795,7 +809,7 @@ function TrailLine({ step }: { step: TrailStep }) {
       )}
       <span className="truncate">
         <span className={step.kind === "iteration" ? undefined : STEP_TONE[step.tone]}>{step.label}</span>{" "}
-        <span className="text-muted-foreground">{tf.time(step.startedAt)}</span>
+        <span className="text-muted-foreground">{when(tf, step.startedAt)}</span>
       </span>
       <span className="text-muted-foreground tabular-nums">
         {duration(step.ms)}
@@ -939,22 +953,59 @@ function ChipMenu({ chip, project }: { chip: TicketChip; project: string }) {
   );
 }
 
+/** Opens a chip's drawer: the whole ticket, its trail and where to go next. Null outside the pipeline. */
+const DrawerContext = createContext<((project: string, key: string) => void) | null>(null);
+
+/*
+ * The side panel's own ticket and PR views, in the drawer: the full ticket
+ * (labels, assignees, description, comments) and its PRs, read on demand
+ * through the tracker and gh like the panel reads them. Their chunk carries
+ * the Markdown renderer, so it loads the first time a drawer opens.
+ */
+const DETAIL_LOADING = (
+  <div className="space-y-2 p-4">
+    <Skeleton className="h-5 w-3/4 rounded-md" />
+    <Skeleton className="h-4 w-1/2 rounded-md" />
+  </div>
+);
+const TicketDetailPanel = lazyNamed(() => import("./pull-detail"), "TicketDetailPanel", DETAIL_LOADING);
+const PullDetailPanel = lazyNamed(() => import("./pull-detail"), "PullDetailPanel", DETAIL_LOADING);
+
 function Chip({ chip, project }: { chip: TicketChip; project: string }) {
+  const openDrawer = useContext(DrawerContext);
   return (
     <ContextMenu>
       <Tip content={<ChipCard chip={chip} />} card>
         <ContextMenuTrigger asChild>
           <span
+            data-chip
             className={cn(
               CHIP,
+              openDrawer !== null && "cursor-pointer hover:bg-muted/60",
               chip.agent && chip.agent.state !== "down" && "border-factory/60 bg-factory/10",
               chip.agent?.state === "blocked" && "border-status-bad/50 bg-status-bad/10",
               chip.pr?.state === "merged" && "border-status-good/30 text-status-good",
               chip.held !== null && "border-dashed text-muted-foreground",
             )}
+            onClick={(event) => {
+              // The agent's name keeps its own link; the rest of the chip opens the drawer.
+              if (openDrawer === null || (event.target as HTMLElement).closest("a") !== null) return;
+              openDrawer(project, chip.key);
+            }}
           >
             {chip.url ? (
-              <a href={chip.url} target="_blank" rel="noreferrer" className="font-mono hover:underline">
+              <a
+                href={chip.url}
+                target="_blank"
+                rel="noreferrer"
+                className="font-mono hover:underline"
+                onClick={(event) => {
+                  // A modified click keeps the browser's meaning: open the tracker.
+                  if (openDrawer === null || !isPlainClick(event)) return;
+                  event.preventDefault();
+                  openDrawer(project, chip.key);
+                }}
+              >
                 #{chip.number}
               </a>
             ) : (
@@ -1000,70 +1051,694 @@ function OverflowCard({ chips, project, column }: { chips: readonly TicketChip[]
   );
 }
 
+function More({ chips, project, column, limit }: { chips: readonly TicketChip[]; project: string; column: StageColumn; limit: number }) {
+  if (chips.length <= limit) return null;
+  return (
+    <Tip content={<OverflowCard chips={chips.slice(limit)} project={project} column={column} />} card>
+      <span className="self-center px-1 text-xs text-muted-foreground tabular-nums">+{chips.length - limit}</span>
+    </Tip>
+  );
+}
+
 function PipelineCell({ chips, project, column }: { chips: readonly TicketChip[]; project: string; column: StageColumn }) {
   if (chips.length === 0) return <span className="text-muted-foreground/50">—</span>;
-  const shown = chips.slice(0, COLUMN_LIMIT);
   return (
     <div className="flex flex-wrap gap-1">
-      {shown.map((chip) => (
+      {chips.slice(0, COLUMN_LIMIT).map((chip) => (
         <Chip key={chip.key} chip={chip} project={project} />
       ))}
-      {chips.length > shown.length && (
-        <Tip content={<OverflowCard chips={chips.slice(COLUMN_LIMIT)} project={project} column={column} />} card>
-          <span className="self-center px-1 text-xs text-muted-foreground tabular-nums">+{chips.length - shown.length}</span>
-        </Tip>
-      )}
+      <More chips={chips} project={project} column={column} limit={COLUMN_LIMIT} />
     </div>
   );
 }
 
+/* ---------------------------------------------------------------- stage health */
+
+/** Each column's header: its count across every project, and the one figure that says how the stage is doing. */
+function StageHead({ column, health, nowMs }: { column: StageColumn; health: StageHealth; nowMs: number }) {
+  const line: ReactNode = (() => {
+    switch (column) {
+      case "queued":
+        return (
+          <>
+            {health.queued.ready} ready · {health.queued.held} held
+          </>
+        );
+      case "coding":
+        return health.coding.count === 0 ? (
+          "nothing in hand"
+        ) : (
+          <>
+            {health.coding.oldestMs !== null && <>oldest {duration(health.coding.oldestMs)} · </>}
+            {plural(health.coding.iterations, "iteration")}
+          </>
+        );
+      case "review":
+        return health.review.count === 0 ? (
+          "no open PR"
+        ) : (
+          <>
+            {health.review.failing > 0 ? (
+              <span className="text-status-bad">{health.review.failing} failing</span>
+            ) : (
+              <span className="text-status-good">none failing</span>
+            )}
+            {health.review.ciMs > 0 && <> · {duration(health.review.ciMs)} on CI</>}
+          </>
+        );
+      case "shipped":
+        return health.shipped.count === 0 ? (
+          "nothing merged"
+        ) : (
+          <>
+            {health.shipped.perHour.toFixed(1)}/h
+            {health.shipped.lastAt !== null && <> · last {age(health.shipped.lastAt, nowMs)} ago</>}
+          </>
+        );
+    }
+  })();
+  return (
+    <div className="py-2 leading-tight">
+      <div className="text-foreground">
+        {COLUMN_TITLE[column]} <span className="text-muted-foreground tabular-nums">{health[column].count}</span>
+      </div>
+      <div className="mt-0.5 truncate text-[11px] tabular-nums">{line}</div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- expanded row */
+
+const HELD_TITLE: Record<HeldKind, string> = {
+  human: "On a person",
+  stuck: "Stuck",
+  blocked: "Blocked behind another",
+  occupied: "Behind a pick",
+};
+
+const STRIP_TONE: Record<TrailStep["tone"], string> = {
+  bad: "bg-status-bad",
+  good: "bg-status-good",
+  muted: "bg-muted-foreground/40",
+};
+
+/** A ticket's trail as one bar: each iteration and wait a segment as long as it took, the live one lit. */
+function TrailStrip({ steps }: { steps: readonly TrailStep[] }) {
+  const shown = steps.slice(-12);
+  if (shown.length === 0) return null;
+  const total = shown.reduce((sum, step) => sum + step.ms, 0) || 1;
+  return (
+    <div className="mt-1.5 flex h-1 gap-px overflow-hidden rounded-full" aria-hidden>
+      {shown.map((step, index) => (
+        <span
+          // The order is the identity: two waits can share a start.
+          // oxlint-disable-next-line react/no-array-index-key
+          key={index}
+          className={cn("block h-full rounded-[1px]", step.live ? "bg-factory" : STRIP_TONE[step.tone])}
+          style={{ flexGrow: Math.max(step.ms / total, 0.04), flexBasis: 0 }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** A chip grown into a card: the title, who holds it, how long, and its trail at a glance. */
+function TicketCard({ chip, project }: { chip: TicketChip; project: string }) {
+  const openDrawer = useContext(DrawerContext);
+  const trail = chip.trail;
+  const held = chip.held !== null;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <button
+          type="button"
+          onClick={() => openDrawer?.(project, chip.key)}
+          className={cn(
+            "block w-full min-w-0 cursor-pointer rounded-md border bg-card px-2 py-1.5 text-left text-xs hover:bg-muted/50",
+            chip.agent && chip.agent.state !== "down" && "border-factory/60",
+            chip.agent?.state === "blocked" && "border-status-bad/50",
+            held && "border-dashed bg-transparent",
+          )}
+        >
+          <div className="flex items-center gap-1.5">
+            {chip.pr && chip.pr.state !== "merged" && <span className={cn("block size-1.5 shrink-0 rounded-full", PR_DOT[chip.pr.state])} />}
+            <span className={cn("font-mono", held && "text-muted-foreground")}>#{chip.number}</span>
+            {trail?.ms != null && <span className="ml-auto text-[10.5px] text-muted-foreground tabular-nums">{duration(trail.ms)}</span>}
+          </div>
+          <div className={cn("mt-0.5 truncate", held && "text-muted-foreground")}>{chip.title}</div>
+          {chip.held !== null && <div className="mt-0.5 truncate text-[10.5px] text-status-warn">{chip.held}</div>}
+          {(chip.agent || (chip.pr && chip.pr.state !== "merged")) && (
+            <div className="mt-1 flex min-w-0 items-center gap-1 overflow-hidden text-[10.5px] whitespace-nowrap text-muted-foreground">
+              {chip.agent ? (
+                <>
+                  <AgentFace project={project} loop={chip.agent.loop} className="size-3.5" />
+                  <span className="text-foreground">{chip.agent.loop}</span>
+                </>
+              ) : (
+                <span>no agent</span>
+              )}
+              {trail !== null && trail.iterations > 0 && <span>· iter {trail.iterations}</span>}
+              {trail?.bounces != null && trail.bounces > 0 && (
+                <span className={trail.bounces >= 3 ? "text-status-bad" : "text-status-warn"}>· {trail.bounces}x back</span>
+              )}
+              {chip.pr && chip.pr.state !== "merged" && <span className="ml-auto shrink-0">PR #{chip.pr.number}</span>}
+            </div>
+          )}
+          {trail !== null && <TrailStrip steps={trail.all} />}
+        </button>
+      </ContextMenuTrigger>
+      <ChipMenu chip={chip} project={project} />
+    </ContextMenu>
+  );
+}
+
+const GROUP_LABEL = "flex items-baseline justify-between text-[11px] text-muted-foreground";
+
+/** How many cards an expanded queue shows per group, and the moving columns in all. */
+const READY_CARDS = 4;
+const HELD_CARDS = 2;
+const MOVING_CARDS = 8;
+const SHIPPED_CHIPS = 9;
+
+function ExpandedQueue({ chips, project }: { chips: readonly TicketChip[]; project: string }) {
+  const { ready, held } = queueGroups(chips);
+  if (chips.length === 0) return <span className="text-muted-foreground/50">—</span>;
+  return (
+    <div className="space-y-2">
+      {ready.length > 0 && (
+        <div className="space-y-1.5">
+          <div className={GROUP_LABEL}>
+            <span>Ready next</span>
+            <span className="tabular-nums">{ready.length}</span>
+          </div>
+          {ready.slice(0, READY_CARDS).map((chip) => (
+            <TicketCard key={chip.key} chip={chip} project={project} />
+          ))}
+          <More chips={ready} project={project} column="queued" limit={READY_CARDS} />
+        </div>
+      )}
+      {held.map((group) => (
+        <div key={group.kind} className="space-y-1.5">
+          <div className={GROUP_LABEL}>
+            <span>{HELD_TITLE[group.kind]}</span>
+            <span className="tabular-nums">{group.chips.length}</span>
+          </div>
+          {group.chips.slice(0, HELD_CARDS).map((chip) => (
+            <TicketCard key={chip.key} chip={chip} project={project} />
+          ))}
+          <More chips={group.chips} project={project} column="queued" limit={HELD_CARDS} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** How many merged tickets a bar's card lists before it only counts the rest. */
+const BAR_LIST = 6;
+
+/** One bar's card: its window on the clock and the tickets merged in it. */
+function ShipBarCard({ chips, from, to }: { chips: readonly TicketChip[]; from: number; to: number }) {
+  const tf = useTimeFormat();
+  const listed = chips.slice(0, BAR_LIST);
+  return (
+    <TipCard
+      eyebrow={`${when(tf, new Date(from).toISOString())} to ${tf.time(to)}`}
+      title={chips.length === 0 ? "Nothing merged" : plural(chips.length, "merge")}
+      footer={chips.length > listed.length ? `and ${chips.length - listed.length} more` : undefined}
+    >
+      {listed.length > 0 && (
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 px-3 py-2">
+          {listed.map((chip) => (
+            <div key={chip.key} className="contents">
+              <span className="text-status-good tabular-nums">#{chip.number}</span>
+              <span className="max-w-56 truncate font-sans">{chip.title}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </TipCard>
+  );
+}
+
+function ShipSpark({ chips, nowMs }: { chips: readonly TicketChip[]; nowMs: number }) {
+  const buckets = shipBuckets(chips, nowMs);
+  const peak = Math.max(1, ...buckets);
+  const total = buckets.reduce((sum, count) => sum + count, 0);
+  const slice = SHIPPED_WINDOW_MS / buckets.length;
+  // The tickets in each bar, newest first, by the same slicing `shipBuckets` counts with.
+  const inSlot = (index: number) => {
+    const to = nowMs - (buckets.length - 1 - index) * slice;
+    const from = to - slice;
+    const merged = chips
+      .filter((chip) => chip.shippedAt !== null && Date.parse(chip.shippedAt) > from && Date.parse(chip.shippedAt) <= to)
+      .sort((x, y) => Date.parse(y.shippedAt!) - Date.parse(x.shippedAt!));
+    return { from, to, merged };
+  };
+  return (
+    <div>
+      {/* A baseline under every slot, so a quiet day reads as empty rather than as broken stubs. */}
+      <div className="flex h-8 items-end gap-px border-b border-border/60" role="img" aria-label={`${plural(total, "merge")} over the last day`}>
+        {buckets.map((count, index) => {
+          const slot = inSlot(index);
+          return (
+            <Tip
+              // A bucket is its slot in the day.
+              // oxlint-disable-next-line react/no-array-index-key
+              key={index}
+              card
+              content={<ShipBarCard chips={slot.merged} from={slot.from} to={slot.to} />}
+            >
+              {/* The whole column hovers, so an empty slot has its card too. */}
+              <span className="group/bar flex h-full flex-1 cursor-default items-end pb-px">
+                <span
+                  className={cn("block w-full rounded-t-[3px] transition-colors", count > 0 ? "bg-status-good/70 group-hover/bar:bg-status-good" : "")}
+                  // A single merge still stands clear of the baseline next to the day's peak.
+                  style={{ height: count > 0 ? `${Math.max(22, (count / peak) * 100)}%` : "0%" }}
+                />
+              </span>
+            </Tip>
+          );
+        })}
+      </div>
+      <div className="mt-1 flex justify-between text-[10px] text-muted-foreground tabular-nums">
+        <span>24h ago</span>
+        {total > 0 && <span>most in 2h: {peak}</span>}
+        <span>now</span>
+      </div>
+    </div>
+  );
+}
+
+function ExpandedCell({ chips, project, column, nowMs }: { chips: readonly TicketChip[]; project: string; column: StageColumn; nowMs: number }) {
+  if (column === "queued") return <ExpandedQueue chips={chips} project={project} />;
+  if (chips.length === 0) return <span className="text-muted-foreground/50">—</span>;
+  if (column === "shipped") {
+    return (
+      <div className="space-y-3">
+        <ShipSpark chips={chips} nowMs={nowMs} />
+        <div className="flex flex-wrap gap-1">
+          {chips.slice(0, SHIPPED_CHIPS).map((chip) => (
+            <Chip key={chip.key} chip={chip} project={project} />
+          ))}
+          <More chips={chips} project={project} column={column} limit={SHIPPED_CHIPS} />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-1.5">
+      {chips.slice(0, MOVING_CARDS).map((chip) => (
+        <TicketCard key={chip.key} chip={chip} project={project} />
+      ))}
+      <More chips={chips} project={project} column={column} limit={MOVING_CARDS} />
+    </div>
+  );
+}
+
+/**
+ * The one open project row, if any. A click anywhere on a row opens it, and a
+ * click anywhere outside the open row folds it, unless that click lands in a
+ * layer the page opened (the drawer, a menu, a hover card), so working a
+ * ticket does not fold the row it came from.
+ */
+function useExpanded(drawerOpen: boolean): [string | null, (id: string) => void, (id: string) => void] {
+  const [open, setOpen] = useState<string | null>(null);
+  const toggle = useCallback((id: string) => setOpen((current) => (current === id ? null : id)), []);
+  const expand = useCallback((id: string) => setOpen(id), []);
+  useEffect(() => {
+    if (open === null || drawerOpen) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target === null || target.closest(`[data-pipeline-row="${CSS.escape(open)}"]`)) return;
+      if (target.closest("[data-radix-popper-content-wrapper], [role='menu'], [data-slot='sheet-content'], [data-slot='sheet-overlay']")) return;
+      setOpen(null);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open, drawerOpen]);
+  return [open, toggle, expand];
+}
+
+/* ---------------------------------------------------------------- drawer */
+
+const COLUMN_STAGE: Record<StageColumn, string> = {
+  queued: "queued",
+  coding: "being coded",
+  review: "PR open, on CI and merge",
+  shipped: "shipped",
+};
+
+function DrawerRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="contents">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="min-w-0">{children}</span>
+    </div>
+  );
+}
+
+type DrawerView = PanelTab | { kind: "trail" };
+
+const DRAWER_TAB = "h-7 rounded-md px-2.5 text-xs text-muted-foreground hover:text-foreground data-[on=true]:bg-muted data-[on=true]:text-foreground";
+
+/**
+ * One ticket in full. The Ticket tab is the side panel's ticket view (labels,
+ * assignees, description, comments, linked PRs), a PR it links opens in its
+ * own tab, and Pipeline is how it has gone here: stage, agent and the whole
+ * trail. Only looks; every action is a link.
+ */
+function ChipDrawer({
+  chip,
+  column,
+  project,
+  frontier,
+  repoUrl,
+}: {
+  chip: TicketChip;
+  column: StageColumn;
+  project: string;
+  frontier: FrontierRead | null;
+  repoUrl: string | null;
+}) {
+  const [view, setView] = useState<DrawerView>({ kind: "ticket", number: chip.number });
+  const linked = trackerKind() === "github";
+  const tickets = frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null) : null;
+  // The panel's lists are not in the drawer: its back arrow returns to the ticket.
+  const open = (tab: PanelTab) => setView(tab.kind === "tickets" || tab.kind === "pulls" ? { kind: "ticket", number: chip.number } : tab);
+  const ticketNumber = view.kind === "ticket" ? view.number : chip.number;
+  let body: ReactNode;
+  if (view.kind === "trail") body = <PipelineFacts chip={chip} column={column} project={project} />;
+  else if (view.kind === "pull")
+    body = (
+      <PullDetailPanel
+        key={`pull:${view.number}`}
+        project={project}
+        number={view.number}
+        row={frontier?.pulls?.find((row) => row.number === view.number) ?? null}
+        repoUrl={repoUrl}
+        linked={linked}
+        open={open}
+      />
+    );
+  else
+    body = (
+      <TicketDetailPanel
+        key={`ticket:${ticketNumber}`}
+        project={project}
+        number={ticketNumber}
+        row={tickets?.find((row) => row.number === ticketNumber) ?? null}
+        repoUrl={repoUrl}
+        pulls={linked ? (frontier?.pulls ?? null) : null}
+        status={linked ? (frontier?.prs?.find((pull) => pull.issue === ticketNumber) ?? null) : null}
+        open={open}
+      />
+    );
+  return (
+    <>
+      <SheetHeader className="h-14 shrink-0 flex-row items-center gap-1 border-b py-0 pr-12 pl-3">
+        <SheetTitle className="sr-only">{chip.title}</SheetTitle>
+        <SheetDescription className="sr-only">The ticket in full, its pull requests and its trail through the pipeline.</SheetDescription>
+        <ProjectName id={project} quiet compact />
+        <div role="tablist" className="ml-2 flex items-center gap-1">
+          <button type="button" role="tab" data-on={view.kind === "ticket"} className={DRAWER_TAB} onClick={() => setView({ kind: "ticket", number: chip.number })}>
+            Ticket #{ticketNumber}
+          </button>
+          {view.kind === "pull" && (
+            <button type="button" role="tab" data-on className={DRAWER_TAB}>
+              PR #{view.number}
+            </button>
+          )}
+          <button type="button" role="tab" data-on={view.kind === "trail"} className={DRAWER_TAB} onClick={() => setView({ kind: "trail" })}>
+            Pipeline
+          </button>
+        </div>
+      </SheetHeader>
+      <div className="flex min-h-0 flex-1 flex-col">{body}</div>
+    </>
+  );
+}
+
+/** A label edit among the trail's steps: no duration, a tag where the iteration's number goes. */
+function LabelLine({ step }: { step: LabelStep }) {
+  const tf = useTimeFormat();
+  return (
+    <div className="grid grid-cols-[16px_1fr_auto] items-center gap-2 py-px">
+      <Tag className={cn("mx-auto size-3", STEP_TONE[step.tone])} aria-hidden />
+      <span className="truncate">
+        <span className={STEP_TONE[step.tone]}>{step.label}</span> <span className="text-muted-foreground">{when(tf, step.at)}</span>
+      </span>
+      <span />
+    </div>
+  );
+}
+
+/** How a ticket has gone through the pipeline: stage, agent, PR, waits and every step of its trail and its label edits, with the links out. */
+function PipelineFacts({ chip, column, project }: { chip: TicketChip; column: StageColumn; project: string }) {
+  const tf = useTimeFormat();
+  const trail = chip.trail;
+  // The label edits come with the ticket's full read, the one the Ticket tab already made.
+  const { read: detail } = useTicketDetail(project, chip.number);
+  const labels: LabelStep[] | "loading" | "unread" | null =
+    detail.state === "loading"
+      ? "loading"
+      : detail.data?.labelEvents
+        ? labelSteps(detail.data.labelEvents)
+        : detail.data === null || detail.data === undefined
+          ? "unread"
+          : null;
+  // A label edit can come long before the claim, so the history spans more than the trail.
+  const history = [
+    ...(trail?.all ?? []).map((step) => ({ kind: "step" as const, at: Date.parse(step.startedAt), step })),
+    ...(Array.isArray(labels) ? labels : []).map((step) => ({ kind: "label" as const, at: Date.parse(step.at), step })),
+  ].sort((a, b) => a.at - b.at);
+  const build = trail?.failedBuild ?? null;
+  return (
+    <>
+      <div className="flex-1 space-y-5 overflow-y-auto px-4 pt-4 pb-4 text-xs">
+        <h2 className="text-base leading-snug font-semibold">{chip.title}</h2>
+        <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2">
+          <DrawerRow label="Stage">{COLUMN_STAGE[column]}</DrawerRow>
+          {chip.agent && (
+            <DrawerRow label="Agent">
+              <InAppLink href={chip.agent.href} className="inline-flex items-center gap-1.5 hover:underline">
+                <AgentFace project={project} loop={chip.agent.loop} className="size-4" />
+                <span className="font-medium">{chip.agent.loop}</span>
+                <span className="text-muted-foreground">· {AGENT_WORD[chip.agent.state]}</span>
+              </InAppLink>
+            </DrawerRow>
+          )}
+          {chip.pr && (
+            <DrawerRow label="Pull request">
+              <span className="inline-flex items-center gap-1.5">
+                <span className={cn("block size-1.5 rounded-full", PR_DOT[chip.pr.state])} />#{chip.pr.number} · {PR_WORD[chip.pr.state]}
+              </span>
+            </DrawerRow>
+          )}
+          {chip.held !== null && (
+            <DrawerRow label="Held">
+              <span className="text-status-warn">{chip.held}</span>
+            </DrawerRow>
+          )}
+          {trail !== null && trail.iterations > 0 && (
+            <DrawerRow label="Iterations">
+              {trail.iterations}
+              {trail.bounces !== null && trail.bounces > 0 && (
+                <span className={trail.bounces >= 3 ? "text-status-bad" : "text-status-warn"}> · sent back by CI {plural(trail.bounces, "time")}</span>
+              )}
+            </DrawerRow>
+          )}
+          {trail?.ms != null && (
+            <DrawerRow label="On ticket">
+              {duration(trail.ms)}
+              {trail.claimedAt && <span className="text-muted-foreground"> · since {tf.stamp(trail.claimedAt)}</span>}
+            </DrawerRow>
+          )}
+          {trail !== null && (trail.ciMs > 0 || trail.queueMs > 0) && (
+            <DrawerRow label="Waited">
+              {[trail.ciMs > 0 ? `CI ${duration(trail.ciMs)}` : null, trail.queueMs > 0 ? `merge queue ${duration(trail.queueMs)}` : null]
+                .filter(Boolean)
+                .join(" · ")}
+            </DrawerRow>
+          )}
+          {chip.shippedAt !== null && <DrawerRow label="Merged">{tf.stamp(chip.shippedAt)}</DrawerRow>}
+        </div>
+
+        {(history.length > 0 || labels === "loading" || labels === "unread") && (
+          <div>
+            <div className="mb-1.5 flex items-baseline justify-between text-[11px] text-muted-foreground">
+              <span>History</span>
+              <span className="tabular-nums">
+                {trail !== null && trail.all.length > 0 && plural(trail.all.length, "step")}
+                {trail !== null && trail.all.length > 0 && Array.isArray(labels) && labels.length > 0 && " · "}
+                {Array.isArray(labels) && labels.length > 0 && plural(labels.length, "label edit")}
+              </span>
+            </div>
+            {trail !== null && trail.all.length > 0 && <TrailStrip steps={trail.all} />}
+            <div className="mt-2">
+              {history.map((entry, index) =>
+                entry.kind === "step" ? (
+                  // The order is the identity: two waits can end in the same second.
+                  // oxlint-disable-next-line react/no-array-index-key
+                  <TrailLine key={index} step={entry.step} />
+                ) : (
+                  // oxlint-disable-next-line react/no-array-index-key
+                  <LabelLine key={index} step={entry.step} />
+                ),
+              )}
+              {labels === "loading" && <Skeleton className="mt-1 h-4 w-2/3 rounded-md" />}
+            </div>
+            {labels === null && <p className="mt-2 text-[11px] text-muted-foreground">No label history: this tracker keeps none, or it could not be read.</p>}
+            {labels === "unread" && <p className="mt-2 text-[11px] text-muted-foreground">The ticket could not be read, so its label edits are missing.</p>}
+          </div>
+        )}
+      </div>
+      <SheetFooter className="flex-row flex-wrap gap-1.5 border-t">
+        {chip.url !== null && (
+          <Button variant="outline" size="sm" onClick={() => openOut(chip.url!)}>
+            <ExternalLink />
+            Ticket
+          </Button>
+        )}
+        {chip.pr?.url && (
+          <Button variant="outline" size="sm" onClick={() => openOut(chip.pr!.url!)}>
+            <GitPullRequest />
+            PR #{chip.pr.number}
+          </Button>
+        )}
+        {build !== null && (
+          <Button variant="outline" size="sm" onClick={() => openOut(build)}>
+            <CircleX className="text-status-bad" />
+            Failed build
+          </Button>
+        )}
+        {chip.agent && (
+          <Button variant="outline" size="sm" asChild>
+            <InAppLink href={chip.agent.href}>
+              <Activity />
+              {chip.agent.loop}
+            </InAppLink>
+          </Button>
+        )}
+        <Button variant="outline" size="sm" asChild>
+          <InAppLink href={`/p/${encodeURIComponent(project)}`}>
+            <FolderOpen />
+            {project}
+          </InAppLink>
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => copy(chip.url ?? `#${chip.number}`, chip.url ? "the ticket link" : `#${chip.number}`)}>
+          <Copy />
+          Copy
+        </Button>
+      </SheetFooter>
+    </>
+  );
+}
+
+/* ---------------------------------------------------------------- the table */
+
 export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number }) {
   const rows: PipelineRow[] = pipeline(reads, nowMs);
+  const health = stageHealth(rows);
+  const [drawer, setDrawer] = useState<{ project: string; key: string } | null>(null);
+  const [expanded, toggle, expand] = useExpanded(drawer !== null);
+  const openDrawer = useCallback((project: string, key: string) => setDrawer({ project, key }), []);
+  // The drawer follows the live chip, so a poll that moves the ticket moves what it shows.
+  const shown = (() => {
+    if (drawer === null) return null;
+    const row = rows.find((candidate) => candidate.id === drawer.project);
+    for (const column of STAGE_COLUMNS) {
+      const chip = row?.columns[column].find((candidate) => candidate.key === drawer.key);
+      if (chip !== undefined) return { chip, column };
+    }
+    return null;
+  })();
   if (rows.length === 0) return <Empty>No project has tickets or a running agent.</Empty>;
   return (
-    <div className="space-y-3">
-      <Framed>
-        <Table className="table-fixed">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
-              {STAGE_COLUMNS.map((column) => (
-                <TableHead key={column} className={HEAD}>
-                  {COLUMN_TITLE[column]}
-                </TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((row) => {
-              const awake = row.bench.filter((agent) => agent.state !== "down");
-              const down = row.bench.length - awake.length;
-              return (
-                <TableRow key={row.id}>
-                  <TableCell className="py-3 pl-4 align-top whitespace-normal">
-                    <ProjectName id={row.id} />
-                    {row.bench.length > 0 && (
-                      <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                        {awake.map((agent) => (
-                          <AgentChip key={agent.key} agent={agent} />
-                        ))}
-                        {down > 0 && <span className="text-xs text-muted-foreground/70">+{down} down</span>}
+    <DrawerContext.Provider value={openDrawer}>
+      <div className="space-y-3">
+        <Framed>
+          <Table className="table-fixed">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
+                {STAGE_COLUMNS.map((column) => (
+                  <TableHead key={column} className={cn(HEAD, "h-auto")}>
+                    <StageHead column={column} health={health} nowMs={nowMs} />
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((row) => {
+                const awake = row.bench.filter((agent) => agent.state !== "down");
+                const down = row.bench.length - awake.length;
+                const open = expanded === row.id;
+                return (
+                  <TableRow
+                  key={row.id}
+                  data-pipeline-row={row.id}
+                  className={cn(open ? "hover:bg-transparent" : "cursor-pointer")}
+                  onClick={(event) => {
+                    // A chip, a card, a link or the toggle keeps its own click; the rest of a folded row opens it.
+                    if (open || (event.target as Element).closest("a, button, [data-chip]")) return;
+                    expand(row.id);
+                  }}
+                >
+                    <TableCell className="py-3 pl-4 align-top whitespace-normal">
+                      <div className="flex items-center gap-1">
+                        <ProjectName id={row.id} />
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          className="ml-auto text-muted-foreground"
+                          aria-expanded={open}
+                          aria-label={open ? `Collapse ${row.id}` : `Expand ${row.id}`}
+                          onClick={() => toggle(row.id)}
+                        >
+                          <ChevronRight className={cn("transition-transform", open && "rotate-90")} />
+                        </Button>
                       </div>
-                    )}
-                  </TableCell>
-                  {STAGE_COLUMNS.map((column) => (
-                    <TableCell key={column} className="py-3 align-top whitespace-normal">
-                      <PipelineCell chips={row.columns[column]} project={row.id} column={column} />
+                      {row.bench.length > 0 && (
+                        <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                          {awake.map((agent) => (
+                            <AgentChip key={agent.key} agent={agent} />
+                          ))}
+                          {down > 0 && <span className="text-xs text-muted-foreground/70">+{down} down</span>}
+                        </div>
+                      )}
                     </TableCell>
-                  ))}
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </Framed>
-      <PipelineKey />
-    </div>
+                    {STAGE_COLUMNS.map((column) => (
+                      <TableCell key={column} className="py-3 align-top whitespace-normal">
+                        {open ? (
+                          <ExpandedCell chips={row.columns[column]} project={row.id} column={column} nowMs={nowMs} />
+                        ) : (
+                          <PipelineCell chips={row.columns[column]} project={row.id} column={column} />
+                        )}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </Framed>
+        <PipelineKey />
+      </div>
+      <Sheet open={shown !== null} onOpenChange={(next) => !next && setDrawer(null)}>
+        <SheetContent className="w-full gap-0 sm:max-w-xl">
+          {shown !== null && drawer !== null && (
+            <ChipDrawer
+              key={drawer.key}
+              chip={shown.chip}
+              column={shown.column}
+              project={drawer.project}
+              frontier={reads.find((read) => read.id === drawer.project)?.frontier ?? null}
+              repoUrl={reads.find((read) => read.id === drawer.project)?.dashboard?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null}
+            />
+          )}
+        </SheetContent>
+      </Sheet>
+    </DrawerContext.Provider>
   );
 }
 

@@ -14,7 +14,7 @@
  *                                           (--label: only issues carrying every named label, exact
  *                                           names, filtered before --limit; --json: `gh issue list`'s
  *                                           number,title,labels shape)
- *   bun tracker.ts view <n> [--json]        the issue, its labels and every comment
+ *   bun tracker.ts view <n> [--json [--history]]  the issue, its labels and every comment; --history adds its label edits
  *   bun tracker.ts comment <n> --body <text> | --body-file <path|->
  *   bun tracker.ts create --title <text> (--body <text> | --body-file <path|->) [--label <name>]...
  *                                           open one issue; prints `<ref>\t<url>`
@@ -71,7 +71,7 @@ export const EXIT = { ok: 0, failed: 1, usage: 2, unavailable: 69, throttled: RA
 
 const USAGE = `usage:
   tracker.ts list [--limit <n>] [--label <name>]... [--json]
-  tracker.ts view <n> [--json]
+  tracker.ts view <n> [--json [--history]]
   tracker.ts comment <n> --body <text> | --body-file <path|->
   tracker.ts create --title <text> (--body <text> | --body-file <path|->) [--label <name>]...
   tracker.ts label add|remove <n> <label>...
@@ -304,11 +304,16 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
       case "view": {
         const json = args.includes("--json");
         if (json) args.splice(args.indexOf("--json"), 1);
+        // `--history` (with --json) adds the label edits, one more read: only the dashboard's drawer asks.
+        const history = args.includes("--history");
+        if (history) args.splice(args.indexOf("--history"), 1);
         onlyPositional(args, 1, "view takes one issue number");
         const t = tracker();
         const issue = await t.issue(issueNumber(args[0]));
         if (json) {
-          out(JSON.stringify({ ...issue, ref: t.ref(issue.number) }));
+          // A history that could not be read is null, never a failed view: the ticket itself was read.
+          const labelEvents = !history || t.labelHistory === undefined ? null : await t.labelHistory(issue.number).catch(() => null);
+          out(JSON.stringify({ ...issue, ref: t.ref(issue.number), ...(history ? { labelEvents } : {}) }));
           return EXIT.ok;
         }
         out(`${t.ref(issue.number)}  ${issue.title}`);

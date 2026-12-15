@@ -21,7 +21,7 @@ const ISSUE = {
 };
 
 describe("the ticket tab's adapter", () => {
-  it("runs only tracker.ts view --json with the number, under the project's checkout and id", async () => {
+  it("runs only tracker.ts view --json --history with the number, under the project's checkout and id", async () => {
     const calls: Invocation[] = [];
     const exec = async (invocation: Invocation): Promise<ExecResult> => {
       calls.push(invocation);
@@ -51,6 +51,23 @@ describe("the ticket tab's adapter", () => {
     expect(await adapter.view(999)).toEqual({ problem: "issue 999 not found" });
     await adapter.view(999);
     expect(calls).toBe(2);
+  });
+
+  it("keeps the label edits it can read, and none at all when the tracker sent none", () => {
+    const view = narrowTicketDetail(
+      {
+        number: 7,
+        labelEvents: [
+          { label: "ralph-wip", action: "added", actor: "acme-bot", at: "2026-12-15T04:06:40Z" },
+          { label: "ralph-wip", action: "moved", at: "2026-12-15T04:07:00Z" },
+          { action: "removed", at: "2026-12-15T04:08:00Z" },
+        ],
+      },
+      "t",
+    );
+    expect(view!.labelEvents).toEqual([{ label: "ralph-wip", action: "added", actor: "acme-bot", at: "2026-12-15T04:06:40Z" }]);
+    expect(narrowTicketDetail({ number: 7 }, "t")!.labelEvents).toBeNull();
+    expect(narrowTicketDetail({ number: 7, labelEvents: null }, "t")!.labelEvents).toBeNull();
   });
 
   it("refuses what is not a ticket", () => {

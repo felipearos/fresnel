@@ -1622,7 +1622,14 @@ them, and refuses the writes.
   filesystem reads only, rebuilt per snapshot rather than kept with the
   census, and the Pipeline view's chip tooltips draw it; a right click on a
   chip opens its actions (open the ticket, the PR or the failed build, go to
-  the agent or the project, copy the number or links). `view` carries `ready` (one staffing group per
+  the agent or the project, copy the number or links). The Pipeline's column
+  headers sum each stage's health across projects (ready and held, the oldest
+  claim, failing PRs and CI time, merges per hour); a click anywhere on a
+  project row opens it into cards (one row at a time, a click outside folds
+  it), its queue split into ready next and held by why; and a click on a chip
+  or card opens the drawer: the side panel's ticket and PR views, and a
+  Pipeline tab with the trail and the ticket's label edits in words
+  (`labelSteps`: `<loop>-wip` on is a claim, `<loop>-blocked` on a block). `view` carries `ready` (one staffing group per
   entry, with its spec and the ticket it offers), `occupied`, `specs`,
   `inFlight` (with the claiming `loop` when a `-wip` label names one),
   `blocked` (with `blockers`), `gates`, `stuck`, `stuckReasons`, `untriaged`
@@ -1696,8 +1703,12 @@ them, and refuses the writes.
   open ticket's group, agent and why. The route is local-only, served by
   `ticket-detail-group.ts` over `ticket-detail-adapter.ts`, whose
   `TICKET_DETAIL_SURFACE` is one read-only argv, `tracker/tracker.ts view
-  --json` with the number appended, so it works on GitHub, Linear, Jira and
-  local trackers alike.
+  --json --history` with the number appended, so it works on GitHub, Linear,
+  Jira and local trackers alike. `--history` adds `labelEvents`, every label
+  put on or taken off (the tracker's optional `labelHistory`, GitHub's issue
+  events today), or null where the tracker keeps none. A comment holding only
+  the loops' hidden `<!-- ralph:… -->` markers is left out of the list, which
+  says how many it left out.
   A ticket or PR number elsewhere on the project's pages (`ui/panel-link.tsx`)
   opens its tab here on a plain click; Ctrl+click (⌘ on a Mac) opens the
   tracker's or GitHub's page, and a right click offers both with their keys.

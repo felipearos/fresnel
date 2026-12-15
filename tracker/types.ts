@@ -83,6 +83,16 @@ export interface TrackerIssueDetail {
   comments: IssueComment[];
 }
 
+/** One label put on or taken off an issue: the loops' claims, blocks and hand-offs are label edits. */
+export interface TrackerLabelEvent {
+  label: string;
+  action: "added" | "removed";
+  /** Who made the edit; null when the tracker did not say. */
+  actor: string | null;
+  /** When (ISO 8601). */
+  at: string;
+}
+
 /**
  * The fields a claim decision re-reads immediately before writing. Kept
  * small on purpose: two copies of "which fields does a claim need" is two
@@ -165,6 +175,12 @@ export interface Tracker {
   live(number: number): Promise<TrackerLiveIssue>;
   /** Every comment on one issue, oldest first. */
   comments(number: number): Promise<IssueComment[]>;
+  /**
+   * Every label added to or removed from one issue, oldest first. Optional:
+   * a tracker without it (Linear, Jira and local today) has no history to
+   * show, and a reader says so rather than reading "nothing ever changed".
+   */
+  labelHistory?(number: number): Promise<TrackerLabelEvent[]>;
   /**
    * Issues carrying `label`, newest first. With `updatedSince` (ISO 8601),
    * only issues updated at or after it, and — where the tracker can order by

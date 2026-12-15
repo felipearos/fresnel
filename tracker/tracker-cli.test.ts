@@ -62,6 +62,14 @@ describe("tracker/tracker.ts", () => {
     expect(JSON.parse(out[0]!)).toMatchObject({ number: 7, ref: "#7", title: "Seven", state: "open" });
   });
 
+  it("adds the label history only when asked, null where the tracker keeps none", async () => {
+    const { out, run } = cli({ issues: [{ number: 7, title: "Seven" }] });
+    expect(await run("view", "7", "--json")).toBe(EXIT.ok);
+    expect(JSON.parse(out[0]!)).not.toHaveProperty("labelEvents");
+    expect(await run("view", "7", "--json", "--history")).toBe(EXIT.ok);
+    expect(JSON.parse(out[1]!)).toMatchObject({ number: 7, labelEvents: null });
+  });
+
   it("comments from --body or --body-file, never empty", async () => {
     const { tracker, run } = cli({ issues: [{ number: 7 }] });
     expect(await run("comment", "7", "--body", "Starting #7")).toBe(EXIT.ok);

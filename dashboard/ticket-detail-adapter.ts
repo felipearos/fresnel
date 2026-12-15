@@ -1,6 +1,7 @@
 /**
  * One ticket in full, for the side panel's ticket tab: open or closed, its
- * description, labels, assignees, comments and the PRs its tracker links,
+ * description, labels, assignees, comments, the PRs its tracker links and
+ * its label edits (where the tracker keeps them),
  * read on demand. The backlog's census holds open tickets only, so a closed
  * one (a done child under its spec) is read here.
  *
@@ -16,13 +17,13 @@
  */
 import { join } from "node:path";
 
-import type { Env, TicketCommentView, TicketDetailView } from "./contracts";
+import type { Env, TicketCommentView, TicketDetailView, TicketLabelEventView } from "./contracts";
 import { createProcessExecutor, guarded, type ExecResult, type Executor } from "./executor";
 import { keyedCache } from "./pull-detail-adapter";
 
 /** The ticket tab's command surface — a closed list, asserted by `read-only.test.ts`. */
 export const TICKET_DETAIL_SURFACE = {
-  view: { script: "tracker/tracker.ts", args: ["view", "--json"] },
+  view: { script: "tracker/tracker.ts", args: ["view", "--json", "--history"] },
 } as const;
 
 export interface TicketDetailAdapter {
@@ -59,6 +60,15 @@ export function narrowTicketDetail(value: unknown, readAt: string): TicketDetail
     url: text(raw.url),
     pullRequests: strings(raw.pullRequests),
     comments,
+    labelEvents: Array.isArray(raw.labelEvents)
+      ? raw.labelEvents.flatMap((entry): TicketLabelEventView[] => {
+          const event = record(entry);
+          const label = text(event?.label);
+          const at = text(event?.at);
+          if (event === null || label === null || at === null || (event.action !== "added" && event.action !== "removed")) return [];
+          return [{ label, action: event.action, actor: text(event.actor), at }];
+        })
+      : null,
     readAt,
   };
 }
