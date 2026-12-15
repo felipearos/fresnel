@@ -9,7 +9,7 @@
 import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPullRequest, RotateCcw } from "lucide-react";
 import { createContext, type CSSProperties, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
 
-import type { DashboardLoop, LoopRole, Phase, PullState } from "../contracts";
+import type { DashboardLoop, FrontierRead, LoopRole, Phase, PullState } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
@@ -58,10 +58,13 @@ import {
   tracks,
 } from "./factory-views-model";
 import { InAppLink, isPlainClick } from "./in-app-link";
+import { trackerKind } from "./issue-link";
+import { lazyNamed } from "./lazy";
 import { Loading, SkeletonRows, SkeletonStats } from "./loading";
 import { projectHue } from "./project-rail-model";
 import { ProjectSleepButton } from "./project-sleep";
 import { expressionFor } from "./shell-parts";
+import { type PanelTab, ticketRows } from "./side-panel-model";
 import { Tip, TipCard, TipSection } from "./tip";
 import { toast } from "./toast";
 import { useTimeFormat } from "./use-reads";
@@ -948,6 +951,21 @@ function ChipMenu({ chip, project }: { chip: TicketChip; project: string }) {
 /** Opens a chip's drawer: the whole ticket, its trail and where to go next. Null outside the pipeline. */
 const DrawerContext = createContext<((project: string, key: string) => void) | null>(null);
 
+/*
+ * The side panel's own ticket and PR views, in the drawer: the full ticket
+ * (labels, assignees, description, comments) and its PRs, read on demand
+ * through the tracker and gh like the panel reads them. Their chunk carries
+ * the Markdown renderer, so it loads the first time a drawer opens.
+ */
+const DETAIL_LOADING = (
+  <div className="space-y-2 p-4">
+    <Skeleton className="h-5 w-3/4 rounded-md" />
+    <Skeleton className="h-4 w-1/2 rounded-md" />
+  </div>
+);
+const TicketDetailPanel = lazyNamed(() => import("./pull-detail"), "TicketDetailPanel", DETAIL_LOADING);
+const PullDetailPanel = lazyNamed(() => import("./pull-detail"), "PullDetailPanel", DETAIL_LOADING);
+
 function Chip({ chip, project }: { chip: TicketChip; project: string }) {
   const openDrawer = useContext(DrawerContext);
   return (
@@ -1322,23 +1340,96 @@ function DrawerRow({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
-/** One ticket in full: where it stands, who has it, its whole trail and the ways out to it. Only looks; every action is a link. */
-function ChipDrawer({ chip, column, project }: { chip: TicketChip; column: StageColumn; project: string }) {
+type DrawerView = PanelTab | { kind: "trail" };
+
+const DRAWER_TAB = "h-7 rounded-md px-2.5 text-xs text-muted-foreground hover:text-foreground data-[on=true]:bg-muted data-[on=true]:text-foreground";
+
+/**
+ * One ticket in full. The Ticket tab is the side panel's ticket view (labels,
+ * assignees, description, comments, linked PRs), a PR it links opens in its
+ * own tab, and Pipeline is how it has gone here: stage, agent and the whole
+ * trail. Only looks; every action is a link.
+ */
+function ChipDrawer({
+  chip,
+  column,
+  project,
+  frontier,
+  repoUrl,
+}: {
+  chip: TicketChip;
+  column: StageColumn;
+  project: string;
+  frontier: FrontierRead | null;
+  repoUrl: string | null;
+}) {
+  const [view, setView] = useState<DrawerView>({ kind: "ticket", number: chip.number });
+  const linked = trackerKind() === "github";
+  const tickets = frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null) : null;
+  // The panel's lists are not in the drawer: its back arrow returns to the ticket.
+  const open = (tab: PanelTab) => setView(tab.kind === "tickets" || tab.kind === "pulls" ? { kind: "ticket", number: chip.number } : tab);
+  const ticketNumber = view.kind === "ticket" ? view.number : chip.number;
+  let body: ReactNode;
+  if (view.kind === "trail") body = <PipelineFacts chip={chip} column={column} project={project} />;
+  else if (view.kind === "pull")
+    body = (
+      <PullDetailPanel
+        key={`pull:${view.number}`}
+        project={project}
+        number={view.number}
+        row={frontier?.pulls?.find((row) => row.number === view.number) ?? null}
+        repoUrl={repoUrl}
+        linked={linked}
+        open={open}
+      />
+    );
+  else
+    body = (
+      <TicketDetailPanel
+        key={`ticket:${ticketNumber}`}
+        project={project}
+        number={ticketNumber}
+        row={tickets?.find((row) => row.number === ticketNumber) ?? null}
+        repoUrl={repoUrl}
+        pulls={linked ? (frontier?.pulls ?? null) : null}
+        status={linked ? (frontier?.prs?.find((pull) => pull.issue === ticketNumber) ?? null) : null}
+        open={open}
+      />
+    );
+  return (
+    <>
+      <SheetHeader className="h-14 shrink-0 flex-row items-center gap-1 border-b py-0 pr-12 pl-3">
+        <SheetTitle className="sr-only">{chip.title}</SheetTitle>
+        <SheetDescription className="sr-only">The ticket in full, its pull requests and its trail through the pipeline.</SheetDescription>
+        <ProjectName id={project} quiet compact />
+        <div role="tablist" className="ml-2 flex items-center gap-1">
+          <button type="button" role="tab" data-on={view.kind === "ticket"} className={DRAWER_TAB} onClick={() => setView({ kind: "ticket", number: chip.number })}>
+            Ticket #{ticketNumber}
+          </button>
+          {view.kind === "pull" && (
+            <button type="button" role="tab" data-on className={DRAWER_TAB}>
+              PR #{view.number}
+            </button>
+          )}
+          <button type="button" role="tab" data-on={view.kind === "trail"} className={DRAWER_TAB} onClick={() => setView({ kind: "trail" })}>
+            Pipeline
+          </button>
+        </div>
+      </SheetHeader>
+      <div className="flex min-h-0 flex-1 flex-col">{body}</div>
+    </>
+  );
+}
+
+/** How a ticket has gone through the pipeline: stage, agent, PR, waits and every step of its trail, with the links out. */
+function PipelineFacts({ chip, column, project }: { chip: TicketChip; column: StageColumn; project: string }) {
   const tf = useTimeFormat();
   const trail = chip.trail;
   const build = trail?.failedBuild ?? null;
   return (
     <>
-      <SheetHeader className="border-b pb-4">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <ProjectName id={project} quiet compact />
-          <span className="font-mono">#{chip.number}</span>
-          {chip.pr && <span className="font-mono">· PR #{chip.pr.number}</span>}
-        </div>
-        <SheetTitle className="pr-8 text-base leading-snug">{chip.title}</SheetTitle>
-        <SheetDescription className="sr-only">The ticket's stage, agent, pull request and trail.</SheetDescription>
-      </SheetHeader>
       <div className="flex-1 space-y-5 overflow-y-auto px-4 pt-4 pb-4 text-xs">
+        <h2 className="text-base leading-snug font-semibold">{chip.title}</h2>
         <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2">
           <DrawerRow label="Stage">{COLUMN_STAGE[column]}</DrawerRow>
           {chip.agent && (
@@ -1536,8 +1627,17 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
         <PipelineKey />
       </div>
       <Sheet open={shown !== null} onOpenChange={(next) => !next && setDrawer(null)}>
-        <SheetContent className="w-full gap-0 sm:max-w-md">
-          {shown !== null && drawer !== null && <ChipDrawer chip={shown.chip} column={shown.column} project={drawer.project} />}
+        <SheetContent className="w-full gap-0 sm:max-w-xl">
+          {shown !== null && drawer !== null && (
+            <ChipDrawer
+              key={drawer.key}
+              chip={shown.chip}
+              column={shown.column}
+              project={drawer.project}
+              frontier={reads.find((read) => read.id === drawer.project)?.frontier ?? null}
+              repoUrl={reads.find((read) => read.id === drawer.project)?.dashboard?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null}
+            />
+          )}
         </SheetContent>
       </Sheet>
     </DrawerContext.Provider>
