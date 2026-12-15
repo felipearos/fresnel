@@ -10,6 +10,7 @@ split.
 - **Seen:** PR #5016 (#4686), three reds in a row on a label-only diff: build 6809 PGlite `Z_DATA_ERROR` in `ContentPreview.integration.test.tsx`; build 6811 vitest `Worker forks emitted error … Worker exited unexpectedly` x2 with every test passing; build 6813 mobile jest `A jest worker process … was terminated … signal=SIGSEGV` in `__tests__/book-series-viewer-state.test.tsx`. No assertion failed in any of them.
 - **Workaround:** treat a worker exit / SIGSEGV / PGlite gunzip error in a suite the diff does not touch as a flake (§5.4): re-run once, a second flake red ends RETRY_LATER, never a strike.
 - **Fix:** https://github.com/felipearos/loggd/issues/5021
+- **Seen again:** 2026-12-15
 
 ### The quality job's vitest run goes red with every test passing (2026-12-15)
 <!-- learning: quality-vitest-worker-crash-flake -->
