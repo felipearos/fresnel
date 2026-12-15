@@ -19,15 +19,7 @@ split.
 - **Workaround:** not the diff when a branch does not touch `TwoFactorForm` or `BackupCodes`; treat it as a flake and re-run once.
 - **Fix:** https://github.com/felipearos/loggd/issues/4863
 
-### BackupCodes.test.tsx fails at random: TwoFactorForm drops a code typed while enrolment is pending (2026-12-14)
-<!-- learning: two-factor-form-drops-code-while-enrol-pending -->
-- **Seen:** merge-queue build 6559 (PRs #4855 + #4857, 2026-12-14), job quality: `src/app/settings/_components/BackupCodes.test.tsx > enrolling through TwoFactorForm > shows staff no error`, "Unable to find an element with the text: ✓ Two-factor authentication is enabled." Neither PR touches those files; they came with #4601. The file passes alone (6 of 6 runs on main plus #4857). Also merge-queue builds 6641 and 6644 (PR #4907, 2026-12-14), which failed on two other tests of the same group: `AAAA-BBBB-CCC0` not found, and the button "Create backup codes" not found. PR #4907 does change `input-otp.tsx`, which the form uses, but the file passed 21 of 21 tests in 3 runs of 3 on its head, and the unchanged head merged after one requeue.
-- **Workaround:** identify it by the DOM in the log, not by which files the PR touches: the code 123456 is filled in and the "Verify & enable" button is idle. With that DOM it is this race, whichever test of the group fails. If the PR touches `input-otp.tsx`, `TwoFactorForm` or `BackupCodes`, also run the test file alone on the PR's head before calling it a flake. Then re-queue the unchanged head once.
-- **Fix:** https://github.com/felipearos/loggd/issues/4863
-- **Change:** in `src/app/settings/_components/TwoFactorForm.tsx`, `startEnroll` calls `setEnroll` after an `await`, so the code input renders before `isPending` goes back to false, and `verifyEnroll` returns early on `isPending`. A code completed in that window is never submitted, and `onComplete` does not fire again. Make the input unavailable until the enrolment transition has ended, or keep the completed code and submit it when it ends. One code must still be sent only once.
-- **Verify:** a test in `BackupCodes.test.tsx` that fills `#totpCode` from a MutationObserver the moment it appears (the button still reads "Verifying…") and expects two-factor to be enabled. Done that way on 2026-12-14, all three "enrolling through TwoFactorForm" tests failed every time on the current code.
-- **Seen again:** 2026-12-14
-- **Seen again:** 2026-12-14
+
 
 
 
@@ -311,6 +303,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -335,6 +329,7 @@ split.
 | The sentinel job's script tests time out at 5000ms when the host is busy | #4539 |
 | Buildkite releases two e2e jobs at once and they destroy each other's Supabase stack | #4960 |
 | ProfileForm.test.tsx checks the Save button before the save has ended | #4967 |
+| BackupCodes.test.tsx fails at random: TwoFactorForm drops a code typed while enrolment is pending | #4965 |
 
 ## Host hygiene: check these first when loops go slow or red
 
