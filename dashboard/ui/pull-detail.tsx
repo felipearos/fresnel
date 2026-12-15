@@ -201,19 +201,32 @@ function Markdown({ children, className }: { children: string; className?: strin
 }
 
 /** A long body starts folded, with a fade and a "Show more". */
-function Folding({ body, surface = "card" }: { body: string; surface?: "card" | "page" }) {
+/**
+ * A long body, folded to its first lines. The fold fades the text itself (a
+ * mask), not a band painted over it, so it reads the same on a card, the
+ * page, the side panel or a drawer, whatever colour is behind it.
+ */
+function Folding({ body }: { body: string }) {
   const folds = foldsAt(body);
   const [open, setOpen] = useState(!folds);
   return (
     <div>
-      <div className={cn("relative", !open && "max-h-48 overflow-hidden")}>
+      <div className={cn(!open && "max-h-52 overflow-hidden [mask-image:linear-gradient(to_bottom,black_45%,transparent_95%)]")}>
         <Markdown>{body}</Markdown>
-        {!open && <div className={cn("pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t to-transparent", surface === "card" ? "from-card" : "from-background")} />}
       </div>
       {folds && (
-        <Button variant="link" size="sm" className="mt-1 h-auto px-0 text-xs" onClick={() => setOpen(!open)}>
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          className={cn(
+            "flex w-full items-center justify-center gap-1 rounded-md border border-dashed py-1 text-xs text-muted-foreground transition-colors hover:border-solid hover:bg-muted/50 hover:text-foreground",
+            "mt-1.5",
+          )}
+        >
+          <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} aria-hidden />
           {open ? "Show less" : "Show more"}
-        </Button>
+        </button>
       )}
     </div>
   );
@@ -507,7 +520,7 @@ function Summary({ detail, linked, open }: { detail: PullDetailView; linked: boo
         )}
       </div>
       <SectionBlock title="Description">
-        {detail.body.trim() === "" ? <p className="text-xs text-muted-foreground">No description.</p> : <Folding body={detail.body} surface="page" />}
+        {detail.body.trim() === "" ? <p className="text-xs text-muted-foreground">No description.</p> : <Folding body={detail.body} />}
       </SectionBlock>
       <SectionBlock title="Checks" count={detail.checks.length}>
         <ChecksList checks={detail.checks} />
@@ -1184,7 +1197,7 @@ export function TicketDetailPanel({
               ) : detail.body.trim() === "" ? (
                 <p className="text-xs text-muted-foreground">No description.</p>
               ) : (
-                <Folding body={detail.body} surface="page" />
+                <Folding body={detail.body} />
               )}
             </SectionBlock>
             <SectionBlock title="Comments" count={detail?.comments.length}>
