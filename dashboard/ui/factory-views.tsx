@@ -7,7 +7,7 @@
  * what they say an agent is doing.
  */
 import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPullRequest, RotateCcw } from "lucide-react";
-import { createContext, type CSSProperties, type ReactNode, useCallback, useContext, useState } from "react";
+import { createContext, type CSSProperties, type ReactNode, type RefObject, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import type { DashboardLoop, LoopRole, Phase, PullState } from "../contracts";
 import { Badge } from "@/components/ui/badge";
@@ -1279,31 +1279,29 @@ function ExpandedCell({ chips, project, column, nowMs }: { chips: readonly Ticke
   );
 }
 
-const EXPANDED_KEY = "ralph.dashboard.pipeline.expanded";
-
-/** Which project rows are open, remembered in this browser; a blocked storage only forgets. */
-function useExpanded(): [ReadonlySet<string>, (id: string) => void] {
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? "[]") as unknown;
-      return new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : []);
-    } catch {
-      return new Set();
-    }
-  });
-  const toggle = useCallback((id: string) => {
-    setOpen((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      try {
-        localStorage.setItem(EXPANDED_KEY, JSON.stringify([...next]));
-      } catch {
-        // Storage refused: the row still opens, it just will not be remembered.
-      }
-      return next;
-    });
-  }, []);
+/**
+ * The one open project row, if any. Opening another closes it, and a click
+ * anywhere outside the table closes it, unless that click lands in a layer
+ * the table opened (the drawer, a menu, a hover card), so working a ticket
+ * does not fold the row it came from.
+ */
+function useExpanded(
+  table: RefObject<HTMLElement | null>,
+  drawerOpen: boolean,
+): [string | null, (id: string) => void] {
+  const [open, setOpen] = useState<string | null>(null);
+  const toggle = useCallback((id: string) => setOpen((current) => (current === id ? null : id)), []);
+  useEffect(() => {
+    if (open === null || drawerOpen) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target === null || table.current?.contains(target)) return;
+      if (target.closest("[data-radix-popper-content-wrapper], [role='menu'], [data-slot='sheet-content'], [data-slot='sheet-overlay']")) return;
+      setOpen(null);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open, drawerOpen, table]);
   return [open, toggle];
 }
 
@@ -1453,8 +1451,9 @@ function ChipDrawer({ chip, column, project }: { chip: TicketChip; column: Stage
 export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number }) {
   const rows: PipelineRow[] = pipeline(reads, nowMs);
   const health = stageHealth(rows);
-  const [expanded, toggle] = useExpanded();
   const [drawer, setDrawer] = useState<{ project: string; key: string } | null>(null);
+  const table = useRef<HTMLDivElement>(null);
+  const [expanded, toggle] = useExpanded(table, drawer !== null);
   const openDrawer = useCallback((project: string, key: string) => setDrawer({ project, key }), []);
   // The drawer follows the live chip, so a poll that moves the ticket moves what it shows.
   const shown = (() => {
@@ -1470,63 +1469,65 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
   return (
     <DrawerContext.Provider value={openDrawer}>
       <div className="space-y-3">
-        <Framed>
-          <Table className="table-fixed">
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
-                {STAGE_COLUMNS.map((column) => (
-                  <TableHead key={column} className={cn(HEAD, "h-auto")}>
-                    <StageHead column={column} health={health} nowMs={nowMs} />
-                  </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((row) => {
-                const awake = row.bench.filter((agent) => agent.state !== "down");
-                const down = row.bench.length - awake.length;
-                const open = expanded.has(row.id);
-                return (
-                  <TableRow key={row.id} className={cn(open && "hover:bg-transparent")}>
-                    <TableCell className="py-3 pl-4 align-top whitespace-normal">
-                      <div className="flex items-center gap-1">
-                        <ProjectName id={row.id} />
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          className="ml-auto text-muted-foreground"
-                          aria-expanded={open}
-                          aria-label={open ? `Collapse ${row.id}` : `Expand ${row.id}`}
-                          onClick={() => toggle(row.id)}
-                        >
-                          <ChevronRight className={cn("transition-transform", open && "rotate-90")} />
-                        </Button>
-                      </div>
-                      {row.bench.length > 0 && (
-                        <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                          {awake.map((agent) => (
-                            <AgentChip key={agent.key} agent={agent} />
-                          ))}
-                          {down > 0 && <span className="text-xs text-muted-foreground/70">+{down} down</span>}
+        <div ref={table}>
+          <Framed>
+            <Table className="table-fixed">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
+                  {STAGE_COLUMNS.map((column) => (
+                    <TableHead key={column} className={cn(HEAD, "h-auto")}>
+                      <StageHead column={column} health={health} nowMs={nowMs} />
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((row) => {
+                  const awake = row.bench.filter((agent) => agent.state !== "down");
+                  const down = row.bench.length - awake.length;
+                  const open = expanded === row.id;
+                  return (
+                    <TableRow key={row.id} className={cn(open && "hover:bg-transparent")}>
+                      <TableCell className="py-3 pl-4 align-top whitespace-normal">
+                        <div className="flex items-center gap-1">
+                          <ProjectName id={row.id} />
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="ml-auto text-muted-foreground"
+                            aria-expanded={open}
+                            aria-label={open ? `Collapse ${row.id}` : `Expand ${row.id}`}
+                            onClick={() => toggle(row.id)}
+                          >
+                            <ChevronRight className={cn("transition-transform", open && "rotate-90")} />
+                          </Button>
                         </div>
-                      )}
-                    </TableCell>
-                    {STAGE_COLUMNS.map((column) => (
-                      <TableCell key={column} className="py-3 align-top whitespace-normal">
-                        {open ? (
-                          <ExpandedCell chips={row.columns[column]} project={row.id} column={column} nowMs={nowMs} />
-                        ) : (
-                          <PipelineCell chips={row.columns[column]} project={row.id} column={column} />
+                        {row.bench.length > 0 && (
+                          <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                            {awake.map((agent) => (
+                              <AgentChip key={agent.key} agent={agent} />
+                            ))}
+                            {down > 0 && <span className="text-xs text-muted-foreground/70">+{down} down</span>}
+                          </div>
                         )}
                       </TableCell>
-                    ))}
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </Framed>
+                      {STAGE_COLUMNS.map((column) => (
+                        <TableCell key={column} className="py-3 align-top whitespace-normal">
+                          {open ? (
+                            <ExpandedCell chips={row.columns[column]} project={row.id} column={column} nowMs={nowMs} />
+                          ) : (
+                            <PipelineCell chips={row.columns[column]} project={row.id} column={column} />
+                          )}
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </Framed>
+        </div>
         <PipelineKey />
       </div>
       <Sheet open={shown !== null} onOpenChange={(next) => !next && setDrawer(null)}>
