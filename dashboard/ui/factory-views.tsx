@@ -6,7 +6,7 @@
  * `factory-views-model.ts`, so the views can only differ in layout, never in
  * what they say an agent is doing.
  */
-import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPullRequest, RotateCcw } from "lucide-react";
+import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPullRequest, RotateCcw, Tag } from "lucide-react";
 import { createContext, type CSSProperties, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
 
 import type { DashboardLoop, FrontierRead, LoopRole, Phase, PullState } from "../contracts";
@@ -39,6 +39,8 @@ import {
   type AttentionItem,
   attention,
   type HeldKind,
+  type LabelStep,
+  labelSteps,
   type PipelineRow,
   pipeline,
   type ProjectSummary,
@@ -67,7 +69,7 @@ import { expressionFor } from "./shell-parts";
 import { type PanelTab, ticketRows } from "./side-panel-model";
 import { Tip, TipCard, TipSection } from "./tip";
 import { toast } from "./toast";
-import { useTimeFormat } from "./use-reads";
+import { useTicketDetail, useTimeFormat } from "./use-reads";
 
 export const ROLE_TITLE: Record<LoopRole, string> = {
   coder: "Coders",
@@ -784,6 +786,9 @@ const STEP_TONE: Record<TrailStep["tone"], string> = {
   muted: "text-muted-foreground",
 };
 
+/** The hour alone today, the day with it before: a trail can span days, and a bare 02:27 PM cannot say which. */
+const when = (tf: ReturnType<typeof useTimeFormat>, iso: string): string => (tf.date(iso) === tf.date(Date.now()) ? tf.time(iso) : tf.dayTime(iso));
+
 function TrailLine({ step }: { step: TrailStep }) {
   const tf = useTimeFormat();
   return (
@@ -804,7 +809,7 @@ function TrailLine({ step }: { step: TrailStep }) {
       )}
       <span className="truncate">
         <span className={step.kind === "iteration" ? undefined : STEP_TONE[step.tone]}>{step.label}</span>{" "}
-        <span className="text-muted-foreground">{tf.time(step.startedAt)}</span>
+        <span className="text-muted-foreground">{when(tf, step.startedAt)}</span>
       </span>
       <span className="text-muted-foreground tabular-nums">
         {duration(step.ms)}
@@ -1421,10 +1426,39 @@ function ChipDrawer({
   );
 }
 
-/** How a ticket has gone through the pipeline: stage, agent, PR, waits and every step of its trail, with the links out. */
+/** A label edit among the trail's steps: no duration, a tag where the iteration's number goes. */
+function LabelLine({ step }: { step: LabelStep }) {
+  const tf = useTimeFormat();
+  return (
+    <div className="grid grid-cols-[16px_1fr_auto] items-center gap-2 py-px">
+      <Tag className={cn("mx-auto size-3", STEP_TONE[step.tone])} aria-hidden />
+      <span className="truncate">
+        <span className={STEP_TONE[step.tone]}>{step.label}</span> <span className="text-muted-foreground">{when(tf, step.at)}</span>
+      </span>
+      <span />
+    </div>
+  );
+}
+
+/** How a ticket has gone through the pipeline: stage, agent, PR, waits and every step of its trail and its label edits, with the links out. */
 function PipelineFacts({ chip, column, project }: { chip: TicketChip; column: StageColumn; project: string }) {
   const tf = useTimeFormat();
   const trail = chip.trail;
+  // The label edits come with the ticket's full read, the one the Ticket tab already made.
+  const { read: detail } = useTicketDetail(project, chip.number);
+  const labels: LabelStep[] | "loading" | "unread" | null =
+    detail.state === "loading"
+      ? "loading"
+      : detail.data?.labelEvents
+        ? labelSteps(detail.data.labelEvents)
+        : detail.data === null || detail.data === undefined
+          ? "unread"
+          : null;
+  // A label edit can come long before the claim, so the history spans more than the trail.
+  const history = [
+    ...(trail?.all ?? []).map((step) => ({ kind: "step" as const, at: Date.parse(step.startedAt), step })),
+    ...(Array.isArray(labels) ? labels : []).map((step) => ({ kind: "label" as const, at: Date.parse(step.at), step })),
+  ].sort((a, b) => a.at - b.at);
   const build = trail?.failedBuild ?? null;
   return (
     <>
@@ -1477,20 +1511,32 @@ function PipelineFacts({ chip, column, project }: { chip: TicketChip; column: St
           {chip.shippedAt !== null && <DrawerRow label="Merged">{tf.stamp(chip.shippedAt)}</DrawerRow>}
         </div>
 
-        {trail !== null && trail.all.length > 0 && (
+        {(history.length > 0 || labels === "loading" || labels === "unread") && (
           <div>
             <div className="mb-1.5 flex items-baseline justify-between text-[11px] text-muted-foreground">
-              <span>Trail</span>
-              <span className="tabular-nums">{plural(trail.all.length, "step")}</span>
+              <span>History</span>
+              <span className="tabular-nums">
+                {trail !== null && trail.all.length > 0 && plural(trail.all.length, "step")}
+                {trail !== null && trail.all.length > 0 && Array.isArray(labels) && labels.length > 0 && " · "}
+                {Array.isArray(labels) && labels.length > 0 && plural(labels.length, "label edit")}
+              </span>
             </div>
-            <TrailStrip steps={trail.all} />
+            {trail !== null && trail.all.length > 0 && <TrailStrip steps={trail.all} />}
             <div className="mt-2">
-              {trail.all.map((step, index) => (
-                // The order is the identity: two waits can end in the same second.
-                // oxlint-disable-next-line react/no-array-index-key
-                <TrailLine key={index} step={step} />
-              ))}
+              {history.map((entry, index) =>
+                entry.kind === "step" ? (
+                  // The order is the identity: two waits can end in the same second.
+                  // oxlint-disable-next-line react/no-array-index-key
+                  <TrailLine key={index} step={entry.step} />
+                ) : (
+                  // oxlint-disable-next-line react/no-array-index-key
+                  <LabelLine key={index} step={entry.step} />
+                ),
+              )}
+              {labels === "loading" && <Skeleton className="mt-1 h-4 w-2/3 rounded-md" />}
             </div>
+            {labels === null && <p className="mt-2 text-[11px] text-muted-foreground">No label history: this tracker keeps none, or it could not be read.</p>}
+            {labels === "unread" && <p className="mt-2 text-[11px] text-muted-foreground">The ticket could not be read, so its label edits are missing.</p>}
           </div>
         )}
       </div>

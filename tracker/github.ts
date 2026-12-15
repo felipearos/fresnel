@@ -491,6 +491,23 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
       };
     },
 
+    async labelHistory(number) {
+      // The issue's own events, not its timeline: only label edits are wanted,
+      // and one `--jq` line per event keeps every page's output parseable.
+      const printed = await read([
+        "api",
+        "--paginate",
+        `repos/${apiRepo}/issues/${number}/events?per_page=100`,
+        "--jq",
+        '.[] | select(.event == "labeled" or .event == "unlabeled") | {label: .label.name, action: (if .event == "labeled" then "added" else "removed" end), actor: .actor.login, at: .created_at}',
+      ]);
+      return printed
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .map((line) => JSON.parse(line) as { label: string; action: "added" | "removed"; actor: string | null; at: string })
+        .map((event) => ({ label: event.label, action: event.action, actor: event.actor ?? null, at: event.at }));
+    },
+
     async comments(number) {
       const { comments } = await readJson<{ comments: IssueComment[] }>(onIssue("view", number, "--json", "comments"));
       return comments.map((comment) => ({ body: comment.body, createdAt: comment.createdAt }));

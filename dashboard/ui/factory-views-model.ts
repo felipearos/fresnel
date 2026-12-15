@@ -10,7 +10,7 @@
  *
  * Pure, so the views can be tested without a DOM or a server.
  */
-import type { DashboardLoop, FrontierTreeNode, HumanReason, LoopRole, Phase, PullState, TicketTrailView } from "../contracts";
+import type { DashboardLoop, FrontierTreeNode, HumanReason, LoopRole, Phase, PullState, TicketLabelEventView, TicketTrailView } from "../contracts";
 import { duration } from "./backlog-model";
 import { parkLive, parkText, stuckReasonsByNumber } from "./blocked-model";
 import {
@@ -566,6 +566,49 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
   return rows
     .filter((row) => size(row) > 0 || alive(row))
     .sort((a, b) => moving(b) - moving(a) || size(b) - size(a) || a.id.localeCompare(b.id));
+}
+
+/** One label edit, in words: what a claim, a block or a hand-off did to the ticket. */
+export interface LabelStep {
+  at: string;
+  label: string;
+  tone: "bad" | "good" | "muted";
+}
+
+/** How close two edits must be to read as one move (a block takes the claim off and puts the block on). */
+const SAME_MOVE_MS = 2 * 60_000;
+
+const LOOP_LABEL = /^(.+)-(wip|blocked)$/;
+
+/**
+ * A ticket's label edits as the loops' moves, oldest first: `<loop>-wip` on is
+ * a claim, `<loop>-blocked` on a block (the claim coming off beside it says
+ * nothing more), and the triage labels in words. Any other label reads as
+ * itself, put on or taken off.
+ */
+export function labelSteps(events: readonly TicketLabelEventView[]): LabelStep[] {
+  const sorted = [...events].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const near = (event: TicketLabelEventView, label: string, action: "added" | "removed") =>
+    sorted.some((other) => other.label === label && other.action === action && Math.abs(Date.parse(other.at) - Date.parse(event.at)) <= SAME_MOVE_MS);
+  return sorted.flatMap((event): LabelStep[] => {
+    const loop = LOOP_LABEL.exec(event.label);
+    const on = event.action === "added";
+    const step = (label: string, tone: LabelStep["tone"] = "muted"): LabelStep[] => [{ at: event.at, label, tone }];
+    if (loop !== null) {
+      const [, who, kind] = loop;
+      if (kind === "wip") {
+        if (on) return step(`${who} claimed it`);
+        // Taken off beside a block or a hand-back: the other edit says it.
+        if (near(event, `${who}-blocked`, "added")) return [];
+        if (near(event, "ready-for-agent", "added")) return step(`${who} handed it on`);
+        return step(`${who} let it go`);
+      }
+      return on ? step(`${who} blocked it`, "bad") : step(`${who}'s block lifted`, "good");
+    }
+    if (event.label === "ready-for-agent") return on ? step("ready for an agent", "good") : near(event, "needs-triage", "added") ? [] : step("taken out of the queue");
+    if (event.label === "needs-triage") return on ? step("needs triage") : near(event, "ready-for-agent", "added") ? [] : step("triaged");
+    return step(`${on ? "+" : "−"} ${event.label}`);
+  });
 }
 
 /** What a stage column's header says across every project: its count and the one figure that tells its health. */

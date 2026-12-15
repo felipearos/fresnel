@@ -15,6 +15,7 @@ import {
   agentLine,
   attention,
   pipeline,
+  labelSteps,
   type PipelineRow,
   queueGroups,
   shipBuckets,
@@ -410,6 +411,32 @@ describe("the pipeline's expanded view", () => {
     expect(buckets[11]).toBe(2);
     expect(buckets[0]).toBe(1);
     expect(buckets.reduce((sum, count) => sum + count, 0)).toBe(3);
+  });
+});
+
+describe("a ticket's label edits", () => {
+  const at = (minute: number) => `2026-12-15T04:${String(minute).padStart(2, "0")}:00Z`;
+  it("reads the loops' labels as their moves, a block with its claim as one", () => {
+    const steps = labelSteps([
+      { label: "rita-wip", action: "removed", actor: null, at: at(23) },
+      { label: "needs-triage", action: "added", actor: null, at: at(1) },
+      { label: "tria-wip", action: "added", actor: null, at: at(2) },
+      { label: "needs-triage", action: "removed", actor: null, at: at(10) },
+      { label: "ready-for-agent", action: "added", actor: null, at: at(10) },
+      { label: "tria-wip", action: "removed", actor: null, at: at(11) },
+      { label: "rita-wip", action: "added", actor: null, at: at(15) },
+      { label: "rita-blocked", action: "added", actor: null, at: at(23) },
+      { label: "needs-design", action: "added", actor: null, at: at(30) },
+    ]);
+    expect(steps.map((step) => [step.label, step.tone])).toEqual([
+      ["needs triage", "muted"],
+      ["tria claimed it", "muted"],
+      ["ready for an agent", "good"],
+      ["tria handed it on", "muted"],
+      ["rita claimed it", "muted"],
+      ["rita blocked it", "bad"],
+      ["+ needs-design", "muted"],
+    ]);
   });
 });
 

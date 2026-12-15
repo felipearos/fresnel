@@ -891,7 +891,7 @@ describe("the declared read surfaces are a closed list", () => {
       "pull.timeline": { command: "gh", args: ["api", "--method", "GET", "--paginate", "--slurp"] },
       "pull.reviewComments": { command: "gh", args: ["api", "--method", "GET", "--paginate", "--slurp"] },
       // The ticket tab: the project's tracker reads one ticket; the adapter appends only its number.
-      "ticket.view": { script: "tracker/tracker.ts", args: ["view", "--json"] },
+      "ticket.view": { script: "tracker/tracker.ts", args: ["view", "--json", "--history"] },
     });
     expect(AUTOMATIONS_ID_FLAG).toBe("--id");
     expect(CONNECTOR_STORE_PROJECT_FLAG).toBe("--project");
