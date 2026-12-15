@@ -26,6 +26,7 @@ split.
 - **Workaround:** No repo fix is needed. Check `bun $RALPH_HOME/ci/ci-log.ts <build>` for that exact refusal line, then post `@mergifyio requeue` once on the unchanged head. Do not rebase or push for it.
 - **Fix:** https://github.com/felipearos/loggd/issues/4410
 - **Seen again:** 2026-12-14
+- **Seen again:** 2026-12-15
 
 ### Review-visibility migrate batches demand production EXPLAIN plans the loops cannot run (2026-12-09)
 <!-- learning: review-visibility-batches-need-agent-reader-plans -->
