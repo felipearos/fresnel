@@ -1626,7 +1626,14 @@ them, and refuses the writes.
   headers sum each stage's health across projects (ready and held, the oldest
   claim, failing PRs and CI time, merges per hour); a click anywhere on a
   project row opens it into cards (one row at a time, a click outside folds
-  it), its queue split into ready next and held by why; and a click on a chip
+  it), its queue split into ready next and held by why. Each card in flight
+  draws its PR on one line on the clock from the claim: CI runs and merge-queue
+  waits where they fell, a tick where each new try began, and a pulsing tail
+  for the PR's live state since its last record (a wait is only recorded once
+  it ends), with a card per piece on hover. Under it, where the PR stands now
+  (`ticketNow`) and, only when something went wrong, what (`ticketWrong`: no
+  agent for hours, a queue timeout, CI reds and their checks); the border turns
+  amber for slow and red for stuck (`ticketVerdict`). A click on a chip
   or card opens the drawer: the side panel's ticket and PR views, and a
   Pipeline tab with the trail and the ticket's label edits in words
   (`labelSteps`: `<loop>-wip` on is a claim, `<loop>-blocked` on a block). `view` carries `ready` (one staffing group per

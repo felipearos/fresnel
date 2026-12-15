@@ -53,7 +53,12 @@ import {
   type StageHealth,
   stageHealth,
   type TicketChip,
+  type ChipTrail,
+  type StatusPart,
   type TrailStep,
+  ticketNow,
+  ticketVerdict,
+  ticketWrong,
   type TicketAsk,
   ticketAsks,
   type Track,
@@ -1142,31 +1147,169 @@ const STRIP_TONE: Record<TrailStep["tone"], string> = {
   muted: "bg-muted-foreground/40",
 };
 
-/** A ticket's trail as one bar: each iteration and wait a segment as long as it took, the live one lit. */
-function TrailStrip({ steps }: { steps: readonly TrailStep[] }) {
-  const shown = steps.slice(-12);
-  if (shown.length === 0) return null;
-  const total = shown.reduce((sum, step) => sum + step.ms, 0) || 1;
+/** One step's card: what it was, when, for how long, and what failed. */
+function StepCard({ step, steps }: { step: TrailStep; steps: readonly TrailStep[] }) {
+  const tf = useTimeFormat();
+  const from = Date.parse(step.startedAt);
+  const ci = steps.filter((other) => other.kind === "ci");
+  const title =
+    step.kind === "iteration"
+      ? `${step.n === 1 ? "First try" : `Try ${step.n}`}: ${step.live ? "running" : (step.ended ?? "ended")}`
+      : step.kind === "ci"
+        ? `CI run ${ci.indexOf(step) + 1} of ${ci.length}: ${step.ended}`
+        : `Merge queue: ${step.ended}`;
   return (
-    <div className="mt-1.5 flex h-1 gap-px overflow-hidden rounded-full" aria-hidden>
-      {shown.map((step, index) => (
-        <span
+    <TipCard
+      className="w-64"
+      eyebrow={`${when(tf, step.startedAt)} to ${step.live ? "now" : tf.time(from + step.ms)} · ${duration(step.ms)}`}
+      title={title}
+      rows={[
+        step.kind === "iteration" ? ["Agent", step.label.split(" · ")[0]] : false,
+        step.failed.length > 0 ? ["Failed", step.failed.join(", ")] : false,
+        step.url ? ["Build", `#${step.url.split("/").pop()}`] : false,
+      ]}
+    />
+  );
+}
+
+/** A trail's line: its steps placed on the clock, each with its own card on hover. */
+function TrailLane({
+  label,
+  steps,
+  all,
+  fromMs,
+  total,
+  tail,
+  ticks,
+}: {
+  label: string;
+  steps: readonly TrailStep[];
+  all: readonly TrailStep[];
+  fromMs: number;
+  total: number;
+  /** What the lane is doing now that no record holds yet: the PR's live wait, from its last record to now. */
+  tail: { fromMs: number; tone: StatusPart["tone"]; text: string; since: string } | null;
+  /** Tries after the first, marked where each began, so a restart shows on the PR's line. */
+  ticks: readonly TrailStep[];
+}) {
+  return (
+    <div aria-label={label}>
+      {/* A taller row than the line, so a thin stretch is still easy to hover. */}
+      <div className="relative h-2">
+        <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted-foreground/15" />
+        {steps.map((step, index) => (
           // The order is the identity: two waits can share a start.
           // oxlint-disable-next-line react/no-array-index-key
-          key={index}
-          className={cn("block h-full rounded-[1px]", step.live ? "bg-factory" : STRIP_TONE[step.tone])}
-          style={{ flexGrow: Math.max(step.ms / total, 0.04), flexBasis: 0 }}
-        />
-      ))}
+          <Tip key={index} card content={<StepCard step={step} steps={all} />}>
+            <span
+              className="group/seg absolute inset-y-0 flex cursor-default items-center"
+              style={{ left: `${((Date.parse(step.startedAt) - fromMs) / total) * 100}%`, width: `max(${(step.ms / total) * 100}%, 3px)` }}
+              // A stretch explains itself; the rest of the card opens the drawer.
+              onClick={(event) => event.stopPropagation()}
+            >
+              <span
+                className={cn("block h-1 w-full rounded-full transition-[height] group-hover/seg:h-1.5", step.live ? "bg-factory" : STRIP_TONE[step.tone])}
+              />
+            </span>
+          </Tip>
+        ))}
+        {ticks.map((step, index) => (
+          // oxlint-disable-next-line react/no-array-index-key
+          <Tip key={`t${index}`} card content={<StepCard step={step} steps={all} />}>
+            <span
+              className="group/tick absolute inset-y-0 z-10 flex w-2 -translate-x-1/2 cursor-default justify-center"
+              style={{ left: `${((Date.parse(step.startedAt) - fromMs) / total) * 100}%` }}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <span className="block h-full w-px bg-foreground/70 group-hover/tick:w-0.5 group-hover/tick:bg-foreground" />
+            </span>
+          </Tip>
+        ))}
+        {tail !== null && (
+          <Tip card content={<TipCard className="w-64" eyebrow={`since ${tail.since}, the last thing recorded`} title={`Now: ${tail.text}`} />}>
+            <span
+              className="group/seg absolute inset-y-0 right-0 flex cursor-default items-center"
+              style={{ left: `${((tail.fromMs - fromMs) / total) * 100}%`, minWidth: 3 }}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <span className={cn("block h-1 w-full animate-pulse rounded-full transition-[height] group-hover/seg:h-1.5", TAIL_TONE[tail.tone])} />
+            </span>
+          </Tip>
+        )}
+      </div>
     </div>
   );
 }
+
+const TAIL_TONE: Record<StatusPart["tone"], string> = {
+  bad: "bg-status-bad/70",
+  good: "bg-status-good/70",
+  warn: "bg-status-warn/70",
+  muted: "bg-muted-foreground/40",
+  info: "bg-status-info/70",
+};
+
+/**
+ * A ticket's PR on one line, claim to now: each CI run and merge-queue wait
+ * where it fell, a tick where each new try began, and an empty stretch where
+ * nothing waited. A wait is only recorded once it ends, so the PR's live state
+ * draws as a pulsing tail from its last record to now. A ticket with nothing on
+ * it yet draws no line.
+ */
+function TrailStrip({ chip, trail }: { chip: TicketChip; trail: ChipTrail }) {
+  const tf = useTimeFormat();
+  const all = trail.all;
+  if (all.length === 0) return null;
+  const starts = all.map((step) => Date.parse(step.startedAt));
+  const fromMs = Math.min(trail.claimedAt !== null ? Date.parse(trail.claimedAt) : Infinity, ...starts);
+  const nowMs = Date.now();
+  const toMs = Math.max(nowMs, ...all.map((step, index) => starts[index]! + step.ms));
+  const total = Math.max(1, toMs - fromMs);
+  const waits = all.filter((step) => step.kind !== "iteration");
+  const ticks = all.filter((step) => step.kind === "iteration" && (step.n ?? 1) > 1);
+  const lastWaitEnd = waits.length > 0 ? Math.max(...waits.map((step) => Date.parse(step.startedAt) + step.ms)) : null;
+  const now = ticketNow(chip.pr);
+  const tail =
+    chip.pr !== null && chip.pr.state !== "merged" && chip.pr.state !== "open" && lastWaitEnd !== null && lastWaitEnd < nowMs
+      ? { fromMs: lastWaitEnd, tone: now.tone, text: now.text.toLowerCase(), since: tf.time(lastWaitEnd) }
+      : null;
+  if (waits.length === 0 && ticks.length === 0) return null;
+  return (
+    <div className="mt-1.5">
+      <TrailLane label="PR" steps={waits} all={all} fromMs={fromMs} total={total} tail={tail} ticks={ticks} />
+    </div>
+  );
+}
+
+const STATUS_TONE: Record<StatusPart["tone"], string> = {
+  bad: "text-status-bad",
+  good: "text-status-good",
+  warn: "text-status-warn",
+  muted: "text-muted-foreground",
+  info: "text-status-info",
+};
+
+/** Where the ticket stands now, and below it what went wrong, only when something did. */
+function NowLine({ chip }: { chip: TicketChip }) {
+  const nowMs = Date.now();
+  const now = ticketNow(chip.pr);
+  const wrong = ticketWrong(chip, nowMs);
+  return (
+    <div className="mt-1 text-[10.5px] leading-snug">
+      <div className={cn("truncate", STATUS_TONE[now.tone])}>{now.text}</div>
+      {wrong !== null && <div className={cn("line-clamp-2", STATUS_TONE[wrong.tone])}>{wrong.text}</div>}
+    </div>
+  );
+}
+
 
 /** A chip grown into a card: the title, who holds it, how long, and its trail at a glance. */
 function TicketCard({ chip, project }: { chip: TicketChip; project: string }) {
   const openDrawer = useContext(DrawerContext);
   const trail = chip.trail;
   const held = chip.held !== null;
+  // Slow or stuck shows on the border; a ticket on track keeps its usual one.
+  const verdict = trail !== null && !held ? ticketVerdict(chip, Date.now()).tone : null;
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -1177,6 +1320,8 @@ function TicketCard({ chip, project }: { chip: TicketChip; project: string }) {
             "block w-full min-w-0 cursor-pointer rounded-md border bg-card px-2 py-1.5 text-left text-xs hover:bg-muted/50",
             chip.agent && chip.agent.state !== "down" && "border-factory/60",
             chip.agent?.state === "blocked" && "border-status-bad/50",
+            verdict === "warn" && "border-status-warn/60",
+            verdict === "bad" && "border-status-bad/65",
             held && "border-dashed bg-transparent",
           )}
         >
@@ -1197,14 +1342,11 @@ function TicketCard({ chip, project }: { chip: TicketChip; project: string }) {
               ) : (
                 <span>no agent</span>
               )}
-              {trail !== null && trail.iterations > 0 && <span>· iter {trail.iterations}</span>}
-              {trail?.bounces != null && trail.bounces > 0 && (
-                <span className={trail.bounces >= 3 ? "text-status-bad" : "text-status-warn"}>· {trail.bounces}x back</span>
-              )}
               {chip.pr && chip.pr.state !== "merged" && <span className="ml-auto shrink-0">PR #{chip.pr.number}</span>}
             </div>
           )}
-          {trail !== null && <TrailStrip steps={trail.all} />}
+          {trail !== null && <TrailStrip chip={chip} trail={trail} />}
+          {(trail !== null || (chip.pr && chip.pr.state !== "merged")) && <NowLine chip={chip} />}
         </button>
       </ContextMenuTrigger>
       <ChipMenu chip={chip} project={project} />
@@ -1573,7 +1715,7 @@ function PipelineFacts({ chip, column, project }: { chip: TicketChip; column: St
                 {Array.isArray(labels) && labels.length > 0 && plural(labels.length, "label edit")}
               </span>
             </div>
-            {trail !== null && trail.all.length > 0 && <TrailStrip steps={trail.all} />}
+            {trail !== null && trail.all.length > 0 && <TrailStrip chip={chip} trail={trail} />}
             <div className="mt-2">
               {history.map((entry, index) =>
                 entry.kind === "step" ? (
