@@ -1256,21 +1256,30 @@ function ExpandedQueue({ chips, project }: { chips: readonly TicketChip[]; proje
 function ShipSpark({ chips, nowMs }: { chips: readonly TicketChip[]; nowMs: number }) {
   const buckets = shipBuckets(chips, nowMs);
   const peak = Math.max(1, ...buckets);
+  const total = buckets.reduce((sum, count) => sum + count, 0);
+  const hours = 24 / buckets.length;
   return (
     <div>
-      <div className="flex h-6 items-end gap-0.5" aria-label="merges per two hours over the last day">
-        {buckets.map((count, index) => (
-          <span
-            // A bucket is its slot in the day.
-            // oxlint-disable-next-line react/no-array-index-key
-            key={index}
-            className={cn("block flex-1 rounded-t-[3px] rounded-b-[1px]", count > 0 ? "bg-status-good/70" : "bg-muted")}
-            style={{ height: `${Math.max(8, (count / peak) * 100)}%` }}
-          />
-        ))}
+      {/* A baseline under every slot, so a quiet day reads as empty rather than as broken stubs. */}
+      <div className="flex h-8 items-end gap-1 border-b border-border/60 pb-px" role="img" aria-label={`${plural(total, "merge")} over the last day`}>
+        {buckets.map((count, index) => {
+          const ago = (buckets.length - 1 - index) * hours;
+          return (
+            <span
+              // A bucket is its slot in the day.
+              // oxlint-disable-next-line react/no-array-index-key
+              key={index}
+              title={`${plural(count, "merge")}, ${ago === 0 ? `the last ${hours}h` : `${ago + hours}h to ${ago}h ago`}`}
+              className={cn("block flex-1 rounded-t-[3px]", count > 0 ? "bg-status-good/70" : "bg-transparent")}
+              // A single merge still stands clear of the baseline next to the day's peak.
+              style={{ height: count > 0 ? `${Math.max(22, (count / peak) * 100)}%` : "0%" }}
+            />
+          );
+        })}
       </div>
-      <div className="mt-0.5 flex justify-between text-[10px] text-muted-foreground">
+      <div className="mt-1 flex justify-between text-[10px] text-muted-foreground tabular-nums">
         <span>24h ago</span>
+        {total > 0 && <span>most in 2h: {peak}</span>}
         <span>now</span>
       </div>
     </div>
@@ -1282,7 +1291,7 @@ function ExpandedCell({ chips, project, column, nowMs }: { chips: readonly Ticke
   if (chips.length === 0) return <span className="text-muted-foreground/50">—</span>;
   if (column === "shipped") {
     return (
-      <div className="space-y-2">
+      <div className="space-y-3">
         <ShipSpark chips={chips} nowMs={nowMs} />
         <div className="flex flex-wrap gap-1">
           {chips.slice(0, SHIPPED_CHIPS).map((chip) => (
