@@ -1240,7 +1240,7 @@ function ShipSpark({ chips, nowMs }: { chips: readonly TicketChip[]; nowMs: numb
             // A bucket is its slot in the day.
             // oxlint-disable-next-line react/no-array-index-key
             key={index}
-            className={cn("block flex-1 rounded-[1px]", count > 0 ? "bg-status-good/70" : "bg-muted")}
+            className={cn("block flex-1 rounded-t-[3px] rounded-b-[1px]", count > 0 ? "bg-status-good/70" : "bg-muted")}
             style={{ height: `${Math.max(8, (count / peak) * 100)}%` }}
           />
         ))}
