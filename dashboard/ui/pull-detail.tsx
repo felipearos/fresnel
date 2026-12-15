@@ -87,6 +87,7 @@ import {
   threadSlot,
   type DiffFile,
   type DiffFileStatus,
+  visibleText,
 } from "./pull-detail-model";
 import type { PanelTab, TicketRow } from "./side-panel-model";
 import { shortAge, TICKET_GROUP_WORD } from "./side-panel-model";
@@ -201,19 +202,32 @@ function Markdown({ children, className }: { children: string; className?: strin
 }
 
 /** A long body starts folded, with a fade and a "Show more". */
-function Folding({ body, surface = "card" }: { body: string; surface?: "card" | "page" }) {
+/**
+ * A long body, folded to its first lines. The fold fades the text itself (a
+ * mask), not a band painted over it, so it reads the same on a card, the
+ * page, the side panel or a drawer, whatever colour is behind it.
+ */
+function Folding({ body }: { body: string }) {
   const folds = foldsAt(body);
   const [open, setOpen] = useState(!folds);
   return (
     <div>
-      <div className={cn("relative", !open && "max-h-48 overflow-hidden")}>
+      <div className={cn(!open && "max-h-52 overflow-hidden [mask-image:linear-gradient(to_bottom,black_45%,transparent_95%)]")}>
         <Markdown>{body}</Markdown>
-        {!open && <div className={cn("pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t to-transparent", surface === "card" ? "from-card" : "from-background")} />}
       </div>
       {folds && (
-        <Button variant="link" size="sm" className="mt-1 h-auto px-0 text-xs" onClick={() => setOpen(!open)}>
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          className={cn(
+            "flex w-full items-center justify-center gap-1 rounded-md border border-dashed py-1 text-xs text-muted-foreground transition-colors hover:border-solid hover:bg-muted/50 hover:text-foreground",
+            "mt-1.5",
+          )}
+        >
+          <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} aria-hidden />
           {open ? "Show less" : "Show more"}
-        </Button>
+        </button>
       )}
     </div>
   );
@@ -507,7 +521,7 @@ function Summary({ detail, linked, open }: { detail: PullDetailView; linked: boo
         )}
       </div>
       <SectionBlock title="Description">
-        {detail.body.trim() === "" ? <p className="text-xs text-muted-foreground">No description.</p> : <Folding body={detail.body} surface="page" />}
+        {detail.body.trim() === "" ? <p className="text-xs text-muted-foreground">No description.</p> : <Folding body={detail.body} />}
       </SectionBlock>
       <SectionBlock title="Checks" count={detail.checks.length}>
         <ChecksList checks={detail.checks} />
@@ -583,7 +597,7 @@ function CommentCard({ comment, flat = false, github = true }: { comment: PullCo
         )}
       </header>
       <div className={cn(!flat && "px-3 py-2.5")}>
-        {comment.body.trim() === "" ? <p className="text-xs text-muted-foreground">No text.</p> : <Folding body={comment.body} />}
+        {visibleText(comment.body) === "" ? <p className="text-xs text-muted-foreground">No text.</p> : <Folding body={comment.body} />}
       </div>
     </article>
   );
@@ -1060,6 +1074,9 @@ export function TicketDetailPanel({
     return [...byNumber.values()];
   }, [pulls, status, detail, number, repoUrl]);
 
+  // A comment holding only the loops' hidden markers draws as an empty card: leave it out, and say how many.
+  const comments = detail === null ? null : detail.comments.filter((comment) => visibleText(comment.body) !== "");
+  const markers = detail === null || comments === null ? 0 : detail.comments.length - comments.length;
   const closed = detail?.state === "closed";
   const look = closed
     ? detail?.closedAs === "canceled"
@@ -1184,17 +1201,17 @@ export function TicketDetailPanel({
               ) : detail.body.trim() === "" ? (
                 <p className="text-xs text-muted-foreground">No description.</p>
               ) : (
-                <Folding body={detail.body} surface="page" />
+                <Folding body={detail.body} />
               )}
             </SectionBlock>
-            <SectionBlock title="Comments" count={detail?.comments.length}>
-              {detail === null ? (
+            <SectionBlock title="Comments" count={comments?.length}>
+              {detail === null || comments === null ? (
                 pending ? <BodySkeleton /> : <p className="text-xs text-muted-foreground">Not read.</p>
-              ) : detail.comments.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No comments yet.</p>
+              ) : comments.length === 0 ? (
+                <p className="text-xs text-muted-foreground">{markers > 0 ? "Only the loops' hidden markers." : "No comments yet."}</p>
               ) : (
                 <div className="space-y-3">
-                  {detail.comments.map((comment, index) => (
+                  {comments.map((comment, index) => (
                     <CommentCard
                       key={index}
                       github={onGitHub}
@@ -1208,6 +1225,11 @@ export function TicketDetailPanel({
                       }}
                     />
                   ))}
+                  {markers > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      {markers} more from the loops: hidden markers only, nothing to read.
+                    </p>
+                  )}
                 </div>
               )}
             </SectionBlock>

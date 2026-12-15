@@ -15,6 +15,12 @@ import {
   agentLine,
   attention,
   pipeline,
+  labelSteps,
+  type PipelineRow,
+  queueGroups,
+  shipBuckets,
+  stageHealth,
+  type TicketChip,
   projectSummaries,
   remember,
   sampleOf,
@@ -315,10 +321,122 @@ describe("the pipeline", () => {
     expect(row!.columns.review).toMatchObject([{ number: 2, agent: { loop: "rulo", state: "waiting" }, pr: { number: 20, state: "testing" } }]);
     expect(row!.columns.shipped).toMatchObject([{ number: 9, title: "ticket 9", pr: { number: 90, url: "https://github.com/o/r/pull/90" } }]);
     expect(row!.bench.map((agent) => agent.loop)).toEqual(["tria"]);
+    expect(row!.columns.queued.map((chip) => chip.heldKind)).toEqual([null, "blocked"]);
+    expect(row!.columns.shipped[0]!.shippedAt).toBe("2026-10-13T10:00:00Z");
   });
 
   it("leaves out a project with no tickets and nothing running", () => {
     expect(pipeline([{ id: "gone", ...snapshot([loop("ralph", "coder", dead)]) }], NOW)).toEqual([]);
+  });
+});
+
+describe("the pipeline's expanded view", () => {
+  const card = (number: number, over: Partial<TicketChip> = {}): TicketChip => ({
+    key: `acme:${number}`,
+    number,
+    title: `ticket ${number}`,
+    url: null,
+    agent: null,
+    pr: null,
+    held: null,
+    heldKind: null,
+    shippedAt: null,
+    trail: null,
+    ...over,
+  });
+  const trail = (over: Partial<NonNullable<TicketChip["trail"]>>): NonNullable<TicketChip["trail"]> => ({
+    iterations: 0,
+    bounces: null,
+    claimedAt: null,
+    ms: null,
+    ciMs: 0,
+    queueMs: 0,
+    failedBuild: null,
+    steps: [],
+    earlier: 0,
+    all: [],
+    ...over,
+  });
+
+  it("splits the queue into what is next and what waits, a person's first", () => {
+    const groups = queueGroups([
+      card(1),
+      card(2, { held: "blocked behind another ticket", heldKind: "blocked" }),
+      card(3, { held: "triaged for a person", heldKind: "human" }),
+      card(4),
+    ]);
+    expect(groups.ready.map((chip) => chip.number)).toEqual([1, 4]);
+    expect(groups.held.map((group) => [group.kind, group.chips.map((chip) => chip.number)])).toEqual([
+      ["human", [3]],
+      ["blocked", [2]],
+    ]);
+  });
+
+  it("sums each stage's health across projects", () => {
+    const row = (id: string, columns: Partial<PipelineRow["columns"]>): PipelineRow => ({
+      id,
+      bench: [],
+      columns: { queued: [], coding: [], review: [], shipped: [], ...columns },
+    });
+    const health = stageHealth([
+      row("a", {
+        queued: [card(1), card(2, { held: "stuck", heldKind: "stuck" })],
+        coding: [card(3, { trail: trail({ iterations: 2, ms: 600_000 }) }), card(4, { trail: trail({ iterations: 1, ms: 60_000 }) })],
+        review: [card(5, { pr: { number: 50, state: "failing", url: null }, trail: trail({ ciMs: 120_000, bounces: 1 }) })],
+      }),
+      row("b", {
+        review: [card(6, { pr: { number: 60, state: "green", url: null } })],
+        shipped: [card(7, { shippedAt: "2026-10-13T12:00:00Z" }), card(8, { shippedAt: "2026-10-13T13:00:00Z" })],
+      }),
+    ]);
+    expect(health.queued).toEqual({ count: 2, ready: 1, held: 1 });
+    expect(health.coding).toEqual({ count: 2, oldestMs: 600_000, iterations: 3 });
+    expect(health.review).toEqual({ count: 2, failing: 1, bounces: 1, ciMs: 120_000 });
+    expect(health.shipped.count).toBe(2);
+    expect(health.shipped.lastAt).toBe("2026-10-13T13:00:00Z");
+  });
+
+  it("buckets the day's merges, oldest slice first, and drops what falls outside", () => {
+    const buckets = shipBuckets(
+      [
+        card(1, { shippedAt: "2026-10-13T13:30:00Z" }),
+        card(2, { shippedAt: "2026-10-13T13:59:00Z" }),
+        card(3, { shippedAt: "2026-10-12T15:00:00Z" }),
+        card(4, { shippedAt: "2026-10-11T10:00:00Z" }),
+        card(5),
+      ],
+      NOW,
+    );
+    expect(buckets).toHaveLength(12);
+    expect(buckets[11]).toBe(2);
+    expect(buckets[0]).toBe(1);
+    expect(buckets.reduce((sum, count) => sum + count, 0)).toBe(3);
+  });
+});
+
+describe("a ticket's label edits", () => {
+  const at = (minute: number) => `2026-12-15T04:${String(minute).padStart(2, "0")}:00Z`;
+  it("reads the loops' labels as their moves, a block with its claim as one", () => {
+    const steps = labelSteps([
+      { label: "rita-wip", action: "removed", actor: null, at: at(23) },
+      { label: "needs-triage", action: "added", actor: null, at: at(1) },
+      { label: "tria-wip", action: "added", actor: null, at: at(2) },
+      { label: "needs-triage", action: "removed", actor: null, at: at(10) },
+      { label: "ready-for-agent", action: "added", actor: null, at: at(10) },
+      { label: "tria-wip", action: "removed", actor: null, at: at(11) },
+      { label: "rita-wip", action: "added", actor: null, at: at(15) },
+      { label: "rita-blocked", action: "added", actor: null, at: at(23) },
+      { label: "needs-design", action: "added", actor: null, at: at(30) },
+    ]);
+    expect(steps.map((step) => [step.label, step.tone])).toEqual([
+      ["needs triage", "muted"],
+      ["tria claimed it", "muted"],
+      ["ready for an agent", "good"],
+      ["tria handed it on", "muted"],
+      ["rita claimed it", "muted"],
+      ["rita blocked it", "bad"],
+      ["+ needs-design", "muted"],
+    ]);
   });
 });
 

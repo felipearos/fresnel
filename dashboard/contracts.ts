@@ -1283,7 +1283,16 @@ export interface TicketDetailView {
   /** The PR URLs the tracker links to it; GitHub's census lists none. */
   pullRequests: string[];
   comments: TicketCommentView[];
+  /** Every label put on or taken off, oldest first; null when the tracker keeps no history or it could not be read. */
+  labelEvents: TicketLabelEventView[] | null;
   readAt: string;
+}
+
+export interface TicketLabelEventView {
+  label: string;
+  action: "added" | "removed";
+  actor: string | null;
+  at: string;
 }
 
 export interface TicketCommentView {

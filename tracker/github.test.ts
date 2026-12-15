@@ -270,6 +270,24 @@ trackerContract("github (emulated gh, warm closed-census cache)", {
 describe("github tracker", () => {
   const seed: Seed = { self: "felipe", labels: ["ralph-wip"], issues: [{ number: 9, title: "Nine" }] };
 
+  it("reads an issue's label edits from its events, oldest first, and nothing else", async () => {
+    const calls: string[][] = [];
+    const gh = async (args: string[]) => {
+      calls.push(args);
+      return [
+        '{"label":"ready-for-agent","action":"added","actor":"felipe","at":"2026-12-13T17:33:36Z"}',
+        '{"label":"ralph-wip","action":"added","actor":null,"at":"2026-12-15T04:07:00Z"}',
+        "",
+      ].join("\n");
+    };
+    const events = await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).labelHistory!(9);
+    expect(events).toEqual([
+      { label: "ready-for-agent", action: "added", actor: "felipe", at: "2026-12-13T17:33:36Z" },
+      { label: "ralph-wip", action: "added", actor: null, at: "2026-12-15T04:07:00Z" },
+    ]);
+    expect(calls[0]!.slice(0, 3)).toEqual(["api", "--paginate", `repos/${REPO}/issues/9/events?per_page=100`]);
+  });
+
   it("links to the issue on the project's repo", () => {
     const tracker = createGithubTracker({ repo: REPO, owner: "felipe", gh: async () => "" });
     expect(tracker.url(184)).toBe("https://github.com/acme/widgets/issues/184");
