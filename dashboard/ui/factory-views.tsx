@@ -1261,7 +1261,7 @@ function ShipSpark({ chips, nowMs }: { chips: readonly TicketChip[]; nowMs: numb
   return (
     <div>
       {/* A baseline under every slot, so a quiet day reads as empty rather than as broken stubs. */}
-      <div className="flex h-8 items-end gap-1 border-b border-border/60 pb-px" role="img" aria-label={`${plural(total, "merge")} over the last day`}>
+      <div className="flex h-8 items-end gap-px border-b border-border/60 pb-px" role="img" aria-label={`${plural(total, "merge")} over the last day`}>
         {buckets.map((count, index) => {
           const ago = (buckets.length - 1 - index) * hours;
           return (
