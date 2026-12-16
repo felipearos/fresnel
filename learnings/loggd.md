@@ -11,6 +11,7 @@ split.
 - **Workaround:** if the only red is `production-migrations` with "applied ahead of main", find the open `migration-applied` PR (`gh pr list --label migration-applied`). Rebasing does not help until that PR merges. It is not the diff and not a strike. Write retry-blocker.json with key `ci:buildkite/loggd:production-migrations` and that PR in `clearedBy`, keep the claim, end RETRY_LATER. Once it merges, rebase onto origin/main and push.
 - **Fix:** https://github.com/felipearos/loggd/issues/5052
 - **Seen again:** 2026-12-16
+- **Seen again:** 2026-12-16
 
 ### production-migrations red on every web PR while a migration-applied PR is unmerged (2026-12-16)
 <!-- learning: prod-ledger-ahead-of-main-reds-every-pr -->
