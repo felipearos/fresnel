@@ -2724,6 +2724,12 @@ RALPH_WAIT_FOR_WORK=60 RALPH_MAX_ITERATIONS=10 ~/ralph/start.sh
 bun ~/ralph/frontier/next.ts -- --dry-run   # inspect independent ready groups
 ```
 
+`start.sh` takes the iteration cap from the loop's role (`roles/roles.ts`'s
+`maxIterations`): a coder stops after 50 iterations per launch; the triager,
+reviewer, CI doctor, PR medic, clerk, verifier and sentinel run uncapped, since
+the gate spawns nothing without work and each iteration has its own token cap.
+`RALPH_MAX_ITERATIONS` overrides it for one launch, `0` meaning no cap.
+
 Run bare, `frontier/next.ts` assigns every READY NOW ticket to the project's
 owner, which is the operator's bulk claim. Inside a loop session (`RALPH_RUN_ID`
 set, which `ralph.sh` exports) a run that is neither `--take-one` nor

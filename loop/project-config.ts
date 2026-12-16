@@ -25,6 +25,10 @@
  *                                               between polls by default; with
  *                                               no loop, the roster's first,
  *                                               as `ralph.sh` itself defaults
+ *   bun project-config.ts --max-iterations-of [loop]
+ *                                               that role's iteration cap per
+ *                                               launch, 0 for none; the loop
+ *                                               defaults as above
  *   bun project-config.ts --add-loop <name> [--role <role>]
  *                                               the config file with <name>
  *                                               appended to `loops`
@@ -3883,12 +3887,12 @@ function main(argv: string[]): number {
   // what `ralph.sh` starts when neither the environment nor `.ralph/loop-name`
   // names one. Without that, `start.sh` would hand a default-named triager a
   // coder's interval — the one case the per-role interval exists for.
-  const pollOf = mode === "--poll-seconds-of";
+  const pollOf = mode === "--poll-seconds-of" || mode === "--max-iterations-of";
   const roleOf = mode === "--role-of" || mode === "--intake-gate-of" || pollOf ? argv[1] : undefined;
   const usage = (): number => {
     console.error(
       "usage: bun project-config.ts --json [--at <ref>] | --export | --role-of <loop> | " +
-        "--intake-gate-of <loop> | --poll-seconds-of [loop] | " +
+        "--intake-gate-of <loop> | --poll-seconds-of [loop] | --max-iterations-of [loop] | " +
         `--add-loop <name> [--role <${ROLES.join("|")}>] [--at <ref>] | --remove-loop <name> [--at <ref>] | ` +
         "--set-verifier [--at <ref>] (rules JSON on stdin) | --set-sentinel [--at <ref>] (rules JSON on stdin) | " +
         "--set-reviewer [--at <ref>] (rules JSON on stdin) | " +
@@ -3961,7 +3965,9 @@ function main(argv: string[]): number {
         ? descriptor.intakeGate
         : mode === "--poll-seconds-of"
           ? String(descriptor.pollSeconds)
-          : entry.role,
+          : mode === "--max-iterations-of"
+            ? String(descriptor.maxIterations ?? 0)
+            : entry.role,
     );
     return 0;
   }

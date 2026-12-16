@@ -145,8 +145,8 @@ describe("the daily Ralph starter", () => {
 
     const run = start(work.root);
     expect(run.status).toBe(0);
-    expect(recordedInvocation(work.argvFile)).toMatch(/wait=600 max=50/);
-    expect(run.stdout).toContain("waits 600s");
+    expect(recordedInvocation(work.argvFile)).toMatch(/wait=600 max=0/);
+    expect(run.stdout).toContain("waits 600s, runs with no iteration cap");
     expect(publishedPid(work.root)).toBeGreaterThan(0);
   });
 
@@ -158,7 +158,7 @@ describe("the daily Ralph starter", () => {
     const work = scratchStarter([{ name: "tria", role: "triager" }, "codo"]);
     const run = start(work.root);
     expect(run.status).toBe(0);
-    expect(recordedInvocation(work.argvFile)).toMatch(/wait=600 max=50/);
+    expect(recordedInvocation(work.argvFile)).toMatch(/wait=600 max=0/);
     publishedPid(work.root);
   });
 
@@ -181,6 +181,23 @@ describe("the daily Ralph starter", () => {
     publishedPid(stranger.root);
   });
 
+  it("caps a coder at 50 and leaves an event-driven role uncapped (`maxIterations`)", () => {
+    // The coder's 50 is the fallback too, so the triager's 0 above is what
+    // proves the read; this pins that an operator's explicit 0 is accepted and
+    // that a positive override still beats the role's no-cap.
+    const tria = scratchStarter([{ name: "tria", role: "triager" }]);
+    expect(start(tria.root, { RALPH_MAX_ITERATIONS: "25" }).status).toBe(0);
+    expect(recordedInvocation(tria.argvFile)).toMatch(/max=25/);
+    publishedPid(tria.root);
+
+    const codo = scratchStarter(["codo"]);
+    const run = start(codo.root, { RALPH_MAX_ITERATIONS: "0" });
+    expect(run.status).toBe(0);
+    expect(recordedInvocation(codo.argvFile)).toMatch(/max=0/);
+    expect(run.stdout).toContain("runs with no iteration cap");
+    publishedPid(codo.root);
+  });
+
   it("allows an operator to override the interval and iteration cap", () => {
     const work = scratchStarter();
     const run = start(work.root, {
@@ -197,13 +214,13 @@ describe("the daily Ralph starter", () => {
     ["RALPH_WAIT_FOR_WORK", "soon"],
     ["RALPH_WAIT_FOR_WORK", "0"],
     ["RALPH_MAX_ITERATIONS", "many"],
-    ["RALPH_MAX_ITERATIONS", "0"],
+    ["RALPH_MAX_ITERATIONS", "-1"],
   ])("rejects invalid %s=%s before launching", (name, value) => {
     const work = scratchStarter();
     const run = start(work.root, { [name]: value });
 
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain(`${name} must be a positive integer`);
+    expect(run.stderr).toContain(`${name} must be a`);
     expect(readFileSync(work.argvFile, "utf8")).toBe("");
   });
 

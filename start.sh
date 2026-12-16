@@ -32,7 +32,15 @@ if [ -z "$WAIT_SECONDS" ]; then
   WAIT_SECONDS="$(bun "${RALPH_HOME}/loop/project-config.ts" --poll-seconds-of ${START_LOOP_NAME:+"$START_LOOP_NAME"} 2>/dev/null || true)"
   [[ "$WAIT_SECONDS" =~ ^[1-9][0-9]*$ ]] || WAIT_SECONDS=300
 fi
-MAX_ITERATIONS="${RALPH_MAX_ITERATIONS:-50}"
+# The iteration cap, likewise from the ROLE (`roles/roles.ts`'s
+# `maxIterations`): a coder stops after 50, the event-driven roles run uncapped
+# (0). RALPH_MAX_ITERATIONS overrides it for one launch; 50 stays the fallback
+# when the roster cannot answer.
+MAX_ITERATIONS="${RALPH_MAX_ITERATIONS:-}"
+if [ -z "$MAX_ITERATIONS" ]; then
+  MAX_ITERATIONS="$(bun "${RALPH_HOME}/loop/project-config.ts" --max-iterations-of ${START_LOOP_NAME:+"$START_LOOP_NAME"} 2>/dev/null || true)"
+  [[ "$MAX_ITERATIONS" =~ ^[0-9]+$ ]] || MAX_ITERATIONS=50
+fi
 LOG=".ralph/logs/loop.stdout"
 LOCK=".ralph/logs/supervisor.lock"
 PID_FILE=".ralph/logs/supervisor.pid"
@@ -41,8 +49,8 @@ if [[ ! "$WAIT_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
   echo "RALPH_WAIT_FOR_WORK must be a positive integer; got '${WAIT_SECONDS}'." >&2
   exit 1
 fi
-if [[ ! "$MAX_ITERATIONS" =~ ^[1-9][0-9]*$ ]]; then
-  echo "RALPH_MAX_ITERATIONS must be a positive integer; got '${MAX_ITERATIONS}'." >&2
+if [[ ! "$MAX_ITERATIONS" =~ ^(0|[1-9][0-9]*)$ ]]; then
+  echo "RALPH_MAX_ITERATIONS must be a whole number (0 for no cap); got '${MAX_ITERATIONS}'." >&2
   exit 1
 fi
 
@@ -276,5 +284,5 @@ if ! kill -0 "$pid" 2>/dev/null; then
   exit 1
 fi
 
-echo "Started Ralph supervisor (pid ${pid})${unit_note}; waits ${WAIT_SECONDS}s, runs up to ${MAX_ITERATIONS} iterations."
+echo "Started Ralph supervisor (pid ${pid})${unit_note}; waits ${WAIT_SECONDS}s, $( [ "$MAX_ITERATIONS" = 0 ] && echo "runs with no iteration cap" || echo "runs up to ${MAX_ITERATIONS} iterations")."
 echo "Log: ${LOG}"
