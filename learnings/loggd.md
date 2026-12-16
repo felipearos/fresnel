@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### production-migrations red on every web PR while a migration-applied PR is unmerged (2026-12-16)
+<!-- learning: prod-ledger-ahead-of-main-reds-every-pr -->
+- **Seen:** PR #5050 build 6871 (2026-12-16): `applied ahead of main: 6a00f097… at position 104`. PR #4990 carries `migration-applied` but is still open, so prod's ledger is ahead of main for every branch.
+- **Workaround:** not the diff and not a strike; a rebase does not help until the PR merges. Write retry-blocker.json with key `ci:buildkite/loggd:production-migrations` and clearedBy the migration-applied PR, end RETRY_LATER; after it merges, rebase onto origin/main and push.
+- **Fix:** #4990 merging clears this instance; the class ends when migration-applied PRs merge promptly after the apply.
+
 ### A migration applied before its PR merges reds every branch's ledger audit (2026-12-16)
 <!-- learning: prod-ledger-ahead-unmerged-migration -->
 - **Seen:** PR #5050 build 6871 (2026-12-16): `production-migrations` failed with "applied ahead of main: 6a00f097… at position 104". PR #4990 carries `migration-applied` but is not merged, so production's ledger is ahead of main for every branch. The diff had no drizzle changes.
