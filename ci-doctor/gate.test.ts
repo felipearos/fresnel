@@ -22,6 +22,7 @@ import {
   decide,
   incidents,
   parkedFrom,
+  recovered,
   recurred,
   subjectOf,
   noCache,
@@ -274,6 +275,42 @@ describe("what starts no iteration", () => {
     expect(verdict.work).toBe(false);
     expect(verdict.why).toContain("infra:check:Vercel:Account is blocked.");
     expect(verdict.why).toContain("cannot fix");
+  });
+
+  it("an infrastructure case main has been green since — recovered, not red", () => {
+    // loggd, 2026-12-16: the docker and hook incidents of the 14th were still
+    // reported as "CI is red" two days later, because a case lives as long as
+    // its evidence sits in the 72-hour window.
+    const store = {
+      ...storeWith({ "infra:bootstrap:docker": caseOf({ kind: "infra", evidence: [seen(2600)] }) }),
+      main: { state: "green" as const, since: "2026-12-15T21:52:35.838Z", build: 2700 },
+    };
+    const verdict = decide(probes({ store }));
+    expect(verdict.work).toBe(false);
+    expect(verdict.why).not.toContain("red on infrastructure");
+    expect(verdict.why).toContain("main is green");
+    expect(verdict.why).toContain("recovered: infra:bootstrap:docker");
+  });
+
+  it("an infrastructure case with a red build since main went green — still red, recovered ones listed after", () => {
+    const store = {
+      ...storeWith({
+        "infra:bootstrap:checkout": caseOf({ kind: "infra", evidence: [seen(2600), seen(2800)] }),
+        "infra:bootstrap:docker": caseOf({ kind: "infra", evidence: [seen(2600)] }),
+      }),
+      main: { state: "green" as const, since: "2026-12-15T21:52:35.838Z", build: 2700 },
+    };
+    const verdict = decide(probes({ store }));
+    expect(verdict.why).toContain("CI is red on infrastructure this loop cannot fix — infra:bootstrap:checkout; recovered: infra:bootstrap:docker");
+  });
+
+  it("an infrastructure case while main is red, or a check case with no builds — never read as recovered", () => {
+    const red = { state: "red" as const, since: "", build: 2700 };
+    const green = { state: "green" as const, since: "", build: 2700 };
+    expect(recovered(caseOf({ kind: "infra", evidence: [seen(2600)] }), red)).toBe(false);
+    expect(recovered(caseOf({ kind: "infra", evidence: [{ ...seen(2600), build: 0 }] }), green)).toBe(false);
+    expect(recovered(caseOf({ kind: "infra", evidence: [] }), green)).toBe(false);
+    expect(recovered(caseOf({ kind: "infra", evidence: [seen(2600)] }), green)).toBe(true);
   });
 
   it("a case another doctor holds — and it says so rather than 'healthy'", () => {
