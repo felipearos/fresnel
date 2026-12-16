@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### A migration applied before its PR merges reds every branch's ledger audit (2026-12-16)
+<!-- learning: prod-ledger-ahead-unmerged-migration -->
+- **Seen:** PR #5050 build 6871 (2026-12-16): `production-migrations` failed with "applied ahead of main: 6a00f097… at position 104". PR #4990 carries `migration-applied` but is not merged, so production's ledger is ahead of main for every branch. The diff had no drizzle changes.
+- **Workaround:** It is not your diff and rebasing will not clear it while the PR is unmerged. Write retry-blocker.json with key `ci:buildkite/loggd:production-migrations` and the migration-applied PR in `clearedBy`, leave the claim, and end RETRY_LATER. After that PR merges, rebase onto origin/main and push.
+- **Fix:** https://github.com/felipearos/loggd/issues/5051
+
 ### Buildkite quality job loses test workers to crashes on untouched suites (2026-12-15)
 <!-- learning: ci-quality-test-worker-crashes -->
 - **Seen:** PR #5016 (#4686), three reds in a row on a label-only diff: build 6809 PGlite `Z_DATA_ERROR` in `ContentPreview.integration.test.tsx`; build 6811 vitest `Worker forks emitted error … Worker exited unexpectedly` x2 with every test passing; build 6813 mobile jest `A jest worker process … was terminated … signal=SIGSEGV` in `__tests__/book-series-viewer-state.test.tsx`. No assertion failed in any of them.
