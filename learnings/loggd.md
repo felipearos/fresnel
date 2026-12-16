@@ -71,6 +71,7 @@ split.
 - **Fix:** https://github.com/felipearos/loggd/issues/4410
 - **Seen again:** 2026-12-14
 - **Seen again:** 2026-12-15
+- **Seen again:** 2026-12-16
 
 ### Review-visibility migrate batches demand production EXPLAIN plans the loops cannot run (2026-12-09)
 <!-- learning: review-visibility-batches-need-agent-reader-plans -->
