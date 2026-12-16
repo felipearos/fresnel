@@ -10,6 +10,7 @@ split.
 - **Seen:** Buildkite build 6871 (PR #5050, 2026-12-16): only `production-migrations` failed, with "Production's Drizzle ledger does not match the committed migrations: applied ahead of main: 6a00f097… at position 104". The row is PR #4990's migration: the PR is labelled `migration-applied`, so it is in prod, but it has not merged. Main is green (build 6870) because main builds skip the check.
 - **Workaround:** if the only red is `production-migrations` with "applied ahead of main", find the open `migration-applied` PR (`gh pr list --label migration-applied`). Rebasing does not help until that PR merges. It is not the diff and not a strike. Write retry-blocker.json with key `ci:buildkite/loggd:production-migrations` and that PR in `clearedBy`, keep the claim, end RETRY_LATER. Once it merges, rebase onto origin/main and push.
 - **Fix:** https://github.com/felipearos/loggd/issues/5052
+- **Seen again:** 2026-12-16
 
 ### production-migrations red on every web PR while a migration-applied PR is unmerged (2026-12-16)
 <!-- learning: prod-ledger-ahead-of-main-reds-every-pr -->
