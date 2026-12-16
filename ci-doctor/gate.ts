@@ -45,6 +45,7 @@
  *   ci-doctor/gate.ts --once           report the verdict now; 0 case, 1 none, 2 broken
  */
 import {
+  CHECK_CASE_PREFIX,
   MANAGED_STATES,
   checkIncidents,
   rejectionStands,
@@ -205,6 +206,19 @@ export function recurred(value: Case): boolean {
   return value.evidence.some((seen) => seen.build > boundary);
 }
 
+/**
+ * Is this infra case over — every build it names older than the start of
+ * main's current green run?
+ *
+ * Only build evidence can say so. A check case (`infra:check:`) carries PRs,
+ * not builds (`build: 0`), and is current for as long as the gate's latest PR
+ * read still proposes it; the poll drops it once that read no longer does.
+ */
+export function recovered(value: Case, main: CiHealthStore["main"]): boolean {
+  if (main.state !== "green" || value.evidence.length === 0) return false;
+  return value.evidence.every((seen) => seen.build > 0 && seen.build < main.build);
+}
+
 /** Is this parked ticket something an iteration can act on now? */
 export function actionable(ticket: ParkedTicket, store: CiHealthStore): { case: Case; key: string; state: string } | null {
   if (ticket.testId === null) return null;
@@ -337,15 +351,29 @@ export function decide(probes: Probes): Verdict {
     ([, value]) => !MANAGED_STATES.has(value.state) && !rejectionStands(value, value.evidence, store.builds),
   );
   const note = caveats.length > 0 ? ` (${caveats.join("; ")})` : "";
-  if (infra.length > 0) {
-    // Named rather than counted: the one thing an operator reading an idle
-    // doctor's log needs is WHICH incident it is sitting out. A red run also
-    // carries its rule, which names the step and how long it has been red
-    // (#57) — the two things that say whether to go and look.
-    const named = infra.map(([key, value]) => (value.redRun != null && value.rule ? `${key} (${value.rule})` : key));
+  // Named rather than counted: the one thing an operator reading an idle
+  // doctor's log needs is WHICH incident it is sitting out. A red run also
+  // carries its rule, which names the step and how long it has been red
+  // (#57) — the two things that say whether to go and look.
+  const name = ([key, value]: [string, Case]): string => (value.redRun != null && value.rule ? `${key} (${value.rule})` : key);
+  // An infra case lives as long as its evidence is in the 72-hour window, so
+  // most of that life is after the incident ended. Calling CI "red" then sent
+  // an operator looking for an outage that was over (loggd, 2026-12-16: the
+  // docker and hook incidents of the 14th were still "red" two days later).
+  const current = infra.filter(([, value]) => !recovered(value, store.main));
+  const past = infra.filter(([, value]) => recovered(value, store.main));
+  if (current.length > 0) {
+    const also = past.length > 0 ? `; recovered: ${past.map(name).join(", ")}` : "";
     return {
       work: false,
-      why: `CI is red on infrastructure this loop cannot fix — ${named.join(", ")}${note}`,
+      why: `CI is red on infrastructure this loop cannot fix — ${current.map(name).join(", ")}${also}${note}`,
+      key: null,
+    };
+  }
+  if (past.length > 0 && blocked.length === 0) {
+    return {
+      work: false,
+      why: `nothing to do — main is green; infrastructure incidents in the window have recovered: ${past.map(name).join(", ")}${note}`,
       key: null,
     };
   }
@@ -871,6 +899,17 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
       // exactly this set, and the two must not disagree.
       open.cases[key] =
         prev === undefined ? value : { ...prev, evidence: value.evidence, cost72h: value.cost72h, rule: value.rule };
+    }
+    // And what it no longer shows. No scan proposes a check case, so nothing
+    // else ever removes one: before this, a check red on three PRs once stayed
+    // "red on infrastructure" for good (loggd's `Vercel` case cited PRs
+    // #2867-#2869 months after they closed). A read that came back with the
+    // check below three PRs is the evidence it is over. A case a later stage
+    // owns stays — its issue is the record now.
+    if (reads.prs !== null) {
+      for (const [key, value] of Object.entries(open.cases)) {
+        if (key.startsWith(CHECK_CASE_PREFIX) && !(key in checks) && !MANAGED_STATES.has(value.state)) delete open.cases[key];
+      }
     }
     // The day's parked-on-a-flake count, from the search this poll already
     // ran (#163). The HIGHEST count the day saw, not the latest: a ticket

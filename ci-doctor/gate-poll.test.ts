@@ -250,6 +250,25 @@ describe("an infrastructure case", () => {
     expect(second.raised).toHaveLength(0);
   });
 
+  it("is dropped once the PR checks no longer show it", async () => {
+    // No scan proposes a check case, so before this nothing removed one: a
+    // check red on three PRs once stayed "red on infrastructure" for good.
+    const path = storeFile();
+    const red = [1, 2, 3].map((number) => ({
+      number,
+      isDraft: false,
+      body: null,
+      statusCheckRollup: [{ name: "Vercel", state: "FAILURE", description: "Account is blocked." }],
+    }));
+    await poll(wire(path, fakeGh({ prs: red })), noCache());
+    expect(Object.keys(readStore(path).cases).some((k) => k.startsWith("infra:check:"))).toBe(true);
+
+    const green = red.map((pr) => ({ ...pr, statusCheckRollup: [{ name: "Vercel", state: "SUCCESS", description: "Deployed." }] }));
+    const later = await poll(wire(path, fakeGh({ prs: green }), { run: "run-later", now: () => T0 + 20 * 60_000 }), noCache());
+    expect(Object.keys(readStore(path).cases).some((k) => k.startsWith("infra:check:"))).toBe(false);
+    expect(later.verdict.why).not.toContain("cannot fix");
+  });
+
   it("is still remembered as notified after the scan folds its cases", async () => {
     // The regression this pins: `mergeCases` rebuilt every case from the
     // scan's proposal and dropped `notified` with it, and swept the
