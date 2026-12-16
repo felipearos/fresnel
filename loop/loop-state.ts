@@ -1403,7 +1403,8 @@ function runRecord(root: string, argv: string[]): void {
         ? {
             iteration: {
               index: Number(iterationRaw),
-              max: maxRaw !== undefined ? Number(maxRaw) : null,
+              // 0 is `ralph.sh`'s "no cap": there is no max to show.
+              max: maxRaw !== undefined && Number(maxRaw) > 0 ? Number(maxRaw) : null,
             },
           }
         : {}),

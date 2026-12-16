@@ -473,6 +473,23 @@ export interface RoleDescriptor {
    */
   pollSeconds: number;
   /**
+   * How many iterations one launch of this role's supervisor may spawn before
+   * it stops, or null for no cap. `start.sh` reads it; `RALPH_MAX_ITERATIONS`
+   * still overrides it for one launch (0 meaning no cap).
+   *
+   * The cap dates from the first serial loop, when it was the only bound on an
+   * unattended run's spend. Every iteration is now bounded on its own — the
+   * token cap (`loop/iteration-budget.ts`), the backoff budget, the strike
+   * limits, the gate's holds — and the gate spawns nothing without work, so
+   * for a role whose iterations are short and driven by outside events (a
+   * review, a triage pass, a red run) a count cap only switches the loop off
+   * after a productive stretch: tria spent its 50 in 5.5 hours on 2026-12-13
+   * and revi stopped mid-review on 2026-12-15. The coder keeps one: its
+   * iterations are the long, expensive ones, and a count is still the only
+   * bound on what a launch of them spends in total.
+   */
+  maxIterations: number | null;
+  /**
    * Extra rails for this role's ORCHESTRATOR session: a Claude Code settings
    * file inside the harness whose `permissions.deny` is added to the session
    * with `--settings`, or null for none.
@@ -570,6 +587,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // `start.sh`'s long-standing default, unchanged: the number every
     // operator's muscle memory and every doc line already carries.
     pollSeconds: 300,
+    maxIterations: 50,
   },
   triager: {
     role: "triager",
@@ -629,6 +647,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // and nothing but a human filing an issue or a coder finishing one can
     // change that answer, so half the polls read the same backlog twice.
     pollSeconds: 600,
+    maxIterations: null,
   },
   "ci-doctor": {
     role: "ci-doctor",
@@ -707,6 +726,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // The coder's, and for the opposite reason: its case is a red build on the
     // base branch, which is at its most expensive the minute after it lands.
     pollSeconds: 300,
+    maxIterations: null,
   },
   "pr-medic": {
     role: "pr-medic",
@@ -797,6 +817,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // period (`prMedic.quietMinutes`) is what keeps a short poll from picking a
     // branch the operator is mid-push on, so the two numbers are independent.
     pollSeconds: 300,
+    maxIterations: null,
   },
   clerk: {
     role: "clerk",
@@ -872,6 +893,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // window. A report is not filed until it has been quiet for ten minutes,
     // so polling faster would only re-read a channel nothing can be taken from.
     pollSeconds: 300,
+    maxIterations: null,
   },
   verifier: {
     role: "verifier",
@@ -943,6 +965,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // Five minutes: a deploy takes minutes to reach production, so polling
     // faster would only re-read a change that cannot have landed yet.
     pollSeconds: 300,
+    maxIterations: null,
   },
   sentinel: {
     role: "sentinel",
@@ -1004,6 +1027,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // Five minutes: a new error needs a few events before it is worth a
     // ticket, so polling faster would only re-read issues still settling.
     pollSeconds: 300,
+    maxIterations: null,
   },
   reviewer: {
     role: "reviewer",
@@ -1056,6 +1080,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // the gate waits for a head to stop moving (`settleMinutes`) anyway, so a
     // faster poll costs a `gh pr list` and buys nothing.
     pollSeconds: 120,
+    maxIterations: null,
   },
 };
 
