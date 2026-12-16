@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # AFK Ralph: run up to N fresh-context iterations over a project's backlog.
-# Usage: (from inside a project worktree) ~/ralph/ralph.sh [max_iterations]   (default 15)
+# Usage: (from inside a project worktree) ~/ralph/ralph.sh [max_iterations]   (default 15; 0 = no cap)
 #
 # The harness is this checkout (RALPH_HOME); the project is the git toplevel of
 # the launch directory (RALPH_PROJECT), configured by its committed
@@ -16,6 +16,14 @@ RALPH_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "${RALPH_HOME}/loop/project.sh"
 
 MAX="${1:-15}"
+case "$MAX" in
+  ''|*[!0-9]*)
+    echo "ralph.sh: max_iterations must be a whole number (0 for no cap); got '${MAX}'." >&2
+    exit 1
+    ;;
+esac
+# 0 is no cap: the supervisor runs until the gate, a sigil or an operator stops it.
+if [ "$MAX" -eq 0 ]; then MAX_LABEL="∞"; else MAX_LABEL="$MAX"; fi
 mkdir -p .ralph/logs
 
 # Structured iteration events are the largest artifact Ralph writes: a long
@@ -3169,7 +3177,7 @@ if ! "${RALPH_SECRETS_CMD[@]}" "${RALPH_ENV_FILTER[@]}" true; then
 fi
 
 i=0
-while [ "$i" -lt "$MAX" ]; do
+while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   # Asked BEFORE the frontier gate, so a paused loop does not poll the tracker
   # and a stopped one never asks a question whose answer it will not use.
   if ! control_checkpoint; then
@@ -3656,7 +3664,7 @@ while [ "$i" -lt "$MAX" ]; do
   # failing" and "this run started failing at iteration 7".
   export RALPH_ITERATION="$i"
   export RALPH_TIMELINE="$events"
-  say "=== ${LOOP_DISPLAY} iteration ${i}/${MAX} (${ts}) session ${RALPH_SESSION_ID} ==="
+  say "=== ${LOOP_DISPLAY} iteration ${i}/${MAX_LABEL} (${ts}) session ${RALPH_SESSION_ID} ==="
   # The durable boundary heartbeat. Inside the turn, the rendered iteration
   # log and structured events now move with every Claude content block.
   # Every iteration starts in `select`, unless it resumes an interrupted

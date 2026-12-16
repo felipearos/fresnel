@@ -720,4 +720,24 @@ describe('the ungated supervisor', () => {
     expect(run.stdout).toContain('iteration cap (3) reached');
     expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(3);
   });
+
+  it('runs with no cap at 0, until something other than a count stops it', () => {
+    // `roles/roles.ts`'s `maxIterations` is null for the event-driven roles,
+    // which `start.sh` passes as 0. Four finished turns, then a fault: the
+    // fault ends the run on the fifth turn — the cap never does.
+    const run = runSupervisor(scratchWorktree(), ['0'], {
+      FAKE_SIGIL_SEQUENCE: [...Array(4).fill('<ralph>DONE</ralph>'), '<ralph>NEEDS_TRIAGE</ralph>'].join('|'),
+    });
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('iteration 1/∞');
+    expect(run.stdout).toContain('halting for repair');
+    expect(run.stdout).not.toContain('iteration cap');
+    expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(5);
+  }, 30_000);
+
+  it('refuses a cap that is not a whole number', () => {
+    const run = runSupervisor(scratchWorktree(), ['many']);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('max_iterations must be a whole number');
+  });
 });
