@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PHASES, orderOps } from "./order";
+import { PHASES, orderOps, plannedWrites } from "./order";
 import { isRefLabelOp, type TriageOp, type TriagePlan } from "./plan";
 
 const plan = (ops: TriageOp[]): TriagePlan => ({
@@ -104,6 +104,60 @@ describe("orderOps", () => {
 
   it("assigns every step a declared phase", () => {
     for (const step of orderOps(split)) expect(PHASES).toContain(step.phase);
+  });
+});
+
+describe("orderOps with derived blocker edges", () => {
+  const edged = plan([
+    { op: "add-blocker", opId: "b1", issue: 101, blockedBy: 100 },
+    { op: "set-section", opId: "s1", issue: 100, heading: "Blocked by", mode: "replace", body: "- #13" },
+    {
+      op: "create-issue",
+      opId: "n1",
+      ref: "child-a",
+      title: "First slice",
+      body: "## Blocked by\n\n- #12\n",
+      labels: ["ready-for-agent"],
+    },
+  ]);
+  const bodies = new Map([
+    [12, ""],
+    [13, ""],
+    [100, "## Blocked by\n\n- #12\n"],
+    [101, ""],
+  ]);
+  const idsOf = (steps: ReturnType<typeof orderOps>): string[] => steps.map((step) => step.op.opId);
+
+  it("removes first, then the plan's own structure, then links, all before ready", () => {
+    const steps = orderOps(edged, { bodies, done: new Set() });
+    expect(idsOf(steps)).toEqual([
+      "n1",
+      "s1.unblocked-by.12",
+      "b1",
+      "s1",
+      "s1.blocked-by.13",
+      "n1.blocked-by.12",
+      "n1.ready",
+    ]);
+    expect(phasesOf(steps)).toEqual(["create", ...Array<string>(5).fill("structure"), "ready"]);
+  });
+
+  it("keeps the ids of the steps a rerun still derives", () => {
+    const first = idsOf(orderOps(edged, { bodies, done: new Set() }));
+    const rewritten = new Map(bodies).set(100, "## Blocked by\n\n- #13\n");
+    const rerun = idsOf(orderOps(edged, { bodies: rewritten, done: new Set(["n1", "s1"]) }));
+    expect(rerun).toEqual(first.filter((id) => id !== "s1.unblocked-by.12"));
+  });
+
+  it("links a child before it is made ready", () => {
+    const ids = idsOf(orderOps(edged, { bodies, done: new Set() }));
+    expect(ids.indexOf("n1.blocked-by.12")).toBeGreaterThan(ids.indexOf("n1"));
+    expect(ids.indexOf("n1.blocked-by.12")).toBeLessThan(ids.indexOf("n1.ready"));
+  });
+
+  it("derives nothing without facts, and counts what it derives with them", () => {
+    expect(idsOf(orderOps(edged))).toEqual(["n1", "b1", "s1", "n1.ready"]);
+    expect(plannedWrites(edged, { bodies, done: new Set() })).toBe(7);
   });
 });
 

@@ -3559,16 +3559,36 @@ The tool is the one place the rules live:
   `origin/<baseBranch>` with the quote in it verbatim and named in a comment on
   the unit. Only the owner's issues are touched. At most
   `RALPH_TRIAGE_MAX_WRITES` (30) mutations and `RALPH_TRIAGE_MAX_NEW_ISSUES` (6)
-  creations.
-- **Simulate.** The plan's bodies and labels are substituted into the census and
-  the real `buildTickets`/`classify` run over the result. Refused if the
-  frontier would throw, if a tree comes out partly annotated, or if a container
-  reaches READY NOW — and the same question is asked of every INTERMEDIATE
-  state of the ordered writes, so a plan that would offer a half-written child
-  between two `gh` calls is refused before the first one.
+  creations. The cap counts planned steps, the derived ones included: a child's
+  deferred `ready-for-agent`, and one per native edge added or removed (below),
+  whether or not GitHub turns out to hold that edge already. An edge an
+  `add-blocker` in the plan also names counts once.
+- **Derive the native edges.** A ticket's `## Blocked by` section also becomes
+  GitHub's native dependency, with no `add-blocker` in the plan (#567). After a
+  `create-issue`, and after a `set-section` on `Blocked by`, the tool links
+  each open issue the resulting section names, read with the frontier's own
+  parser. A closed issue, a pull request and the ticket itself add nothing, and
+  neither does anything in the section's opening paragraph when that opens with
+  `None` ("None. If #12 merges first, ..."); the frontier reads no blocker
+  there either, but does in what follows. When a `set-section` drops a blocker
+  the old section named, its native edge is removed, before the body edit, so a
+  crash in between leaves the ticket gated. An edge the old section did not
+  name, or that the plan adds with `add-blocker`, is never removed. In a
+  repository with no dependency data (GitHub answers 404 or 410) the derived
+  steps are skipped; an explicit `add-blocker` still fails there. Linear and
+  Jira projects write no edges.
+- **Simulate.** The plan's bodies, labels and edges, the derived ones included,
+  are substituted into the census and the real `buildTickets`/`classify` run
+  over the result. Refused if the frontier would throw, if a tree comes out
+  partly annotated, or if a container reaches READY NOW — and the same question
+  is asked of every INTERMEDIATE state of the ordered writes, so a plan that
+  would offer a half-written child between two `gh` calls is refused before the
+  first one.
 - **Order.** Children are created without `ready-for-agent`, the parent is
   demoted, structure and difficulty land, then the children are promoted, then
-  the comment, then any close.
+  the comment, then any close. Within the structure step, dropped native edges
+  go first, then the plan's own `add-blocker`s, then the section edits, then
+  the derived links, so a ticket moved to a new blocker is never without one.
 - **Pace and replay.** One write at a time, `RALPH_TRIAGE_WRITE_SPACING_MS`
   (1500) apart; a 403 stops the apply and exits 75. Every op is logged to
   `.ralph/logs/triage-apply-<unit>.jsonl`, and comments, new issues and the
@@ -3576,7 +3596,8 @@ The tool is the one place the rules live:
   after a crash finishes the plan without duplicates, ledger or no ledger.
 - **Verify and release.** `frontier/next.ts --dry-run --json` runs after the
   writes. If it says the backlog cannot be read, every body a `set-section`
-  changed is restored and the tool exits 6; a created issue is not restorable,
+  changed is restored and the tool exits 6. Native edges are not reverted,
+  neither the added nor the removed ones. A created issue is not restorable,
   which is why its op marker goes above the first heading rather than inside
   the last section. A throttled or unrunnable check reverts nothing and is
   reported as unverified. Then the `<loop>-wip` comes off every ticket of the

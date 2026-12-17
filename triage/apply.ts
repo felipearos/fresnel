@@ -12,7 +12,9 @@
  *   idempotent against the census that was just read — an `add-label` of a
  *   label the issue already has is not a write. Comments and issue creations
  *   cannot be, so they carry the id in a marker and are looked up before they
- *   are made.
+ *   are made. A native `blocked by` edge is asked of GitHub's own dependency
+ *   list before it is added or taken away, whether the plan asked for it or a
+ *   `## Blocked by` section implied it (#567).
  * - **Reversible at the body level.** Every section edit keeps a before-image,
  *   so the caller can put the bodies back if the frontier cannot read the
  *   result.
@@ -21,7 +23,7 @@
  * testable without a network.
  */
 import { classifyRateLimit, type RateLimitSignal } from "../frontier/github-rate-limit";
-import { SPEC_LABEL } from "../frontier/next-tasks";
+import { SPEC_LABEL, classifyDependencyFailure } from "../frontier/next-tasks";
 import {
   UNBLOCK_MARKER_OP,
   blockedLoopOf,
@@ -82,6 +84,9 @@ class RateLimited extends Error {
     super(`rate limited: ${signal.kind}`);
   }
 }
+
+/** The repository has no dependency data to read, which only a derived edge may shrug off. */
+class NoDependencyData extends Error {}
 
 export async function applySteps(context: ApplyContext): Promise<ApplyReport> {
   const ledgerEntries = readLedger(context.ledger);
@@ -214,31 +219,22 @@ async function perform(op: ApplyOp, context: ApplyContext, report: ApplyReport):
       const blocker =
         typeof op.blockedBy === "number" ? op.blockedBy : report.created.get(op.blockedBy);
       if (blocker === undefined) throw new Error(`no issue was created for ref ${String(op.blockedBy)}`);
-      // Asked of GitHub, not only of the ledger: a rerun in a fresh worktree
-      // has no ledger, and re-POSTing a dependency that exists is an error that
-      // would stop the apply short of the writes still outstanding.
-      const existing = await run(context, [
-        "api",
-        `repos/{owner}/{repo}/issues/${op.issue}/dependencies/blocked_by`,
-        "--jq",
-        "[.[].number]",
-      ]);
-      if (numbersIn(existing.stdout).includes(blocker)) {
-        return { op: op.op, result: "skipped", detail: `#${op.issue} is already blocked by #${blocker}` };
-      }
-      const id = await run(context, ["api", `repos/{owner}/{repo}/issues/${blocker}`, "--jq", ".id"]);
-      // `-F`, not `-f`: the endpoint takes issue_id as an integer, `-f` sends
-      // every value as a string, and GitHub answers that with a 422 (#780).
-      await run(context, [
-        "api",
-        "--method",
-        "POST",
-        `repos/{owner}/{repo}/issues/${op.issue}/dependencies/blocked_by`,
-        "-F",
-        `issue_id=${id.stdout.trim()}`,
-      ]);
-      return { op: op.op, result: "applied", detail: `#${op.issue} blocked by #${blocker}` };
+      return addDependency(op.issue, blocker, op.op, context);
     }
+
+    case "link-blocker": {
+      const issue = typeof op.target === "number" ? op.target : report.created.get(op.target);
+      if (issue === undefined) throw new Error(`no issue was created for ref ${String(op.target)}`);
+      // On a rerun the created child is already in the census, so a body that
+      // names its own number derives an edge from the child to itself.
+      if (issue === op.blocker) {
+        return { op: op.op, result: "skipped", detail: `#${issue} names itself as its blocker` };
+      }
+      return unlessNoDependencyData(op.op, issue, () => addDependency(issue, op.blocker, op.op, context));
+    }
+
+    case "unlink-blocker":
+      return unlessNoDependencyData(op.op, op.issue, () => removeDependency(op.issue, op.blocker, op.op, context));
 
     case "close": {
       const state = await run(context, ["issue", "view", String(op.issue), "--json", "state", "--jq", ".state"]);
@@ -323,6 +319,94 @@ async function addLabel(
   return { op, result: "applied" };
 }
 
+const dependenciesPath = (issue: number): string => `repos/{owner}/{repo}/issues/${issue}/dependencies/blocked_by`;
+
+/**
+ * Add a native `blocked by` edge, unless GitHub already has it.
+ *
+ * Asked of GitHub, not only of the ledger: a rerun in a fresh worktree has no
+ * ledger, and re-POSTing a dependency that exists is an error that would stop
+ * the apply short of the writes still outstanding.
+ */
+async function addDependency(
+  issue: number,
+  blocker: number,
+  op: ApplyOp["op"],
+  context: ApplyContext,
+): Promise<Outcome> {
+  const existing = await readDependencies(issue, "[.[].number]", context);
+  if (numbersIn(existing).includes(blocker)) {
+    return { op, result: "skipped", detail: `#${issue} is already blocked by #${blocker}` };
+  }
+  const id = await run(context, ["api", `repos/{owner}/{repo}/issues/${blocker}`, "--jq", ".id"]);
+  // `-F`, not `-f`: the endpoint takes issue_id as an integer, `-f` sends
+  // every value as a string, and GitHub answers that with a 422 (#780).
+  await run(context, ["api", "--method", "POST", dependenciesPath(issue), "-F", `issue_id=${id.stdout.trim()}`]);
+  return { op, result: "applied", detail: `#${issue} blocked by #${blocker}` };
+}
+
+/**
+ * Take a native edge away, if GitHub has it.
+ *
+ * The body edit that drops the blocker from the section comes after this, and
+ * once it lands no rerun can derive the removal again. So an answer this
+ * cannot read throws instead of passing for "no such edge".
+ */
+async function removeDependency(
+  issue: number,
+  blocker: number,
+  op: ApplyOp["op"],
+  context: ApplyContext,
+): Promise<Outcome> {
+  const answer = await readDependencies(issue, "[.[] | {number, id}]", context);
+  const edges = dependencyRefsIn(answer);
+  if (edges === null) throw new Error(`could not read the dependencies of #${issue} from ${answer.trim()}`);
+  const absent: Outcome = { op, result: "skipped", detail: `#${issue} is not blocked by #${blocker}` };
+  if (!edges.some((edge) => edge.number === blocker)) return absent;
+
+  const read = await run(context, ["api", `repos/{owner}/{repo}/issues/${blocker}`, "--jq", ".id"]);
+  const id = read.stdout.trim();
+  if (!/^\d+$/.test(id)) throw new Error(`could not read the id of #${blocker} from ${id}`);
+  // A dependency may be another repository's issue with the same number, and
+  // that is not the edge the section named.
+  if (!edges.some((edge) => String(edge.id) === id)) return absent;
+  await run(context, ["api", "--method", "DELETE", `${dependenciesPath(issue)}/${id}`]);
+  return { op, result: "applied", detail: `#${issue} no longer blocked by #${blocker}` };
+}
+
+/**
+ * The dependency list read, its "this repository has none" failure told apart
+ * from every other. A full page: the default of 30 could hide an edge on a
+ * second one, which would then be posted again or never removed.
+ */
+async function readDependencies(issue: number, jq: string, context: ApplyContext): Promise<string> {
+  try {
+    return (await run(context, ["api", `${dependenciesPath(issue)}?per_page=100`, "--jq", jq])).stdout;
+  } catch (error) {
+    if (error instanceof RateLimited || !(error instanceof Error)) throw error;
+    if (classifyDependencyFailure(error.message) === "fatal") throw error;
+    throw new NoDependencyData(error.message);
+  }
+}
+
+/**
+ * A derived edge is a courtesy to the issue page: the section already gates
+ * the ticket. So a repository without dependency data skips it, where an
+ * `add-blocker` the plan asked for still fails.
+ */
+async function unlessNoDependencyData(
+  op: ApplyOp["op"],
+  issue: number,
+  write: () => Promise<Outcome>,
+): Promise<Outcome> {
+  try {
+    return await write();
+  } catch (error) {
+    if (!(error instanceof NoDependencyData)) throw error;
+    return { op, result: "skipped", detail: `no dependency data for #${issue}: ${error.message}` };
+  }
+}
+
 /**
  * The marker lookup that covers the gap the ledger cannot: the line recording a
  * write is appended AFTER the write, so a kill in between leaves a comment with
@@ -385,6 +469,21 @@ function numbersIn(stdout: string): number[] {
   }
 }
 
+/** The edges in a `--jq '[.[] | {number, id}]'` answer, or null when it is not one. */
+function dependencyRefsIn(stdout: string): { number: number; id: number }[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  const isRef = (value: unknown): value is { number: number; id: number } => {
+    const ref = value as { number?: unknown; id?: unknown } | null;
+    return typeof ref?.number === "number" && typeof ref.id === "number";
+  };
+  return Array.isArray(parsed) && parsed.every(isRef) ? parsed : null;
+}
+
 /** `gh issue create` prints the new issue's URL; the number is its last segment. */
 export function issueNumberOf(stdout: string): number | null {
   const match = /\/(\d+)\s*$/.exec(stdout.trim());
@@ -408,6 +507,8 @@ async function run(context: ApplyContext, args: string[]): Promise<GhResult> {
  * it, and a backlog no loop can select from is worse than an untriaged issue.
  * Labels and comments are deliberately NOT reverted — a label is visible and
  * harmless, and deleting a comment destroys the only trace of what happened.
+ * Native blocker edges are not either: the section put back gates the ticket by
+ * itself, and an added edge that stays can only hold the ticket longer.
  */
 export async function restoreBodies(
   beforeImages: ReadonlyMap<number, string>,

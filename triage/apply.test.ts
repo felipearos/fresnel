@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { applySteps, issueNumberOf, restoreBodies, type ApplyContext, type GhResult, type IssueState } from "./apply";
 import { parseStaffingGroup } from "../frontier/next-tasks";
-import { readLedger } from "./ledger";
+import { doneOps, readLedger } from "./ledger";
 import { orderOps } from "./order";
 import { splitParentOf } from "./split-specs";
 import type { TriageOp, TriagePlan } from "./plan";
@@ -50,7 +50,11 @@ const harness = (
     sleeps,
     context: {
       plan,
-      steps: orderOps(plan),
+      // As `triage-apply.ts` builds them, so the derived edges are in every test.
+      steps: orderOps(plan, {
+        bodies: new Map([...state].map(([number, issue]) => [number, issue.body])),
+        done: new Set(doneOps(readLedger(ledger)).keys()),
+      }),
       ledger,
       spacingMs: 1500,
       state,
@@ -244,7 +248,7 @@ describe("applySteps — idempotency", () => {
       stateOf(),
       (args) => {
         if (args[0] !== "api" || args.includes("--method")) return ok();
-        return args[1]?.endsWith("/dependencies/blocked_by") ? ok("[]") : ok("6320906609\n");
+        return args[1]?.includes("/dependencies/blocked_by") ? ok("[]") : ok("6320906609\n");
       },
     );
     const report = await applySteps(context);
@@ -274,7 +278,7 @@ describe("applySteps — idempotency", () => {
         if (args[1] === "list") return ok("[]");
         if (args[1] === "create") return ok("https://github.com/o/r/issues/412\n");
         if (args[0] !== "api" || args.includes("--method")) return ok();
-        if (args[1]?.endsWith("/dependencies/blocked_by")) return ok("[]");
+        if (args[1]?.includes("/dependencies/blocked_by")) return ok("[]");
         return args[1] === "repos/{owner}/{repo}/issues/412" ? ok("9000412\n") : ok("wrong-issue\n");
       },
     );
@@ -508,5 +512,383 @@ describe("applySteps — unblock", () => {
     const report = await applySteps(again.context);
     expect(again.calls).toEqual([]);
     expect(report.performed).toBe(0);
+  });
+});
+
+/**
+ * GitHub as far as the derived edges need it: what a write leaves behind is
+ * what the next read, and the next run's census, sees.
+ */
+class FakeGitHub {
+  readonly issues = new Map<number, IssueState>();
+  readonly edges = new Map<number, { number: number; id: number }[]>();
+  readonly calls: string[][] = [];
+  /** Answers a call in GitHub's place; undefined lets it through. */
+  intercept: (args: string[]) => GhResult | undefined = () => undefined;
+  private next = 412;
+
+  static readonly idOf = (number: number): number => 9_000_000 + number;
+
+  constructor(bodies: Record<number, string>, edges: Record<number, number[]> = {}) {
+    for (const [number, body] of Object.entries(bodies)) {
+      this.issues.set(Number(number), { body, labels: new Set() });
+    }
+    for (const [issue, blockers] of Object.entries(edges)) {
+      this.edges.set(Number(issue), blockers.map((number) => ({ number, id: FakeGitHub.idOf(number) })));
+    }
+  }
+
+  /** A fresh census read, sharing nothing with the fake's own state. */
+  census(): Map<number, IssueState> {
+    return new Map([...this.issues].map(([n, { body, labels }]) => [n, { body, labels: new Set(labels) }]));
+  }
+
+  async run(ops: TriageOp[], ledger = ledgerFile("edges")) {
+    const from = this.calls.length;
+    const { context } = harness(plan(ops), this.census(), (args) => this.answer(args), ledger);
+    const report = await applySteps(context);
+    return { report, calls: this.calls.slice(from), ledger };
+  }
+
+  blockersOf(issue: number): number[] {
+    return (this.edges.get(issue) ?? []).map((edge) => edge.number);
+  }
+
+  private answer(args: string[]): GhResult {
+    this.calls.push(args);
+    return this.intercept(args) ?? (args[0] === "api" ? this.api(args) : this.issue(args));
+  }
+
+  private issue(args: string[]): GhResult {
+    const value = (flag: string): string | undefined => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+    switch (args[1]) {
+      case "list": {
+        const id = /id=(\S+)"/.exec(value("--search")!)![1];
+        const rows = [...this.issues].map(([number, { body }]) => ({ number, body }));
+        return ok(JSON.stringify(rows.filter((row) => row.body.includes(`ralph:triage-op id=${id} `))));
+      }
+      case "create": {
+        const number = this.next++;
+        const labels = args.flatMap((arg, at) => (args[at - 1] === "--label" ? [arg] : []));
+        this.issues.set(number, { body: value("--body")!, labels: new Set(labels) });
+        return ok(`https://github.com/o/r/issues/${number}\n`);
+      }
+      case "edit": {
+        const issue = this.issues.get(Number(args[2]))!;
+        if (args.includes("--body")) issue.body = value("--body")!;
+        if (args.includes("--add-label")) issue.labels.add(value("--add-label")!);
+        return ok();
+      }
+      default:
+        throw new Error(`unexpected gh ${args.join(" ")}`);
+    }
+  }
+
+  private api(args: string[]): GhResult {
+    const path = args.find((arg) => arg.startsWith("repos/"))!;
+    const [, number, dependencies, id] = /issues\/(\d+)(\/dependencies\/blocked_by)?(?:\/(\d+))?(?:\?.*)?$/.exec(path)!;
+    const issue = Number(number);
+    if (dependencies === undefined) return ok(`${FakeGitHub.idOf(issue)}\n`);
+    const edges = this.edges.get(issue) ?? [];
+    if (args.includes("POST")) {
+      const added = Number(args.at(-1)!.replace("issue_id=", ""));
+      if (edges.some((edge) => edge.id === added)) return refused(422);
+      this.edges.set(issue, [...edges, { number: added - FakeGitHub.idOf(0), id: added }]);
+      return ok();
+    }
+    if (args.includes("DELETE")) {
+      if (!edges.some((edge) => edge.id === Number(id))) return refused(404);
+      this.edges.set(issue, edges.filter((edge) => edge.id !== Number(id)));
+      return ok();
+    }
+    return ok(JSON.stringify(args.at(-1) === "[.[].number]" ? edges.map((edge) => edge.number) : edges));
+  }
+}
+
+const refused = (status: number): GhResult => ({ ok: false, stdout: "", stderr: `gh: refused (HTTP ${status})` });
+
+const isPost = (args: string[]): boolean => args.includes("POST");
+const isDelete = (args: string[]): boolean => args.includes("DELETE");
+const isEdgeWrite = (args: string[]): boolean => isPost(args) || isDelete(args);
+const isBodyEdit = (args: string[]): boolean => args[1] === "edit" && args.includes("--body");
+const isListRead = (args: string[]): boolean =>
+  args[0] === "api" && !isEdgeWrite(args) && args[1]!.includes("/dependencies/blocked_by");
+const isIdRead = (args: string[]): boolean => args[0] === "api" && !isEdgeWrite(args) && !isListRead(args);
+
+/** Fails the first call that matches, like a process or a network dying there once. */
+const failOnce = (matches: (args: string[]) => boolean): FakeGitHub["intercept"] => {
+  let failed = false;
+  return (args) => {
+    if (failed || !matches(args)) return undefined;
+    failed = true;
+    return refused(500);
+  };
+};
+
+const postTo = (issue: number, blocker: number): string[] => [
+  "api",
+  "--method",
+  "POST",
+  `repos/{owner}/{repo}/issues/${issue}/dependencies/blocked_by`,
+  "-F",
+  `issue_id=${FakeGitHub.idOf(blocker)}`,
+];
+const deleteFrom = (issue: number, blocker: number): string[] => [
+  "api",
+  "--method",
+  "DELETE",
+  `repos/{owner}/{repo}/issues/${issue}/dependencies/blocked_by/${FakeGitHub.idOf(blocker)}`,
+];
+
+const blockedBy = (body: string): string => `## What to build\n\nthings\n\n## Blocked by\n\n${body}\n`;
+const sectionOp = (body: string): TriageOp => ({
+  op: "set-section",
+  opId: "s1",
+  issue: 100,
+  heading: "Blocked by",
+  mode: "replace",
+  body,
+});
+const childOp = (blockers: string): TriageOp => ({
+  op: "create-issue",
+  opId: "n1",
+  ref: "child",
+  title: "First slice",
+  body: blockedBy(blockers),
+  labels: ["ready-for-agent"],
+});
+
+describe("applySteps — derived blocker edges", () => {
+  it("links a created child before it becomes ready", async () => {
+    const github = new FakeGitHub({ 77: "" });
+    const { report, calls } = await github.run([childOp("- #77")]);
+    expect(report.outcome).toBe("applied");
+    const post = calls.findIndex(isPost);
+    expect(calls[post]).toEqual(postTo(412, 77));
+    const ready = calls.findIndex((args) => args.includes("--add-label"));
+    expect(calls[ready]).toEqual(["issue", "edit", "412", "--add-label", "ready-for-agent"]);
+    expect(post).toBeLessThan(ready);
+  });
+
+  it("links what a rewritten section names, after the body edit", async () => {
+    const github = new FakeGitHub({ 77: "", 100: "" });
+    const { calls } = await github.run([sectionOp("- #77")]);
+    expect(calls.filter(isPost)).toEqual([postTo(100, 77)]);
+    expect(calls.findIndex(isBodyEdit)).toBeLessThan(calls.findIndex(isPost));
+  });
+
+  it("reads a full page of edges, so one past the default 30 is not posted again", async () => {
+    const github = new FakeGitHub({ 77: "", 100: "" }, { 100: [77] });
+    const { calls } = await github.run([sectionOp("- #77")]);
+    expect(calls.filter(isListRead).map((args) => args[1])).toEqual([
+      "repos/{owner}/{repo}/issues/100/dependencies/blocked_by?per_page=100",
+    ]);
+  });
+
+  it("does not post a link GitHub already has", async () => {
+    const github = new FakeGitHub({ 77: "", 100: "" }, { 100: [77] });
+    const { report, calls } = await github.run([sectionOp("- #77")]);
+    expect(report.outcome).toBe("applied");
+    expect(calls.filter(isEdgeWrite)).toEqual([]);
+  });
+
+  it("removes a dropped blocker by its REST id before the body edit, and no edge the section did not name", async () => {
+    const github = new FakeGitHub({ 12: "", 30: "", 77: "", 100: blockedBy("- #12") }, { 100: [12, 30] });
+    const { report, calls } = await github.run([sectionOp("- #77")]);
+    expect(report.outcome).toBe("applied");
+    expect(calls.filter(isDelete)).toEqual([deleteFrom(100, 12)]);
+    expect(calls.findIndex(isDelete)).toBeLessThan(calls.findIndex(isBodyEdit));
+    expect(github.blockersOf(100)).toEqual([30, 77]);
+  });
+
+  it("leaves an edge the plan itself asks for", async () => {
+    const github = new FakeGitHub({ 12: "", 100: blockedBy("- #12") }, { 100: [12] });
+    const { report, calls } = await github.run([
+      sectionOp("None"),
+      { op: "add-blocker", opId: "b1", issue: 100, blockedBy: 12 },
+    ]);
+    expect(report.outcome).toBe("applied");
+    expect(calls.filter(isEdgeWrite)).toEqual([]);
+    expect(github.blockersOf(100)).toEqual([12]);
+  });
+
+  it("skips the removal of an edge GitHub does not have", async () => {
+    const github = new FakeGitHub({ 12: "", 100: blockedBy("- #12") });
+    const { report, calls, ledger } = await github.run([sectionOp("None")]);
+    expect(report.outcome).toBe("applied");
+    expect(calls.filter(isEdgeWrite)).toEqual([]);
+    expect(calls.filter(isIdRead)).toEqual([]);
+    expect(readLedger(ledger)[0]).toMatchObject({ op: "unlink-blocker", result: "skipped" });
+  });
+
+  it("leaves another repository's issue that shares the dropped number", async () => {
+    const github = new FakeGitHub({ 12: "", 100: blockedBy("- #12") });
+    github.edges.set(100, [{ number: 12, id: 555 }]);
+    const { report, calls } = await github.run([sectionOp("None")]);
+    expect(report.outcome).toBe("applied");
+    expect(calls.filter(isEdgeWrite)).toEqual([]);
+    expect(github.blockersOf(100)).toEqual([12]);
+  });
+
+  it("posts once when the plan also asks for the same edge", async () => {
+    const github = new FakeGitHub({ 77: "", 100: "" });
+    const { report, calls } = await github.run([
+      sectionOp("- #77"),
+      { op: "add-blocker", opId: "b1", issue: 100, blockedBy: 77 },
+    ]);
+    expect(report.outcome).toBe("applied");
+    expect(calls.filter(isPost)).toEqual([postTo(100, 77)]);
+  });
+
+  // The census holds open issues only, so a closed issue and a pull request
+  // are both simply absent from it.
+  it.each([
+    ["None, with a reference in its reason", "None - #77 is only related"],
+    ["a closed issue or a pull request", "- #5"],
+    ["the ticket itself", "- #100"],
+  ])("makes no dependency call for %s", async (_, section) => {
+    const github = new FakeGitHub({ 77: "", 100: "" });
+    const { report, calls } = await github.run([sectionOp(section)]);
+    expect(report.outcome).toBe("applied");
+    expect(calls.filter(isBodyEdit)).toHaveLength(1);
+    expect(calls.filter((args) => args[0] === "api")).toEqual([]);
+  });
+});
+
+describe("applySteps — derived edges across a crash", () => {
+  const scenarios: [string, TriageOp, number][] = [
+    ["create-issue", childOp("- #77"), 412],
+    ["set-section", sectionOp("- #77"), 100],
+  ];
+  for (const [name, op, issue] of scenarios) {
+    for (const keeps of [true, false]) {
+      const ledgerKind = keeps ? "the same ledger" : "a fresh ledger";
+
+      it(`posts the link a crash left out, once: ${name}, ${ledgerKind}`, async () => {
+        const github = new FakeGitHub({ 77: "", 100: "" });
+        github.intercept = failOnce(isPost);
+        const crashed = await github.run([op]);
+        expect(crashed.report.outcome).toBe("failed");
+        expect(github.blockersOf(issue)).toEqual([]);
+
+        const ledger = keeps ? crashed.ledger : undefined;
+        const rerun = await github.run([op], ledger);
+        expect(rerun.report.outcome).toBe("applied");
+        expect(rerun.calls.filter(isPost)).toEqual([postTo(issue, 77)]);
+        expect(github.blockersOf(issue)).toEqual([77]);
+
+        for (const path of [rerun.ledger, undefined]) {
+          const finished = await github.run([op], path);
+          expect(finished.report.outcome).toBe("applied");
+          expect(finished.calls.filter(isEdgeWrite)).toEqual([]);
+        }
+        expect(github.calls.filter((args) => args[1] === "create")).toHaveLength(name === "create-issue" ? 1 : 0);
+      });
+    }
+  }
+
+  it.each([
+    ["the same ledger", true],
+    ["a fresh ledger", false],
+  ])("finishes after a crash between the removal and the body edit, with %s", async (_, keeps) => {
+    const github = new FakeGitHub({ 12: "", 77: "", 100: blockedBy("- #12") }, { 100: [12] });
+    github.intercept = failOnce(isBodyEdit);
+    const ops = [sectionOp("- #77")];
+    const crashed = await github.run(ops);
+    expect(crashed.report.outcome).toBe("failed");
+    expect(github.blockersOf(100)).toEqual([]);
+
+    const rerun = await github.run(ops, keeps ? crashed.ledger : undefined);
+    expect(rerun.report.outcome).toBe("applied");
+    expect(rerun.calls.filter(isEdgeWrite)).toEqual([postTo(100, 77)]);
+    expect(github.issues.get(100)!.body).toContain("- #77");
+
+    for (const path of [rerun.ledger, undefined]) {
+      const finished = await github.run(ops, path);
+      expect(finished.report.outcome).toBe("applied");
+      expect(finished.calls.filter(isEdgeWrite)).toEqual([]);
+    }
+  });
+
+  it("posts nothing when a created child turns out to name its own number", async () => {
+    const github = new FakeGitHub({ 100: "" });
+    const first = await github.run([childOp("- #412")]);
+    expect(first.report.created.get("child")).toBe(412);
+    for (const ledger of [first.ledger, undefined]) {
+      const rerun = await github.run([childOp("- #412")], ledger);
+      expect(rerun.report.outcome).toBe("applied");
+      expect(rerun.calls.filter((args) => args[0] === "api")).toEqual([]);
+    }
+  });
+});
+
+describe("applySteps — dependency failures", () => {
+  const swap = (): FakeGitHub => new FakeGitHub({ 12: "", 77: "", 100: blockedBy("- #12") }, { 100: [12] });
+
+  it.each([404, 410])("applies without the derived edges when the dependency list answers %i", async (status) => {
+    const github = swap();
+    github.intercept = (args) => (isListRead(args) ? refused(status) : undefined);
+    const { report, calls, ledger } = await github.run([sectionOp("- #77")]);
+    expect(report.outcome).toBe("applied");
+    expect(github.issues.get(100)!.body).toContain("- #77");
+    expect(calls.filter(isEdgeWrite)).toEqual([]);
+    expect(readLedger(ledger).map(({ op, result }) => [op, result])).toEqual([
+      ["unlink-blocker", "skipped"],
+      ["set-section", "applied"],
+      ["link-blocker", "skipped"],
+    ]);
+  });
+
+  it("still fails an add-blocker the plan asked for on that 404", async () => {
+    const github = new FakeGitHub({ 77: "", 100: "" });
+    github.intercept = (args) => (isListRead(args) ? refused(404) : undefined);
+    const { report } = await github.run([{ op: "add-blocker", opId: "b1", issue: 100, blockedBy: 77 }]);
+    expect(report.outcome).toBe("failed");
+    expect(report.problem).toBe("stopped at b1: gh: refused (HTTP 404)");
+  });
+
+  it("stops a link on a 500 from the dependency list", async () => {
+    const github = new FakeGitHub({ 77: "", 100: "" });
+    github.intercept = failOnce(isListRead);
+    const { report, calls } = await github.run([sectionOp("- #77")]);
+    expect(report.outcome).toBe("failed");
+    expect(calls.filter(isPost)).toEqual([]);
+  });
+
+  it.each<[string, (args: string[]) => boolean, GhResult]>([
+    ["a 500 from the dependency list", isListRead, refused(500)],
+    ["a dependency list that is not JSON", isListRead, ok("<html>")],
+    ["an empty dependency answer", isListRead, ok()],
+    ["a 404 from the id read", isIdRead, refused(404)],
+    ["an id that is not one", isIdRead, ok("null\n")],
+    ["a 404 from the DELETE", isDelete, refused(404)],
+  ])("stops a removal before the body edit on %s", async (_, matches, answer) => {
+    const github = swap();
+    github.intercept = (args) => (matches(args) ? answer : undefined);
+    const { report, calls } = await github.run([sectionOp("None")]);
+    expect(report.outcome).toBe("failed");
+    expect(calls.filter(isBodyEdit)).toEqual([]);
+    expect(github.blockersOf(100)).toEqual([12]);
+  });
+
+  it.each([
+    ["id read", isIdRead],
+    ["POST", isPost],
+  ])("stops a link on a 404 from the %s", async (_, matches) => {
+    const github = new FakeGitHub({ 77: "", 100: "" });
+    github.intercept = (args) => (matches(args) ? refused(404) : undefined);
+    const { report } = await github.run([sectionOp("- #77")]);
+    expect(report.outcome).toBe("failed");
+  });
+
+  it("reports a rate limit on a derived read as rate-limited", async () => {
+    const github = swap();
+    github.intercept = (args) =>
+      isListRead(args)
+        ? { ok: false, stdout: "", stderr: "HTTP 403: You have exceeded a secondary rate limit" }
+        : undefined;
+    const { report, calls } = await github.run([sectionOp("None")]);
+    expect(report.outcome).toBe("rate-limited");
+    expect(calls.filter(isBodyEdit)).toEqual([]);
   });
 });

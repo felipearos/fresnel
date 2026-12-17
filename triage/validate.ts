@@ -127,6 +127,15 @@ export interface ValidationContext {
    * passes `(n) => tickets.get(n)?.comments ?? []` and says so.
    */
   fullComments: (issue: number) => readonly IssueComment[] | null;
+  /**
+   * The opIds the unit's ledger says were applied, for counting the derived
+   * blocker edges the way the apply will derive them.
+   *
+   * Required for `fullComments`' reason: an optional one would let production
+   * silently count a rerun as a first run. A caller with no ledger passes an
+   * empty set and says so.
+   */
+  appliedOps: ReadonlySet<string>;
   /** The rule file's text at `origin/<baseBranch>`, or null when the path does not resolve. */
   readRule: (path: string) => string | null;
   /** The state of a `duplicate-of` target, looked up by the caller. */
@@ -179,12 +188,15 @@ const KEYED_INTAKE = new Set<string>(KEYED_INTAKE_OUTCOMES);
 const KEYED_ONLY = "is a Linear or Jira project's Slack-intake outcome; a GitHub triager may not use it";
 
 function limitProblems(context: ValidationContext): string[] {
-  const { plan, limits } = context;
+  const { plan, limits, tickets, appliedOps } = context;
   const problems: string[] = [];
   const creations = plan.ops.filter((op) => op.op === "create-issue").length;
   // Counted without the keyed ops, which `orderOps` has no phase for: they are
   // refused op by op below, and the cap is about the writes that remain.
-  const writes = plannedWrites({ ...plan, ops: plan.ops.filter((op) => !KEYED_INTAKE.has(op.op)) });
+  const writes = plannedWrites(
+    { ...plan, ops: plan.ops.filter((op) => !KEYED_INTAKE.has(op.op)) },
+    { bodies: new Map([...tickets].map(([number, ticket]) => [number, ticket.body])), done: appliedOps },
+  );
   if (writes > limits.maxWrites) {
     problems.push(`plan: ${writes} mutations exceeds RALPH_TRIAGE_MAX_WRITES (${limits.maxWrites})`);
   }
