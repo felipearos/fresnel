@@ -337,3 +337,58 @@ describe("a cut open-issue census", () => {
     expect(next.openCensusCut).toBe(true);
   });
 });
+
+describe("the derived native edges (#567)", () => {
+  const section = (body: string, number = 500): TriageOp => ({
+    op: "set-section",
+    opId: "s1",
+    issue: number,
+    heading: "Blocked by",
+    mode: "replace",
+    body,
+  });
+  const blocked = (labels: string[], natives = [12]): Census => ({
+    raw: [
+      issue(500, "## Blocked by\n\n- #12\n", labels),
+      issue(12, "Work.\n"),
+      issue(13, "Work.\n"),
+    ],
+    natives: [natives.map((number) => ({ number, state: "open" as const })), [], []],
+    closed: [],
+    openPrs: [],
+  });
+  const nativesOf = (from: Census, number: number): number[] =>
+    from.natives[from.raw.findIndex((row) => row.number === number)]!.map((ref) => ref.number);
+
+  it("shows the links and the removals in the substituted census", () => {
+    const next = substitute(
+      blocked([]),
+      plan([section("- #13"), { op: "create-issue", opId: "n1", ref: "child", title: "New", body: "## Blocked by\n\n- #12\n" }]),
+    );
+    expect(nativesOf(next, 500)).toEqual([13]);
+    expect(nativesOf(next, 501)).toEqual([12]);
+  });
+
+  it("derives no removal for a section the ledger says is applied", () => {
+    expect(nativesOf(substitute(blocked([]), plan([section("None")]), new Set(["s1"])), 500)).toEqual([12]);
+  });
+
+  const unspec = plan([section("None"), { op: "remove-label", opId: "r1", issue: 500, label: "spec" }], { unit: 500 });
+
+  it("refuses a plan whose removal puts a container on READY NOW", () => {
+    expect(refusalsOf(simulate(blocked(["spec", "ready-for-agent"]), unspec)).join(" ")).toContain("puts spec #500");
+  });
+
+  it("still counts a native edge the old section never named", () => {
+    expect(refusalsOf(simulate(blocked(["spec", "ready-for-agent"], [12, 13]), unspec))).toEqual([]);
+  });
+
+  it("refuses a split whose removal offers the unit between two writes", () => {
+    const split = plan(
+      [section("None"), { op: "create-issue", opId: "n1", ref: "child", title: "Slice", body: "Do the thing.\n" }],
+      { unit: 500, outcome: "split" },
+    );
+    expect(stepwiseRefusals(blocked(["ready-for-agent"]), split).join(" ")).toContain("still offer #500");
+    expect(stepwiseRefusals(blocked(["ready-for-agent"], [12, 13]), split)).toEqual([]);
+  });
+});

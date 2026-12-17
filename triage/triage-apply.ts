@@ -278,6 +278,10 @@ async function main(argv: string[]): Promise<number> {
     { openCensusCut: census.openCensusCut },
   );
 
+  // Read once, so the cap, the simulation and the apply all derive the same
+  // native edges (#567).
+  const appliedOps = new Set(doneOps(readLedger(ledgerPath(plan.unit))).keys());
+
   const problems = validatePlan({
     plan,
     tickets,
@@ -294,7 +298,7 @@ async function main(argv: string[]): Promise<number> {
     coders: loopsWithRole("coder", config.roster),
     javLabels: javLabelsOf(config.roster),
     fullComments: commentReader,
-    appliedOps: new Set(doneOps(readLedger(ledgerPath(plan.unit))).keys()),
+    appliedOps,
     fences,
     limits: triageLimits(),
     readRule: ruleReader(baseBranch),
@@ -302,10 +306,13 @@ async function main(argv: string[]): Promise<number> {
   });
   if (problems.length > 0) return refuse(problems, plan.unit, flags);
 
-  const simulation = simulate(census, plan);
+  const simulation = simulate(census, plan, appliedOps);
   if (!simulation.ok) return refuse(simulation.refusals, plan.unit, flags);
 
-  const steps = orderOps(plan);
+  const steps = orderOps(plan, {
+    bodies: new Map(census.raw.map((issue) => [issue.number, issue.body])),
+    done: appliedOps,
+  });
   if (flags.dryRun) {
     return report(
       { unit: plan.unit, outcome: "dry-run", writes: 0, skipped: 0, refusals: [], created: {}, problem: null },

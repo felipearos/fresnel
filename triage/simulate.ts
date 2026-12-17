@@ -25,6 +25,7 @@ import {
 } from "../frontier/next-tasks";
 import { leasePathFromGit, readLeaseStore } from "../claims/claim-lease";
 import { applySection, issueBodyWithOpMarker } from "./body";
+import { deriveEdges, type EdgeFacts } from "./edges";
 import { orderOps } from "./order";
 import { isRefLabelOp, type ApplyOp, type TriagePlan } from "./plan";
 
@@ -59,9 +60,22 @@ const syntheticNumbers = (census: Census, count: number): number[] => {
   return Array.from({ length: count }, (_, at) => highest + 1 + at);
 };
 
-/** The census as the plan would leave it. Pure; the input is not mutated. */
-export function substitute(census: Census, plan: TriagePlan): Census {
-  return substituteOps(census, plan.ops);
+/** What the edge derivation reads, off the census the simulation judges. */
+const edgeFactsOf = (census: Census, done: ReadonlySet<string>): EdgeFacts => ({
+  bodies: new Map(census.raw.map((issue) => [issue.number, issue.body])),
+  done,
+});
+
+/**
+ * The census as the plan would leave it. Pure; the input is not mutated.
+ *
+ * The derived native edges are part of that state (#567): without them a
+ * removal could free a ticket the simulation still believes is blocked. `done`
+ * is the ledger's applied opIds, so a rerun is judged on the edges it derives.
+ */
+export function substitute(census: Census, plan: TriagePlan, done: ReadonlySet<string> = new Set()): Census {
+  const { removals, links } = deriveEdges(plan, edgeFactsOf(census, done));
+  return substituteOps(census, [...removals, ...plan.ops, ...links]);
 }
 
 /**
@@ -112,6 +126,15 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
   const closed = [...census.closed];
   const removed = new Set<number>();
 
+  const addNative = (issue: number, blocker: number): void => {
+    const entry = byNumber.get(issue);
+    if (entry === undefined || entry.natives.some((ref) => ref.number === blocker)) return;
+    // A blocker the plan creates in the same breath is open by construction;
+    // an existing one keeps the state the census gave it.
+    const state = byNumber.has(blocker) && !removed.has(blocker) ? "open" : "closed";
+    entry.natives.push({ number: blocker, state });
+  };
+
   for (const op of ops) {
     if (isRefLabelOp(op)) {
       const number = refToNumber.get(op.ref);
@@ -122,9 +145,11 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
       continue;
     }
     if (op.op === "create-issue") continue;
-    // The derived native edges (`edges.ts`) change nothing here yet: the prose
-    // section they come from already gates the ticket in this census.
-    if (op.op === "link-blocker" || op.op === "unlink-blocker") continue;
+    if (op.op === "link-blocker") {
+      const number = typeof op.target === "number" ? op.target : refToNumber.get(op.target);
+      if (number !== undefined && number !== op.blocker) addNative(number, op.blocker);
+      continue;
+    }
     const entry = byNumber.get(op.issue);
     if (entry === undefined) continue;
     switch (op.op) {
@@ -144,15 +169,12 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
         break;
       case "add-blocker": {
         const number = typeof op.blockedBy === "number" ? op.blockedBy : refToNumber.get(op.blockedBy);
-        if (number === undefined) break;
-        // A blocker the plan creates in the same breath is open by construction;
-        // an existing one keeps the state the census gave it.
-        const state = byNumber.has(number) && !removed.has(number) ? "open" : "closed";
-        if (!entry.natives.some((ref) => ref.number === number)) {
-          entry.natives.push({ number, state });
-        }
+        if (number !== undefined) addNative(op.issue, number);
         break;
       }
+      case "unlink-blocker":
+        entry.natives = entry.natives.filter((ref) => ref.number !== op.blocker);
+        break;
       case "close":
         removed.add(op.issue);
         closed.push({ number: op.issue, title: entry.issue.title, body: entry.issue.body });
@@ -251,14 +273,18 @@ function newlyMalformed(before: Frontier, after: Frontier): string[] {
  * through, which is the thing the ordering exists to make safe. The frontier
  * reads GitHub, not the plan: between two writes it will happily offer a coder
  * a spec that has stopped being one, or a child created without its acceptance
- * criteria. So each prefix of `orderOps(plan)` is substituted and classified,
+ * criteria. So each prefix of `orderOps` is substituted and classified,
  * and a prefix that offers either is a refusal.
  *
  * It is a simulation of the WRITE ORDER, not of GitHub: a real apply can also
  * stop partway, and a prefix is exactly what it leaves behind when it does.
  */
-export function stepwiseRefusals(census: Census, plan: TriagePlan): string[] {
-  const steps = orderOps(plan);
+export function stepwiseRefusals(
+  census: Census,
+  plan: TriagePlan,
+  done: ReadonlySet<string> = new Set(),
+): string[] {
+  const steps = orderOps(plan, edgeFactsOf(census, done));
   const created = new Set(
     steps.flatMap(({ op }) => (op.op === "create-issue" && !isRefLabelOp(op) ? [op.ref] : [])),
   );
@@ -302,7 +328,7 @@ export function stepwiseRefusals(census: Census, plan: TriagePlan): string[] {
   return refusals;
 }
 
-export function simulate(census: Census, plan: TriagePlan): Simulation {
+export function simulate(census: Census, plan: TriagePlan, done: ReadonlySet<string> = new Set()): Simulation {
   const start = frontierOf(census);
   if ("error" in start) {
     // The frontier was ALREADY broken before this plan. Refusing here is still
@@ -317,7 +343,7 @@ export function simulate(census: Census, plan: TriagePlan): Simulation {
   }
   const before = start.frontier;
 
-  const after = frontierOf(substitute(census, plan));
+  const after = frontierOf(substitute(census, plan, done));
   if ("error" in after) {
     return { ok: false, refusals: [`the plan makes the frontier throw: ${after.error}`], before, after: null };
   }
@@ -345,7 +371,7 @@ export function simulate(census: Census, plan: TriagePlan): Simulation {
     }
   }
 
-  refusals.push(...stepwiseRefusals(census, plan));
+  refusals.push(...stepwiseRefusals(census, plan, done));
 
   if (refusals.length > 0) return { ok: false, refusals, before, after: null };
   return { ok: true, before, after: after.frontier, refusals: [] };
