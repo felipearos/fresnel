@@ -2843,6 +2843,29 @@ park_sweep() {
   return 0
 }
 
+# A backoff is armed, so the iteration left its PR waiting on something. When
+# that is a person's `hold` or an open issue or PR, park the ticket instead: the
+# loop takes other work and the sweep above wakes the ticket. Any other answer,
+# a crash or a timeout included, leaves the armed backoff to wait as it always
+# did. The coder's only: no other role's gate offers work beside its own PR.
+park_blocked_pr() {
+  [ -f .ralph/logs/backoff.json ] && [ "$INTAKE_GATE" = "frontier/frontier-gate.ts" ] || return 0
+  (
+    export_gate_secrets
+    exec timeout --kill-after=5s 300s bun "${RALPH_HOME}/claims/park-blocked-pr.ts" \
+      ${ITERATION_TICKET:+--ticket "$ITERATION_TICKET"}
+  ) 2>&1 | tee -a "$SUPERVISOR_LOG"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || return 0
+  # `other` drops the backoff and leaves the shared blocker, so the next gate
+  # is asked at once. The phases go too: a wake resumes the PR, not a phase.
+  bun "${RALPH_HOME}/loop/backoff.ts" settle --sigil other 2>/dev/null | tee -a "$SUPERVISOR_LOG"
+  rm -f .ralph/logs/backoff.json
+  if [ -n "$ITERATION_TICKET" ] && [ "$RALPH_ROLE_PHASES" = 1 ]; then
+    bun "${RALPH_HOME}/loop/phase.ts" clear --ticket "$ITERATION_TICKET" >/dev/null 2>> "$SUPERVISOR_LOG" || true
+  fi
+  return 0
+}
+
 # --- A gate that never reached a verdict ------------------------------------
 # The gate's exits are verdicts: 0 is work (or a control command, or an orphaned
 # supervisor), 1 is `--once`'s "nothing to do", and anything else means the gate
@@ -3915,6 +3938,7 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   # the next one's. The usage-limit branch above drops it before its continue.
   # A park hand-off `tracker.ts blocked` never read is dropped the same way.
   rm -f .ralph/logs/retry-blocker.json .ralph/logs/block-park.json
+  park_blocked_pr
   # DONE finishes the ticket's iteration, so its phases are over: the ledger
   # and the notes go, and a later claim of the same ticket starts from the top.
   if [ "$settled_as" = done ] && [ -n "$ITERATION_TICKET" ] && [ "$RALPH_ROLE_PHASES" = 1 ]; then

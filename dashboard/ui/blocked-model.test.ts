@@ -155,6 +155,11 @@ describe("parks", () => {
     expect(parkText(SPENT[2]![1], NOW)).toBe("park ran out: #700 to land never held");
   });
 
+  it("shows no time left on a hold, which never runs out", () => {
+    const held = { ...SPENT[0]![1], condition: { kind: "hold-lifted" as const }, expired: false, budgetUntil: "2036-01-01T00:00:00Z" };
+    expect(parkText(held, NOW)).toBe("parked: waiting for a person to take `hold` off the PR");
+  });
+
   it("words each condition kind", () => {
     const cases: [ParkCondition, string][] = [
       [{ kind: "reference", ref: "#123" }, "#123 to land"],
@@ -162,6 +167,7 @@ describe("parks", () => {
       [{ kind: "check", name: "deploy", on: "main" }, "check deploy green on main"],
       [{ kind: "step", check: "buildkite", step: "e2e" }, "buildkite step e2e green"],
       [{ kind: "label-removed", label: "needs-design" }, "label needs-design removed"],
+      [{ kind: "hold-lifted" }, "a person to take `hold` off the PR"],
     ];
     for (const [condition, text] of cases) expect(conditionText(condition)).toBe(text);
   });

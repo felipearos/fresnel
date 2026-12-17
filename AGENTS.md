@@ -75,7 +75,8 @@ folder by what it does; tests sit beside their sources.
   the agent pause a lease drains behind, #90), `claim-race.ts`,
   `resume-holder.ts` (whether another loop holds the ticket Resume work
   would put this loop back on, #281), the park and
-  blocker stores, and `gate-verdict-store.ts` (the verdict a holding gate
+  blocker stores, `park-blocked-pr.ts` (parks a PR that waits on a `hold` or on
+  an open issue, so its loop takes other work), and `gate-verdict-store.ts` (the verdict a holding gate
   waits on after an iteration refuted it, #771): leases and locks the loops on
   one host share (stored in git's common directory).
 - `tracker/` — the `Tracker` interface every issue read and write goes through

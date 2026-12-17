@@ -4,7 +4,8 @@
  *
  * Why it exists: #775, for #770. A ticket parked under `<loop>-blocked`
  * records in `claims/park-store.ts` what it waits on — a referenced PR or issue
- * closing, a check going green, a Buildkite step passing, a label coming off.
+ * closing, a check going green, a Buildkite step passing, a label coming off,
+ * a person's `hold` leaving the pull request.
  * Spending a model session to look at that is waste, so the supervisor asks
  * this module instead, and only a condition that holds wakes the ticket.
  *
@@ -19,7 +20,8 @@
  * worktree. Per park, at most once per RALPH_PARK_MIN_INTERVAL_SECONDS and
  * under a cap on every remote read (RALPH_PARK_SWEEP_READS, Buildkite's
  * included): a closed or claimed ticket, or one whose blocked label is gone,
- * drops its park; a park past its budget pages once; a held condition wakes.
+ * drops its park; a held condition wakes, however late; a park past its budget
+ * whose condition still does not hold pages once.
  * Its only writes are the store, `gh pr ready`, `tracker.ts label remove` and
  * the one escalation push.
  *
@@ -42,6 +44,7 @@ import {
   listStore,
   claimCheck,
   markChecked,
+  HOLD_LABEL,
   markEscalated,
   type Park,
   configuredParkStorePath,
@@ -64,6 +67,8 @@ export interface IssueLive {
 export interface PrDraft {
   state: "open" | "closed" | "merged";
   isDraft: boolean;
+  /** Its labels, or null when the read carried none that could be trusted. */
+  labels: string[] | null;
 }
 
 /**
@@ -78,7 +83,7 @@ export interface ParkReader extends ProbeReader {
   stepPassed: (check: string, step: string) => Promise<boolean | null>;
   /** The ticket's live state, labels and assignees, through the project's Tracker. */
   issueLive: (ticket: number) => Promise<IssueLive | null>;
-  /** A PR's state and draft flag. */
+  /** A PR's state, draft flag and labels. */
   prDraft: (pr: number) => Promise<PrDraft | null>;
 }
 
@@ -96,6 +101,7 @@ export async function evaluatePark(park: Park, reader: ParkReader, repo: string 
   // Shape errors are decided before any read, so they cost no request.
   if (condition.kind === "reference" && parseClearedBy(condition.ref, repo) === null) return "error";
   if (condition.kind === "check" && condition.on === "pr" && park.pr === null) return "error";
+  if (condition.kind === "hold-lifted" && park.pr === null) return "error";
   try {
     switch (condition.kind) {
       case "reference": {
@@ -119,6 +125,16 @@ export async function evaluatePark(park: Park, reader: ParkReader, repo: string 
         // another loop releasing it.
         const live = await reader.issueLive(park.ticket);
         return live !== null && !live.labels.includes(condition.label) ? "woke" : "waiting";
+      }
+      case "hold-lifted": {
+        const pr = await reader.prDraft(park.pr!);
+        if (pr === null) return "waiting";
+        // Merged by hand, hold or not: the ticket's own finish is what is left.
+        if (pr.state === "merged") return "woke";
+        // Closed without a merge is the person dropping the work, not handing
+        // it back: waking would put the ticket up to be built again.
+        if (pr.state === "closed" || pr.labels === null) return "waiting";
+        return pr.labels.some((label) => label.toLowerCase() === HOLD_LABEL) ? "waiting" : "woke";
       }
     }
   } catch {
@@ -178,7 +194,9 @@ export function defaultParkReader(env: Record<string, string | undefined>, cwd: 
         const merged = got.merged === true || (typeof got.merged_at === "string" && got.merged_at !== "");
         const state = merged ? "merged" : got.state === "closed" ? "closed" : got.state === "open" ? "open" : null;
         if (state === null) return null;
-        return { state, isDraft: got.draft === true };
+        const names = Array.isArray(got.labels) ? got.labels.map((label: unknown) => (label as { name?: unknown } | null)?.name) : null;
+        const labels = names !== null && names.every((name): name is string => typeof name === "string") ? names : null;
+        return { state, isDraft: got.draft === true, labels };
       }),
   };
 }
@@ -265,6 +283,7 @@ const conditionCost = (park: Park): number => {
     case "step": return READ_COST.stepPassed;
     // Answered from the ticket's labels, already read.
     case "label-removed": return 0;
+    case "hold-lifted": return READ_COST.prDraft;
   }
 };
 
@@ -384,12 +403,13 @@ export async function sweep(deps: SweepDeps): Promise<SweepTally> {
       continue;
     }
 
-    if (park.expired) {
-      if (park.escalatedAt !== null) {
-        tally.waiting += 1;
-        if (!(await mark(park))) raced(park, "marked checked");
-        continue;
-      }
+    // The ticket's labels are already read; a label-removed condition asks for them again.
+    const verdict = await evaluatePark(park, { ...reader, issueLive: async () => live }, repo);
+    if (counted.state.capped) break;
+
+    // Judged before the budget: a blocker that clears on the third day still
+    // hands its ticket back, whoever was paged on the second.
+    if (verdict !== "woke" && park.expired && park.escalatedAt === null) {
       // Stamped under the lock BEFORE the push: several loops sweep one
       // store, and only the one whose stamp lands pages.
       if (!(await withStore(storePath, (store) => markEscalated(store, park.ticket, park.since, deps.now())))) {
@@ -406,10 +426,6 @@ export async function sweep(deps: SweepDeps): Promise<SweepTally> {
       }
       continue;
     }
-
-    // The ticket's labels are already read; a label-removed condition asks for them again.
-    const verdict = await evaluatePark(park, { ...reader, issueLive: async () => live }, repo);
-    if (counted.state.capped) break;
 
     if (verdict !== "woke") {
       if (verdict === "error") {

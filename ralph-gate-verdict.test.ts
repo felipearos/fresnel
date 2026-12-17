@@ -290,6 +290,41 @@ describe('backing off a target that is not moving', () => {
     expect(written).toContain('--event backoff-exhausted --stop blocked');
   }, 30_000);
 
+  // loggd, 2026-12-13: a green PR that waits on somebody else's issue, with
+  // other tickets ready. The gate offers the PR until it is parked.
+  describe('a shepherd PR that waits on something no iteration can change', () => {
+    const WAITING = {
+      ...FAST,
+      RALPH_BACKOFF_BUDGET_SECONDS: '2',
+      FAKE_PR_VIEW: PR_VIEW,
+      FAKE_SIGIL: '<ralph>RETRY_LATER</ralph>',
+      FAKE_SESSION_BLOCKER: JSON.stringify({ key: 'ref:acme/app#4737', summary: 'the deploy host is down', clearedBy: '#4737' }),
+    };
+    const parks = (run: Run): string[] => run.argv.filter((line) => line.includes('claims/park-blocked-pr.ts'));
+
+    it('re-checks the same PR until the budget stops the loop, while it is not parked', () => {
+      const run = runSupervisor(scratchWorktree(), ['5'], { ...WAITING, FAKE_GATE_OUTPUT: SHEPHERD });
+      expect(turns(run)).toHaveLength(3);
+      expect(parks(run)).toHaveLength(3);
+      expect(records(run).join('\n')).toContain('--event backoff-exhausted --stop blocked');
+    }, 30_000);
+
+    it('asks the gate again at once when the PR was parked, with no wait and no backoff left', () => {
+      const work = scratchWorktree();
+      const run = runSupervisor(work, ['2'], { ...WAITING, FAKE_GATE_SEQUENCE: `${SHEPHERD}|${workAnswer('frontier ticket #8', { ticket: 8 })}`, FAKE_PARK_BLOCKED: '1' });
+      expect(turns(run)).toHaveLength(2);
+      expect(records(run).join('\n')).not.toContain('backoff-');
+      expect(run.stdout).toContain('iteration cap (2) reached');
+      expect(existsSync(join(work.root, '.ralph', 'logs', 'backoff.json'))).toBe(false);
+    }, 30_000);
+
+    it('never asks when no backoff is armed', () => {
+      const run = runSupervisor(scratchWorktree(), ['2'], { ...FAST, FAKE_PARK_BLOCKED: '1' });
+      expect(turns(run)).toHaveLength(2);
+      expect(parks(run)).toEqual([]);
+    });
+  });
+
   it('runs straight on while the shepherd PR keeps moving', () => {
     const run = runSupervisor(scratchWorktree(), ['3'], {
       ...FAST,

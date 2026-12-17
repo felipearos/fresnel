@@ -93,7 +93,11 @@ import {
   triageBuckets,
   useFrontierTracker,
 } from "./frontier/next-tasks";
-import { sweep } from "./claims/park-probe";
+import { parkBlockedPr } from "./claims/park-blocked-pr";
+import { type ParkReader, sweep } from "./claims/park-probe";
+import { decide } from "./frontier/frontier-gate";
+import type { PullRequest } from "./frontier/pull-requests";
+import type { BackoffState } from "./loop/backoff";
 import { listStore } from "./claims/park-store";
 import { fetchFromTracker, renderSpec } from "./review/issue-spec";
 import { main as trackerCli, type CliDeps } from "./tracker/tracker";
@@ -2427,6 +2431,154 @@ describe("a coder iteration on a Linear project", () => {
     // Offered again: the coder frontier's census picks it, and the claim lands.
     expect(await pickAndClaim(tracker, n)).toBe(n);
     expect(tracker.issues.get(n)!.labels).toEqual(["ready-for-agent", "ralph-wip"]);
+  });
+});
+
+/*
+ * loggd, 2026-12-13: PR #4729 was finished and waited on somebody else's issue,
+ * and its loop was sent back to it for a working day. Through the real gate
+ * decision, the park, the frontier census, the claim fence and the sweep, over
+ * one fake tracker and one list of pull requests.
+ */
+describe("a coder whose pull request waits on something it cannot change", () => {
+  const previousProject = process.env.RALPH_PROJECT;
+  beforeEach(() => {
+    process.env.RALPH_PROJECT = join(__dirname, "fixtures", "loggd");
+  });
+  afterEach(() => {
+    useFrontierTracker(null);
+    if (previousProject === undefined) delete process.env.RALPH_PROJECT;
+    else process.env.RALPH_PROJECT = previousProject;
+  });
+
+  const grouped = (group: string) => `## Parent\n\nAND-100\n\n## Staffing group\n\n${group}\n\n## Acceptance criteria\n\n- [ ] done\n`;
+
+  const world = () => {
+    const tracker = createFakeTracker({
+      kind: "linear",
+      key: "AND",
+      labels: ["ready-for-agent", "spec", "ralph-wip", "rafa-wip", "ralph-blocked"],
+      issues: [
+        { number: 100, title: "Spec", labels: ["spec"] },
+        { number: 101, title: "Import limits", body: grouped("imports"), labels: ["ready-for-agent", "ralph-wip"], parent: 100 },
+        { number: 102, title: "More imports", body: grouped("imports"), labels: ["ready-for-agent"], parent: 100 },
+        { number: 103, title: "Profiles", body: grouped("profiles"), labels: ["ready-for-agent"], parent: 100 },
+      ],
+    });
+    const pr: PullRequest & { labels: { name: string }[] } = { number: 900, isDraft: false, body: "🤖 ralph loop", labels: [], headRefName: "ralph/101-import-limits" };
+    const dir = mkdtempSync(join(tmpdir(), "ralph-e2e-parked-pr-"));
+    scratchRoots.push(dir);
+    const storePath = join(dir, "ralph-parks.json");
+    const file = join(dir, "block-park.json");
+    const blocker = { state: "open" as "open" | "closed" };
+    let branch: string | null = "ralph/101-import-limits";
+    const { run } = cli(tracker, () => ({ file, storePath, push: () => {}, env: {} }));
+
+    const reader: ParkReader = {
+      prChecks: async () => null,
+      baseChecks: async () => null,
+      stepPassed: async () => null,
+      prState: async () => null,
+      issueState: async () => blocker.state,
+      issueLive: async (n) => {
+        const issue = tracker.issues.get(n)!;
+        return { state: issue.state, labels: [...issue.labels], assignees: [...issue.assignees] };
+      },
+      prDraft: async () => ({ state: "open", isDraft: pr.isDraft, labels: pr.labels.map((label) => label.name) }),
+    };
+    const census = async () => {
+      const heads = [{ number: pr.number, headRefName: pr.headRefName ?? "", body: pr.body ?? "" }];
+      useFrontierTracker(tracker, "AND", async () => heads);
+      const inputs = await readKeyedFrontierInputs(tracker, { gh: async () => JSON.stringify(heads) });
+      return classify(buildTickets(inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs), [], {});
+    };
+    /** What the coder's gate tells the loop to do next. */
+    const gate = async () => {
+      const claims = [...tracker.issues.values()].filter((issue) => issue.labels.includes("ralph-wip")).map(({ number, title }) => ({ number, title }));
+      const pick = takeOneCandidates(await census())[0];
+      return decide({
+        prs: [pr],
+        claims,
+        pick: { ticket: pick?.number ?? null, title: pick?.title ?? null, claimed: false, obstructed: [] },
+        localRecovery: { branch, ahead: branch === null ? 0 : 1, dirty: false },
+      }).why;
+    };
+    /** The supervisor's step after an iteration that ended RETRY_LATER on `clearedBy`. */
+    const settle = (clearedBy: string | null) => {
+      const state: BackoffState = {
+        version: 1, reason: "external", pr: pr.number, fingerprint: "same", strikes: 1, waitedSeconds: 0, since: new Date().toISOString(),
+        blocker: { key: "ci:buildkite/app:migration-apply", summary: "the deploy host is down", clearedBy, shared: true },
+      };
+      return parkBlockedPr(state, null, {
+        loop: "ralph", repo: "acme/app", reader, parks: () => listStore(storePath), prs: () => [pr],
+        checkoutSafe: () => true,
+        detach: () => void (branch = null),
+        draft: () => void (pr.isDraft = true),
+        ready: () => void (pr.isDraft = false),
+        // The real `tracker.ts blocked` reads this file; the label swap is awaited by `parked` below.
+        block: (handOff) => void writeFileSync(file, JSON.stringify(handOff)),
+        notify: () => {},
+        log: () => {},
+      });
+    };
+    /** `settle`, with the block landing as the spawned CLI's would. */
+    const parked = async (clearedBy: string | null) => {
+      const result = await settle(clearedBy);
+      if (result.parked) expect(await run("blocked", "101")).toBe(0);
+      return result;
+    };
+    const sweepOnce = () =>
+      sweep({
+        storePath, reader, repo: "acme/app", readCap: 60, minIntervalSeconds: 0, now: () => new Date().toISOString(), log: () => {},
+        writer: {
+          prReady: () => void (pr.isDraft = false),
+          removeLabel: async (n, label) => void expect(await run("label", "remove", String(n), label)).toBe(0),
+          notify: () => { throw new Error("nobody is paged"); },
+        },
+      });
+    return { tracker, pr, blocker, storePath, census, gate, parked, sweepOnce };
+  };
+
+  it("is sent back to the same PR for as long as nothing can park it", async () => {
+    const w = world();
+    for (let wake = 0; wake < 3; wake += 1) {
+      expect(await w.gate()).toContain("PR #900 to shepherd");
+      expect(await w.parked(null)).toMatchObject({ parked: false });
+    }
+    // Ready work stood beside it the whole time.
+    expect(takeOneCandidates(await w.census()).map((ticket) => ticket.number)).toEqual([103]);
+  });
+
+  it.each([
+    ["the issue it waits on is open", "#4737", (w: ReturnType<typeof world>): void => { w.blocker.state = "closed"; }],
+    ["a person put hold on it", null, (w: ReturnType<typeof world>): void => { w.pr.labels = []; }],
+  ])("takes other work while %s, and resumes when that clears", async (_why, clearedBy, clear) => {
+    const w = world();
+    if (clearedBy === null) w.pr.labels = [{ name: "hold" }];
+    expect(await w.gate()).toContain("PR #900 to shepherd");
+    expect(await w.parked(clearedBy)).toMatchObject({ parked: true });
+
+    // The loop is offered the other group, never the parked ticket or its sibling.
+    expect(await w.gate()).toContain("frontier ticket #103");
+    const frontier = await w.census();
+    expect(takeOneCandidates(frontier).map((ticket) => ticket.number)).toEqual([103]);
+    const claim = (n: number, label: string) =>
+      claimByNumber(n, label, { readLive: readLiveIssue, claim: async (ticket, wip) => void (await w.tracker.claim(ticket, wip)) });
+    expect(await claim(101, "rafa-wip")).toMatchObject({ claimed: false });
+    expect(await claim(103, "ralph-wip")).toMatchObject({ claimed: true });
+
+    // Nothing changed yet: the sweep leaves the park, the PR and the label alone.
+    expect(await w.sweepOnce()).toMatchObject({ woke: 0, waiting: 1 });
+    expect(w.pr.isDraft).toBe(true);
+    if (clearedBy === null) expect(w.pr.labels).toEqual([{ name: "hold" }]);
+    expect(await w.gate()).toContain("#103");
+
+    clear(w);
+    expect(await w.sweepOnce()).toMatchObject({ woke: 1 });
+    expect(w.pr.isDraft).toBe(false);
+    expect(listStore(w.storePath)).toEqual([]);
+    expect(w.tracker.issues.get(101)!.labels).not.toContain("ralph-blocked");
+    expect(await w.gate()).toContain("PR #900 to shepherd");
   });
 });
 

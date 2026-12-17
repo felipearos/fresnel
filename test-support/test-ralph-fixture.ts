@@ -1109,6 +1109,12 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // here it only has to be called, and to be harmless however it ends.
     // REAL_PARK_SWEEP runs real bun on the scratch harness, which carries no
     // `claims/park-probe.ts` — a missing file; FAKE_PARK_SWEEP_CRASH dies on a signal.
+    // The park of a PR the iteration could not move, pinned by
+    // `claims/park-blocked-pr.test.ts`: FAKE_PARK_BLOCKED=1 parks it. Unset, it
+    // refuses, which is the backoff as it was.
+    '  *park-blocked-pr.ts)',
+    '    [ -n "${FAKE_PARK_BLOCKED:-}" ] && { echo "park-blocked-pr: parked"; exit 0; }',
+    '    echo "park-blocked-pr: not parked"; exit 1 ;;',
     '  *park-probe.ts)',
     `    [ -n "\${REAL_PARK_SWEEP:-}" ] && exec ${JSON.stringify(REAL_BUN)} "$@"`,
     '    [ -n "${FAKE_PARK_SWEEP_CRASH:-}" ] && kill -SEGV $$',

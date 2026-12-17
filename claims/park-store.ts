@@ -47,7 +47,14 @@ export type Condition =
   | { kind: "reference"; ref: string }
   | { kind: "check"; name: string; on: "pr" | "main" }
   | { kind: "step"; check: string; step: string }
-  | { kind: "label-removed"; label: string };
+  | { kind: "label-removed"; label: string }
+  | { kind: "hold-lifted" };
+
+/**
+ * The label a person puts on a pull request to stop its merge. Never taken off
+ * or added by the harness, which only waits for it to go.
+ */
+export const HOLD_LABEL = "hold";
 
 /**
  * Every condition kind, in order. A list beside the union because the
@@ -55,7 +62,7 @@ export type Condition =
  * `dashboard/contract-parity.test.ts` pins that copy to this one; the
  * `satisfies` keeps this list from naming a kind the union lacks.
  */
-export const CONDITION_KINDS = ["reference", "check", "step", "label-removed"] as const satisfies readonly Condition["kind"][];
+export const CONDITION_KINDS = ["reference", "check", "step", "label-removed", "hold-lifted"] as const satisfies readonly Condition["kind"][];
 
 export interface Park {
   ticket: number;
@@ -123,6 +130,7 @@ const FIELDS: Record<Condition["kind"], string[]> = {
   check: ["kind", "name", "on"],
   step: ["kind", "check", "step"],
   "label-removed": ["kind", "label"],
+  "hold-lifted": ["kind"],
 };
 
 /**
@@ -135,7 +143,7 @@ export function validateCondition(raw: unknown, pr: number | null): Condition | 
   if (!isRecord(raw)) return "the condition must be a JSON object";
   const kind = raw.kind;
   if (typeof kind !== "string" || !Object.hasOwn(FIELDS, kind)) {
-    return `unknown condition kind ${JSON.stringify(kind)}: expected reference, check, step or label-removed`;
+    return `unknown condition kind ${JSON.stringify(kind)}: expected reference, check, step, label-removed or hold-lifted`;
   }
   const allowed = FIELDS[kind as Condition["kind"]];
   const extra = Object.keys(raw).filter((key) => !allowed.includes(key));
@@ -169,6 +177,8 @@ export function validateCondition(raw: unknown, pr: number | null): Condition | 
       }
       return { kind: "label-removed", label };
     }
+    case "hold-lifted":
+      return pr === null ? "a hold-lifted condition needs the park's PR: pass --pr" : { kind: "hold-lifted" };
   }
 }
 
@@ -207,6 +217,10 @@ export function budgetHours(raw: string | undefined): number {
  * again is a new park, not a refresh: its budget restarts and the probe and
  * escalation marks are cleared, since they spoke of the old condition.
  * Throws on an invalid input, so a `withStore` around it writes nothing.
+ *
+ * A hold has no budget: a person set it and takes it off when they choose, so
+ * running out would page them about their own decision, and would hand the
+ * ticket to the triager's rescue.
  */
 export function park(store: Store, input: ParkInput, now: string, hours = DEFAULT_BUDGET_HOURS): Park {
   const valid = validateParkInput(input);
@@ -220,7 +234,7 @@ export function park(store: Store, input: ParkInput, now: string, hours = DEFAUL
     summary: valid.summary,
     since: now,
     lastChecked: null,
-    budgetUntil: new Date(Date.parse(now) + hours * 3_600_000).toISOString(),
+    budgetUntil: new Date(Date.parse(now) + (valid.condition.kind === "hold-lifted" ? MAX_BUDGET_HOURS : hours) * 3_600_000).toISOString(),
     escalatedAt: null,
   };
   store.parks[String(valid.ticket)] = record;

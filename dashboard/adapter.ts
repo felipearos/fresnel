@@ -1072,6 +1072,8 @@ function parkConditionOf(contract: string, path: string, value: unknown): ParkCo
       return { kind, check: string(contract, `${path}.check`, raw.check), step: string(contract, `${path}.step`, raw.step) };
     case "label-removed":
       return { kind, label: string(contract, `${path}.label`, raw.label) };
+    case "hold-lifted":
+      return { kind };
   }
 }
 

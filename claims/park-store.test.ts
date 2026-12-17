@@ -124,6 +124,7 @@ describe("validateCondition", () => {
     [{ kind: "check", name: " ci ", on: "pr" }, 3, { kind: "check", name: "ci", on: "pr" }],
     [{ kind: "step", check: "buildkite", step: "test" }, null, { kind: "step", check: "buildkite", step: "test" }],
     [{ kind: "label-removed", label: "rafa-blocked" }, null, { kind: "label-removed", label: "rafa-blocked" }],
+    [{ kind: "hold-lifted" }, 3, { kind: "hold-lifted" }],
   ];
   it.each(ok)("accepts %j (pr %s)", (raw, pr, expected) => {
     expect(validateCondition(raw, pr)).toEqual(expected);
@@ -151,6 +152,8 @@ describe("validateCondition", () => {
     [{ kind: "step", check: "", step: "test" }, null],
     [{ kind: "label-removed", label: "rafa-wip" }, null],
     [{ kind: "label-removed" }, null],
+    [{ kind: "hold-lifted" }, null],
+    [{ kind: "hold-lifted", label: "hold" }, 3],
   ];
   it.each(refused)("refuses %j (pr %s) with a reason", (raw, pr) => {
     expect(typeof validateCondition(raw, pr)).toBe("string");
