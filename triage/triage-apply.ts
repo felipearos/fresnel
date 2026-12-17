@@ -49,10 +49,10 @@ import { createTracker, TrackerUnavailableError, type Tracker } from "../tracker
 import { applySteps, restoreBodies, type ApplyIo, type IssueState } from "./apply";
 import { carriesOpMarker, opMarker } from "./body";
 import { applyKeyedPlan, type KeyedApplyResult } from "./keyed";
-import { ledgerPath } from "./ledger";
+import { doneOps, ledgerPath, readLedger } from "./ledger";
 import { orderOps } from "./order";
 import { parsePlan, type TriagePlan } from "./plan";
-import { simulate } from "./simulate";
+import { edgeFactsOf, simulate } from "./simulate";
 import { triageLimits, validatePlan, type DuplicateState } from "./validate";
 
 export const EXIT = {
@@ -278,6 +278,10 @@ async function main(argv: string[]): Promise<number> {
     { openCensusCut: census.openCensusCut },
   );
 
+  // Read once, so the cap, the simulation and the apply all derive the same
+  // native edges (#567).
+  const appliedOps = new Set(doneOps(readLedger(ledgerPath(plan.unit))).keys());
+
   const problems = validatePlan({
     plan,
     tickets,
@@ -294,6 +298,7 @@ async function main(argv: string[]): Promise<number> {
     coders: loopsWithRole("coder", config.roster),
     javLabels: javLabelsOf(config.roster),
     fullComments: commentReader,
+    appliedOps,
     fences,
     limits: triageLimits(),
     readRule: ruleReader(baseBranch),
@@ -301,10 +306,10 @@ async function main(argv: string[]): Promise<number> {
   });
   if (problems.length > 0) return refuse(problems, plan.unit, flags);
 
-  const simulation = simulate(census, plan);
+  const simulation = simulate(census, plan, appliedOps);
   if (!simulation.ok) return refuse(simulation.refusals, plan.unit, flags);
 
-  const steps = orderOps(plan);
+  const steps = orderOps(plan, edgeFactsOf(census, appliedOps));
   if (flags.dryRun) {
     return report(
       { unit: plan.unit, outcome: "dry-run", writes: 0, skipped: 0, refusals: [], created: {}, problem: null },

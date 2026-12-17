@@ -21,11 +21,11 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { LOGS_RELATIVE_DIR, projectRoot } from "../loop/paths";
-import type { TriageOp } from "./plan";
+import type { ApplyOp } from "./plan";
 
 export interface LedgerEntry {
   opId: string;
-  op: TriageOp["op"];
+  op: ApplyOp["op"];
   /** ISO 8601, as the process saw it; only ever read by a human. */
   at: string;
   /**

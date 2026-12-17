@@ -578,6 +578,13 @@ finish the plan instead of duplicating it, and every op but `create-issue` names
 its target by a real issue number — only `add-blocker`'s `blockedBy` may name a
 plan-local `ref`.
 
+The tool derives GitHub's native dependencies from `## Blocked by`: it links
+every open issue the section names after a `create-issue` or a `set-section`,
+and removes the native edge of a blocker a `set-section` drops. Write the
+section and no `add-blocker` for those edges; `add-blocker` is for one the
+section cannot name, such as a child this plan creates. Each derived link or
+removal counts towards `RALPH_TRIAGE_MAX_WRITES` like any other write.
+
 `outcome` is the marker's one-word record of what you did, and it is a closed set
 of five. Only `gave-up` is read by anything (twice on one unit and the intake
 stops offering it), so the other four are description — but they are a closed set,

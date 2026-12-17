@@ -98,8 +98,30 @@ export interface RefLabelOp {
   label: string;
 }
 
+/**
+ * A native `blocked by` edge to add, derived from a `## Blocked by` section.
+ *
+ * Like `RefLabelOp`, not something a plan may contain: `triage/edges.ts`
+ * derives it. A string `target` is a create-issue ref, because the child whose
+ * body names the blocker has no number until it is created.
+ */
+export interface LinkBlockerOp {
+  op: "link-blocker";
+  opId: string;
+  target: number | string;
+  blocker: number;
+}
+
+/** A native edge to take away: the section the plan rewrites no longer names `blocker`. */
+export interface UnlinkBlockerOp {
+  op: "unlink-blocker";
+  opId: string;
+  issue: number;
+  blocker: number;
+}
+
 /** What an apply executes: the plan's own ops plus the ones ordering derives. */
-export type ApplyOp = TriageOp | RefLabelOp;
+export type ApplyOp = TriageOp | RefLabelOp | LinkBlockerOp | UnlinkBlockerOp;
 
 /**
  * The `unblock` this plan makes for `issue`, or null.

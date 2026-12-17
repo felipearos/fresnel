@@ -583,3 +583,62 @@ describe("the CLI applies a rescue, in order", () => {
     expect(result.gh.filter((call) => WRITE.test(call))).toEqual([]);
   });
 });
+
+describe("the CLI derives the native blocker edges (#567)", () => {
+  const node = (number: number, body: string, labels: string[] = [], natives: number[] = []): unknown => ({
+    number,
+    title: `#${number}`,
+    body,
+    author: { login: "your-github-login" },
+    labels: { nodes: labels.map((name) => ({ name })) },
+    assignees: { nodes: [] },
+    comments: { nodes: [] },
+    blockedBy: {
+      totalCount: natives.length,
+      nodes: natives.map((blocker) => ({ number: blocker, state: "OPEN" })),
+    },
+  });
+  const world = (nodes: unknown[], env: Record<string, string> = {}) => ({
+    census: { data: { repository: { issues: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } },
+    labels: ["ready-for-agent", "spec"],
+    env: { RALPH_LOOP_NAME: "ralph", RALPH_TRIAGE_WRITE_SPACING_MS: "0", ...env },
+  });
+  const section = (body: string) => ({
+    op: "set-section",
+    opId: "s1",
+    issue: 12,
+    heading: "Blocked by",
+    mode: "replace",
+    body,
+  });
+  const planOf = (...ops: unknown[]) => ({ ...validShape, ops });
+  const writesOf = (result: Run): string[] => result.gh.filter((call) => WRITE.test(call));
+
+  it("edits the section, then posts the edge it names", () => {
+    const result = runCli(planOf(section("- #13")), [], world([node(12, "Work.\n"), node(13, "Work.\n")]));
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(EXIT.ok);
+    const writes = writesOf(result);
+    expect(writes[0]).toMatch(/^issue edit 12 --body /);
+    expect(writes[1]).toMatch(/^api --method POST repos\/\{owner\}\/\{repo\}\/issues\/12\/dependencies\/blocked_by /);
+  });
+
+  it("refuses, with zero writes, a removal that would put a container on READY NOW", () => {
+    const nodes = [node(12, "## Blocked by\n\n- #13\n", ["spec", "ready-for-agent"], [13]), node(13, "Work.\n")];
+    const unspec = planOf(section("None"), { op: "remove-label", opId: "r1", issue: 12, label: "spec" });
+    const result = runCli(unspec, [], world(nodes));
+    expect(result.stderr).toContain("puts spec #12");
+    expect(result.status).toBe(EXIT.refused);
+    expect(writesOf(result)).toEqual([]);
+  });
+
+  it("counts a derived edge in the dry run and against the cap, refusing with zero writes", () => {
+    const nodes = [node(12, "Work.\n"), node(13, "Work.\n")];
+    const dry = runCli(planOf(section("- #13")), ["--dry-run"], world(nodes));
+    expect(dry.stdout).toContain("would make 2 writes");
+    const capped = runCli(planOf(section("- #13")), [], world(nodes, { RALPH_TRIAGE_MAX_WRITES: "1" }));
+    expect(capped.status).toBe(EXIT.refused);
+    expect(capped.stderr).toContain("2 mutations exceeds RALPH_TRIAGE_MAX_WRITES (1)");
+    expect(writesOf(capped)).toEqual([]);
+  });
+});
