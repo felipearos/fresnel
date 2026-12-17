@@ -60,8 +60,8 @@ const syntheticNumbers = (census: Census, count: number): number[] => {
   return Array.from({ length: count }, (_, at) => highest + 1 + at);
 };
 
-/** What the edge derivation reads, off the census the simulation judges. */
-const edgeFactsOf = (census: Census, done: ReadonlySet<string>): EdgeFacts => ({
+/** What the edge derivation reads, off a census; the apply orders its steps by the same facts. */
+export const edgeFactsOf = (census: Pick<Census, "raw">, done: ReadonlySet<string>): EdgeFacts => ({
   bodies: new Map(census.raw.map((issue) => [issue.number, issue.body])),
   done,
 });

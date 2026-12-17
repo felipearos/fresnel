@@ -334,7 +334,7 @@ async function addDependency(
   op: ApplyOp["op"],
   context: ApplyContext,
 ): Promise<Outcome> {
-  const existing = await readDependencies(dependenciesPath(issue), "[.[].number]", context);
+  const existing = await readDependencies(issue, "[.[].number]", context);
   if (numbersIn(existing).includes(blocker)) {
     return { op, result: "skipped", detail: `#${issue} is already blocked by #${blocker}` };
   }
@@ -358,8 +358,7 @@ async function removeDependency(
   op: ApplyOp["op"],
   context: ApplyContext,
 ): Promise<Outcome> {
-  // A full page: the default of 30 could hide the edge on a second one.
-  const answer = await readDependencies(`${dependenciesPath(issue)}?per_page=100`, "[.[] | {number, id}]", context);
+  const answer = await readDependencies(issue, "[.[] | {number, id}]", context);
   const edges = dependencyRefsIn(answer);
   if (edges === null) throw new Error(`could not read the dependencies of #${issue} from ${answer.trim()}`);
   const absent: Outcome = { op, result: "skipped", detail: `#${issue} is not blocked by #${blocker}` };
@@ -375,10 +374,14 @@ async function removeDependency(
   return { op, result: "applied", detail: `#${issue} no longer blocked by #${blocker}` };
 }
 
-/** The dependency list read, its "this repository has none" failure told apart from every other. */
-async function readDependencies(path: string, jq: string, context: ApplyContext): Promise<string> {
+/**
+ * The dependency list read, its "this repository has none" failure told apart
+ * from every other. A full page: the default of 30 could hide an edge on a
+ * second one, which would then be posted again or never removed.
+ */
+async function readDependencies(issue: number, jq: string, context: ApplyContext): Promise<string> {
   try {
-    return (await run(context, ["api", path, "--jq", jq])).stdout;
+    return (await run(context, ["api", `${dependenciesPath(issue)}?per_page=100`, "--jq", jq])).stdout;
   } catch (error) {
     if (error instanceof RateLimited || !(error instanceof Error)) throw error;
     if (classifyDependencyFailure(error.message) === "fatal") throw error;
@@ -505,7 +508,7 @@ async function run(context: ApplyContext, args: string[]): Promise<GhResult> {
  * Labels and comments are deliberately NOT reverted — a label is visible and
  * harmless, and deleting a comment destroys the only trace of what happened.
  * Native blocker edges are not either: the section put back gates the ticket by
- * itself, and an edge too many shows on the issue page.
+ * itself, and an added edge that stays can only hold the ticket longer.
  */
 export async function restoreBodies(
   beforeImages: ReadonlyMap<number, string>,

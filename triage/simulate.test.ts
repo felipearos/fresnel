@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { RawIssue } from "../frontier/next-tasks";
 import type { TriageOp, TriagePlan } from "./plan";
-import { frontierOf, simulate, stepwiseRefusals, substitute, type Census } from "./simulate";
+import { orderOps } from "./order";
+import { edgeFactsOf, frontierOf, simulate, stepwiseRefusals, substitute, substituteOps, type Census } from "./simulate";
 
 const issue = (number: number, body: string, labels: string[] = [], title = `#${number}`): RawIssue => ({
   number,
@@ -381,6 +382,26 @@ describe("the derived native edges (#567)", () => {
 
   it("still counts a native edge the old section never named", () => {
     expect(refusalsOf(simulate(blocked(["spec", "ready-for-agent"], [12, 13]), unspec))).toEqual([]);
+  });
+
+  it("never offers a ticket repointed from a split unit to its child, whatever write it stops after", () => {
+    // #500 waits on #12, which is split. Its section goes to None and the
+    // child is added by ref, because the section cannot name it yet.
+    const start = blocked(["ready-for-agent"]);
+    const repoint = plan(
+      [
+        { op: "create-issue", opId: "n1", ref: "child", title: "Slice", body: "## Parent\n\n#12\n" },
+        section("None"),
+        { op: "add-blocker", opId: "b1", issue: 500, blockedBy: "child" },
+      ],
+      { unit: 12, outcome: "split" },
+    );
+    const steps = orderOps(repoint, edgeFactsOf(start, new Set())).map((step) => step.op);
+    expect(steps.map((op) => op.op)).toEqual(["create-issue", "unlink-blocker", "add-blocker", "set-section"]);
+    for (let taken = 0; taken <= steps.length; taken += 1) {
+      const after = frontierOf(substituteOps(start, steps.slice(0, taken)));
+      expect("frontier" in after && after.frontier.readyTasks.map((task) => task.number)).not.toContain(500);
+    }
   });
 
   it("refuses a split whose removal offers the unit between two writes", () => {

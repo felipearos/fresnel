@@ -3565,16 +3565,18 @@ The tool is the one place the rules live:
   `add-blocker` in the plan also names counts once.
 - **Derive the native edges.** A ticket's `## Blocked by` section also becomes
   GitHub's native dependency, with no `add-blocker` in the plan (#567). After a
-  `create-issue`, and after a `set-section` on `Blocked by`, the tool links each
-  open issue the resulting section names, read with the frontier's own parser.
-  A closed issue, a pull request, the ticket itself and a section that opens
-  with `None` add nothing. When a `set-section` drops a blocker the old section
-  named, its native edge is removed, before the body edit, so a crash in
-  between leaves the ticket gated. An edge the old section did not name, or
-  that the plan adds with `add-blocker`, is never removed. In a repository with
-  no dependency data (GitHub answers 404 or 410) the derived steps are skipped;
-  an explicit `add-blocker` still fails there. Linear and Jira projects write
-  no edges.
+  `create-issue`, and after a `set-section` on `Blocked by`, the tool links
+  each open issue the resulting section names, read with the frontier's own
+  parser. A closed issue, a pull request and the ticket itself add nothing, and
+  neither does anything in the section's opening paragraph when that opens with
+  `None` ("None. If #12 merges first, ..."); the frontier reads no blocker
+  there either, but does in what follows. When a `set-section` drops a blocker
+  the old section named, its native edge is removed, before the body edit, so a
+  crash in between leaves the ticket gated. An edge the old section did not
+  name, or that the plan adds with `add-blocker`, is never removed. In a
+  repository with no dependency data (GitHub answers 404 or 410) the derived
+  steps are skipped; an explicit `add-blocker` still fails there. Linear and
+  Jira projects write no edges.
 - **Simulate.** The plan's bodies, labels and edges, the derived ones included,
   are substituted into the census and the real `buildTickets`/`classify` run
   over the result. Refused if the frontier would throw, if a tree comes out
@@ -3585,7 +3587,8 @@ The tool is the one place the rules live:
 - **Order.** Children are created without `ready-for-agent`, the parent is
   demoted, structure and difficulty land, then the children are promoted, then
   the comment, then any close. Within the structure step, dropped native edges
-  go first and added ones last.
+  go first, then the plan's own `add-blocker`s, then the section edits, then
+  the derived links, so a ticket moved to a new blocker is never without one.
 - **Pace and replay.** One write at a time, `RALPH_TRIAGE_WRITE_SPACING_MS`
   (1500) apart; a 403 stops the apply and exits 75. Every op is logged to
   `.ralph/logs/triage-apply-<unit>.jsonl`, and comments, new issues and the

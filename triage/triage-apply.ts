@@ -52,7 +52,7 @@ import { applyKeyedPlan, type KeyedApplyResult } from "./keyed";
 import { doneOps, ledgerPath, readLedger } from "./ledger";
 import { orderOps } from "./order";
 import { parsePlan, type TriagePlan } from "./plan";
-import { simulate } from "./simulate";
+import { edgeFactsOf, simulate } from "./simulate";
 import { triageLimits, validatePlan, type DuplicateState } from "./validate";
 
 export const EXIT = {
@@ -309,10 +309,7 @@ async function main(argv: string[]): Promise<number> {
   const simulation = simulate(census, plan, appliedOps);
   if (!simulation.ok) return refuse(simulation.refusals, plan.unit, flags);
 
-  const steps = orderOps(plan, {
-    bodies: new Map(census.raw.map((issue) => [issue.number, issue.body])),
-    done: appliedOps,
-  });
+  const steps = orderOps(plan, edgeFactsOf(census, appliedOps));
   if (flags.dryRun) {
     return report(
       { unit: plan.unit, outcome: "dry-run", writes: 0, skipped: 0, refusals: [], created: {}, problem: null },

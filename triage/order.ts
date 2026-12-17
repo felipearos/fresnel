@@ -13,6 +13,7 @@
  *   create the children without `ready-for-agent`
  *   → give the parent `spec` and take its `ready-for-agent` away
  *   → take away the native blocker edges a rewritten section drops
+ *   → add the blockers the plan asks for by name
  *   → set staffing groups, parents and difficulty on the children
  *   → add the native blocker edges the sections name
  *   → make the children `ready-for-agent`
@@ -67,10 +68,18 @@ const NO_FACTS: EdgeFacts = { bodies: new Map(), done: new Set() };
  * where the other order would leave a stale edge no rerun can see. Links go
  * last, which is still before `ready`, so a child has its edge before a coder
  * can take it.
+ *
+ * The plan's own `add-blocker`s go between the removals and the section edits.
+ * A ticket repointed from #12 to a new child has its section set to `None` and
+ * the child added by `add-blocker`: section first, it would have no blocker at
+ * all between the two writes, and a coder could take it.
  */
 export function orderOps(plan: TriagePlan, facts: EdgeFacts = NO_FACTS): Step[] {
   const { removals, links } = deriveEdges(plan, facts);
-  const steps: Step[] = removals.map((op) => ({ phase: "structure", op }));
+  const steps: Step[] = [
+    ...removals,
+    ...plan.ops.filter((op) => op.op === "add-blocker"),
+  ].map((op): Step => ({ phase: "structure", op }));
   const deferred: Step[] = [];
 
   for (const op of plan.ops) {
@@ -89,6 +98,7 @@ export function orderOps(plan: TriagePlan, facts: EdgeFacts = NO_FACTS): Step[] 
       }
       continue;
     }
+    if (op.op === "add-blocker") continue;
     steps.push({ phase: phaseOf(op), op });
   }
 
@@ -104,8 +114,8 @@ export function orderOps(plan: TriagePlan, facts: EdgeFacts = NO_FACTS): Step[] 
  * creation and re-issues it, and derives the native blocker edges, so a plan of
  * exactly `RALPH_TRIAGE_MAX_WRITES` ops could make more writes than the cap
  * allows. The facts are required for that reason: without them the edges would
- * go uncounted. Counted through `orderOps`
- * itself rather than re-derived, so the two cannot drift.
+ * go uncounted. Counted through `orderOps` itself rather than re-derived, so
+ * the two cannot drift.
  */
 export const plannedWrites = (plan: TriagePlan, facts: EdgeFacts): number => orderOps(plan, facts).length;
 

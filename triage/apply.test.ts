@@ -248,7 +248,7 @@ describe("applySteps — idempotency", () => {
       stateOf(),
       (args) => {
         if (args[0] !== "api" || args.includes("--method")) return ok();
-        return args[1]?.endsWith("/dependencies/blocked_by") ? ok("[]") : ok("6320906609\n");
+        return args[1]?.includes("/dependencies/blocked_by") ? ok("[]") : ok("6320906609\n");
       },
     );
     const report = await applySteps(context);
@@ -278,7 +278,7 @@ describe("applySteps — idempotency", () => {
         if (args[1] === "list") return ok("[]");
         if (args[1] === "create") return ok("https://github.com/o/r/issues/412\n");
         if (args[0] !== "api" || args.includes("--method")) return ok();
-        if (args[1]?.endsWith("/dependencies/blocked_by")) return ok("[]");
+        if (args[1]?.includes("/dependencies/blocked_by")) return ok("[]");
         return args[1] === "repos/{owner}/{repo}/issues/412" ? ok("9000412\n") : ok("wrong-issue\n");
       },
     );
@@ -675,6 +675,14 @@ describe("applySteps — derived blocker edges", () => {
     const { calls } = await github.run([sectionOp("- #77")]);
     expect(calls.filter(isPost)).toEqual([postTo(100, 77)]);
     expect(calls.findIndex(isBodyEdit)).toBeLessThan(calls.findIndex(isPost));
+  });
+
+  it("reads a full page of edges, so one past the default 30 is not posted again", async () => {
+    const github = new FakeGitHub({ 77: "", 100: "" }, { 100: [77] });
+    const { calls } = await github.run([sectionOp("- #77")]);
+    expect(calls.filter(isListRead).map((args) => args[1])).toEqual([
+      "repos/{owner}/{repo}/issues/100/dependencies/blocked_by?per_page=100",
+    ]);
   });
 
   it("does not post a link GitHub already has", async () => {
