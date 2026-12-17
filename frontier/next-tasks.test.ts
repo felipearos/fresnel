@@ -209,6 +209,103 @@ describe('issueRefsUnderHeading', () => {
   });
 });
 
+// loggd#5117 said "None. If #4748 merges first, …" and was gated on #4748.
+describe.each([
+  ['LF', '\n'],
+  ['CRLF', '\r\n'],
+])('a Blocked by section that opens with None (#567), %s', (name, eol) => {
+  const under = (heading: string, text: string): string =>
+    `## ${heading}\n\n${text}\n\n## Acceptance criteria\n\n- [ ] closes #300\n`.replace(/\n/g, eol);
+
+  it.each([
+    'None',
+    '- None',
+    '1. None',
+    '**None**.',
+    '**None.** See #12',
+    '_None_',
+    'None — can start immediately',
+    'None - see #12',
+    'None. If #12 merges first, check the status read',
+    'none (see #12)',
+    'None. If the status read\nchanges in #12, check it',
+  ])('reads no blocker from %j', (text) => {
+    expect(readRefsUnderHeading(under('Blocked by', text), 'Blocked by')).toEqual({
+      refs: [],
+      dropped: [],
+    });
+  });
+
+  it.each([
+    ['- #12', [12]],
+    ['- #12: reason', [12]],
+    ['None of these: #12', [12]],
+    ['**None** of these: #12', [12]],
+    ['Nonetheless #12', [12]],
+    ['None\n\n- #12', [12]],
+    ['None\n \t\n- #12', [12]],
+    ['None\n\nBlocked by #12', [12]],
+    ['- None\n- #12', [12]],
+    ['None. See #11\n\n- #12', [12]],
+    ['None\n\n- #9, #10', [9, 10]],
+  ])('still reads the blockers of %j', (text, refs) => {
+    expect(issueRefsUnderHeading(under('Blocked by', text), 'Blocked by')).toEqual(refs);
+  });
+
+  it('drops and warns about only the foreign references after the None paragraph', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const inside = `none-inside-${name.toLowerCase()}`;
+    const after = `none-after-${name.toLowerCase()}`;
+    useOwnRepository('acme/widgets');
+    try {
+      const body = under('Blocked by', `None. See example-org/${inside}#15\n\n- example-org/${after}#16`);
+      expect(readRefsUnderHeading(body, 'Blocked by')).toEqual({
+        refs: [],
+        dropped: [
+          {
+            heading: 'Blocked by',
+            reference: `example-org/${after}#16`,
+            reason: 'not an issue of acme/widgets',
+          },
+        ],
+      });
+      expect(error.mock.calls).toHaveLength(1);
+      expect(String(error.mock.calls[0]![0])).toContain(after);
+    } finally {
+      useOwnRepository(null);
+      error.mockRestore();
+    }
+  });
+
+  it('applies to a keyed tracker too', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    useReferenceKey('ACME');
+    try {
+      const body = under('Blocked by', `None. See ACME-11 and IN${name}-15\n\n- ACME-12\n- OUT${name}-16`);
+      expect(readRefsUnderHeading(body, 'Blocked by')).toEqual({
+        refs: [12],
+        dropped: [
+          { heading: 'Blocked by', reference: `OUT${name}-16`, reason: 'not a ticket of ACME' },
+        ],
+      });
+      expect(error.mock.calls).toHaveLength(1);
+      expect(String(error.mock.calls[0]![0])).toContain(`OUT${name}-16`);
+    } finally {
+      useReferenceKey(null);
+      error.mockRestore();
+    }
+  });
+
+  it('leaves Parent and the plan fences as they were', () => {
+    expect(issueRefsUnderHeading(under('Parent', 'None. See #12'), 'Parent')).toEqual([12]);
+    expect(
+      issueRefsUnderHeading(under('Out of scope — never pick', 'None. #12'), 'Out of scope', {
+        prefix: true,
+      }),
+    ).toEqual([12]);
+  });
+});
+
 describe('cross-repository references (#22)', () => {
   // Moved tickets cite another repository's numbers; bound to ours, each one
   // would one day gate on (or count as progress from) an unrelated issue.

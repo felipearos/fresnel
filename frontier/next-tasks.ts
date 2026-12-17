@@ -605,6 +605,35 @@ export interface DroppedReference {
 }
 
 /**
+ * A line that says "None" and means it: the word alone or closed off by
+ * punctuation, behind a list marker or in emphasis. `None of these: #12` is a
+ * sentence about #12, so a plain word after it does not count.
+ */
+const OPENING_NONE =
+  /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(\*{1,3}|_{1,3}|)none\1?\s*(?:$|[.,;:(\u2013\u2014-])/i;
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])(?:\s|$)/;
+
+/**
+ * A `## Blocked by` section without the paragraph that opens it with "None":
+ * "None. If #4748 merges first, check the status read" names a ticket and
+ * declares no blocker, and reading it as an edge gated loggd#5117 on #4748.
+ *
+ * The exemption stops at the paragraph (a blank line or the next list item)
+ * because a later blocker is still real: appending to a section that says
+ * `None` (`applySection`, triage/body.ts) writes `None`, a blank line and the
+ * new text, and that ticket must stay gated.
+ */
+function withoutOpeningNone(section: string): string {
+  const lines = section.split("\n");
+  const start = lines.findIndex((line) => line.trim() !== "");
+  if (start === -1 || !OPENING_NONE.test(lines[start]!)) return section;
+  const end = lines.findIndex(
+    (line, index) => index > start && (line.trim() === "" || LIST_ITEM.test(line)),
+  );
+  return end === -1 ? "" : lines.slice(end).join("\n");
+}
+
+/**
  * `issueRefsUnderHeading`, plus the references in the section it dropped.
  * The stderr warning stays once per reference per process, but `dropped` is
  * this body's own: every call returns every drop in the section, so a caller
@@ -619,7 +648,9 @@ export function readRefsUnderHeading(
   const tail = options.prefix === true ? ".*" : "\\s*";
   const section = body.split(new RegExp(`^##\\s+${escaped}${tail}$`, "im"))[1];
   if (!section) return { refs: [], dropped: [] };
-  const untilNextHeading = section.split(/^##\s+/m)[0] ?? "";
+  const wholeSection = section.split(/^##\s+/m)[0] ?? "";
+  const untilNextHeading =
+    heading === "Blocked by" ? withoutOpeningNone(wholeSection) : wholeSection;
   const dropped: DroppedReference[] = [];
   const drop = (reference: string, reason: string): void => {
     if (dropped.some((d) => d.reference === reference)) return;
