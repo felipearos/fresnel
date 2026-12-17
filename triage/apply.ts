@@ -240,6 +240,13 @@ async function perform(op: ApplyOp, context: ApplyContext, report: ApplyReport):
       return { op: op.op, result: "applied", detail: `#${op.issue} blocked by #${blocker}` };
     }
 
+    // Derived by `edges.ts`, and unreachable until the caller hands `orderOps`
+    // its facts. The next slice of #567 writes them; until then a throw is
+    // better than a ledger line for an edge nobody made.
+    case "link-blocker":
+    case "unlink-blocker":
+      throw new Error(`triage op "${op.op}" is not applied yet (#567)`);
+
     case "close": {
       const state = await run(context, ["issue", "view", String(op.issue), "--json", "state", "--jq", ".state"]);
       if (state.stdout.trim() === "CLOSED") {

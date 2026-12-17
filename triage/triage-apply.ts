@@ -49,7 +49,7 @@ import { createTracker, TrackerUnavailableError, type Tracker } from "../tracker
 import { applySteps, restoreBodies, type ApplyIo, type IssueState } from "./apply";
 import { carriesOpMarker, opMarker } from "./body";
 import { applyKeyedPlan, type KeyedApplyResult } from "./keyed";
-import { ledgerPath } from "./ledger";
+import { doneOps, ledgerPath, readLedger } from "./ledger";
 import { orderOps } from "./order";
 import { parsePlan, type TriagePlan } from "./plan";
 import { simulate } from "./simulate";
@@ -294,6 +294,7 @@ async function main(argv: string[]): Promise<number> {
     coders: loopsWithRole("coder", config.roster),
     javLabels: javLabelsOf(config.roster),
     fullComments: commentReader,
+    appliedOps: new Set(doneOps(readLedger(ledgerPath(plan.unit))).keys()),
     fences,
     limits: triageLimits(),
     readRule: ruleReader(baseBranch),

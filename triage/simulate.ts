@@ -122,6 +122,9 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
       continue;
     }
     if (op.op === "create-issue") continue;
+    // The derived native edges (`edges.ts`) change nothing here yet: the prose
+    // section they come from already gates the ticket in this census.
+    if (op.op === "link-blocker" || op.op === "unlink-blocker") continue;
     const entry = byNumber.get(op.issue);
     if (entry === undefined) continue;
     switch (op.op) {

@@ -59,6 +59,8 @@ const context = (
   // census tail. Wired to the fixture's own tickets so the rescue suite runs
   // the path `triage/triage-apply.ts` takes rather than a fallback.
   fullComments: (issue) => overrides.tickets?.get(issue)?.comments ?? null,
+  // No ledger: every plan here is a first run unless a test says otherwise.
+  appliedOps: new Set<string>(),
   ...overrides,
 });
 
@@ -412,6 +414,56 @@ describe("validatePlan — limits", () => {
     ];
     const problems = validatePlan(context({ plan: plan(ops), limits: { maxWrites: 2, maxNewIssues: 6, unblockDays: 7 } }));
     expect(problems[0]).toContain("3 mutations exceeds RALPH_TRIAGE_MAX_WRITES (2)");
+  });
+
+  describe("with derived blocker edges", () => {
+    const tickets = new Map([
+      [12, ticket({ body: "## Blocked by\n\n- #13\n" })],
+      [13, ticket({ number: 13 })],
+      [14, ticket({ number: 14 })],
+    ]);
+    const blockedBy = (body: string, mode: "replace" | "append" = "replace"): TriageOp => ({
+      op: "set-section",
+      opId: "s1",
+      issue: 12,
+      heading: "Blocked by",
+      mode,
+      body,
+    });
+    const capped = (ops: TriageOp[], maxWrites: number, over: Partial<ValidationContext> = {}): string[] =>
+      validatePlan(
+        context({ plan: plan(ops), tickets, limits: { maxWrites, maxNewIssues: 6, unblockDays: 7 }, ...over }),
+      );
+
+    it("refuses a plan only a derived link puts over the cap", () => {
+      const ops: TriageOp[] = [
+        { op: "create-issue", opId: "n1", ref: "child", title: "t", body: "## Blocked by\n\n- #14\n" },
+      ];
+      expect(capped(ops, 1)).toEqual(["plan: 2 mutations exceeds RALPH_TRIAGE_MAX_WRITES (1)"]);
+      expect(capped(ops, 2)).toEqual([]);
+    });
+
+    it("refuses a plan only a derived removal puts over the cap", () => {
+      expect(capped([blockedBy("None")], 1)).toEqual(["plan: 2 mutations exceeds RALPH_TRIAGE_MAX_WRITES (1)"]);
+      expect(capped([blockedBy("None")], 2)).toEqual([]);
+    });
+
+    it("counts an edge the plan also names in an add-blocker once", () => {
+      const ops: TriageOp[] = [
+        blockedBy("- #13\n- #14"),
+        { op: "add-blocker", opId: "b1", issue: 12, blockedBy: 14 },
+      ];
+      // The section, the explicit #14, and the derived #13.
+      expect(capped(ops, 2)).toEqual(["plan: 3 mutations exceeds RALPH_TRIAGE_MAX_WRITES (2)"]);
+      expect(capped(ops, 3)).toEqual([]);
+    });
+
+    it("counts no removal once the ledger says the section was applied", () => {
+      // A first run: the section, a link to #14 and a removal of #13. A rerun
+      // reads #13 as a later edit: the section and a link to #13.
+      expect(capped([blockedBy("- #14")], 2)).toEqual(["plan: 3 mutations exceeds RALPH_TRIAGE_MAX_WRITES (2)"]);
+      expect(capped([blockedBy("- #14")], 2, { appliedOps: new Set(["s1"]) })).toEqual([]);
+    });
   });
 
   it("refuses more creations than the new-issue cap", () => {

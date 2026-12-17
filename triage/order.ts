@@ -12,18 +12,25 @@
  *
  *   create the children without `ready-for-agent`
  *   → give the parent `spec` and take its `ready-for-agent` away
+ *   → take away the native blocker edges a rewritten section drops
  *   → set staffing groups, parents and difficulty on the children
+ *   → add the native blocker edges the sections name
  *   → make the children `ready-for-agent`
  *   → comment, linking them
  *   → lift a coder's block, if the plan rescues one
  *   → close what the plan closes
  *
- * Ordering is a pure rearrangement plus ONE rewrite: a `ready-for-agent` a
- * `create-issue` asks for is lifted out of the creation and re-issued as a
- * deferred label op, because "create it, then make it ready" is not something
- * a single `gh issue create` can express.
+ * Ordering is a pure rearrangement plus two derivations:
+ *
+ * - a `ready-for-agent` a `create-issue` asks for is lifted out of the creation
+ *   and re-issued as a deferred label op, because "create it, then make it
+ *   ready" is not something a single `gh issue create` can express;
+ * - the native `blocked by` edges a `## Blocked by` section implies become
+ *   steps of their own (`triage/edges.ts`), because the prose never reached
+ *   GitHub's dependency graph by itself (#567).
  */
 import { READY_LABEL, SPEC_LABEL } from "../frontier/next-tasks";
+import { deriveEdges, type EdgeFacts } from "./edges";
 import type { ApplyOp, TriageOp, TriagePlan } from "./plan";
 
 export const PHASES = [
@@ -43,6 +50,9 @@ export interface Step {
   op: ApplyOp;
 }
 
+/** Nothing known of the census or the ledger, so no edge can be derived. */
+const NO_FACTS: EdgeFacts = { bodies: new Map(), done: new Set() };
+
 /**
  * The plan's ops as ordered steps.
  *
@@ -50,9 +60,17 @@ export interface Step {
  * lists its children in a deliberate sequence keeps it. The deferred
  * `ready-for-agent` ops sort last within `ready` by construction, since they
  * are appended as the creations are walked.
+ *
+ * The derived edges sit at the two ends of `structure`. Removals go first: a
+ * crash between a removal and the body edit leaves the OLD section, so the
+ * ticket stays gated by its prose and a rerun computes the same removal again,
+ * where the other order would leave a stale edge no rerun can see. Links go
+ * last, which is still before `ready`, so a child has its edge before a coder
+ * can take it.
  */
-export function orderOps(plan: TriagePlan): Step[] {
-  const steps: Step[] = [];
+export function orderOps(plan: TriagePlan, facts: EdgeFacts = NO_FACTS): Step[] {
+  const { removals, links } = deriveEdges(plan, facts);
+  const steps: Step[] = removals.map((op) => ({ phase: "structure", op }));
   const deferred: Step[] = [];
 
   for (const op of plan.ops) {
@@ -74,6 +92,7 @@ export function orderOps(plan: TriagePlan): Step[] {
     steps.push({ phase: phaseOf(op), op });
   }
 
+  steps.push(...links.map((op): Step => ({ phase: "structure", op })));
   steps.push(...deferred);
   return PHASES.flatMap((phase) => steps.filter((step) => step.phase === phase));
 }
@@ -82,11 +101,13 @@ export function orderOps(plan: TriagePlan): Step[] {
  * How many GitHub writes the plan really asks for.
  *
  * Not `plan.ops.length`: ordering lifts a child's `ready-for-agent` out of its
- * creation and re-issues it, so a plan of exactly `RALPH_TRIAGE_MAX_WRITES` ops
- * would make one more write than the cap allows. Counted through `orderOps`
+ * creation and re-issues it, and derives the native blocker edges, so a plan of
+ * exactly `RALPH_TRIAGE_MAX_WRITES` ops could make more writes than the cap
+ * allows. The facts are required for that reason: without them the edges would
+ * go uncounted. Counted through `orderOps`
  * itself rather than re-derived, so the two cannot drift.
  */
-export const plannedWrites = (plan: TriagePlan): number => orderOps(plan).length;
+export const plannedWrites = (plan: TriagePlan, facts: EdgeFacts): number => orderOps(plan, facts).length;
 
 function phaseOf(op: Exclude<TriageOp, { op: "create-issue" }>): Phase {
   switch (op.op) {
