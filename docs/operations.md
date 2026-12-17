@@ -2847,6 +2847,24 @@ supervisor then backs off with no model turn: `RALPH_BACKOFF_BASE_SECONDS`
 waited `RALPH_BACKOFF_BUDGET_SECONDS` (21600) it stops as blocked for a human.
 A restart clears the backoff. See `loop/backoff.ts`.
 
+A coder does not wait out that backoff when the end of the wait is something a
+probe can see. Once the backoff is armed the supervisor runs
+`claims/park-blocked-pr.ts`, which parks the PR's ticket if the PR carries
+`hold`, or if the blocker's `clearedBy` names an issue or PR that is open. The
+PR becomes a draft, the checkout leaves its branch, the claim becomes
+`<loop>-blocked`, and the loop asks the gate for other work. The open PR still
+keeps other loops off the ticket and its staffing group. The park sweep wakes
+the ticket when `hold` comes off or the reference closes: it readies the PR and
+drops the label, and the loop shepherds it before any new work.
+
+- `hold` is a person's stop. The harness never adds or removes it, a park on it
+  has no budget, and a PR closed while held stays parked until a person takes
+  the `-blocked` label off.
+- One loop carries at most three parked PRs (`MAX_PARKED_PRS`). Past that, and
+  whenever anything is unsure (an unreadable PR, unpushed commits, an assigned
+  ticket, a blocker with no reference), it backs off as above.
+- A park past its 48 hours pages once and still wakes when its condition holds.
+
 When two or more loops back off on one shared blocker (a `ci:<check>:<step>` or
 `ref:<owner/repo#n>` key, escalated once on the host's blocker store), the wait
 is shared: the interval holds at the ceiling, the budget runs from the

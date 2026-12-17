@@ -560,6 +560,7 @@ describe("the frontier read", () => {
         { kind: "reference", ref: "felipearos/ralph#776" },
         { kind: "step", check: "buildkite/ci", step: "visual" },
         { kind: "label-removed", label: "needs-design" },
+        { kind: "hold-lifted" },
       ]) {
         const view = narrowFrontier({ ...empty, stuckReasons: [{ ...other, park: { ...park, condition } }] });
         expect(view.stuckReasons[0]?.park?.condition).toEqual(condition);

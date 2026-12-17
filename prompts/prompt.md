@@ -256,14 +256,27 @@ If the done label is absent, resume step 7's post-merge cleanup before detaching
    starts the next iteration at once. Journal what is blocked and what will
    show that it has cleared, name the blocker for the supervisor (below),
    leave the claim, and end with `<ralph>RETRY_LATER</ralph>`. The supervisor
-   then waits with no model, on a growing interval, watching the PR so a
-   change wakes it early, and a fresh iteration re-checks. It stops for a
-   human only once its backoff budget is spent.
+   then parks the PR when the blocker is one it can watch: the PR becomes a
+   draft, the ticket is blocked until the issue or PR in `clearedBy` closes,
+   and the next iteration takes other work. Otherwise it waits with no model,
+   on a growing interval, watching the PR so a change wakes it early, and a
+   fresh iteration re-checks. It stops for a human only once its backoff
+   budget is spent.
+
+   A `hold` label on the PR is the same case: a person stopped this merge. The
+   loops and their operator can share one GitHub login, so every `hold` is a
+   person's, whatever the timeline or an older note says: never take it off,
+   and never add one to make a PR wait, unless the ticket itself asks for it.
+   Naming the blocker is enough. Do not re-run CI, push or enqueue. End with
+   `<ralph>RETRY_LATER</ralph>`; the supervisor parks the PR until the label
+   is gone.
 
    Naming the blocker is one file, `.ralph/logs/retry-blocker.json`:
    `{"key": "…", "summary": "…", "clearedBy": "…"}`. `summary` is the one
    line a human reads. `clearedBy` is the PR or ticket that will clear it, as
-   `#<n>` in this repository or `<owner>/<repo>#<n>`, or `null`. `key` is
+   `#<n>` in this repository or `<owner>/<repo>#<n>`, or `null`. Name it
+   whenever there is one, never the PR itself: it is what frees this loop for
+   other work. `key` is
    what lets the supervisor see two loops waiting on one cause, so it takes
    one of two forms: `ci:<check>:<step>` — the required check and the job or
    step inside it as `ci-log.ts` prints it, e.g.
@@ -1314,7 +1327,7 @@ before clearing the claim.
 ticket waits on something a probe can read without a model, name it as a wake
 condition and the ticket is **parked**: a model-free sweep watches it, wakes it
 when the condition holds, and pages a person only if it has not after its
-budget (48h by default). The four kinds, and nothing else:
+budget (48h by default). The five kinds, and nothing else:
 
 - `{"kind":"reference","ref":"#<m>"}` (or `"owner/repo#<m>"`) — a PR or issue
   that closes or merges, e.g. the PR whose merge this ticket needs;
@@ -1325,14 +1338,16 @@ budget (48h by default). The four kinds, and nothing else:
   for a GitHub Actions job park on `{"kind":"check","name":"<check>","on":"pr"}`
   instead;
 - `{"kind":"label-removed","label":"<loop>-blocked"}` — a person taking a
-  `-blocked` label off, the one way to wait on a person's decision.
+  `-blocked` label off, the one way to wait on a person's decision;
+- `{"kind":"hold-lifted"}` — a person taking `hold` off this ticket's PR. It
+  has no budget and pages nobody.
 
 **"No condition I can name" is an allowed answer, and the usual one** — an
 ambiguous spec, a red you cannot explain, anything only a person can judge.
 Then write no file, push `high` below, and the ticket blocks exactly as it
 always has. Never invent a condition to downgrade the page.
 
-With a condition, validate it first (`--pr` is required for `"on":"pr"`):
+With a condition, validate it first (`--pr` is required for `"on":"pr"` and `hold-lifted`):
 
 ```bash
 bun "$RALPH_HOME/claims/park-store.ts" check --condition '<condition json>' [--pr <pr>]

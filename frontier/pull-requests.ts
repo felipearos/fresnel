@@ -67,7 +67,7 @@ export function adoptedBy(pr: PullRequest, loop: LoopName): string | null {
  * `adoptedBy`: an absent, non-array or malformed `labels` means "not labelled"
  * and never throws, since this too sits on the supervisor's gate path.
  */
-function hasLabel(pr: PullRequest, name: string): boolean {
+export function hasLabel(pr: PullRequest, name: string): boolean {
   const labels = pr.labels;
   if (!Array.isArray(labels)) return false;
   return labels.some((label) => {

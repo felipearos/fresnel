@@ -833,7 +833,7 @@ function parksOf(ago: (ms: number) => string, ahead: (ms: number) => string): Re
   });
   return {
     4138: park("bo", 7096, "the doctor's fix for the flaky import test to land", { kind: "check", name: "test", on: "main" }, 180, 300),
-    4096: park("cleo", 7096, "the security review check on the PR", { kind: "check", name: "security-review", on: "pr" }, 95, 85),
+    4096: park("cleo", 7096, "PR #7096 waits on the `hold` label, until a person takes it off", { kind: "hold-lifted" }, 95, 5_256_000),
     4130: park("hal", null, "the infrastructure ticket in the other tracker", { kind: "reference", ref: "OPS-212" }, 2400, 1900),
     4097: park("kai", 7097, "the deploy step of the release check", { kind: "step", check: "release", step: "deploy-staging" }, 500, -120, 115),
     4094: park("hal", 7094, "a person applying the migration and removing the label", { kind: "label-removed", label: "needs-migration" }, 420, 1020),
@@ -845,7 +845,7 @@ function stuckReasonsOf(ago: (ms: number) => string, ahead: (ms: number) => stri
   return [
     { ...ticket(4094), kind: "migration", reason: "waits on a person applying migrations/0042_audit_log.sql", pr: 7094, migration: "migrations/0042_audit_log.sql", at: ago(7 * HOUR), park: parks[4094]! },
     { ...ticket(4138), kind: "ci-flake", reason: "parked on a flaky test: e2e/import.spec.ts > imports 10 000 rows", pr: 7096, migration: null, at: ago(3 * HOUR), park: parks[4138]! },
-    { ...ticket(4096), kind: "other", reason: "the security review check has not reported", pr: 7096, migration: null, at: ago(95 * MINUTE), park: parks[4096]! },
+    { ...ticket(4096), kind: "other", reason: "PR #7096 waits on the `hold` label, until a person takes it off", pr: 7096, migration: null, at: ago(95 * MINUTE), park: parks[4096]! },
     { ...ticket(4097), kind: "other", reason: "the staging deploy step never ran", pr: 7097, migration: null, at: ago(500 * MINUTE), park: parks[4097]! },
     { ...ticket(4130), kind: "other", reason: "blocked on the infrastructure team's bucket (OPS-212)", pr: null, migration: null, at: ago(40 * HOUR), park: parks[4130]! },
     { ...ticket(4095), kind: "other", reason: "the provider's sandbox key is missing from the secrets manager", pr: null, migration: null, at: ago(205 * MINUTE), park: null },

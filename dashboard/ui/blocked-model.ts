@@ -108,6 +108,8 @@ export function conditionText(condition: ParkCondition): string {
       return `${condition.check} step ${condition.step} green`;
     case "label-removed":
       return `label ${condition.label} removed`;
+    case "hold-lifted":
+      return "a person to take `hold` off the PR";
   }
 }
 
@@ -132,6 +134,8 @@ function remaining(ms: number): string {
  * on.
  */
 export function parkText(park: ParkReason, nowMs: number): string {
+  // A hold never runs out, so it has no time left to show.
+  if (park.condition.kind === "hold-lifted") return `parked: waiting for ${conditionText(park.condition)}`;
   if (parkLive(park, nowMs)) {
     return `parked: waiting for ${park.summary} · ${remaining(Date.parse(park.budgetUntil) - nowMs)} left`;
   }

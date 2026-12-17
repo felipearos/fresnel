@@ -152,6 +152,28 @@ describe("evaluatePark: step", () => {
   });
 });
 
+describe("evaluatePark: hold-lifted", () => {
+  const held = park({ kind: "hold-lifted" });
+  const pr = (over: object) => reader({ prDraft: async () => ({ state: "open" as const, isDraft: true, labels: ["hold"], ...over }) });
+
+  it("wakes once the label is off the open PR, and not before", async () => {
+    expect(await evaluatePark(held, pr({}), REPO)).toBe("waiting");
+    expect(await evaluatePark(held, pr({ labels: ["Hold", "x"] }), REPO)).toBe("waiting");
+    expect(await evaluatePark(held, pr({ labels: ["x"] }), REPO)).toBe("woke");
+  });
+
+  it("wakes on a PR merged by hand, and stays parked on one closed without a merge", async () => {
+    expect(await evaluatePark(held, pr({ state: "merged" }), REPO)).toBe("woke");
+    expect(await evaluatePark(held, pr({ state: "closed", labels: [] }), REPO)).toBe("waiting");
+  });
+
+  it("never reads an unanswered or malformed read as a lifted hold", async () => {
+    expect(await evaluatePark(held, reader({ prDraft: boom }), REPO)).toBe("waiting");
+    expect(await evaluatePark(held, reader(), REPO)).toBe("waiting");
+    expect(await evaluatePark(held, pr({ labels: null }), REPO)).toBe("waiting");
+  });
+});
+
 describe("evaluatePark: label-removed", () => {
   const live = (labels: string[]) => async () => ({ state: "open" as const, labels, assignees: [] });
 
@@ -239,7 +261,7 @@ describe("sweep: verdicts", () => {
   it("wakes a held condition: prReady, then removeLabel, then unpark", async () => {
     const path = storeFile();
     await seed(path, [parkInput(42, { kind: "reference", ref: "#10" }, { pr: 7 })]);
-    const h = harness(path, { issueLive: async () => open(), prState: async () => "merged", prDraft: async () => ({ state: "open", isDraft: true }) }, {
+    const h = harness(path, { issueLive: async () => open(), prState: async () => "merged", prDraft: async () => ({ state: "open", isDraft: true, labels: [] }) }, {
       removeLabel: () => { expect(listStore(path)).toHaveLength(1); },
     });
     const tally = await sweep(h.deps());
@@ -252,7 +274,7 @@ describe("sweep: verdicts", () => {
   it("does not ready a PR that is not a draft", async () => {
     const path = storeFile();
     await seed(path, [parkInput(42, { kind: "reference", ref: "#10" }, { pr: 7 })]);
-    const h = harness(path, { issueLive: async () => open(), prState: async () => "closed", prDraft: async () => ({ state: "open", isDraft: false }) });
+    const h = harness(path, { issueLive: async () => open(), prState: async () => "closed", prDraft: async () => ({ state: "open", isDraft: false, labels: [] }) });
     await sweep(h.deps());
     expect(writes(h.calls)).toEqual(["removeLabel 42 rita-blocked"]);
     expect(listStore(path)).toEqual([]);
@@ -302,7 +324,7 @@ describe("sweep: drops", () => {
   const drops = async (live: IssueLive, condition: Condition = { kind: "reference", ref: "#10" }): Promise<{ h: Harness; path: string }> => {
     const path = storeFile();
     await seed(path, [parkInput(42, condition, { pr: 7 })]);
-    const h = harness(path, { issueLive: async () => live, prState: async () => "merged", prDraft: async () => ({ state: "open", isDraft: true }) });
+    const h = harness(path, { issueLive: async () => live, prState: async () => "merged", prDraft: async () => ({ state: "open", isDraft: true, labels: [] }) });
     const tally = await sweep(h.deps());
     expect(tally.dropped).toBe(1);
     expect(listStore(path)).toEqual([]);
@@ -453,11 +475,11 @@ describe("sweep: since re-check", () => {
 });
 
 describe("sweep: escalation", () => {
-  it("escalates an expired park once across two sweeps, stamped before the push, never woken", async () => {
+  it("escalates an expired park once across two sweeps, stamped before the push, while its condition does not hold", async () => {
     const path = storeFile();
     await seed(path, [parkInput(42, { kind: "reference", ref: "#10" }, { pr: 7 })]);
     let stampedFirst = false;
-    const h = harness(path, { issueLive: async () => open(), prState: async () => "merged" }, {
+    const h = harness(path, { issueLive: async () => open(), prState: async () => "open" }, {
       notify: () => { stampedFirst = readStore(path).parks["42"]!.escalatedAt === LATE; },
     });
     const first = await sweep(h.deps({ now: () => LATE }));
@@ -466,8 +488,26 @@ describe("sweep: escalation", () => {
     expect(second).toMatchObject({ escalated: 0, waiting: 1 });
     expect(stampedFirst).toBe(true);
     expect(writes(h.calls)).toEqual([`notify ${escalationArgv(listStore(path)[0]!).join(" ")}`]);
-    expect(h.calls).not.toContain("read prState");
     expect(listStore(path)).toHaveLength(1);
+  });
+
+  it("wakes a park past its budget, paged or not, once its condition holds", async () => {
+    const path = storeFile();
+    await seed(path, [parkInput(42, { kind: "reference", ref: "#10" }), parkInput(43, { kind: "reference", ref: "#11" })]);
+    const closed = new Set([11]);
+    const h = harness(path, { issueLive: async (n) => open({ labels: n === 42 || n === 43 ? ["rita-blocked"] : [] }), issueState: async (_repo, n) => (closed.has(n) ? "closed" : "open") });
+    expect(await sweep(h.deps({ now: () => LATE }))).toMatchObject({ escalated: 1, woke: 1 });
+    closed.add(10);
+    expect(await sweep(h.deps({ now: () => "2026-11-14T01:00:00.000Z" }))).toMatchObject({ escalated: 0, woke: 1 });
+    expect(listStore(path)).toEqual([]);
+  });
+
+  it("a hold never runs out and pages nobody", async () => {
+    const path = storeFile();
+    await seed(path, [parkInput(42, { kind: "hold-lifted" }, { pr: 7 })]);
+    const h = harness(path, { issueLive: async () => open(), prDraft: async () => ({ state: "open", isDraft: true, labels: ["hold"] }) });
+    expect(await sweep(h.deps({ now: () => "2027-11-14T00:00:00.000Z" }))).toMatchObject({ waiting: 1, escalated: 0, woke: 0 });
+    expect(writes(h.calls)).toEqual([]);
   });
 
   it("pushes exactly the ticket-blocked page", () => {
