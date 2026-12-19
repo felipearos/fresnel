@@ -513,6 +513,20 @@ describe('the claude temp root', () => {
     expect(String(run.observations[0]?.note)).toContain('Refusing to use it');
   });
 
+  it('does not read the refusal out of a file the executor read (exit 4)', () => {
+    const quoted = 'Temp directory /tmp/claude-1000 is owned by uid 0, expected 1000. Refusing to use it';
+    const run = delegate(
+      fakeClaude([claudeToolUse('toolu_1', 'Read', { file_path: 'learnings/harness.md' }), claudeToolResult('toolu_1', quoted)], {
+        stderr: 'API Error: 500',
+        exitCode: 1,
+      }),
+      claudeEnv,
+    );
+
+    expect(run.status).toBe(4);
+    expect(run.stderr).not.toContain('claude refused its temp directory');
+  });
+
   it('still fails a claude run that broke for any other reason (exit 4)', () => {
     const run = delegate(fakeClaude([], { stderr: 'something else went wrong', exitCode: 1 }), claudeEnv);
 

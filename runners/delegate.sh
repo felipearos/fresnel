@@ -518,11 +518,14 @@ fi
 # Claude refusing its temp root is a host condition, not a failed round: no
 # brief will get past it, so it is "executor unavailable" (exit 2) and the
 # orchestrator writes the slice itself instead of retrying a broken runner.
-if [ "$rc" -ne 0 ] && [ "$RUNNER" = claude ] \
-  && grep -q 'Temp directory .* Refusing to use it' "${log}.jsonl" 2>/dev/null; then
+# Only claude's own stderr counts: it reaches the log as a plain line, while
+# every stream-json event (a file the executor read that quotes this message,
+# this very script among them) is a line starting with `{`.
+tmp_refusal="$(grep -v '^{' "${log}.jsonl" 2>/dev/null | grep -o 'Temp directory .* Refusing to use it' | head -1)"
+if [ "$rc" -ne 0 ] && [ "$RUNNER" = claude ] && [ -n "$tmp_refusal" ]; then
   echo "delegate: claude refused its temp directory (${EXECUTOR_TMPDIR:-none set}) — implement this task yourself." >&2
   observe --exit 2 --log "$log" --signals "$signals" \
-    --note "claude refused its temp directory (CLAUDE_CODE_TMPDIR=${EXECUTOR_TMPDIR:-unset}): $(grep -o 'Temp directory [^"]*Refusing to use it' "${log}.jsonl" | head -1)"
+    --note "claude refused its temp directory (CLAUDE_CODE_TMPDIR=${EXECUTOR_TMPDIR:-unset}): ${tmp_refusal}"
   exit 2
 fi
 if [ "$rc" -ne 0 ]; then
