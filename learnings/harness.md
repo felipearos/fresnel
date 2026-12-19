@@ -5,14 +5,6 @@ how learnings are split.
 
 ## Open: fix these
 
-### The claude executor refuses to start: /tmp/claude-1000 is owned by root (2026-12-19)
-<!-- learning: executor-tmpdir-root-owned -->
-- **Seen:** rico #4752, 2026-12-19 ~17:47Z: `delegate.sh` exited 1 at once with "Temp directory /tmp/claude-1000 is owned by uid 0, expected 1000. Refusing to use it". `ls -ld /tmp/claude-1000` shows root:root, created 12:02 that day. The orchestrator session itself runs with its tmp under ~/.cache/claude-tmp.
-- **Workaround:** treat it as executor-unavailable (like exit 2): write the slice yourself and journal it. Do not try to delete the root-owned directory from a loop.
-- **Fix:** https://github.com/felipearos/fresnel/issues/571
-- **Change:** have `runners/delegate.sh` export `CLAUDE_CODE_TMPDIR` to a per-user directory it owns (e.g. `$HOME/.cache/claude-tmp`) in the executor's allowlisted environment, and map this refusal to exit 2.
-- **Verify:** with a root-owned /tmp/claude-1000 present, `delegate.sh` on a trivial brief runs the executor to completion.
-
 ### The db-write-guard hook refuses Bash commands that only write migration SQL to a file (2026-12-15)
 <!-- learning: db-write-guard-refuses-migration-text -->
 - **Seen:** remo #4985 (PR #4990), 2026-12-15: three Bash calls were refused as "runs a migration / restore tool that writes schema or data". One was a heredoc writing `drizzle/*.sql`, one a `git commit -m` whose message mentioned the migration, one a python heredoc whose text named `drizzle-kit push`. None touched a database. The guard matches on the command text.
@@ -114,6 +106,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -150,6 +144,7 @@ how learnings are split.
 | The Qodo merge gate can't be met: Qodo is paused and its tool is missing | #343 |
 | A loop keeps waiting on an old required check until it restarts | #459 |
 | A queue-only blocker is called cleared when a waiting loop's PR is green | #553 |
+| The claude executor refuses to start: /tmp/claude-1000 is owned by root | #572 |
 
 ## Operator notes
 
