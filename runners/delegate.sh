@@ -130,6 +130,7 @@ fi
 # The claude runner gets the same clearing and the same allowlist minus the
 # opencode variables, plus CLAUDE_CONFIG_DIR when set — it relocates ~/.claude,
 # the credential store and the session store, the way XDG_* does for opencode.
+# It also gets CLAUDE_CODE_TMPDIR, a temp root this user owns (#571, below).
 # Its rails travel as a flag (`--settings`) rather than a variable, and its
 # model as `--model`, so nothing harness-specific is in its environment at all.
 #
@@ -160,6 +161,25 @@ for passthrough in XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME T
     EXECUTOR_ENV+=("${passthrough}=${!passthrough}")
   fi
 done
+
+# The claude runner's temp root (#571). Under `env -i` claude falls back to
+# /tmp/claude-<uid>, a name anyone on the host can take first: on 2026-12-19 it
+# was root's, and claude refused to start ("owned by uid 0 ... Refusing to use
+# it") on every delegation. CLAUDE_CODE_TMPDIR moves it to a directory this user
+# owns: the orchestrator's own when it has one we own, else one under the cache
+# home. If neither can be had, nothing is set and claude behaves as before; the
+# refusal, if it comes, degrades below.
+EXECUTOR_TMPDIR=""
+if [ "$RUNNER" = claude ]; then
+  for candidate in "${CLAUDE_CODE_TMPDIR:-}" "${XDG_CACHE_HOME:-${HOME}/.cache}/claude-tmp"; do
+    [ -n "$candidate" ] || continue
+    if mkdir -p -m 700 "$candidate" 2>/dev/null && [ -O "$candidate" ] && [ -w "$candidate" ]; then
+      EXECUTOR_TMPDIR="$candidate"
+      break
+    fi
+  done
+  [ -z "$EXECUTOR_TMPDIR" ] || EXECUTOR_ENV+=("CLAUDE_CODE_TMPDIR=${EXECUTOR_TMPDIR}")
+fi
 
 # Every way this script can end badly, written down where it happened.
 #
@@ -493,6 +513,16 @@ if [ "$rc" -eq 124 ]; then
   echo "delegate: continue this slice (--continue, or a smaller brief with a Budget: line)" >&2
   echo "          rather than rewriting what is already in the working tree." >&2
   exit 4
+fi
+# Claude refusing its temp root is a host condition, not a failed round: no
+# brief will get past it, so it is "executor unavailable" (exit 2) and the
+# orchestrator writes the slice itself instead of retrying a broken runner.
+if [ "$rc" -ne 0 ] && [ "$RUNNER" = claude ] \
+  && grep -q 'Temp directory .* Refusing to use it' "${log}.jsonl" 2>/dev/null; then
+  echo "delegate: claude refused its temp directory (${EXECUTOR_TMPDIR:-none set}) — implement this task yourself." >&2
+  observe --exit 2 --log "$log" --signals "$signals" \
+    --note "claude refused its temp directory (CLAUDE_CODE_TMPDIR=${EXECUTOR_TMPDIR:-unset}): $(grep -o 'Temp directory [^"]*Refusing to use it' "${log}.jsonl" | head -1)"
+  exit 2
 fi
 if [ "$rc" -ne 0 ]; then
   mark_limit

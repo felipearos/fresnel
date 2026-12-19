@@ -4000,6 +4000,10 @@ first on its PATH, so `env op` and shells cannot reach the host's sign-in.
 Migration generation is allowed; SQL execution and migration application remain
 human-owned. The executor receives `env -i` plus its explicit allowlist and no
 injected credentials. Permission files deny credential recovery tools.
+The claude executor also gets `CLAUDE_CODE_TMPDIR`, a temp root this user owns
+(the orchestrator's own, else `${XDG_CACHE_HOME:-~/.cache}/claude-tmp`), since
+claude refuses a `/tmp/claude-<uid>` another user created; if it refuses anyway,
+`delegate.sh` exits 2 (executor unavailable) rather than 4 (#571).
 
 ### CI logs: one command, either provider
 
