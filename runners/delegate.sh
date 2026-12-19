@@ -17,8 +17,9 @@
 # Exit codes:
 #   0  executor finished (this says NOTHING about the diff being correct —
 #      the orchestrator must still read it)
-#   2  executor unavailable (not installed / not authed, or its runner account
-#      hit its usage limit within the last hour) — caller should fall back to
+#   2  executor unavailable (not installed / not authed, its runner account
+#      hit its usage limit within the last hour, or claude refused its temp
+#      directory, #571) — caller should fall back to
 #      implementing directly rather than failing the iteration. The usage-limit
 #      mark lives in RALPH_RUNNER_LIMIT_FILE (default
 #      ${XDG_STATE_HOME:-~/.local/state}/ralph/runner-limits.json), written by

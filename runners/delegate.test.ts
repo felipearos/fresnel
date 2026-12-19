@@ -124,6 +124,10 @@ function delegate(bin: string, env: Record<string, string> = {}, continuation = 
       // Never the host's real mark file (#78): a test must neither read a live
       // limit and degrade nor leave one behind for the loops.
       RALPH_RUNNER_LIMIT_FILE: join(dir('delegate-limit-'), 'runner-limits.json'),
+      // Nor the host's temp roots (#571): the claude runner makes one under the
+      // cache home, and a test must not leave it in the loops' real ~/.cache.
+      XDG_CACHE_HOME: dir('delegate-cache-'),
+      CLAUDE_CODE_TMPDIR: '',
       ...env,
     },
   });
@@ -473,7 +477,6 @@ describe('the claude temp root', () => {
     const cache = dir('delegate-tmp-cache-');
     const run = delegate(fakeClaude([claudeResult()], { argvLog }), {
       ...claudeEnv,
-      CLAUDE_CODE_TMPDIR: '',
       XDG_CACHE_HOME: cache,
     });
 
@@ -502,22 +505,16 @@ describe('the claude temp root', () => {
   it('degrades (exit 2) when claude still refuses its temp directory', () => {
     const refusal =
       'Temp directory /tmp/claude-1000 is owned by uid 0, expected 1000. Refusing to use it — another user may have pre-created it.';
-    const run = delegate(fakeClaude([], { stderr: refusal, exitCode: 1 }), {
-      ...claudeEnv,
-      XDG_CACHE_HOME: dir('delegate-tmp-cache-'),
-    });
+    const run = delegate(fakeClaude([], { stderr: refusal, exitCode: 1 }), claudeEnv);
 
     expect(run.status).toBe(2);
     expect(run.stderr).toContain('claude refused its temp directory');
     expect(run.observations[0]).toMatchObject({ stage: 'executor', runner: 'claude', exitCode: 2 });
-    expect(String(run.observations[0]?.note ?? JSON.stringify(run.observations[0]))).toContain('Refusing to use it');
+    expect(String(run.observations[0]?.note)).toContain('Refusing to use it');
   });
 
   it('still fails a claude run that broke for any other reason (exit 4)', () => {
-    const run = delegate(fakeClaude([], { stderr: 'something else went wrong', exitCode: 1 }), {
-      ...claudeEnv,
-      XDG_CACHE_HOME: dir('delegate-tmp-cache-'),
-    });
+    const run = delegate(fakeClaude([], { stderr: 'something else went wrong', exitCode: 1 }), claudeEnv);
 
     expect(run.status).toBe(4);
   });
