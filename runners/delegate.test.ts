@@ -18,7 +18,7 @@
  * `runners/runner-failure.ts` are all real.
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -124,6 +124,10 @@ function delegate(bin: string, env: Record<string, string> = {}, continuation = 
       // Never the host's real mark file (#78): a test must neither read a live
       // limit and degrade nor leave one behind for the loops.
       RALPH_RUNNER_LIMIT_FILE: join(dir('delegate-limit-'), 'runner-limits.json'),
+      // Nor the host's temp roots (#571): the claude runner makes one under the
+      // cache home, and a test must not leave it in the loops' real ~/.cache.
+      XDG_CACHE_HOME: dir('delegate-cache-'),
+      CLAUDE_CODE_TMPDIR: '',
       ...env,
     },
   });
@@ -301,7 +305,7 @@ describe('an executor that was never going to run', () => {
  */
 function fakeClaude(
   events: string[],
-  options: { loggedIn?: boolean; argvLog?: string; execMarker?: string } = {},
+  options: { loggedIn?: boolean; argvLog?: string; execMarker?: string; stderr?: string; exitCode?: number } = {},
 ): string {
   const bin = dir('delegate-claude-bin-');
   const loggedIn = options.loggedIn ?? true;
@@ -313,12 +317,13 @@ function fakeClaude(
       ...(options.argvLog
         ? [
             `printf 'ARGV %s\\n' "$*" >> ${JSON.stringify(options.argvLog)}`,
-            `printf 'ENV OPENCODE_CONFIG=%s OPENCODE_DB=%s RALPH_MODEL_EXECUTOR=%s CANARY_SECRET_TOKEN=%s HOME=%s\\n' "\${OPENCODE_CONFIG:-unset}" "\${OPENCODE_DB:-unset}" "\${RALPH_MODEL_EXECUTOR:-unset}" "\${CANARY_SECRET_TOKEN:-unset}" "\${HOME:-unset}" >> ${JSON.stringify(options.argvLog)}`,
+            `printf 'ENV OPENCODE_CONFIG=%s OPENCODE_DB=%s RALPH_MODEL_EXECUTOR=%s CANARY_SECRET_TOKEN=%s HOME=%s CLAUDE_CODE_TMPDIR=%s\\n' "\${OPENCODE_CONFIG:-unset}" "\${OPENCODE_DB:-unset}" "\${RALPH_MODEL_EXECUTOR:-unset}" "\${CANARY_SECRET_TOKEN:-unset}" "\${HOME:-unset}" "\${CLAUDE_CODE_TMPDIR:-unset}" >> ${JSON.stringify(options.argvLog)}`,
           ]
         : []),
       ...(options.execMarker ? [`echo run >> ${JSON.stringify(options.execMarker)}`] : []),
       ...events.map((event) => `printf '%s\\n' ${JSON.stringify(event)}`),
-      'exit 0',
+      ...(options.stderr ? [`printf '%s\\n' ${JSON.stringify(options.stderr)} >&2`] : []),
+      `exit ${options.exitCode ?? 0}`,
     ].join('\n'),
   );
   chmodSync(join(bin, 'claude'), 0o755);
@@ -454,6 +459,78 @@ describe('the claude runner', () => {
       kind: 'authentication',
       visibility: 'post-hoc',
     });
+  });
+});
+
+/**
+ * The claude runner's temp root (#571). Under `env -i` claude falls back to
+ * /tmp/claude-<uid>, which root had taken on 2026-12-19, and refused to start.
+ * delegate.sh hands it a CLAUDE_CODE_TMPDIR this user owns, and maps the
+ * refusal, should it still come, to "executor unavailable".
+ */
+describe('the claude temp root', () => {
+  const tmpdirOf = (argvLog: string): string | undefined =>
+    /CLAUDE_CODE_TMPDIR=(\S+)/.exec(readFileSync(argvLog, 'utf8'))?.[1];
+
+  it('makes one this user owns under the cache home when the orchestrator has none', () => {
+    const argvLog = join(dir('delegate-tmp-argv-'), 'argv');
+    const cache = dir('delegate-tmp-cache-');
+    const run = delegate(fakeClaude([claudeResult()], { argvLog }), {
+      ...claudeEnv,
+      XDG_CACHE_HOME: cache,
+    });
+
+    expect(run.status).toBe(0);
+    const root = join(cache, 'claude-tmp');
+    expect(tmpdirOf(argvLog)).toBe(root);
+    const made = statSync(root);
+    expect(made.isDirectory()).toBe(true);
+    expect(made.uid).toBe(process.getuid?.());
+    expect(made.mode & 0o777).toBe(0o700);
+  });
+
+  it("passes the orchestrator's own temp root on when this user owns it", () => {
+    const argvLog = join(dir('delegate-tmp-argv-'), 'argv');
+    const own = dir('delegate-tmp-own-');
+    const run = delegate(fakeClaude([claudeResult()], { argvLog }), {
+      ...claudeEnv,
+      CLAUDE_CODE_TMPDIR: own,
+      XDG_CACHE_HOME: dir('delegate-tmp-cache-'),
+    });
+
+    expect(run.status).toBe(0);
+    expect(tmpdirOf(argvLog)).toBe(own);
+  });
+
+  it('degrades (exit 2) when claude still refuses its temp directory', () => {
+    const refusal =
+      'Temp directory /tmp/claude-1000 is owned by uid 0, expected 1000. Refusing to use it — another user may have pre-created it.';
+    const run = delegate(fakeClaude([], { stderr: refusal, exitCode: 1 }), claudeEnv);
+
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain('claude refused its temp directory');
+    expect(run.observations[0]).toMatchObject({ stage: 'executor', runner: 'claude', exitCode: 2 });
+    expect(String(run.observations[0]?.note)).toContain('Refusing to use it');
+  });
+
+  it('does not read the refusal out of a file the executor read (exit 4)', () => {
+    const quoted = 'Temp directory /tmp/claude-1000 is owned by uid 0, expected 1000. Refusing to use it';
+    const run = delegate(
+      fakeClaude([claudeToolUse('toolu_1', 'Read', { file_path: 'learnings/harness.md' }), claudeToolResult('toolu_1', quoted)], {
+        stderr: 'API Error: 500',
+        exitCode: 1,
+      }),
+      claudeEnv,
+    );
+
+    expect(run.status).toBe(4);
+    expect(run.stderr).not.toContain('claude refused its temp directory');
+  });
+
+  it('still fails a claude run that broke for any other reason (exit 4)', () => {
+    const run = delegate(fakeClaude([], { stderr: 'something else went wrong', exitCode: 1 }), claudeEnv);
+
+    expect(run.status).toBe(4);
   });
 });
 
