@@ -42,12 +42,7 @@ split.
 - **Workaround:** treat as a flake, never a strike: first red re-run once (empty commit naming the build), second red end RETRY_LATER with no re-run, and block only at the fourth flake red, per harness §5.4.
 - **Fix:** https://github.com/felipearos/loggd/issues/5019
 
-### Quality job test workers crash (SIGSEGV / fork error) in suites the diff does not touch (2026-12-15)
-<!-- learning: ci-quality-test-worker-crash -->
-- **Seen:** PR #5000 (server-only diff), two reds in a row in the Buildkite quality job: build 6783 — vitest "[vitest-pool]: Worker forks emitted error" plus a failing src/components/media/diary-write-failures.test.tsx that passes locally 39/39; build 6785 — mobile jest "A jest worker process … was terminated by another process: signal=SIGSEGV" in __tests__/home-feed-sections.test.tsx, lib/__tests__/watch-region.test.ts, lib/__tests__/episode-scores.test.ts. bk-log history did not show those files red on other branches.
-- **Workaround:** Treat it as a flake (it is not a strike): read the failing suite's error in `ci-log.ts --full`; if it is a worker crash in a suite the diff does not touch, re-run once, and on a second red end RETRY_LATER rather than blocking.
-- **Fix:** https://github.com/felipearos/loggd/issues/5003
-- **Seen again:** 2026-12-15
+
 
 ### The installed migration-apply hook predates its fix and still refuses bisection drafts (2026-12-14)
 <!-- learning: migration-apply-installed-hook-stale -->
@@ -338,6 +333,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -365,6 +362,7 @@ split.
 | BackupCodes.test.tsx fails at random: TwoFactorForm drops a code typed while enrolment is pending | #4965 |
 | BackupCodes.test.tsx types the 2FA code before the form can submit it | #4965 |
 | A type error in an E2E-running PR shows no diagnostic in the e2e job | #4964 |
+| Quality job test workers crash (SIGSEGV / fork error) in suites the diff does not touch | #5137 |
 
 ## Host hygiene: check these first when loops go slow or red
 
