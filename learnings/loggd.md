@@ -29,12 +29,7 @@ split.
 - **Workaround:** It is not your diff and rebasing will not clear it while the PR is unmerged. Write retry-blocker.json with key `ci:buildkite/loggd:production-migrations` and the migration-applied PR in `clearedBy`, leave the claim, and end RETRY_LATER. After that PR merges, rebase onto origin/main and push.
 - **Fix:** https://github.com/felipearos/loggd/issues/5051
 
-### Buildkite quality job loses test workers to crashes on untouched suites (2026-12-15)
-<!-- learning: ci-quality-test-worker-crashes -->
-- **Seen:** PR #5016 (#4686), three reds in a row on a label-only diff: build 6809 PGlite `Z_DATA_ERROR` in `ContentPreview.integration.test.tsx`; build 6811 vitest `Worker forks emitted error … Worker exited unexpectedly` x2 with every test passing; build 6813 mobile jest `A jest worker process … was terminated … signal=SIGSEGV` in `__tests__/book-series-viewer-state.test.tsx`. No assertion failed in any of them.
-- **Workaround:** treat a worker exit / SIGSEGV / PGlite gunzip error in a suite the diff does not touch as a flake (§5.4): re-run once, a second flake red ends RETRY_LATER, never a strike.
-- **Fix:** https://github.com/felipearos/loggd/issues/5021
-- **Seen again:** 2026-12-15
+
 
 
 
@@ -333,6 +328,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -362,6 +359,7 @@ split.
 | A type error in an E2E-running PR shows no diagnostic in the e2e job | #4964 |
 | Quality job test workers crash (SIGSEGV / fork error) in suites the diff does not touch | #5137 |
 | The quality job's vitest run goes red with every test passing | #5137 |
+| Buildkite quality job loses test workers to crashes on untouched suites | #5137 |
 
 ## Host hygiene: check these first when loops go slow or red
 
