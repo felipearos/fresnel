@@ -36,11 +36,7 @@ split.
 - **Fix:** https://github.com/felipearos/loggd/issues/5021
 - **Seen again:** 2026-12-15
 
-### The quality job's vitest run goes red with every test passing (2026-12-15)
-<!-- learning: quality-vitest-worker-crash-flake -->
-- **Seen:** PR #5016, Buildkite builds 6809 and 6811 (2026-12-15), quality job `bun x vitest run --coverage`. 6809: PGlite migrate `CREATE SCHEMA IF NOT EXISTS "drizzle"` failed with Unhandled Rejection `Z_DATA_ERROR: incorrect data check` in `ContentPreview.integration.test.tsx`. 6811: Test Files 1200 passed (1202), 0 failed tests, `Errors 2` from `[vitest-pool]: Worker forks emitted error. Caused by: Worker exited unexpectedly`. bk-log lists both as flake candidates (8–12 reds/72h); neither touches the diff.
-- **Workaround:** treat as a flake, never a strike: first red re-run once (empty commit naming the build), second red end RETRY_LATER with no re-run, and block only at the fourth flake red, per harness §5.4.
-- **Fix:** https://github.com/felipearos/loggd/issues/5019
+
 
 
 
@@ -335,6 +331,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -363,6 +361,7 @@ split.
 | BackupCodes.test.tsx types the 2FA code before the form can submit it | #4965 |
 | A type error in an E2E-running PR shows no diagnostic in the e2e job | #4964 |
 | Quality job test workers crash (SIGSEGV / fork error) in suites the diff does not touch | #5137 |
+| The quality job's vitest run goes red with every test passing | #5137 |
 
 ## Host hygiene: check these first when loops go slow or red
 
