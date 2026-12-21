@@ -4009,6 +4009,81 @@ describe('readFrontierInputs', () => {
     return `HTTP/2.0 200 OK\nX-Ratelimit-Remaining: 4000\n\n${JSON.stringify(body)}`;
   }
 
+  describe('foreign blockers (#577)', () => {
+    const isForeignRead = (args: string[]): boolean =>
+      args[1] === 'graphql' && args.some((arg) => arg.startsWith('query=query {'));
+
+    const census = (
+      raw: RawIssue[],
+      foreign: (args: string[]) => Promise<string>,
+    ): { calls: string[][]; read: Promise<Awaited<ReturnType<typeof readFrontierInputs>>> } => {
+      const calls: string[][] = [];
+      const read = readFrontierInputs({
+        gh: async (args) => {
+          calls.push(args);
+          if (isForeignRead(args)) return foreign(args);
+          if (args[0] === 'api') return page(raw.map((r) => ({ raw: r })));
+          return '[]';
+        },
+        nativeBlockers: async () => [],
+      });
+      return { calls, read };
+    };
+
+    const withOwn = async <T>(run: () => Promise<T>): Promise<T> => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      useOwnRepository('acme/widgets');
+      try {
+        return await run();
+      } finally {
+        useOwnRepository(null);
+        error.mockRestore();
+      }
+    };
+
+    it('reads every foreign ref of the pass in one batched request, and none when there is none', async () => {
+      await withOwn(async () => {
+        const raw = [
+          issue(1, 'a', '## Blocked by\n\n- example-org/other#12\n- example-org/third#3\n'),
+          issue(2, 'b', '## Blocked by\n\n- https://github.com/example-org/other/issues/12\n'),
+        ];
+        const { calls, read } = census(raw, async () =>
+          `HTTP/2.0 200 OK\n\n${JSON.stringify({ data: { f0: { issue: { state: 'CLOSED' } }, f1: { issue: { state: 'OPEN' } } } })}`,
+        );
+        const inputs = await read;
+        expect(calls.filter(isForeignRead)).toHaveLength(1);
+        expect(inputs.foreignStates.get('example-org/other#12')).toEqual({ state: 'closed' });
+        expect(inputs.foreignStates.get('example-org/third#3')).toEqual({ state: 'open' });
+
+        const none = census([issue(3, 'plain', '## Blocked by\n\n- #1\n')], async () => {
+          throw new Error('no foreign read expected');
+        });
+        expect((await none.read).foreignStates.size).toBe(0);
+        expect(none.calls.filter(isForeignRead)).toHaveLength(0);
+      });
+    });
+
+    it('marks every foreign ref read failed when the whole batch fails, and the census completes', async () => {
+      await withOwn(async () => {
+        const raw = [
+          issue(1, 'a', '## Blocked by\n\n- example-org/other#12\n'),
+          issue(2, 'b', '## Blocked by\n\n- example-org/third#3\n'),
+        ];
+        const { read } = census(raw, async () => {
+          throw new Error('gh: API rate limit exceeded (HTTP 403)');
+        });
+        const inputs = await read;
+        expect(inputs.raw.map((r) => r.number)).toEqual([1, 2]);
+        expect([...inputs.foreignStates.values()]).toEqual([
+          { state: 'unreadable', reason: 'read failed' },
+          { state: 'unreadable', reason: 'read failed' },
+        ]);
+        const tickets = buildTickets(inputs.raw, inputs.natives, new Set(), [], new Map(), inputs);
+        expect(classify(tickets, [], {}).readyTasks).toEqual([]);
+      });
+    });
+  });
+
   it('asks for the author and the tail of each thread in the same census call', async () => {
     // The triager's exclusions need both, and a second request per issue would
     // make its poll cost more than a coder's — which is the one thing #143 said

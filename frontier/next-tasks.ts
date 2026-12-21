@@ -4684,6 +4684,10 @@ export async function readFrontierInputs(
   closed: ClosedIssue[];
   openPrs: OpenPullRequest[];
   natives: BlockerRef[][];
+  /** Native blockers in another repository, by the issue's index in `raw` (#577). */
+  foreignNatives: ForeignBlocker[][];
+  /** The states of the foreign refs `## Blocked by` prose names, by `foreignRefKey`. */
+  foreignStates: Map<string, ForeignIssueState>;
   /** The open-issue census stopped at its bound with issues unread. */
   openCensusCut: boolean;
 }> {
@@ -4698,14 +4702,15 @@ export async function readFrontierInputs(
   // read (#115), cached in git's common dir so every loop of the project
   // shares one copy; that is 8.7 s of a 9.7 s read on a big repo, and the
   // `--take-one` claim reads this same census.
-  const closedIssues = createGithubTracker({
+  const github = createGithubTracker({
     repo: "",
     owner: "",
     pinned: false,
     gh: io.gh,
     read: io.gh,
     ...(io.closedCensus === undefined ? {} : { closedCensus: io.closedCensus }),
-  }).closedIssues();
+  });
+  const closedIssues = github.closedIssues();
 
   // One bulk call for the whole census, never one per ticket. Drafts are
   // included: a draft PR claims the ticket exactly as a ready one does.
@@ -4736,22 +4741,58 @@ export async function readFrontierInputs(
     }),
   );
 
-  const issuesWithDependencies = openIssues.then(async ({ raw, natives, truncated }) => ({
-    raw,
-    truncated,
-    natives: await pooled(raw, API_CONCURRENCY, (issue) => {
-      const known = natives.get(issue.number);
-      return known !== undefined ? Promise.resolve(known) : io.nativeBlockers(issue.number);
-    }),
-  }));
+  const issuesWithDependencies = openIssues.then(async ({ raw, natives, foreignNatives, truncated }) => {
+    const [nativeLists, foreignStates] = await Promise.all([
+      pooled(raw, API_CONCURRENCY, (issue) => {
+        const known = natives.get(issue.number);
+        return known !== undefined ? Promise.resolve(known) : io.nativeBlockers(issue.number);
+      }),
+      readForeignBlockerStates(github, raw),
+    ]);
+    return {
+      raw,
+      truncated,
+      natives: nativeLists,
+      foreignNatives: raw.map((issue) => foreignNatives.get(issue.number) ?? []),
+      foreignStates,
+    };
+  });
   // Attach handlers to every branch immediately, including dependencies. A
   // failed census must not leave a later API rejection unhandled.
-  const [{ raw, natives, truncated }, closed, openPrs] = await Promise.all([
+  const [{ raw, natives, foreignNatives, foreignStates, truncated }, closed, openPrs] = await Promise.all([
     issuesWithDependencies,
     closedIssues,
     pullRequests,
   ]);
-  return { raw, closed, openPrs, natives, openCensusCut: truncated };
+  return { raw, closed, openPrs, natives, foreignNatives, foreignStates, openCensusCut: truncated };
+}
+
+/**
+ * The states of every foreign ref the census's `## Blocked by` sections name
+ * (#577), in one batched read through the tracker, and no read at all when
+ * none names one. Never throws: if the read fails as a whole (a throttle, the
+ * transport), every ref is `unreadable` with `read failed`, which keeps its
+ * ticket blocked, and the census completes (house rule 1).
+ */
+export async function readForeignBlockerStates(
+  tracker: Pick<Tracker, "foreignIssueStates">,
+  raw: readonly RawIssue[],
+): Promise<Map<string, ForeignIssueState>> {
+  const refs = new Map<string, ForeignRef>();
+  for (const issue of raw) {
+    for (const ref of readRefsUnderHeading(issue.body ?? "", "Blocked by").foreign) refs.set(foreignRefKey(ref), ref);
+  }
+  if (refs.size === 0) return new Map();
+  const failed = (): Map<string, ForeignIssueState> =>
+    new Map([...refs.keys()].map((key) => [key, { state: "unreadable", reason: "read failed" }]));
+  if (tracker.foreignIssueStates === undefined) return failed();
+  try {
+    return await tracker.foreignIssueStates([...refs.values()]);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`next-tasks: could not read ${refs.size} blocker(s) in other repositories, so each stays blocked: ${message}`);
+    return failed();
+  }
 }
 
 /**
@@ -4798,6 +4839,10 @@ export async function readKeyedFrontierInputs(
     closed,
     openPrs: linkKeyedPullRequests(heads, key, loopRoster()),
     natives: open.map((issue) => issue.blockers ?? []),
+    // Another team's or project's key is dropped on a keyed tracker, as before
+    // #577: there is no foreign read to make.
+    foreignNatives: open.map(() => []),
+    foreignStates: new Map(),
     // The Tracker interface does not report a cut yet, though the Linear and
     // Jira adapters bound their open census too; until it does, a keyed
     // census reads as whole, which is the behaviour it always had.
@@ -4889,7 +4934,7 @@ async function main(): Promise<void> {
     reportTakeOneFailure(error, { dryRun });
     return;
   }
-  const { raw, closed, openPrs, natives, openCensusCut } = inputs;
+  const { raw, closed, openPrs, natives, foreignNatives, foreignStates, openCensusCut } = inputs;
   if (openPrs.length >= OPEN_PR_CENSUS_LIMIT) {
     console.error(
       yellow(
@@ -4914,7 +4959,7 @@ async function main(): Promise<void> {
     new Set(closed.map((i) => i.number)),
     openPrs,
     await readProjectBranchClaims(new Set(raw.map((i) => i.number))),
-    { openCensusCut },
+    { openCensusCut, foreignNatives, foreignStates },
   );
   // One classification, shared by the print and the claim, so the two cannot
   // disagree about which tickets are ready — a second call would only be
