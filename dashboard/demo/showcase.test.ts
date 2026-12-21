@@ -116,6 +116,11 @@ describe("the showcase project", () => {
     expect(frontier.inFlight.some((entry) => entry.loop === null)).toBe(true);
     expect(frontier.tree.some((group) => group.complete && group.specStillOpen)).toBe(true);
     expect(frontier.tree.some((group) => group.under !== null)).toBe(true);
+    // Held by an issue in another repository: one open, one unreadable with its reason (#577).
+    const foreign = frontier.blocked.flatMap((row) => row.foreignBlockers ?? []);
+    expect(foreign.some((blocker) => blocker.state === "open")).toBe(true);
+    expect(foreign.some((blocker) => blocker.state === "unreadable" && blocker.reason)).toBe(true);
+    expect(nodes.some((node) => (node.foreignBlockers ?? []).length > 0)).toBe(true);
     // Deep enough to draw a blocker under a blocker under a blocker.
     const depth = (node: FrontierTreeNode): number => 1 + Math.max(0, ...node.children.map(depth));
     expect(Math.max(...frontier.tree.flatMap((group) => group.roots.map(depth)))).toBeGreaterThanOrEqual(4);

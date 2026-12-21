@@ -8,6 +8,7 @@
 import type {
   DashboardLoop,
   FrontierDroppedReference,
+  FrontierForeignBlocker,
   FrontierRead,
   FrontierTreeGroup,
   FrontierTreeNode,
@@ -186,6 +187,28 @@ export function droppedTip(references: readonly FrontierDroppedReference[]): str
     notes.push("A dropped parent is not counted, so this ticket is not grouped under that spec.");
   }
   return [lines.join("\n"), ...notes].join("\n\n");
+}
+
+/**
+ * Where a blocker in another repository lives on GitHub, the one tracker the
+ * frontier reads them from (#577): `owner/repo#n` is that repository's issue
+ * `n`. A reference in any other shape has no page this can name, so it stays
+ * text rather than becoming a link that guesses.
+ */
+export function foreignBlockerHref(reference: string): string | null {
+  const match = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(reference);
+  if (match === null) return null;
+  return `https://github.com/${match[1]}/${match[2]}/issues/${match[3]}`;
+}
+
+/**
+ * What follows a foreign blocker's reference: its state, and for an
+ * unreadable one why, since "unreadable" alone does not say whether the
+ * issue is gone, private to this host's token, or the read merely failed.
+ */
+export function foreignBlockerState(blocker: Pick<FrontierForeignBlocker, "state" | "reason">): string {
+  if (blocker.state === "unreadable" && blocker.reason) return `unreadable: ${blocker.reason}`;
+  return blocker.state;
 }
 
 /**

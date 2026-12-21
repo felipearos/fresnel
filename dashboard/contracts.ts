@@ -892,6 +892,8 @@ export interface FrontierTreeNode {
   detail: string | null;
   /** Blockers its position in the tree does not already show. */
   otherBlockers: number[];
+  /** Blockers in another repository; absent from a frontier that predates them. */
+  foreignBlockers?: FrontierForeignBlocker[];
   /** For an occupied ticket, the ticket holding its staffing group. */
   heldBy: number | null;
   frees: number;
@@ -931,7 +933,8 @@ export interface FrontierView {
   occupied: (FrontierTicket & { heldBy: number })[];
   specs: (FrontierTicket & { children: number })[];
   inFlight: (FrontierTicket & { loop: string | null; claim: string; queued: boolean })[];
-  blocked: (FrontierTicket & { blockers: number[]; stuck: string | null })[];
+  /** `foreignBlockers` is absent from a frontier that predates it. */
+  blocked: (FrontierTicket & { blockers: number[]; foreignBlockers?: FrontierForeignBlocker[]; stuck: string | null })[];
   /** Blockers that gate queued work but are not themselves queued. */
   gates: FrontierTicket[];
   stuck: (FrontierTicket & { label: string })[];
@@ -969,6 +972,22 @@ export interface FrontierView {
    * the field.
    */
   dropped: (FrontierTicket & { references: FrontierDroppedReference[] })[];
+}
+
+export const FOREIGN_BLOCKER_STATES = ["open", "closed", "unreadable"] as const;
+export type ForeignBlockerState = (typeof FOREIGN_BLOCKER_STATES)[number];
+
+/**
+ * A blocker that is an issue in another repository, as the frontier reads it
+ * (#577): open or closed, or unreadable with why (not found or no access, or
+ * the read failed). It lives outside the tree, so it has no row to jump to.
+ */
+export interface FrontierForeignBlocker {
+  /** The issue as `owner/repo#n`. */
+  reference: string;
+  state: ForeignBlockerState;
+  /** Why it could not be read; set for an unreadable one. */
+  reason?: string;
 }
 
 /** One reference the frontier dropped, as `frontier/next-tasks.ts` reports it. */

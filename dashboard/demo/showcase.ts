@@ -23,6 +23,7 @@ import {
   type CheckoutReport,
   type CiWaitsView,
   type FollowingWatchView,
+  type FrontierForeignBlocker,
   type FrontierTreeNode,
   type FrontierView,
   type IssueHistoryView,
@@ -807,6 +808,8 @@ const TITLES: Record<number, string> = {
   4140: "Reports: the whole feature",
   4144: "Roles and permissions",
   4145: "Reports: scheduling",
+  4150: "Sign uploads with the infrastructure team's new key",
+  4151: "Render invoices through the shared PDF service",
   4094: "Add the audit_log table",
   4095: "Sync the billing plan from the provider",
   4096: "Rate-limit the public search endpoint",
@@ -815,6 +818,11 @@ const TITLES: Record<number, string> = {
   4099: "Show the row count under the table",
   4100: "Draw the report's first chart",
 };
+/** Blockers in other repositories, as the frontier reads them (#577). */
+const FOREIGN_OPEN: FrontierForeignBlocker[] = [{ reference: "example-org/infra#21", state: "open" }];
+const FOREIGN_UNREADABLE: FrontierForeignBlocker[] = [
+  { reference: "example-org/pdf-service#88", state: "unreadable", reason: "not found or no access" },
+];
 const ticket = (number: number): { number: number; title: string } => ({ number, title: TITLES[number] ?? `Ticket ${number}` });
 
 /** The parks: one per wake condition, one out of budget and escalated. */
@@ -893,6 +901,9 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
       { ...ticket(4123), blockers: [4120, 4094], stuck: null },
       { ...ticket(4137), blockers: [4144], stuck: null },
       { ...ticket(4130), blockers: [], stuck: "hal-blocked" },
+      // Held by issues in other repositories (#577): one open, one this host cannot read.
+      { ...ticket(4150), blockers: [], foreignBlockers: FOREIGN_OPEN, stuck: null },
+      { ...ticket(4151), blockers: [4119], foreignBlockers: FOREIGN_UNREADABLE, stuck: null },
     ],
     // What queued work waits on without being queued itself: a closed-source dependency and a spec.
     gates: [ticket(4094), ticket(4144)],
@@ -969,6 +980,8 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
       lone(node(4130, "blocked", { stuck: "hal-blocked" })),
       lone(node(4138, "blocked", { stuck: "bo-blocked" })),
       lone(node(4137, "blocked", { otherBlockers: [4144] })),
+      lone(node(4150, "blocked", { foreignBlockers: FOREIGN_OPEN })),
+      lone(node(4151, "blocked", { otherBlockers: [4119], foreignBlockers: FOREIGN_UNREADABLE })),
       lone(node(4128, "open", { human: "ready-for-human" })),
       lone(node(4127, "open", { human: "needs-info" })),
       lone(node(4111, "open", { human: "held" })),

@@ -17,6 +17,8 @@ import {
   droppedWord,
   duration,
   filterTree,
+  foreignBlockerHref,
+  foreignBlockerState,
   matchCount,
   rootIndexOf,
   standaloneRoots,
@@ -305,6 +307,25 @@ describe("dropped references", () => {
 
   it("reads a view without the field (an older host's snapshot) as nothing dropped", () => {
     expect(droppedByNumber({} as unknown as FrontierView).size).toBe(0);
+  });
+});
+
+describe("foreign blockers", () => {
+  it("links owner/repo#n to that repository's issue on GitHub", () => {
+    expect(foreignBlockerHref("example-org/infra#15")).toBe("https://github.com/example-org/infra/issues/15");
+    expect(foreignBlockerHref("example-org/acme.web-app#7")).toBe("https://github.com/example-org/acme.web-app/issues/7");
+  });
+
+  it("links nothing it cannot place", () => {
+    expect(foreignBlockerHref("OPS-12")).toBeNull();
+    expect(foreignBlockerHref("example-org/infra#x")).toBeNull();
+  });
+
+  it("says an unreadable one's reason beside its state", () => {
+    expect(foreignBlockerState({ state: "open" })).toBe("open");
+    expect(foreignBlockerState({ state: "closed" })).toBe("closed");
+    expect(foreignBlockerState({ state: "unreadable", reason: "read failed" })).toBe("unreadable: read failed");
+    expect(foreignBlockerState({ state: "unreadable" })).toBe("unreadable");
   });
 });
 

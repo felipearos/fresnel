@@ -19,6 +19,7 @@ import type {
   FrontierTreeGroup,
   FrontierTreeNode,
   FrontierDroppedReference,
+  FrontierForeignBlocker,
   FrontierView,
   HumanReason,
   PullState,
@@ -32,6 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { ForeignBlockers } from "./foreign-blockers";
 import { IssueLink, PullLink } from "./label";
 import { SkeletonRows, SkeletonStats } from "./loading";
 import { issueHref, issueRef } from "./issue-link";
@@ -790,6 +792,34 @@ function Blockers({ numbers, repoUrl }: { numbers: number[]; repoUrl: string | n
   );
 }
 
+/**
+ * The local blocker jumps, then the blockers in another repository beside
+ * them (#577). A row held only by a foreign issue draws no empty local list.
+ */
+function AllBlockers({
+  numbers,
+  foreign = [],
+  repoUrl,
+}: {
+  numbers: number[];
+  foreign?: readonly FrontierForeignBlocker[];
+  repoUrl: string | null;
+}) {
+  if (foreign.length === 0) return <Blockers numbers={numbers} repoUrl={repoUrl} />;
+  return (
+    <>
+      {numbers.length > 0 ? (
+        <>
+          <Blockers numbers={numbers} repoUrl={repoUrl} /> ·{" "}
+        </>
+      ) : (
+        "← "
+      )}
+      <ForeignBlockers blockers={foreign} />
+    </>
+  );
+}
+
 function BlockerLink({ issue, repoUrl }: { issue: number; repoUrl: string | null }) {
   const { drawn, showIssue } = useContext(Clock);
   const href = issueHref(repoUrl, issue);
@@ -895,7 +925,7 @@ function TreeRow({
   // Under its holder, the position already says what the note would; and a
   // "PR #n" holder is what the PR chip already says, in colour.
   if (node.detail && !node.held && !(pull && node.detail === `PR #${pull.pr}`)) notes.push(node.detail);
-  const blocked = node.otherBlockers.length > 0;
+  const blocked = node.otherBlockers.length > 0 || (node.foreignBlockers?.length ?? 0) > 0;
   if (node.frees > 0) notes.push(`frees ${node.frees}`);
 
   return (
@@ -967,7 +997,7 @@ function TreeRow({
             <span className="ml-auto shrink-0 pl-3 text-xs whitespace-nowrap text-muted-foreground">
               {blocked && (
                 <span className="font-medium text-status-bad">
-                  blocked <Blockers numbers={node.otherBlockers} repoUrl={repoUrl} />
+                  blocked <AllBlockers numbers={node.otherBlockers} foreign={node.foreignBlockers} repoUrl={repoUrl} />
                 </span>
               )}
               {blocked && notes.length > 0 && " · "}
@@ -1555,7 +1585,7 @@ export function Backlog({
                       const stuckAs = row.stuck ? stuckWord(row.stuck, reasons.get(row.number), nowMs) : null;
                       return (
                         <>
-                          <Blockers numbers={row.blockers} repoUrl={repoUrl} />
+                          <AllBlockers numbers={row.blockers} foreign={row.foreignBlockers} repoUrl={repoUrl} />
                           {stuckAs ? ` · ${stuckAs}` : ""}
                         </>
                       );
