@@ -337,10 +337,14 @@ function wireSplitSpecs(root: string, config: ProjectConfig, env: NodeJS.Process
   };
 }
 
-/** The re-queue pass's lock file in git's common directory (#579). */
-export const REQUEUE_BLOCKED_LOCK = "ralph-requeue-blocked.lock";
-/** When the re-queue pass last ran on this host, in git's common directory. */
-export const REQUEUE_BLOCKED_LAST_RUN = "ralph-requeue-blocked-last-run";
+/**
+ * The re-queue pass's lock file in git's common directory (#579), per
+ * triager: each pass lifts only its own loop's block, so two triagers on one
+ * project sharing a last-run mark would starve whichever polls second.
+ */
+export const requeueBlockedLock = (triager: string): string => `ralph-requeue-blocked-${triager}.lock`;
+/** When this triager's re-queue pass last ran on this host, in git's common directory. */
+export const requeueBlockedLastRun = (triager: string): string => `ralph-requeue-blocked-${triager}-last-run`;
 /**
  * At most one re-queue pass per this. A cross-repo blocker closing ten
  * minutes before its ticket goes back to triage costs nothing, and the pass
@@ -363,12 +367,12 @@ export function wireRequeueBlocked(
   const triager = env.RALPH_LOOP_NAME?.trim() ?? "";
   if (triager === "") return null;
   const stateRoot = env.RALPH_STATE_ROOT ?? root;
-  const lastRun = commonStatePath(REQUEUE_BLOCKED_LAST_RUN, stateRoot);
+  const lastRun = commonStatePath(requeueBlockedLastRun(triager), stateRoot);
   return {
     name: "re-queue",
     due: () => splitSpecsDue(lastRun, Date.now, REQUEUE_BLOCKED_INTERVAL_MS),
     markRun: () => markSplitSpecsRun(lastRun),
-    lock: () => acquireHandoffLock(commonStatePath(REQUEUE_BLOCKED_LOCK, stateRoot)),
+    lock: () => acquireHandoffLock(commonStatePath(requeueBlockedLock(triager), stateRoot)),
     run: async () => {
       let tracker: Tracker;
       try {

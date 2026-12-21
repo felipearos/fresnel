@@ -69,8 +69,8 @@ describe("requeueBlockedPass", () => {
 
     expect(tracker.writes).toEqual([
       expect.stringMatching(/^comment 7/),
-      `label- 7 ${BLOCKED}`,
       `label+ 7 ${NEEDS_TRIAGE_LABEL}`,
+      `label- 7 ${BLOCKED}`,
     ]);
     const comments = await tracker.comments(7);
     const posted = comments[comments.length - 1]!.body;
@@ -90,14 +90,34 @@ describe("requeueBlockedPass", () => {
   it("completes the labels after a crash between writes, with no second comment", async () => {
     const { tracker, log } = seeded([gaveUp(), requeued(7)]);
     await requeueBlockedPass({ tracker, triager: TRIAGER, log });
-    expect(tracker.writes).toEqual([`label- 7 ${BLOCKED}`, `label+ 7 ${NEEDS_TRIAGE_LABEL}`]);
+    expect(tracker.writes).toEqual([`label+ 7 ${NEEDS_TRIAGE_LABEL}`, `label- 7 ${BLOCKED}`]);
   });
 
-  it("completes only the missing label when the block already came off", async () => {
-    // A person added needs-triage after the crash: only the block is left to lift.
+  it("lifts only the block after a crash between the two label writes", async () => {
+    // needs-triage went on first, so the block is still there to list the ticket by.
     const { tracker, log } = seeded([gaveUp(), requeued(7)], { [REF]: "closed" }, [BLOCKED, NEEDS_TRIAGE_LABEL]);
     await requeueBlockedPass({ tracker, triager: TRIAGER, log });
     expect(tracker.writes).toEqual([`label- 7 ${BLOCKED}`]);
+  });
+
+  it("keeps a ticket the triager blocked again after its re-queue blocked", async () => {
+    // tracker.ts blocked writes a `blocked:` comment and no triage marker; the
+    // re-queue comment is no longer the newest, so this is not a crash to finish.
+    const blockedAgain = { body: "blocked: a review stage failed on every route" };
+    const { tracker, lines, log } = seeded([gaveUp(), requeued(7), blockedAgain]);
+    await requeueBlockedPass({ tracker, triager: TRIAGER, log });
+    expect(tracker.writes).toEqual([]);
+    expect(lines.join("\n")).toContain("blocked again after its re-queue");
+  });
+
+  it("never loses a ticket when the block removal fails: the next pass finishes it", async () => {
+    const { tracker, log } = seeded([gaveUp()]);
+    tracker.failNext("removeLabels", new Error("HTTP 502"));
+    await requeueBlockedPass({ tracker, triager: TRIAGER, log });
+    expect((await tracker.live(7)).labels).toEqual([BLOCKED, NEEDS_TRIAGE_LABEL]);
+    await requeueBlockedPass({ tracker, triager: TRIAGER, log });
+    expect((await tracker.live(7)).labels).toEqual([NEEDS_TRIAGE_LABEL]);
+    expect(tracker.writes.filter((write) => write.startsWith("comment"))).toHaveLength(1);
   });
 
   it.each([

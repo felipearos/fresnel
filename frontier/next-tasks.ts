@@ -1474,7 +1474,7 @@ export const TRIAGE_STATE_LABELS = [
 ] as const;
 
 /** The explicit request for triage, which outranks any state label already on the issue. */
-const NEEDS_TRIAGE_LABEL = "needs-triage";
+export const NEEDS_TRIAGE_LABEL = "needs-triage";
 
 /**
  * Why a ticket waits on the operator rather than on a loop. The backlog draws

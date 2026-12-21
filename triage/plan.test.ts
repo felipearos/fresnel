@@ -259,7 +259,6 @@ describe("parsePlan", () => {
   });
 });
 
-
 describe("parsePlan blockers (#579)", () => {
   it("accepts a list of owner/repo#n references", () => {
     expect(planOf(plan({ blockers: ["example-org/acme-api#15"] })).blockers).toEqual(["example-org/acme-api#15"]);

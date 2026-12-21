@@ -6,12 +6,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SITE, fakeJira, type FakeJira } from "../clerk/fakes";
 import { jiraClient } from "../clerk/jira";
 import { filedMarker } from "../clerk/live";
-import type { TriageJira } from "../loop/project-config";
+import type { ProjectConfig, TriageJira } from "../loop/project-config";
 import { createFakeTracker, type FakeIssue, type FakeTracker } from "../tracker/fake";
 import { formatTriageMarker, triageBodyHash } from "./triage-marker";
 import { opMarker } from "./body";
-import type { ProjectConfig } from "../loop/project-config";
-import { requeueBlockedPass } from "./requeue-blocked";
 import {
   HANDOFF_LOCK_STALE_MS,
   SPLIT_SPECS_INTERVAL_MS,
@@ -24,6 +22,7 @@ import {
   type HandoffPassDeps,
   type SplitSpecGateDeps,
 } from "./gate";
+import { requeueBlockedPass } from "./requeue-blocked";
 
 const SCOPE = "acme-backoffice";
 const PERMALINK = "https://example.slack.com/archives/C1/p1700000000000100";

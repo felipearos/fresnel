@@ -1,14 +1,3 @@
-import type { IssueComment } from "../claims/block-reason";
-import { foreignRefKey, TrackerUnavailableError, type ForeignIssueState, type ForeignRef, type Tracker } from "../tracker/types";
-import { carriesOpMarker, withOpMarker } from "./body";
-import {
-  BLOCKED_SUFFIX,
-  carriesRequeue,
-  parseBlockerRef,
-  requeueOpId,
-  triageMarkerOf,
-} from "./triage-marker";
-
 /**
  * The triager's re-queue pass (#579): a ticket the triager gave up on because
  * it waited on issues in other repositories goes back to triage, once, when
@@ -20,9 +9,20 @@ import {
  * `split-specs.ts`: a pure plan over what the reads returned, then a pass that
  * writes through the `Tracker` and never throws (house rule 1).
  */
+import type { IssueComment } from "../claims/block-reason";
+import { NEEDS_TRIAGE_LABEL } from "../frontier/next-tasks";
+import { foreignRefKey, TrackerUnavailableError, type ForeignIssueState, type ForeignRef, type Tracker } from "../tracker/types";
+import { carriesOpMarker, withOpMarker } from "./body";
+import {
+  BLOCKED_SUFFIX,
+  carriesRequeue,
+  parseBlockerRef,
+  requeueOpId,
+  triageMarkerOf,
+} from "./triage-marker";
 
-/** The label a re-queued ticket gets back: the triager's intake. */
-export const NEEDS_TRIAGE_LABEL = "needs-triage";
+/** The label a re-queued ticket gets back: the triager's intake, the frontier's own constant. */
+export { NEEDS_TRIAGE_LABEL };
 
 /** A `<triager>-blocked` ticket as the pass read it. */
 export interface BlockedTicket {
@@ -39,9 +39,9 @@ export interface RequeueCandidate {
   refs: ForeignRef[];
   opId: string;
   /**
-   * The re-queue comment is already there, after the newest marker: a run that
-   * crashed between its writes. The labels are finished, no comment is posted,
-   * and the blockers are not read again.
+   * The re-queue comment is already there, the ticket's newest comment: a run
+   * that crashed between its writes. The labels are finished, no comment is
+   * posted, and the blockers are not read again.
    */
   finish: boolean;
 }
@@ -60,7 +60,10 @@ export interface RequeuePlan {
  *
  * A ticket re-queued once already, whose re-queue a newer marker follows, was
  * given up on again after its blockers closed: that is a person's call, and
- * re-queueing it again would spend a triage iteration per pass on it.
+ * re-queueing it again would spend a triage iteration per pass on it. So is
+ * one whose re-queue comment is followed by any other comment: blocked again
+ * after the re-queue (`tracker.ts blocked` writes a comment and no marker),
+ * or by a person, and lifting that block every pass would undo it forever.
  */
 export function planRequeues(tickets: readonly BlockedTicket[]): RequeuePlan {
   const candidates: RequeueCandidate[] = [];
@@ -77,11 +80,18 @@ export function planRequeues(tickets: readonly BlockedTicket[]): RequeuePlan {
     }
     const opId = requeueOpId(ticket.number, marker.blockers);
     const after = ticket.comments.slice(at + 1);
-    if (after.some((comment) => carriesOpMarker(comment.body, opId))) {
-      candidates.push({ number: ticket.number, blockers: marker.blockers, refs: refs as ForeignRef[], opId, finish: true });
+    const requeuedAt = after.findIndex((comment) => carriesOpMarker(comment.body, opId));
+    if (requeuedAt !== -1) {
+      // Only the newest comment is a crash between writes: anything after it
+      // is the ticket being blocked again, which this pass must not undo.
+      if (requeuedAt === after.length - 1) {
+        candidates.push({ number: ticket.number, blockers: marker.blockers, refs: refs as ForeignRef[], opId, finish: true });
+      } else {
+        skipped.push({ number: ticket.number, reason: "blocked again after its re-queue; a person decides" });
+      }
       continue;
     }
-    if (ticket.comments.slice(0, at).some((comment) => carriesRequeue(comment.body))) {
+    if (ticket.comments.some((comment) => carriesRequeue(comment.body))) {
       skipped.push({ number: ticket.number, reason: "re-queued once already and given up on again; a person decides" });
       continue;
     }
@@ -128,9 +138,10 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
  * One pass. Never throws: a failed read ends the pass with one log line, and
  * a failed write on one ticket is logged and the pass goes on to the next.
  *
- * Writes in this order: the comment (with its op marker), then the block
- * label off, then `needs-triage` on. The comment first, so a crash after it
- * leaves the marker the next pass finishes from without a second comment.
+ * Writes in this order: the comment (with its op marker), then
+ * `needs-triage` on, then the block label off. The comment first, so a crash
+ * after it leaves the marker the next pass finishes from without a second
+ * comment; the block last, so the ticket stays listed until it is done.
  * Two hosts racing past the check could both comment; the label writes are
  * idempotent, and the lock in the gate makes even that rare.
  */
@@ -214,8 +225,12 @@ async function runPass(tracker: Tracker, triager: string, log: (line: string) =>
         labelReady = true;
       }
       if (!candidate.finish) await tracker.comment(candidate.number, requeueComment(candidate, triager));
-      if (hasBlock) await tracker.removeLabels(candidate.number, [blockedLabel]);
+      // needs-triage before the block comes off: a crash between the two
+      // leaves the block on, so the next pass still lists the ticket and
+      // finishes it. The other order would leave a ticket carrying neither,
+      // which no pass lists again.
       if (!hasTriage) await tracker.addLabels(candidate.number, [NEEDS_TRIAGE_LABEL]);
+      if (hasBlock) await tracker.removeLabels(candidate.number, [blockedLabel]);
       log(
         candidate.finish
           ? `requeue-blocked: finished re-queueing ${ref} (labels completed, no second comment)`

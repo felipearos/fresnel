@@ -3543,8 +3543,9 @@ its own comment:
 or anyone's later comment — brings the issue back. Two attempts ending
 `outcome=gave-up` retire it until a person intervenes.
 
-An apply adds `loop=`, `unit=`, `op=`, `labels=` and, when the plan names any, `blockers=` to the same marker. They are
-extra fields the reader ignores, deliberately: a second marker format would not
+An apply adds `loop=`, `unit=`, `op=`, `labels=` and, when the plan names
+any, `blockers=` to the same marker. They are extra fields the intake ignores
+(only the re-queue pass below reads `blockers=`), deliberately: a second marker format would not
 parse here, and the issue would then sit in the intake bucket forever.
 
 The triager's gate also closes a spec once every child of it is closed
@@ -3591,16 +3592,19 @@ them, with a `requeue-<n>-<hash>` op marker keyed on the ticket and the
 blocker set), removes the block and adds `needs-triage`. An open or unreadable
 blocker leaves the ticket alone. A pass that finds its own comment after the
 newest marker finishes the label writes without a second comment, so a crash
-between writes is recovered; two hosts racing could both comment, which is
-accepted because the label writes are idempotent. The frontier stops reading
+between writes is recovered (`needs-triage` goes on before the block comes off,
+so the ticket stays listed until both are done); two hosts racing could both
+comment, which is accepted because the label writes are idempotent. A ticket
+whose re-queue comment another comment follows was blocked again since, and
+is left to a person. The frontier stops reading
 an `attempt=2` `gave-up` as spent once a re-queue comment follows it, so the
 intake offers the ticket as attempt 3, and a third give-up stops it again; a
 ticket re-queued once and given up on again is left to a person. Tickets
 blocked before `blockers=` existed are not backfilled: re-queue them by hand.
 The pass runs before a poll, at most every 10 minutes
-(`ralph-requeue-blocked-last-run` in git's common directory), under
-`ralph-requeue-blocked.lock`, only when the gate has a loop name, and logs and
-skips any tracker failure.
+(`ralph-requeue-blocked-<loop>-last-run` in git's common directory), under
+`ralph-requeue-blocked-<loop>.lock`, only when the gate has a loop name, and
+logs and skips any tracker failure.
 
 ### Applying a triage decision
 
