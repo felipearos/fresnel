@@ -10,6 +10,7 @@ how learnings are split.
 - **Seen:** remo #4755, 2026-12-20 22:17Z: delegate.sh exit 1, "Temp directory /tmp/claude-1000 is owned by uid 0, expected 1000".
 - **Workaround:** write the slice in-session and journal that delegate.sh was unavailable.
 - **Fix:** https://github.com/felipearos/fresnel/issues/571
+- **Seen again:** 2026-12-21
 
 ### The db-write-guard hook refuses Bash commands that only write migration SQL to a file (2026-12-15)
 <!-- learning: db-write-guard-refuses-migration-text -->
