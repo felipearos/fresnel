@@ -75,13 +75,15 @@ OUT="${TMPDIR:-/tmp}/ticket-pickup-check-$N"; mkdir -p "$OUT"
      `RALPH_TRIAGE_SPLIT_SURFACES` (default 3) of web/mobile/api/db.
    - `## Blocked by` and `## Parent`: first get the reference form with
      `bun "$H/tracker/tracker.ts" ref "$N"`. On GitHub (`#N`) the frontier reads
-     every `#<n>` under those headings as an issue of THIS repository -
-     including the number in `owner/other-repo#<n>`. On Linear or Jira
-     (`KEY-N`) it reads only `KEY-<n>`: a bare `#<n>` there is ignored, so
-     report it as a dependency the frontier does not see. Look up the NUMBER
-     the frontier reads, never the `owner/repo#<n>` text (the tracker takes
-     a bare number only), and test the tracker's own exit status - a pipe
-     into jq would hide a failed lookup:
+     a bare `#<n>`, and `owner/repo#<n>` naming THIS repository, as an issue
+     here. Another repository's `owner/repo#<n>` or issue URL under
+     `## Blocked by` is a foreign blocker: the frontier reads its state from
+     that repository, and step 4's `foreignBlockers` shows it; under
+     `## Parent` it is dropped. On Linear or Jira (`KEY-N`) it reads only
+     `KEY-<n>`: a bare `#<n>` there is ignored, so report it as a dependency
+     the frontier does not see. Look up only the local numbers (the tracker
+     takes a bare number only), and test the tracker's own exit status - a
+     pipe into jq would hide a failed lookup:
 
      ```bash
      for ref in <each n>; do
@@ -97,7 +99,7 @@ OUT="${TMPDIR:-/tmp}/ticket-pickup-check-$N"; mkdir -p "$OUT"
      containing "Could not resolve to an issue") means it does not exist
      here; any other failure is unknown, not missing - say so.
 
-     Report every reference written as `owner/repo#<n>` and every number
+     Report every reference to another repository and every number
      that does not exist here. Say what it does to the frontier: a missing
      `## Blocked by` issue is not in its census, so it blocks NOTHING - the
      ticket can be offered with that dependency unmet; a missing `## Parent`
@@ -147,12 +149,12 @@ OUT="${TMPDIR:-/tmp}/ticket-pickup-check-$N"; mkdir -p "$OUT"
    | `ready` (as `.spec` only) | it is a spec header; its child is the work |
    | `occupied` | ready, but its staffing group already has a ticket in work |
    | `inFlight` | a loop has it, or a PR carries it (`detail`) |
-   | `blocked` | waits on the blockers listed |
+   | `blocked` | waits on the blockers listed; a blocker in another GitHub repository is in the row's `foreignBlockers` (`reference`, `state` open/closed/unreadable, `reason`), and an open or unreadable one blocks |
    | `stuck` | parked; `stuckReasons` says why |
    | `malformed` | the frontier cannot read its body |
    | `untriaged` | ready, but carries no difficulty label while routing is on |
    | `human` | waits on a person (`reason`) |
-   | `dropped` | a `## Blocked by` / `## Parent` reference the frontier ignored (another repository's or tracker's): the ticket may only look unblocked (`references[].heading`, `.reference`, `.reason`) |
+   | `dropped` | a reference the frontier ignored: another repository's under `## Parent`, or another tracker's key on Linear or Jira. The ticket may only look unblocked (`references[].heading`, `.reference`, `.reason`) |
    | `tree` only, state `open` | not offered: usually no `ready-for-agent` |
 
    The sections overlap: a ticket can sit in `ready` and `untriaged` at
@@ -163,8 +165,8 @@ OUT="${TMPDIR:-/tmp}/ticket-pickup-check-$N"; mkdir -p "$OUT"
 
 5. **Cross-check.** The frontier's answer must agree with steps 2-3. If the
    frontier offers the ticket while step 2 found a problem (for example a
-   `## Blocked by` reference to another repository, which it drops and lists
-   under `dropped`), report both: the frontier's verdict is what the loops will
+   `## Blocked by` key of another Linear team or Jira project, which it drops
+   and lists under `dropped`), report both: the frontier's verdict is what the loops will
    do, the problem is what the person should fix.
 
 ## Result

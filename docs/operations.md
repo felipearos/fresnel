@@ -3102,6 +3102,27 @@ older than every issue the census holds, found in neither census and not an open
 PR, counts as an open blocker rather than as resolved (#286): it may be an old
 open issue past the cut. A newer unseen ref still gates nothing, as before.
 
+**Blockers in another repository** (#577). On GitHub, a `## Blocked by` entry
+naming another repository's issue, as `owner/repo#n` or as a full
+`https://github.com/owner/repo/issues/n` URL, is a foreign blocker; a URL of the
+project's own repository is a local edge, like `#n`. A native dependency on
+another repository's issue is one too: the census reads each blocker's
+repository (`repository_url` in the REST fallback) and never reads it as the
+local issue with the same number. Every foreign prose ref of one frontier pass
+is read in a single batched GraphQL request (`Tracker.foreignIssueStates`, one
+alias per ref; a pass with none makes no read). A ref may name an issue or a
+pull request, and a merged pull request reads closed. Each is `open`, `closed`, or
+`unreadable` with a reason: `not found or no access` (GitHub answers NOT_FOUND
+for both) or `read failed`. An error on one alias marks only that ref. A ticket
+is blocked while any foreign blocker is open or unreadable, so it is never
+offered nor counted as in flight, and it is listed under Blocked with the ref.
+The JSON report carries `foreignBlockers: {reference, state, reason?}[]` on
+every ticket that has any. If the whole read fails (a throttle, the transport),
+every foreign ref is `read failed`, the census still completes, and stderr says
+so. Under `## Parent` and the plan's fences another repository's ref is still
+dropped, and a Linear or Jira project still drops another team's or project's
+key.
+
 An iteration yields at each boundary between its five phases (select,
 implement, verify, review, finish): it writes a handoff note
 (`.ralph/logs/phase-<n>-<phase>.md`) and ends with

@@ -450,8 +450,10 @@ describe("the CLI applies a rescue, in order", () => {
   // must learn the project's repository itself, or its simulation binds
   // another repository's `owner/repo#n` that the frontier ignores. The
   // frontier's warning fires only once the own repository is known.
-  it("reads an owner/repo#n under Blocked by as the frontier does", () => {
-    const body = `${BODY}\n## Blocked by\n\n- example-org/archive#99\n- your-org/your-repo#98\n`;
+  // Under `## Parent`: since #577 another repository's ref under `## Blocked
+  // by` is a foreign blocker, read rather than dropped; a parent still drops it.
+  it("reads an owner/repo#n under Parent as the frontier does", () => {
+    const body = `${BODY}\n## Parent\n\nexample-org/archive#99\nyour-org/your-repo#98\n`;
     const crossRepo = census([blockRecord], PARKED) as {
       data: { repository: { issues: { nodes: { body: string }[] } } };
     };

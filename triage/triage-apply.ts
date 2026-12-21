@@ -275,7 +275,7 @@ async function main(argv: string[]): Promise<number> {
     census.openPrs,
     new Map(),
     // The frontier's own reading of a cut census, so a plan is judged on the graph the loops see.
-    { openCensusCut: census.openCensusCut },
+    { openCensusCut: census.openCensusCut, foreignNatives: census.foreignNatives, foreignStates: census.foreignStates },
   );
 
   // Read once, so the cap, the simulation and the apply all derive the same
