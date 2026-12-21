@@ -60,14 +60,7 @@ split.
 - **Seen again:** 2026-12-16
 - **Seen again:** 2026-12-17
 
-### Review-visibility migrate batches demand production EXPLAIN plans the loops cannot run (2026-12-09)
-<!-- learning: review-visibility-batches-need-agent-reader-plans -->
-- **Seen:** #4204 / PR #4287 (2026-12-09). The ticket's criterion asks for before/after `EXPLAIN (ANALYZE, BUFFERS)` against production through `agent_reader` (`AGENT_READONLY_DATABASE_URL`, only in `loggd-web/prd`). Loop environments carry the dev config and may not run doppler, so the criterion cannot be met. The ticket text says "not waived; add `hold` and stop". Every hot-scan batch under parent #4227 has the same clause.
-- **Workaround:** do the whole batch anyway. Capture both statements (main and branch) with a query logger wrapped around `client.query` in a throwaway PGlite vitest file, which is not committed, and put them in the PR body with the PGlite plans as supporting evidence. Open the PR with `hold`, convert it to draft, and block the ticket parked on `{"kind":"label-removed","label":"<loop>-blocked"}`. Ask a person to run the plans, then remove `hold` and the blocked label.
-- **Fix:** https://github.com/felipearos/loggd/issues/4288
-- **Seen again:** 2026-12-09
-- **Seen again:** 2026-12-10
-- **Seen again:** 2026-12-11
+
 
 ### Every PR build red on production-migrations while the prod DB is down (2026-11-23)
 <!-- learning: prod-db-down-migration-check-xx000 -->
@@ -330,6 +323,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -360,6 +355,7 @@ split.
 | Quality job test workers crash (SIGSEGV / fork error) in suites the diff does not touch | #5137 |
 | The quality job's vitest run goes red with every test passing | #5137 |
 | Buildkite quality job loses test workers to crashes on untouched suites | #5137 |
+| Review-visibility migrate batches demand production EXPLAIN plans the loops cannot run | #444 |
 
 ## Host hygiene: check these first when loops go slow or red
 
