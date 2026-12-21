@@ -84,6 +84,14 @@ export function medicNextStep(wait: WaitResult): string {
         `leave the claim, journal the round and end with \`<ralph>DONE</ralph>\` — the gate hands the`,
         `pull request straight back to this loop, and that iteration diagnoses it afresh. ${never}`,
       ].join("\n");
+    case "cancelled":
+      // The gate reads GitHub's status alone, which is red for a cancelled build.
+      return [
+        `CI has not failed: the build was **cancelled** before any job failed, and nothing replaced it.`,
+        `There is no failure to diagnose. Write the build number into the handoff note, leave the claim,`,
+        `journal it and end with \`<ralph>DONE</ralph>\`: the gate hands the pull request back`,
+        `to a fresh iteration. ${never}`,
+      ].join("\n");
     case "head-mismatch":
       return [
         `The pull request's head is not the commit this iteration pushed: the operator pushed on`,
@@ -181,6 +189,16 @@ export function nextStep(
         `(§5.4: \`bk-log.ts\` shows only timeouts or files red on other branches, in tests`,
         `the diff does not touch) is never a strike: a second one ends RETRY_LATER, not`,
         `blocked. After pushing a fix or a re-run, ${awaitAgain}.`,
+      ].join("\n");
+    case "cancelled":
+      return [
+        `CI has not failed: the build was **cancelled** before any job failed, and no other build of`,
+        `this commit is running, so no result will come. There is nothing to diagnose: do not read`,
+        `its log, reproduce it or push a gate failure. It is not §5.4's red or a flake, and does not`,
+        `spend its re-run allowance. Start a new build: push an empty commit whose message says`,
+        `which build was cancelled, then ${awaitAgain}.`,
+        `If an earlier wait below also ended **cancelled**, somebody is stopping the builds: push`,
+        `nothing, journal it, leave the claim, and end with \`<ralph>RETRY_LATER</ralph>\`.`,
       ].join("\n");
     case "no-checks":
       return [

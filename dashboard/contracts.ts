@@ -1062,7 +1062,7 @@ export interface TicketIterationView {
 export interface TicketWaitView {
   pr: number;
   mode: "ci" | "merge";
-  /** `pr-wait.ts`'s outcome: `green`, `red`, `merged`, `timeout`, … */
+  /** `pr-wait.ts`'s outcome: `green`, `red`, `cancelled`, `merged`, `timeout`, … */
   outcome: string;
   /** When the wait ended: the result file's mtime. */
   endedAt: string;

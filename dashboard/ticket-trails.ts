@@ -136,7 +136,8 @@ function waitsIn(worktree: string, prs: ReadonlySet<number>, sinceMs: number): T
     const mode = raw.mode === "ci" || raw.mode === "merge" ? raw.mode : null;
     const outcome = text(raw.outcome);
     if (!prs.has(pr) || mode === null || outcome === null) continue;
-    const red = Array.isArray(raw.checks) ? raw.checks.filter((check) => isObject(check) && check.state === "fail" && text(check.name) !== null) : [];
+    // A cancelled build's check reads `fail` on GitHub, but nothing in it failed.
+    const red = outcome !== "cancelled" && Array.isArray(raw.checks) ? raw.checks.filter((check) => isObject(check) && check.state === "fail" && text(check.name) !== null) : [];
     const failed = red.map((check) => text((check as Record<string, unknown>).name)!);
     const failedUrl = red.map((check) => webUrl(text((check as Record<string, unknown>).url))).find((url) => url !== null) ?? null;
     out.push({ pr, mode, outcome, endedAt: new Date(endedMs).toISOString(), seconds: count(raw.elapsedSeconds), failed, failedUrl });

@@ -1,10 +1,13 @@
 /**
- * The Buildkite reads behind `ci/ci-queue.ts`'s judgement: the build a pending
- * check links to, and the organization's unfinished builds. Kept apart from
+ * The Buildkite reads behind `ci/ci-queue.ts`'s judgement (the build a pending
+ * check links to, and the organization's unfinished builds) and behind
+ * `ci/ci-cancelled.ts`'s (the build a red check links to, and the other builds
+ * of its commit). Kept apart from
  * the judging so `ci/pr-wait.ts` can import that without loading `ci/bk-log.ts`,
  * which imports `ci/pr-wait.ts` (see `ci/ci-queue.ts`).
  */
-import { Buildkite, parseBuildRef, tokenFrom, type Fetcher } from "./bk-log";
+import { Buildkite, parseBuildRef, tokenFrom, type Build, type Fetcher } from "./bk-log";
+import { cancelledClean, judgeCancelled, type CancelProbe } from "./ci-cancelled";
 import { UNFINISHED_BUILD, active, judgeQueue, type QueueProbe, type QueuedBuild } from "./ci-queue";
 import type { Check } from "./pr-wait";
 
@@ -45,6 +48,32 @@ export function buildkiteQueueProbe(env: NodeJS.ProcessEnv = process.env, fetche
         `/organizations/${ref.org}/builds?state[]=running&state[]=scheduled&per_page=50`,
       );
       return judgeQueue(withPipeline, Array.isArray(others) ? others : []);
+    } catch {
+      return null;
+    }
+  };
+}
+
+/**
+ * Whether a red check's build was cancelled with nothing failed: one read when
+ * it was not, a second (the commit's other builds) when it was. Retried jobs
+ * are asked for because Buildkite leaves them out by default, and a job that
+ * failed before its retry was cancelled is a failure. Null, never a throw.
+ */
+export function buildkiteCancelProbe(env: NodeJS.ProcessEnv = process.env, fetcher?: Fetcher): CancelProbe {
+  return async (check) => {
+    try {
+      const token = tokenFrom(env);
+      const ref = check.url === null ? null : parseBuildRef(check.url);
+      if (token === null || ref === null || ref.org === null || ref.pipeline === null) return null;
+      const api = new Buildkite(token, fetcher);
+      const builds = `/organizations/${ref.org}/pipelines/${ref.pipeline}/builds`;
+      const build = await api.json<Build>(`${builds}/${ref.number}?include_retried_jobs=true`);
+      if (!cancelledClean(build) || !build.commit) return null;
+      const sameCommit = await api.json<Build[]>(
+        `${builds}?commit=${encodeURIComponent(build.commit)}&include_retried_jobs=true&per_page=100`,
+      );
+      return Array.isArray(sameCommit) ? judgeCancelled(build, sameCommit) : null;
     } catch {
       return null;
     }

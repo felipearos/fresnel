@@ -112,6 +112,7 @@ const FLOW_SPECS: Spec[] = [
       ["AWAIT_PR", "Ends the session and hands the wait to the supervisor"],
       ["passed", "The next session moves on to review and merge"],
       ["failed", "The next session diagnoses the red check"],
+      ["cancelled", "The build was stopped before anything failed; the next session starts a new one"],
       ["conflicting", "Ends the wait early: GitHub runs no checks on a conflict"],
       ["missing-check", "Ends the wait early when a required check will never report"],
     ],

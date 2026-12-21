@@ -4135,6 +4135,15 @@ writes, and a missing or unreadable one changes neither the digest nor the
 exit code. `--json` carries the same thing as a `known` key, keyed by the
 store's test id, `null` when the store knows nothing.
 
+The supervisor's CI wait reads Buildkite with the same token. A cancelled build
+reaches GitHub as a failed status, so before `ci/pr-wait.ts` reports `red` it
+asks Buildkite about each failed check (`ci/ci-cancelled.ts`). If the build was
+cancelled before any of its jobs failed, the wait goes on while another build of
+the same commit is running, and otherwise ends as `cancelled`: the next session
+pushes an empty commit to start a build instead of diagnosing a failure. A build
+with a failed job is `red` even when it was cancelled afterwards, and so is
+anything Buildkite does not answer clearly, a missing token included.
+
 It reads `RALPH_BUILDKITE_READ_TOKEN`, a token that exists for this alone.
 Create a Buildkite API access token (Personal Settings → API Access Tokens)
 with **only** `read_builds`, `read_build_logs` and `read_artifacts`, for the
