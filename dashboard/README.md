@@ -1639,7 +1639,10 @@ them, and refuses the writes.
   (`labelSteps`: `<loop>-wip` on is a claim, `<loop>-blocked` on a block). `view` carries `ready` (one staffing group per
   entry, with its spec and the ticket it offers), `occupied`, `specs`,
   `inFlight` (with the claiming `loop` when a `-wip` label names one),
-  `blocked` (with `blockers`), `gates`, `stuck`, `stuckReasons`, `untriaged`
+  `blocked` (with `blockers`, and `foreignBlockers`, each `{ reference,
+  state: open|closed|unreadable, reason? }`, for an issue in another
+  repository, #577; a frontier older than that sends no field, which reads
+  as none, and tree nodes carry it the same way), `gates`, `stuck`, `stuckReasons`, `untriaged`
   and `triage`; it is
   null with a `problem` when the tracker could not be read and no read ever
   had. A refresh that fails after a good one serves that last census again:
