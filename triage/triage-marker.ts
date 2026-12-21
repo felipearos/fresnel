@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { IssueComment } from "../claims/block-reason";
+import type { ForeignRef } from "../tracker/types";
 
 /**
  * The record a triager leaves on an issue, and the only durable memory it has.
@@ -124,6 +125,39 @@ export interface TriageMarker {
   op: string | null;
   /** When the comment carrying it was written; null when the read did not say. */
   at: string | null;
+  /**
+   * The cross-repository issues the decision waited on, as `owner/repo#n`
+   * (#579); empty when the marker names none. The re-queue pass reads them
+   * on a `<triager>-blocked` ticket to know when to send it back to triage.
+   */
+  blockers: string[];
+}
+
+/**
+ * GraphQL's Int is 32-bit: `foreignIssueStates` refuses a larger number as
+ * unreadable, so a plan naming one would record a blocker that never clears.
+ */
+const GRAPHQL_INT_MAX = 2147483647;
+
+/**
+ * `owner/repo#n`, GitHub's charset: an owner is letters, digits and inner
+ * hyphens; a repository name also takes `.` and `_`.
+ */
+const FOREIGN_REF = /^([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)#([1-9][0-9]*)$/;
+
+/**
+ * A blocker reference as a plan writes it, or null when it is not a
+ * well-formed `owner/repo#n`. One parser for the plan's validation and the
+ * re-queue pass, so a ref the plan accepted is one the pass can read.
+ */
+export function parseBlockerRef(text: string): ForeignRef | null {
+  const match = FOREIGN_REF.exec(text);
+  if (match === null) return null;
+  const [, owner, repo, digits] = match;
+  if (repo === "." || repo === "..") return null;
+  const number = Number(digits);
+  if (!Number.isSafeInteger(number) || number > GRAPHQL_INT_MAX) return null;
+  return { repo: `${owner}/${repo}`, number };
 }
 
 /**
@@ -186,6 +220,8 @@ export interface TriageApplyDetails {
   unit: number;
   op: string;
   labels: readonly string[];
+  /** The plan's cross-repository blockers (#579); written only when there are any. */
+  blockers?: readonly string[];
 }
 
 /** Percent-encoded, so no value can carry whitespace, `>` or a stray `=`. */
@@ -203,7 +239,7 @@ const decoded = (value: string): string | null => {
 export function formatTriageMarker(
   // `op` is not the caller's to pass twice: it is `details.op`, and a marker
   // with no details names no op.
-  marker: Omit<TriageMarker, "at" | "op">,
+  marker: Omit<TriageMarker, "at" | "op" | "blockers">,
   details?: TriageApplyDetails,
 ): string {
   const fields = [`attempt=${marker.attempt}`, `outcome=${marker.outcome}`, `body=${marker.body}`];
@@ -214,6 +250,9 @@ export function formatTriageMarker(
       `op=${field(details.op)}`,
       `labels=${details.labels.map(field).join(",")}`,
     );
+    if (details.blockers !== undefined && details.blockers.length > 0) {
+      fields.push(`blockers=${details.blockers.map(field).join(",")}`);
+    }
   }
   return `<!-- ralph:triage ${fields.join(" ")} -->`;
 }
@@ -230,6 +269,7 @@ function parseFields(fields: string): TriageMarker | null {
   const outcome = seen.get("outcome");
   const body = seen.get("body");
   const op = seen.get("op");
+  const blockers = seen.get("blockers");
   // Strict on purpose: a half-read marker would make the frontier skip a ticket
   // nobody triaged, which is worse than re-triaging one that was.
   if (!Number.isInteger(attempt) || attempt < 1) return null;
@@ -245,6 +285,15 @@ function parseFields(fields: string): TriageMarker | null {
     // is not what makes a marker a decision.
     op: op === undefined ? null : decoded(op),
     at: null,
+    // Optional, like `op`: an entry that will not decode is dropped rather
+    // than failing the marker, and a marker written before #579 has none.
+    blockers:
+      blockers === undefined || blockers === ""
+        ? []
+        : blockers
+            .split(",")
+            .map(decoded)
+            .filter((ref): ref is string => ref !== null && ref !== ""),
   };
 }
 

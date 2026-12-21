@@ -259,3 +259,24 @@ describe("parsePlan", () => {
   });
 });
 
+
+describe("parsePlan blockers (#579)", () => {
+  it("accepts a list of owner/repo#n references", () => {
+    expect(planOf(plan({ blockers: ["example-org/acme-api#15"] })).blockers).toEqual(["example-org/acme-api#15"]);
+    expect(planOf(plan({ blockers: [] })).blockers).toEqual([]);
+  });
+
+  it("is optional", () => {
+    expect(planOf(plan()).blockers).toBeUndefined();
+  });
+
+  it.each([["repo#1"], ["owner/repo#0"], ["owner/repo#x"], [5], ["#12"]])("refuses the entry %s", (entry) => {
+    expect(problemsOf(plan({ blockers: ["acme/api#1", entry] }))).toEqual([
+      expect.stringContaining("blockers[1]"),
+    ]);
+  });
+
+  it("refuses a value that is not an array", () => {
+    expect(problemsOf(plan({ blockers: "acme/api#1" }))[0]).toContain("blockers");
+  });
+});

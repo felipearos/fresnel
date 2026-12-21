@@ -551,6 +551,7 @@ export async function release(
       unit: plan.unit,
       op: opId,
       labels: labels.ok ? labels.stdout.split("\n").filter((name) => name !== "") : [],
+      ...(plan.blockers === undefined ? {} : { blockers: plan.blockers }),
     },
   );
   await deps.sleep(spacing);
