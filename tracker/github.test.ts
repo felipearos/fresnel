@@ -350,6 +350,38 @@ describe("github tracker", () => {
     expect(read.get(12)).toBeNull();
   });
 
+  it("isolates one issue that fails its chunk, so the rest of the chunk is still read", async () => {
+    const { gh: emulated } = emulatedGh({
+      ...seed,
+      issues: [9, 10, 11, 12, 13, 14].map((number) => ({ number, title: `Issue ${number}`, ...(number === 9 ? { subIssues: [10] } : {}) })),
+    });
+    let queries = 0;
+    // GitHub fails the whole aliased query for one bad alias.
+    const gh = async (args: string[]): Promise<string> => {
+      queries++;
+      if (args.some((arg) => arg.startsWith("query=") && arg.includes("i13:"))) throw new CommandError("GraphQL: Could not resolve to an Issue with the number of 13.", "");
+      return emulated(args);
+    };
+    const read = await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).subIssues!([9, 11, 12, 13, 14]);
+    expect(read.get(13)).toBeNull();
+    expect(read.get(9)).toEqual([{ number: 10, state: "open" }]);
+    expect(read.get(11)).toEqual([]);
+    expect(read.get(14)).toEqual([]);
+    expect(queries).toBeLessThan(10);
+  });
+
+  it("does not read a failing chunk one issue at a time when every half fails too", async () => {
+    let queries = 0;
+    const gh = async (): Promise<string> => {
+      queries++;
+      throw new CommandError("gh api graphql failed: HTTP 502", "");
+    };
+    const numbers = Array.from({ length: 40 }, (_, at) => at + 1);
+    const read = await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).subIssues!(numbers);
+    expect(numbers.every((number) => read.get(number) === null)).toBe(true);
+    expect(queries).toBe(3);
+  });
+
   it("ignores a closed sub-issue in another repository, and reads an open one there as unknown", async () => {
     const node = (number: number, state: string, nameWithOwner: string) => ({ number, state, repository: { nameWithOwner } });
     const gh = async (args: string[]): Promise<string> => {

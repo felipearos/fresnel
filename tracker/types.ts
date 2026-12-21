@@ -84,12 +84,6 @@ export interface TrackerIssueDetail {
 }
 
 /** One label put on or taken off an issue: the loops' claims, blocks and hand-offs are label edits. */
-/** A native sub-issue (GitHub's sub-issues), with its state when read. */
-export interface TrackerSubIssue {
-  number: number;
-  state: "open" | "closed";
-}
-
 export interface TrackerLabelEvent {
   label: string;
   action: "added" | "removed";
@@ -97,6 +91,12 @@ export interface TrackerLabelEvent {
   actor: string | null;
   /** When (ISO 8601). */
   at: string;
+}
+
+/** A native sub-issue (GitHub's sub-issues), with its state when read. */
+export interface TrackerSubIssue {
+  number: number;
+  state: "open" | "closed";
 }
 
 /**

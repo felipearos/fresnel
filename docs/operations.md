@@ -3532,17 +3532,18 @@ tickets the spec blocks are freed. A child is any of three: an issue the
 triager split off (its body carries a triage-op marker and names the spec in
 the `Split from #N.` line the apply stamps under it, or, for children created
 before the stamp, in its `create-<spec>-` op id); an issue whose `## Parent`
-names the spec (the tracker's own parent link on Linear and Jira); or one of
+names the spec (for an open issue on Linear and Jira, the tracker's own parent
+link too; a closed one counts only by its `## Parent`); or one of
 the spec's native sub-issues, read through the tracker (GitHub only today, in
 two batched GraphQL reads). Specs written with `/to-spec` and split with
 `/to-tickets` have only the last two. The spec closes as completed, with a
 comment listing the children and the `spec-drained` label. A spec carrying
 `hold` (a label only this pass reads), a `-wip` or `-blocked` label or an
 assignee, one with an open child of any kind, and one with no child at all are
-never closed; spec and every child, sub-issues included, are re-read right
-before the write. A spec whose sub-issues could not be read (a failed read, a
-list longer than one page, an open sub-issue in another repository) is
-neither closed nor reopened that pass. Sub-issues are read only for the open
+never closed; the spec and every child it lists, sub-issues included, are
+re-read right before the write. A spec whose sub-issues could not be read (a
+failed read, more than 100 of them, an open sub-issue in another repository)
+is neither closed nor reopened that pass, and the pass logs it as unknown. Sub-issues are read only for the open
 specs that could close and the closed `spec-drained` ones. A `spec-drained`
 spec one of whose children reopens, or gains an open `## Parent` child or
 sub-issue, is reopened and loses the label (its comment goes first, so a

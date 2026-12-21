@@ -208,14 +208,21 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
  * read. A read that throws makes every spec asked about unknown (null), so the
  * pass goes on with its other specs and touches none of these (house rule 1).
  */
-async function readSubIssues(
+async function readSpecSubIssues(
   tracker: Tracker,
   specs: number[],
   log: (line: string) => void,
 ): Promise<Map<number, TrackerSubIssue[] | null> | undefined> {
   if (tracker.subIssues === undefined || specs.length === 0) return undefined;
   try {
-    return await tracker.subIssues(specs);
+    const read = await tracker.subIssues(specs);
+    // Said every pass: a spec unknown on every pass stays open for good, and
+    // this line is how an operator learns why.
+    const unknown = specs.filter((spec) => read.get(spec) === null);
+    if (unknown.length > 0) {
+      log(`split-specs: sub-issues unknown for ${unknown.map((spec) => tracker.ref(spec)).join(", ")}; left as they are this pass`);
+    }
+    return read;
   } catch (error) {
     log(`split-specs: sub-issue read failed, ${specs.length} spec(s) left as they are this pass: ${message(error)}`);
     return new Map(specs.map((spec) => [spec, null]));
@@ -237,7 +244,7 @@ export async function splitSpecPass({ tracker, log, closedIssues }: SplitSpecDep
     const drained = await tracker.withLabel(SPEC_DRAINED_LABEL, { state: "closed", limit: 1000 });
     const drainedClosed = new Set(drained.map((issue) => issue.number));
     // After the fences, so only the specs a sub-issue could close or reopen are read.
-    const subIssues = await readSubIssues(tracker, subIssueReadsFor({ open, closed, drainedClosed }), log);
+    const subIssues = await readSpecSubIssues(tracker, subIssueReadsFor({ open, closed, drainedClosed }), log);
     plan = planSplitSpecs({ open, closed, drainedClosed, ...(subIssues === undefined ? {} : { subIssues }) });
   } catch (error) {
     log(`split-specs: pass skipped, tracker read failed: ${message(error)}`);

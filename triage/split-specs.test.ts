@@ -155,7 +155,7 @@ describe("planSplitSpecs", () => {
     expect(plan.close).toEqual([]);
   });
 
-  it("keeps a spec an open issue names under ## Parent, though it is no recorded child", () => {
+  it("keeps a spec an open issue names under ## Parent, beside its closed split children", () => {
     const handAdded = openIssue(13, { body: "## Parent\n\n#10\n\nA slice a person added." });
     const plan = planSplitSpecs({ open: [spec(10), handAdded], closed: [closedIssue(11, child(10))], drainedClosed: new Set() });
     expect(plan.close).toEqual([]);
@@ -420,6 +420,21 @@ describe("splitSpecPass with native sub-issues", () => {
     const spec = await tracker.issue(10);
     expect(spec.state).toBe("open");
     expect(spec.labels).not.toContain(SPEC_DRAINED_LABEL);
+  });
+
+  it("logs a spec whose sub-issues read as unknown, and leaves it as it is", async () => {
+    const tracker = createFakeTracker({
+      labels: ["spec"],
+      issues: [
+        { number: 10, labels: ["spec"] },
+        { number: 11, state: "closed", body: child(10) },
+      ],
+    });
+    tracker.subIssues = async (numbers) => new Map(numbers.map((number) => [number, null]));
+    const lines: string[] = [];
+    await splitSpecPass({ tracker, log: (line) => lines.push(line) });
+    expect((await tracker.issue(10)).state).toBe("open");
+    expect(lines).toContain("split-specs: sub-issues unknown for #10; left as they are this pass");
   });
 
   it("does not throw when the sub-issue read fails, and neither closes nor reopens", async () => {

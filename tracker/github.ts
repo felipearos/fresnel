@@ -333,7 +333,13 @@ async function readClosedCensusDelta(
 /** Aliases per summary query, and per sub-issue list query (each list asks for a page of nodes). */
 const SUB_ISSUE_SUMMARY_CHUNK = 100;
 const SUB_ISSUE_LIST_CHUNK = 50;
-const SUB_ISSUE_PAGE = 50;
+const SUB_ISSUE_PAGE = 100;
+
+// GitHub fails a whole aliased query for one bad alias (a deleted or
+// transferred issue, a sub-issue the token cannot see), which would leave every
+// issue in its chunk unknown on every pass. A failed chunk is halved until the
+// bad alias stands alone; when both halves fail too, it is an outage, not one
+// issue, and the rest of the chunk is left unknown rather than read one by one.
 
 interface SubIssueNode {
   number: number;
@@ -391,11 +397,32 @@ export async function readSubIssues(
     }
   };
 
+  // Halve a chunk that failed, until its bad alias stands alone. Sequential,
+  // and it stops at a level where every half fails: that is an outage.
+  const split = async <T>(failed: number[], fields: string, known: Record<string, T | null>): Promise<void> => {
+    if (failed.length === 1) return;
+    const halves = [failed.slice(0, failed.length >> 1), failed.slice(failed.length >> 1)];
+    const answers: (Record<string, T | null> | null)[] = [];
+    for (const half of halves) answers.push(await query<T>(half, fields));
+    if (answers.every((answer) => answer === null)) return;
+    for (const [at, answer] of answers.entries()) {
+      if (answer !== null) Object.assign(known, answer);
+      else await split(halves[at]!, fields, known);
+    }
+  };
+  const settle = async <T>(chunk: number[], fields: string): Promise<Record<string, T | null>> => {
+    const whole = await query<T>(chunk, fields);
+    if (whole !== null) return whole;
+    const known: Record<string, T | null> = {};
+    await split(chunk, fields, known);
+    return known;
+  };
+
   const listed: number[] = [];
   for (const chunk of chunks(valid, SUB_ISSUE_SUMMARY_CHUNK)) {
-    const repository = await query<{ subIssuesSummary?: { total: number } | null }>(chunk, "subIssuesSummary { total }");
+    const repository = await settle<{ subIssuesSummary?: { total: number } | null }>(chunk, "subIssuesSummary { total }");
     for (const number of chunk) {
-      const total = repository?.[`i${number}`]?.subIssuesSummary?.total;
+      const total = repository[`i${number}`]?.subIssuesSummary?.total;
       if (typeof total !== "number") answer.set(number, null);
       else if (total === 0) answer.set(number, []);
       else listed.push(number);
@@ -403,12 +430,12 @@ export async function readSubIssues(
   }
   const home = sameRepo?.toLowerCase() ?? null;
   for (const chunk of chunks(listed, SUB_ISSUE_LIST_CHUNK)) {
-    const repository = await query<{ subIssues?: { totalCount: number; nodes: SubIssueNode[] } | null }>(
+    const repository = await settle<{ subIssues?: { totalCount: number; nodes: (SubIssueNode | null)[] } | null }>(
       chunk,
       `subIssues(first: ${SUB_ISSUE_PAGE}) { totalCount nodes { number state repository { nameWithOwner } } }`,
     );
     for (const number of chunk) {
-      const list = repository?.[`i${number}`]?.subIssues;
+      const list = repository[`i${number}`]?.subIssues;
       // A list longer than one page is unknown rather than read short.
       if (list == null || list.nodes.length < list.totalCount) {
         answer.set(number, null);
@@ -417,6 +444,11 @@ export async function readSubIssues(
       let unknown = false;
       const subIssues: TrackerSubIssue[] = [];
       for (const node of list.nodes) {
+        // A null node comes with a partial error: that sub-issue is unknown.
+        if (node == null) {
+          unknown = true;
+          continue;
+        }
         const state = node.state.toUpperCase() === "CLOSED" ? "closed" : "open";
         const foreign = home !== null && node.repository?.nameWithOwner !== undefined && node.repository.nameWithOwner.toLowerCase() !== home;
         if (!foreign) subIssues.push({ number: node.number, state });
