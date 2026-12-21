@@ -118,7 +118,7 @@ import {
 } from "../tracker/github";
 import { closedCensusPath, fileClosedCensusStore, type ClosedCensusStore } from "../tracker/closed-census";
 import { createTracker } from "../tracker/index";
-import type { Tracker } from "../tracker/types";
+import { foreignRefKey, type ForeignBlocker, type ForeignIssueState, type ForeignRef, type Tracker } from "../tracker/types";
 import { withoutCode } from "../prompts/markdown-code";
 
 // Moved to the tracker seam (felipearos/ralph#330); re-exported so existing
@@ -361,6 +361,21 @@ export interface RawIssue {
 export interface BlockerRef {
   number: number;
   state: "open" | "closed";
+  /**
+   * Set only on a blocker in ANOTHER repository (`owner/name`), as the REST
+   * fallback reads it (#577): its number is not ours, and the census moves it
+   * to the ticket's foreign blockers rather than read it as a local edge.
+   */
+  repo?: string;
+}
+
+/** A blocker in another GitHub repository, as a ticket and the report carry it (#577). */
+export interface ForeignBlockerState {
+  /** `owner/name#n`. */
+  reference: string;
+  state: "open" | "closed" | "unreadable";
+  /** Why it is unreadable: `not found or no access` or `read failed`. */
+  reason?: string;
 }
 
 /** An open PR and the issues GitHub says it closes. Drafts included. */
@@ -459,6 +474,24 @@ export interface Ticket {
    * the ticket quietly reading as unblocked. Empty when nothing was dropped.
    */
   droppedReferences: DroppedReference[];
+  /**
+   * Blockers in another GitHub repository (#577), from `## Blocked by` prose
+   * and native dependencies. Kept apart from `openBlockers` and the graph,
+   * which are keyed by local numbers; `isBlocked` reads both. An open or
+   * unreadable one blocks: a blocker nobody could read is never cleared.
+   */
+  foreignBlockers: ForeignBlockerState[];
+}
+
+/**
+ * Whether a ticket waits on a blocker: an open local one, or a foreign one
+ * that is open or could not be read. Every readiness decision asks this, so a
+ * ticket gated only by another repository's issue is never offered.
+ */
+export function isBlocked(ticket: Pick<Ticket, "openBlockers" | "foreignBlockers">): boolean {
+  // `?.`: a ticket built by hand (a test, an older caller) may lack the field,
+  // and reading it as "no foreign blocker" is what it meant before #577.
+  return ticket.openBlockers.length > 0 || ticket.foreignBlockers?.some((blocker) => blocker.state !== "closed") === true;
 }
 
 const dim = (s: string): string => `\x1b[2m${s}\x1b[0m`;
@@ -643,11 +676,11 @@ export function readRefsUnderHeading(
   body: string,
   heading: string,
   options: { prefix?: boolean } = {},
-): { refs: number[]; dropped: DroppedReference[] } {
+): { refs: number[]; dropped: DroppedReference[]; foreign: ForeignRef[] } {
   const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const tail = options.prefix === true ? ".*" : "\\s*";
   const section = body.split(new RegExp(`^##\\s+${escaped}${tail}$`, "im"))[1];
-  if (!section) return { refs: [], dropped: [] };
+  if (!section) return { refs: [], dropped: [], foreign: [] };
   const wholeSection = section.split(/^##\s+/m)[0] ?? "";
   const untilNextHeading =
     heading === "Blocked by" ? withoutOpeningNone(wholeSection) : wholeSection;
@@ -656,12 +689,21 @@ export function readRefsUnderHeading(
     if (dropped.some((d) => d.reference === reference)) return;
     dropped.push({ heading, reference, reason });
   };
+  // Only a blocker in another repository is read (#577); a `## Parent` or a
+  // plan fence there is still no edge, and is dropped as before.
+  const foreign: ForeignRef[] = [];
+  const collect =
+    heading === "Blocked by"
+      ? (ref: ForeignRef): void => {
+          if (!foreign.some((f) => foreignRefKey(f) === foreignRefKey(ref))) foreign.push(ref);
+        }
+      : null;
   const refs =
     referenceKey === null
-      ? githubRefs(untilNextHeading, drop)
+      ? githubRefs(untilNextHeading, drop, collect)
       : [...untilNextHeading.matchAll(keyedPattern(referenceKey))].map((match) => Number(match[1]));
   warnForeignKeys(untilNextHeading, drop);
-  return { refs: [...new Set(refs)], dropped };
+  return { refs: [...new Set(refs)], dropped, foreign };
 }
 
 /**
@@ -707,10 +749,30 @@ export function useOwnRepository(repo: string | null): void {
  * judged, which is what this parser always did (house rule 1).
  */
 const GITHUB_REF = /(?:\b([\w.-]+\/[\w.-]+))?#(\d+)/g;
-function githubRefs(section: string, drop: (reference: string, reason: string) => void): number[] {
+/** A full GitHub issue URL, read like `owner/name#n` (#577). */
+const GITHUB_ISSUE_URL = /\bhttps?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)\b/gi;
+function githubRefs(
+  section: string,
+  drop: (reference: string, reason: string) => void,
+  /** Where a foreign reference goes when the section reads them (`## Blocked by`); null drops it. */
+  collectForeign: ((ref: ForeignRef) => void) | null = null,
+): number[] {
   const refs: number[] = [];
+  // A URL names its repository, so with no own repository known it cannot be
+  // judged and is skipped, as it always was.
+  if (ownRepository !== null) {
+    for (const [ref, slug, number] of section.matchAll(GITHUB_ISSUE_URL)) {
+      if (slug!.toLowerCase() === ownRepository) refs.push(Number(number));
+      else if (collectForeign !== null) collectForeign({ repo: slug!, number: Number(number) });
+      else drop(ref, `not an issue of ${ownRepository}`);
+    }
+  }
   for (const [ref, slug, number] of section.matchAll(GITHUB_REF)) {
     if (slug !== undefined && ownRepository !== null && slug.toLowerCase() !== ownRepository) {
+      if (collectForeign !== null) {
+        collectForeign({ repo: slug, number: Number(number) });
+        continue;
+      }
       drop(ref, `not an issue of ${ownRepository}`);
       if (!warnedForeign.has(ref)) {
         warnedForeign.add(ref);
@@ -804,9 +866,18 @@ async function nativeBlockers(number: number): Promise<BlockerRef[]> {
     const raw = await readGhApi([
       `repos/{owner}/{repo}/issues/${number}/dependencies/blocked_by`,
       "--jq",
-      "[.[] | {number, state}]",
+      "[.[] | {number, state, repository_url}]",
     ]);
-    return JSON.parse(raw || "[]") as BlockerRef[];
+    const rows = JSON.parse(raw || "[]") as { number: number; state: string; repository_url?: string | null }[];
+    return rows.map((row) => {
+      const state = row.state.toLowerCase() === "closed" ? "closed" : "open";
+      // `https://api.github.com/repos/<owner>/<name>`. With no own repository
+      // known, or no URL, the blocker reads as local, as it always did.
+      const repo = typeof row.repository_url === "string" ? /\/repos\/([^/]+\/[^/]+)\/?$/.exec(row.repository_url)?.[1] : undefined;
+      return repo !== undefined && ownRepository !== null && repo.toLowerCase() !== ownRepository
+        ? { number: row.number, state, repo }
+        : { number: row.number, state };
+    });
   } catch (error) {
     if (isRateLimited(error)) throw error;
     const message = error instanceof Error ? error.message : String(error);
@@ -881,7 +952,17 @@ export function buildTickets(
   closedNumbers = new Set<number>(),
   openPullRequests: OpenPullRequest[] = [],
   branchClaims: ReadonlyMap<number, BranchClaim> = new Map(),
-  options: { openCensusCut?: boolean } = {},
+  options: {
+    openCensusCut?: boolean;
+    /** Native blockers in another repository, by the issue's index in `raw` (#577). */
+    foreignNatives?: readonly (readonly ForeignBlocker[])[];
+    /**
+     * The states of the foreign refs `## Blocked by` prose names, by
+     * `foreignRefKey` (`readForeignBlockerStates`). A ref missing from it was
+     * not read, and reads `unreadable`: never cleared on no evidence.
+     */
+    foreignStates?: ReadonlyMap<string, ForeignIssueState>;
+  } = {},
 ): Map<number, Ticket> {
   const openNumbers = new Set(raw.map((i) => i.number));
   const tickets = new Map<number, Ticket>();
@@ -914,7 +995,15 @@ export function buildTickets(
     const prose = blockedBy.refs;
     const parentSection = readRefsUnderHeading(body, "Parent");
     const staffing = readStaffingGroup(body);
-    const native = nativesByIndex[index] ?? [];
+    // A REST-read blocker in another repository carries its `repo`: it is a
+    // foreign blocker, never the local issue that shares its number.
+    const allNative = nativesByIndex[index] ?? [];
+    const native = allNative.filter((b) => b.repo === undefined);
+    const foreignBlockers = foreignBlockersOf(
+      [...(options.foreignNatives?.[index] ?? []), ...allNative.flatMap((b) => (b.repo === undefined ? [] : [{ repo: b.repo, number: b.number, state: b.state }]))],
+      blockedBy.foreign,
+      options.foreignStates ?? new Map(),
+    );
     const nativeNumbers = new Set(native.map((b) => b.number));
 
     // Three states, not two. "Absent from the open set" is not evidence of
@@ -956,6 +1045,7 @@ export function buildTickets(
         (n) => openNumbers.has(n) && !nativeNumbers.has(n),
       ),
       droppedReferences: [...blockedBy.dropped, ...parentSection.dropped],
+      foreignBlockers,
     });
   });
 
@@ -968,6 +1058,31 @@ export function buildTickets(
   }
 
   return tickets;
+}
+
+/**
+ * One ticket's foreign blockers: its native ones with the state the census
+ * read, then its prose refs with the state the batched read found. A ref both
+ * name is listed once, the native state winning: it is the same snapshot as
+ * the rest of the census.
+ */
+function foreignBlockersOf(
+  natives: readonly ForeignBlocker[],
+  prose: readonly ForeignRef[],
+  states: ReadonlyMap<string, ForeignIssueState>,
+): ForeignBlockerState[] {
+  const out = new Map<string, ForeignBlockerState>();
+  for (const blocker of natives) {
+    const key = foreignRefKey(blocker);
+    if (!out.has(key)) out.set(key, { reference: `${blocker.repo}#${blocker.number}`, state: blocker.state });
+  }
+  for (const ref of prose) {
+    const key = foreignRefKey(ref);
+    if (out.has(key)) continue;
+    const read = states.get(key) ?? { state: "unreadable" as const, reason: "read failed" };
+    out.set(key, { reference: `${ref.repo}#${ref.number}`, state: read.state, ...(read.reason === undefined ? {} : { reason: read.reason }) });
+  }
+  return [...out.values()];
 }
 
 export function buildDependents(tickets: Map<number, Ticket>): Map<number, number[]> {
@@ -1093,7 +1208,7 @@ export function classify(
   // Claimed AND actually startable. A claimed ticket with open blockers is not
   // in flight, it is blocked — and it belongs in BLOCKED, where the chain that
   // depends on it stays legible.
-  const inFlight = all.filter((t) => isClaimed(t) && t.openBlockers.length === 0);
+  const inFlight = all.filter((t) => isClaimed(t) && !isBlocked(t));
   // `<loop>-blocked` keeps `ready-for-agent` (ralph/prompt.md), so a stuck
   // ticket would otherwise be advertised as ready with only a tag to say
   // otherwise. Known-stuck is not ready.
@@ -1104,10 +1219,10 @@ export function classify(
   // collision domain cannot be read could overlap any sibling. Published so
   // every view names it, which is what gets it fixed.
   const malformed = all.filter((t) => t.malformed !== null).sort((a, b) => a.number - b.number);
-  const readyQueued = queued.filter((t) => !isClaimed(t) && t.openBlockers.length === 0);
+  const readyQueued = queued.filter((t) => !isClaimed(t) && !isBlocked(t));
   // Claimed tickets stay here: a claim does not close a blocking edge, and
   // dropping them would hide the middle of a chain.
-  const blocked = queued.filter((t) => t.openBlockers.length > 0);
+  const blocked = queued.filter((t) => isBlocked(t));
 
   // Closed children count. A spec whose slices have all merged still is not
   // work — and inferring only from OPEN children would let it silently become
@@ -1858,6 +1973,8 @@ export function reportJavLabels(
 export interface ReportTicket {
   number: number;
   title: string;
+  /** Present only on a ticket that names a blocker in another repository (#577). */
+  foreignBlockers?: ForeignBlockerState[];
 }
 
 /** One READY NOW staffing group: its spec header and the ticket it offers. */
@@ -2037,7 +2154,13 @@ export function frontierReport(
     frontier;
   const all = [...tickets.values()];
   const byNumber = (a: { number: number }, b: { number: number }): number => a.number - b.number;
-  const brief = (t: Ticket): ReportTicket => ({ number: t.number, title: t.title });
+  // `foreignBlockers` only where there are any, so every other ticket's JSON
+  // stays byte for byte what it was.
+  const brief = (t: Ticket): ReportTicket => ({
+    number: t.number,
+    title: t.title,
+    ...(t.foreignBlockers?.length ? { foreignBlockers: t.foreignBlockers } : {}),
+  });
 
   const ready = orderedGroups.map(({ parent, staffingGroup, members }): ReportGroup => {
     const holder = members[0]!;
@@ -2314,14 +2437,22 @@ export function render(
   if (blocked.length > 0) {
     lines.push(bold(`BLOCKED — ${blocked.length}`));
     // Collapse tickets that share the same blocker set onto one line.
-    const bySignature = new Map<string, { blockers: number[]; numbers: number[] }>();
+    const bySignature = new Map<string, { blockers: string[]; numbers: number[] }>();
     for (const ticket of [...blocked].sort((a, b) => a.number - b.number)) {
-      const signature = ticket.openBlockers.join(",");
+      // A foreign blocker is named as written, with why it still gates when it
+      // could not be read (#577).
+      const names = [
+        ...ticket.openBlockers.map((n) => `#${n}`),
+        ...(ticket.foreignBlockers ?? [])
+          .filter((f) => f.state !== "closed")
+          .map((f) => (f.state === "unreadable" ? `${f.reference} (unreadable: ${f.reason ?? "read failed"})` : f.reference)),
+      ];
+      const signature = names.join(",");
       const entry = bySignature.get(signature);
       if (entry) entry.numbers.push(ticket.number);
       else {
         bySignature.set(signature, {
-          blockers: ticket.openBlockers,
+          blockers: names,
           numbers: [ticket.number],
         });
       }
@@ -2333,7 +2464,7 @@ export function render(
       const stuck = wedgedBy !== null ? yellow(` [${wedgedBy}]`) : "";
       lines.push(
         `  ${numbers.map((n) => `#${n}`).join(" ")}  ` +
-          `${dim(`← ${blockers.map((n) => `#${n}`).join(" ")}`)}${stuck}`,
+          `${dim(`← ${blockers.join(" ")}`)}${stuck}`,
       );
     }
 
@@ -2613,7 +2744,7 @@ export function buildTree(
     // Blocked outranks occupied and ready: a ticket with an open blocker is
     // not startable whatever else is true of it, and saying otherwise here
     // would contradict the flat sections.
-    if (ticket.openBlockers.length > 0) return "blocked";
+    if (isBlocked(ticket)) return "blocked";
     if (occluded.has(ticket.number)) return "occupied";
     if (ready.has(ticket.number)) return "ready";
     return "open";
