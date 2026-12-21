@@ -5,6 +5,12 @@ how learnings are split.
 
 ## Open: fix these
 
+### The executor refuses to start: /tmp/claude-1000 is owned by root (2026-12-20)
+<!-- learning: executor-tmpdir-root-owned -->
+- **Seen:** remo #4755, 2026-12-20 22:17Z: delegate.sh exit 1, "Temp directory /tmp/claude-1000 is owned by uid 0, expected 1000".
+- **Workaround:** write the slice in-session and journal that delegate.sh was unavailable.
+- **Fix:** https://github.com/felipearos/fresnel/issues/571
+
 ### The db-write-guard hook refuses Bash commands that only write migration SQL to a file (2026-12-15)
 <!-- learning: db-write-guard-refuses-migration-text -->
 - **Seen:** remo #4985 (PR #4990), 2026-12-15: three Bash calls were refused as "runs a migration / restore tool that writes schema or data". One was a heredoc writing `drizzle/*.sql`, one a `git commit -m` whose message mentioned the migration, one a python heredoc whose text named `drizzle-kit push`. None touched a database. The guard matches on the command text.
