@@ -3543,7 +3543,7 @@ its own comment:
 or anyone's later comment — brings the issue back. Two attempts ending
 `outcome=gave-up` retire it until a person intervenes.
 
-An apply adds `loop=`, `unit=`, `op=` and `labels=` to the same marker. They are
+An apply adds `loop=`, `unit=`, `op=`, `labels=` and, when the plan names any, `blockers=` to the same marker. They are
 extra fields the reader ignores, deliberately: a second marker format would not
 parse here, and the issue would then sit in the intake bucket forever.
 
@@ -3577,6 +3577,31 @@ GitHub reads the frontier's delta-cached closed census
 ([tracker/closed-census.ts](../tracker/closed-census.ts)), so it adds no full
 closed read.
 
+On GitHub the gate also sends a ticket the triager gave up on back to triage
+once what it waited on in other repositories has closed
+([triage/requeue-blocked.ts](../triage/requeue-blocked.ts), #579). A plan may
+carry `blockers`, a list of `owner/repo#n` references (below), which the apply
+writes into the marker as `blockers=`; the plan that gives up for the second
+time must name every cross-repo issue the ticket waits on. The pass lists the
+open tickets carrying the triager's own `<loop>-blocked` (derived from
+`RALPH_LOOP_NAME`, so `tria-blocked` on a loop named `tria`), reads the
+blockers their newest marker names in one batched GraphQL request, and when
+every one reads closed comments (first line `Re-queued for triage: …`, naming
+them, with a `requeue-<n>-<hash>` op marker keyed on the ticket and the
+blocker set), removes the block and adds `needs-triage`. An open or unreadable
+blocker leaves the ticket alone. A pass that finds its own comment after the
+newest marker finishes the label writes without a second comment, so a crash
+between writes is recovered; two hosts racing could both comment, which is
+accepted because the label writes are idempotent. The frontier stops reading
+an `attempt=2` `gave-up` as spent once a re-queue comment follows it, so the
+intake offers the ticket as attempt 3, and a third give-up stops it again; a
+ticket re-queued once and given up on again is left to a person. Tickets
+blocked before `blockers=` existed are not backfilled: re-queue them by hand.
+The pass runs before a poll, at most every 10 minutes
+(`ralph-requeue-blocked-last-run` in git's common directory), under
+`ralph-requeue-blocked.lock`, only when the gate has a loop name, and logs and
+skips any tracker failure.
+
 ### Applying a triage decision
 
 A triager never runs `gh issue edit`, `create` or `close`. It writes the
@@ -3586,8 +3611,11 @@ decision to `.ralph/logs/triage-plan-<unit>.json` and hands it over:
 bun ~/ralph/triage/triage-apply.ts --plan .ralph/logs/triage-plan-142.json [--dry-run] [--json]
 ```
 
-The plan is JSON: `unit`, `loop`, `attempt`, `outcome`, an `ops` array, and an
-optional `decisions` array. The ops are `add-label`, `remove-label`,
+The plan is JSON: `unit`, `loop`, `attempt`, `outcome`, an `ops` array, an
+optional `decisions` array, and on GitHub an optional `blockers` array of
+`owner/repo#n` references to issues in other repositories (a malformed entry
+refuses the plan; a Linear or Jira plan carrying it is refused), which the
+marker records for the re-queue pass above. The ops are `add-label`, `remove-label`,
 `set-section` (only `Parent`, `Blocked by`, `Staffing group`,
 `Acceptance criteria`, `What to build`), `comment`, `create-issue`,
 `add-blocker`, `close` and `unblock`; each carries an `opId` that is its replay
