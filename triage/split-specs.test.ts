@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createFakeTracker } from "../tracker/fake";
 import type { TrackerClosedIssue, TrackerIssue } from "../tracker/types";
-import { HOLD_LABEL, planSplitSpecs, SPEC_DRAINED_LABEL, splitParentOf, splitSpecPass } from "./split-specs";
+import { HOLD_LABEL, planSplitSpecs, SPEC_DRAINED_LABEL, splitParentOf, splitSpecPass, subIssueReadsFor } from "./split-specs";
 
 const child = (parent: number, slug = "x"): string => `<!-- ralph:triage-op id=create-${parent}-${slug} -->\n\nDo the thing.`;
 
@@ -66,9 +66,77 @@ describe("planSplitSpecs", () => {
     expect(plan.close).toEqual([]);
   });
 
-  it("never closes a hand-written spec with no recorded children", () => {
-    const plan = planSplitSpecs({ open: [spec(10)], closed: [closedIssue(11, "## Parent\n\n#10")], drainedClosed: new Set() });
+  it("never closes a spec with no children at all", () => {
+    // No split marker, no closed issue naming it under ## Parent, no sub-issues.
+    const plan = planSplitSpecs({
+      open: [spec(10)],
+      closed: [closedIssue(11, "## Parent\n\n#99"), closedIssue(12, "Just a ticket.")],
+      drainedClosed: new Set(),
+      subIssues: new Map([[10, []]]),
+    });
     expect(plan.close).toEqual([]);
+  });
+
+  it("closes a spec whose only children are closed issues naming it under ## Parent", () => {
+    const plan = planSplitSpecs({
+      open: [spec(10)],
+      closed: [closedIssue(11, "## Parent\n\n#10"), closedIssue(12, "## Parent\n\n#10\n")],
+      drainedClosed: new Set(),
+    });
+    expect(plan.close).toEqual([{ number: 10, children: [11, 12] }]);
+  });
+
+  it("closes a spec whose only children are closed native sub-issues, and lists them for the re-check", () => {
+    const plan = planSplitSpecs({
+      open: [spec(10)],
+      closed: [],
+      drainedClosed: new Set(),
+      subIssues: new Map([[10, [{ number: 14, state: "closed" as const }, { number: 13, state: "closed" as const }]]]),
+    });
+    expect(plan.close).toEqual([{ number: 10, children: [13, 14] }]);
+  });
+
+  it("counts a child once when it is a sub-issue, a ## Parent child and a split child at once", () => {
+    const plan = planSplitSpecs({
+      open: [spec(10)],
+      closed: [closedIssue(11, `${child(10)}\n\n## Parent\n\n#10`)],
+      drainedClosed: new Set(),
+      subIssues: new Map([[10, [{ number: 11, state: "closed" as const }]]]),
+    });
+    expect(plan.close).toEqual([{ number: 10, children: [11] }]);
+  });
+
+  it("keeps a spec with an open native sub-issue", () => {
+    const plan = planSplitSpecs({
+      open: [spec(10)],
+      closed: [closedIssue(11, "## Parent\n\n#10")],
+      drainedClosed: new Set(),
+      subIssues: new Map([[10, [{ number: 11, state: "closed" as const }, { number: 12, state: "open" as const }]]]),
+    });
+    expect(plan.close).toEqual([]);
+  });
+
+  it("keeps a spec with an open ## Parent child", () => {
+    const plan = planSplitSpecs({
+      open: [spec(10), openIssue(12, { body: "## Parent\n\n#10" })],
+      closed: [closedIssue(11, "## Parent\n\n#10")],
+      drainedClosed: new Set(),
+    });
+    expect(plan.close).toEqual([]);
+  });
+
+  it("neither closes nor reopens a spec whose sub-issues could not be read", () => {
+    const plan = planSplitSpecs({
+      open: [spec(10), openIssue(22, { body: "## Parent\n\n#20" })],
+      closed: [closedIssue(11, child(10)), closedIssue(20, "")],
+      drainedClosed: new Set([20]),
+      subIssues: new Map([
+        [10, null],
+        [20, null],
+      ]),
+    });
+    expect(plan.close).toEqual([]);
+    expect(plan.reopen).toEqual([]);
   });
 
   it("leaves a held spec, a claimed spec, a blocked spec and a non-spec alone", () => {
@@ -96,6 +164,25 @@ describe("planSplitSpecs", () => {
   it("leaves alone an open spec a person reopened with spec-drained still on", () => {
     const plan = planSplitSpecs({ open: [spec(10, ["spec", SPEC_DRAINED_LABEL])], closed: [closedIssue(11, child(10))], drainedClosed: new Set() });
     expect(plan.close).toEqual([]);
+  });
+
+  it("reopens a drained spec when a ## Parent child is open", () => {
+    const plan = planSplitSpecs({
+      open: [openIssue(12, { body: "## Parent\n\n#10" })],
+      closed: [closedIssue(10, ""), closedIssue(11, "## Parent\n\n#10")],
+      drainedClosed: new Set([10]),
+    });
+    expect(plan.reopen).toEqual([{ number: 10, children: [12] }]);
+  });
+
+  it("reopens a drained spec when a native sub-issue is open", () => {
+    const plan = planSplitSpecs({
+      open: [],
+      closed: [closedIssue(10, "")],
+      drainedClosed: new Set([10]),
+      subIssues: new Map([[10, [{ number: 11, state: "closed" as const }, { number: 12, state: "open" as const }]]]),
+    });
+    expect(plan.reopen).toEqual([{ number: 10, children: [12] }]);
   });
 
   it("reopens a drained spec when a child is open", () => {
@@ -277,5 +364,79 @@ describe("splitSpecPass", () => {
     expect((await tracker.issue(10)).state).toBe("open");
     expect((await tracker.issue(40)).state).toBe("closed");
     expect(lines.some((line) => line.includes("failed to close #10"))).toBe(true);
+  });
+});
+
+describe("subIssueReadsFor", () => {
+  it("asks only about the open specs that could close and the drained ones that could reopen", () => {
+    const reads = subIssueReadsFor({
+      open: [
+        openIssue(10, { labels: ["spec"] }),
+        openIssue(20, { labels: ["spec", HOLD_LABEL] }),
+        openIssue(30, { labels: ["spec"], assignees: ["acme-dev"] }),
+        openIssue(40, { labels: ["spec"] }),
+        openIssue(41, { body: "## Parent\n\n#40" }),
+        openIssue(50, { labels: ["ready-for-agent"] }),
+      ],
+      closed: [],
+      drainedClosed: new Set([60]),
+    });
+    expect(reads).toEqual([10, 60]);
+  });
+});
+
+describe("splitSpecPass with native sub-issues", () => {
+  it("closes a spec whose sub-issues are all closed, re-reading each one before the write", async () => {
+    const tracker = createFakeTracker({
+      labels: ["spec"],
+      issues: [
+        { number: 10, labels: ["spec"], subIssues: [11, 12] },
+        { number: 11, state: "closed" },
+        { number: 12, state: "closed" },
+      ],
+    });
+    const lives: number[] = [];
+    const live = tracker.live.bind(tracker);
+    tracker.live = async (number) => {
+      lives.push(number);
+      return live(number);
+    };
+    await splitSpecPass({ tracker, log: () => {} });
+    const spec = await tracker.issue(10);
+    expect(spec.state).toBe("closed");
+    expect(spec.labels).toContain(SPEC_DRAINED_LABEL);
+    expect(lives).toEqual(expect.arrayContaining([11, 12]));
+  });
+
+  it("reopens a drained spec whose sub-issue is open again", async () => {
+    const tracker = createFakeTracker({
+      labels: ["spec", SPEC_DRAINED_LABEL],
+      issues: [
+        { number: 10, labels: ["spec", SPEC_DRAINED_LABEL], state: "closed", subIssues: [11] },
+        { number: 11 },
+      ],
+    });
+    await splitSpecPass({ tracker, log: () => {} });
+    const spec = await tracker.issue(10);
+    expect(spec.state).toBe("open");
+    expect(spec.labels).not.toContain(SPEC_DRAINED_LABEL);
+  });
+
+  it("does not throw when the sub-issue read fails, and neither closes nor reopens", async () => {
+    const tracker = createFakeTracker({
+      labels: ["spec", SPEC_DRAINED_LABEL],
+      issues: [
+        { number: 10, labels: ["spec"] },
+        { number: 11, state: "closed", body: child(10) },
+        { number: 20, labels: ["spec", SPEC_DRAINED_LABEL], state: "closed", subIssues: [21] },
+        { number: 21 },
+      ],
+    });
+    tracker.failNext("subIssues", new Error("sub-issues unreadable"));
+    const lines: string[] = [];
+    await expect(splitSpecPass({ tracker, log: (line) => lines.push(line) })).resolves.toBeUndefined();
+    expect((await tracker.issue(10)).state).toBe("open");
+    expect((await tracker.issue(20)).state).toBe("closed");
+    expect(lines.join("\n")).toMatch(/sub-issue read failed.*sub-issues unreadable/);
   });
 });
