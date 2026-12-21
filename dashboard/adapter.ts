@@ -83,6 +83,9 @@ import {
   type RuntimeClaims,
   type RuntimeLoop,
   type FrontierRead,
+  type FrontierForeignBlocker,
+  FOREIGN_BLOCKER_STATES,
+  type ForeignBlockerState,
   FOLLOWING_STATES,
   FOLLOWING_WOULD_BE,
   type FollowingRead,
@@ -902,6 +905,7 @@ export function narrowFrontier(value: unknown): FrontierView {
         number: t.number,
         title: t.title,
         blockers: numbers(`${path}.blockers`, t.rest.blockers),
+        ...foreignBlockersOf(contract, `${path}.foreignBlockers`, t.rest.foreignBlockers),
         stuck: nullableString(contract, `${path}.stuck`, t.rest.stuck),
       };
     }),
@@ -1097,6 +1101,35 @@ function humanReasonOf(contract: string, path: string, value: unknown): HumanRea
   return oneOf<HumanReason>(contract, path, value, HUMAN_REASONS);
 }
 
+/**
+ * A ticket's blockers in another repository (#577), spread into its row.
+ * Absent from a frontier that predates them — it runs from the harness's
+ * `origin/main`, which can lag the dashboard — so a missing field leaves the
+ * row without one rather than reading as a broken frontier.
+ */
+function foreignBlockersOf(
+  contract: string,
+  path: string,
+  value: unknown,
+): { foreignBlockers?: FrontierForeignBlocker[] } {
+  if (value === undefined) return {};
+  if (!Array.isArray(value)) fail(contract, path, `expected an array, got ${describe(value)}`);
+  return {
+    foreignBlockers: value.map((entry, at) => {
+      const entryPath = `${path}[${at}]`;
+      const record = asRecord(contract, entryPath, entry);
+      const blocker: FrontierForeignBlocker = {
+        reference: string(contract, `${entryPath}.reference`, record.reference),
+        state: oneOf<ForeignBlockerState>(contract, `${entryPath}.state`, record.state, FOREIGN_BLOCKER_STATES),
+      };
+      if (record.reason !== undefined && record.reason !== null) {
+        blocker.reason = string(contract, `${entryPath}.reason`, record.reason);
+      }
+      return blocker;
+    }),
+  };
+}
+
 function treeState(contract: string, path: string, value: unknown): TreeState {
   if (typeof value === "string" && (TREE_STATES as readonly string[]).includes(value)) return value as TreeState;
   return fail(contract, path, `expected one of ${TREE_STATES.join(", ")}, got ${describe(value)}`);
@@ -1117,6 +1150,7 @@ function treeNode(contract: string, path: string, value: unknown): FrontierTreeN
     stuck: nullableString(contract, `${path}.stuck`, raw.stuck),
     detail: nullableString(contract, `${path}.detail`, raw.detail),
     otherBlockers: integers(contract, `${path}.otherBlockers`, raw.otherBlockers),
+    ...foreignBlockersOf(contract, `${path}.foreignBlockers`, raw.foreignBlockers),
     heldBy: raw.heldBy === null ? null : integer(contract, `${path}.heldBy`, raw.heldBy),
     frees: count(contract, `${path}.frees`, raw.frees),
     human: raw.human === undefined || raw.human === null ? null : humanReasonOf(contract, `${path}.human`, raw.human),
