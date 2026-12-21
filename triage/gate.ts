@@ -43,6 +43,7 @@ import { createGithubTracker } from "../tracker/github";
 import { createTracker, TrackerUnavailableError, type Tracker } from "../tracker/index";
 import { writeSpacingMs } from "./triage-apply";
 import { handOff, pendingHandoffs, type HandoffResult } from "./handoff";
+import { requeueBlockedPass } from "./requeue-blocked";
 import { splitSpecPass } from "./split-specs";
 
 const PREFIX = "triage-gate";
@@ -231,9 +232,14 @@ export interface SplitSpecGateDeps {
   markRun: () => void;
   /** As `HandoffPassDeps.lock`: two triagers both closing one spec would comment twice. */
   lock: () => (() => void) | null;
-  /** The pass itself (`splitSpecPass`). */
+  /** The pass itself (`splitSpecPass`, or `requeueBlockedPass`). */
   run: () => Promise<void>;
   log: (line: string) => void;
+  /**
+   * The pass's name in log lines; "split-spec" when absent. The re-queue pass
+   * (#579) runs on the same due/lock/run wiring under its own files.
+   */
+  name?: string;
 }
 
 /**
@@ -271,7 +277,7 @@ export async function splitSpecGatePass(deps: SplitSpecGateDeps): Promise<void> 
     if (!deps.due()) return;
     const release = deps.lock();
     if (release === null) {
-      deps.log(`${PREFIX}: another triager's gate is closing split specs; skipping this pass`);
+      deps.log(`${PREFIX}: another triager's gate is running the ${deps.name ?? "split-spec"} pass; skipping this pass`);
       return;
     }
     try {
@@ -286,7 +292,7 @@ export async function splitSpecGatePass(deps: SplitSpecGateDeps): Promise<void> 
     }
   } catch (error) {
     try {
-      deps.log(`${PREFIX}: split-spec pass failed: ${message(error)}`);
+      deps.log(`${PREFIX}: ${deps.name ?? "split-spec"} pass failed: ${message(error)}`);
     } catch {
       // A log that cannot be written must not end the gate either.
     }
@@ -326,6 +332,57 @@ function wireSplitSpecs(root: string, config: ProjectConfig, env: NodeJS.Process
               }).closedIssues()
           : undefined;
       await splitSpecPass({ tracker, log, ...(closedIssues === undefined ? {} : { closedIssues }) });
+    },
+    log,
+  };
+}
+
+/**
+ * The re-queue pass's lock file in git's common directory (#579), per
+ * triager: each pass lifts only its own loop's block, so two triagers on one
+ * project sharing a last-run mark would starve whichever polls second.
+ */
+export const requeueBlockedLock = (triager: string): string => `ralph-requeue-blocked-${triager}.lock`;
+/** When this triager's re-queue pass last ran on this host, in git's common directory. */
+export const requeueBlockedLastRun = (triager: string): string => `ralph-requeue-blocked-${triager}-last-run`;
+/**
+ * At most one re-queue pass per this. A cross-repo blocker closing ten
+ * minutes before its ticket goes back to triage costs nothing, and the pass
+ * reads every blocked ticket's comments.
+ */
+export const REQUEUE_BLOCKED_INTERVAL_MS = 10 * 60 * 1000;
+
+/**
+ * The real I/O for the re-queue pass (#579), or null when it cannot run here:
+ * a project not on GitHub (cross-repo blockers are GitHub refs), or a gate
+ * with no loop name, whose `<loop>-blocked` would be some coder's label.
+ */
+export function wireRequeueBlocked(
+  root: string,
+  config: ProjectConfig,
+  env: NodeJS.ProcessEnv,
+  log: (line: string) => void = (line) => console.log(line),
+): SplitSpecGateDeps | null {
+  if (config.tracker.kind !== "github") return null;
+  const triager = env.RALPH_LOOP_NAME?.trim() ?? "";
+  if (triager === "") return null;
+  const stateRoot = env.RALPH_STATE_ROOT ?? root;
+  const lastRun = commonStatePath(requeueBlockedLastRun(triager), stateRoot);
+  return {
+    name: "re-queue",
+    due: () => splitSpecsDue(lastRun, Date.now, REQUEUE_BLOCKED_INTERVAL_MS),
+    markRun: () => markSplitSpecsRun(lastRun),
+    lock: () => acquireHandoffLock(commonStatePath(requeueBlockedLock(triager), stateRoot)),
+    run: async () => {
+      let tracker: Tracker;
+      try {
+        tracker = createTracker(config, { projectId: currentProjectId(root) });
+      } catch (error) {
+        if (!(error instanceof TrackerUnavailableError)) throw error;
+        log(`${PREFIX}: the tracker is not connected, skipping the re-queue pass: ${error.message}`);
+        return;
+      }
+      await requeueBlockedPass({ tracker, triager, log });
     },
     log,
   };
@@ -416,6 +473,10 @@ async function main(): Promise<void> {
       // GitHub as much as anywhere (#348). Never throws, so the handoff below
       // runs whatever happened here.
       await splitSpecGatePass(wireSplitSpecs(root, config, process.env));
+      // GitHub only: a triager-blocked ticket whose cross-repo blockers have
+      // all closed goes back to triage (#579). Never throws, like the above.
+      const requeue = wireRequeueBlocked(root, config, process.env);
+      if (requeue !== null) await splitSpecGatePass(requeue);
       if (rules === null || config.tracker.kind === "github") return;
       const deps = wire(root, config, rules, process.env);
       if (deps !== null) await handoffPass(deps);

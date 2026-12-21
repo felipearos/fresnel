@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SITE, fakeJira, type FakeJira } from "../clerk/fakes";
 import { jiraClient } from "../clerk/jira";
 import { filedMarker } from "../clerk/live";
-import type { TriageJira } from "../loop/project-config";
+import type { ProjectConfig, TriageJira } from "../loop/project-config";
 import { createFakeTracker, type FakeIssue, type FakeTracker } from "../tracker/fake";
 import { formatTriageMarker, triageBodyHash } from "./triage-marker";
 import { opMarker } from "./body";
@@ -18,9 +18,11 @@ import {
   markSplitSpecsRun,
   splitSpecGatePass,
   splitSpecsDue,
+  wireRequeueBlocked,
   type HandoffPassDeps,
   type SplitSpecGateDeps,
 } from "./gate";
+import { requeueBlockedPass } from "./requeue-blocked";
 
 const SCOPE = "acme-backoffice";
 const PERMALINK = "https://example.slack.com/archives/C1/p1700000000000100";
@@ -330,5 +332,66 @@ describe("splitSpecsDue", () => {
     const start = Date.parse("2026-12-01T00:00:00Z");
     markSplitSpecsRun(path, () => start + 3_600_000);
     expect(splitSpecsDue(path, () => start)).toBe(true);
+  });
+});
+
+describe("the re-queue pass in the gate (#579)", () => {
+  const github = { tracker: { kind: "github" } } as unknown as ProjectConfig;
+  const linear = { tracker: { kind: "linear", team: "AND" } } as unknown as ProjectConfig;
+  let dir = "";
+  afterEach(() => {
+    if (dir !== "") rmSync(dir, { recursive: true, force: true });
+    dir = "";
+  });
+
+  it("runs on GitHub only, and only under a loop name", () => {
+    dir = mkdtempSync(join(tmpdir(), "requeue-gate-"));
+    const env = { RALPH_STATE_ROOT: dir, RALPH_LOOP_NAME: "tessa" };
+    expect(wireRequeueBlocked(dir, github, env, () => {})).not.toBeNull();
+    expect(wireRequeueBlocked(dir, linear, env, () => {})).toBeNull();
+    expect(wireRequeueBlocked(dir, github, { RALPH_STATE_ROOT: dir }, () => {})).toBeNull();
+  });
+
+  it("logs a failing tracker read or write and resolves, releasing the lock", async () => {
+    const blocked = "tessa-blocked";
+    const marker = formatTriageMarker(
+      { attempt: 2, outcome: "gave-up", body: triageBodyHash("x") },
+      { loop: "tessa", unit: 7, op: "release-2", labels: [blocked], blockers: ["example-org/acme-api#15"] },
+    );
+    for (const op of ["withLabel", "removeLabels"] as const) {
+      const tracker = createFakeTracker({
+        labels: [blocked],
+        issues: [{ number: 7, labels: [blocked], comments: [{ body: marker }] }],
+        foreignIssues: { "example-org/acme-api#15": { state: "closed" } },
+      });
+      tracker.failNext(op, new Error(`${op} refused`));
+      const lines: string[] = [];
+      const released: number[] = [];
+      await expect(
+        splitSpecGatePass({
+          name: "re-queue",
+          due: () => true,
+          markRun: () => {},
+          lock: () => () => void released.push(1),
+          run: () => requeueBlockedPass({ tracker, triager: "tessa", log: (line) => void lines.push(line) }),
+          log: (line) => void lines.push(line),
+        }),
+      ).resolves.toBeUndefined();
+      expect(lines.join("\n")).toContain(`${op} refused`);
+      expect(released).toHaveLength(1);
+    }
+  });
+
+  it("names the pass in its log lines", async () => {
+    const lines: string[] = [];
+    await splitSpecGatePass({
+      name: "re-queue",
+      due: () => true,
+      markRun: () => {},
+      lock: () => null,
+      run: async () => {},
+      log: (line) => void lines.push(line),
+    });
+    expect(lines.join("\n")).toContain("re-queue pass");
   });
 });

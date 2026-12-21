@@ -20,6 +20,7 @@ import {
   hasCurrentTriage,
   latestTriageMarker,
   leadsWithUnblock,
+  parseBlockerRef,
   rescueBar,
   triageBodyHash,
   triageGaveUp,
@@ -68,6 +69,7 @@ describe('triageMarkerOf', () => {
       body: hash,
       op: null,
       at: null,
+      blockers: [],
     });
   });
 
@@ -78,6 +80,7 @@ describe('triageMarkerOf', () => {
       body: hash,
       op: null,
       at: null,
+      blockers: [],
     });
   });
 
@@ -363,4 +366,43 @@ describe('firstLine', () => {
     expect(firstLine('')).toBe('');
     expect(firstLine('\n  \n')).toBe('');
   });
+});
+
+describe('blockers in the marker (#579)', () => {
+  const withBlockers = (blockers?: readonly string[]): string =>
+    formatTriageMarker(
+      { attempt: 2, outcome: 'gave-up', body: hash },
+      { loop: 'tessa', unit: 7, op: 'release-2', labels: ['tessa-blocked'], ...(blockers === undefined ? {} : { blockers }) },
+    );
+
+  it('round-trips the list an apply writes', () => {
+    const text = withBlockers(['example-org/acme-api#15', 'acme/acme.web#3']);
+    expect(text).toContain('blockers=example-org%2Facme-api%2315,acme%2Facme.web%233');
+    expect(triageMarkerOf({ body: text })?.blockers).toEqual(['example-org/acme-api#15', 'acme/acme.web#3']);
+  });
+
+  it('parses a marker without the key as before, with no blockers', () => {
+    const text = withBlockers();
+    expect(text).not.toContain('blockers=');
+    expect(triageMarkerOf({ body: text })).toMatchObject({ attempt: 2, outcome: 'gave-up', op: 'release-2', blockers: [] });
+    expect(withBlockers([])).not.toContain('blockers=');
+  });
+
+  it('drops an entry that will not decode rather than failing the marker', () => {
+    const text = `<!-- ralph:triage attempt=2 outcome=gave-up body=${hash} blockers=%E0%A4%A,acme%2Fapi%231 -->`;
+    expect(triageMarkerOf({ body: text })?.blockers).toEqual(['acme/api#1']);
+  });
+});
+
+describe('parseBlockerRef', () => {
+  it('reads owner/repo#n', () => {
+    expect(parseBlockerRef('example-org/acme_api.v2#15')).toEqual({ repo: 'example-org/acme_api.v2', number: 15 });
+  });
+
+  it.each(['repo#1', 'owner/repo#0', 'owner/repo#x', 'owner/repo', '-owner/repo#1', 'owner/repo#2147483648', 'owner/..#1', ' owner/repo#1'])(
+    'refuses %s',
+    (text) => {
+      expect(parseBlockerRef(text)).toBeNull();
+    },
+  );
 });
