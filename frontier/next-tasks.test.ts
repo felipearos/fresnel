@@ -115,7 +115,8 @@ import { OPEN_ISSUE_CENSUS_LIMIT, createGithubTracker } from '../tracker/github'
 import { decide, frontierOutcome } from './frontier-gate';
 import type { IssueComment } from '../claims/block-reason';
 import type { BranchClaim } from './branch-claims';
-import { UNBLOCK_MARKER_OP, formatTriageMarker, triageBodyHash, type TriageOutcome } from '../triage/triage-marker';
+import { UNBLOCK_MARKER_OP, formatTriageMarker, requeueOpId, triageBodyHash, type TriageOutcome } from '../triage/triage-marker';
+import { opMarker } from '../triage/body';
 import { subprocessSuite } from '../test-support/test-timeouts';
 import { park as parkIn, withStore, type ListedPark } from '../claims/park-store';
 
@@ -5163,6 +5164,15 @@ describe('triagerUnits', () => {
       expect(
         only([issue(1, 'free', ''), issue(2, 'gave up twice', `${body}\nedited\n`, ['ready-for-agent'], [], { comments: marker(body, 2, 'gave-up') })]),
       ).toEqual([1]);
+    });
+
+    it('offers a ticket two attempts gave up on once the re-queue pass has sent it back (#579)', () => {
+      const body = '## What to build\n\nA thing.\n';
+      const requeue = { body: `Re-queued for triage.\n\n${opMarker(requeueOpId(2, ['example-org/acme-api#15']))}` };
+      const gaveUp = issue(2, 'gave up twice', body, ['needs-triage'], [], { comments: marker(body, 2, 'gave-up') });
+      expect(only([gaveUp])).toEqual([]);
+      const requeued = issue(2, 're-queued', body, ['needs-triage'], [], { comments: [...marker(body, 2, 'gave-up'), requeue] });
+      expect(only([requeued])).toEqual([2]);
     });
   });
 });

@@ -118,6 +118,11 @@ export function validateKeyedPlan(plan: TriagePlan, issue: TrackerIssueDetail, r
       `plan.outcome: "${plan.outcome}" is not a keyed outcome; on a ${rules.kind} tracker the triager's outcomes are propose and to-person (the Slack intake)`,
     );
   }
+  if (plan.blockers !== undefined) {
+    // Cross-repository blockers are GitHub refs, read by a GitHub-only pass
+    // (#579); on Linear or Jira nothing would ever read them back.
+    problems.push(`plan.blockers: is GitHub-only; a ${rules.kind} plan names no cross-repository blockers`);
+  }
   if (plan.ops.length !== 1) {
     problems.push(`plan.ops: has ${plan.ops.length} ops; a keyed plan is exactly one op`);
   }

@@ -585,6 +585,20 @@ section and no `add-blocker` for those edges; `add-blocker` is for one the
 section cannot name, such as a child this plan creates. Each derived link or
 removal counts towards `RALPH_TRIAGE_MAX_WRITES` like any other write.
 
+**`blockers` names what the ticket waits on in other repositories** (GitHub
+projects only; a Linear or Jira plan carrying it is refused). It is an optional
+top-level list of `owner/repo#n` references, each an issue in another GitHub
+repository, e.g. `"blockers": ["example-org/acme-api#15"]`; a malformed entry
+refuses the whole plan. The tool writes it into the marker. **The plan that
+gives up on a unit for the second time** (`attempt` 2, outcome `gave-up`, the
+one that ends in `$RALPH_LOOP_NAME-blocked`) **must name in `blockers` every
+cross-repo issue the ticket waits on**: your gate's re-queue pass reads them,
+and once every one is closed it comments, lifts `$RALPH_LOOP_NAME-blocked` and
+adds `needs-triage`, so the ticket comes back to you as attempt 3. Without the
+list nothing ever re-reads the ticket and a person has to re-queue it by hand.
+Naming them on any other outcome is allowed, and records them for the next
+reader.
+
 `outcome` is the marker's one-word record of what you did, and it is a closed set
 of five. Only `gave-up` is read by anything (twice on one unit and the intake
 stops offering it), so the other four are description — but they are a closed set,

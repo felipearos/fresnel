@@ -290,6 +290,17 @@ describe("applyKeyedPlan: refusals", () => {
     expect(tracker.writes).toEqual([]);
   });
 
+  it("refuses a plan carrying cross-repo blockers, which are GitHub-only (#579)", async () => {
+    const tracker = fakeWith({});
+    const { deps } = depsFor(tracker);
+
+    const result = await applyKeyedPlan({ ...toPersonPlan(), blockers: ["example-org/acme-api#15"] }, deps);
+
+    expect(result.outcome).toBe("refused");
+    expect(result.refusals).toEqual([expect.stringContaining("plan.blockers: is GitHub-only")]);
+    expect(tracker.writes).toEqual([]);
+  });
+
   it("says why an issue is not an untriaged report, with its labels", async () => {
     const tracker = fakeWith({ labels: ["slack-intake", SCOPE, "moved-to-jira"] });
     const { deps } = depsFor(tracker);

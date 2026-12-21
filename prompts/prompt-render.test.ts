@@ -221,6 +221,17 @@ describe("the triager's stuck path on a GitHub project (#280)", () => {
     expect(comment).toBeLessThan(push);
   });
 
+  it("documents the plan's cross-repo blockers and the re-queue they drive (#579)", () => {
+    const prose = out.replace(/\s+/g, ' ');
+    expect(prose).toContain('`blockers` names what the ticket waits on in other repositories');
+    expect(prose).toContain('`owner/repo#n`');
+    // The second give-up must name them: it is the one the re-queue pass reads.
+    expect(prose).toMatch(/second time\*\* \(`attempt` 2, outcome `gave-up`[^)]*\) \*\*must name in `blockers`/);
+    // The label is the loop's own, never a hard-coded `tria-blocked`.
+    expect(prose).toContain('adds `needs-triage`');
+    expect(prose).not.toContain('tria-blocked');
+  });
+
   it('tells the triager to run no gh issue command anywhere', () => {
     // No snippet the triager would paste runs `gh issue`.
     const fences = out.match(/```[\s\S]*?```/g) ?? [];

@@ -14,6 +14,7 @@ import {
   UNBLOCK_MARKER_OP,
   formatTriageMarker,
   triageBodyHash,
+  triageMarkerOf,
   unblockLead,
 } from "./triage-marker";
 
@@ -214,6 +215,16 @@ describe("release", () => {
     expect(sleeps).toEqual([1500, 1500]);
   });
 
+  it("writes the plan's cross-repo blockers into the marker, which parses back (#579)", async () => {
+    const { calls, deps } = harness((args) =>
+      args[4] === "comments" ? ok("") : args[4] === "body" ? ok("the body") : args[4] === "labels" ? ok("tessa-blocked\n") : ok(),
+    );
+    const blocked = { ...plan, outcome: "gave-up" as const, blockers: ["example-org/acme-api#15"] };
+    expect(await release(blocked, null, deps, 0, [], leasesReleased)).toEqual([]);
+    const comment = calls.find((call) => call[1] === "comment")!;
+    expect(triageMarkerOf({ body: comment[4]! })).toMatchObject({ outcome: "gave-up", blockers: ["example-org/acme-api#15"] });
+  });
+
   it("posts NOTHING on a rerun that already left its marker", async () => {
     const { calls, deps } = harness((args) =>
       args[4] === "comments" ? ok("older text <!-- ralph:triage-op id=release-2 -->") : ok(),
@@ -285,6 +296,13 @@ describe("the CLI refuses before it writes", () => {
     expect(result.status).toBe(EXIT.refused);
     expect(result.stderr).toContain("refused, nothing written");
     expect(result.gh).toEqual([]);
+  });
+
+  it("refuses a malformed blocker with zero writes (#579)", () => {
+    const result = runCli({ ...validShape, blockers: ["acme-api#15"] });
+    expect(result.status).toBe(EXIT.refused);
+    expect(result.stderr).toContain("blockers[0]");
+    expect(result.gh.filter((args) => args[1] === "edit" || args[1] === "comment" || args[1] === "create")).toEqual([]);
   });
 
   it("names every structural problem it found", () => {

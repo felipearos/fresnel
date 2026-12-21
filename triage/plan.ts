@@ -13,7 +13,7 @@
  * `triage/simulate.ts` own them. Keeping the structural parse separate means a
  * malformed plan is refused before a single API call is spent on it.
  */
-import { TRIAGE_OUTCOMES, type TriageOutcome } from "./triage-marker";
+import { parseBlockerRef, TRIAGE_OUTCOMES, type TriageOutcome } from "./triage-marker";
 
 /**
  * The only headings a triager may rewrite. A plan cannot touch prose outside
@@ -175,6 +175,14 @@ export interface TriagePlan {
   outcome: TriageOutcome;
   ops: TriageOp[];
   decisions?: Decision[];
+  /**
+   * The issues in other GitHub repositories the ticket waits on, as
+   * `owner/repo#n` (#579). The apply writes them into the marker, and the
+   * re-queue pass (`triage/requeue-blocked.ts`) sends a `<triager>-blocked`
+   * ticket back to triage once every one is closed. GitHub only: a keyed
+   * (Linear or Jira) plan carrying it is refused.
+   */
+  blockers?: string[];
 }
 
 /**
@@ -194,7 +202,7 @@ const OUTCOMES = new Set<string>(TRIAGE_OUTCOMES);
 const OP_NAMES = new Set<string>(PLAN_OPS);
 const HEADINGS = new Set<string>(SECTION_HEADINGS);
 
-const PLAN_KEYS = new Set(["unit", "loop", "attempt", "outcome", "ops", "decisions"]);
+const PLAN_KEYS = new Set(["unit", "loop", "attempt", "outcome", "ops", "decisions", "blockers"]);
 
 /** The keys each op may carry, so a typo'd field is a refusal and not a silent drop. */
 const OP_KEYS: Record<string, readonly string[]> = {
@@ -380,6 +388,20 @@ export function parsePlan(text: string, source?: string): ParsedPlan {
   // one naming it: ordering is `triage/order.ts`'s problem, not the parser's.
   for (const { path, ref } of blockerRefs) {
     if (!refs.has(ref)) where(path, `names no create-issue ref in this plan (${ref})`);
+  }
+
+  if (raw.blockers !== undefined) {
+    if (!Array.isArray(raw.blockers)) {
+      where("blockers", "must be an array of owner/repo#n references");
+    } else {
+      raw.blockers.forEach((entry, index) => {
+        // Refused rather than dropped: a blocker the pass cannot read is a
+        // ticket that never comes back to triage.
+        if (typeof entry !== "string" || parseBlockerRef(entry) === null) {
+          where(`blockers[${index}]`, "must be an owner/repo#n reference to an issue in another repository");
+        }
+      });
+    }
   }
 
   if (raw.decisions !== undefined) {
