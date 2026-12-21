@@ -28,7 +28,7 @@ export function ForeignBlockers({ blockers }: { blockers: readonly FrontierForei
             );
       return createElement(
         Fragment,
-        { key: blocker.reference },
+        { key: `${blocker.reference}:${at}` },
         at > 0 ? " " : null,
         createElement("span", { "data-foreign-blocker": blocker.state }, name, ` (${foreignBlockerState(blocker)})`),
       );

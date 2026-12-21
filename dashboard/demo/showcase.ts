@@ -980,8 +980,9 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
       lone(node(4130, "blocked", { stuck: "hal-blocked" })),
       lone(node(4138, "blocked", { stuck: "bo-blocked" })),
       lone(node(4137, "blocked", { otherBlockers: [4144] })),
-      lone(node(4150, "blocked", { foreignBlockers: FOREIGN_OPEN })),
-      lone(node(4151, "blocked", { otherBlockers: [4119], foreignBlockers: FOREIGN_UNREADABLE })),
+      // As the frontier draws them: the tree reads their foreign blockers off the Blocked rows.
+      lone(node(4150, "blocked")),
+      lone(node(4151, "blocked", { otherBlockers: [4119] })),
       lone(node(4128, "open", { human: "ready-for-human" })),
       lone(node(4127, "open", { human: "needs-info" })),
       lone(node(4111, "open", { human: "held" })),

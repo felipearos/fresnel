@@ -202,6 +202,26 @@ export function foreignBlockerHref(reference: string): string | null {
 }
 
 /**
+ * The foreign blockers that still hold a ticket: open, or unreadable, which
+ * the frontier never counts as cleared. The frontier's report carries closed
+ * ones too, and a closed issue is no longer a reason the ticket waits.
+ */
+export const holdingForeign = (blockers: readonly FrontierForeignBlocker[]): FrontierForeignBlocker[] =>
+  blockers.filter((blocker) => blocker.state !== "closed");
+
+/**
+ * Each Blocked row's blockers in another repository, by ticket. The frontier
+ * puts them on its flat rows, not on the tree's nodes, so a tree row reads
+ * them here; a view from a frontier that predates them yields none.
+ */
+export const foreignByNumber = (view: Pick<FrontierView, "blocked">): Map<number, FrontierForeignBlocker[]> =>
+  new Map(
+    (view.blocked ?? []).flatMap((row) =>
+      row.foreignBlockers && row.foreignBlockers.length > 0 ? [[row.number, row.foreignBlockers] as const] : [],
+    ),
+  );
+
+/**
  * What follows a foreign blocker's reference: its state, and for an
  * unreadable one why, since "unreadable" alone does not say whether the
  * issue is gone, private to this host's token, or the read merely failed.

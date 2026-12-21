@@ -1117,16 +1117,11 @@ function frontierRead(now: string): FrontierRead {
               children: [
                 { number: 1077, title: "Watched indicators on posters", state: "blocked", stuck: null, detail: null, otherBlockers: [], heldBy: null, frees: 0, human: null, children: [] },
                 { number: 1080, title: "Fade watched titles in browse", state: "blocked", stuck: "rafa-blocked", detail: null, otherBlockers: [1073], heldBy: null, frees: 0, human: null, children: [] },
-                {
-                  number: 1092, title: "Show the partner's streaming badge on posters", state: "blocked", stuck: null, detail: null, otherBlockers: [], heldBy: null, frees: 0, human: null, children: [],
-                  foreignBlockers: [{ reference: "example-org/partner-api#7", state: "unreadable", reason: "not found or no access" }],
-                },
+                // Its foreign blocker is on its Blocked row, where the frontier puts it.
+                { number: 1092, title: "Show the partner's streaming badge on posters", state: "blocked", stuck: null, detail: null, otherBlockers: [], heldBy: null, frees: 0, human: null, children: [] },
               ],
             },
-            {
-              number: 1091, title: "Sync watch history from the shared catalog service", state: "blocked", stuck: null, detail: null, otherBlockers: [], heldBy: null, frees: 0, human: null, children: [],
-              foreignBlockers: [{ reference: "example-org/catalog#42", state: "open" }],
-            },
+            { number: 1091, title: "Sync watch history from the shared catalog service", state: "blocked", stuck: null, detail: null, otherBlockers: [], heldBy: null, frees: 0, human: null, children: [] },
             { number: 1086, title: "Scope selector visible in edit mode", state: "done", stuck: null, detail: null, otherBlockers: [], heldBy: null, frees: 0, human: null, children: [] },
           ],
         },
