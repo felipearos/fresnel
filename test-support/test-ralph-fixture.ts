@@ -292,6 +292,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // Its queued-build judgement, imported at load (#3451's learning); the
     // Buildkite probe beside it loads only when pr-wait runs as the CLI.
     'ci/ci-queue.ts',
+    // Its cancelled-build wording, imported at load the same way.
+    'ci/ci-cancelled.ts',
     'ci/merge-wait.ts',
     'claims/host-lease.ts',
     // The control slice the lease's hold waits in, the gate runner's (#326), imported at load.
