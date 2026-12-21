@@ -15,7 +15,7 @@ import {
   type ReviewerEntry,
 } from "./lineup-reviewers-model";
 
-const claude: ReviewerEntry = { name: "claude", runner: "claude", model: "claude-opus-5-5", effort: "high", axes: ["correctness"] };
+const claude: ReviewerEntry = { name: "claude", runner: "claude", model: "claude-opus-5-6", effort: "high", axes: ["correctness"] };
 const go: ReviewerEntry = {
   name: "opencode",
   runner: "opencode",
@@ -56,14 +56,14 @@ describe("reading a block's panel", () => {
 
   it("leaves an absent axes absent through every edit, reading it as the resolver does", () => {
     // `axes` is optional in models.json; writing [] over it would be refused.
-    const bare = { name: "claude", runner: "claude", model: "claude-opus-5-5", effort: "high" };
+    const bare = { name: "claude", runner: "claude", model: "claude-opus-5-6", effort: "high" };
     const block = { reviewers: [bare, { ...bare, name: "second" }] };
     const entries = reviewersOf(block)!;
     expect(entries[0]).toEqual(bare);
     expect(axesOf(entries[0]!)).toEqual(["correctness"]);
-    const edited = updateReviewer(moveReviewer(entries, 1, -1), 0, { model: "claude-sonnet-5-5" });
+    const edited = updateReviewer(moveReviewer(entries, 1, -1), 0, { model: "claude-sonnet-5-6" });
     const written = withReviewers({ default: block }, "default", edited).default as JsonObject;
-    expect(written.reviewers).toEqual([{ ...bare, name: "second", model: "claude-sonnet-5-5" }, bare]);
+    expect(written.reviewers).toEqual([{ ...bare, name: "second", model: "claude-sonnet-5-6" }, bare]);
     expect(updateReviewer(entries, 0, { axes: ["correctness", "standards"] })[0]!.axes).toEqual(["correctness", "standards"]);
   });
 });
@@ -125,7 +125,7 @@ describe("editing the list", () => {
   it("adds a Claude reviewer with a name no entry holds", () => {
     const next = addReviewer([claude, { ...go, name: "reviewer-3" }]);
     expect(next).toHaveLength(3);
-    expect(next[2]).toEqual({ name: "reviewer-4", runner: "claude", model: "claude-opus-5-5", effort: "high", axes: ["correctness"] });
+    expect(next[2]).toEqual({ name: "reviewer-4", runner: "claude", model: "claude-opus-5-6", effort: "high", axes: ["correctness"] });
     expect(addReviewer([])[0]?.name).toBe("reviewer-1");
     expect(addReviewer([claude])[1]?.name).toBe("reviewer-2");
   });

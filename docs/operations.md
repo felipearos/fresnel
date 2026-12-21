@@ -1750,7 +1750,7 @@ note in the gate log. A case never holds back report intake.
 **The model.** `code-context` is a lineup stage of the clerk alone, shaped like
 the orchestrator (`runner`, `model`, `effort`), and `claude` is its only
 runner, because only a claude session carries the clerk's rails. Without an
-entry it runs `claude-opus-5-5` at effort `high`. To choose another, name it
+entry it runs `claude-opus-5-6` at effort `high`. To choose another, name it
 in the project's `@clerk` block (or the clerk loop's own) — a block that
 names it replaces the default wholly, so an entry without `effort` runs with
 none:
@@ -2477,13 +2477,13 @@ that names `reviewers` wins, and with none the built-in panel runs.
 
 ```json
 "reviewers": [
-  { "name": "claude",   "runner": "claude",   "model": "claude-opus-5-5", "effort": "high", "axes": ["correctness"] },
+  { "name": "claude",   "runner": "claude",   "model": "claude-opus-5-6", "effort": "high", "axes": ["correctness"] },
   { "name": "opencode", "runner": "opencode", "model": "opencode-go/deepseek-v4.1-flash",
     "axes": ["correctness"], "fallback": ["opencode-go/glm-5.3-flash"] }
 ]
 ```
 
-That is the shipped panel: Opus 5.5, and DeepSeek V4.1 Flash on the Go plan
+That is the shipped panel: Opus 5.6, and DeepSeek V4.1 Flash on the Go plan
 — on Kodus's code-review benchmark of 2026-12-04 it out-scored Opus 5.5
 (34.3% recall, 71.7% precision) at about $0.04 of Go allowance a review.
 `fallback` lists models on the same runner, tried in order when the one before
@@ -3829,13 +3829,13 @@ A role also declares WHICH stages it runs ([`roles/roles.ts`](../roles/roles.ts)
 coders, ci-doctors and pr-medics resolve all six, a triager resolves `orchestrator`,
 `mapper` and `review.spec`, a verifier or a sentinel `orchestrator` alone, and a clerk resolves `orchestrator` and
 `code-context`, a stage no other role has, which a block may leave out
-(it then runs `claude-opus-5-5` at `high`; see
+(it then runs `claude-opus-5-6` at `high`; see
 [Code context on filed tickets](#code-context-on-filed-tickets)). The coder's
 sixth is `review.correctness`, the third pre-PR review axis: an adversarial bug
 hunt over the diff (races, failure paths, missing permission or visibility
 checks) whose brief carries the base, the files and the change's purpose but
 never the author's reasoning. It came after every block was written, so a
-block may leave it out too and then runs `claude-opus-5-5` at `high`; every
+block may leave it out too and then runs `claude-opus-5-6` at `high`; every
 checked-in block names it. Its P1/P2 findings are checked against the code
 before they are fixed, and each iteration journals the tally. So a triager's lineup holds three stages, its
 `--export` sets three stage variables, and it defines two named subagents
@@ -3911,12 +3911,12 @@ named subagent (`ralph-mapper`, `ralph-review-standards`, `ralph-review-spec`,
 `ralph.sh` defines them for each run through `claude --agents`, each with the
 stage's model (an alias or a full `claude-…` id), its effort, the rails in
 `inspector.md`, and read-only tools plus Bash. For example, to review on
-Opus 5.5 at medium effort:
+Opus 5.6 at medium effort:
 
 ```json
 "review": {
-  "standards": { "runner": "claude", "model": "claude-opus-5-5", "effort": "medium" },
-  "spec": { "runner": "claude", "model": "claude-opus-5-5", "effort": "medium" }
+  "standards": { "runner": "claude", "model": "claude-opus-5-6", "effort": "medium" },
+  "spec": { "runner": "claude", "model": "claude-opus-5-6", "effort": "medium" }
 }
 ```
 
