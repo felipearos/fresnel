@@ -175,6 +175,24 @@ After pushing, wait on CI instead of duplicating its heavy checks locally.
 This is an operational fence, not an atomic scheduler lock: CI can start after
 an idle check. If that happens, stop your own local command and defer it.
 
+**Two exceptions are never deferred.** The first is typecheck. Run
+`timeout 120 bun run typecheck` on the head you are about to push, fence or
+no fence, and again after any later commit; add
+`timeout 120 bun run --cwd mobile typecheck` when the diff touches `mobile/`.
+A worktree's incremental cache makes a re-run about 2 s (about 11 s and 4 GB
+on a cold cache), against an 11-minute red CI round: typecheck was the most
+common locally catchable red on loop PRs in December.
+
+The second is the always-run list. When the diff adds, edits, renames or
+deletes a test file (web or `mobile/`), or adds a disk read (`fs`,
+`child_process`, a glob) to any other file, also run
+`timeout 60 bun run test scripts/unit-test-always-run.test.ts` on that same
+head. It takes 4–14 s and at most about 1 GB, and catches a tree-reading test
+missing from `ALWAYS_RUN`; its failure message says what to add.
+
+A real failure in either is yours to fix before pushing. Only a timeout (exit
+124) defers one to CI, and you record that gap like any other.
+
 Keep any Next/Storybook server you start attached to an owned terminal/process
 group, record it, and shut it down when its verification ends, including failure
 and cancellation paths. Never leave a detached server between iterations.
