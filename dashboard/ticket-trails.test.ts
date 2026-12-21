@@ -95,6 +95,15 @@ describe("readTicketTrails", () => {
     ]);
   });
 
+  it("counts a cancelled build as no bounce and names no failed check", () => {
+    const { main, loop } = project(
+      [event("claimed", "2026-12-03T13:00:00.000Z")],
+      [{ name: "pr-wait-20261203T130000-1-1-1.json", body: { ...red("90"), outcome: "cancelled" }, at: "2026-12-03T13:40:00.000Z" }],
+    );
+    const [trail] = readTicketTrails(read([42], [{ issue: 42, pr: 90 }]), main, [loop], NOW)!;
+    expect(trail).toMatchObject({ bounces: 0, waits: [{ outcome: "cancelled", failed: [], failedUrl: null }] });
+  });
+
   it("starts afresh on a claim after a block, and keeps a merged PR's waits", () => {
     const { main, loop } = project(
       [

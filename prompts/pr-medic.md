@@ -741,6 +741,10 @@ it is.
      the claim, journal the round, and end with `<ralph>DONE</ralph>`: the gate
      hands the pull request straight back to this loop as a resumed claim,
      and that iteration diagnoses it afresh with all of §1–§3, within the cap.
+   - **cancelled** — the build was stopped before any job failed, and nothing
+     replaced it. There is no failure to diagnose: put the build number in the
+     handoff note, leave the claim, journal, `<ralph>DONE</ralph>`; the gate
+     hands the pull request back to a fresh iteration.
    - **head-mismatch** — the head is not the commit you pushed: the operator
      pushed on top. Step back as exit 4 says.
    - **merged** or **closed** — the operator has it. `case.ts drop <n>`,

@@ -140,7 +140,7 @@ describe("a pr-medic's recovery turns", () => {
   // cap, after a missing sigil — must send it to the medic prompt's handover
   // or blocked path, and never to the coder's mergeability check and enqueue.
   const MEDIC = readFileSync(join(dirname(import.meta.dirname), "prompts", "pr-medic.md"), "utf8");
-  const OUTCOMES = ["green", "red", "no-checks", "head-mismatch", "merged", "closed", "dequeued", "rounds-exhausted", "timeout", "unreadable", "conflicting", "missing-check"];
+  const OUTCOMES = ["green", "red", "no-checks", "head-mismatch", "merged", "closed", "dequeued", "rounds-exhausted", "timeout", "unreadable", "conflicting", "missing-check", "cancelled"];
   /** Wording that would send a session to merge, enqueue or wait on a merge. */
   const MERGING = /AWAIT_PR \S+ merge|ci\|merge|gh pr merge|@mergifyio|check mergeability|and enqueue|re-queue|requeue|draft the PR/i;
 
@@ -162,6 +162,16 @@ describe("a pr-medic's recovery turns", () => {
     // The wait reads the base's list itself (#372): no restart to ask for.
     expect(missing).not.toContain("<ralph>RETRY_LATER</ralph>");
     expect(missing).not.toContain("restart");
+  });
+
+  it("starts a new build for a cancelled one, with nothing to diagnose, and stops when it repeats", () => {
+    const step = nextStep({ outcome: "cancelled", pr: "7" }, 1, 4);
+    expect(step).toContain("CI has not failed");
+    expect(step).toContain("push an empty commit");
+    expect(step).toContain("<ralph>AWAIT_PR 7 ci</ralph>");
+    expect(step).toContain("<ralph>RETRY_LATER</ralph>");
+    expect(nextStep({ outcome: "cancelled", pr: "7" }, 4, 4)).not.toContain("AWAIT_PR");
+    expect(nextStep({ outcome: "cancelled", pr: "7" }, 1, 4, "pr-medic")).not.toContain("AWAIT_PR");
   });
 
   it("merges directly and reads a dequeued wait as a merge that did not land (mergeMethod: direct)", () => {
