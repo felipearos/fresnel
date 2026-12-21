@@ -5,6 +5,14 @@ how learnings are split.
 
 ## Open: fix these
 
+### delegate.sh's executor refuses a root-owned /tmp/claude-1000 (2026-12-20)
+<!-- learning: executor-tmp-dir-root-owned -->
+- **Seen:** rafa on #5099 / PR #5217, 2026-12-20: both `delegate.sh` calls exited 1; the executor refused the root-owned `/tmp/claude-1000` because the env allowlist strips `CLAUDE_CODE_TMPDIR`.
+- **Workaround:** the orchestrator writes the slice itself, and says in the handoff note and journal that delegation failed and why.
+- **Fix:** https://github.com/felipearos/fresnel/issues/574
+- **Change:** pass `CLAUDE_CODE_TMPDIR` (pointing at a user-owned dir such as `~/.cache/ralph/tmp`) through delegate.sh's env allowlist.
+- **Verify:** run `delegate.sh` with a trivial brief on a host where `/tmp/claude-1000` is root-owned; it exits 0.
+
 ### The delegate executor refuses to start: /tmp/claude-1000 owned by root (2026-12-20)
 <!-- learning: executor-tmpdir-root-owned -->
 - **Seen:** testo, #5098 / PR #5216, 2026-12-20: `delegate.sh` exited 4 at once; the executor reported "/tmp/claude-1000 is owned by uid 0" and never ran.
