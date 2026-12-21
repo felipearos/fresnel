@@ -32,6 +32,7 @@ import {
   type TrackerIssueDetail,
   type TrackerIssueSummary,
   type TrackerLiveIssue,
+  type TrackerSubIssue,
   type TrackerTransition,
 } from "./types";
 
@@ -329,6 +330,138 @@ async function readClosedCensusDelta(
   throw new Error(`closed-census: ${limit} or more issues and pull requests changed since ${since}`);
 }
 
+/** Aliases per summary query, and per sub-issue list query (each list asks for a page of nodes). */
+const SUB_ISSUE_SUMMARY_CHUNK = 100;
+const SUB_ISSUE_LIST_CHUNK = 50;
+const SUB_ISSUE_PAGE = 100;
+
+// GitHub fails a whole aliased query for one bad alias (a deleted or
+// transferred issue, a sub-issue the token cannot see), which would leave every
+// issue in its chunk unknown on every pass. A failed chunk is halved until the
+// bad alias stands alone; when both halves fail too, it is an outage, not one
+// issue, and the rest of the chunk is left unknown rather than read one by one.
+
+interface SubIssueNode {
+  number: number;
+  state: string;
+  repository?: { nameWithOwner: string } | null;
+}
+
+/**
+ * Native sub-issues for many issues, in two batched GraphQL steps (#575).
+ *
+ * The split-spec pass asks every 10 minutes, for each unfenced open spec and
+ * every closed `spec-drained` one: up to a thousand issues. A node list per
+ * issue would cost GraphQL points by the page asked, whether or not the issue
+ * has sub-issues, so the first step reads only each issue's sub-issue count,
+ * a hundred issues per query, and only the few with a count read their list.
+ *
+ * `sameRepo` is the repository a sub-issue's number belongs to, or null when
+ * unpinned (gh resolves the repo itself and every sub-issue reads as ours).
+ */
+export async function readSubIssues(
+  readJson: <T>(args: string[]) => Promise<T>,
+  owner: string,
+  name: string,
+  sameRepo: string | null,
+  numbers: readonly number[],
+): Promise<Map<number, TrackerSubIssue[] | null>> {
+  const answer = new Map<number, TrackerSubIssue[] | null>();
+  const valid: number[] = [];
+  for (const number of new Set(numbers)) {
+    // Interpolated into the query text, so only a positive integer goes in.
+    if (Number.isSafeInteger(number) && number > 0) valid.push(number);
+    else answer.set(number, null);
+  }
+  const chunks = (list: number[], size: number): number[][] =>
+    Array.from({ length: Math.ceil(list.length / size) }, (_, at) => list.slice(at * size, (at + 1) * size));
+  const query = async <T>(chunk: number[], fields: string): Promise<Record<string, T | null> | null> => {
+    const aliases = chunk.map((number) => `i${number}: issue(number: ${number}) { ${fields} }`).join(" ");
+    const text = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${aliases} } }`;
+    try {
+      const page = await readJson<{ data?: { repository?: Record<string, T | null> | null } }>([
+        "api",
+        "graphql",
+        "-F",
+        `owner=${owner}`,
+        "-F",
+        `name=${name}`,
+        "-f",
+        `query=${text}`,
+      ]);
+      return page.data?.repository ?? null;
+    } catch {
+      // A failed chunk is unknown for its issues, never "none", and never a
+      // throw out of a pass that must not stop (house rule 1).
+      return null;
+    }
+  };
+
+  // Halve a chunk that failed, until its bad alias stands alone. Sequential,
+  // and it stops at a level where every half fails: that is an outage.
+  const split = async <T>(failed: number[], fields: string, known: Record<string, T | null>): Promise<void> => {
+    if (failed.length === 1) return;
+    const halves = [failed.slice(0, failed.length >> 1), failed.slice(failed.length >> 1)];
+    const answers: (Record<string, T | null> | null)[] = [];
+    for (const half of halves) answers.push(await query<T>(half, fields));
+    if (answers.every((answer) => answer === null)) return;
+    for (const [at, answer] of answers.entries()) {
+      if (answer !== null) Object.assign(known, answer);
+      else await split(halves[at]!, fields, known);
+    }
+  };
+  const settle = async <T>(chunk: number[], fields: string): Promise<Record<string, T | null>> => {
+    const whole = await query<T>(chunk, fields);
+    if (whole !== null) return whole;
+    const known: Record<string, T | null> = {};
+    await split(chunk, fields, known);
+    return known;
+  };
+
+  const listed: number[] = [];
+  for (const chunk of chunks(valid, SUB_ISSUE_SUMMARY_CHUNK)) {
+    const repository = await settle<{ subIssuesSummary?: { total: number } | null }>(chunk, "subIssuesSummary { total }");
+    for (const number of chunk) {
+      const total = repository[`i${number}`]?.subIssuesSummary?.total;
+      if (typeof total !== "number") answer.set(number, null);
+      else if (total === 0) answer.set(number, []);
+      else listed.push(number);
+    }
+  }
+  const home = sameRepo?.toLowerCase() ?? null;
+  for (const chunk of chunks(listed, SUB_ISSUE_LIST_CHUNK)) {
+    const repository = await settle<{ subIssues?: { totalCount: number; nodes: (SubIssueNode | null)[] } | null }>(
+      chunk,
+      `subIssues(first: ${SUB_ISSUE_PAGE}) { totalCount nodes { number state repository { nameWithOwner } } }`,
+    );
+    for (const number of chunk) {
+      const list = repository[`i${number}`]?.subIssues;
+      // A list longer than one page is unknown rather than read short.
+      if (list == null || list.nodes.length < list.totalCount) {
+        answer.set(number, null);
+        continue;
+      }
+      let unknown = false;
+      const subIssues: TrackerSubIssue[] = [];
+      for (const node of list.nodes) {
+        // A null node comes with a partial error: that sub-issue is unknown.
+        if (node == null) {
+          unknown = true;
+          continue;
+        }
+        const state = node.state.toUpperCase() === "CLOSED" ? "closed" : "open";
+        const foreign = home !== null && node.repository?.nameWithOwner !== undefined && node.repository.nameWithOwner.toLowerCase() !== home;
+        if (!foreign) subIssues.push({ number: node.number, state });
+        // An open sub-issue elsewhere is unfinished work under this issue that
+        // no number here can name: unknown. A closed one there changes nothing.
+        else if (state === "open") unknown = true;
+      }
+      answer.set(number, unknown ? null : subIssues);
+    }
+  }
+  return answer;
+}
+
 export function createGithubTracker(options: GithubTrackerOptions): Tracker {
   const { repo } = options;
   const pinned = options.pinned ?? true;
@@ -506,6 +639,11 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
         .filter((line) => line.trim() !== "")
         .map((line) => JSON.parse(line) as { label: string; action: "added" | "removed"; actor: string | null; at: string })
         .map((event) => ({ label: event.label, action: event.action, actor: event.actor ?? null, at: event.at }));
+    },
+
+    subIssues(numbers) {
+      const [owner, name] = pinned ? repo.split("/") : ["{owner}", "{repo}"];
+      return readSubIssues(readJson, owner!, name!, pinned ? repo : null, numbers);
     },
 
     async comments(number) {
