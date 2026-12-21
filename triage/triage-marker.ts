@@ -396,6 +396,37 @@ export function hasCurrentTriage(issueBody: string, comments: readonly IssueComm
  * offering it rather than letting the loop re-derive the same "I cannot tell".
  */
 export function triageGaveUp(comments: readonly IssueComment[]): boolean {
-  const marker = latestTriageMarker(comments);
-  return marker !== null && marker.outcome === "gave-up" && marker.attempt >= 2;
+  for (let at = comments.length - 1; at >= 0; at--) {
+    const marker = triageMarkerOf(comments[at]!);
+    if (marker === null) continue;
+    if (marker.outcome !== "gave-up" || marker.attempt < 2) return false;
+    // A re-queue after the give-up (#579) means the blockers it waited on have
+    // closed: the ticket is the triager's again. Its next plan is attempt 3,
+    // so a further give-up stops it once more through `attempt >= 2`.
+    return !comments.slice(at + 1).some((comment) => carriesRequeue(comment.body));
+  }
+  return false;
 }
+
+/**
+ * The op id prefix of the comment the re-queue pass (`triage/requeue-blocked.ts`)
+ * posts when a `<triager>-blocked` ticket's cross-repo blockers have closed.
+ * Here, beside `triageGaveUp`, because that is its one reader outside the pass.
+ */
+export const REQUEUE_OP_PREFIX = "requeue";
+
+/**
+ * The re-queue's op id: keyed on the ticket and the blocker set, so the pass
+ * can tell its own comment from a crash's half-finished run. The set is
+ * sorted and lowercased (GitHub slugs are case-insensitive) before hashing.
+ */
+export function requeueOpId(ticket: number, blockers: readonly string[]): string {
+  const key = [...new Set(blockers.map((ref) => ref.toLowerCase()))].sort().join(",");
+  return `${REQUEUE_OP_PREFIX}-${ticket}-${createHash("sha256").update(key).digest("hex").slice(0, HASH_CHARS)}`;
+}
+
+/** The shape `body.ts`'s `opMarker` gives a re-queue id; matched loosely, as the other op markers are. */
+const REQUEUE_MARKER = new RegExp(`<!--\\s*ralph:triage-op id=${REQUEUE_OP_PREFIX}-\\d+-[0-9a-f]{${HASH_CHARS}}\\s*-->`);
+
+/** Whether a comment is a re-queue pass's comment, whatever ticket or blocker set it names. */
+export const carriesRequeue = (body: string): boolean => REQUEUE_MARKER.test(body);
