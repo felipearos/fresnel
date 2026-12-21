@@ -4142,7 +4142,16 @@ describe('readFrontierInputs', () => {
     closed.resolve(JSON.stringify(closedIssues));
     prs.resolve(JSON.stringify(openPrs));
     const inputs = await result;
-    expect(inputs).toEqual({ raw, closed: closedIssues, openPrs, natives: expectedNatives, openCensusCut: false });
+    expect(inputs).toEqual({
+      raw,
+      closed: closedIssues,
+      openPrs,
+      natives: expectedNatives,
+      // No foreign ref anywhere: no foreign blocker and no foreign read (#577).
+      foreignNatives: raw.map(() => []),
+      foreignStates: new Map(),
+      openCensusCut: false,
+    });
     // Four calls for ten tickets, and no per-ticket dependency read at all.
     expect(commands).toHaveLength(4);
     expect(nativeCalls).toEqual([]);
