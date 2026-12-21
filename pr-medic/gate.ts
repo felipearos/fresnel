@@ -201,7 +201,8 @@ export const operatorBranch = (branch: string, globs: readonly string[]): boolea
  * The required checks on the head commit that are red, and the ones that have
  * not finished. `ci/pr-wait.ts`'s reading, so a PR this gate calls red is one
  * `AWAIT_PR … ci` would call red: a required check that has not reported yet is
- * pending, and with no `requiredChecks` every check counts.
+ * pending, and with no `requiredChecks` every check counts. The one difference:
+ * a cancelled build is red here and `cancelled` there (`ci/ci-cancelled.ts`).
  */
 export function checksOf(pr: OperatorPr, required: readonly string[]): { red: string[]; pending: string[] } {
   const checks = (pr.statusCheckRollup ?? []).map(parseCheck).filter((check): check is Check => check !== null);

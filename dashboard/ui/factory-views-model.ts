@@ -366,6 +366,7 @@ const ITERATION_END: Record<string, string> = {
 const WAIT_WORDS: Record<string, string> = {
   green: "green",
   red: "red",
+  cancelled: "cancelled",
   merged: "merged",
   timeout: "timed out",
   queued: "no agent yet",

@@ -34,6 +34,12 @@
  * a concurrency group, the outcome is `queued`, naming the builds ahead of it,
  * rather than `timeout`. Anything the probe cannot answer leaves `timeout`.
  *
+ * A red Buildkite check is asked about too, because a cancelled build is posted
+ * to GitHub as a FAILURE (`ci/ci-cancelled.ts`). When every red check is a build
+ * that was cancelled before any job failed, the wait goes on if another build
+ * of the commit is running, and ends as `cancelled` if none is: nothing will
+ * report, so waiting is no use. Anything the probe cannot answer stays `red`.
+ *
  * Two CI waits end early, because nothing would change before the deadline;
  * PR #127 waited out seven 25-minute waits on them:
  *
@@ -94,12 +100,14 @@ import {
 } from "./merge-wait";
 import { projectRoot } from "../loop/paths";
 import { MERGE_METHODS, parseProjectConfig, readProjectConfigAt, type MergeMethod } from "../loop/project-config";
+import { describeCancelled, type CancelProbe, type CancelledBuild } from "./ci-cancelled";
 import { describeQueue, type QueueProbe, type QueueReport } from "./ci-queue";
 
 export type Mode = "ci" | "merge";
 export type Outcome =
   | "green"
   | "red"
+  | "cancelled"
   | "no-checks"
   | "head-mismatch"
   | "merged"
@@ -653,10 +661,25 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 /** A probe that never answers: the wait's outcomes as they were before `queued`. */
 const noProbe: QueueProbe = async () => null;
 
+/** Likewise: a red check stays red. */
+const noCancelProbe: CancelProbe = async () => null;
+
+/** The cancelled build behind each red check, or null when any of them may be a real failure. */
+async function onlyCancelled(failed: readonly Check[], probe: CancelProbe): Promise<Map<string, CancelledBuild> | null> {
+  const builds = new Map<string, CancelledBuild>();
+  for (const check of failed) {
+    const build = await probe(check).catch(() => null);
+    if (build === null) return null;
+    builds.set(check.name, build);
+  }
+  return builds;
+}
+
 export async function wait(
   options: Options,
   read: typeof readSnapshot = readSnapshot,
   probe: QueueProbe = noProbe,
+  cancelProbe: CancelProbe = noCancelProbe,
 ): Promise<WaitResult> {
   const method: MergeMethod = options.method ?? "mergify";
   const started = Date.now();
@@ -708,7 +731,7 @@ export async function wait(
     } else {
       failures = 0;
       // `direct` has no queue, so nothing on the PR can mean it is in one.
-      const snapshot = method === "direct" ? { ...got.snapshot, inQueue: false } : got.snapshot;
+      let snapshot = method === "direct" ? { ...got.snapshot, inQueue: false } : got.snapshot;
       last = snapshot;
       if (snapshot.state === "MERGED") return result("merged", `merged ${snapshot.mergedAt ?? ""}`.trim());
       if (snapshot.state === "CLOSED") return result("closed", `#${options.pr} was closed without merging`);
@@ -779,7 +802,7 @@ export async function wait(
         }
       } else {
         ciPolls += 1;
-        const checks = relevantChecks(snapshot.checks, options.required);
+        let checks = relevantChecks(snapshot.checks, options.required);
         const verdict = judgeCi(checks, ciPolls, options.gracePolls);
         const pending = checks.filter((check) => check.state === "pending").map((check) => check.name);
         console.error(
@@ -787,8 +810,24 @@ export async function wait(
         );
         if (verdict === "green" && !holdGreen) return result("green", "every judged check passed");
         if (verdict === "red") {
-          const failed = checks.filter((check) => check.state === "fail").map((check) => check.name);
-          return result("red", `failed: ${failed.join(", ")}`);
+          const failed = checks.filter((check) => check.state === "fail");
+          const cancelled = await onlyCancelled(failed, cancelProbe);
+          if (cancelled === null) return result("red", `failed: ${failed.map((check) => check.name).join(", ")}`);
+          const builds = [...cancelled.values()];
+          if (builds.every((build) => build.replacement === null)) return result("cancelled", describeCancelled(builds));
+          // GitHub still shows the cancelled build's status while its
+          // replacement runs, so the check is pending on the replacement: the
+          // deadline then reports a timeout, or a queue behind that build.
+          const replaced = (check: Check): Check => {
+            const next = cancelled.get(check.name)?.replacement;
+            return check.state === "fail" && next ? { ...check, state: "pending", url: next.url } : check;
+          };
+          snapshot = { ...snapshot, checks: snapshot.checks.map(replaced) };
+          last = snapshot;
+          checks = relevantChecks(snapshot.checks, options.required);
+          console.error(
+            `pr-wait: #${options.pr} build ${builds.map(({ build }) => build).join(", ")} was cancelled and another build of the commit is running → wait`,
+          );
         }
         // Still waiting: end early when nothing will change before the deadline.
         // A conflict is judged before `no-checks`: with no required list, a
@@ -861,8 +900,8 @@ export async function main(argv: string[]): Promise<number> {
   // Loaded here, not at the top: the probe reads Buildkite through `ci/bk-log.ts`,
   // which imports this file, and every other importer of this file (the
   // supervisor's helpers among them) should not load the Buildkite client.
-  const { buildkiteQueueProbe } = await import("./ci-queue-probe");
-  console.log(JSON.stringify(await wait(options, readSnapshot, buildkiteQueueProbe())));
+  const { buildkiteCancelProbe, buildkiteQueueProbe } = await import("./ci-queue-probe");
+  console.log(JSON.stringify(await wait(options, readSnapshot, buildkiteQueueProbe(), buildkiteCancelProbe())));
   return 0;
 }
 

@@ -60,9 +60,10 @@ export const WAIT_RESULT = /^pr-wait-(.+)-(\d+)\.json$/;
 
 /**
  * Outcomes that measured no CI time: the waiter could not read the PR, or
- * ended before CI could finish (a conflict, a required check that never came).
+ * ended before CI could finish (a conflict, a required check that never came,
+ * a build somebody cancelled).
  */
-const UNMEASURED = new Set(["unreadable", "rounds-exhausted", "head-mismatch", "conflicting", "missing-check"]);
+const UNMEASURED = new Set(["unreadable", "rounds-exhausted", "head-mismatch", "conflicting", "missing-check", "cancelled"]);
 
 /* -------------------------------------------------------------- the path */
 
@@ -167,8 +168,8 @@ function waitsIn(worktree: string): Wait[] | null {
     // time, and that one has to be named: the script spent those seconds
     // failing to read `gh`, not waiting on a queue, and a median that counted
     // it would describe the loops' GitHub trouble as the queue's latency.
-    // `pr-wait.ts` likewise files `conflicting` and `missing-check` with a real
-    // elapsed time, spent before CI could finish: no CI time was measured.
+    // `pr-wait.ts` likewise files `conflicting`, `missing-check` and `cancelled`
+    // with a real elapsed time, spent before CI could finish: no CI time was measured.
     if (mode === null || seconds < 0 || UNMEASURED.has(text(raw.outcome) ?? "")) continue;
     // The worktree is part of the key: two loops' supervisors can mint the
     // same `<ts>-<pid>-<iteration>` and those are different iterations.
