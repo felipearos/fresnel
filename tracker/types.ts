@@ -26,6 +26,34 @@ export interface TrackerBlocker {
   state: "open" | "closed";
 }
 
+/** An issue in another GitHub repository, named as a blocker (#577). `repo` is `owner/name`. */
+export interface ForeignRef {
+  repo: string;
+  number: number;
+}
+
+/**
+ * A foreign issue's state as one batched read found it. `unreadable` carries
+ * its reason, `not found or no access` (GitHub answers NOT_FOUND for both) or
+ * `read failed`, and never counts as cleared.
+ */
+export interface ForeignIssueState {
+  state: "open" | "closed" | "unreadable";
+  reason?: string;
+}
+
+/** A native blocker that lives in another repository, with the state the census read. */
+export interface ForeignBlocker {
+  repo: string;
+  number: number;
+  state: "open" | "closed";
+}
+
+/** The key every map of foreign states uses: `owner/name#n`, the slug lowercased because GitHub's is case-insensitive. */
+export function foreignRefKey(ref: ForeignRef): string {
+  return `${ref.repo.toLowerCase()}#${ref.number}`;
+}
+
 /** An open issue as the census reads it. */
 export interface TrackerIssue {
   number: number;
@@ -200,6 +228,14 @@ export interface Tracker {
    * a throw.
    */
   subIssues?(numbers: readonly number[]): Promise<Map<number, TrackerSubIssue[] | null>>;
+  /**
+   * The states of issues in OTHER GitHub repositories that tickets name as
+   * blockers (#577), in one batched read, keyed by `foreignRefKey`. GitHub
+   * only: Linear, Jira and local keep dropping another project's key. One
+   * ref's failure marks only that ref unreadable; a failure of the whole read
+   * throws, and the caller decides what that means.
+   */
+  foreignIssueStates?(refs: readonly ForeignRef[]): Promise<Map<string, ForeignIssueState>>;
   /**
    * Issues carrying `label`, newest first. With `updatedSince` (ISO 8601),
    * only issues updated at or after it, and — where the tracker can order by

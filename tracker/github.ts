@@ -25,6 +25,10 @@ import {
   TrackerIssueNotFoundError,
   wipLabelsOn,
   type Tracker,
+  foreignRefKey,
+  type ForeignBlocker,
+  type ForeignIssueState,
+  type ForeignRef,
   type TrackerBlocker,
   type TrackerClosedIssue,
   type TrackerCreatedIssue,
@@ -113,6 +117,7 @@ const COMMENT_TAIL = 20;
  */
 export const OPEN_ISSUES_QUERY = `query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
+    nameWithOwner
     issues(states: OPEN, first: ${GRAPHQL_PAGE}, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
@@ -121,7 +126,7 @@ export const OPEN_ISSUES_QUERY = `query($owner: String!, $name: String!, $after:
         labels(first: 100) { nodes { name } }
         assignees(first: 100) { nodes { login } }
         comments(last: ${COMMENT_TAIL}) { nodes { body createdAt } }
-        blockedBy(first: 100) { totalCount nodes { number state } }
+        blockedBy(first: 100) { totalCount nodes { number state repository { nameWithOwner } } }
       }
     }
   }
@@ -136,15 +141,30 @@ interface GraphQlIssue {
   assignees: { nodes: { login: string }[] };
   /** Optional because a census read from a stub or an older schema may omit it. */
   comments?: { nodes: { body: string; createdAt: string }[] };
-  blockedBy: { totalCount: number; nodes: { number: number; state: string }[] };
+  blockedBy: {
+    totalCount: number;
+    /** `repository` is optional because a stub or an older schema may omit it; absent reads as local. */
+    nodes: { number: number; state: string; repository?: { nameWithOwner: string } | null }[];
+  };
 }
 
 export async function readOpenIssuesWithBlockers(
   io: { gh(args: string[]): Promise<string> },
   repo?: string,
-): Promise<{ raw: GithubRawIssue[]; natives: Map<number, GithubBlocker[]>; truncated: boolean }> {
+): Promise<{
+  raw: GithubRawIssue[];
+  natives: Map<number, GithubBlocker[]>;
+  /**
+   * Native blockers in another repository, by the issue they block (#577).
+   * Kept out of `natives`, which every caller reads as local numbers: a
+   * foreign #12 there would gate on (or count as progress from) our own #12.
+   */
+  foreignNatives: Map<number, ForeignBlocker[]>;
+  truncated: boolean;
+}> {
   const raw: GithubRawIssue[] = [];
   const natives = new Map<number, GithubBlocker[]>();
+  const foreignNatives = new Map<number, ForeignBlocker[]>();
   let truncated = false;
   // Without a repo, gh fills the placeholders from the checkout it runs in.
   const [owner, name] = repo === undefined ? ["{owner}", "{repo}"] : repo.split("/");
@@ -157,12 +177,18 @@ export async function readOpenIssuesWithBlockers(
     const page = JSON.parse(parseIncluded(await io.gh(args)).body) as {
       data?: {
         repository?: {
+          nameWithOwner?: string;
           issues?: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: GraphQlIssue[] };
         };
       };
     };
     const issues = page.data?.repository?.issues;
     if (issues === undefined) throw new Error("the open-issue census returned no issues connection");
+    const own = page.data?.repository?.nameWithOwner?.toLowerCase() ?? null;
+    // Without the queried repository's name nothing can be judged foreign,
+    // which is how every blocker was read before (house rule 1).
+    const isForeign = (repository: { nameWithOwner: string } | null | undefined): boolean =>
+      own !== null && repository != null && repository.nameWithOwner.toLowerCase() !== own;
     for (const node of issues.nodes) {
       if (raw.length >= OPEN_ISSUE_CENSUS_LIMIT) {
         // Nodes left on this page: the bound cut the census.
@@ -179,13 +205,16 @@ export async function readOpenIssuesWithBlockers(
         comments: node.comments?.nodes ?? [],
       });
       if (node.blockedBy.nodes.length >= node.blockedBy.totalCount) {
+        const stateOf = (b: { state: string }): "open" | "closed" =>
+          b.state.toLowerCase() === "closed" ? "closed" : "open";
         natives.set(
           node.number,
-          node.blockedBy.nodes.map((b) => ({
-            number: b.number,
-            state: b.state.toLowerCase() === "closed" ? "closed" : "open",
-          })),
+          node.blockedBy.nodes.filter((b) => !isForeign(b.repository)).map((b) => ({ number: b.number, state: stateOf(b) })),
         );
+        const foreign = node.blockedBy.nodes
+          .filter((b) => isForeign(b.repository))
+          .map((b) => ({ repo: b.repository!.nameWithOwner, number: b.number, state: stateOf(b) }));
+        if (foreign.length > 0) foreignNatives.set(node.number, foreign);
       }
     }
     // Exactly at the bound with another page waiting: cut, even though this
@@ -197,7 +226,68 @@ export async function readOpenIssuesWithBlockers(
     if (!issues.pageInfo.hasNextPage || issues.pageInfo.endCursor === null) break;
     after = issues.pageInfo.endCursor;
   }
-  return { raw, natives, truncated };
+  return { raw, natives, foreignNatives, truncated };
+}
+
+/** What a GitHub owner or repository name may be; anything else never reaches a query string. */
+const GITHUB_NAME = /^[\w.-]+$/;
+
+/**
+ * The states of issues in other repositories (#577), in ONE aliased GraphQL
+ * request however many refs there are: one call per foreign blocker is the
+ * fan-out GitHub throttled on 2026-09-28.
+ *
+ * `gh api graphql` exits non-zero when the response carries `errors`, even
+ * beside `data`, so a NOT_FOUND on one alias would otherwise sink every other
+ * ref's answer. Such a failure still carries the body on stdout: it is read
+ * from there, and only the aliases it names are unreadable. Any other failure
+ * (a throttle, the transport, an unparsable body) throws.
+ */
+export async function readForeignIssueStates(
+  read: (args: string[]) => Promise<string>,
+  refs: readonly ForeignRef[],
+): Promise<Map<string, ForeignIssueState>> {
+  const states = new Map<string, ForeignIssueState>();
+  const aliases: { alias: string; key: string }[] = [];
+  const fields: string[] = [];
+  for (const ref of refs) {
+    const key = foreignRefKey(ref);
+    if (states.has(key) || aliases.some((a) => a.key === key)) continue;
+    const [owner, name, ...rest] = ref.repo.split("/");
+    if (owner === undefined || name === undefined || rest.length > 0 || !GITHUB_NAME.test(owner) || !GITHUB_NAME.test(name) || !Number.isInteger(ref.number) || ref.number <= 0) {
+      states.set(key, { state: "unreadable", reason: "read failed" });
+      continue;
+    }
+    const alias = `f${aliases.length}`;
+    aliases.push({ alias, key });
+    fields.push(`${alias}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { issue(number: ${ref.number}) { state } }`);
+  }
+  if (aliases.length === 0) return states;
+
+  let stdout: string;
+  try {
+    stdout = await read(["api", "graphql", "--include", "-f", `query=query { ${fields.join(" ")} }`]);
+  } catch (error) {
+    if (!(error instanceof CommandError) || error.stdout === "") throw error;
+    stdout = error.stdout;
+  }
+  const response = JSON.parse(parseIncluded(stdout).body) as {
+    data?: Record<string, { issue?: { state?: string } | null } | null> | null;
+    errors?: { type?: string; path?: (string | number)[] }[];
+  };
+  if (response.data == null || typeof response.data !== "object") throw new Error("the foreign issue read returned no data");
+  for (const { alias, key } of aliases) {
+    const errors = (response.errors ?? []).filter((e) => e.path?.[0] === alias);
+    const state = response.data[alias]?.issue?.state?.toUpperCase();
+    if (errors.length === 0 && state === "CLOSED") states.set(key, { state: "closed" });
+    else if (errors.length === 0 && state === "OPEN") states.set(key, { state: "open" });
+    else if (errors.some((e) => e.type === "NOT_FOUND") || (errors.length === 0 && alias in response.data))
+      // A null repository or issue with no error is GitHub hiding what this
+      // token may not see, which is the same answer as NOT_FOUND.
+      states.set(key, { state: "unreadable", reason: "not found or no access" });
+    else states.set(key, { state: "unreadable", reason: "read failed" });
+  }
+  return states;
 }
 
 /** The closed-issue census bound: past it the oldest children fall out, and the frontier reports that. */
@@ -494,9 +584,22 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
   const restBlockers = async (number: number): Promise<TrackerBlocker[]> => {
     try {
       const body = parseIncluded(
-        await read(["api", "--include", `repos/${apiRepo}/issues/${number}/dependencies/blocked_by`, "--jq", "[.[] | {number, state}]"]),
+        await read([
+          "api",
+          "--include",
+          `repos/${apiRepo}/issues/${number}/dependencies/blocked_by`,
+          "--jq",
+          "[.[] | {number, state, repository_url}]",
+        ]),
       ).body;
-      return (JSON.parse(body || "[]") as { number: number; state: string }[]).map((blocker) => ({
+      const rows = JSON.parse(body || "[]") as { number: number; state: string; repository_url?: string | null }[];
+      // A blocker in another repository is not ours to number (#577). Without
+      // a repository to compare against, it reads as local, as it always did.
+      const own = repo === "" ? null : `/repos/${repo.toLowerCase()}`;
+      const local = rows.filter(
+        (blocker) => own === null || typeof blocker.repository_url !== "string" || blocker.repository_url.toLowerCase().endsWith(own),
+      );
+      return local.map((blocker) => ({
         number: blocker.number,
         state: blocker.state.toLowerCase() === "closed" ? "closed" : "open",
       }));
@@ -524,6 +627,8 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
     kind: "github",
     ref: (number) => `#${number}`,
     url: (number) => `https://github.com/${repo}/issues/${number}`,
+
+    foreignIssueStates: (refs) => readForeignIssueStates(read, refs),
 
     async openIssues(): Promise<TrackerIssue[]> {
       const { raw, natives } = await readOpenIssuesWithBlockers({ gh: read }, pinned ? repo : undefined);

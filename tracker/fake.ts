@@ -12,8 +12,10 @@
 import type { IssueComment } from "../claims/block-reason";
 import type { RateLimitSignal } from "../frontier/github-rate-limit";
 import {
+  foreignRefKey,
   TrackerIssueNotFoundError,
   wipLabelsOn,
+  type ForeignIssueState,
   type Tracker,
   type TrackerIssueDetail,
   type TrackerIssueSummary,
@@ -68,6 +70,8 @@ export interface FakeTrackerOptions {
   /** Who `assign()` with no login assigns. */
   self?: string;
   issues?: (Partial<FakeIssue> & { number: number })[];
+  /** Issues in other repositories a GitHub-shaped fake answers `foreignIssueStates` from, by `foreignRefKey`; an absent one reads `not found or no access`. */
+  foreignIssues?: Record<string, ForeignIssueState>;
 }
 
 /** The fake plus what a test needs to arrange and inspect it. */
@@ -80,6 +84,10 @@ export interface FakeTracker extends Tracker {
   failNext(op: keyof Tracker, error: Error): void;
   /** Add or replace an issue. */
   put(issue: Partial<FakeIssue> & { number: number }): FakeIssue;
+  /** Foreign issues' states a GitHub-shaped fake reads (#577), by `foreignRefKey`. */
+  readonly foreignIssues: Map<string, ForeignIssueState>;
+  /** How many times `foreignIssueStates` was called: the batched read is one call per pass. */
+  readonly foreignReads: () => number;
 }
 
 /** The throttle signal a fake raises: an error carrying it. */
@@ -179,8 +187,28 @@ export function createFakeTracker(options: FakeTrackerOptions = {}): FakeTracker
     issue.closedAs = as;
   };
 
+  const foreignIssues = new Map(Object.entries(options.foreignIssues ?? {}));
+  let foreignReads = 0;
+
   const fake: FakeTracker = {
     kind,
+    foreignIssues,
+    foreignReads: () => foreignReads,
+    // GitHub only, like the real adapters: a keyed fake has no such method.
+    ...(keyed
+      ? {}
+      : {
+          async foreignIssueStates(refs: Parameters<NonNullable<Tracker["foreignIssueStates"]>>[0]) {
+            trip("foreignIssueStates");
+            foreignReads += 1;
+            return new Map(
+              refs.map((ref): [string, ForeignIssueState] => [
+                foreignRefKey(ref),
+                foreignIssues.get(foreignRefKey(ref)) ?? { state: "unreadable", reason: "not found or no access" },
+              ]),
+            );
+          },
+        }),
     issues,
     existingLabels,
     writes,

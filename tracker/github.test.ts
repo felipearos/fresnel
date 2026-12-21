@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { ClosedCensusStore } from "./closed-census";
 import { CommandError } from "./command";
 import { trackerContract, type Seed } from "./contract";
-import { createGithubTracker, missingIssueNumber } from "./github";
+import { createGithubTracker, missingIssueNumber, readForeignIssueStates, readOpenIssuesWithBlockers } from "./github";
+import { foreignRefKey } from "./types";
 
 const REPO = "acme/widgets";
 
@@ -522,7 +523,29 @@ describe("github tracker", () => {
       { number: 1, state: "open" },
       { number: 2, state: "closed" },
     ]);
-    expect(calls[1]).toEqual(["api", "--include", `repos/${REPO}/issues/3/dependencies/blocked_by`, "--jq", "[.[] | {number, state}]"]);
+    expect(calls[1]).toEqual([
+      "api",
+      "--include",
+      `repos/${REPO}/issues/3/dependencies/blocked_by`,
+      "--jq",
+      "[.[] | {number, state, repository_url}]",
+    ]);
+  });
+
+  it("leaves a REST blocker in another repository out of the local list (#577)", async () => {
+    const gh = async (args: string[]): Promise<string> => {
+      if (args[1] === "graphql") return censusPage([{ number: 3, blockedBy: { totalCount: 101, nodes: [] } }]);
+      return `HTTP/2.0 200 OK\n\n${JSON.stringify([
+        { number: 1, state: "open", repository_url: `https://api.github.com/repos/${REPO}` },
+        { number: 7, state: "open", repository_url: "https://api.github.com/repos/example-org/other" },
+        { number: 2, state: "closed" },
+      ])}`;
+    };
+    const [issue] = await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).openIssues();
+    expect(issue!.blockers).toEqual([
+      { number: 1, state: "open" },
+      { number: 2, state: "closed" },
+    ]);
   });
 
   it("classifies a GitHub secondary rate limit as throttling", () => {
@@ -530,6 +553,128 @@ describe("github tracker", () => {
     const error = new CommandError("gh: You have exceeded a secondary rate limit (HTTP 403)", "HTTP/2.0 403 Forbidden\nX-Ratelimit-Remaining: 4870\n\n{}");
     expect(tracker.classifyFailure(error)).toEqual({ kind: "secondary", retryAfterSeconds: null });
     expect(tracker.classifyFailure(new Error("gh: Not Found (HTTP 404)"))).toBeNull();
+  });
+});
+
+/** One census page over `nodes`, each filled out to the query's shape. */
+function censusPage(nodes: { number: number; blockedBy: unknown }[], nameWithOwner: string | null = REPO): string {
+  return `HTTP/2.0 200 OK\n\n${JSON.stringify({
+    data: {
+      repository: {
+        ...(nameWithOwner === null ? {} : { nameWithOwner }),
+        issues: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: nodes.map((node) => ({
+            title: `Issue ${node.number}`,
+            body: "",
+            author: null,
+            labels: { nodes: [] },
+            assignees: { nodes: [] },
+            ...node,
+          })),
+        },
+      },
+    },
+  })}`;
+}
+
+describe("cross-repository blockers (#577)", () => {
+  it("reads a native blocker in another repository as foreign, never as the local number", async () => {
+    const gh = async (): Promise<string> =>
+      censusPage([
+        {
+          number: 9,
+          blockedBy: {
+            totalCount: 3,
+            nodes: [
+              { number: 4, state: "OPEN", repository: { nameWithOwner: "Acme/Widgets" } },
+              { number: 12, state: "OPEN", repository: { nameWithOwner: "example-org/other" } },
+              { number: 5, state: "CLOSED" },
+            ],
+          },
+        },
+      ]);
+    const { natives, foreignNatives } = await readOpenIssuesWithBlockers({ gh });
+    expect(natives.get(9)).toEqual([
+      { number: 4, state: "open" },
+      { number: 5, state: "closed" },
+    ]);
+    expect(foreignNatives.get(9)).toEqual([{ repo: "example-org/other", number: 12, state: "open" }]);
+  });
+
+  it("reads every blocker as local when the census does not name its repository", async () => {
+    const gh = async (): Promise<string> =>
+      censusPage(
+        [{ number: 9, blockedBy: { totalCount: 1, nodes: [{ number: 12, state: "OPEN", repository: { nameWithOwner: "example-org/other" } }] } }],
+        null,
+      );
+    const { natives, foreignNatives } = await readOpenIssuesWithBlockers({ gh });
+    expect(natives.get(9)).toEqual([{ number: 12, state: "open" }]);
+    expect(foreignNatives.size).toBe(0);
+  });
+
+  const graphqlBody = (body: unknown): string => `HTTP/2.0 200 OK\n\n${JSON.stringify(body)}`;
+
+  it("makes no read for no refs, and one read for many", async () => {
+    const calls: string[][] = [];
+    const read = async (args: string[]): Promise<string> => {
+      calls.push(args);
+      return graphqlBody({ data: { f0: { issue: { state: "OPEN" } }, f1: { issue: { state: "CLOSED" } } } });
+    };
+    expect((await readForeignIssueStates(read, [])).size).toBe(0);
+    expect(calls).toHaveLength(0);
+
+    const states = await readForeignIssueStates(read, [
+      { repo: "example-org/other", number: 12 },
+      { repo: "Example-Org/Other", number: 12 },
+      { repo: "example-org/third", number: 3 },
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.slice(0, 2)).toEqual(["api", "graphql"]);
+    expect(states.get(foreignRefKey({ repo: "example-org/other", number: 12 }))).toEqual({ state: "open" });
+    expect(states.get("example-org/third#3")).toEqual({ state: "closed" });
+  });
+
+  it("marks only the errored alias unreadable when gh exits non-zero on a partial error", async () => {
+    const read = async (): Promise<string> => {
+      throw new CommandError(
+        "gh api graphql failed: gh: Could not resolve to a Repository",
+        graphqlBody({
+          data: { f0: null, f1: { issue: { state: "CLOSED" } }, f2: { issue: null } },
+          errors: [
+            { type: "NOT_FOUND", path: ["f0"], message: "Could not resolve to a Repository" },
+            { type: "SOMETHING_ELSE", path: ["f2", "issue"], message: "boom" },
+          ],
+        }),
+      );
+    };
+    const states = await readForeignIssueStates(read, [
+      { repo: "example-org/gone", number: 1 },
+      { repo: "example-org/other", number: 2 },
+      { repo: "example-org/flaky", number: 3 },
+    ]);
+    expect(states.get("example-org/gone#1")).toEqual({ state: "unreadable", reason: "not found or no access" });
+    expect(states.get("example-org/other#2")).toEqual({ state: "closed" });
+    expect(states.get("example-org/flaky#3")).toEqual({ state: "unreadable", reason: "read failed" });
+  });
+
+  it("throws when the whole read fails, and never puts a bad name in the query", async () => {
+    const calls: string[][] = [];
+    const failing = async (args: string[]): Promise<string> => {
+      calls.push(args);
+      throw new Error("gh: connection reset");
+    };
+    await expect(readForeignIssueStates(failing, [{ repo: "example-org/other", number: 1 }])).rejects.toThrow("connection reset");
+    const states = await readForeignIssueStates(failing, [{ repo: 'evil") { x } #/repo', number: 1 }]);
+    expect([...states.values()]).toEqual([{ state: "unreadable", reason: "read failed" }]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("is on the GitHub adapter, through its read", async () => {
+    const read = async (): Promise<string> => graphqlBody({ data: { f0: { issue: { state: "CLOSED" } } } });
+    const tracker = createGithubTracker({ repo: REPO, owner: "felipe", gh: read, read });
+    const states = await tracker.foreignIssueStates!([{ repo: "example-org/other", number: 2 }]);
+    expect(states.get("example-org/other#2")).toEqual({ state: "closed" });
   });
 });
 
