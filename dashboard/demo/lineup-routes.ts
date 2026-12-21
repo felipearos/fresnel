@@ -38,13 +38,13 @@ import { DEMO_LINEUP_ROOT } from "./world-reads";
 export const DEMO_MODELS_JSON: JsonObject = {
   $comment: "The demo's model lineup: every project reads 'default' until its own lineup is saved.",
   default: {
-    orchestrator: { runner: "claude", model: "claude-opus-5-5", effort: "medium" },
-    executor: { runner: "claude", model: "claude-sonnet-5-5" },
+    orchestrator: { runner: "claude", model: "claude-opus-5-6", effort: "medium" },
+    executor: { runner: "claude", model: "claude-sonnet-5-6" },
     mapper: { runner: "claude", model: "sonnet" },
     review: {
       standards: { runner: "claude", model: "sonnet", effort: "high" },
       spec: { runner: "claude", model: "opus", effort: "high" },
-      correctness: { runner: "claude", model: "claude-opus-5-5", effort: "high" },
+      correctness: { runner: "claude", model: "claude-opus-5-6", effort: "high" },
     },
   },
 };

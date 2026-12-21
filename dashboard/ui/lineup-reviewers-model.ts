@@ -138,7 +138,7 @@ export function addReviewer(entries: readonly ReviewerEntry[]): ReviewerEntry[] 
   while (taken.has(`reviewer-${n}`)) n++;
   return [
     ...entries.map(ordered),
-    { name: `reviewer-${n}`, runner: "claude", model: "claude-opus-5-5", effort: "high", axes: ["correctness"] },
+    { name: `reviewer-${n}`, runner: "claude", model: "claude-opus-5-6", effort: "high", axes: ["correctness"] },
   ];
 }
 

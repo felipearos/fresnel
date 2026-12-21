@@ -505,7 +505,7 @@ The harness's `models/models.json` says which model runs each stage on which
 runner. WHICH stages a loop has is its role's (`roles/roles.ts` `stages`): a coder and
 a ci-doctor run all six — `orchestrator`, `executor`, `mapper`,
 `review.standards`, `review.spec`, `review.correctness` (which a block may
-leave out: it then runs `claude-opus-5-5` at `high`) — a triager runs `orchestrator`, `mapper`
+leave out: it then runs `claude-opus-5-6` at `high`) — a triager runs `orchestrator`, `mapper`
 and `review.spec`, and a clerk, a verifier or a sentinel the `orchestrator` alone. A block names exactly its role's stages and is refused for
 naming any other. A loop block lives under the project id:
 
@@ -514,12 +514,12 @@ naming any other. A loop block lives under the project id:
   "default": { … },
   "loggd": {
     "testo": {
-      "orchestrator": { "runner": "claude", "model": "claude-opus-5", "effort": "medium" },
-      "executor":     { "runner": "claude", "model": "claude-opus-5-5" },
-      "mapper":       { "runner": "claude", "model": "claude-opus-5-5", "effort": "medium" },
+      "orchestrator": { "runner": "claude", "model": "claude-opus-5-6", "effort": "medium" },
+      "executor":     { "runner": "claude", "model": "claude-opus-5-6" },
+      "mapper":       { "runner": "claude", "model": "claude-opus-5-6", "effort": "medium" },
       "review": {
-        "standards": { "runner": "claude", "model": "claude-opus-5-5", "effort": "medium" },
-        "spec":      { "runner": "claude", "model": "claude-opus-5-5", "effort": "medium" }
+        "standards": { "runner": "claude", "model": "claude-opus-5-6", "effort": "medium" },
+        "spec":      { "runner": "claude", "model": "claude-opus-5-6", "effort": "medium" }
       }
     }
   }
@@ -684,7 +684,7 @@ Check the first lines:
 
 ```
 Testo run testo-run-20260929T…  — usage ledger: .ralph/logs/usage-ledger.tsv
-Testo: models — orchestrator claude-opus-5 on claude, executor claude-opus-5-5 on claude, …
+Testo: models — orchestrator claude-opus-5-6 on claude, executor claude-opus-5-6 on claude, …
 Testo: frontier-gated — waits 300s between checks instead of exiting.
 preflight: ready — …
 ```

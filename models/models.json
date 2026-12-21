@@ -21,12 +21,12 @@
     "The `default` blocks name all five, because every role falls back to them.",
     "",
     "`review.correctness` is the third review axis, a bug hunt over the diff. A",
-    "block may leave it out and then runs claude-opus-5-5 at high, so lineups",
+    "block may leave it out and then runs claude-opus-5-6 at high, so lineups",
     "written before it existed still resolve; every checked-in block names it.",
     "",
     "A clerk resolves `orchestrator` and `code-context` (ralph#499): the model its",
     "code-context iterations read the application code with, `claude` only, and",
-    "the one stage a block may leave out — it then runs claude-opus-5-5 at high.",
+    "the one stage a block may leave out — it then runs claude-opus-5-6 at high.",
     "Name it in a project's `@clerk` block; every other block refuses it.",
     "",
     "Every stage names a RUNNER as well as a model, because a model is only",
@@ -93,7 +93,7 @@
   "default": {
     "orchestrator": {
       "runner": "claude",
-      "model": "claude-opus-5",
+      "model": "claude-opus-5-6",
       "effort": "medium"
     },
     "executor": {
@@ -127,7 +127,7 @@
       },
       "correctness": {
         "runner": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "high"
       }
     },
@@ -135,7 +135,7 @@
       {
         "name": "claude",
         "runner": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "high",
         "axes": [
           "correctness"
@@ -185,7 +185,7 @@
     "ralph": {
       "orchestrator": {
         "runner": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "medium"
       },
       "executor": {
@@ -205,17 +205,17 @@
       "review": {
         "standards": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         },
         "spec": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         },
         "correctness": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "high"
         }
       }
@@ -223,7 +223,7 @@
     "rafa": {
       "orchestrator": {
         "runner": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "medium"
       },
       "executor": {
@@ -243,17 +243,17 @@
       "review": {
         "standards": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         },
         "spec": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         },
         "correctness": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "high"
         }
       }
@@ -261,7 +261,7 @@
     "remo": {
       "orchestrator": {
         "runner": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "medium"
       },
       "executor": {
@@ -281,17 +281,17 @@
       "review": {
         "standards": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         },
         "spec": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         },
         "correctness": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "high"
         }
       }
@@ -299,7 +299,7 @@
     "rulo": {
       "orchestrator": {
         "runner": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "medium"
       },
       "executor": {
@@ -319,17 +319,17 @@
       "review": {
         "standards": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         },
         "spec": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         },
         "correctness": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "high"
         }
       }
@@ -337,18 +337,18 @@
     "@triager": {
       "orchestrator": {
         "runner": "claude",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-6",
         "effort": "medium"
       },
       "mapper": {
         "runner": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "medium"
       },
       "review": {
         "spec": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         }
       }
@@ -356,7 +356,7 @@
     "@ci-doctor": {
       "orchestrator": {
         "runner": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "medium"
       },
       "executor": {
@@ -376,17 +376,17 @@
       "review": {
         "standards": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         },
         "spec": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         },
         "correctness": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "high"
         }
       }
@@ -394,32 +394,32 @@
     "@pr-medic": {
       "orchestrator": {
         "runner": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "medium"
       },
       "executor": {
         "runner": "claude",
-        "model": "claude-opus-5-5"
+        "model": "claude-opus-5-6"
       },
       "mapper": {
         "runner": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "medium"
       },
       "review": {
         "standards": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         },
         "spec": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         },
         "correctness": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "high"
         }
       }
@@ -429,18 +429,18 @@
     "@triager": {
       "orchestrator": {
         "runner": "claude",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-6",
         "effort": "medium"
       },
       "mapper": {
         "runner": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "medium"
       },
       "review": {
         "spec": {
           "runner": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium"
         }
       }
