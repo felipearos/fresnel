@@ -3794,6 +3794,19 @@ from `origin/<baseBranch>`. Child issues under a spec share one staffing group
 unless explicitly and consistently split through their `## Staffing group`
 sections. Different worktrees do not make competing edits safe.
 
+One open child without that section keeps its whole spec at one ticket at a
+time, because nobody can say what it overlaps. The exception is a child no loop
+can be working on: labelled `needs-info`, `needs-triage` or `ready-for-human`,
+not `ready-for-agent`, unclaimed, and carrying no `-wip` or `-blocked` label.
+Its siblings keep their own groups until it becomes ready; from the next read
+the spec is one group again and the child waits behind the siblings already
+claimed. Give it a group before you promote it. A person starting on a
+`ready-for-human` ticket should assign themselves: that claims it, and an
+ungrouped claimed child holds the spec. When the gate finds no free ticket but
+others are held, its line says how many and names the ungrouped ticket:
+`the frontier is empty — 41 unblocked but held behind another ticket in their
+staffing group; 40 of them under #12 because of no staffing group on #34`.
+
 The gate's verdict is its exit with its outcome file: work available, or
 (`--once`) nothing to do. Anything else means it never got to ask (or, exit 0
 with no usable outcome file, never reached a verdict; "The outcome file"), and that is sometimes transient —

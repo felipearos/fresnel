@@ -1150,13 +1150,18 @@ export interface Frontier {
    */
   containers: Set<number>;
   /**
-   * Trees holding a non-spec child with no `## Staffing group` — the ones
-   * `classify` keeps at their conservative parent-wide collision domain, so
-   * their siblings sit in OCCUPIED behind work they do not touch. Published
-   * because it is the triager's staffing bucket, and deriving it a second time
-   * is how the bucket and the behaviour it exists to fix drift apart.
+   * Trees holding a non-spec child with no `## Staffing group`. This is the
+   * triager's staffing bucket: such a tree is collapsed now (`collapsedTrees`)
+   * or will be the moment that child becomes work.
    */
   ungroupedTrees: Set<number>;
+  /**
+   * The ungrouped trees `classify` keeps at their conservative parent-wide
+   * collision domain, each with the ungrouped children that cause it, so their
+   * siblings sit in OCCUPIED behind work they may not touch. A tree whose only
+   * ungrouped children no loop can claim (`isOutOfLoopsReach`) is not here.
+   */
+  collapsedTrees: Map<number, number[]>;
   /** Open tickets whose metadata cannot be read (`Ticket.malformed`): never offered. */
   malformed: Ticket[];
 }
@@ -1180,6 +1185,42 @@ export const staffingKeyOf = (t: Ticket): string => {
     ? `tree:${t.parent}`
     : `tree:${t.parent}:group:${t.staffingGroup}`;
 };
+
+/** The explicit request for triage, which outranks any state label already on the issue. */
+export const NEEDS_TRIAGE_LABEL = "needs-triage";
+
+/**
+ * The triage states in which no loop builds a ticket: it waits for an answer,
+ * for triage, or for a person.
+ */
+const OUT_OF_REACH_LABELS = ["needs-info", NEEDS_TRIAGE_LABEL, "ready-for-human"] as const;
+
+/**
+ * Whether no loop is, or can start, working on this ticket. An ungrouped child
+ * for which this holds does not collapse its tree: no loop is writing what it
+ * would touch.
+ *
+ * Every doubt answers false, which keeps the tree conservative. So a ticket
+ * with no triage state at all (what unread labels look like), one held by
+ * `hold` or `wontfix` alone, one still queued beside its `needs-*` label, one
+ * anybody claims, and one carrying any loop's `-wip` or `-blocked` label all
+ * collapse their tree. The `-wip` counts even when its lease has expired, and
+ * `-blocked` counts because the loop that parked it may have left a branch it
+ * comes back to. Both are matched by suffix rather than against the roster
+ * (`wipLabelOf`), so a loop that has left the roster still counts.
+ *
+ * `ready-for-human` is here although a person may be editing: the collapse
+ * never fenced that person off, since it still let one loop into the tree, and
+ * an assignee or a pull request makes the ticket claimed.
+ */
+function isOutOfLoopsReach(ticket: Ticket, claimed: boolean): boolean {
+  return (
+    !claimed &&
+    ![...ticket.labels].some((label) => label.endsWith("-wip") || label.endsWith("-blocked")) &&
+    !ticket.labels.has(READY_LABEL) &&
+    OUT_OF_REACH_LABELS.some((label) => ticket.labels.has(label))
+  );
+}
 
 export function classify(
   tickets: Map<number, Ticket>,
@@ -1261,17 +1302,22 @@ export function classify(
   // A partially annotated tree is more dangerous than an entirely legacy one:
   // treating its named children as independent could overlap them with a child
   // whose collision domain remains unknown. Keep the whole tree conservative
-  // until every non-spec child carries explicit metadata.
-  const legacyTrees = new Set(
-    all
-      .filter(
-        (ticket) =>
-          !isSpec(ticket) && ticket.parent !== null && ticket.staffingGroup === null,
-      )
-      .map(treeOf),
+  // until every non-spec child that a loop could be working on carries
+  // explicit metadata. One nobody can claim is left out: on 2026-12-21 a single
+  // `needs-info` child held 41 grouped tickets behind one claim. The tree
+  // collapses again on the first read that finds the child claimable, and it
+  // then waits behind the siblings already claimed.
+  const ungrouped = all.filter(
+    (ticket) => !isSpec(ticket) && ticket.parent !== null && ticket.staffingGroup === null,
   );
+  const collapsedTrees = new Map<number, number[]>();
+  for (const ticket of ungrouped) {
+    if (isOutOfLoopsReach(ticket, isClaimed(ticket))) continue;
+    const tree = treeOf(ticket);
+    collapsedTrees.set(tree, [...(collapsedTrees.get(tree) ?? []), ticket.number]);
+  }
   const staffingKeyFor = (ticket: Ticket): string =>
-    legacyTrees.has(treeOf(ticket)) ? `tree:${treeOf(ticket)}` : staffingKeyOf(ticket);
+    collapsedTrees.has(treeOf(ticket)) ? `tree:${treeOf(ticket)}` : staffingKeyOf(ticket);
 
   // One ticket per staffing group is the whole staffing rule. Tickets without
   // explicit metadata retain the conservative parent-wide behavior. A claimed
@@ -1354,7 +1400,7 @@ export function classify(
     }
     groups.push({
       parent: pick.parent !== null && headerParents.has(pick.parent) ? pick.parent : null,
-      staffingGroup: legacyTrees.has(treeOf(pick)) ? null : pick.staffingGroup,
+      staffingGroup: collapsedTrees.has(treeOf(pick)) ? null : pick.staffingGroup,
       members: [pick],
     });
   }
@@ -1406,7 +1452,8 @@ export function classify(
     dependents,
     claimed: new Set(all.filter(isClaimed).map((t) => t.number)),
     containers: new Set(all.filter(isSpec).map((t) => t.number)),
-    ungroupedTrees: legacyTrees,
+    ungroupedTrees: new Set(ungrouped.map(treeOf)),
+    collapsedTrees,
     malformed,
   };
 }
@@ -1472,9 +1519,6 @@ export const TRIAGE_STATE_LABELS = [
   "wontfix",
   SPEC_LABEL,
 ] as const;
-
-/** The explicit request for triage, which outranks any state label already on the issue. */
-export const NEEDS_TRIAGE_LABEL = "needs-triage";
 
 /**
  * Why a ticket waits on the operator rather than on a loop. The backlog draws
@@ -2284,6 +2328,42 @@ export function waitingOnOperator(
   const counts = Object.fromEntries(HUMAN_REASONS.map((reason) => [reason, 0])) as Record<HumanReason, number>;
   for (const { reason } of humanTickets(tickets, frontier, ownership)) counts[reason] += 1;
   return counts;
+}
+
+/** What an empty pick says about the unblocked tickets it could not offer. */
+export interface HeldTickets {
+  /** Every OCCUPIED ticket: unblocked, behind another in its staffing group. */
+  total: number;
+  /**
+   * The collapsed trees holding some of them, with the ungrouped children to
+   * blame. `held` counts only tickets a staffing group on those children would
+   * free: ones in a group of their own, other than their holder's.
+   */
+  collapsed: { spec: number; held: number; ungrouped: number[] }[];
+}
+
+/**
+ * The OCCUPIED tickets behind an empty pick, or null when there are none. An
+ * empty frontier with 41 tickets held behind one ungrouped sibling otherwise
+ * reads exactly like a drained backlog, which hid the stall of 2026-12-21.
+ */
+export function heldTickets(frontier: Frontier): HeldTickets | null {
+  const { occluded, occupiedByTicket, collapsedTrees } = frontier;
+  if (occluded.length === 0) return null;
+  const collapsed = [...collapsedTrees].flatMap(([spec, ungrouped]) => {
+    const held = occluded.filter((t) => {
+      const holder = occupiedByTicket.get(t.number);
+      return (
+        treeOf(t) === spec &&
+        t.staffingGroup !== null &&
+        // A claimed spec holds its whole tree, whatever its children's groups.
+        holder?.parent === spec &&
+        holder.staffingGroup !== t.staffingGroup
+      );
+    }).length;
+    return held === 0 ? [] : [{ spec, held, ungrouped: [...ungrouped].sort((a, b) => a - b) }];
+  });
+  return { total: occluded.length, collapsed };
 }
 
 /** Every open ticket carrying a `<loop>-blocked` label, in number order. */
@@ -4636,16 +4716,19 @@ export function renderTakeOne(
     route?: string[] | null;
     /** From `waitingOnOperator`; printed only on an empty, error-free pick. */
     waitingOnOperator?: Record<HumanReason, number> | null;
+    /** From `heldTickets`; printed only on an empty, error-free pick. */
+    held?: HeldTickets | null;
   },
 ): string {
   const { ticket, obstructed } = outcome;
   // Only when nothing was offered and the read succeeded: an empty frontier is
   // where "what is the operator sitting on" answers why, and on every other
   // pick the JSON stays byte for byte what callers already parse.
-  const waiting =
-    ticket === null && options.error == null && options.waitingOnOperator != null
-      ? { waitingOnOperator: options.waitingOnOperator }
-      : {};
+  const explainsEmpty = ticket === null && options.error == null;
+  const waiting = {
+    ...(explainsEmpty && options.waitingOnOperator != null ? { waitingOnOperator: options.waitingOnOperator } : {}),
+    ...(explainsEmpty && options.held != null ? { held: options.held } : {}),
+  };
 
   return JSON.stringify({
     ticket: ticket?.number ?? null,
@@ -5108,7 +5191,10 @@ async function main(): Promise<void> {
           waiting = null;
         }
       }
-      console.log(renderTakeOne(outcome, { dryRun, loop, route, waitingOnOperator: waiting }));
+      // The coder's frontier only: a triager's empty intake says nothing about
+      // which tickets are free to build.
+      const held = roleDescriptor(role).frontierBucket === "ready" ? heldTickets(frontier) : null;
+      console.log(renderTakeOne(outcome, { dryRun, loop, route, waitingOnOperator: waiting, held }));
     } catch (error) {
       reportTakeOneFailure(error, { dryRun });
     }

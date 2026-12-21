@@ -147,7 +147,7 @@ OUT="${TMPDIR:-/tmp}/ticket-pickup-check-$N"; mkdir -p "$OUT"
    | --- | --- |
    | `ready` (in `.tickets`) | next for its staffing group - unless it is also in `untriaged` |
    | `ready` (as `.spec` only) | it is a spec header; its child is the work |
-   | `occupied` | ready, but its staffing group already has a ticket in work |
+   | `occupied` | ready, but its staffing group already has a ticket in work. A sibling with no `## Staffing group` makes the whole spec one group, unless no loop can claim that sibling (`needs-info`, `needs-triage` or `ready-for-human`, unclaimed) |
    | `inFlight` | a loop has it, or a PR carries it (`detail`) |
    | `blocked` | waits on the blockers listed; a blocker in another GitHub repository is in the row's `foreignBlockers` (`reference`, `state` open/closed/unreadable, `reason`), and an open or unreadable one blocks |
    | `stuck` | parked; `stuckReasons` says why |
