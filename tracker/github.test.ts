@@ -27,6 +27,7 @@ function emulatedGh(seed: Seed, failing: { add?: string[]; remove?: string[] } =
         assignees: [...(issue.assignees ?? [])],
         author: issue.author ?? null,
         blockers: [...(issue.blockers ?? [])],
+        subIssues: [...(issue.subIssues ?? [])],
         comments: [...(issue.comments ?? [])],
         closedAt: issue.closedAt ?? null,
         updatedAt: issue.updatedAt ?? issue.closedAt ?? "2026-10-01T00:00:00Z",
@@ -73,6 +74,33 @@ function emulatedGh(seed: Seed, failing: { add?: string[]; remove?: string[] } =
   const gh = async (args: string[]): Promise<string> => {
     calls.push(args);
     const [group, verb] = args;
+    // The batched sub-issue read: one aliased `issue(number:)` per issue,
+    // asking either for the count or for the list.
+    const subIssueQuery = group === "api" && verb === "graphql" ? args.find((arg) => arg.startsWith("query=") && /\bi\d+: issue\(number: \d+\)/.test(arg)) : undefined;
+    if (subIssueQuery !== undefined) {
+      expect(args).toContain(`owner=acme`);
+      const repository: Record<string, unknown> = {};
+      for (const [, alias, number] of subIssueQuery.matchAll(/\b(i\d+): issue\(number: (\d+)\)/g)) {
+        const issue = issues.get(Number(number));
+        if (issue === undefined) {
+          repository[alias!] = null;
+          continue;
+        }
+        repository[alias!] = subIssueQuery.includes("subIssuesSummary")
+          ? { subIssuesSummary: { total: issue.subIssues.length } }
+          : {
+              subIssues: {
+                totalCount: issue.subIssues.length,
+                nodes: issue.subIssues.map((child) => ({
+                  number: child,
+                  state: issues.get(child)?.state ?? "OPEN",
+                  repository: { nameWithOwner: REPO },
+                })),
+              },
+            };
+      }
+      return JSON.stringify({ data: { repository } });
+    }
     if (group === "api" && verb === "graphql") {
       const open = [...issues.values()].filter((issue) => issue.state === "OPEN").sort((a, b) => b.number - a.number);
       expect(args).toContain(`owner=acme`);
@@ -158,6 +186,7 @@ function emulatedGh(seed: Seed, failing: { add?: string[]; remove?: string[] } =
         assignees: [],
         author: seed.self,
         blockers: [],
+        subIssues: [],
         comments: [],
         closedAt: null,
         updatedAt: new Date().toISOString(),
@@ -286,6 +315,69 @@ describe("github tracker", () => {
       { label: "ralph-wip", action: "added", actor: null, at: "2026-12-15T04:07:00Z" },
     ]);
     expect(calls[0]!.slice(0, 3)).toEqual(["api", "--paginate", `repos/${REPO}/issues/9/events?per_page=100`]);
+  });
+
+  it("reads sub-issues by count first, and lists only the issues that have some", async () => {
+    const { gh, calls } = emulatedGh({
+      ...seed,
+      issues: [
+        { number: 9, title: "Nine", subIssues: [10, 11] },
+        { number: 10, title: "Ten", state: "closed" },
+        { number: 11, title: "Eleven" },
+        { number: 12, title: "Twelve" },
+      ],
+    });
+    const read = await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).subIssues!([9, 12]);
+    expect(read.get(9)).toEqual([
+      { number: 10, state: "closed" },
+      { number: 11, state: "open" },
+    ]);
+    expect(read.get(12)).toEqual([]);
+    const queries = calls.map((args) => args.find((arg) => arg.startsWith("query=")) ?? "");
+    expect(queries).toHaveLength(2);
+    expect(queries[0]).toContain("subIssuesSummary");
+    // Twelve has none, so only Nine's list is read.
+    expect(queries[1]).toContain("i9: issue(number: 9)");
+    expect(queries[1]).not.toContain("i12:");
+  });
+
+  it("reads a failed sub-issue read as unknown, never as none, and never throws", async () => {
+    const gh = async (): Promise<string> => {
+      throw new CommandError("gh api graphql failed: HTTP 502", "");
+    };
+    const read = await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).subIssues!([9, 12]);
+    expect(read.get(9)).toBeNull();
+    expect(read.get(12)).toBeNull();
+  });
+
+  it("ignores a closed sub-issue in another repository, and reads an open one there as unknown", async () => {
+    const node = (number: number, state: string, nameWithOwner: string) => ({ number, state, repository: { nameWithOwner } });
+    const gh = async (args: string[]): Promise<string> => {
+      const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+      if (query.includes("subIssuesSummary")) {
+        return JSON.stringify({ data: { repository: { i9: { subIssuesSummary: { total: 2 } }, i12: { subIssuesSummary: { total: 2 } } } } });
+      }
+      return JSON.stringify({
+        data: {
+          repository: {
+            i9: { subIssues: { totalCount: 2, nodes: [node(10, "CLOSED", REPO), node(3, "CLOSED", "acme/other")] } },
+            i12: { subIssues: { totalCount: 2, nodes: [node(13, "CLOSED", REPO), node(3, "OPEN", "acme/other")] } },
+          },
+        },
+      });
+    };
+    const read = await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).subIssues!([9, 12]);
+    expect(read.get(9)).toEqual([{ number: 10, state: "closed" }]);
+    expect(read.get(12)).toBeNull();
+  });
+
+  it("reads a sub-issue list longer than one page as unknown", async () => {
+    const gh = async (args: string[]): Promise<string> => {
+      const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+      if (query.includes("subIssuesSummary")) return JSON.stringify({ data: { repository: { i9: { subIssuesSummary: { total: 80 } } } } });
+      return JSON.stringify({ data: { repository: { i9: { subIssues: { totalCount: 80, nodes: [{ number: 10, state: "CLOSED", repository: { nameWithOwner: REPO } }] } } } } });
+    };
+    expect((await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).subIssues!([9])).get(9)).toBeNull();
   });
 
   it("links to the issue on the project's repo", () => {

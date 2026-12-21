@@ -84,6 +84,12 @@ export interface TrackerIssueDetail {
 }
 
 /** One label put on or taken off an issue: the loops' claims, blocks and hand-offs are label edits. */
+/** A native sub-issue (GitHub's sub-issues), with its state when read. */
+export interface TrackerSubIssue {
+  number: number;
+  state: "open" | "closed";
+}
+
 export interface TrackerLabelEvent {
   label: string;
   action: "added" | "removed";
@@ -181,6 +187,19 @@ export interface Tracker {
    * show, and a reader says so rather than reading "nothing ever changed".
    */
   labelHistory?(number: number): Promise<TrackerLabelEvent[]>;
+  /**
+   * The native sub-issues of each issue asked for, in one batched read.
+   * Optional: a tracker without it (Linear, Jira and local today) reports
+   * none, and a caller reads that as "no sub-issues known", never as a fault.
+   *
+   * One entry per number asked. `[]` means the issue has no sub-issues. `null`
+   * means unknown: the read for that issue failed, its list was longer than
+   * one page, or it has an open sub-issue in another repository, whose number
+   * means nothing here (a closed one there is ignored). A failed read never
+   * reads as "none", and a failure on some issues is a `null` for those, not
+   * a throw.
+   */
+  subIssues?(numbers: readonly number[]): Promise<Map<number, TrackerSubIssue[] | null>>;
   /**
    * Issues carrying `label`, newest first. With `updatedSince` (ISO 8601),
    * only issues updated at or after it, and — where the tracker can order by
