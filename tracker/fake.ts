@@ -18,6 +18,7 @@ import {
   type TrackerIssueDetail,
   type TrackerIssueSummary,
   type TrackerKind,
+  type TrackerSubIssue,
   type TrackerTransition,
 } from "./types";
 
@@ -39,6 +40,8 @@ export interface FakeIssue {
   author: string | null;
   parent: number | null;
   blockers: number[];
+  /** Native sub-issues, by number; what `subIssues()` reports with their current state. */
+  subIssues: number[];
   comments: IssueComment[];
   linkedPullRequests: number[];
   /** PR URLs the tracker links to the issue, as `issue()` lists them; on every shape, since Linear lists them too. */
@@ -111,6 +114,7 @@ export function createFakeTracker(options: FakeTrackerOptions = {}): FakeTracker
       author: null,
       parent: null,
       blockers: [],
+      subIssues: [],
       comments: [],
       linkedPullRequests: [],
       pullRequests: [],
@@ -242,6 +246,25 @@ export function createFakeTracker(options: FakeTrackerOptions = {}): FakeTracker
         // A GitHub-shaped fake has no workflow status, as GitHub has none.
         status: keyed ? issue.status : "",
       };
+    },
+
+    async subIssues(numbers) {
+      trip("subIssues");
+      const answer = new Map<number, TrackerSubIssue[] | null>();
+      for (const number of numbers) {
+        const issue = issues.get(number);
+        // An issue the fake does not hold is unknown, as a failed read would be.
+        answer.set(
+          number,
+          issue === undefined
+            ? null
+            : issue.subIssues.flatMap((child) => {
+                const sub = issues.get(child);
+                return sub === undefined ? [] : [{ number: child, state: sub.state }];
+              }),
+        );
+      }
+      return answer;
     },
 
     async comments(number) {

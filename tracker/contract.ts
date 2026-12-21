@@ -28,6 +28,8 @@ export interface SeedIssue {
   assignees?: string[];
   author?: string | null;
   blockers?: number[];
+  /** Native sub-issues by number, where the tracker has them (`Tracker.subIssues`). */
+  subIssues?: number[];
   comments?: IssueComment[];
 }
 
@@ -72,7 +74,7 @@ const SEED: Seed = {
   self: "felipe",
   labels: ["ready-for-agent", "spec", "ralph-wip", "ralph-blocked", "ralph-done", "rafa-wip", "remo-wip", "rafa-blocked", "rafa-done"],
   issues: [
-    { number: 1, title: "Spec: the thing", body: "spec body", labels: ["spec"], author: "felipe" },
+    { number: 1, title: "Spec: the thing", body: "spec body", labels: ["spec"], author: "felipe", subIssues: [2, 4] },
     {
       number: 2,
       title: "First slice",
@@ -189,6 +191,18 @@ export function trackerContract(name: string, setup: ContractSetup): void {
       expect(live.linkedPullRequests).toEqual([]);
       expect(live.state).toBe("open");
       expect((await (await fresh()).live(4)).state).toBe("closed");
+    });
+
+    it("reads native sub-issues, open and closed, per issue; an issue with none reads as empty", async () => {
+      const tracker = await fresh();
+      // Optional on the interface: a tracker without sub-issues has none to report.
+      if (tracker.subIssues === undefined) return;
+      const read = await tracker.subIssues([1, 3]);
+      expect(read.get(1)?.slice().sort((a, b) => a.number - b.number)).toEqual([
+        { number: 2, state: "open" },
+        { number: 4, state: "closed" },
+      ]);
+      expect(read.get(3)).toEqual([]);
     });
 
     it("lists issues by label and state", async () => {
