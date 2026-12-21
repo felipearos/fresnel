@@ -17,6 +17,10 @@ import {
   droppedWord,
   duration,
   filterTree,
+  foreignBlockerHref,
+  foreignByNumber,
+  holdingForeign,
+  foreignBlockerState,
   matchCount,
   rootIndexOf,
   standaloneRoots,
@@ -305,6 +309,46 @@ describe("dropped references", () => {
 
   it("reads a view without the field (an older host's snapshot) as nothing dropped", () => {
     expect(droppedByNumber({} as unknown as FrontierView).size).toBe(0);
+  });
+});
+
+describe("foreign blockers", () => {
+  it("links owner/repo#n to that repository's issue on GitHub", () => {
+    expect(foreignBlockerHref("example-org/infra#15")).toBe("https://github.com/example-org/infra/issues/15");
+    expect(foreignBlockerHref("example-org/acme.web-app#7")).toBe("https://github.com/example-org/acme.web-app/issues/7");
+  });
+
+  it("links nothing it cannot place", () => {
+    expect(foreignBlockerHref("OPS-12")).toBeNull();
+    expect(foreignBlockerHref("example-org/infra#x")).toBeNull();
+  });
+
+  it("counts an open or unreadable one as holding the ticket, never a closed one", () => {
+    const open = { reference: "example-org/infra#15", state: "open" } as const;
+    const closed = { reference: "example-org/infra#16", state: "closed" } as const;
+    const unreadable = { reference: "example-org/private#9", state: "unreadable", reason: "read failed" } as const;
+    expect(holdingForeign([open, closed, unreadable])).toEqual([open, unreadable]);
+    expect(holdingForeign([closed])).toEqual([]);
+  });
+
+  it("finds a tree row's foreign blockers on its Blocked row", () => {
+    const foreignBlockers = [{ reference: "example-org/infra#15", state: "open" as const }];
+    const byNumber = foreignByNumber({
+      blocked: [
+        { number: 7, title: "x", blockers: [], foreignBlockers, stuck: null },
+        { number: 8, title: "y", blockers: [3], stuck: null },
+      ],
+    });
+    expect(byNumber.get(7)).toEqual(foreignBlockers);
+    expect(byNumber.has(8)).toBe(false);
+    expect(foreignByNumber({} as unknown as FrontierView).size).toBe(0);
+  });
+
+  it("says an unreadable one's reason beside its state", () => {
+    expect(foreignBlockerState({ state: "open" })).toBe("open");
+    expect(foreignBlockerState({ state: "closed" })).toBe("closed");
+    expect(foreignBlockerState({ state: "unreadable", reason: "read failed" })).toBe("unreadable: read failed");
+    expect(foreignBlockerState({ state: "unreadable" })).toBe("unreadable");
   });
 });
 
