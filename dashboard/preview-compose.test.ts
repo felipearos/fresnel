@@ -154,6 +154,9 @@ describe("the preview's composed loop read", () => {
     expect(view!.ready.length).toBeGreaterThan(0);
     expect(view!.untriaged.length).toBeGreaterThan(0);
     expect(view!.human.length).toBeGreaterThan(0);
+    // Held by an issue in another repository, open and unreadable (#577).
+    const foreign = view!.blocked.flatMap((row) => row.foreignBlockers ?? []);
+    expect(foreign.map((blocker) => blocker.state)).toEqual(expect.arrayContaining(["open", "unreadable"]));
     expect(dashboard.ciHealth).not.toBeNull();
     expect(dashboard.learnings).not.toBeNull();
 

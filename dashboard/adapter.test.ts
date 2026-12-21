@@ -499,6 +499,38 @@ describe("the frontier read", () => {
       expect(narrowFrontier(empty).dropped).toEqual([]);
     });
 
+    it("carries a Blocked row's and a tree node's blockers in another repository", () => {
+      const foreignBlockers = [
+        { reference: "example-org/infra#15", state: "open" },
+        { reference: "example-org/private#9", state: "unreadable", reason: "not found or no access" },
+      ];
+      const view = narrowFrontier({
+        ...empty,
+        blocked: [{ number: 166, title: "Store schema", blockers: [], foreignBlockers, stuck: null }],
+        tree: [{ ...group, roots: [{ ...node, state: "blocked", foreignBlockers }] }],
+      });
+      expect(view.blocked[0]!.foreignBlockers).toEqual(foreignBlockers);
+      expect(view.tree[0]!.roots[0]!.foreignBlockers).toEqual(foreignBlockers);
+    });
+
+    it("reads a frontier that predates foreignBlockers as rows without any, not as drift", () => {
+      const view = narrowFrontier({
+        ...empty,
+        blocked: [{ number: 166, title: "Store schema", blockers: [165], stuck: null }],
+        tree: [{ ...group, roots: [node] }],
+      });
+      expect(view.blocked).toEqual([{ number: 166, title: "Store schema", blockers: [165], stuck: null }]);
+      expect(view.blocked[0]).not.toHaveProperty("foreignBlockers");
+      expect(view.tree[0]!.roots[0]).not.toHaveProperty("foreignBlockers");
+    });
+
+    it("refuses a foreign blocker whose state it does not know", () => {
+      const foreignBlockers = [{ reference: "example-org/infra#15", state: "later" }];
+      expect(() =>
+        narrowFrontier({ ...empty, blocked: [{ number: 1, title: "x", blockers: [], foreignBlockers, stuck: null }] }),
+      ).toThrow(/blocked\[0\]\.foreignBlockers\[0\]\.state/);
+    });
+
     it("refuses a malformed dropped reference", () => {
       const references = [{ heading: "Parent", reference: "OPS-12", reason: 3 }];
       expect(() => narrowFrontier({ ...empty, dropped: [{ number: 1, title: "x", references }] })).toThrow(
