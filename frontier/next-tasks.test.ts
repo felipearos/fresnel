@@ -80,6 +80,7 @@ import {
   renderTree,
   takeOne,
   takeOneCandidates,
+  restBlockerRefs,
   stuckLabelOf,
   roleUnits,
   routeBatch,
@@ -464,6 +465,8 @@ describe('cross-repository blockers (#577)', () => {
       const frontier = frontierOf(tickets);
       expect(tickets.get(1)!.openBlockers).toEqual([]);
       expect(frontier.readyTasks.map((t) => t.number)).toEqual([12]);
+      // What `--take-one` picks from: the foreign-blocked tickets are not there.
+      expect(takeOneCandidates(frontier).map((t) => t.number)).toEqual([12]);
       expect(frontier.inFlight.map((t) => t.number)).toEqual([]);
       const report = frontierReport(tickets, frontier, []);
       expect(report.blocked.find((row) => row.number === 1)).toMatchObject({
@@ -512,6 +515,26 @@ describe('cross-repository blockers (#577)', () => {
       }
       expect(frontierOf(tickets).readyTasks.map((t) => t.number)).toEqual([12]);
     });
+  });
+
+  it('tags a REST blocker row in another repository with its repo, and only that row', () => {
+    withOwn(() => {
+      expect(
+        restBlockerRefs([
+          { number: 4, state: 'OPEN', repository_url: 'https://api.github.com/repos/Acme/Widgets' },
+          { number: 12, state: 'open', repository_url: 'https://api.github.com/repos/example-org/other' },
+          { number: 5, state: 'closed' },
+        ]),
+      ).toEqual([
+        { number: 4, state: 'open' },
+        { number: 12, state: 'open', repo: 'example-org/other' },
+        { number: 5, state: 'closed' },
+      ]);
+    });
+    // No own repository known: every row is local, as before #577.
+    expect(restBlockerRefs([{ number: 12, state: 'open', repository_url: 'https://api.github.com/repos/example-org/other' }])).toEqual([
+      { number: 12, state: 'open' },
+    ]);
   });
 
   it('keeps a ticket blocked on an unreadable foreign ref, whatever the reason, and never on no evidence', () => {
@@ -4048,7 +4071,7 @@ describe('readFrontierInputs', () => {
           issue(2, 'b', '## Blocked by\n\n- https://github.com/example-org/other/issues/12\n'),
         ];
         const { calls, read } = census(raw, async () =>
-          `HTTP/2.0 200 OK\n\n${JSON.stringify({ data: { f0: { issue: { state: 'CLOSED' } }, f1: { issue: { state: 'OPEN' } } } })}`,
+          `HTTP/2.0 200 OK\n\n${JSON.stringify({ data: { f0: { issueOrPullRequest: { state: 'CLOSED' } }, f1: { issueOrPullRequest: { state: 'OPEN' } } } })}`,
         );
         const inputs = await read;
         expect(calls.filter(isForeignRead)).toHaveLength(1);

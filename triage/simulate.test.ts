@@ -40,6 +40,25 @@ const refusalsOf = (result: ReturnType<typeof simulate>): string[] =>
   result.ok ? [] : result.refusals;
 
 describe("substitute", () => {
+  it("keeps each foreign blocker on its own issue when a plan closes one before it (#577)", () => {
+    const start: Census = {
+      ...census(),
+      foreignNatives: [[], [], [{ repo: "example-org/other", number: 7, state: "open" }]],
+      foreignStates: new Map(),
+    };
+    const next = substituteOps(start, [{ op: "close", opId: "c1", issue: 101, evidence: { kind: "duplicate-of", issue: 102 } }]);
+    expect(next.raw.map((row) => row.number)).toEqual([100, 102]);
+    expect(next.foreignNatives).toEqual([[], [{ repo: "example-org/other", number: 7, state: "open" }]]);
+    const result = frontierOf(next);
+    expect("frontier" in result && result.frontier.readyTasks.map((t) => t.number)).toEqual([]);
+  });
+
+  it("never closes another repository's blocker that shares a closed local number (#577)", () => {
+    const start: Census = { ...census(), natives: [[], [], [{ number: 101, state: "open", repo: "example-org/other" }]] };
+    const next = substituteOps(start, [{ op: "close", opId: "c1", issue: 101, evidence: { kind: "duplicate-of", issue: 102 } }]);
+    expect(next.natives[1]).toEqual([{ number: 101, state: "open", repo: "example-org/other" }]);
+  });
+
   it("adds and removes labels without mutating the input census", () => {
     const input = census();
     const next = substitute(

@@ -758,13 +758,13 @@ function githubRefs(
   collectForeign: ((ref: ForeignRef) => void) | null = null,
 ): number[] {
   const refs: number[] = [];
-  // A URL names its repository, so with no own repository known it cannot be
-  // judged and is skipped, as it always was.
-  if (ownRepository !== null) {
-    for (const [ref, slug, number] of section.matchAll(GITHUB_ISSUE_URL)) {
+  // A URL is read only where foreign blockers are (`## Blocked by`); under
+  // `## Parent` and the plan fences it is ignored, as it always was. It names
+  // its repository, so with no own repository known it cannot be judged.
+  if (ownRepository !== null && collectForeign !== null) {
+    for (const [, slug, number] of section.matchAll(GITHUB_ISSUE_URL)) {
       if (slug!.toLowerCase() === ownRepository) refs.push(Number(number));
-      else if (collectForeign !== null) collectForeign({ repo: slug!, number: Number(number) });
-      else drop(ref, `not an issue of ${ownRepository}`);
+      else collectForeign({ repo: slug!, number: Number(number) });
     }
   }
   for (const [ref, slug, number] of section.matchAll(GITHUB_REF)) {
@@ -860,6 +860,31 @@ export function parseStaffingGroup(body: string): string | null {
   return group;
 }
 
+/** One row of the REST `dependencies/blocked_by` read, as the jq below shapes it. */
+export interface RestBlockerRow {
+  number: number;
+  state: string;
+  repository_url?: string | null;
+}
+
+/**
+ * REST blocker rows as `BlockerRef`s: a row in another repository carries
+ * its `repo` (#577), so the census reads it as a foreign blocker, never as the
+ * local issue with its number. `repository_url` is
+ * `https://api.github.com/repos/<owner>/<name>`; with no own repository known,
+ * or no URL, the blocker reads as local, as it always did.
+ */
+export function restBlockerRefs(rows: readonly RestBlockerRow[]): BlockerRef[] {
+  return rows.map((row) => {
+    const state = row.state.toLowerCase() === "closed" ? "closed" : "open";
+    const repo =
+      typeof row.repository_url === "string" ? /\/repos\/([^/]+\/[^/]+)\/?$/.exec(row.repository_url)?.[1] : undefined;
+    return repo !== undefined && ownRepository !== null && repo.toLowerCase() !== ownRepository
+      ? { number: row.number, state, repo }
+      : { number: row.number, state };
+  });
+}
+
 /** One ticket's native blockers over REST, for a ticket the census page truncated (`classifyDependencyFailure`). */
 async function nativeBlockers(number: number): Promise<BlockerRef[]> {
   try {
@@ -868,16 +893,7 @@ async function nativeBlockers(number: number): Promise<BlockerRef[]> {
       "--jq",
       "[.[] | {number, state, repository_url}]",
     ]);
-    const rows = JSON.parse(raw || "[]") as { number: number; state: string; repository_url?: string | null }[];
-    return rows.map((row) => {
-      const state = row.state.toLowerCase() === "closed" ? "closed" : "open";
-      // `https://api.github.com/repos/<owner>/<name>`. With no own repository
-      // known, or no URL, the blocker reads as local, as it always did.
-      const repo = typeof row.repository_url === "string" ? /\/repos\/([^/]+\/[^/]+)\/?$/.exec(row.repository_url)?.[1] : undefined;
-      return repo !== undefined && ownRepository !== null && repo.toLowerCase() !== ownRepository
-        ? { number: row.number, state, repo }
-        : { number: row.number, state };
-    });
+    return restBlockerRefs(JSON.parse(raw || "[]") as RestBlockerRow[]);
   } catch (error) {
     if (isRateLimited(error)) throw error;
     const message = error instanceof Error ? error.message : String(error);

@@ -137,7 +137,9 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
 
   const addNative = (issue: number, blocker: number): void => {
     const entry = byNumber.get(issue);
-    if (entry === undefined || entry.natives.some((ref) => ref.number === blocker)) return;
+    // Local edges only: a REST-read blocker carrying `repo` is another
+    // repository's issue that merely shares the number (#577).
+    if (entry === undefined || entry.natives.some((ref) => ref.repo === undefined && ref.number === blocker)) return;
     // A blocker the plan creates in the same breath is open by construction;
     // an existing one keeps the state the census gave it.
     const state = byNumber.has(blocker) && !removed.has(blocker) ? "open" : "closed";
@@ -182,7 +184,7 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
         break;
       }
       case "unlink-blocker":
-        entry.natives = entry.natives.filter((ref) => ref.number !== op.blocker);
+        entry.natives = entry.natives.filter((ref) => ref.repo !== undefined || ref.number !== op.blocker);
         break;
       case "close":
         removed.add(op.issue);
@@ -202,7 +204,7 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
   // same transition the next real read would show.
   for (const entry of byNumber.values()) {
     entry.natives = entry.natives.map((ref) =>
-      removed.has(ref.number) ? { ...ref, state: "closed" } : ref,
+      ref.repo === undefined && removed.has(ref.number) ? { ...ref, state: "closed" } : ref,
     );
   }
 

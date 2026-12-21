@@ -110,4 +110,16 @@ describe("fake tracker", () => {
   it("needs a key when keyed", () => {
     expect(() => createFakeTracker({ kind: "linear" })).toThrow(/needs a key/);
   });
+
+  it("reads foreign issues' states on GitHub only, once per batch (#577)", async () => {
+    const github = createFakeTracker({ foreignIssues: { "example-org/other#2": { state: "closed" } } });
+    const states = await github.foreignIssueStates!([
+      { repo: "Example-Org/Other", number: 2 },
+      { repo: "example-org/gone", number: 3 },
+    ]);
+    expect(states.get("example-org/other#2")).toEqual({ state: "closed" });
+    expect(states.get("example-org/gone#3")).toEqual({ state: "unreadable", reason: "not found or no access" });
+    expect(github.foreignReads()).toBe(1);
+    expect(createFakeTracker({ kind: "linear", key: "AND" }).foreignIssueStates).toBeUndefined();
+  });
 });

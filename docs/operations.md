@@ -3110,7 +3110,8 @@ another repository's issue is one too: the census reads each blocker's
 repository (`repository_url` in the REST fallback) and never reads it as the
 local issue with the same number. Every foreign prose ref of one frontier pass
 is read in a single batched GraphQL request (`Tracker.foreignIssueStates`, one
-alias per ref; a pass with none makes no read), and each is `open`, `closed`, or
+alias per ref; a pass with none makes no read). A ref may name an issue or a
+pull request, and a merged pull request reads closed. Each is `open`, `closed`, or
 `unreadable` with a reason: `not found or no access` (GitHub answers NOT_FOUND
 for both) or `read failed`. An error on one alias marks only that ref. A ticket
 is blocked while any foreign blocker is open or unreadable, so it is never

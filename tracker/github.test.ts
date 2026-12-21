@@ -619,7 +619,7 @@ describe("cross-repository blockers (#577)", () => {
     const calls: string[][] = [];
     const read = async (args: string[]): Promise<string> => {
       calls.push(args);
-      return graphqlBody({ data: { f0: { issue: { state: "OPEN" } }, f1: { issue: { state: "CLOSED" } } } });
+      return graphqlBody({ data: { f0: { issueOrPullRequest: { state: "OPEN" } }, f1: { issueOrPullRequest: { state: "CLOSED" } } } });
     };
     expect((await readForeignIssueStates(read, [])).size).toBe(0);
     expect(calls).toHaveLength(0);
@@ -640,7 +640,7 @@ describe("cross-repository blockers (#577)", () => {
       throw new CommandError(
         "gh api graphql failed: gh: Could not resolve to a Repository",
         graphqlBody({
-          data: { f0: null, f1: { issue: { state: "CLOSED" } }, f2: { issue: null } },
+          data: { f0: null, f1: { issueOrPullRequest: { state: "CLOSED" } }, f2: { issueOrPullRequest: null } },
           errors: [
             { type: "NOT_FOUND", path: ["f0"], message: "Could not resolve to a Repository" },
             { type: "SOMETHING_ELSE", path: ["f2", "issue"], message: "boom" },
@@ -670,8 +670,24 @@ describe("cross-repository blockers (#577)", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("reads a merged pull request as closed, and refuses a number GraphQL cannot hold", async () => {
+    const calls: string[][] = [];
+    const read = async (args: string[]): Promise<string> => {
+      calls.push(args);
+      return graphqlBody({ data: { f0: { issueOrPullRequest: { state: "MERGED" } } } });
+    };
+    const states = await readForeignIssueStates(read, [
+      { repo: "example-org/lib", number: 45 },
+      { repo: "example-org/lib", number: 99999999999 },
+    ]);
+    expect(states.get("example-org/lib#45")).toEqual({ state: "closed" });
+    expect(states.get("example-org/lib#99999999999")).toEqual({ state: "unreadable", reason: "read failed" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.join(" ")).not.toContain("99999999999");
+  });
+
   it("is on the GitHub adapter, through its read", async () => {
-    const read = async (): Promise<string> => graphqlBody({ data: { f0: { issue: { state: "CLOSED" } } } });
+    const read = async (): Promise<string> => graphqlBody({ data: { f0: { issueOrPullRequest: { state: "CLOSED" } } } });
     const tracker = createGithubTracker({ repo: REPO, owner: "felipe", gh: read, read });
     const states = await tracker.foreignIssueStates!([{ repo: "example-org/other", number: 2 }]);
     expect(states.get("example-org/other#2")).toEqual({ state: "closed" });

@@ -229,6 +229,13 @@ export async function readOpenIssuesWithBlockers(
   return { raw, natives, foreignNatives, truncated };
 }
 
+/**
+ * GraphQL's `Int` is 32-bit: a larger number (a pasted id) fails validation of
+ * the WHOLE query, and with it every other ref of the pass, so it is refused
+ * up front as that ref's own `read failed`.
+ */
+const GRAPHQL_INT_MAX = 2147483647;
+
 /** What a GitHub owner or repository name may be; anything else never reaches a query string. */
 const GITHUB_NAME = /^[\w.-]+$/;
 
@@ -254,13 +261,13 @@ export async function readForeignIssueStates(
     const key = foreignRefKey(ref);
     if (states.has(key) || aliases.some((a) => a.key === key)) continue;
     const [owner, name, ...rest] = ref.repo.split("/");
-    if (owner === undefined || name === undefined || rest.length > 0 || !GITHUB_NAME.test(owner) || !GITHUB_NAME.test(name) || !Number.isInteger(ref.number) || ref.number <= 0) {
+    if (owner === undefined || name === undefined || rest.length > 0 || !GITHUB_NAME.test(owner) || !GITHUB_NAME.test(name) || !Number.isInteger(ref.number) || ref.number <= 0 || ref.number > GRAPHQL_INT_MAX) {
       states.set(key, { state: "unreadable", reason: "read failed" });
       continue;
     }
     const alias = `f${aliases.length}`;
     aliases.push({ alias, key });
-    fields.push(`${alias}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { issue(number: ${ref.number}) { state } }`);
+    fields.push(`${alias}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { issueOrPullRequest(number: ${ref.number}) { ... on Issue { state } ... on PullRequest { state } } }`);
   }
   if (aliases.length === 0) return states;
 
@@ -272,14 +279,17 @@ export async function readForeignIssueStates(
     stdout = error.stdout;
   }
   const response = JSON.parse(parseIncluded(stdout).body) as {
-    data?: Record<string, { issue?: { state?: string } | null } | null> | null;
+    data?: Record<string, { issueOrPullRequest?: { state?: string } | null } | null> | null;
     errors?: { type?: string; path?: (string | number)[] }[];
   };
   if (response.data == null || typeof response.data !== "object") throw new Error("the foreign issue read returned no data");
   for (const { alias, key } of aliases) {
     const errors = (response.errors ?? []).filter((e) => e.path?.[0] === alias);
-    const state = response.data[alias]?.issue?.state?.toUpperCase();
-    if (errors.length === 0 && state === "CLOSED") states.set(key, { state: "closed" });
+    // `issueOrPullRequest`: an upstream PR is a common blocker, and asked for
+    // as an issue it reads NOT_FOUND, which would block its ticket forever. A
+    // merged PR has cleared it, like a closed issue.
+    const state = response.data[alias]?.issueOrPullRequest?.state?.toUpperCase();
+    if (errors.length === 0 && (state === "CLOSED" || state === "MERGED")) states.set(key, { state: "closed" });
     else if (errors.length === 0 && state === "OPEN") states.set(key, { state: "open" });
     else if (errors.some((e) => e.type === "NOT_FOUND") || (errors.length === 0 && alias in response.data))
       // A null repository or issue with no error is GitHub hiding what this
@@ -631,6 +641,9 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
     foreignIssueStates: (refs) => readForeignIssueStates(read, refs),
 
     async openIssues(): Promise<TrackerIssue[]> {
+      // `blockers` holds local numbers only: a blocker in another repository
+      // is left out rather than misread as ours (#577). The frontier reads
+      // those through `readOpenIssuesWithBlockers`'s `foreignNatives` itself.
       const { raw, natives } = await readOpenIssuesWithBlockers({ gh: read }, pinned ? repo : undefined);
       // A ticket with more blockers than one census page carries is read the
       // old way rather than trusted truncated. They are rare, so one at a time.
