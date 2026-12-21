@@ -94,7 +94,7 @@ describe("the demo's lineup editor", () => {
     expect(lineup.config).toEqual({ default: DEMO_MODELS_JSON.default });
     expect(lineup.schema).toEqual(LINEUP_SCHEMAS.coder);
     expect(Object.keys(lineup.resolved.stages)).toEqual(LINEUP_SCHEMAS.coder.stages);
-    expect(lineup.resolved.stages.orchestrator).toMatchObject({ model: "claude-opus-5-5", runner: "claude", source: "default" });
+    expect(lineup.resolved.stages.orchestrator).toMatchObject({ model: "claude-opus-5-6", runner: "claude", source: "default" });
   });
 
   it("reads a triager's lineup with the triager's schema", async () => {
@@ -158,7 +158,7 @@ describe("the demo's lineup editor", () => {
 
     const elsewhere = await read(router, await loopIn(router, "coder", OTHER), OTHER);
     expect(elsewhere.config).toEqual({ default: DEMO_MODELS_JSON.default });
-    expect(elsewhere.resolved.stages.orchestrator).toMatchObject({ model: "claude-opus-5-5", source: "default" });
+    expect(elsewhere.resolved.stages.orchestrator).toMatchObject({ model: "claude-opus-5-6", source: "default" });
   });
 
   it("refuses an invalid save with the live 400 and keeps nothing", async () => {
@@ -274,7 +274,7 @@ describe("the demo's lineup editor", () => {
     expect(catalog.status).toBe(200);
     const { runners } = (await catalog.json()) as { runners: Record<string, { available: boolean; models: { id: string }[] }> };
     expect(runners.claude?.available).toBe(true);
-    expect(runners.claude?.models.map((model) => model.id)).toContain("claude-opus-5-5");
+    expect(runners.claude?.models.map((model) => model.id)).toContain("claude-opus-5-6");
     const updates = await router(new Request(`${BASE}/api/p/${PROJECT}/lineup/updates`));
     expect(updates.status).toBe(200);
     expect(((await updates.json()) as { agents: unknown[] }).agents).toEqual([]);

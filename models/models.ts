@@ -173,8 +173,8 @@ export class ModelConfigError extends Error {}
  * transcript record names.
  */
 const ALIASES: Record<string, string> = {
-  opus: 'claude-opus-5-5',
-  sonnet: 'claude-sonnet-5-5',
+  opus: 'claude-opus-5-6',
+  sonnet: 'claude-sonnet-5-6',
   haiku: 'claude-haiku-5-5',
   fable: 'claude-fable-5-2',
 };
@@ -279,8 +279,8 @@ const takesEffort = (stage: Stage, runner: Runner): boolean => EFFORT_RUNNERS_FO
  * A block that DOES name the stage replaces this wholly, like any other.
  */
 const BUILT_IN_STAGES: Partial<Record<Stage, { model: string; runner: Runner; effort?: string }>> = {
-  'review.correctness': { runner: 'claude', model: 'claude-opus-5-5', effort: 'high' },
-  'code-context': { runner: 'claude', model: 'claude-opus-5-5', effort: 'high' },
+  'review.correctness': { runner: 'claude', model: 'claude-opus-5-6', effort: 'high' },
+  'code-context': { runner: 'claude', model: 'claude-opus-5-6', effort: 'high' },
 };
 
 /**
@@ -792,7 +792,7 @@ export function collectProblems(config: unknown, roles?: RolesByProject): string
  * lineup block beside its stages:
  *
  *   "reviewers": [
- *     { "name": "claude",   "runner": "claude",   "model": "claude-opus-5-5", "effort": "high" },
+ *     { "name": "claude",   "runner": "claude",   "model": "claude-opus-5-6", "effort": "high" },
  *     { "name": "opencode", "runner": "opencode", "model": "opencode-go/deepseek-v4.1-flash",
  *       "fallback": ["opencode-go/glm-5.3-flash"] }
  *   ]
@@ -857,7 +857,7 @@ export interface ResolvedReviewers {
  * takes an axis it times out or fails on.
  */
 export const BUILT_IN_REVIEWERS: readonly Reviewer[] = [
-  { name: 'claude', runner: 'claude', model: 'claude-opus-5-5', effort: 'high', axes: ['correctness'] },
+  { name: 'claude', runner: 'claude', model: 'claude-opus-5-6', effort: 'high', axes: ['correctness'] },
   {
     name: 'opencode',
     runner: 'opencode',

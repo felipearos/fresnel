@@ -44,8 +44,8 @@ export const LINEUP_SCHEMAS: Readonly<Record<LoopRole, RuntimeSchema>> = {
     "claudeIdPrefix": "claude-",
     "aliases": ["opus", "sonnet", "haiku", "fable"],
     "aliasTargets": {
-      "opus": "claude-opus-5-5",
-      "sonnet": "claude-sonnet-5-5",
+      "opus": "claude-opus-5-6",
+      "sonnet": "claude-sonnet-5-6",
       "haiku": "claude-haiku-5-5",
       "fable": "claude-fable-5-2"
     },
@@ -84,8 +84,8 @@ export const LINEUP_SCHEMAS: Readonly<Record<LoopRole, RuntimeSchema>> = {
     "claudeIdPrefix": "claude-",
     "aliases": ["opus", "sonnet", "haiku", "fable"],
     "aliasTargets": {
-      "opus": "claude-opus-5-5",
-      "sonnet": "claude-sonnet-5-5",
+      "opus": "claude-opus-5-6",
+      "sonnet": "claude-sonnet-5-6",
       "haiku": "claude-haiku-5-5",
       "fable": "claude-fable-5-2"
     },
@@ -130,8 +130,8 @@ export const LINEUP_SCHEMAS: Readonly<Record<LoopRole, RuntimeSchema>> = {
     "claudeIdPrefix": "claude-",
     "aliases": ["opus", "sonnet", "haiku", "fable"],
     "aliasTargets": {
-      "opus": "claude-opus-5-5",
-      "sonnet": "claude-sonnet-5-5",
+      "opus": "claude-opus-5-6",
+      "sonnet": "claude-sonnet-5-6",
       "haiku": "claude-haiku-5-5",
       "fable": "claude-fable-5-2"
     },
@@ -176,8 +176,8 @@ export const LINEUP_SCHEMAS: Readonly<Record<LoopRole, RuntimeSchema>> = {
     "claudeIdPrefix": "claude-",
     "aliases": ["opus", "sonnet", "haiku", "fable"],
     "aliasTargets": {
-      "opus": "claude-opus-5-5",
-      "sonnet": "claude-sonnet-5-5",
+      "opus": "claude-opus-5-6",
+      "sonnet": "claude-sonnet-5-6",
       "haiku": "claude-haiku-5-5",
       "fable": "claude-fable-5-2"
     },
@@ -214,8 +214,8 @@ export const LINEUP_SCHEMAS: Readonly<Record<LoopRole, RuntimeSchema>> = {
     "claudeIdPrefix": "claude-",
     "aliases": ["opus", "sonnet", "haiku", "fable"],
     "aliasTargets": {
-      "opus": "claude-opus-5-5",
-      "sonnet": "claude-sonnet-5-5",
+      "opus": "claude-opus-5-6",
+      "sonnet": "claude-sonnet-5-6",
       "haiku": "claude-haiku-5-5",
       "fable": "claude-fable-5-2"
     },
@@ -250,8 +250,8 @@ export const LINEUP_SCHEMAS: Readonly<Record<LoopRole, RuntimeSchema>> = {
     "claudeIdPrefix": "claude-",
     "aliases": ["opus", "sonnet", "haiku", "fable"],
     "aliasTargets": {
-      "opus": "claude-opus-5-5",
-      "sonnet": "claude-sonnet-5-5",
+      "opus": "claude-opus-5-6",
+      "sonnet": "claude-sonnet-5-6",
       "haiku": "claude-haiku-5-5",
       "fable": "claude-fable-5-2"
     },
@@ -286,8 +286,8 @@ export const LINEUP_SCHEMAS: Readonly<Record<LoopRole, RuntimeSchema>> = {
     "claudeIdPrefix": "claude-",
     "aliases": ["opus", "sonnet", "haiku", "fable"],
     "aliasTargets": {
-      "opus": "claude-opus-5-5",
-      "sonnet": "claude-sonnet-5-5",
+      "opus": "claude-opus-5-6",
+      "sonnet": "claude-sonnet-5-6",
       "haiku": "claude-haiku-5-5",
       "fable": "claude-fable-5-2"
     },
@@ -322,8 +322,8 @@ export const LINEUP_SCHEMAS: Readonly<Record<LoopRole, RuntimeSchema>> = {
     "claudeIdPrefix": "claude-",
     "aliases": ["opus", "sonnet", "haiku", "fable"],
     "aliasTargets": {
-      "opus": "claude-opus-5-5",
-      "sonnet": "claude-sonnet-5-5",
+      "opus": "claude-opus-5-6",
+      "sonnet": "claude-sonnet-5-6",
       "haiku": "claude-haiku-5-5",
       "fable": "claude-fable-5-2"
     },
@@ -345,8 +345,8 @@ export const LINEUP_SCHEMAS: Readonly<Record<LoopRole, RuntimeSchema>> = {
  * stages runs, because the stage came after the blocks were written.
  */
 export const BUILT_IN_STAGES: Readonly<Record<string, { model: string; runner: string; effort?: string }>> = {
-  "review.correctness": { runner: "claude", model: "claude-opus-5-5", effort: "high" },
-  "code-context": { runner: "claude", model: "claude-opus-5-5", effort: "high" },
+  "review.correctness": { runner: "claude", model: "claude-opus-5-6", effort: "high" },
+  "code-context": { runner: "claude", model: "claude-opus-5-6", effort: "high" },
 };
 
 /** Every stage the resolver knows, in `STAGES` order (roles.ts). */

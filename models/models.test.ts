@@ -179,9 +179,9 @@ describe('project blocks', () => {
   it('still lose to the environment', () => {
     const resolved = resolveLineup({
       config: keyed,
-      env: { RALPH_PROJECT_ID: 'loggd', RALPH_LOOP_NAME: 'ralph', RALPH_MODEL_ORCHESTRATOR: 'claude-opus-5-5' },
+      env: { RALPH_PROJECT_ID: 'loggd', RALPH_LOOP_NAME: 'ralph', RALPH_MODEL_ORCHESTRATOR: 'claude-opus-5-6' },
     });
-    expect(resolved.orchestrator).toMatchObject({ model: 'claude-opus-5-5', source: 'env' });
+    expect(resolved.orchestrator).toMatchObject({ model: 'claude-opus-5-6', source: 'env' });
     expect(resolved.mapper).toMatchObject({ model: 'haiku', source: 'loop' });
   });
 
@@ -220,7 +220,7 @@ describe('the one-time migration', () => {
     $comment: ['keep me'],
     default: structuredClone(DEFAULT_BLOCK),
     $comment_loops: ['and me'],
-    ralph: block('claude-opus-5-5'),
+    ralph: block('claude-opus-5-6'),
     rafa: block('claude-sonnet-5'),
     remo: block('claude-opus-5'),
     rulo: block('claude-haiku-4-5'),
@@ -347,12 +347,12 @@ describe('effort', () => {
       const block = file.default as Record<string, unknown>;
       const parts = stage.split('.');
       const parent = parts.length === 2 ? block.review as Record<string, unknown> : block;
-      parent[parts.at(-1)!] = { runner: 'claude', model: 'claude-opus-5-5', effort: 'medium' };
+      parent[parts.at(-1)!] = { runner: 'claude', model: 'claude-opus-5-6', effort: 'medium' };
       const variable = `RALPH_MODEL_${stage.replaceAll('.', '_').toUpperCase()}_EFFORT`;
 
       expect(validateConfig(file)).toEqual({ valid: true, problems: [] });
       const lineup = resolve({ config: file });
-      expect(lineup[stage]).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium' });
+      expect(lineup[stage]).toMatchObject({ model: 'claude-opus-5-6', effort: 'medium' });
       expect(exportLines(lineup)).toContain(`export ${variable}='medium'`);
       expect(resolve({ config: file, env: { [variable]: 'high' } })[stage]!.effort).toBe('high');
     },
@@ -369,7 +369,7 @@ describe('effort', () => {
 
     const onExecutor = config();
     (onExecutor.default as Record<string, unknown>).executor = {
-      runner: 'claude', model: 'claude-opus-5-5', effort: 'high',
+      runner: 'claude', model: 'claude-opus-5-6', effort: 'high',
     };
     expect(() => resolve({ config: onExecutor })).toThrow(/sets 'effort' on 'executor'/);
   });
@@ -576,7 +576,7 @@ describe('the exports the supervisor evals', () => {
       "export RALPH_RUNNER_REVIEW_STANDARDS='claude'",
       "export RALPH_MODEL_REVIEW_SPEC='opus'",
       "export RALPH_RUNNER_REVIEW_SPEC='claude'",
-      "export RALPH_MODEL_REVIEW_CORRECTNESS='claude-opus-5-5'",
+      "export RALPH_MODEL_REVIEW_CORRECTNESS='claude-opus-5-6'",
       "export RALPH_RUNNER_REVIEW_CORRECTNESS='claude'",
       "export RALPH_MODEL_ORCHESTRATOR_EFFORT='medium'",
       "unset RALPH_MODEL_EXECUTOR_EFFORT",
@@ -631,8 +631,8 @@ describe('the Agent-tool stages', () => {
     (file.default as Record<string, unknown>).mapper = { runner: 'claude', model: 'claude-sonnet-5' };
 
     expect(resolve({ config: file }).mapper!.model).toBe('claude-sonnet-5');
-    expect(resolve({ env: { RALPH_MODEL_REVIEW_SPEC: 'claude-opus-5-5' } })['review.spec']!.model)
-      .toBe('claude-opus-5-5');
+    expect(resolve({ env: { RALPH_MODEL_REVIEW_SPEC: 'claude-opus-5-6' } })['review.spec']!.model)
+      .toBe('claude-opus-5-6');
     expect(resolve()['review.spec']!.model).toBe('opus');
   });
 
@@ -1119,8 +1119,8 @@ describe('the machine-readable surfaces', () => {
     });
     expect(schema.aliases).toEqual(['opus', 'sonnet', 'haiku', 'fable']);
     expect(schema.aliasTargets).toEqual({
-      opus: 'claude-opus-5-5',
-      sonnet: 'claude-sonnet-5-5',
+      opus: 'claude-opus-5-6',
+      sonnet: 'claude-sonnet-5-6',
       haiku: 'claude-haiku-5-5',
       fable: 'claude-fable-5-2',
     });
@@ -1456,14 +1456,14 @@ describe("a role's stage set", () => {
   // AC 2 asks for a test per step of the order, so each step is its own `it`:
   // a failing first step must not hide the three below it.
   const file = (extra: Record<string, unknown>): Record<string, unknown> => config({ loggd: extra });
-  const OWN_BLOCK = { ...structuredClone(TRIAGER_BLOCK), orchestrator: { runner: 'claude', model: 'claude-opus-5-5' } };
+  const OWN_BLOCK = { ...structuredClone(TRIAGER_BLOCK), orchestrator: { runner: 'claude', model: 'claude-opus-5-6' } };
   const PROJECT_DEFAULT = { ...structuredClone(DEFAULT_BLOCK), orchestrator: { runner: 'claude', model: 'claude-fable-5-1' } };
 
   it("resolves step 1, the loop's own block, over every default below it", () => {
     const lineup = resolveAs('triager', {
       config: file({ tria: structuredClone(OWN_BLOCK), '@triager': structuredClone(TRIAGER_BLOCK), default: structuredClone(PROJECT_DEFAULT) }),
     });
-    expect(lineup.orchestrator).toMatchObject({ model: 'claude-opus-5-5', source: 'loop' });
+    expect(lineup.orchestrator).toMatchObject({ model: 'claude-opus-5-6', source: 'loop' });
   });
 
   it("resolves step 2, the project's @role block, when the loop has none of its own", () => {
@@ -1579,7 +1579,7 @@ describe('the named Claude agents', () => {
   };
 
   it('defines one agent per claude-runner stage, with its model, effort, rails and tool fence', () => {
-    const agents = claudeAgents(resolve({ config: reviewOn('claude-opus-5-5', 'medium') }), 'RAILS');
+    const agents = claudeAgents(resolve({ config: reviewOn('claude-opus-5-6', 'medium') }), 'RAILS');
 
     expect(Object.keys(agents)).toEqual([
       'ralph-mapper',
@@ -1588,7 +1588,7 @@ describe('the named Claude agents', () => {
       'ralph-review-correctness',
     ]);
     expect(agents['ralph-review-standards']).toMatchObject({
-      model: 'claude-opus-5-5',
+      model: 'claude-opus-5-6',
       effort: 'medium',
       tools: ['Read', 'Glob', 'Grep', 'Bash'],
     });
@@ -1610,29 +1610,29 @@ describe('the named Claude agents', () => {
 
   it('defines none under a Codex orchestrator, which reaches Claude through inspect.sh', () => {
     const codexHosted = resolve({
-      config: reviewOn('claude-opus-5-5', 'medium'),
+      config: reviewOn('claude-opus-5-6', 'medium'),
       env: { RALPH_RUNNER_ORCHESTRATOR: 'codex', RALPH_MODEL_ORCHESTRATOR: 'gpt-5.6-sol' },
     });
 
     expect(claudeAgents(codexHosted, 'RAILS')).toEqual({});
     const rendered = renderPrompt('{{RALPH_HOWTO_REVIEW_SPEC}}', codexHosted);
-    expect(rendered).toContain('"$RALPH_HOME/loop/inspect.sh" review.spec <brief-file>` (claude-opus-5-5 on claude)');
+    expect(rendered).toContain('"$RALPH_HOME/loop/inspect.sh" review.spec <brief-file>` (claude-opus-5-6 on claude)');
   });
 
   it('are what the prompt names, never a model argument', () => {
     const rendered = renderPrompt(
       '{{RALPH_HOWTO_REVIEW_STANDARDS}} | {{RALPH_HOWTO_REVIEW_SPEC}}',
-      resolve({ config: reviewOn('claude-opus-5-5', 'medium') }),
+      resolve({ config: reviewOn('claude-opus-5-6', 'medium') }),
     );
 
     expect(rendered).toContain('`subagent_type: "ralph-review-standards"`');
     expect(rendered).toContain('`subagent_type: "ralph-review-spec"`');
-    expect(rendered).toContain('(it runs claude-opus-5-5 at effort medium)');
+    expect(rendered).toContain('(it runs claude-opus-5-6 at effort medium)');
     expect(rendered).not.toContain('model: "');
   });
 
   it('are exported as one JSON assignment the supervisor hands to `claude --agents`', () => {
-    const line = agentsExportLine(resolve({ config: reviewOn('claude-opus-5-5', 'medium') }), "it's the rails");
+    const line = agentsExportLine(resolve({ config: reviewOn('claude-opus-5-6', 'medium') }), "it's the rails");
     const value = execFileSync('bash', ['-c', `${line}\nprintf '%s' "$RALPH_CLAUDE_AGENTS"`], { encoding: 'utf8' });
 
     const parsed = JSON.parse(value) as Record<string, { prompt: string; effort?: string }>;
@@ -1652,16 +1652,16 @@ describe("the clerk's code-context stage (felipearos/ralph#499)", () => {
   const asClerk = (extra: Record<string, unknown> = {}, env: Env = {}): Lineup =>
     resolveLineup({ config: config(extra), env, loopName: 'clara', project: 'acme', role: 'clerk' });
 
-  it('defaults to claude-opus-5-5 at high effort when nothing names it', () => {
+  it('defaults to claude-opus-5-6 at high effort when nothing names it', () => {
     expect(asClerk()['code-context']).toEqual({
-      model: 'claude-opus-5-5', runner: 'claude', effort: 'high', source: 'default',
+      model: 'claude-opus-5-6', runner: 'claude', effort: 'high', source: 'default',
       fallback: undefined, fallbackEfforts: undefined,
     });
     // And a `@clerk` block written before the stage existed is not refused for
     // leaving it out: its orchestrator applies, the stage takes the default.
     const lineup = asClerk({ acme: { '@clerk': structuredClone(CLERK_BLOCK) } });
     expect(lineup.orchestrator).toMatchObject({ model: 'claude-sonnet-5', source: 'role' });
-    expect(lineup['code-context']).toMatchObject({ model: 'claude-opus-5-5', effort: 'high', source: 'default' });
+    expect(lineup['code-context']).toMatchObject({ model: 'claude-opus-5-6', effort: 'high', source: 'default' });
     expect(validateConfig(config({ acme: { '@clerk': structuredClone(CLERK_BLOCK) } }))).toEqual({ valid: true, problems: [] });
   });
 
@@ -1690,7 +1690,7 @@ describe("the clerk's code-context stage (felipearos/ralph#499)", () => {
   });
 
   it('belongs to the clerk alone: refused in any other role\'s block and in a default', () => {
-    const entry = { 'code-context': { runner: 'claude', model: 'claude-opus-5-5', effort: 'high' } };
+    const entry = { 'code-context': { runner: 'claude', model: 'claude-opus-5-6', effort: 'high' } };
     const triager = {
       orchestrator: { runner: 'claude', model: 'claude-sonnet-5' },
       mapper: { runner: 'claude', model: 'haiku' },
@@ -1713,18 +1713,18 @@ describe("the clerk's code-context stage (felipearos/ralph#499)", () => {
 
   it('is exported for the supervisor as RALPH_MODEL_CODE_CONTEXT and its effort, and listed', () => {
     const lines = exportLines(asClerk());
-    expect(lines).toContain("export RALPH_MODEL_CODE_CONTEXT='claude-opus-5-5'");
+    expect(lines).toContain("export RALPH_MODEL_CODE_CONTEXT='claude-opus-5-6'");
     expect(lines).toContain("export RALPH_RUNNER_CODE_CONTEXT='claude'");
     expect(lines).toContain("export RALPH_MODEL_CODE_CONTEXT_EFFORT='high'");
     expect(lines).toContain("export RALPH_MODEL_STAGE_VARS='RALPH_MODEL_ORCHESTRATOR RALPH_MODEL_CODE_CONTEXT'");
     expect(lines).toContain("export RALPH_RUNNER_STAGE_VARS='RALPH_RUNNER_ORCHESTRATOR RALPH_RUNNER_CODE_CONTEXT'");
     expect(listLines(asClerk())).toEqual([
       'orchestrator  claude  claude-opus-5 (effort: medium)  [default]',
-      'code-context  claude  claude-opus-5-5 (effort: high)  [default]',
+      'code-context  claude  claude-opus-5-6 (effort: high)  [default]',
     ]);
     // An eval of the exports yields names a shell can hold: no hyphen.
     const value = execFileSync('bash', ['-c', `${lines.join('\n')}\nprintf '%s %s' "$RALPH_MODEL_CODE_CONTEXT" "$RALPH_MODEL_CODE_CONTEXT_EFFORT"`], { encoding: 'utf8' });
-    expect(value).toBe('claude-opus-5-5 high');
+    expect(value).toBe('claude-opus-5-6 high');
   });
 
   it("gives the lineup editor the clerk's two stages and their rules through the schema", () => {
@@ -1735,14 +1735,14 @@ describe("the clerk's code-context stage (felipearos/ralph#499)", () => {
     expect(schema.agentToolStages).toEqual([]);
     expect(lineupJson(asClerk(), 'clara', 'acme', 'clerk')).toMatchObject({
       role: 'clerk',
-      stages: { 'code-context': { model: 'claude-opus-5-5', runner: 'claude', effort: 'high', source: 'default' } },
+      stages: { 'code-context': { model: 'claude-opus-5-6', runner: 'claude', effort: 'high', source: 'default' } },
     });
   });
 
   it('renders no invocation sentence and no agent for it: it is a session, not a subagent', () => {
     expect(claudeAgents(asClerk(), 'RAILS')).toEqual({});
     expect(renderPrompt('{{RALPH_MODEL_CODE_CONTEXT}} on {{RALPH_RUNNER_CODE_CONTEXT}}', asClerk(), undefined, 'clerk'))
-      .toBe('claude-opus-5-5 on claude');
+      .toBe('claude-opus-5-6 on claude');
   });
 });
 
@@ -1751,16 +1751,16 @@ describe('the correctness review axis', () => {
   // before it existed — including the hand-edited ones on a live host — must
   // keep resolving, so a block may leave it out and then runs Opus at high.
 
-  it('defaults to claude-opus-5-5 at high effort when a block leaves it out', () => {
+  it('defaults to claude-opus-5-6 at high effort when a block leaves it out', () => {
     expect(validateConfig(config())).toEqual({ valid: true, problems: [] });
     expect(resolve()['review.correctness']).toEqual({
-      model: 'claude-opus-5-5', runner: 'claude', effort: 'high', source: 'default',
+      model: 'claude-opus-5-6', runner: 'claude', effort: 'high', source: 'default',
       fallback: undefined, fallbackEfforts: undefined,
     });
     // A loop block that names its other five stages is not refused for it.
     const lineup = resolveLineup({ config: config({ loggd: { rafa: structuredClone(DEFAULT_BLOCK) } }), env: {}, loopName: 'rafa', project: 'loggd' });
     expect(lineup.orchestrator).toMatchObject({ source: 'loop' });
-    expect(lineup['review.correctness']).toMatchObject({ model: 'claude-opus-5-5', effort: 'high', source: 'default' });
+    expect(lineup['review.correctness']).toMatchObject({ model: 'claude-opus-5-6', effort: 'high', source: 'default' });
   });
 
   it('reads a block that names it, on any runner a review axis runs on', () => {
@@ -1775,7 +1775,7 @@ describe('the correctness review axis', () => {
   it('is a named agent on a claude lineup, and an inspect.sh route elsewhere', () => {
     const lineup = resolve();
     expect(claudeAgents(lineup, 'RAILS')['ralph-review-correctness']).toMatchObject({
-      model: 'claude-opus-5-5', effort: 'high', prompt: expect.stringContaining('RAILS'),
+      model: 'claude-opus-5-6', effort: 'high', prompt: expect.stringContaining('RAILS'),
     });
     expect(renderPrompt('{{RALPH_HOWTO_REVIEW_CORRECTNESS}}', lineup)).toContain('subagent_type: "ralph-review-correctness"');
     const external = resolve({ env: { RALPH_RUNNER_REVIEW_CORRECTNESS: 'opencode', RALPH_MODEL_REVIEW_CORRECTNESS: 'opencode-go/glm-5.3-flash' } });

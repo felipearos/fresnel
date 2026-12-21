@@ -20,17 +20,17 @@ import {
   reviewerProblems,
 } from "./models";
 
-const claude = { name: "claude", runner: "claude", model: "claude-opus-5-5", effort: "high", axes: ["correctness"] };
+const claude = { name: "claude", runner: "claude", model: "claude-opus-5-6", effort: "high", axes: ["correctness"] };
 const go = { name: "opencode", runner: "opencode", model: "opencode-go/deepseek-v4.1-flash", axes: ["correctness"] };
 
 describe("the shipped lineup", () => {
-  it("has a valid default panel: Opus 5.5 at high effort, and DeepSeek V4.1 Flash on the Go plan with GLM 5.3 Flash behind it", () => {
+  it("has a valid default panel: Opus 5.6 at high effort, and DeepSeek V4.1 Flash on the Go plan with GLM 5.3 Flash behind it", () => {
     const config = JSON.parse(readFileSync(join(import.meta.dirname, "models.json"), "utf8"));
     expect(collectProblems(config)).toEqual([]);
     const { reviewers, source } = resolveReviewers({ config });
     expect(source).toBe("default");
     expect(reviewers.map((reviewer) => reviewer.runner).sort()).toEqual(["claude", "opencode"]);
-    expect(reviewers.find((reviewer) => reviewer.runner === "claude")).toMatchObject({ model: "claude-opus-5-5", effort: "high", axes: ["correctness"] });
+    expect(reviewers.find((reviewer) => reviewer.runner === "claude")).toMatchObject({ model: "claude-opus-5-6", effort: "high", axes: ["correctness"] });
     expect(reviewers.find((reviewer) => reviewer.runner === "opencode")).toMatchObject({
       model: "opencode-go/deepseek-v4.1-flash",
       fallback: ["opencode-go/glm-5.3-flash"],
