@@ -19,6 +19,7 @@ import type {
   FrontierTreeGroup,
   FrontierTreeNode,
   FrontierDroppedReference,
+  FrontierForeignBlocker,
   FrontierView,
   HumanReason,
   PullState,
@@ -32,6 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { ForeignBlockers } from "./foreign-blockers";
 import { IssueLink, PullLink } from "./label";
 import { SkeletonRows, SkeletonStats } from "./loading";
 import { issueHref, issueRef } from "./issue-link";
@@ -44,6 +46,8 @@ import { blockingLoop } from "./chat-model";
 import {
   type BacklogLoop,
   droppedByNumber,
+  foreignByNumber,
+  holdingForeign,
   droppedTip,
   droppedWord,
   drawnIssues,
@@ -107,6 +111,8 @@ interface BacklogClock {
   drawn?: Set<number>;
   /** Scrolls the tree to a drawn ticket's row and flashes it, switching to the tree first. */
   showIssue?: (issue: number) => void;
+  /** Each Blocked row's blockers in another repository, for the tree rows the frontier sends without them. */
+  foreign?: Map<number, FrontierForeignBlocker[]>;
 }
 const Clock = createContext<BacklogClock>({ nowMs: 0, loops: [], inFlight: new Map(), running: new Set(), prs: null });
 
@@ -790,6 +796,36 @@ function Blockers({ numbers, repoUrl }: { numbers: number[]; repoUrl: string | n
   );
 }
 
+/**
+ * The local blocker jumps, then the blockers in another repository beside
+ * them (#577). A row held only by a foreign issue draws no empty local list.
+ */
+function AllBlockers({
+  numbers,
+  foreign = [],
+  repoUrl,
+}: {
+  numbers: number[];
+  foreign?: readonly FrontierForeignBlocker[];
+  repoUrl: string | null;
+}) {
+  // A closed one no longer holds the ticket; the frontier sends it anyway.
+  const holding = holdingForeign(foreign);
+  if (holding.length === 0) return <Blockers numbers={numbers} repoUrl={repoUrl} />;
+  return (
+    <>
+      {numbers.length > 0 ? (
+        <>
+          <Blockers numbers={numbers} repoUrl={repoUrl} /> ·{" "}
+        </>
+      ) : (
+        "← "
+      )}
+      <ForeignBlockers blockers={holding} />
+    </>
+  );
+}
+
 function BlockerLink({ issue, repoUrl }: { issue: number; repoUrl: string | null }) {
   const { drawn, showIssue } = useContext(Clock);
   const href = issueHref(repoUrl, issue);
@@ -880,7 +916,7 @@ function TreeRow({
   reasons: Map<number, StuckReason>;
   dropped: Map<number, FrontierDroppedReference[]>;
 }) {
-  const { nowMs, prs } = useContext(Clock);
+  const { nowMs, prs, foreign } = useContext(Clock);
   const pull = prs?.get(node.number);
   // A closed ticket's mark says how it closed: merged through a PR, or not.
   const merged = node.state === "done" && pull?.state === "merged";
@@ -895,7 +931,8 @@ function TreeRow({
   // Under its holder, the position already says what the note would; and a
   // "PR #n" holder is what the PR chip already says, in colour.
   if (node.detail && !node.held && !(pull && node.detail === `PR #${pull.pr}`)) notes.push(node.detail);
-  const blocked = node.otherBlockers.length > 0;
+  const foreignHolding = holdingForeign(node.foreignBlockers ?? foreign?.get(node.number) ?? []);
+  const blocked = node.otherBlockers.length > 0 || foreignHolding.length > 0;
   if (node.frees > 0) notes.push(`frees ${node.frees}`);
 
   return (
@@ -967,7 +1004,7 @@ function TreeRow({
             <span className="ml-auto shrink-0 pl-3 text-xs whitespace-nowrap text-muted-foreground">
               {blocked && (
                 <span className="font-medium text-status-bad">
-                  blocked <Blockers numbers={node.otherBlockers} repoUrl={repoUrl} />
+                  blocked <AllBlockers numbers={node.otherBlockers} foreign={foreignHolding} repoUrl={repoUrl} />
                 </span>
               )}
               {blocked && notes.length > 0 && " · "}
@@ -1328,6 +1365,7 @@ export function Backlog({
     inFlight: new Map((view?.inFlight ?? []).map((ticket) => [ticket.number, ticket])),
     running,
     prs: frontier?.prs ? new Map(frontier.prs.map((pull) => [pull.issue, pull])) : null,
+    foreign: view === null ? new Map() : foreignByNumber(view),
   };
   // A count jumps to its rows. The state buckets exist only in the By state
   // view, so a jump there switches to it first and scrolls once it has drawn.
@@ -1555,7 +1593,7 @@ export function Backlog({
                       const stuckAs = row.stuck ? stuckWord(row.stuck, reasons.get(row.number), nowMs) : null;
                       return (
                         <>
-                          <Blockers numbers={row.blockers} repoUrl={repoUrl} />
+                          <AllBlockers numbers={row.blockers} foreign={row.foreignBlockers} repoUrl={repoUrl} />
                           {stuckAs ? ` · ${stuckAs}` : ""}
                         </>
                       );

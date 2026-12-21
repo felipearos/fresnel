@@ -8,6 +8,7 @@
 import type {
   DashboardLoop,
   FrontierDroppedReference,
+  FrontierForeignBlocker,
   FrontierRead,
   FrontierTreeGroup,
   FrontierTreeNode,
@@ -186,6 +187,48 @@ export function droppedTip(references: readonly FrontierDroppedReference[]): str
     notes.push("A dropped parent is not counted, so this ticket is not grouped under that spec.");
   }
   return [lines.join("\n"), ...notes].join("\n\n");
+}
+
+/**
+ * Where a blocker in another repository lives on GitHub, the one tracker the
+ * frontier reads them from (#577): `owner/repo#n` is that repository's issue
+ * `n`. A reference in any other shape has no page this can name, so it stays
+ * text rather than becoming a link that guesses.
+ */
+export function foreignBlockerHref(reference: string): string | null {
+  const match = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(reference);
+  if (match === null) return null;
+  return `https://github.com/${match[1]}/${match[2]}/issues/${match[3]}`;
+}
+
+/**
+ * The foreign blockers that still hold a ticket: open, or unreadable, which
+ * the frontier never counts as cleared. The frontier's report carries closed
+ * ones too, and a closed issue is no longer a reason the ticket waits.
+ */
+export const holdingForeign = (blockers: readonly FrontierForeignBlocker[]): FrontierForeignBlocker[] =>
+  blockers.filter((blocker) => blocker.state !== "closed");
+
+/**
+ * Each Blocked row's blockers in another repository, by ticket. The frontier
+ * puts them on its flat rows, not on the tree's nodes, so a tree row reads
+ * them here; a view from a frontier that predates them yields none.
+ */
+export const foreignByNumber = (view: Pick<FrontierView, "blocked">): Map<number, FrontierForeignBlocker[]> =>
+  new Map(
+    (view.blocked ?? []).flatMap((row) =>
+      row.foreignBlockers && row.foreignBlockers.length > 0 ? [[row.number, row.foreignBlockers] as const] : [],
+    ),
+  );
+
+/**
+ * What follows a foreign blocker's reference: its state, and for an
+ * unreadable one why, since "unreadable" alone does not say whether the
+ * issue is gone, private to this host's token, or the read merely failed.
+ */
+export function foreignBlockerState(blocker: Pick<FrontierForeignBlocker, "state" | "reason">): string {
+  if (blocker.state === "unreadable" && blocker.reason) return `unreadable: ${blocker.reason}`;
+  return blocker.state;
 }
 
 /**
