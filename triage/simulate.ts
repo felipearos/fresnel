@@ -23,6 +23,7 @@ import {
   type OpenPullRequest,
   type RawIssue,
 } from "../frontier/next-tasks";
+import type { ForeignBlocker, ForeignIssueState } from "../tracker/types";
 import { leasePathFromGit, readLeaseStore } from "../claims/claim-lease";
 import { applySection, issueBodyWithOpMarker } from "./body";
 import { deriveEdges, type EdgeFacts } from "./edges";
@@ -37,6 +38,10 @@ export interface Census {
   openPrs: OpenPullRequest[];
   /** The open-issue census stopped at its bound; absent reads as whole. */
   openCensusCut?: boolean;
+  /** Native blockers in another repository, by index in `raw` (#577); absent reads as none. */
+  foreignNatives?: ForeignBlocker[][];
+  /** The foreign refs' states the census read (#577); a ref missing here reads unreadable, so it gates. */
+  foreignStates?: ReadonlyMap<string, ForeignIssueState>;
 }
 
 export type Simulation =
@@ -85,12 +90,15 @@ export function substitute(census: Census, plan: TriagePlan, done: ReadonlySet<s
  * the ordered writes, not only after all of them.
  */
 export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
-  const byNumber = new Map<number, { issue: RawIssue; natives: BlockerRef[] }>();
+  // `foreign` rides with its issue: `foreignNatives` is by index, and a close
+  // below drops issues from the list (#577).
+  const byNumber = new Map<number, { issue: RawIssue; natives: BlockerRef[]; foreign: ForeignBlocker[] }>();
   const order: number[] = [];
   census.raw.forEach((issue, index) => {
     byNumber.set(issue.number, {
       issue: { ...issue, labels: issue.labels.map((label) => ({ ...label })) },
       natives: [...(census.natives[index] ?? [])],
+      foreign: [...(census.foreignNatives?.[index] ?? [])],
     });
     order.push(issue.number);
   });
@@ -119,6 +127,7 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
         comments: [],
       },
       natives: [],
+      foreign: [],
     });
     order.push(number);
   });
@@ -128,7 +137,9 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
 
   const addNative = (issue: number, blocker: number): void => {
     const entry = byNumber.get(issue);
-    if (entry === undefined || entry.natives.some((ref) => ref.number === blocker)) return;
+    // Local edges only: a REST-read blocker carrying `repo` is another
+    // repository's issue that merely shares the number (#577).
+    if (entry === undefined || entry.natives.some((ref) => ref.repo === undefined && ref.number === blocker)) return;
     // A blocker the plan creates in the same breath is open by construction;
     // an existing one keeps the state the census gave it.
     const state = byNumber.has(blocker) && !removed.has(blocker) ? "open" : "closed";
@@ -173,7 +184,7 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
         break;
       }
       case "unlink-blocker":
-        entry.natives = entry.natives.filter((ref) => ref.number !== op.blocker);
+        entry.natives = entry.natives.filter((ref) => ref.repo !== undefined || ref.number !== op.blocker);
         break;
       case "close":
         removed.add(op.issue);
@@ -193,17 +204,19 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
   // same transition the next real read would show.
   for (const entry of byNumber.values()) {
     entry.natives = entry.natives.map((ref) =>
-      removed.has(ref.number) ? { ...ref, state: "closed" } : ref,
+      ref.repo === undefined && removed.has(ref.number) ? { ...ref, state: "closed" } : ref,
     );
   }
 
   const raw: RawIssue[] = [];
   const natives: BlockerRef[][] = [];
+  const foreignNatives: ForeignBlocker[][] = [];
   for (const number of order) {
     if (removed.has(number)) continue;
     const entry = byNumber.get(number)!;
     raw.push(entry.issue);
     natives.push(entry.natives);
+    foreignNatives.push(entry.foreign);
   }
   // A PR whose closing references all just closed still claims what its body
   // references (`Part of #373`), and through that the spec's children.
@@ -212,7 +225,17 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
     return (pr.references ?? []).length > 0 ? [{ ...pr, closingIssuesReferences: [] }] : [];
   });
   // The cut is a fact about the read, not about any op: carry it to the after-state.
-  return { raw, natives, closed, openPrs, ...(census.openCensusCut === undefined ? {} : { openCensusCut: census.openCensusCut }) };
+  return {
+    raw,
+    natives,
+    closed,
+    openPrs,
+    ...(census.openCensusCut === undefined ? {} : { openCensusCut: census.openCensusCut }),
+    // Foreign states are facts about the read, like the cut. A ref a re-spec
+    // adds was never read, and reads unreadable: it gates, as it would live.
+    ...(census.foreignNatives === undefined ? {} : { foreignNatives }),
+    ...(census.foreignStates === undefined ? {} : { foreignStates: census.foreignStates }),
+  };
 }
 
 /** A PR whose every closing reference just closed is no longer a claim on anything. */
@@ -226,6 +249,8 @@ export function frontierOf(census: Census): { frontier: Frontier } | { error: st
     const closedNumbers = new Set(census.closed.map((issue) => issue.number));
     const tickets = buildTickets(census.raw, census.natives, closedNumbers, census.openPrs, new Map(), {
       openCensusCut: census.openCensusCut === true,
+      ...(census.foreignNatives === undefined ? {} : { foreignNatives: census.foreignNatives }),
+      ...(census.foreignStates === undefined ? {} : { foreignStates: census.foreignStates }),
     });
     const closedChildParents = census.closed
       .map((issue) => parseParent(issue.body ?? ""))

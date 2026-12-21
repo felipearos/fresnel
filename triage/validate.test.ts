@@ -28,6 +28,7 @@ const ticket = (overrides: Partial<Ticket> = {}): Ticket => ({
   closedBlockers: [],
   proseOnlyBlockers: [],
   droppedReferences: [],
+  foreignBlockers: [],
   ...overrides,
 });
 

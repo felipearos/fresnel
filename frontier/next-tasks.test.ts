@@ -80,6 +80,7 @@ import {
   renderTree,
   takeOne,
   takeOneCandidates,
+  restBlockerRefs,
   stuckLabelOf,
   roleUnits,
   routeBatch,
@@ -233,6 +234,7 @@ describe.each([
     expect(readRefsUnderHeading(under('Blocked by', text), 'Blocked by')).toEqual({
       refs: [],
       dropped: [],
+      foreign: [],
     });
   });
 
@@ -252,7 +254,7 @@ describe.each([
     expect(issueRefsUnderHeading(under('Blocked by', text), 'Blocked by')).toEqual(refs);
   });
 
-  it('drops and warns about only the foreign references after the None paragraph', () => {
+  it('reads only the foreign references after the None paragraph (#577)', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const inside = `none-inside-${name.toLowerCase()}`;
     const after = `none-after-${name.toLowerCase()}`;
@@ -261,16 +263,10 @@ describe.each([
       const body = under('Blocked by', `None. See example-org/${inside}#15\n\n- example-org/${after}#16`);
       expect(readRefsUnderHeading(body, 'Blocked by')).toEqual({
         refs: [],
-        dropped: [
-          {
-            heading: 'Blocked by',
-            reference: `example-org/${after}#16`,
-            reason: 'not an issue of acme/widgets',
-          },
-        ],
+        dropped: [],
+        foreign: [{ repo: `example-org/${after}`, number: 16 }],
       });
-      expect(error.mock.calls).toHaveLength(1);
-      expect(String(error.mock.calls[0]![0])).toContain(after);
+      expect(error.mock.calls).toHaveLength(0);
     } finally {
       useOwnRepository(null);
       error.mockRestore();
@@ -287,6 +283,7 @@ describe.each([
         dropped: [
           { heading: 'Blocked by', reference: `OUT${name}-16`, reason: 'not a ticket of ACME' },
         ],
+        foreign: [],
       });
       expect(error.mock.calls).toHaveLength(1);
       expect(String(error.mock.calls[0]![0])).toContain(`OUT${name}-16`);
@@ -333,10 +330,11 @@ describe('cross-repository references (#22)', () => {
 
   it('says each dropped reference once on stderr', () => {
     // Refs no other test names: the once-per-process memory is module state.
-    const own = '## Blocked by\n\n- example-org/once#16\n- example-org/once#16\n- acme/widgets#17\n';
+    // Under `## Parent`: a foreign blocker is read since #577, not dropped.
+    const own = '## Parent\n\nexample-org/once#16\nexample-org/once#16\n';
     const errors = withRepository('acme/widgets', (calls) => {
-      expect(parseProseBlockers(own)).toEqual([17]);
-      parseProseBlockers(own);
+      expect(parseParent(own)).toBeNull();
+      parseParent(own);
       return calls();
     });
     expect(errors).toEqual([
@@ -367,21 +365,32 @@ describe('cross-repository references (#22)', () => {
   // carry it; stderr says it once per process and the dashboard never reads it.
   it('returns the dropped slug with its heading and reason, on every call', () => {
     withRepository('acme/widgets', () => {
-      const first = readRefsUnderHeading(body, 'Blocked by');
+      const first = readRefsUnderHeading(body, 'Parent');
       expect(first).toEqual({
+        refs: [],
+        dropped: [{ heading: 'Parent', reference: 'acme/widgets-archive#165', reason: 'not an issue of acme/widgets' }],
+        foreign: [],
+      });
+      expect(readRefsUnderHeading(body, 'Parent')).toEqual(first);
+    });
+  });
+
+  it('reads another repository under Blocked by as a foreign blocker, not a drop (#577)', () => {
+    withRepository('acme/widgets', () => {
+      expect(readRefsUnderHeading(body, 'Blocked by')).toEqual({
         refs: [12, 13, 14],
-        dropped: [
-          { heading: 'Blocked by', reference: 'acme/widgets-archive#171', reason: 'not an issue of acme/widgets' },
-          { heading: 'Blocked by', reference: 'example-org/other#15', reason: 'not an issue of acme/widgets' },
+        dropped: [],
+        foreign: [
+          { repo: 'acme/widgets-archive', number: 171 },
+          { repo: 'example-org/other', number: 15 },
         ],
       });
-      expect(readRefsUnderHeading(body, 'Blocked by')).toEqual(first);
     });
   });
 
   it('drops nothing while the own repository is unknown', () => {
     withRepository(null, () => {
-      expect(readRefsUnderHeading(body, 'Blocked by')).toEqual({ refs: [12, 13, 14, 171, 15], dropped: [] });
+      expect(readRefsUnderHeading(body, 'Blocked by')).toEqual({ refs: [12, 13, 14, 171, 15], dropped: [], foreign: [] });
     });
   });
 
@@ -393,6 +402,7 @@ describe('cross-repository references (#22)', () => {
         const expected = {
           refs: [7],
           dropped: [{ heading: 'Blocked by', reference: 'OTHER-12', reason: 'not a ticket of ACME' }],
+          foreign: [],
         };
         expect(readRefsUnderHeading(keyed, 'Blocked by')).toEqual(expected);
         expect(readRefsUnderHeading(keyed, 'Blocked by')).toEqual(expected);
@@ -410,15 +420,148 @@ describe('cross-repository references (#22)', () => {
         issue(3, 'plain', '## What to build\n\nIt.\n'),
       ];
       const tickets = buildTickets(raw, raw.map(() => []));
+      // `example-org/other#41` under Blocked by is a foreign blocker since #577.
       const references = [
-        { heading: 'Blocked by', reference: 'example-org/other#41', reason: 'not an issue of acme/widgets' },
         { heading: 'Parent', reference: 'example-org/other#40', reason: 'not an issue of acme/widgets' },
       ];
       expect(tickets.get(1)!.droppedReferences).toEqual(references);
       expect(tickets.get(2)!.droppedReferences).toEqual([]);
       expect(frontierReport(tickets, classify(tickets, [], {}), []).dropped).toEqual([
-        { number: 1, title: 'moved', references },
+        {
+          number: 1,
+          title: 'moved',
+          foreignBlockers: [{ reference: 'example-org/other#41', state: 'unreadable', reason: 'read failed' }],
+          references,
+        },
       ]);
+    });
+  });
+});
+
+describe('cross-repository blockers (#577)', () => {
+  const withOwn = <T>(run: () => T): T => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    useOwnRepository('acme/widgets');
+    try {
+      return run();
+    } finally {
+      useOwnRepository(null);
+      error.mockRestore();
+    }
+  };
+  const frontierOf = (tickets: ReturnType<typeof buildTickets>) => classify(tickets, [], {});
+
+  it('holds a ticket blocked by an open foreign issue: not ready, not in flight, in the Blocked rows', () => {
+    withOwn(() => {
+      const raw = [
+        issue(1, 'waits', '## Blocked by\n\n- example-org/other#12\n'),
+        issue(2, 'claimed and waits', '## Blocked by\n\n- example-org/other#12\n', ['ready-for-agent', 'rafa-wip']),
+        // Our own #12: a foreign #12 must never gate on (or clear by) it.
+        issue(12, 'local twelve', '## What to build\n\nIt.\n'),
+      ];
+      const tickets = buildTickets(raw, raw.map(() => []), new Set(), [], new Map(), {
+        foreignStates: new Map([['example-org/other#12', { state: 'open' as const }]]),
+      });
+      const frontier = frontierOf(tickets);
+      expect(tickets.get(1)!.openBlockers).toEqual([]);
+      expect(frontier.readyTasks.map((t) => t.number)).toEqual([12]);
+      // What `--take-one` picks from: the foreign-blocked tickets are not there.
+      expect(takeOneCandidates(frontier).map((t) => t.number)).toEqual([12]);
+      expect(frontier.inFlight.map((t) => t.number)).toEqual([]);
+      const report = frontierReport(tickets, frontier, []);
+      expect(report.blocked.find((row) => row.number === 1)).toMatchObject({
+        foreignBlockers: [{ reference: 'example-org/other#12', state: 'open' }],
+      });
+      expect(report.blocked.map((row) => row.number)).toEqual([1, 2]);
+    });
+  });
+
+  it('readies it once the foreign issue reads closed, from owner/repo#n or a full issue URL', () => {
+    withOwn(() => {
+      const raw = [
+        issue(1, 'slug', '## Blocked by\n\n- example-org/other#12\n'),
+        issue(2, 'url', '## Blocked by\n\n- https://github.com/example-org/other/issues/12\n'),
+        issue(3, 'own url', '## Blocked by\n\n- https://github.com/acme/widgets/issues/4\n'),
+        issue(4, 'own four', '## What to build\n\nIt.\n', []),
+      ];
+      const tickets = buildTickets(raw, raw.map(() => []), new Set(), [], new Map(), {
+        foreignStates: new Map([['example-org/other#12', { state: 'closed' as const }]]),
+      });
+      expect(tickets.get(2)!.foreignBlockers).toEqual([{ reference: 'example-org/other#12', state: 'closed' }]);
+      // An issue URL of this repository is a local edge, like `#4`.
+      expect(tickets.get(3)!.openBlockers).toEqual([4]);
+      expect(frontierOf(tickets).readyTasks.map((t) => t.number).sort()).toEqual([1, 2]);
+    });
+  });
+
+  it('reads a native blocker in another repository as foreign, from the census and the REST fallback', () => {
+    withOwn(() => {
+      const raw = [
+        issue(1, 'graphql native', '## What to build\n\nIt.\n'),
+        issue(2, 'rest native', '## What to build\n\nIt.\n'),
+        issue(12, 'local twelve', '## What to build\n\nIt.\n'),
+      ];
+      const tickets = buildTickets(
+        raw,
+        [[], [{ number: 12, state: 'open', repo: 'example-org/other' }], []],
+        new Set(),
+        [],
+        new Map(),
+        { foreignNatives: [[{ repo: 'example-org/other', number: 12, state: 'open' }], [], []] },
+      );
+      for (const n of [1, 2]) {
+        expect(tickets.get(n)!.openBlockers).toEqual([]);
+        expect(tickets.get(n)!.foreignBlockers).toEqual([{ reference: 'example-org/other#12', state: 'open' }]);
+      }
+      expect(frontierOf(tickets).readyTasks.map((t) => t.number)).toEqual([12]);
+    });
+  });
+
+  it('tags a REST blocker row in another repository with its repo, and only that row', () => {
+    withOwn(() => {
+      expect(
+        restBlockerRefs([
+          { number: 4, state: 'OPEN', repository_url: 'https://api.github.com/repos/Acme/Widgets' },
+          { number: 12, state: 'open', repository_url: 'https://api.github.com/repos/example-org/other' },
+          { number: 5, state: 'closed' },
+        ]),
+      ).toEqual([
+        { number: 4, state: 'open' },
+        { number: 12, state: 'open', repo: 'example-org/other' },
+        { number: 5, state: 'closed' },
+      ]);
+    });
+    // No own repository known: every row is local, as before #577.
+    expect(restBlockerRefs([{ number: 12, state: 'open', repository_url: 'https://api.github.com/repos/example-org/other' }])).toEqual([
+      { number: 12, state: 'open' },
+    ]);
+  });
+
+  it('keeps a ticket blocked on an unreadable foreign ref, whatever the reason, and never on no evidence', () => {
+    withOwn(() => {
+      const raw = [
+        issue(1, 'hidden', '## Blocked by\n\n- example-org/private#1\n'),
+        issue(2, 'flaky', '## Blocked by\n\n- example-org/flaky#2\n'),
+        issue(3, 'never read', '## Blocked by\n\n- example-org/unasked#3\n'),
+        issue(4, 'closed one', '## Blocked by\n\n- example-org/other#4\n'),
+      ];
+      const tickets = buildTickets(raw, raw.map(() => []), new Set(), [], new Map(), {
+        // One batched response: one alias errored, another read closed.
+        foreignStates: new Map([
+          ['example-org/private#1', { state: 'unreadable' as const, reason: 'not found or no access' }],
+          ['example-org/flaky#2', { state: 'unreadable' as const, reason: 'read failed' }],
+          ['example-org/other#4', { state: 'closed' as const }],
+        ]),
+      });
+      expect(tickets.get(1)!.foreignBlockers).toEqual([
+        { reference: 'example-org/private#1', state: 'unreadable', reason: 'not found or no access' },
+      ]);
+      expect(tickets.get(3)!.foreignBlockers).toEqual([
+        { reference: 'example-org/unasked#3', state: 'unreadable', reason: 'read failed' },
+      ]);
+      const frontier = frontierOf(tickets);
+      expect(frontier.readyTasks.map((t) => t.number)).toEqual([4]);
+      expect(frontier.blocked.map((t) => t.number).sort()).toEqual([1, 2, 3]);
     });
   });
 });
@@ -3889,6 +4032,81 @@ describe('readFrontierInputs', () => {
     return `HTTP/2.0 200 OK\nX-Ratelimit-Remaining: 4000\n\n${JSON.stringify(body)}`;
   }
 
+  describe('foreign blockers (#577)', () => {
+    const isForeignRead = (args: string[]): boolean =>
+      args[1] === 'graphql' && args.some((arg) => arg.startsWith('query=query {'));
+
+    const census = (
+      raw: RawIssue[],
+      foreign: (args: string[]) => Promise<string>,
+    ): { calls: string[][]; read: Promise<Awaited<ReturnType<typeof readFrontierInputs>>> } => {
+      const calls: string[][] = [];
+      const read = readFrontierInputs({
+        gh: async (args) => {
+          calls.push(args);
+          if (isForeignRead(args)) return foreign(args);
+          if (args[0] === 'api') return page(raw.map((r) => ({ raw: r })));
+          return '[]';
+        },
+        nativeBlockers: async () => [],
+      });
+      return { calls, read };
+    };
+
+    const withOwn = async <T>(run: () => Promise<T>): Promise<T> => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      useOwnRepository('acme/widgets');
+      try {
+        return await run();
+      } finally {
+        useOwnRepository(null);
+        error.mockRestore();
+      }
+    };
+
+    it('reads every foreign ref of the pass in one batched request, and none when there is none', async () => {
+      await withOwn(async () => {
+        const raw = [
+          issue(1, 'a', '## Blocked by\n\n- example-org/other#12\n- example-org/third#3\n'),
+          issue(2, 'b', '## Blocked by\n\n- https://github.com/example-org/other/issues/12\n'),
+        ];
+        const { calls, read } = census(raw, async () =>
+          `HTTP/2.0 200 OK\n\n${JSON.stringify({ data: { f0: { issueOrPullRequest: { state: 'CLOSED' } }, f1: { issueOrPullRequest: { state: 'OPEN' } } } })}`,
+        );
+        const inputs = await read;
+        expect(calls.filter(isForeignRead)).toHaveLength(1);
+        expect(inputs.foreignStates.get('example-org/other#12')).toEqual({ state: 'closed' });
+        expect(inputs.foreignStates.get('example-org/third#3')).toEqual({ state: 'open' });
+
+        const none = census([issue(3, 'plain', '## Blocked by\n\n- #1\n')], async () => {
+          throw new Error('no foreign read expected');
+        });
+        expect((await none.read).foreignStates.size).toBe(0);
+        expect(none.calls.filter(isForeignRead)).toHaveLength(0);
+      });
+    });
+
+    it('marks every foreign ref read failed when the whole batch fails, and the census completes', async () => {
+      await withOwn(async () => {
+        const raw = [
+          issue(1, 'a', '## Blocked by\n\n- example-org/other#12\n'),
+          issue(2, 'b', '## Blocked by\n\n- example-org/third#3\n'),
+        ];
+        const { read } = census(raw, async () => {
+          throw new Error('gh: API rate limit exceeded (HTTP 403)');
+        });
+        const inputs = await read;
+        expect(inputs.raw.map((r) => r.number)).toEqual([1, 2]);
+        expect([...inputs.foreignStates.values()]).toEqual([
+          { state: 'unreadable', reason: 'read failed' },
+          { state: 'unreadable', reason: 'read failed' },
+        ]);
+        const tickets = buildTickets(inputs.raw, inputs.natives, new Set(), [], new Map(), inputs);
+        expect(classify(tickets, [], {}).readyTasks).toEqual([]);
+      });
+    });
+  });
+
   it('asks for the author and the tail of each thread in the same census call', async () => {
     // The triager's exclusions need both, and a second request per issue would
     // make its poll cost more than a coder's — which is the one thing #143 said
@@ -3947,7 +4165,16 @@ describe('readFrontierInputs', () => {
     closed.resolve(JSON.stringify(closedIssues));
     prs.resolve(JSON.stringify(openPrs));
     const inputs = await result;
-    expect(inputs).toEqual({ raw, closed: closedIssues, openPrs, natives: expectedNatives, openCensusCut: false });
+    expect(inputs).toEqual({
+      raw,
+      closed: closedIssues,
+      openPrs,
+      natives: expectedNatives,
+      // No foreign ref anywhere: no foreign blocker and no foreign read (#577).
+      foreignNatives: raw.map(() => []),
+      foreignStates: new Map(),
+      openCensusCut: false,
+    });
     // Four calls for ten tickets, and no per-ticket dependency read at all.
     expect(commands).toHaveLength(4);
     expect(nativeCalls).toEqual([]);
