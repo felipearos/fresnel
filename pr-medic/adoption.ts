@@ -22,6 +22,7 @@ import {
   withLeaseStoreLockWaiting,
   writeLeaseStore,
 } from "../claims/claim-lease";
+import { storePathFromGit } from "../ci-doctor/store";
 import { formatDuration } from "../loop/gate-runner";
 import type { UnattendedLoop } from "../loop/loop-state";
 
@@ -245,6 +246,13 @@ export function pickOrphan<T extends { number: number; labels?: { name: string }
  * The comments.
  * ----------------------------------------------------------------------- */
 
+/**
+ * The machine-wide lock a medic claims a pull request under. The hand-off sweep
+ * (`claims/merge-handoff.ts`) takes it too before it gives a pull request back
+ * to its loop, so a claim and a return never cross.
+ */
+export const medicClaimLockPath = (root: string): string => join(dirname(storePathFromGit(root)), "pr-medic-claim.lock");
+
 /** Same shape as `case.ts`'s marker, so one search finds every medic comment. */
 export const adoptionMarker = (verb: "adopt" | "handback", loop: string, head: string): string =>
   `<!-- pr-medic:${verb} ${loop} ${head} -->`;
@@ -267,6 +275,20 @@ export function adoptComment({ medic, owner, stopKind, downSince, nowMs, head }:
     `**${medic}** is adopting this pull request from **${owner}**, which has been down ${down} (${why}).`,
     "",
     `${medic} will work to get it green, but never merges it, and hands it back if ${owner} returns.`,
+    "",
+    adoptionMarker("adopt", medic, head),
+  ].join("\n");
+}
+
+/**
+ * As `adoptComment`, for a pull request its loop handed to the merge queue
+ * (`merge-rescue`): the owner is not down, it is on another ticket.
+ */
+export function rescueComment({ medic, owner, reason, head }: { medic: string; owner: string; reason: string; head: string }): string {
+  return [
+    `**${medic}** is taking this pull request (${reason}). **${owner}** handed it to the merge queue and is on another ticket.`,
+    "",
+    `${medic} will work to get it green, but never merges or enqueues it: once a new head is green it goes back in the queue by itself.`,
     "",
     adoptionMarker("adopt", medic, head),
   ].join("\n");
