@@ -169,6 +169,7 @@ function Field({
   error: string | undefined;
   onChange: (value: string) => void;
 }) {
+  const hintId = `${id}-hint`;
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
@@ -180,9 +181,10 @@ function Field({
         value={value}
         placeholder={placeholder}
         aria-invalid={error !== undefined}
+        aria-describedby={hintId}
         onChange={(event) => onChange(event.target.value)}
       />
-      <p className={cn("text-xs", error ? "text-status-bad" : "text-muted-foreground")}>{error ?? hint}</p>
+      <p id={hintId} className={cn("text-xs", error ? "text-status-bad" : "text-muted-foreground")}>{error ?? hint}</p>
     </div>
   );
 }

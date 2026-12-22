@@ -807,6 +807,7 @@ function Login({ onDone }: { onDone: () => void }) {
             type="password"
             autoComplete="current-password"
             autoFocus
+            aria-label="Contraseña"
             aria-invalid={problem !== null}
             aria-describedby={problem === null ? undefined : "login-problem"}
             value={password}

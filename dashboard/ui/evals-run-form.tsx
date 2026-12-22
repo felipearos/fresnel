@@ -415,7 +415,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
                 <div key={index} className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[8rem_1fr_10rem_auto]">
                   <Field label="Family" problem={judgeIssues[index]?.runner}>
                     <Select value={judge.runner} onValueChange={(runner) => setJudge(index, { runner })}>
-                      <SelectTrigger aria-label="Judge family" aria-invalid={judgeIssues[index]?.runner !== undefined}><SelectValue /></SelectTrigger>
+                      <SelectTrigger aria-invalid={judgeIssues[index]?.runner !== undefined}><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {judgeFamilies(judgeRunners, judge.runner).map((family) => <SelectItem key={family.value} value={family.value}>{family.label}</SelectItem>)}
                       </SelectContent>

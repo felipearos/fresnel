@@ -46,11 +46,12 @@ function TextField({
   onChange: (value: string) => void;
 }) {
   const shown = touched ? error : undefined;
+  const hintId = `${id}-hint`;
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Input id={id} className="font-mono" value={value} placeholder={placeholder} aria-invalid={shown !== undefined} onChange={(event) => onChange(event.target.value)} />
-      <p className={cn("text-xs", shown ? "text-status-bad" : "text-muted-foreground")}>{shown ?? hint}</p>
+      <Input id={id} className="font-mono" value={value} placeholder={placeholder} aria-invalid={shown !== undefined} aria-describedby={hintId} onChange={(event) => onChange(event.target.value)} />
+      <p id={hintId} className={cn("text-xs", shown ? "text-status-bad" : "text-muted-foreground")}>{shown ?? hint}</p>
     </div>
   );
 }
