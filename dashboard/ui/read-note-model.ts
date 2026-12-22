@@ -7,15 +7,17 @@ import type { Read } from "./query-reads";
 
 /**
  * Null when there is nothing to add: the read is fine, or it failed with
- * nothing to keep and the panel shows the error alone. `kept`: the panel still
- * draws the answer of another filter or page, whose age this read cannot say.
+ * nothing to keep and the panel shows the error alone. `last`: the read whose
+ * answer the panel still draws while `read`, a new filter or page, has none of
+ * its own. Its line stays until `read` settles, since nothing has answered yet.
  */
-export function readNote(read: Read<unknown>, time: (at: Date) => string, kept = false): string | null {
-  if (read.state !== "error") return null;
+export function readNote(read: Read<unknown>, time: (at: Date) => string, last: Read<unknown> | null = null): string | null {
+  if (read.state === "loading") return last === null ? null : readNote(last, time);
+  if (read.state === "ready") return null;
   if (read.data === null) {
-    return kept ? `This filter or page could not be loaded: ${read.message}. Showing the last answer.` : null;
+    return last === null ? null : `This filter or page could not be loaded: ${read.message}. Showing the last answer.`;
   }
-  // A remote snapshot is as old as the machine's push, not as our fetch of it: the header stamp's rule.
-  const from = read.snapshotAt ?? read.at;
-  return `Stale${from === undefined ? "" : ` since ${time(from)}`}; the latest read failed: ${read.message}`;
+  // When the page read it, not a remote snapshot's push time: the bridge pushes
+  // only what changed, so a quiet feed's push may be days older than a good read.
+  return `Stale${read.at === undefined ? "" : ` since ${time(read.at)}`}; the latest read failed: ${read.message}`;
 }

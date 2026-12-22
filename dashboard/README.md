@@ -2774,7 +2774,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   the intake page, the agents page and the labels page read through these named reads too, so a
   failed refresh keeps their last data on screen; none polls on its own.
   The notification, history and usage panels also draw a line above that data
-  (`ui/read-note-model.ts`) with the reason and the last good read's time.
+  (`ui/read-note.tsx`, worded by `ui/read-note-model.ts`) with the reason and
+  the last good read's time; when a new filter or page of the overview's
+  notifications fails, it says that instead, over the last answer.
   The factory floor reads every project's overview as `floorRead` (15 s,
   through `useDashboards`, one Query-layer entry per project), on the same
   URL as `useDashboard`, so the current project costs one request per tick

@@ -997,10 +997,10 @@ function UsagePage({ repoUrls, navigate }: { repoUrls: Record<string, string | n
   const report = usage.data;
   if (report !== null) {
     return (
-      <>
+      <div className="space-y-3">
         <ReadNote read={usage} />
         <UsageOverview report={report} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />
-      </>
+      </div>
     );
   }
   if (usage.state !== "error") return null;

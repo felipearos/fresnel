@@ -40,6 +40,7 @@ import { RELAY_QUEUED } from "./remote-model";
 import { IssueLink } from "./label";
 import { SkeletonRows } from "./loading";
 import { FacetSelect, FilterChips, Pager, SearchBox } from "./pager";
+import { dataOf } from "./full-lists-model";
 import type { Read } from "./query-reads";
 import { ReadNote } from "./read-note";
 import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, type Polled } from "./use-reads";
@@ -351,9 +352,10 @@ export function NotificationsOverview({
   const { read, data: fresh, error, reload } = recordOf(useNotifications(alertPageQuery(filter, at)));
   // A new filter or page is a new URL, which starts out loading: keep drawing
   // the last answer until it lands, so the list does not blink back to placeholders.
-  const last = useRef<NotificationsView | null>(null);
-  if (fresh !== null) last.current = fresh;
-  const data = fresh ?? last.current;
+  // The whole read, not only its data, so its stale line stays with it.
+  const last = useRef<Read<NotificationsView> | null>(null);
+  if (fresh !== null) last.current = read;
+  const data = last.current === null ? null : dataOf(last.current);
   const unreadable = data?.loops.filter((feed) => feed.problem?.kind === "unreadable") ?? [];
 
   return (
@@ -374,7 +376,7 @@ export function NotificationsOverview({
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-3 px-5">
-        <ReadNote read={read} kept={fresh === null && data !== null} />
+        <ReadNote read={read} last={last.current} />
         {data === null ? (
           error === null ? (
             <SkeletonRows count={3} />
