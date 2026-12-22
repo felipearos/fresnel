@@ -325,6 +325,7 @@ function CheckCaseForm({ row, onClose, onChanged }: { row: EvalSetRowView; onClo
       <Input
         value={form.value}
         onChange={(event) => setForm({ ...form, value: event.target.value })}
+        aria-label={form.kind === "test" ? "Test file" : "Command"}
         placeholder={form.kind === "test" ? "src/feature.test.ts" : "bun test src/feature.test.ts"}
         className="font-mono"
       />

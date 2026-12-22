@@ -258,7 +258,7 @@ export function JavSettings({
       )}
 
       <section className="space-y-3">
-        <h3 className="text-sm font-medium">Difficulty labels</h3>
+        <h3 id="jav-labels-title" className="text-sm font-medium">Difficulty labels</h3>
         <p className="text-sm text-muted-foreground">The GitHub labels your triager applies to ready-for-agent tickets.</p>
         <div className="flex flex-wrap gap-2">
           {draft.labels.length === 0 && <span className="text-sm text-muted-foreground">No labels yet.</span>}
@@ -289,7 +289,9 @@ export function JavSettings({
             value={newLabel}
             placeholder="difficulty:medium"
             className="max-w-xs font-mono"
+            aria-labelledby="jav-labels-title"
             aria-invalid={hint !== null}
+            aria-describedby={hint ? "jav-label-hint" : undefined}
             onChange={(event) => setNewLabel(event.target.value)}
           />
           <Button type="submit" size="sm" variant="outline" disabled={hint !== null || newLabel.trim() === ""}>
@@ -297,7 +299,7 @@ export function JavSettings({
             Add
           </Button>
         </form>
-        {hint && <p className="text-xs text-status-bad">{hint}</p>}
+        {hint && <p id="jav-label-hint" className="text-xs text-status-bad">{hint}</p>}
       </section>
 
       <section className="space-y-3">

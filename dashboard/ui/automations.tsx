@@ -651,12 +651,12 @@ function AutomationDialog({
             </div>
 
             <div className="space-y-1.5">
-              <SectionLabel>Project</SectionLabel>
+              <SectionLabel htmlFor="automation-project">Project</SectionLabel>
               <Select
                 value={draft.project ?? GLOBAL_PROJECT}
                 onValueChange={(value) => set({ project: value === GLOBAL_PROJECT ? null : value })}
               >
-                <SelectTrigger className="w-full">
+                <SelectTrigger id="automation-project" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -676,9 +676,9 @@ function AutomationDialog({
             {draft.kind === "loop" ? (
               <>
                 <div className="space-y-1.5">
-                  <SectionLabel>Loop action</SectionLabel>
+                  <SectionLabel htmlFor="automation-op">Loop action</SectionLabel>
                   <Select value={draft.op} onValueChange={(value) => set({ op: value as AutomationDraft["op"] })}>
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger id="automation-op" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -700,9 +700,9 @@ function AutomationDialog({
             ) : (
               <>
                 <div className="space-y-1.5">
-                  <SectionLabel>Agent</SectionLabel>
+                  <SectionLabel htmlFor="automation-runner">Agent</SectionLabel>
                   <Select value={draft.runner} onValueChange={(value) => set({ runner: value as AutomationDraft["runner"] })}>
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger id="automation-runner" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -744,9 +744,9 @@ function AutomationDialog({
             </div>
 
             <div className="space-y-1.5">
-              <SectionLabel>Grace</SectionLabel>
+              <SectionLabel htmlFor="automation-grace">Grace</SectionLabel>
               <Select value={String(draft.graceMinutes)} onValueChange={(value) => set({ graceMinutes: Number(value) })}>
-                <SelectTrigger className="w-full">
+                <SelectTrigger id="automation-grace" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -825,9 +825,9 @@ function ScheduleFields({ schedule, onChange }: { schedule: ScheduleForm; onChan
   const clock = `${String(schedule.hour).padStart(2, "0")}:${String(schedule.minute).padStart(2, "0")}`;
   return (
     <div className="space-y-1.5">
-      <SectionLabel>Schedule</SectionLabel>
+      <SectionLabel htmlFor="automation-schedule">Schedule</SectionLabel>
       <Select value={schedule.preset} onValueChange={(value) => onChange({ preset: value as SchedulePreset })}>
-        <SelectTrigger className="w-full">
+        <SelectTrigger id="automation-schedule" className="w-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
