@@ -166,12 +166,14 @@ describe("sentinel/gate poll", () => {
 
   it("is a quiet poll with the reason when the reporter is down", async () => {
     const deps = depsOf({ ...seedOf([fresh("801")]), outage: "sentry.io answered 503" });
-    expect(await poll(deps)).toEqual({ work: false, why: "the error reporter could not be read: sentry.io answered 503" });
+    expect(await poll(deps)).toEqual({ work: false, why: "the error reporter could not be read: sentry.io answered 503", unread: { source: "Sentry", detail: "sentry.io answered 503" } });
   });
 
   it("is a quiet poll with its reason when there is no reporter", async () => {
     const deps: PollDeps = { ...depsOf(seedOf([])), reporter: { read: null, why: "no Sentry token — RALPH_SENTINEL_SENTRY_TOKEN is not set" } };
-    expect(await poll(deps)).toEqual({ work: false, why: "no Sentry token — RALPH_SENTINEL_SENTRY_TOKEN is not set" });
+    const verdict = await poll(deps);
+    expect(verdict).toEqual({ work: false, why: "no Sentry token — RALPH_SENTINEL_SENTRY_TOKEN is not set", unread: { source: "Sentry", detail: "no Sentry token — RALPH_SENTINEL_SENTRY_TOKEN is not set" } });
+    expect(answerOf(verdict)).toMatchObject({ kind: "idle", unread: { source: "Sentry" } });
   });
 
   it("turns a store it cannot write into a quiet poll, never a throw", async () => {

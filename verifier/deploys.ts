@@ -15,7 +15,10 @@ import { CALL_TIMEOUT_MS, type Fetch } from "./credentials";
 export type LandedDeploy =
   | { kind: "landed"; id: string; url: string | null; deployedAt: string }
   | { kind: "pending"; why: string }
-  | { kind: "unavailable"; why: string };
+  // `unplaced`: the source was read, but cannot say about this one merge.
+  // Without it the source itself failed, which counts towards the blind-gate
+  // alert (#634).
+  | { kind: "unavailable"; why: string; unplaced?: true };
 
 export type DeploySourceReader = (mergeCommit: string, mergedAt: string) => Promise<LandedDeploy>;
 
@@ -104,7 +107,7 @@ export function vercelLandedDeploy(
         has = null;
       }
       // Skipping an undecidable candidate could pick a later deploy and time check-ins wrongly.
-      if (has === null) return { kind: "unavailable", why: `could not tell whether deploy ${d.uid} (${d.sha.slice(0, 12)}) contains ${mergeCommit.slice(0, 12)}` };
+      if (has === null) return { kind: "unavailable", unplaced: true, why: `could not tell whether deploy ${d.uid} (${d.sha.slice(0, 12)}) contains ${mergeCommit.slice(0, 12)}` };
       if (has) return { kind: "landed", id: d.uid, url: d.url, deployedAt: new Date(d.deployedAt).toISOString() };
     }
     return { kind: "pending", why: `no READY production deploy of ${project} since ${mergedAt} contains ${mergeCommit.slice(0, 12)}` };
@@ -211,7 +214,7 @@ export function netlifyLandedDeploy(
       const oldest = Math.min(...body.map(netlifyTime).filter(Number.isFinite));
       if (oldest < since) break;
       if (page >= NETLIFY_DEPLOY_PAGES) {
-        return { kind: "unavailable", why: `more than ${NETLIFY_DEPLOY_PAGES * DEPLOY_PAGE} Netlify deploys of ${site} since ${mergedAt}; the earliest carrying ${mergeCommit.slice(0, 12)} cannot be told` };
+        return { kind: "unavailable", unplaced: true, why: `more than ${NETLIFY_DEPLOY_PAGES * DEPLOY_PAGE} Netlify deploys of ${site} since ${mergedAt}; the earliest carrying ${mergeCommit.slice(0, 12)} cannot be told` };
       }
     }
 
@@ -225,7 +228,7 @@ export function netlifyLandedDeploy(
         has = null;
       }
       // Skipping an undecidable candidate could pick a later deploy and time check-ins wrongly.
-      if (has === null) return { kind: "unavailable", why: `could not tell whether Netlify deploy ${d.id} (${d.sha.slice(0, 12)}) contains ${mergeCommit.slice(0, 12)}` };
+      if (has === null) return { kind: "unavailable", unplaced: true, why: `could not tell whether Netlify deploy ${d.id} (${d.sha.slice(0, 12)}) contains ${mergeCommit.slice(0, 12)}` };
       if (has) return { kind: "landed", id: d.id, url: d.url, deployedAt: new Date(d.deployedAt).toISOString() };
     }
     return { kind: "pending", why: `no production deploy of Netlify site ${site} published since ${mergedAt} contains ${mergeCommit.slice(0, 12)}` };
@@ -329,7 +332,7 @@ export function githubLandedDeploy(
       const oldest = Math.min(...listed.body.map((item: { created_at?: unknown } | null) => Date.parse(String(item?.created_at))).filter(Number.isFinite));
       if (oldest < since) break;
       if (page >= GITHUB_DEPLOY_PAGES) {
-        return { kind: "unavailable", why: `more than ${GITHUB_DEPLOY_PAGES * DEPLOY_PAGE} GitHub deployments since ${mergedAt}; the earliest carrying ${mergeCommit.slice(0, 12)} cannot be told` };
+        return { kind: "unavailable", unplaced: true, why: `more than ${GITHUB_DEPLOY_PAGES * DEPLOY_PAGE} GitHub deployments since ${mergedAt}; the earliest carrying ${mergeCommit.slice(0, 12)} cannot be told` };
       }
     }
 
@@ -360,7 +363,7 @@ export function githubLandedDeploy(
         has = null;
       }
       // Skipping an undecidable candidate could pick a later deployment and time check-ins wrongly.
-      if (has === null) return { kind: "unavailable", why: `could not tell whether GitHub deployment ${d.id} (${d.sha.slice(0, 12)}) contains ${mergeCommit.slice(0, 12)}` };
+      if (has === null) return { kind: "unavailable", unplaced: true, why: `could not tell whether GitHub deployment ${d.id} (${d.sha.slice(0, 12)}) contains ${mergeCommit.slice(0, 12)}` };
       if (has) best = { id: d.id, url: live.url, liveAt: live.at };
     }
     if (best !== null) return { kind: "landed", id: String(best.id), url: best.url, deployedAt: new Date(best.liveAt).toISOString() };

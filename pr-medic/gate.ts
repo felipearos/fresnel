@@ -64,7 +64,8 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { matchesGlob } from "../executor-guard/diff-guard";
-import { classifyRateLimit } from "../frontier/github-rate-limit";
+import { classifyRateLimit, unreadOf } from "../frontier/github-rate-limit";
+import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
 import { withClaimLock } from "../frontier/next-tasks";
 import { gateMain, realWorld, type GateDefinition, type PollAnswer, type PollContext, type WorkFields } from "../loop/gate-runner";
 import { projectRoot } from "../loop/paths";
@@ -599,6 +600,12 @@ export interface Cached {
   prs: OperatorPr[] | null;
   /** `<pr>@<sha>` → a `known` or `unknown` verdict. A `wait` is never kept. */
   known: Record<string, KnownVerdict>;
+  /**
+   * Why the last list read made failed (#634), kept until one succeeds: the
+   * cached list goes on answering meanwhile, and a medic locked out of GitHub
+   * would otherwise look like one with no work.
+   */
+  failed?: Unread;
 }
 
 export const noCache = (): Cached => ({ prs: null, known: {} });
@@ -612,6 +619,8 @@ export interface Verdict {
   resumed?: boolean;
   rateLimited?: boolean;
   retryAfterSeconds?: number | null;
+  /** What could not be read, for the blind-gate alert (#634); "not-asked" when no read was made. */
+  unread?: Unread | "not-asked";
 }
 
 export interface Polled {
@@ -660,7 +669,7 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
   let rateLimited = false;
   let retryAfterSeconds: number | null = null;
   const retried: HeadRetryResult[] = [];
-  const next: Cached = { prs: cached.prs, known: { ...cached.known } };
+  const next: Cached = { prs: cached.prs, known: { ...cached.known }, ...(cached.failed === undefined ? {} : { failed: cached.failed }) };
 
   /** One charged call; a cadence read with an answer in hand waits for its interval. */
   const ask = async (args: string[], cadence?: Cadence, cold = false): Promise<Ran | null> => {
@@ -697,7 +706,15 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
         open.medicAdoptions = record === null ? rest : { ...rest, [rules.loop]: record };
       }
     });
-    return { verdict, cached: next, calls, retried };
+    const unread = verdict.work ? undefined : listUnread();
+    return { verdict: unread === undefined ? verdict : { ...verdict, unread }, cached: next, calls, retried };
+  };
+  /** A throttle remembered from an earlier poll is not a new refusal, so a poll that made no read says nothing. */
+  const listUnread = (): Unread | "not-asked" | undefined => {
+    if (next.failed !== undefined) return next.failed.throttled !== undefined && !rateLimited ? "not-asked" : next.failed;
+    // A throttled claim or view: no iteration starts on it either.
+    if (rateLimited) return unreadOf("GitHub", "", { retryAfterSeconds });
+    return next.prs === null ? "not-asked" : undefined;
   };
   const wait = (why: string): Verdict => ({ work: false, why, pr: null, reason: null });
   const throttled = (): Verdict => ({
@@ -711,7 +728,12 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
   const listed = await ask(["pr", "list", "--state", "open", "--limit", String(PR_LIST_LIMIT), "--json", PR_FIELDS], OPERATOR_PRS, cached.prs === null);
   if (listed !== null) {
     const prs = parsed<OperatorPr[]>(listed);
-    if (Array.isArray(prs)) next.prs = prs;
+    if (Array.isArray(prs)) {
+      next.prs = prs;
+      delete next.failed;
+    } else {
+      next.failed = unreadOf("GitHub", listed.ok ? "the answer was not a list" : listed.stderr || listed.stdout);
+    }
   }
   // A throttled poll starts no iteration, whatever the cache holds: the claim
   // is a GitHub write and would be the next call to be refused.
@@ -1101,7 +1123,7 @@ export function prMedicGate(options: PrMedicGateOptions): GateDefinition {
         // the jitter is what keeps medics off each other's beat.
         const message = error instanceof Error ? error.message : String(error);
         const first = message.split("\n").find((text) => text.trim() !== "")?.trim() ?? "";
-        return { kind: "idle", reason: `the poll failed: ${first}`, waitSeconds: jittered(context.intervalSeconds, random) };
+        return { kind: "idle", reason: `the poll failed: ${first}`, waitSeconds: jittered(context.intervalSeconds, random), unread: { source: UNNAMED_SOURCE, detail: message } };
       }
       cached = polled.cached;
       const retries = polled.retried.map(retryLine);
@@ -1130,7 +1152,7 @@ export function prMedicGate(options: PrMedicGateOptions): GateDefinition {
         verdict.rateLimited === true
           ? throttleWaitSeconds(verdict.retryAfterSeconds ?? null)
           : jittered(context.intervalSeconds, random);
-      return { kind: "idle", reason: verdict.why, waitSeconds, lines };
+      return { kind: "idle", reason: verdict.why, waitSeconds, lines, ...(verdict.unread === undefined ? {} : { unread: verdict.unread }) };
     },
   };
 }

@@ -288,7 +288,8 @@ describe("handover", () => {
       rules: rules(), repo: "example-org/acme-app", storePath: h.storePath, now: () => T0,
       holder: { run: "r", loop: "l" }, gh: async () => { throw new Error("gh: HTTP 502"); },
     });
-    expect(verdict).toEqual({ work: false, why: "could not list open pull requests: gh: HTTP 502" });
+    expect(verdict).toEqual({ work: false, why: "could not list open pull requests: gh: HTTP 502", unread: { source: "GitHub", detail: "gh: HTTP 502" } });
+    expect(answerOf(verdict)).toMatchObject({ kind: "idle", unread: { source: "GitHub" } });
   });
 });
 

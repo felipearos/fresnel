@@ -709,6 +709,7 @@ function feedOf(spec: LoopSpec, minutesAgo: (minutes: number) => string, ahead: 
       break;
     case "doc":
       rows.push(
+        alert(30, "gate-blind", "doc cannot read Buildkite", "ci-doctor-gate has not been able to read Buildkite since 09:12, over 1h00m: it answered with a server error. The loop keeps waiting and asking.", "high", null, slack),
         alert(95, "ci-incident", "The CI agents are not picking up jobs", "3 builds have waited 20 minutes for an agent; this is infrastructure, not a test.", "high", null, slack),
         alert(60, "gate-broken", "The lint gate is broken on main", "bun run lint exits 127 on a clean checkout of main: oxlint is not installed in the image.", "high", null),
         alert(1300, "loop-restart-capped", "doc was restarted 3 times in an hour", "the reconciler stopped restarting it; look at why it keeps dying.", "high", null),

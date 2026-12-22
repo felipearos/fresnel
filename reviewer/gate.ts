@@ -45,6 +45,8 @@
  *   reviewer/gate.ts <poll-seconds>  wait until a head is due, then exit 0
  *   reviewer/gate.ts --once          one poll; 0 work, 1 none
  */
+import { unreadOf } from "../frontier/github-rate-limit";
+import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
 import { formatDuration, gateMain, pollSeconds, realWorld, type PollAnswer, type WorkFields } from "../loop/gate-runner";
 import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
 import { projectRoot } from "../loop/paths";
@@ -92,6 +94,8 @@ export interface Verdict {
    * parsing them back out of the case text.
    */
   fields?: { pr: number; head: string };
+  /** What could not be read, for the blind-gate alert (#634). */
+  unread?: Unread;
 }
 
 /** `gh`, with an optional stdin; rejects on a non-zero exit. */
@@ -205,7 +209,8 @@ export async function poll(deps: PollDeps): Promise<Verdict> {
   try {
     return await pollOnce(deps);
   } catch (error) {
-    return { work: false, why: `the poll failed: ${firstLine((error as Error)?.message ?? String(error))}` };
+    const detail = (error as Error)?.message ?? String(error);
+    return { work: false, why: `the poll failed: ${firstLine(detail)}`, unread: unreadOf(UNNAMED_SOURCE, detail) };
   }
 }
 
@@ -224,7 +229,8 @@ async function pollOnce(deps: PollDeps): Promise<Verdict> {
     pulls = JSON.parse(out) as ListedPull[];
     if (!Array.isArray(pulls)) throw new Error("not a list");
   } catch (error) {
-    return { work: false, why: `could not list open pull requests: ${firstLine((error as Error)?.message ?? String(error))}` };
+    const detail = (error as Error)?.message ?? String(error);
+    return { work: false, why: `could not list open pull requests: ${firstLine(detail)}`, unread: unreadOf("GitHub", detail) };
   }
 
   const now = deps.now();
@@ -504,7 +510,7 @@ export const DEFAULT_POLL_SECONDS = roleDescriptor("reviewer").pollSeconds;
  * supervisor's backoff must not watch it as this loop's own.
  */
 export function answerOf(verdict: Verdict): PollAnswer {
-  if (!verdict.work) return { kind: "idle", reason: verdict.why };
+  if (!verdict.work) return { kind: "idle", reason: verdict.why, ...(verdict.unread === undefined ? {} : { unread: verdict.unread }) };
   if (verdict.fields === undefined) return { kind: "work", case: verdict.why };
   const fields: WorkFields = { intake: { pr: String(verdict.fields.pr), head: verdict.fields.head } };
   return { kind: "work", case: verdict.why, fields };
