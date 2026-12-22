@@ -239,7 +239,7 @@ RALPH_LOOP_NAME=<name> bun ~/ralph/loop/preflight.ts
 RALPH_LOOP_NAME=<name> bun ~/ralph/frontier/frontier-gate.ts --once
 \`\`\`
 
-Which model and runner each stage uses is in ~/ralph/models/models.json. Don't change it unless I ask; \`bun ~/ralph/lineup/server.ts\` serves the editor for it.
+Which model and runner each stage uses is in ~/ralph/models/models.json. Don't change it unless I ask; \`bun ~/ralph/lineup/server.ts <project>\` serves the editor for it on http://127.0.0.1:8796. <project> is the project's id: RALPH_PROJECT_ID when it is set, else the directory name of the repo's main checkout in lowercase, as the dashboard lists it.
 `,
   ),
 };

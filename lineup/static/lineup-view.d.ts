@@ -82,8 +82,11 @@ export class LineupHttpError extends Error {
   readonly kind: string;
 }
 
+export function editorTitle(project?: string): string;
+
 export interface Selector {
   root?: string;
+  project?: string;
   loop?: string;
 }
 

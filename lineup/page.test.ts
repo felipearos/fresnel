@@ -12,6 +12,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { editorTitle } from "./static/lineup-view.js";
+
 const STATIC = join(__dirname, "static");
 const page = readFileSync(join(STATIC, "index.html"), "utf8");
 const view = readFileSync(join(STATIC, "lineup-view.js"), "utf8");
@@ -54,6 +56,21 @@ describe("no capability map or alias list is hardcoded", () => {
     expect(view).toMatch(/schema\.agentToolStages/);
     expect(view).toMatch(/schema\.modelId\.pattern/);
     expect(view).toMatch(/schema\.modelId\.providerPrefix/);
+  });
+});
+
+describe("the project the page edits", () => {
+  it("is named in the heading and the tab title from the server's own answer", () => {
+    expect(page).toContain('<h1 id="title">');
+    expect(page).toContain('$("title").textContent = document.title = editorTitle(read.project);');
+    expect(editorTitle("acme-web")).toBe("Ralph lineup editor · acme-web");
+    expect(editorTitle()).toBe("Ralph lineup editor");
+  });
+
+  it("goes with every lineup request, so a restarted server cannot take the save for another project", () => {
+    const calls = [...page.matchAll(/client\.(read|preview|edit|save)\(\{([\s\S]*?)\}\)/g)];
+    expect(calls.map((call) => call[1]).sort()).toEqual(["edit", "preview", "read", "save"]);
+    for (const call of calls) expect(call[2], call[1]).toContain("project: state.project");
   });
 });
 

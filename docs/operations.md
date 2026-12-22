@@ -3398,8 +3398,13 @@ in. Details: `dashboard/README.md`.
 ### Lineup editor
 
 ```bash
-bun ~/ralph/lineup/server.ts             # http://127.0.0.1:8792
+bun ~/ralph/lineup/server.ts <project>   # http://127.0.0.1:8796
 ```
+
+`<project>` is the project's id: `RALPH_PROJECT_ID` when that is set, else the
+directory name of the repo's main checkout, in lowercase, as the dashboard lists
+it. `RALPH_LINEUP_PROJECT` can name it instead. With neither, the editor does not
+start; it prints the ids `models.json` has blocks for.
 
 The local-only lineup editor page and its HTTP adapter: edit each loop's
 stages — one project's keys at a time — from a form constrained by the runtime schema, preview the resolved
