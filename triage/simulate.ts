@@ -299,7 +299,8 @@ function newlyMalformed(before: Frontier, after: Frontier): string[] {
  * reads GitHub, not the plan: between two writes it will happily offer a coder
  * a spec that has stopped being one, or a child created without its acceptance
  * criteria. So each prefix of `orderOps` is substituted and classified,
- * and a prefix that offers either is a refusal.
+ * and a prefix that offers either is a refusal, unless the tree was in that
+ * state before the plan and the plan did not add to it (#601).
  *
  * It is a simulation of the WRITE ORDER, not of GitHub: a real apply can also
  * stop partway, and a prefix is exactly what it leaves behind when it does.
@@ -318,7 +319,8 @@ export function stepwiseRefusals(
   const refusals: string[] = [];
   const initial = frontierOf(census);
   const start = "error" in initial ? null : initial.frontier;
-  const known = new Set([...census.raw, ...census.closed].map((issue) => issue.number));
+  // Whatever is not here the plan created: `substituteOps` numbers new issues above the census.
+  const existing = new Set([...census.raw, ...census.closed].map((issue) => issue.number));
   // Through the LAST write, not up to it: a plan whose children never name the
   // parent leaves the original offerable at the end too, and that final state
   // is one the endpoint checks — which ask about specs and trees — do not see.
@@ -340,16 +342,20 @@ export function stepwiseRefusals(
       // not `ungroupedTrees`: a tree whose only ungrouped child is out of every
       // loop's reach offers its siblings by design, and refusing on it would
       // refuse every split plan in the backlog. For the same reason a tree that
-      // was collapsed before the plan is skipped, unless the plan splits it or
-      // adds to it. The added child need not be the one on offer: a collapsed
-      // tree offers one ticket, and an older sibling can be ahead of it.
+      // was collapsed before the plan is skipped, unless the plan splits it,
+      // created the ticket on offer, or gave the tree another ungrouped child.
+      // That child need not be the one on offer: a collapsed tree offers one
+      // ticket, and an older sibling can be ahead of it.
       const tree = ready.parent ?? ready.number;
       const ungrouped = partial.frontier.collapsedTrees.get(tree);
-      const plansOwn =
-        !start?.collapsedTrees.has(tree) ||
-        tree === plan.unit ||
-        [ready.number, ...(ungrouped ?? [])].some((number) => !known.has(number));
-      if (ungrouped !== undefined && plansOwn) {
+      const already = start?.collapsedTrees.get(tree);
+      if (
+        ungrouped !== undefined &&
+        (already === undefined ||
+          tree === plan.unit ||
+          !existing.has(ready.number) ||
+          ungrouped.some((number) => !already.includes(number)))
+      ) {
         refusals.push(
           `after ${taken} of ${steps.length} writes the frontier would offer #${ready.number}, whose tree is not yet annotated`,
         );

@@ -3666,7 +3666,7 @@ The tool is the one place the rules live:
   first one. That step-by-step check ignores a tree that was already collapsed
   before the plan, so one unannotated spec does not refuse every split. It still
   refuses when that tree is the unit's own, when the ticket offered is one the
-  plan creates, or when the plan adds an ungrouped child to the tree.
+  plan creates, or when the plan gives the tree another ungrouped child.
 - **Order.** Children are created without `ready-for-agent`, the parent is
   demoted, structure and difficulty land, then the children are promoted, then
   the comment, then any close. Within the structure step, dropped native edges

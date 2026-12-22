@@ -377,6 +377,15 @@ describe("stepwiseRefusals — the frontier after every single write", () => {
     expect(refusals.join(" ")).toContain("offer #601, whose tree is not yet annotated");
   });
 
+  it("refuses an existing ungrouped ticket moved into another collapsed tree", () => {
+    const start = besideCollapsed(["ready-for-agent"], ["needs-triage"]);
+    start.raw.push(issue(700, "Work.\n", ["ready-for-agent"]));
+    start.natives.push([]);
+    const move: TriageOp = { op: "set-section", opId: "s1", issue: 700, heading: "Parent", mode: "replace", body: "#600" };
+    const refusals = stepwiseRefusals(start, plan([child("a", 500, "cli"), move], { unit: 500 }));
+    expect(refusals.join(" ")).toContain("offer #601, whose tree is not yet annotated");
+  });
+
   it("refuses, at its step, a plan that collapses a tree that was complete", () => {
     expect(startOf(census()).collapsed).toEqual([]);
     const refusals = stepwiseRefusals(census(), plan([child("a", 100)], { unit: 500 }));
