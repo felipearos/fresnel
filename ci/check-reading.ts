@@ -329,8 +329,8 @@ export function parseRestSnapshot(pullRaw: string, runsRaw: string, statusRaw: s
     if (check !== null) checks.push(check);
   }
   // One page holds 100 check runs and 100 statuses; `total_count` says how
-  // many there are. A truncated page is kept for green/red, but cannot prove
-  // a required check absent.
+  // many there are. A truncated page is kept because it can prove a failure;
+  // it proves neither a pass nor a required check absent.
   const runsTotal = typeof runs.total_count === "number" ? runs.total_count : 0;
   const statusTotal = typeof status.total_count === "number" ? status.total_count : 0;
   const partial = runsTotal > runs.check_runs.length || statusTotal > status.statuses.length;
