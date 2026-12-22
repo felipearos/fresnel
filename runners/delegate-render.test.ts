@@ -31,6 +31,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { buildRedactor, classify, loadSignalConfig } from './runner-failure';
 import { STAGES } from '../models/models';
+import { ESCAPED_VALUES, SECRET_SAMPLES } from '../test-support/secret-samples';
 import { subprocessSuite } from '../test-support/test-timeouts';
 
 subprocessSuite('runs delegate-render.py under python3');
@@ -52,7 +53,7 @@ interface Rendered {
 
 /** One run of the real renderer over `events`, with `env` as its environment. */
 function render(
-  events: string[],
+  events: string[] | Buffer,
   options: {
     format?: 'opencode' | 'codex' | 'claude';
     env?: Record<string, string>;
@@ -70,7 +71,7 @@ function render(
     'python3',
     rendererArgs,
     {
-      input: `${events.join('\n')}\n`,
+      input: Buffer.isBuffer(events) ? events : `${events.join('\n')}\n`,
       encoding: 'utf8',
       // A cleared environment plus what the test names, so a secret in the
       // developer's own shell cannot make an assertion pass or fail.
@@ -482,6 +483,74 @@ describe('redaction on the way to the log', () => {
     });
     expect(result.stderr).toContain('NOT redacting');
     expect(result.stdout).toContain('hello');
+  });
+});
+
+describe('redaction keeps every event valid JSON', () => {
+  const text = (value: string): string => JSON.stringify({ type: 'text', part: { text: value } });
+  const textOf = (event: Record<string, unknown> | undefined): unknown => (event as { part: { text: unknown } }).part.text;
+
+  it('redacts each secret pattern at the end of a string', () => {
+    const samples = Object.entries(SECRET_SAMPLES);
+    const out = render(
+      samples.flatMap(([, secret]) => [text(`value=${secret}`), text(`first line\n${secret}`)]),
+      { stage: 'executor' },
+    );
+    expect(out.status).toBe(0);
+    expect(out.timeline).toHaveLength(samples.length * 2);
+    for (const [index, [label, secret]] of samples.entries()) {
+      expect(textOf(out.timeline[index * 2]), label).toBe(`value=[redacted:${label}]`);
+      expect(textOf(out.timeline[index * 2 + 1]), label).toBe(`first line\n[redacted:${label}]`);
+      expect(`${JSON.stringify(out.timeline)}${out.stdout}`, label).not.toContain(secret);
+    }
+  });
+
+  it('redacts an environment value that JSON has to escape', () => {
+    for (const secret of ESCAPED_VALUES) {
+      const out = render([text(`value=${secret}`), text('the report')], {
+        stage: 'executor',
+        env: { MY_SECRET_TOKEN: secret },
+      });
+      expect(out.status, secret).toBe(0);
+      expect(out.timeline.map(textOf)).toEqual(['value=[redacted:env:MY_SECRET_TOKEN]', 'the report']);
+    }
+  });
+
+  it('replaces an event it cannot redact with a placeholder and renders the next', () => {
+    const secret = '{"client":"acme-client","error":"permission denied"}';
+    const deep = `{"type":"text","part":${'{"a":'.repeat(200_000)}"acme-deep"${'}'.repeat(200_000)}}`;
+    const out = render(
+      [toolUse('c1', 'write', { status: 'error', error: JSON.parse(secret) as unknown }), deep, text('the report')],
+      { stage: 'executor', env: { MY_SECRET_TOKEN: secret } },
+    );
+    expect(out.status).toBe(0);
+    expect(out.timeline).toHaveLength(3);
+    for (const event of out.timeline.slice(0, 2)) expect(event).toMatchObject({ type: 'invalid', raw: '[redacted:event]' });
+    expect(textOf(out.timeline[2])).toBe('the report');
+    expect(out.stdout).toContain('the report');
+    expect(out.signals).toEqual([]);
+    expect(`${JSON.stringify(out.timeline)}${out.stdout}${out.stderr}`).not.toContain('acme-');
+  });
+
+  it('renders on past a bare JSON value, an unexpected shape or a lone surrogate', () => {
+    const out = render(
+      ['404', '{"type":"step_finish","part":{"tokens":{"input":"many"}}}', '{"type":"text","part":{"text":"half \\ud800 pair"}}', text('the report')],
+      { stage: 'executor' },
+    );
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain('404');
+    expect(out.stdout).toContain('half ? pair');
+    expect(out.stdout).toContain('the report');
+    expect(out.timeline).toHaveLength(4);
+    expect(out.usage.DELEGATE_TEXT).toBe('1');
+  });
+
+  it('renders on past a byte that is not UTF-8', () => {
+    const bad = Buffer.from([0x68, 0x69, 0xff, 0x0a]);
+    const out = render(Buffer.concat([bad, Buffer.from(`${text('the report')}\n`)]), { stage: 'executor' });
+    expect(out.status).toBe(0);
+    expect(out.timeline[0]).toMatchObject({ type: 'invalid', raw: 'hi?' });
+    expect(out.stdout).toContain('the report');
   });
 });
 

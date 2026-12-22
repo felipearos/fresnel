@@ -483,6 +483,87 @@ export function buildRedactor(
   };
 }
 
+/** What stands in for an event that cannot be made safe; `DROPPED_EVENT` in timeline.py is the same one. */
+const DROPPED_EVENT = JSON.stringify({ type: "invalid", raw: redactedAs("event") });
+
+/** One string literal, or one number outside any string. */
+const JSON_SCALAR = /"[^"\\]*(?:\\.[^"\\]*)*"|-?[0-9][0-9.eE+-]*/g;
+
+/**
+ * One line of a JSON event stream, redacted and still JSON, or null when the
+ * line is not an event. `redact_event` in timeline.py does the same.
+ *
+ * The strings (keys too) and numbers are redacted one at a time and in place: a
+ * pattern that runs to the next whitespace runs through the closing quote of
+ * serialized JSON, and the renderer downstream then cannot parse the line. A
+ * match left in the whole line spans several values, so all of it is dropped.
+ */
+function redactJsonLine(line: string, redactor: (text: string) => string): string | null {
+  if (!/^\s*\{/.test(line)) return null;
+  try {
+    JSON.parse(line);
+  } catch {
+    return null;
+  }
+  // Markers are masked first, or a variable whose value is a word of the marker
+  // itself ("redacted") would make every redacted text look unsafe.
+  const isClean = (text: string): boolean => {
+    const masked = text.replace(/\[redacted:[A-Za-z0-9_.:-]+\]/g, "#");
+    return redactor(masked) === masked;
+  };
+  const scalar = (literal: string): string => {
+    if (!literal.startsWith('"')) {
+      const struck = redactor(literal);
+      return struck === literal ? literal : JSON.stringify(struck);
+    }
+    const text = JSON.parse(literal) as string;
+    const struck = redactor(text);
+    const kept = struck === text ? literal : JSON.stringify(struck);
+    // The escaped form can still match where the text itself did not: a
+    // variable that holds a literal `\n`, a credential wrapped over two lines.
+    if (!kept.includes("\\") || isClean(kept.slice(1, -1))) return kept;
+    const again = `"${redactor(kept.slice(1, -1))}"`;
+    try {
+      if (typeof JSON.parse(again) === "string") return again;
+    } catch {
+      // Struck through an escape: fall through and drop the whole string.
+    }
+    return JSON.stringify(redactedAs("text"));
+  };
+  try {
+    const out = line.replace(JSON_SCALAR, scalar);
+    if (!isClean(out)) return DROPPED_EVENT;
+    JSON.parse(out);
+    return out;
+  } catch {
+    return DROPPED_EVENT;
+  }
+}
+
+/**
+ * Whole lines of a stream, redacted. Lines that are not events stay together,
+ * so a multi-line value printed as plain text is still matched as a whole.
+ */
+function redactLines(text: string, redactor: (text: string) => string): string {
+  const out: string[] = [];
+  let plain: string[] = [];
+  const flush = (): void => {
+    if (plain.length > 0) out.push(redactor(plain.join("\n")));
+    plain = [];
+  };
+  for (const line of text.split("\n")) {
+    const event = redactJsonLine(line, redactor);
+    if (event === null) {
+      plain.push(line);
+      continue;
+    }
+    flush();
+    out.push(event);
+  }
+  flush();
+  return out.join("\n");
+}
+
 /** One-shot redaction. Prefer `buildRedactor` for anything line-by-line. */
 export function redact(
   text: string,
@@ -1210,13 +1291,13 @@ function main(argv: string[]): number {
       // drained, and ignoring it lets a slow consumer turn this filter into an
       // unbounded buffer holding a whole transcript. Pause the source until it
       // drains instead.
-      if (!process.stdout.write(redactor(buffered.slice(0, cut + 1)))) {
+      if (!process.stdout.write(redactLines(buffered.slice(0, cut + 1), redactor))) {
         process.stdin.pause();
         process.stdout.once("drain", () => process.stdin.resume());
       }
     });
     process.stdin.on("end", () => {
-      if (carry) process.stdout.write(redactor(carry));
+      if (carry) process.stdout.write(redactLines(carry, redactor));
       markDone();
     });
     return 0;

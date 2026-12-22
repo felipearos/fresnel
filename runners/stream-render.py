@@ -17,7 +17,7 @@ import re
 import sys
 from typing import Any, Callable
 
-from timeline import TimelineWriter, iteration_number, received_now
+from timeline import DROPPED_EVENT, TimelineWriter, iteration_number, received_now, redact_event
 
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "runners/runner-signals.json"
@@ -170,10 +170,7 @@ class Renderer:
             handle.flush()
 
     def persist(self, event: dict[str, Any], received_at: str) -> dict[str, Any]:
-        # Redact the serialized form so JSON escaping cannot route around exact
-        # environment-value matches, then parse it back to keep real JSONL.
-        serialized = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
-        redacted_event = json.loads(self.redact(serialized))
+        redacted_event = redact_event(event, self.redact)
         if event.get("runner") == "codex":
             session = os.environ.get("RALPH_SESSION_ID", "")
             if session and all(c in "0123456789abcdefABCDEF-" for c in session):
@@ -305,10 +302,16 @@ def main(argv: list[str]) -> int:
         redact,
         int(config.get("evidenceMaxChars") or DEFAULT_EVIDENCE_MAX_CHARS),
     )
+    # A byte that is not UTF-8 must not end the stream. It is kept as it came, so
+    # an environment value holding one still matches, and replaced when written.
+    sys.stdin.reconfigure(errors="surrogateescape")
+    sys.stdout.reconfigure(errors="replace")
     for raw in sys.stdin:
         received_at = received_now()
         try:
             event = json.loads(raw)
+        except RecursionError:
+            event = dict(DROPPED_EVENT)
         except ValueError:
             # Persist malformed input structurally and redacted; never echo the
             # raw line into an error diagnostic where it could carry a secret.
@@ -316,7 +319,13 @@ def main(argv: list[str]) -> int:
             renderer.say(received_at, "event", "invalid JSON")
             continue
         if isinstance(event, dict):
-            renderer.render(event, received_at)
+            try:
+                renderer.render(event, received_at)
+            except OSError:
+                raise
+            except Exception as error:  # noqa: BLE001 - one odd event must not end the stream
+                # The type only: the message can quote the event.
+                renderer.say(received_at, "event", f"could not be rendered ({type(error).__name__})")
         else:
             renderer.persist({"type": "invalid", "value": event}, received_at)
             renderer.say(received_at, "event", "non-object JSON")
