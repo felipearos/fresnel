@@ -17,7 +17,7 @@
  */
 import { spawnSync } from "node:child_process";
 
-import { parseProjectConfig, readProjectConfigAt } from "../loop/project-config";
+import { loadProjectConfig, parseProjectConfig, readProjectConfigAt } from "../loop/project-config";
 import type { CancelProbe, CancelledBuild } from "./ci-cancelled";
 
 export type CheckState = "pass" | "fail" | "pending" | "skip";
@@ -444,12 +444,17 @@ export function readPullRequest(pr: string, repo: string | null, gh: Gh = runGh)
   return { ok: true, snapshot };
 }
 
-/** The required checks the loop started with. */
-export const requiredFromEnv = (env: NodeJS.ProcessEnv): string[] =>
-  (env.RALPH_REQUIRED_CHECKS ?? "")
-    .split("\n")
-    .map((name) => name.trim())
-    .filter(Boolean);
+/** Check names as they are compared: trimmed, with blanks dropped. */
+const checkNames = (names: readonly string[]): string[] => names.map((name) => name.trim()).filter(Boolean);
+
+/**
+ * The required checks the loop started with.
+ *
+ * Trimmed because every reader matches a check name exactly: an untrimmed name
+ * matches no check, so nothing is ever pending on it and the host lease reads a
+ * busy host as idle, the one answer that must never be wrong by accident.
+ */
+export const requiredFromEnv = (env: NodeJS.ProcessEnv): string[] => checkNames((env.RALPH_REQUIRED_CHECKS ?? "").split("\n"));
 
 const sameNames = (a: readonly string[], b: readonly string[]): boolean => {
   const left = new Set(a);
@@ -457,34 +462,73 @@ const sameNames = (a: readonly string[], b: readonly string[]): boolean => {
   return left.size === right.size && [...left].every((name) => right.has(name));
 };
 
+/** An error on one line: a strict-parse failure lists its problems on lines of their own. */
+const oneLine = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, " ").trim();
+
 /**
- * The required checks committed in `.ralph/config.json` at
- * `origin/<RALPH_BASE_BRANCH>`, read now rather than at loop startup: the list
- * the supervisor exported when it started goes stale the moment the base
- * changes `requiredChecks`, and a wait on a renamed check runs to its deadline
- * (#372). With no base branch, or a config that cannot be read or parsed, the
- * startup list stands, with one line saying why. The line starts `pr-wait:`
- * because the ship prompt sends a session to look for it. Never throws.
+ * What `requiredFromBase` last said per root and ref, without the reader's
+ * prefix. A gate polls for days and one log read asks several times, so a line
+ * is said when it changes, not on every read.
  */
-export function requiredFromBase(env: NodeJS.ProcessEnv, root: string): string[] {
+const lastSaid = new Map<string, string>();
+
+/** The list to use when the base's cannot be read, and what to call it. */
+function requiredWithoutBase(env: NodeJS.ProcessEnv, root: string): { required: string[]; source: string } {
   const fromEnv = requiredFromEnv(env);
+  if (fromEnv.length > 0) return { required: fromEnv, source: "using the loop's startup list" };
+  try {
+    return { required: checkNames(loadProjectConfig(root).requiredChecks), source: "using the project's own config" };
+  } catch {
+    return { required: [], source: "the loop has no startup list and the project's own config is unreadable, so using no list" };
+  }
+}
+
+/**
+ * The project's required checks, for every reader that needs them: the list
+ * committed in `.ralph/config.json` at `origin/<RALPH_BASE_BRANCH>`, read now
+ * rather than at loop startup. The list the supervisor exported when it started
+ * goes stale the moment the base changes `requiredChecks`, and a wait on a
+ * renamed check runs to its deadline (#372, #608). An empty list there is an
+ * answer: the base requires nothing.
+ *
+ * When the base's config cannot be read or parsed, the startup list stands, and
+ * with no startup list (a run by hand) the project's own config, with one line
+ * saying why and which. With no base branch set the same order holds, silently.
+ *
+ * `reader` starts the line, so a log says who fell back; the ship prompt sends
+ * a session to look for `pr-wait:`. Always stderr: several callers print JSON
+ * on stdout. Never throws.
+ */
+export function requiredFromBase(env: NodeJS.ProcessEnv, root: string, reader: string): string[] {
   const base = env.RALPH_BASE_BRANCH?.trim();
-  if (!base) return fromEnv;
+  if (!base) return requiredWithoutBase(env, root).required;
   const ref = `origin/${base}`;
+  const key = `${root}\0${ref}`;
+  const say = (line: string): void => {
+    if (lastSaid.get(key) === line) return;
+    lastSaid.set(key, line);
+    console.error(`${reader}: ${line}`);
+  };
   let fromBase: string[];
   try {
-    fromBase = parseProjectConfig(readProjectConfigAt(root, ref)).requiredChecks;
+    fromBase = checkNames(parseProjectConfig(readProjectConfigAt(root, ref)).requiredChecks);
   } catch (error) {
-    // One line: a strict-parse failure lists its problems on lines of their own.
-    const message = (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, " ").trim();
-    console.error(`pr-wait: cannot read requiredChecks at ${ref} (${message}); waiting on the loop's startup list`);
-    return fromEnv;
+    const { required, source } = requiredWithoutBase(env, root);
+    say(`cannot read requiredChecks at ${ref} (${oneLine(error)}); ${source}`);
+    return required;
   }
-  if (!sameNames(fromBase, fromEnv)) {
-    console.error(
-      `pr-wait: requiredChecks at ${ref} is [${fromBase.join(", ")}]; ` +
-        `the loop started with [${fromEnv.join(", ")}]; waiting on the base's list`,
+  const fromEnv = requiredFromEnv(env);
+  // A loop that started with no required checks has an empty list to differ
+  // from; a run by hand has none, so nothing changed under it.
+  if (env.RALPH_REQUIRED_CHECKS !== undefined && !sameNames(fromBase, fromEnv)) {
+    say(
+      `requiredChecks at ${ref} is [${fromBase.join(", ")}]; ` +
+        `the loop started with [${fromEnv.join(", ")}]; using the base's list`,
     );
+  } else {
+    // Nothing to say: a failure that comes back after this is news again.
+    lastSaid.delete(key);
   }
   return fromBase;
 }

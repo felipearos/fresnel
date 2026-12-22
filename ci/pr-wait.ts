@@ -15,7 +15,8 @@
  *   ci     the head commit's required checks (`requiredChecks` in the project
  *          config, read at `origin/<RALPH_BASE_BRANCH>` on every wait, #372;
  *          RALPH_REQUIRED_CHECKS, the list exported at loop startup, when that
- *          read fails) until none is pending.
+ *          read fails, and the project's own config when that is empty too)
+ *          until none is pending.
  *          Only the required ones: a merge queue posts check-runs of its own
  *          that stay pending by design, and waiting on those would wait out
  *          the deadline every time. With no list configured, every check
@@ -258,7 +259,7 @@ const USAGE =
 
 /** The list a wait judges on: `--required` when given, else the base's. */
 export function resolveRequired(options: Options, env: NodeJS.ProcessEnv, root: string): string[] {
-  return options.requiredGiven ? options.required : requiredFromBase(env, root);
+  return options.requiredGiven ? options.required : requiredFromBase(env, root, "pr-wait");
 }
 
 /** Parsed options, or the usage error as a string. */
