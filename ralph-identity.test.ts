@@ -785,6 +785,40 @@ describe('loop identity', () => {
     expect(run.stdout + run.stderr).not.toContain(token);
   });
 
+  it("hands an acting verifier's gate the Buildkite read token, by the config it fast-forwards to, and never its session (#606)", () => {
+    const verifier = (mode: string) => ({
+      ...FIXTURE_CONFIG,
+      loops: ['nova', { name: 'veri', role: 'verifier' }],
+      verifier: { productionUrl: 'https://app.example.com', deploy: { source: 'github-deployments' }, sentry: { org: 'acme', project: 'app' }, mode },
+    });
+    const start = (mode: string, base: string) => {
+      const work = scratchWorktree();
+      writeFileSync(join(work.root, '.ralph', 'config.json'), JSON.stringify(verifier(mode)));
+      writeFileSync(join(work.home, 'prompts', 'verifier.md'), 'a stub verifier prompt\n');
+      cpSync(join(HARNESS, 'verifier', 'orchestrator-settings.json'), join(work.home, 'verifier', 'orchestrator-settings.json'));
+      const run = runSupervisor(work, ['1'], {
+        RALPH_LOOP_NAME: 'veri',
+        FAKE_HEAD: 'old111',
+        FAKE_MAIN: 'new222',
+        FAKE_BASE_CONFIG: JSON.stringify(verifier(base)),
+        FAKE_BUILDKITE_SECRET: BUILDKITE_TOKEN,
+        FAKE_GATE_OUTPUT: workAnswer('verifier check-in +1h of PR #12 (#184), deploy dpl_1', {}, 'verifier-gate'),
+        FAKE_SIGIL: '<ralph>DONE</ralph>',
+      });
+      expect(run.status, run.stdout + run.stderr).toBe(0);
+      expect(run.argv.filter((l) => l.startsWith('claude buildkite='))).toEqual(['claude buildkite=']);
+      expect(run.stdout + run.stderr).not.toContain(BUILDKITE_TOKEN);
+      return run;
+    };
+    const promoted = start('observe', 'act');
+    expect(promoted.argv).toContain('gate buildkite-token=set');
+    expect(bkReads(promoted)).toHaveLength(1);
+    const demoted = start('act', 'observe');
+    expect(demoted.argv).toContain('gate buildkite-token=unset');
+    expect(bkReads(demoted)).toEqual([]);
+    expect(demoted.stdout).not.toContain('RALPH_BUILDKITE_READ_TOKEN');
+  });
+
   it('reads a secret the scope does not hold exactly once', () => {
     const run = runSupervisor(scratchWorktree(), ['2'], {
       RALPH_WAIT_FOR_WORK: '1',

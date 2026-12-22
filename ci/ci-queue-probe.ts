@@ -6,8 +6,8 @@
  * the judging so `ci/pr-wait.ts` can import that without loading `ci/bk-log.ts`,
  * which imports `ci/pr-wait.ts` (see `ci/ci-queue.ts`).
  */
-import { Buildkite, parseBuildRef, tokenFrom, type Build, type Fetcher } from "./bk-log";
-import { cancelledClean, judgeCancelled, type CancelProbe } from "./ci-cancelled";
+import { Buildkite, HelperError, parseBuildRef, tokenFrom, type Build, type Fetcher } from "./bk-log";
+import { cancelledClean, judgeCancelled, type CancelProbe, type CancelledBuild } from "./ci-cancelled";
 import { UNFINISHED_BUILD, active, judgeQueue, type QueueProbe, type QueuedBuild } from "./ci-queue";
 import type { Check } from "./check-reading";
 
@@ -55,17 +55,31 @@ export function buildkiteQueueProbe(env: NodeJS.ProcessEnv = process.env, fetche
 }
 
 /**
+ * A {@link CancelProbe} that says when it could not ask: `"unread"` is a read
+ * another try may answer, where null is an answer (or a token nobody stored).
+ */
+export type CancelReader = (check: Check) => Promise<CancelledBuild | "unread" | null>;
+
+/** Unreachable, cut off, throttled or down. A refused token or a missing build answers the same every time. */
+const mayPass = (error: unknown): boolean =>
+  error instanceof HelperError && (error.status === null || error.status === 429 || error.status >= 500);
+
+/**
  * Whether a red check's build was cancelled with nothing failed: one read when
  * it was not, a second (the commit's other builds) when it was. Retried jobs
  * are asked for because Buildkite leaves them out by default, and a job that
- * failed before its retry was cancelled is a failure. Null, never a throw.
+ * failed before its retry was cancelled is a failure. Never a throw.
  */
-export function buildkiteCancelProbe(env: NodeJS.ProcessEnv = process.env, fetcher?: Fetcher): CancelProbe {
+export function buildkiteCancelReader(env: NodeJS.ProcessEnv = process.env, fetcher?: Fetcher): CancelReader {
   return async (check) => {
     try {
       const token = tokenFrom(env);
       const ref = check.url === null ? null : parseBuildRef(check.url);
-      if (token === null || ref === null || ref.org === null || ref.pipeline === null) return null;
+      if (ref === null || ref.org === null || ref.pipeline === null) return null;
+      if (token === null) {
+        // The supervisor lists a token its secrets manager could not hand over, and reads it again.
+        return (env.RALPH_ROLE_SECRETS_UNREAD ?? "").split(/\s+/).includes("RALPH_BUILDKITE_READ_TOKEN") ? "unread" : null;
+      }
       const api = new Buildkite(token, fetcher);
       const builds = `/organizations/${ref.org}/pipelines/${ref.pipeline}/builds`;
       const build = await api.json<Build>(`${builds}/${ref.number}?include_retried_jobs=true`);
@@ -74,8 +88,17 @@ export function buildkiteCancelProbe(env: NodeJS.ProcessEnv = process.env, fetch
         `${builds}?commit=${encodeURIComponent(build.commit)}&include_retried_jobs=true&per_page=100`,
       );
       return Array.isArray(sameCommit) ? judgeCancelled(build, sameCommit) : null;
-    } catch {
-      return null;
+    } catch (error) {
+      return mayPass(error) ? "unread" : null;
     }
+  };
+}
+
+/** The reader for a caller that asks again anyway: what it could not read stays red. */
+export function buildkiteCancelProbe(env: NodeJS.ProcessEnv = process.env, fetcher?: Fetcher): CancelProbe {
+  const read = buildkiteCancelReader(env, fetcher);
+  return async (check) => {
+    const answer = await read(check);
+    return answer === "unread" ? null : answer;
   };
 }

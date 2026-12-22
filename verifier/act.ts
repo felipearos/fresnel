@@ -13,6 +13,7 @@
  * step is recorded the moment it lands and a gate that dies anywhere resumes
  * with only the rest.
  */
+import type { CancelReader } from "../ci/ci-queue-probe";
 import type { Tracker } from "../tracker/types";
 import type { Gh } from "./deploys";
 import { existingRevertPr, isRevert, openRevertPr, pushRevert, readPr, revertMarker, revertPrStatus, type Git } from "./revert";
@@ -26,11 +27,20 @@ export interface ActDeps {
   merge: "loop" | "human";
   mergeCommand: string[] | null;
   requiredChecks: string[];
+  /** Tells a cancelled CI build from a failed one; absent, every failed required check is red. */
+  cancelProbe?: CancelReader;
   /** How long an open revert PR may wait for green before a person is paged; default 24 h. */
   staleAfterMs?: number;
 }
 
 export const DEFAULT_STALE_AFTER_MS = 24 * 3600 * 1000;
+
+/**
+ * How long a red revert Buildkite cannot be asked about waits before it counts
+ * as red. Red is final here, so one failed read must not end a cancelled
+ * revert; but production is broken, so a real failure must not hide for long.
+ */
+export const UNREAD_AFTER_MS = 3600 * 1000;
 
 /** `reportWatch`'s closure helpers, shared rather than copied so act mode keeps report mode's idempotency. */
 export interface ActHelpers {
@@ -77,6 +87,7 @@ interface ActTexts {
   alertClosed: (revertPr: number) => string;
   alertRed: (revertPr: number) => string;
   alertStale: (revertPr: number) => string;
+  alertCancelled: (revertPr: number, builds: number[]) => string;
   alertFailed: (revertPr: number, error: string) => string;
   alertSubject: (pr: number, rootRef: string) => string;
   alertSubjectTicket: (pr: number, rootRef: string) => string;
@@ -112,6 +123,9 @@ const EN: ActTexts = {
   alertClosed: (revertPr) => `Verifier's revert PR #${revertPr} was closed without merging; production still runs the change.`,
   alertRed: (revertPr) => `Verifier's revert PR #${revertPr} has failing required checks; a person must look.`,
   alertStale: (revertPr) => `Verifier's revert PR #${revertPr} has not gone green and mergeable in time; a person must look.`,
+  // Says nothing of a replacement build: one may or may not be running.
+  alertCancelled: (revertPr, builds) =>
+    `Verifier's revert PR #${revertPr} has not gone green in time: its CI ${builds.length === 1 ? "build" : "builds"} ${builds.join(", ")} ${builds.length === 1 ? "was" : "were"} cancelled, not failed; a person must look, and start a new build if none is running.`,
   alertFailed: (revertPr, error) => `Verifier could not merge its revert PR #${revertPr}: the merge command failed (${error}); production still runs the change.`,
   alertSubject: (pr, rootRef) => `Verifier is reverting PR #${pr} (${rootRef})`,
   alertSubjectTicket: (pr, rootRef) => `Verifier could not revert PR #${pr} (${rootRef})`,
@@ -148,6 +162,8 @@ const ES: ActTexts = {
   alertClosed: (revertPr) => `El PR de reversión #${revertPr} se cerró sin mergear; producción sigue con el cambio.`,
   alertRed: (revertPr) => `El PR de reversión #${revertPr} tiene checks requeridos en rojo; una persona debe revisarlo.`,
   alertStale: (revertPr) => `El PR de reversión #${revertPr} no quedó en verde y mergeable a tiempo; una persona debe revisarlo.`,
+  alertCancelled: (revertPr, builds) =>
+    `El PR de reversión #${revertPr} no quedó en verde a tiempo: ${builds.length === 1 ? "su build" : "sus builds"} de CI ${builds.join(", ")} ${builds.length === 1 ? "fue cancelado, no falló" : "fueron cancelados, no fallaron"}; una persona debe revisarlo e iniciar un build nuevo si no hay ninguno en curso.`,
   alertFailed: (revertPr, error) => `Verifier no pudo mergear el PR de reversión #${revertPr}: el comando de merge falló (${error}); producción sigue con el cambio.`,
   alertSubject: (pr, rootRef) => `Verifier está revirtiendo el PR #${pr} (${rootRef})`,
   alertSubjectTicket: (pr, rootRef) => `Verifier no pudo revertir el PR #${pr} (${rootRef})`,
@@ -257,10 +273,15 @@ export async function actRevert(watch: Watch, verdict: WatchVerdict, h: ActHelpe
   if (ended !== "merged") {
     // Read before the first proposed alert too: an adopted revert that
     // already merged reopens the root without paging anyone.
-    const status = await h.step("revert-status", () => revertPrStatus(act.gh, revertPr, act.requiredChecks));
+    const status = await h.step("revert-status", () => revertPrStatus(act.gh, revertPr, act.requiredChecks, act.cancelProbe));
     if (status.state === "CLOSED") return stop("closed", t.alertClosed(revertPr));
     if (status.state !== "MERGED") {
-      if (status.checks === "red") return stop("red", t.alertRed(revertPr));
+      const unread = status.checks === "unread";
+      if (unread !== (reported.revertUnreadSince !== undefined)) {
+        await h.note({ revertUnreadSince: unread ? h.now().toISOString() : undefined });
+      }
+      const unreadFor = unread ? h.now().getTime() - Date.parse(h.reported.revertUnreadSince ?? "") : 0;
+      if (status.checks === "red" || unreadFor > UNREAD_AFTER_MS) return stop("red", t.alertRed(revertPr));
       const loopMerges = act.merge === "loop" && act.mergeCommand !== null;
       if (!loopMerges && ended === undefined) {
         await h.alertOnce(subject, `${t.alertProposed(watch.pr, revertPr, act.merge === "loop" && act.mergeCommand === null)}\n${revertUrl}`);
@@ -277,10 +298,12 @@ export async function actRevert(watch: Watch, verdict: WatchVerdict, h: ActHelpe
         await h.note({ revertMerge: "requested" });
         return false;
       }
-      // Pending, green but not mergeable (BLOCKED on a review), or waiting on a person.
+      // Pending (a cancelled build included), green but not mergeable (BLOCKED on a review), or waiting on a person.
       const since = Date.parse(reported.revertStartedAt ?? "");
       if (Number.isFinite(since) && h.now().getTime() - since > (act.staleAfterMs ?? DEFAULT_STALE_AFTER_MS)) {
-        return stop("stale", t.alertStale(revertPr));
+        // Several checks can report the same build: name it once.
+        const builds = [...new Set((status.cancelled ?? []).map(({ build }) => build))];
+        return stop("stale", builds.length > 0 ? t.alertCancelled(revertPr, builds) : t.alertStale(revertPr));
       }
       return false;
     }

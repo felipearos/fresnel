@@ -303,12 +303,19 @@ if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; th
         # The exports above came from the checkout this just moved off, and the
         # prompt below is rendered from the one it moved to: a `mergeHandoff`
         # merged in between would have the prompt hand pull requests over while
-        # the bound said off. Only that setting is read again; the rest keeps
-        # the values the checks above were made with. A config that cannot be
+        # the bound said off. Only that setting and the role's exports, below, are
+        # read again; the rest keeps the values the checks above were made with. A config that cannot be
         # read keeps the old bound, and the render below refuses it.
         if RALPH_PROJECT_EXPORTS="$(bun "${RALPH_HOME}/loop/project-config.ts" --export 2>/dev/null)"; then
           RALPH_MERGE_HANDOFF_MAX="$(eval "$RALPH_PROJECT_EXPORTS"; printf '%s' "${RALPH_MERGE_HANDOFF_MAX:-}")"
           export RALPH_MERGE_HANDOFF_MAX
+        fi
+        # And which secrets the role asks for: a verifier wants the Buildkite
+        # read token only in act mode (#606), and a promotion merged in between
+        # would otherwise start without it. The role is the one read above, so
+        # nothing else these lines set can differ.
+        if RALPH_ROLE_EXPORTS="$(bun "${RALPH_HOME}/roles/role-behaviour.ts" --export "$RALPH_LOOP_ROLE" 2>/dev/null)"; then
+          eval "$RALPH_ROLE_EXPORTS"
         fi
       else
         # Detaching a clean ancestor is as safe as git gets, so a failure here
