@@ -27,6 +27,7 @@ import {
   rmSync,
   symlinkSync,
   writeFileSync,
+  readdirSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -59,6 +60,7 @@ import {
   unattendedAnswer,
   unattendedLoops,
   UNATTENDED_UNKNOWN_STATUS,
+  writeJsonAtomically,
 } from "./loop-state";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
@@ -123,6 +125,20 @@ const state = (over: Partial<LoopState> = {}): LoopState => ({
   lastEvent: { name: "iteration-start", at: minutesAgo(2) },
   stopReason: null,
   ...over,
+});
+
+describe("writing a record", () => {
+  it("leaves no partial file behind when the write fails (#778)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ralph-atomic-"));
+    try {
+      // A directory where the record goes: the rename is refused.
+      mkdirSync(join(dir, "record.json"));
+      expect(() => writeJsonAtomically(join(dir, "record.json"), { a: 1 })).toThrow();
+      expect(readdirSync(dir)).toEqual(["record.json"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("the worktree registry", () => {

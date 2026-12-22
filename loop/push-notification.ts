@@ -125,6 +125,11 @@ export const NOTIFICATION_KINDS = [
   // across loops, and the occurrence `gate-blind:<hash of source and
   // cause>:<since>` names the episode, so an outage that comes back pages again.
   "gate-blind",
+  // A held loop's polls of its controls have all failed for
+  // RALPH_CONTROL_BLIND_ALERT_SECONDS (#778): it stays held, and no resume or
+  // stop reaches it until one works. Pushed by the supervisor once per
+  // episode, occurrence `control-blind:<run>:<since>`.
+  "control-blind",
   // A loop crossed its plan usage stop (`usage/usage-stop.ts`) and parked until the
   // window it watches resets. Pushed by the supervisor once per park,
   // occurrence `usage-stop:<loop>:<window>:<reset>`, and never with a ticket:
@@ -219,14 +224,16 @@ export type FeedLine =
       outcome?: CommentFeedOutcome;
     };
 
-/** Append one line to the feed. A feed that cannot be written never stops the alert. */
-function appendFeed(root: string, line: FeedLine): void {
+/** Append one line to the feed; false when it could not be. That never stops the alert. */
+function appendFeed(root: string, line: FeedLine): boolean {
   try {
     const path = join(root, NOTIFICATION_FEED_RELATIVE_PATH);
     mkdirSync(dirname(path), { recursive: true });
     appendFileSync(path, `${JSON.stringify(line)}\n`);
+    return true;
   } catch {
     // Notifications never fail the loop's own work.
+    return false;
   }
 }
 
@@ -698,7 +705,16 @@ function lockedFinalize(
   });
 }
 
-export function push(root: string, input: PushInput): void {
+/**
+ * Raise one alert, and say whether it was raised: false when the record could
+ * not be claimed and nobody was told.
+ *
+ * `soleSender` is a caller that raises the occurrence from one place, one at a
+ * time, and repeats it only after a false. A claim that fails (a full disk
+ * cannot hold the record) then no longer keeps the alert from the plugins,
+ * since there is no second sender for the claim to fence off (#778).
+ */
+export function push(root: string, input: PushInput, soleSender = false): boolean {
   const run = process.env.RALPH_RUN_ID?.trim() || "adhoc";
   const path = join(root, PUSH_STATE_RELATIVE_PATH);
   // The pattern file is the harness's (beside runner-failure.ts), never the project's.
@@ -732,18 +748,39 @@ export function push(root: string, input: PushInput): void {
   // With pushes switched off the alert is still raised, and the local feed is
   // the one delivery that needs nothing: it goes there and nowhere else.
   if ((process.env.RALPH_PUSH_NOTIFICATIONS ?? "1") === "0") {
-    appendFeed(root, raisedLine([], "absent", "pushes are switched off (RALPH_PUSH_NOTIFICATIONS=0)"));
-    return;
+    return appendFeed(root, raisedLine([], "absent", "pushes are switched off (RALPH_PUSH_NOTIFICATIONS=0)"));
   }
+  // Redacted before it leaves: a plugin sees what a ticket comment would.
+  const offerAlert = () =>
+    offer(root, "notify", {
+      alert: {
+        kind: input.kind,
+        occurrence: input.occurrence,
+        subject,
+        body,
+        priority: input.priority,
+        ticket: input.ticket,
+        run,
+      },
+    });
   mkdirSync(dirname(path), { recursive: true });
   const claimed = lockedClaim(root, run, input);
-  if (claimed === "duplicate") return;
+  if (claimed === "duplicate") return true;
+  if (claimed === "failed" && soleSender) {
+    const answers = offerAlert();
+    const fed = appendFeed(
+      root,
+      raisedLine(answers.map((answer) => answer.plugin), "absent", "the notification record could not be written; offered to the plugins without it"),
+    );
+    // With no plugin on, the feed is all there is to tell.
+    return answers.length === 0 ? fed : answers.some((answer) => answer.ok);
+  }
   if (claimed === "failed") {
     // The record could not be claimed, so nothing may be sent (it could be a
     // second sender), but the alert is not allowed to vanish: the feed shows
     // it, and a replay that does claim it is folded into this line by id.
     appendFeed(root, raisedLine([], "absent", "the notification record could not be locked, so nothing was sent"));
-    return;
+    return false;
   }
 
   // A plugin enabled but not installed is offered too, so the host records
@@ -758,7 +795,7 @@ export function push(root: string, input: PushInput): void {
   appendFeed(root, raisedLine(plugins, claimed.github));
   const clean = (text: string): string =>
     redactable ? redact(text) : "Details withheld because runner-signals.json could not be read.";
-  const commented = (outcome: CommentFeedOutcome, why: string | null): void =>
+  const commented = (outcome: CommentFeedOutcome, why: string | null): boolean =>
     appendFeed(root, {
       version: 1,
       event: "delivery",
@@ -772,19 +809,7 @@ export function push(root: string, input: PushInput): void {
     });
 
   if (plugins.length > 0) {
-    // Redacted before it leaves: a plugin sees what a ticket comment would.
-    const answers = offer(root, "notify", {
-      alert: {
-        kind: input.kind,
-        occurrence: input.occurrence,
-        subject,
-        body,
-        priority: input.priority,
-        ticket: input.ticket,
-        run,
-      },
-    });
-    for (const answer of answers) {
+    for (const answer of offerAlert()) {
       appendFeed(root, {
         version: 1,
         event: "delivery",
@@ -827,6 +852,7 @@ export function push(root: string, input: PushInput): void {
       }
     }
   }
+  return true;
 }
 
 function main(): void {
@@ -887,7 +913,12 @@ function main(): void {
     return;
   }
   const input = inputFrom(pushArgv);
-  if (input !== null) push(root, input);
+  if (input === null) return;
+  // `--sole-sender` also asks for the answer, as a word on stdout: this CLI
+  // exits 0 whatever happens, and so does an empty copy of it in a harness
+  // checkout that is being updated.
+  const soleSender = pushArgv.includes("--sole-sender");
+  if (push(root, input, soleSender) && soleSender) console.log("raised");
 }
 
 if (import.meta.main) {
