@@ -33,6 +33,7 @@ import {
   requiredChecksFrom,
   releaseRun,
   resumePrompt,
+  withStore,
   type AcquireDeps,
   type CiRead,
   type LeaseRequest,
@@ -246,6 +247,7 @@ describe('the supervisor\'s wait', () => {
     // for the whole 5400 s drain, from PRs approved before it began. The
     // checks never go idle here; only the fence can drain the host.
     const mergeQueue: CiRead[] = [{ busy: true, detail: 'pending: #4108 buildkite/acme, main buildkite/acme' }];
+    const inTurn = { ...emptyStore(), turns: { 'remo-run': { loop: 'remo', pid: 7, host: 'box', since: 'x' } } };
     const fakeFence = (opts: { busyReads?: number; pause?: FenceHold | string } = {}) => {
       let busyLeft = opts.busyReads ?? 2;
       const calls: string[] = [];
@@ -267,6 +269,49 @@ describe('the supervisor\'s wait', () => {
       expect(calls).not.toContain('resume a1');
       // `release`, in another process, reads which agents to resume from here.
       expect(readStore(path).holder).toMatchObject({ state: 'granted', fence: { agents: ['a1', 'a2'], paused: ['a1'] } });
+    });
+
+    it('leaves the agents alone while another loop is inside a turn, and pauses them on the first pass after it (#649)', async () => {
+      const path = storePath();
+      writeFileSync(path, JSON.stringify(inTurn));
+      const { fence, calls } = fakeFence();
+      const d = deps(path, { reads: mergeQueue, fence, log: (line) => { if (line.includes('still inside a turn')) calls.push('wait for remo'); } });
+      const { sleep } = d;
+      let polls = 0;
+      d.sleep = async (ms) => {
+        await sleep(ms);
+        if (++polls === 3) await withStore(path, (store) => { delete store.turns['remo-run']; });
+      };
+      const result = await acquire(request(), 1604, d);
+      expect(result.outcome).toBe('granted');
+      // Two reads find the agents' own jobs running, then two in a row idle.
+      expect(calls).toEqual([
+        'wait for remo', 'wait for remo', 'wait for remo',
+        'pause 210m host lease: testo for #1604',
+        'busy a1,a2', 'busy a1,a2', 'busy a1,a2', 'busy a1,a2',
+      ]);
+      // Buildkite's timeout runs from the pause, not from when the drain began.
+      expect(readStore(path).holder?.fenceUntil).toBe(new Date(T0 + 3 * 60_000 + 210 * 60_000).toISOString());
+    });
+
+    it('neither pauses nor resumes when the drain times out with a turn still running (#649)', async () => {
+      const path = storePath();
+      writeFileSync(path, JSON.stringify(inTurn));
+      const { fence, calls } = fakeFence();
+      const result = await acquire(request(), 1604, deps(path, { reads: mergeQueue, fence }));
+      expect(result.outcome).toBe('drain-timeout');
+      expect(calls).toEqual([]);
+      expect(readStore(path).holder).toBeNull();
+    });
+
+    it('neither pauses nor resumes when the holder is cleared with a turn still running (#649)', async () => {
+      const path = storePath();
+      writeFileSync(path, JSON.stringify(inTurn));
+      const { fence, calls } = fakeFence();
+      const d = deps(path, { reads: mergeQueue, fence });
+      d.sleep = async () => { await withStore(path, (store) => { store.holder = null; }); };
+      expect(await acquire(request(), 1604, d)).toMatchObject({ outcome: 'refused', detail: expect.stringMatching(/left the queue/) });
+      expect(calls).toEqual([]);
     });
 
     it('without the fence the same host times out, as it did on 2026-12-01', async () => {
