@@ -461,8 +461,11 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
   // without counting a read. The whole-item read a named read falls back on
   // after a missed reference (the call right after its `op read`) is not
   // counted either: only the item reads the supervisor makes move the lock.
+  // One byte appended per read, never a number rewritten: a turn starts three
+  // wrappers at once, and a rewrite empties the file first, so a wrapper that
+  // read it then counted itself as read 1 and locked the vault again mid-turn.
   const opReadsFile = join(root, 'op.reads');
-  const opLocked = `[ -n "\${FAKE_OP_LOCKED_READS:-}" ] && next=$(( $(cat ${JSON.stringify(opReadsFile)} 2>/dev/null || echo 0) + 1 )) && [ "$next" -gt "\${FAKE_OP_LOCKED_AFTER:-0}" ] && [ "$next" -le $(( \${FAKE_OP_LOCKED_AFTER:-0} + FAKE_OP_LOCKED_READS )) ]`;
+  const opLocked = `[ -n "\${FAKE_OP_LOCKED_READS:-}" ] && next=$(( $(cat ${JSON.stringify(opReadsFile)} 2>/dev/null | wc -c) + 1 )) && [ "$next" -gt "\${FAKE_OP_LOCKED_AFTER:-0}" ] && [ "$next" -le $(( \${FAKE_OP_LOCKED_AFTER:-0} + FAKE_OP_LOCKED_READS )) ]`;
   writeExecutable(join(bin, 'op'), [
     '#!/bin/sh',
     `prev=$(tail -n 1 ${JSON.stringify(argvFile)} 2>/dev/null)`,
@@ -473,8 +476,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'if [ "$1 $2" = "item get" ]; then',
     '  case "$prev" in "op read "*) FAKE_OP_LOCKED_READS= ;; esac',
     '  if [ -n "${FAKE_OP_LOCKED_READS:-}" ]; then',
-    `    reads=$(( $(cat ${JSON.stringify(opReadsFile)} 2>/dev/null || echo 0) + 1 ))`,
-    `    printf '%s' "$reads" > ${JSON.stringify(opReadsFile)}`,
+    `    printf x >> ${JSON.stringify(opReadsFile)}`,
+    `    reads=$(( $(wc -c < ${JSON.stringify(opReadsFile)}) ))`,
     '    if [ "$reads" -gt "${FAKE_OP_LOCKED_AFTER:-0}" ] && [ "$reads" -le $(( ${FAKE_OP_LOCKED_AFTER:-0} + FAKE_OP_LOCKED_READS )) ]; then',
     '      echo "[ERROR] 2026/12/02 10:00:00 You are not currently signed in. Please run \\`op signin --help\\` for instructions" >&2; exit 1',
     '    fi',

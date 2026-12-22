@@ -178,6 +178,40 @@ export interface TakeOnePick {
    * (#811). Parsed JSON, so untrusted: read only through `waitingOnOperatorNote`.
    */
   waitingOnOperator?: unknown;
+  /**
+   * The unblocked tickets an empty pick could not offer (`HeldTickets`).
+   * Untrusted like the field above: read only through `heldTicketsNote`.
+   */
+  held?: unknown;
+}
+
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value > 0;
+
+/** How many ungrouped tickets the note names per spec; a whole tree could be ungrouped. */
+const UNGROUPED_NAMED = 3;
+
+/**
+ * The " — N unblocked but held ..." suffix for an empty frontier, naming the
+ * ungrouped tickets that keep a spec to one ticket at a time, or "" when there
+ * is nothing to say. A malformed field reads as absent, as in
+ * `waitingOnOperatorNote`.
+ */
+export function heldTicketsNote(field: unknown): string {
+  if (typeof field !== "object" || field === null) return "";
+  const { total, collapsed } = field as Record<string, unknown>;
+  if (!isCount(total) || !Array.isArray(collapsed)) return "";
+  const causes: string[] = [];
+  for (const entry of collapsed as unknown[]) {
+    if (typeof entry !== "object" || entry === null) return "";
+    const { spec, held, ungrouped } = entry as Record<string, unknown>;
+    if (!isCount(spec) || !isCount(held) || !Array.isArray(ungrouped)) return "";
+    if (ungrouped.length === 0 || !ungrouped.every(isCount)) return "";
+    const named = ungrouped.slice(0, UNGROUPED_NAMED).map((n) => `#${n}`).join(" ");
+    const more = ungrouped.length > UNGROUPED_NAMED ? ` and ${ungrouped.length - UNGROUPED_NAMED} more` : "";
+    causes.push(`; ${held} of them under #${spec} because of no staffing group on ${named}${more}`);
+  }
+  return ` — ${total} unblocked but held behind another ticket in their staffing group${causes.join("")}`;
 }
 
 /**
@@ -562,7 +596,7 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
     return { work: false, why: `every frontier candidate is held (${held})${violation}` };
   }
 
-  return { work: false, why: `the frontier is empty${waitingOnOperatorNote(pick.waitingOnOperator)}${violation}` };
+  return { work: false, why: `the frontier is empty${heldTicketsNote(pick.held)}${waitingOnOperatorNote(pick.waitingOnOperator)}${violation}` };
 }
 
 /**

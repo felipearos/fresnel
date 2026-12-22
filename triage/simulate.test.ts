@@ -286,6 +286,13 @@ describe("stepwiseRefusals — the frontier after every single write", () => {
     expect(refusals.join(" ")).toContain("not yet annotated");
   });
 
+  it("does not refuse over a tree whose only ungrouped child no loop can claim", () => {
+    const start = census();
+    start.raw.push(issue(103, "## Parent\n\n#100\n", ["needs-info"]));
+    start.natives.push([]);
+    expect(stepwiseRefusals(start, safeSplit())).toEqual([]);
+  });
+
   it("says WHICH write the unsafe state appears after", () => {
     const unsafe = plan([
       { op: "create-issue", opId: "n1", ref: "child-c", title: "T", body: "## Parent\n\n#100\n", labels: ["ready-for-agent"] },

@@ -335,9 +335,11 @@ export function stepwiseRefusals(
       if (refusals.length > 0) break;
     }
     for (const ready of partial.frontier.readyTasks) {
-      // A child is incomplete until its tree is fully annotated: an ungrouped
-      // tree is exactly the state that collapses its siblings' collision domain.
-      if (partial.frontier.ungroupedTrees.has(ready.parent ?? ready.number)) {
+      // A child is incomplete while its tree is collapsed. `collapsedTrees`,
+      // not `ungroupedTrees`: a tree whose only ungrouped child is out of every
+      // loop's reach offers its siblings by design, and refusing on it would
+      // refuse every split plan in the backlog.
+      if (partial.frontier.collapsedTrees.has(ready.parent ?? ready.number)) {
         refusals.push(
           `after ${taken} of ${steps.length} writes the frontier would offer #${ready.number}, whose tree is not yet annotated`,
         );
