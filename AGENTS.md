@@ -60,6 +60,8 @@ folder by what it does; tests sit beside their sources.
   wiring) with `gate-contract.ts`, the shared suite every gate on it passes,
   and `gate-imports.test.ts`, which pins that no gate imports another (the
   triager's wrapping the coder's is the one exception),
+  `probe-run.ts` (one bounded command a gate asks, and a safe one-line reason
+  when it fails, #633),
   `loop-state.ts`, `observe.ts`, `timeline.ts`, `speed.ts` (the
   claim-to-hand-off ledger, #578), `push-notification.ts`, `inspect.sh`.
   Durable state the dashboard reads over a process boundary.

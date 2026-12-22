@@ -46,6 +46,7 @@ import {
   rateLimitWaitSeconds,
   parsePick,
   parseRecovery,
+  probeLimits,
   recoverableClaims,
   waitingLine,
   type TakeOnePick,
@@ -736,6 +737,85 @@ describe('frontierOutcome', () => {
   });
 });
 
+describe('the reason an unreadable probe carries (#633)', () => {
+  const why = (probes: Partial<Parameters<typeof decide>[0]>, role: 'coder' | 'triager' = 'coder'): string =>
+    decide({ prs: [], pick: pick(), claims: [], localRecovery: CLEAN, ...probes }, 'ralph', role).why;
+
+  it('ends every undetermined verdict', () => {
+    expect(why({ pick: null, reasons: { frontier: 'lock timeout' } })).toBe('the frontier could not be read: lock timeout');
+    expect(why({ prs: null, reasons: { prs: 'HTTP 502' } })).toBe('open PRs could not be read: HTTP 502');
+    expect(why({ claims: null, reasons: { claims: 'HTTP 502' } })).toBe(
+      "this loop's claim list could not be read: HTTP 502",
+    );
+    expect(why({ localRecovery: null, reasons: { localRecovery: 'not a git repository' } })).toBe(
+      'local recovery state could not be read: not a git repository',
+    );
+  });
+
+  it("gives one reason when both probes failed: the pull request list's, else the frontier's", () => {
+    const both = { prs: null, pick: null };
+    expect(why({ ...both, reasons: { prs: 'A', frontier: 'B' } })).toBe('neither probe could be read: A');
+    expect(why({ ...both, reasons: { prs: null, frontier: 'B' } })).toBe('neither probe could be read: B');
+    expect(why({ ...both, reasons: { prs: null } })).toBe('neither probe could be read');
+  });
+
+  it('comes after the violation note', () => {
+    const dirty = { branch: null, ahead: 0, dirty: true };
+    expect(why({ prs: null, pick: null, localRecovery: dirty, reasons: { frontier: 'B' } }, 'triager')).toMatch(
+      /^the frontier could not be read \(the triager left the worktree dirty.*\): B$/,
+    );
+  });
+
+  it('changes neither a work verdict nor a throttled one', () => {
+    const reasons = { prs: 'A', claims: 'B', frontier: 'C' };
+    expect(why({ prs: null, pick: pick({ ticket: 601, title: 'X' }), reasons })).toBe(
+      'frontier ticket #601 — X (open PRs unreadable; the iteration re-checks)',
+    );
+    expect(why({ prs: null, pick: null, frontierRateLimit: { retryAfterSeconds: 60 }, reasons })).toBe(
+      'GitHub rate-limited the frontier read (GitHub asked for 60s)',
+    );
+  });
+
+  it("prefers a failed frontier run's JSON error, and keeps a timeout's own reason", () => {
+    const failed = (error: unknown): string => JSON.stringify({ ...pick(), error });
+    const read = (stdout: string, reason: string) => frontierOutcome(false, stdout, reason).reason;
+    expect(read(failed('lock timeout'), 'stderr line')).toBe('lock timeout');
+    for (const error of ['', '  ', null, 7]) expect(read(failed(error), 'stderr line')).toBe('stderr line');
+    expect(read('not json', 'stderr line')).toBe('stderr line');
+    expect(read(failed('lock timeout'), 'bun timed out after 480s')).toBe('bun timed out after 480s');
+    // Only `runProbe`'s own words are a timeout: a tool may end its stderr on similar ones.
+    expect(read(failed('lock timeout'), 'the read timed out after 5s')).toBe('lock timeout');
+  });
+
+  it('names an exit 0 that printed nothing readable, and adds no field to a run that answered', () => {
+    const unreadable = { pick: null, rateLimit: null, reason: 'the frontier printed no readable JSON' };
+    expect(frontierOutcome(true, 'not json')).toEqual(unreadable);
+    expect(frontierOutcome(true, JSON.stringify({ ...pick(), obstructed: [null] }))).toEqual(unreadable);
+    expect(frontierOutcome(true, JSON.stringify(pick()), null)).not.toHaveProperty('reason');
+    const throttled = JSON.stringify({ ...pick(), error: 'GitHub rate limit', rateLimited: true });
+    expect(frontierOutcome(false, throttled, 'stderr line')).not.toHaveProperty('reason');
+  });
+
+  it("gives a claim run its own reason, never the dry run's", () => {
+    const context = {
+      probes: { prs: [], pick: null, claims: [], localRecovery: CLEAN, reasons: { frontier: 'the dry run' } },
+      loop: 'rafa' as const,
+      offered: 601,
+    };
+    expect(claimVerdict({ pick: null, rateLimit: null, reason: 'lock timeout' }, context).why).toBe(
+      'the frontier could not be read: lock timeout (claim run for #601)',
+    );
+    expect(claimVerdict({ pick: null, rateLimit: null }, context).why).toBe(
+      'the frontier could not be read (claim run for #601)',
+    );
+  });
+
+  it('lets a frontier run wait out its rate-limit budget and the claim lock', () => {
+    expect(probeLimits({})).toEqual({ readMs: 60_000, frontierMs: 480_000 });
+    expect(probeLimits({ RALPH_FRONTIER_RATE_LIMIT_BUDGET_SECONDS: '900' }).frontierMs).toBe(1_260_000);
+  });
+});
+
 describe('rateLimitWaitSeconds', () => {
   const base = { intervalSeconds: 300, retryAfterSeconds: null, maxSeconds: 1800 };
 
@@ -1220,20 +1300,25 @@ writeFake('bun', [
   'case "$*" in *"park-probe.ts sweep"*) printf \'%s\\n\' "park-probe: swept"; exit ${FAKE_SWEEP_STATUS:-0};; esac',
   // `--recover` (#275) answers for itself: a claiming gate re-leases its own claim before resuming it.
   'case "$*" in *"frontier/next.ts --recover"*) ok=\'{"recovered":true,"refusal":null}\'; printf \'%s\\n\' "${FAKE_RECOVER_JSON:-$ok}"; exit ${FAKE_RECOVER_STATUS:-0};; esac',
+  // A claim cut off after it labelled its ticket: the label is there, the answer never comes (#633).
+  'case "$*" in *"frontier/next.ts"*) case "$*" in *--dry-run*) ;; *) [ -z "${FAKE_CLAIM_HANG:-}" ] || { printf \'%s\\n\' "$FAKE_CLAIM_HANG" > "$FAKE_LABELLED_FILE"; exec sleep 600; };; esac;; esac',
   // A frontier call without `--dry-run` is the gate's claim: it answers on its own when a test supplies one.
   'case "$*" in *"frontier/next.ts"*) case "$*" in *--dry-run*) ;; *) printf \'%s\\n\' "${FAKE_CLAIM_JSON:-$FAKE_FRONTIER_JSON}"; exit ${FAKE_CLAIM_STATUS:-0};; esac;; esac',
+  '[ -z "${FAKE_FRONTIER_HANG:-}" ] || exec sleep 600',
+  '[ -z "${FAKE_FRONTIER_STDERR:-}" ] || printf \'%s\\n\' "$FAKE_FRONTIER_STDERR" >&2',
   'printf \'%s\\n\' "$FAKE_FRONTIER_JSON"',
   'exit ${FAKE_FRONTIER_STATUS:-0}',
 ]);
 writeFake('gh', [
   'printf \'%s\\n\' "gh $*" >> "$FAKE_ARGV_FILE"',
+  '[ -z "${FAKE_GH_STDERR:-}" ] || printf \'%s\\n\' "$FAKE_GH_STDERR" >&2',
   'case "$*" in',
   '  *"pr list --state merged"*) printf \'%s\\n\' "${FAKE_MERGED_PR_JSON:-[]}";;',
   // The claim list fails on its own when a test asks (FAKE_CLAIMS_STATUS).
   '  *--label*) printf \'%s\\n\' "${FAKE_CLAIMS_JSON:-[]}"; exit ${FAKE_CLAIMS_STATUS:-${FAKE_GH_STATUS:-0}};;',
   // The census, answered on its own when a test supplies it (#810).
-  '  *"issue list"*"--json number,body,labels,assignees"*) printf \'%s\\n\' "${FAKE_ISSUES_JSON:-$FAKE_PR_JSON}";;',
-  '  *) printf \'%s\\n\' "$FAKE_PR_JSON";;',
+  '  *"issue list"*"--json number,body,labels,assignees"*) printf \'%s\\n\' "${FAKE_ISSUES_JSON:-$FAKE_PR_JSON}"; exit ${FAKE_ISSUES_STATUS:-${FAKE_GH_STATUS:-0}};;',
+  '  *) [ -z "${FAKE_PRS_HANG:-}" ] || exec sleep 600; printf \'%s\\n\' "$FAKE_PR_JSON";;',
   'esac',
   'exit ${FAKE_GH_STATUS:-0}',
 ]);
@@ -2002,6 +2087,119 @@ describe('the gate as a process', () => {
     expect(status).toBe(0);
     expect(stdout).toContain('work available');
     expect(stdout).toContain('#42');
+  });
+});
+
+describe('the gate as a process, saying why a probe could not be read (#633)', () => {
+  const FAILED = JSON.stringify({ ...pick(), error: 'the claim lock is busy' });
+
+  it("gives the pull request list's reason, and only that one, when both probes fail", () => {
+    const run = runGate(['--once'], {
+      FAKE_GH_STATUS: '1',
+      FAKE_GH_STDERR: 'HTTP 502: Bad Gateway',
+      FAKE_FRONTIER_JSON: FAILED,
+      FAKE_FRONTIER_STATUS: '1',
+    });
+    expect(run.status).toBe(1);
+    expect(run.stdout).toMatch(/nothing to do — neither probe could be read: HTTP 502: Bad Gateway$/m);
+    expect(run.stdout).not.toContain('claim lock');
+  });
+
+  it("gives gh's reason when the census alone fails, and says so when it printed no JSON", () => {
+    const failed = runGate(['--once'], { FAKE_ISSUES_STATUS: '1', FAKE_GH_STDERR: 'HTTP 502: Bad Gateway' });
+    expect(failed.stdout).toMatch(/the open-issue census could not be read: HTTP 502: Bad Gateway$/m);
+    const garbled = runGate(['--once'], { FAKE_ISSUES_JSON: '{"message":"odd"}' });
+    expect(garbled.stdout).toMatch(/the open-issue census could not be read: gh printed no readable JSON$/m);
+  });
+
+  it('reads a pull request list of the wrong shape as unreadable rather than crashing', () => {
+    const run = runGate(['--once'], { FAKE_PR_JSON: '{"message":"odd"}', FAKE_ISSUES_JSON: '[]' });
+    expect(run.status).toBe(1);
+    expect(run.stdout).toMatch(/open PRs could not be read: gh printed no readable JSON$/m);
+  });
+
+  it("gives a failed frontier's JSON error, else the last line of its stderr", () => {
+    const named = { FAKE_FRONTIER_STATUS: '1', FAKE_FRONTIER_STDERR: 'a note\nthe last line' };
+    const json = runGate(['--once'], { ...named, FAKE_FRONTIER_JSON: FAILED });
+    expect(json.stdout).toMatch(/the frontier could not be read: the claim lock is busy$/m);
+    const none = runGate(['--once'], { ...named, FAKE_FRONTIER_JSON: '' });
+    expect(none.stdout).toMatch(/the frontier could not be read: the last line$/m);
+  });
+
+  it('prints a long, multi-line error holding a token as one bounded, redacted line', () => {
+    // Joined here so no scanner reads the source as a leaked token.
+    const token = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
+    const error = `first\n${'x'.repeat(5000)}\nrefused for ${token} at the end`;
+    const run = runGate(['--once'], {
+      FAKE_FRONTIER_JSON: JSON.stringify({ ...pick(), error }),
+      FAKE_FRONTIER_STATUS: '1',
+    });
+    const lines = run.stdout.split('\n').filter(Boolean);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/the frontier could not be read: first x+/);
+    expect(lines[0]).toMatch(/at the end$/);
+    expect(lines[0]!.length).toBeLessThan(400);
+    expect(run.stdout + run.stderr).not.toContain(token.slice(4));
+  });
+
+  it('leaves the throttled verdict as it was, whatever stderr says', () => {
+    const run = runGate(['--once'], {
+      FAKE_FRONTIER_JSON: JSON.stringify({ ...pick(), error: 'GitHub rate limit', rateLimited: true, retryAfterSeconds: 60 }),
+      FAKE_FRONTIER_STATUS: '75',
+      FAKE_FRONTIER_STDERR: 'GitHub rate limit',
+    });
+    expect(run.stdout).toMatch(/nothing to do — GitHub rate-limited the frontier read \(GitHub asked for 60s\)$/m);
+  });
+
+  /** One expression over the gate's module, in a process of its own so the fakes on PATH answer it. */
+  const evaluate = (expression: string, over: Record<string, string>): { work: boolean; why: string } => {
+    const script = join(scratchDir('gate-limits-'), 'ask.ts');
+    writeFileSync(
+      script,
+      `import { claimFrontier, probe } from ${JSON.stringify(GATE)};\nvoid claimFrontier;\nvoid probe;\nconsole.log(JSON.stringify(await ${expression}));\n`,
+    );
+    const argvFile = join(fakeBinDir, `argv-${Math.random().toString(36).slice(2)}`);
+    const result = spawnSync(REAL_BUN, [script], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      env: gateEnv({ FAKE_ARGV_FILE: argvFile, ...over }),
+    });
+    expect(result.stderr).toBe('');
+    return JSON.parse(result.stdout);
+  };
+
+  it('reports a hung gh as timed out', () => {
+    // Seconds, not milliseconds: the reads that do answer share this limit, and the host may be loaded.
+    const verdict = evaluate("probe('coder', { readMs: 3000, frontierMs: 60000 })", { FAKE_PRS_HANG: '1' });
+    expect(verdict).toMatchObject({ work: false, why: 'open PRs could not be read: gh timed out after 3s' });
+  });
+
+  it('reports a hung frontier as timed out', () => {
+    const verdict = evaluate("probe('coder', { readMs: 60000, frontierMs: 300 })", { FAKE_FRONTIER_HANG: '1' });
+    expect(verdict).toMatchObject({ work: false, why: 'the frontier could not be read: bun timed out after 300ms' });
+  });
+
+  it('finds a claim cut off after labelling as its own on the next poll', () => {
+    const labelled = join(scratchDir('gate-labelled-'), 'claims.json');
+    const context = `{
+      fences: { outOfScope: [], closureParents: [] },
+      probes: { prs: [], pick: null, claims: [] },
+      loop: 'ralph',
+      offered: 601,
+    }`;
+    // The label is written before the hang, so the limit leaves a loaded host time to get there.
+    const cut = evaluate(`claimFrontier(${context}, { readMs: 60000, frontierMs: 3000 })`, {
+      FAKE_CLAIM_HANG: '[{"number":601}]',
+      FAKE_LABELLED_FILE: labelled,
+    });
+    expect(cut).toMatchObject({
+      work: false,
+      why: 'the frontier could not be read: bun timed out after 3s (claim run for #601)',
+    });
+
+    const next = runGate(['--once', '--claim'], { FAKE_CLAIMS_JSON: readFileSync(labelled, 'utf8') });
+    expect(next.status).toBe(0);
+    expect(next.stdout).toContain("issue #601 carries this loop's unfinished claim");
   });
 });
 
