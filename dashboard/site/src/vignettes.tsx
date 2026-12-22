@@ -246,6 +246,27 @@ function VerifierVignette() {
   );
 }
 
+function ReviewerVignette() {
+  return (
+    <Stage delay={-7.8}>
+      <div className="flex items-center gap-2">
+        <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className={num}>#420</span>
+        <span className={title}>Export orders as CSV</span>
+        <Swap a={<Chip tone="idle">reviewing</Chip>} b={<Chip tone="accent">1 comment</Chip>} />
+      </div>
+      <div className="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2.5">
+        <Chip tone="bad">P1</Chip>
+        <span className={title}>No permission check</span>
+        <Swap
+          a={<span className="text-[12px] text-muted-foreground">found twice</span>}
+          b={<span className="text-[12px] text-muted-foreground">by 2 models</span>}
+        />
+      </div>
+    </Stage>
+  );
+}
+
 export const VIGNETTES: Record<string, () => ReactNode> = {
   coder: CoderVignette,
   triager: TriagerVignette,
@@ -253,6 +274,7 @@ export const VIGNETTES: Record<string, () => ReactNode> = {
   "pr-medic": PrMedicVignette,
   sentinel: SentinelVignette,
   verifier: VerifierVignette,
+  reviewer: ReviewerVignette,
 };
 
 const LINEUP = [

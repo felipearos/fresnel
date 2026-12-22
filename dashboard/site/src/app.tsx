@@ -89,7 +89,7 @@ function Hero() {
               <Shot
                 name="factory"
                 eager
-                alt="The Fresnel dashboard: seven projects and 27 agents at work, with the tickets that need a person on top"
+                alt="The Fresnel dashboard: ten projects and 55 agents, 38 of them working, with the tickets that need a person on top"
               />
             </div>
           </div>
@@ -201,6 +201,7 @@ const ROLES = [
   { name: "pr-medic", does: "Takes a red pull request and gets it back to green.", never: "Merge" },
   { name: "sentinel", does: "Turns new or regressed production errors into diagnosed tickets.", never: "Write code" },
   { name: "verifier", does: "Follows merged PRs into production and checks each against its ticket.", never: "Write code" },
+  { name: "reviewer", does: "Reviews each open PR with a panel of models and posts their merged findings as one comment.", never: "Block a merge" },
 ];
 
 function Crew() {
@@ -413,7 +414,7 @@ function Cta() {
           Watch a factory work
         </h2>
         <p className="relative mx-auto mt-5 max-w-md text-[17px] text-muted-foreground">
-          Seven simulated projects, sped up, in your browser. Nothing to install, and your changes stay in your tab.
+          Simulated projects, sped up, in your browser. Nothing to install, and your changes stay in your tab.
         </p>
         <div className="relative mt-9 flex flex-wrap justify-center gap-3">
           <Button asChild size="lg">
