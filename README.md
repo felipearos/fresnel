@@ -132,7 +132,7 @@ repository, the Claude Code CLI (or Codex) signed in, and a project worktree.
 
    ```bash
    mkdir -p .ralph/logs
-   gh label list --limit 200 --json name -q '.[].name' > /tmp/have
+   gh label list --limit 1000 --json name -q '.[].name' > /tmp/have
    RALPH_LOOP_NAME=ralph bun ~/ralph/loop/preflight.ts --labels |
      while read -r label; do grep -qix "$label" /tmp/have || gh label create "$label"; done
    RALPH_LOOP_NAME=ralph bun ~/ralph/loop/preflight.ts

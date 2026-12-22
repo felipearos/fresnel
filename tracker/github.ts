@@ -304,6 +304,12 @@ export async function readForeignIssueStates(
 /** The closed-issue census bound: past it the oldest children fall out, and the frontier reports that. */
 export const CLOSED_ISSUE_CENSUS_LIMIT = 1000;
 
+/**
+ * How many of a repository's labels one read asks for. `gh label list` sorts
+ * oldest first, so a short page drops the newest labels, which are a loop's own.
+ */
+export const REPOSITORY_LABEL_LIMIT = 1000;
+
 export interface GithubTrackerOptions {
   /** `owner/name`. */
   repo: string;
@@ -897,7 +903,7 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
 
     async ensureLabels(labels) {
       const existing = new Set(
-        (await readJson<{ name: string }[]>(["label", "list", ...repoFlag, "--limit", "1000", "--json", "name"])).map(
+        (await readJson<{ name: string }[]>(["label", "list", ...repoFlag, "--limit", String(REPOSITORY_LABEL_LIMIT), "--json", "name"])).map(
           (label) => label.name,
         ),
       );

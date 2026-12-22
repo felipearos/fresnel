@@ -19,9 +19,9 @@
  *
  *   bun triage-apply.ts --plan .ralph/logs/triage-plan-142.json [--dry-run] [--json]
  *
- * Exit codes: 0 applied (or a clean dry run) · 1 a write failed · 3 refused,
- * nothing written · 6 applied then reverted · 64 usage · 69 the tracker is not
- * connected · 75 rate limited.
+ * Exit codes: 0 applied (or a clean dry run) · 1 a write failed, or the
+ * repository's labels could not be read · 3 refused, nothing written · 6 applied
+ * then reverted · 64 usage · 69 the tracker is not connected · 75 rate limited.
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -40,6 +40,7 @@ import { loopsWithRole } from "../models/roster";
 import { formatTriageMarker, triageBodyHash } from "./triage-marker";
 import type { IssueComment } from "../claims/block-reason";
 import { leasePathFromGit, readLeaseStore, unitLeasesOf } from "../claims/claim-lease";
+import { REPOSITORY_LABEL_LIMIT } from "../tracker/github";
 import { createTracker, TrackerUnavailableError, type Tracker } from "../tracker/index";
 import { applySteps, restoreBodies, type ApplyIo, type IssueState } from "./apply";
 import { carriesOpMarker, opMarker } from "./body";
@@ -165,14 +166,26 @@ const commentReader = (issue: number): IssueComment[] | null => {
   }
 };
 
-const existingLabels = (): Set<string> => {
-  const read = run("gh", ["label", "list", "--limit", "200", "--json", "name"]);
-  if (!read.ok) return new Set();
-  try {
-    return new Set((JSON.parse(read.stdout) as { name: string }[]).map((label) => label.name));
-  } catch {
-    return new Set();
+/**
+ * The repository's labels, or why they could not be read. Never an empty set
+ * for a failed read: that would refuse a sound plan, telling the triager that
+ * labels the repository has do not exist.
+ */
+const existingLabels = (): { labels: Set<string> } | { why: string; rateLimited: boolean } => {
+  const read = run("gh", ["label", "list", "--limit", String(REPOSITORY_LABEL_LIMIT), "--json", "name"]);
+  if (!read.ok) {
+    return {
+      why: read.stderr.trim() || "gh label list failed without saying why",
+      rateLimited: classifyRateLimit(`${read.stderr}\n${read.stdout}`) !== null,
+    };
   }
+  try {
+    const names = (JSON.parse(read.stdout) as { name: unknown }[]).map((label) => label.name);
+    if (names.every((name) => typeof name === "string")) return { labels: new Set(names) };
+  } catch {
+    // Not JSON, or not a list: the same answer as a list of something else.
+  }
+  return { why: "gh label list returned something that is not a list of labels", rateLimited: false };
 };
 
 /**
@@ -266,6 +279,25 @@ async function main(argv: string[]): Promise<number> {
   // native edges (#567).
   const appliedOps = new Set(doneOps(readLedger(ledgerPath(plan.unit))).keys());
 
+  const existing = existingLabels();
+  if ("why" in existing) {
+    const problem = `the repository's labels could not be read, nothing written: ${existing.why}`;
+    return report(
+      {
+        unit: plan.unit,
+        outcome: existing.rateLimited ? "rate-limited" : "failed",
+        writes: 0,
+        skipped: 0,
+        refusals: [],
+        created: {},
+        problem,
+      },
+      flags,
+      `triage-apply: ${problem}`,
+      existing.rateLimited ? EXIT.rateLimited : EXIT.failed,
+    );
+  }
+
   const problems = validatePlan({
     plan,
     identity,
@@ -273,7 +305,7 @@ async function main(argv: string[]): Promise<number> {
     owner: config.owner,
     roster,
     loop: process.env.RALPH_LOOP_NAME?.trim() || null,
-    existingLabels: existingLabels(),
+    existingLabels: existing.labels,
     allowedLabels: allowedLabelsFor(plan.loop, config.roster),
     // An unreadable Jav block yields no difficulty labels, which costs a
     // rescue only the re-ROUTE route: a re-spec still earns an unblock, and a

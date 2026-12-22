@@ -484,14 +484,14 @@ A role's extra labels carry no fixed colour, so create whichever of them the
 repository is missing — and only those:
 
 ```bash
-gh label list -R felipearos/loggd --limit 200 --json name -q '.[].name' > /tmp/have
+gh label list -R felipearos/loggd --limit 1000 --json name -q '.[].name' > /tmp/have
 RALPH_LOOP_NAME=testo bun ~/ralph/loop/preflight.ts --labels |
   while read -r label; do
     grep -qix "$label" /tmp/have || gh label create "$label" -R felipearos/loggd
   done
 ```
 
-`--limit 200` is the limit the preflight itself reads with: `gh label list`
+`--limit 1000` is the limit the preflight itself reads with: `gh label list`
 defaults to 30, and a repository with several loops on it has more than that, so
 the default would report labels as missing that are only unlisted.
 

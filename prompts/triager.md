@@ -643,7 +643,7 @@ Read the exit code, and do not re-run a refusal unchanged:
 | ---- | ------- | ----------- |
 | 0 | applied, or a clean dry run | carry on |
 | 3 | **refused** — nothing was written | the refusal names the rule; fix the plan and dry-run again |
-| 1 | a write failed part-way | re-run the same plan; the op ids make it idempotent |
+| 1 | a write failed part-way, or the repository's labels could not be read and nothing was written; the message says which | re-run the same plan; the op ids make it idempotent. If the labels still cannot be read on that second run, leave the claim, journal it, end `RETRY_LATER` |
 | 6 | applied, then reverted because the frontier stopped reading | do NOT re-run: something about the plan breaks the census for every loop. Treat it as a failed attempt (§5) |
 | 69 | the tracker is not connected | journal what it printed, end `RETRY_LATER` |
 | 75 | rate limited | leave the claim and the log, journal it, end `RETRY_LATER` |
