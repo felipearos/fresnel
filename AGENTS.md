@@ -177,7 +177,9 @@ folder by what it does; tests sit beside their sources.
   says how to build and deploy it).
   `lineup/` is the lineup editor for `models/models.json`.
 - `test-support/` — the suite's shared setup: `test-timeouts.ts`
-  (`subprocessSuite`), `test-workers.ts`, `test-shards.ts` (which files each
+  (`subprocessSuite`), `subprocess-suite-guard.test.ts` (fails, naming the
+  file, when a test imports `node:child_process` and never calls it, #774),
+  `test-workers.ts`, `test-shards.ts` (which files each
   CI shard runs), the temp-dir and logs guards,
   `test-ralph-fixture.ts` (the scratch worktree the `ralph-*.test.ts` suites
   drive `ralph.sh` against), `fake-gate-bin.ts` (fake `gh`, `bun` and `git`

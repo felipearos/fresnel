@@ -5456,7 +5456,9 @@ The suite has to pass on a loaded host, since the pre-push hook and a loop's
 `test` gate both run it there. A test file that spawns `bash`, `bun`, `git` or
 another process calls `subprocessSuite("<what it spawns>")` from
 [test-timeouts.ts](../test-support/test-timeouts.ts) at the top. That gives it a 30 s budget in
-place of Vitest's 5 s, and a hang still fails. Don't raise `testTimeout` in
+place of Vitest's 5 s, and a hang still fails.
+[subprocess-suite-guard.test.ts](../test-support/subprocess-suite-guard.test.ts) names any test file
+that imports `node:child_process` and never makes the call. Don't raise `testTimeout` in
 `vitest.config.ts`. The worker count follows the host's free cores
 ([test-workers.ts](../test-support/test-workers.ts)); `RALPH_TEST_MAX_WORKERS=<n>` overrides it.
 
