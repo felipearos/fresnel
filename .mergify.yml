@@ -5,6 +5,11 @@
 # CI is fast (~6 min), so the batch waits only 30 s to fill.
 merge_queue:
   max_parallel_checks: 1
+  # The loops push their journal and learnings straight to main, every two
+  # minutes when busy. With the default (always) each push restarts the running
+  # test, and a push every two minutes starves a six-minute suite. CI ignores
+  # those files. Code pushed straight to main is tested there, not in the queue.
+  reset_on_external_merge: never
   queued_label: queued
   dequeued_label: dequeued
 
