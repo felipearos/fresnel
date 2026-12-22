@@ -94,7 +94,7 @@ cp ~/ralph/examples/plan.md .ralph/plan.md
 - \`displayName\`: the project's name. It appears in journal commit subjects.
 - \`gates\`: the project's real test and typecheck commands, and \`build\` if it has one. Read package.json, the Makefile or the CI config to find them, and run each once to check it works.
 - \`requiredChecks\`: the CI checks a pull request must pass before merging. Read them from branch protection or from the checks on a recent merged PR. If you can't tell, leave \`[]\` and say so.
-- \`secrets\`: keep \`{ "runner": "none", "withhold": [] }\` unless the project needs environment variables to run its gates. If it does, ask me: the options are Doppler or a dotenv file on the host, and the manual's "Environment" section describes both.
+- \`secrets\`: keep \`{ "runner": "none", "withhold": [] }\` unless the project needs environment variables to run its gates. If it does, ask me: the options are Doppler, 1Password or a dotenv file on the host, and the manual's "Environment" section describes all three.
 - \`journal.dir\`: \`journal/<a-short-name-for-the-project>\`.
 - \`loops\`: keep \`["ralph"]\`. One coder is enough for a first run.
 
@@ -223,7 +223,7 @@ A stopped iteration can leave commits, uncommitted files and a claim behind. Don
     `
 Read ~/ralph/docs/adding-an-agent.md first and follow it. It is the step-by-step guide, and it says what breaks when a step is skipped. What follows is the outline, so you know what to ask me.
 
-1. Ask me for the loop's role and name. The roles are coder, triager, ci-doctor, pr-medic, sentinel, verifier and clerk. A name is one lowercase word, unique in the project. A second coder only helps when the backlog has an independent group of ready tickets; check with \`bun ~/ralph/frontier/next.ts -- --dry-run\` and tell me what you see.
+1. Ask me for the loop's role and name. The roles are coder, triager, ci-doctor, pr-medic, sentinel, verifier, reviewer and clerk. A name is one lowercase word, unique in the project. A second coder only helps when the backlog has an independent group of ready tickets; check with \`bun ~/ralph/frontier/next.ts -- --dry-run\` and tell me what you see.
 2. The roster is \`loops\` in the project's .ralph/config.json, and a change to it lands through a reviewed pull request. This prints the edited file, validated and ready to commit:
 
 \`\`\`bash
