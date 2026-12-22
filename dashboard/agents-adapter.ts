@@ -78,9 +78,9 @@ import { createGateRunner, type GateRunView } from "./gate-run";
 export { samePath } from "./lifecycle-adapter";
 
 /**
- * `gh label list`'s limit: `loop/preflight.ts`'s own `LABEL_LIMIT`, restated
- * because the seam forbids importing it. The Labels page warns when a read
- * comes back this full, since a label past it would read as missing.
+ * `gh label list`'s limit for this page. The harness's own label reads ask for
+ * more (`REPOSITORY_LABEL_LIMIT` in `tracker/github.ts`). The Labels page warns
+ * when a read comes back this full, since a label past it would read as missing.
  */
 export const LABEL_LIST_LIMIT = 200;
 
