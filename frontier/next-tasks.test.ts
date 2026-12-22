@@ -43,10 +43,11 @@ import {
   readOpenIssuesWithBlockers,
   buildDependents,
   claimLeaseIo,
-  buildTickets,
+  buildTickets as buildTicketsFor,
   buildTree,
   claimObstruction,
   classify,
+  closedChildParents,
   currentLoop,
   findLoopNameFile,
   classifyDependencyFailure,
@@ -111,6 +112,7 @@ import {
   classifyGhFailure,
   closableParent,
 } from './next-tasks';
+import type { ProjectIdentity } from './relations';
 import { RateLimitedError } from './github-rate-limit';
 import { OPEN_ISSUE_CENSUS_LIMIT, createGithubTracker } from '../tracker/github';
 import { decide, frontierOutcome } from './frontier-gate';
@@ -170,6 +172,14 @@ const issue = (
   author: extra.author === undefined ? { login: 'felipearosr' } : extra.author === null ? null : { login: extra.author },
   comments: extra.comments ?? [],
 });
+
+/** The repository the cross-repository tests read as their own. */
+const WIDGETS: ProjectIdentity = { kind: 'github', repository: 'acme/widgets' };
+
+/** The graph of a project whose repository is not known: what every test that names none reads. */
+type GraphInput = Parameters<typeof buildTicketsFor> extends [ProjectIdentity, ...infer Rest] ? Rest : never;
+const buildTickets = (...input: GraphInput): Map<number, Ticket> =>
+  buildTicketsFor({ kind: 'github', repository: null }, ...input);
 
 const blockedBy = (...refs: number[]): string =>
   `## What to build\n\nStuff.\n\n## Blocked by\n\n${refs.map((r) => `- #${r}`).join('\n')}\n`;
@@ -421,7 +431,7 @@ describe('cross-repository references (#22)', () => {
         issue(2, 'clean', '## Blocked by\n\n- acme/widgets#3\n'),
         issue(3, 'plain', '## What to build\n\nIt.\n'),
       ];
-      const tickets = buildTickets(raw, raw.map(() => []));
+      const tickets = buildTicketsFor(WIDGETS, raw, raw.map(() => []));
       // `example-org/other#41` under Blocked by is a foreign blocker since #577.
       const references = [
         { heading: 'Parent', reference: 'example-org/other#40', reason: 'not an issue of acme/widgets' },
@@ -461,7 +471,7 @@ describe('cross-repository blockers (#577)', () => {
         // Our own #12: a foreign #12 must never gate on (or clear by) it.
         issue(12, 'local twelve', '## What to build\n\nIt.\n'),
       ];
-      const tickets = buildTickets(raw, raw.map(() => []), new Set(), [], new Map(), {
+      const tickets = buildTicketsFor(WIDGETS, raw, raw.map(() => []), new Set(), [], new Map(), {
         foreignStates: new Map([['example-org/other#12', { state: 'open' as const }]]),
       });
       const frontier = frontierOf(tickets);
@@ -486,7 +496,7 @@ describe('cross-repository blockers (#577)', () => {
         issue(3, 'own url', '## Blocked by\n\n- https://github.com/acme/widgets/issues/4\n'),
         issue(4, 'own four', '## What to build\n\nIt.\n', []),
       ];
-      const tickets = buildTickets(raw, raw.map(() => []), new Set(), [], new Map(), {
+      const tickets = buildTicketsFor(WIDGETS, raw, raw.map(() => []), new Set(), [], new Map(), {
         foreignStates: new Map([['example-org/other#12', { state: 'closed' as const }]]),
       });
       expect(tickets.get(2)!.foreignBlockers).toEqual([{ reference: 'example-org/other#12', state: 'closed' }]);
@@ -503,7 +513,8 @@ describe('cross-repository blockers (#577)', () => {
         issue(2, 'rest native', '## What to build\n\nIt.\n'),
         issue(12, 'local twelve', '## What to build\n\nIt.\n'),
       ];
-      const tickets = buildTickets(
+      const tickets = buildTicketsFor(
+        WIDGETS,
         raw,
         [[], [{ number: 12, state: 'open', repo: 'example-org/other' }], []],
         new Set(),
@@ -547,7 +558,7 @@ describe('cross-repository blockers (#577)', () => {
         issue(3, 'never read', '## Blocked by\n\n- example-org/unasked#3\n'),
         issue(4, 'closed one', '## Blocked by\n\n- example-org/other#4\n'),
       ];
-      const tickets = buildTickets(raw, raw.map(() => []), new Set(), [], new Map(), {
+      const tickets = buildTicketsFor(WIDGETS, raw, raw.map(() => []), new Set(), [], new Map(), {
         // One batched response: one alias errored, another read closed.
         foreignStates: new Map([
           ['example-org/private#1', { state: 'unreadable' as const, reason: 'not found or no access' }],
@@ -565,6 +576,73 @@ describe('cross-repository blockers (#577)', () => {
       expect(frontier.readyTasks.map((t) => t.number)).toEqual([4]);
       expect(frontier.blocked.map((t) => t.number).sort()).toEqual([1, 2, 3]);
     });
+  });
+});
+
+describe('the graph reads the identity it is given, not the module state (#611)', () => {
+  const KEYED: ProjectIdentity = { kind: 'keyed', key: 'ACME' };
+
+  /** Runs with the setters left alone, then with them naming another project; the answers must match. */
+  const underEitherState = (run: () => void): void => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      run();
+      useOwnRepository('example-org/elsewhere');
+      run();
+      useReferenceKey('ELSE');
+      run();
+    } finally {
+      useReferenceKey(null);
+      useOwnRepository(null);
+      error.mockRestore();
+    }
+  };
+
+  it("reads another repository's reference as foreign under Blocked by and dropped under Parent", () => {
+    const raw = [issue(1, 'moved', '## Parent\n\nother/repo#40\n\n## Blocked by\n\n- #2\n- other/repo#41\n'), issue(2, 'local', '')];
+    underEitherState(() => {
+      expect(buildTicketsFor(WIDGETS, raw, [[], []]).get(1)).toMatchObject({
+        parent: null,
+        openBlockers: [2],
+        foreignBlockers: [{ reference: 'other/repo#41', state: 'unreadable', reason: 'read failed' }],
+        droppedReferences: [{ heading: 'Parent', reference: 'other/repo#40', reason: 'not an issue of acme/widgets' }],
+      });
+    });
+  });
+
+  it("reads a keyed project's own references as edges, and never a #n", () => {
+    const raw = [issue(1, 'child', '## Parent\n\nACME-3\n\n## Blocked by\n\n- ACME-2\n- PR #3\n'), issue(2, 'a', ''), issue(3, 'b', '')];
+    underEitherState(() => {
+      expect(buildTicketsFor(KEYED, raw, [[], [], []]).get(1)).toMatchObject({ parent: 3, openBlockers: [2] });
+    });
+  });
+
+  it('lists the parent each closed issue names, once per child, without another repository\'s', () => {
+    const closed = [
+      { body: '## Parent\n\n#7\n' },
+      { body: '## Parent\n\nother/repo#9\n' },
+      { body: '## Parent\n\nacme/widgets#5\n' },
+      { body: 'No parent.' },
+      { body: '## Parent\n\n#7\n' },
+    ];
+    underEitherState(() => {
+      expect(closedChildParents(closed, WIDGETS)).toEqual([7, 5, 7]);
+      expect(closedChildParents([{ body: '## Parent\n\nACME-3 (PR #8)\n' }], KEYED)).toEqual([3]);
+    });
+  });
+
+  it('warns once about a dropped parent, and never about what blocked a closed issue', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const body = '## Parent\n\nCLOSEDPARENT-1\n\n## Blocked by\n\n- CLOSEDBLOCKER-2\n';
+      expect(closedChildParents([{ body }, { body }], KEYED)).toEqual([]);
+      buildTicketsFor(KEYED, [issue(1, 'open', '## Parent\n\nCLOSEDPARENT-1\n')], [[]]);
+      expect(error.mock.calls.map((call) => call[0])).toEqual([
+        'next-tasks: ignoring CLOSEDPARENT-1: it is not a ACME ticket, so this project cannot read it',
+      ]);
+    } finally {
+      error.mockRestore();
+    }
   });
 });
 
@@ -4246,7 +4324,7 @@ describe('readFrontierInputs', () => {
           { state: 'unreadable', reason: 'read failed' },
           { state: 'unreadable', reason: 'read failed' },
         ]);
-        const tickets = buildTickets(inputs.raw, inputs.natives, new Set(), [], new Map(), inputs);
+        const tickets = buildTicketsFor(WIDGETS, inputs.raw, inputs.natives, new Set(), [], new Map(), inputs);
         expect(classify(tickets, [], {}).readyTasks).toEqual([]);
       });
     });

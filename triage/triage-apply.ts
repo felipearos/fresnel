@@ -36,6 +36,7 @@ import {
 } from "../frontier/next-tasks";
 import { parsePlanFences } from "../frontier/next-tasks";
 import { planLocation } from "../frontier/plan";
+import { identityOf } from "../frontier/relations";
 import type { JavRoster } from "../models/jav";
 import { harnessPath, projectRoot } from "../loop/paths";
 import { loadProjectConfig, triageRules, type ProjectConfig } from "../loop/project-config";
@@ -256,9 +257,10 @@ async function main(argv: string[]): Promise<number> {
   const config = loadProjectConfig();
   if (config.tracker.kind !== "github") return applyKeyed(plan, config, config.tracker.scopeLabel, flags);
   // The census below is read without `frontierTracker()`, which is where the
-  // frontier learns its own repository. Without it the simulation would bind
-  // another repository's `owner/repo#n` to a local issue that the frontier
-  // itself ignores, and judge the plan against a graph no loop sees (#22).
+  // frontier learns its own repository. Its foreign and REST blocker reads and
+  // the plan's fences still take the repository from there: without it another
+  // repository's `owner/repo#n` would bind to the local issue of that number
+  // (#22). The simulation's graph does not; it reads `census.identity`.
   useOwnRepository(config.repo);
   // Names for the plan's own checks, which compare and list them; the roster
   // with its roles for Jav, whose route targets are the routable loops.
@@ -267,8 +269,9 @@ async function main(argv: string[]): Promise<number> {
   const planText = run("git", ["show", `origin/${baseBranch}:${config.plan}`]);
   const fences = parsePlanFences(planText.ok ? planText.stdout : "");
 
-  const census = await readFrontierInputs();
+  const census = { ...(await readFrontierInputs()), identity: identityOf(config) };
   const tickets: Map<number, Ticket> = buildTickets(
+    census.identity,
     census.raw,
     census.natives,
     new Set(census.closed.map((issue) => issue.number)),

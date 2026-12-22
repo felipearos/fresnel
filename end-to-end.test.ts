@@ -2238,7 +2238,7 @@ describe("a loop that stopped itself on a transient fault is retried end to end"
 const pickAndClaim = async (tracker: FakeTracker, expected: number, key = "AND"): Promise<number> => {
   useFrontierTracker(tracker, key, async () => []);
   const inputs = await readKeyedFrontierInputs(tracker, { gh: async () => "[]" });
-  const tickets = buildTickets(inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs);
+  const tickets = buildTickets({ kind: "keyed", key }, inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs);
   const [pick] = takeOneCandidates(classify(tickets, [], {}));
   expect(pick?.number).toBe(expected);
   const claim = await claimByNumber(pick!.number, "ralph-wip", {
@@ -2316,7 +2316,7 @@ describe("a coder iteration on a Linear project", () => {
     expect(tracker.issues.get(n)).toMatchObject({ state: "closed", status: "Done", labels: ["ready-for-agent", "ralph-done"] });
     // Its dependent is free now: the next census offers it.
     const next = await readKeyedFrontierInputs(tracker, { gh: async () => "[]" });
-    const after = buildTickets(next.raw, next.natives, new Set(next.closed.map((issue) => issue.number)), next.openPrs);
+    const after = buildTickets({ kind: "keyed", key: "AND" }, next.raw, next.natives, new Set(next.closed.map((issue) => issue.number)), next.openPrs);
     expect(takeOneCandidates(classify(after, [], {})).map((ticket) => ticket.number)).toEqual([185]);
   });
 
@@ -2374,7 +2374,7 @@ describe("a coder iteration on a Linear project", () => {
     // Withheld: the triager's buckets over this census, with and without the store.
     const census = async () => {
       const inputs = await readKeyedFrontierInputs(tracker, { gh: async () => "[]" });
-      const tickets = buildTickets(inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs);
+      const tickets = buildTickets({ kind: "keyed", key: "AND" }, inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs);
       return { tickets, frontier: classify(tickets, [], {}) };
     };
     const rescue = async (parked: boolean): Promise<number[]> => {
@@ -2490,7 +2490,7 @@ describe("a coder whose pull request waits on something it cannot change", () =>
       const heads = [{ number: pr.number, headRefName: pr.headRefName ?? "", body: pr.body ?? "" }];
       useFrontierTracker(tracker, "AND", async () => heads);
       const inputs = await readKeyedFrontierInputs(tracker, { gh: async () => JSON.stringify(heads) });
-      return classify(buildTickets(inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs), [], {});
+      return classify(buildTickets({ kind: "keyed", key: "AND" }, inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs), [], {});
     };
     /** What the coder's gate tells the loop to do next. */
     const gate = async () => {
@@ -2676,7 +2676,7 @@ describe("a Slack report through the intake board, from filing to a valuable out
     const waiting = coderTracker(key);
     useFrontierTracker(waiting, "OAI", async () => []);
     const census = await readKeyedFrontierInputs(waiting, { gh: async () => "[]" });
-    const unconfirmed = buildTickets(census.raw, census.natives, new Set(), census.openPrs);
+    const unconfirmed = buildTickets({ kind: "keyed", key: "OAI" }, census.raw, census.natives, new Set(), census.openPrs);
     expect(takeOneCandidates(classify(unconfirmed, [], {}))).toEqual([]);
 
     // 3. A person confirms it on the board; the gate's next poll makes it ready.

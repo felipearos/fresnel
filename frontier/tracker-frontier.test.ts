@@ -15,6 +15,7 @@ import {
   buildTickets,
   claimByNumber,
   classify,
+  closedChildParents,
   linkKeyedPullRequests,
   parseParent,
   parseProseBlockers,
@@ -26,6 +27,7 @@ import {
   useReferenceKey,
   type OpenPullRequestHead,
 } from "./next-tasks";
+import type { ProjectIdentity } from "./relations";
 
 // The claim labels come from the project's roster: loggd's ralph, rafa, remo, rulo, testo.
 process.env.RALPH_PROJECT = join(__dirname, "..", "fixtures", "loggd");
@@ -55,10 +57,10 @@ function backlog(ref: (n: number) => string, native: boolean): Seeded[] {
 
 async function frontierOf(options: FakeTrackerOptions, key: string | null, heads: OpenPullRequestHead[] = []) {
   const tracker = createFakeTracker(options);
-  useReferenceKey(key);
+  const identity: ProjectIdentity = key === null ? { kind: "github", repository: null } : { kind: "keyed", key };
   const inputs = await readKeyedFrontierInputs(tracker, { gh: async () => JSON.stringify(heads) });
-  const tickets = buildTickets(inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs);
-  const frontier = classify(tickets, inputs.closed.map((issue) => parseParent(issue.body)).filter((n): n is number => n !== null), {});
+  const tickets = buildTickets(identity, inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs);
+  const frontier = classify(tickets, closedChildParents(inputs.closed, identity), {});
   return { tracker, tickets, frontier };
 }
 
