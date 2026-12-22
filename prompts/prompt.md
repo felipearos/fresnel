@@ -615,7 +615,11 @@ reaching for one only costs you a turn. If your project's own rails below name
 the manager it uses, that is the one this means. Never print your environment
 either: `env`, `printenv`, `set` and `export -p`, filtered or not, write secret
 values into the transcript. Read the one variable you need by name;
-`compgen -e` lists names only.
+`compgen -e` lists names only. If a secret does reach a transcript or log,
+journal its name and where it went, never its value. Ask the operator to rotate
+it only if it left this machine (a pull request, an issue, a comment, a commit,
+a published journal) or if it can write or spend; a read-only token in a local
+transcript is a note, not a request.
 
 {{PROJECT_PROMPT_RAILS}}
 

@@ -4032,8 +4032,11 @@ project.
 It is a deny list: new secrets otherwise pass through. Review it when adding
 secrets. The secrets CLI stays authenticated on the host, so a claude
 orchestrator is denied it and its store by `runners/claude-orchestrator-settings.json`
-(a tripwire; the executor has the same in `runners/claude-executor-settings.json`), and
-every role's prompt states the rule — the only fence a codex orchestrator has,
+(a tripwire; the executor has the same in `runners/claude-executor-settings.json`).
+That file also denies listing the whole environment (`env`, `printenv`,
+`export -p`, `/proc/*/environ`), which printed tokens into transcripts; the
+executor needs no such rule, since `delegate.sh` clears its environment. Every
+role's prompt states both rules — the only fence a codex orchestrator has,
 since no settings file can be handed to one. Refusing `refuseFiles` (Loggd:
 `.env.local`) prevents an accidental local override; do not work around it by
 fabricating env files.
