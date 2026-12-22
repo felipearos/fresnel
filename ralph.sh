@@ -2843,6 +2843,21 @@ park_sweep() {
   return 0
 }
 
+# The hand-off sweep (`claims/merge-handoff.ts`): what this project's coders
+# handed to the merge queue is settled once merged, and given to a pr-medic or
+# back to its loop when it is in trouble. Before the gate, so a pull request that
+# comes back is offered by the gate that follows. Skipped unless the project
+# opted in, and never fatal, like the park sweep above.
+merge_handoff_sweep() {
+  [ -n "${RALPH_MERGE_HANDOFF_MAX:-}" ] || return 0
+  timeout --kill-after=5s 180s bun "${RALPH_HOME}/claims/merge-handoff.ts" sweep 2>&1 | tee -a "$SUPERVISOR_LOG"
+  local sweep_status="${PIPESTATUS[0]}"
+  if [ "$sweep_status" -ne 0 ]; then
+    say "${LOOP_DISPLAY}: the merge hand-off sweep exited ${sweep_status}; going on to the gate."
+  fi
+  return 0
+}
+
 # A backoff is armed, so the iteration left its PR waiting on something. When
 # that is a person's `hold` or an open issue or PR, park the ticket instead: the
 # loop takes other work and the sweep above wakes the ticket. Any other answer,
@@ -3331,6 +3346,7 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   # #775: wake what is due before the gate is asked, so a woken ticket is
   # visible to the gate that follows. Never fatal; see `park_sweep`.
   park_sweep || true
+  merge_handoff_sweep || true
   GATE_SAID=""
   # The fields an earlier described case exported are that iteration's: gone
   # before this gate is asked, so neither it nor the next session sees them.

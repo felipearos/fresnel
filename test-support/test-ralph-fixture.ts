@@ -1120,6 +1120,11 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '  *park-blocked-pr.ts)',
     '    [ -n "${FAKE_PARK_BLOCKED:-}" ] && { echo "park-blocked-pr: parked"; exit 0; }',
     '    echo "park-blocked-pr: not parked"; exit 1 ;;',
+    // The merge hand-off sweep, pinned by `claims/merge-handoff.test.ts`: here
+    // it only has to be called for a project that hands off, and be harmless.
+    '  *merge-handoff.ts)',
+    '    echo "merge-handoff: swept"',
+    '    exit ${FAKE_HANDOFF_SWEEP_STATUS:-0} ;;',
     '  *park-probe.ts)',
     `    [ -n "\${REAL_PARK_SWEEP:-}" ] && exec ${JSON.stringify(REAL_BUN)} "$@"`,
     '    [ -n "${FAKE_PARK_SWEEP_CRASH:-}" ] && kill -SEGV $$',

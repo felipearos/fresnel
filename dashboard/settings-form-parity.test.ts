@@ -264,6 +264,7 @@ const NOT_FORM_EDITED: Record<string, string> = {
   qodo: "retired: Qodo's review wait is gone, and a leftover block is accepted and ignored",
   merge: "merge policy, edited in the config file",
   mergeMethod: "how a PR lands (Mergify, GitHub merge queue, or direct), edited in the config file",
+  mergeHandoff: "whether a coder hands a green PR to the merge queue and moves on, and how many at once, edited in the config file",
   configChanges: "how a rules save lands (commit or PR), edited in the config file",
   hostLease: "the host lease's Buildkite agent fence (org and queues), edited in the config file",
   screenshots: "UI screenshot setup, edited in the config file",

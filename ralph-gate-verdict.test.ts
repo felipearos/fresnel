@@ -226,6 +226,22 @@ describe('the park sweep before the gate', () => {
     expect(log).toMatch(/the park sweep exited \d+; going on to the gate\./);
   });
 
+  it('sweeps the merge hand-offs after it, only on a project that hands off, and whatever that sweep says', () => {
+    const handOffs = (argv: string[]): number[] => argv.flatMap((l, at) => (l === 'ralph/claims/merge-handoff.ts sweep' ? [at] : []));
+    expect(handOffs(runSupervisor(scratchWorktree(), ['1']).argv)).toEqual([]);
+
+    const work = scratchWorktree();
+    const path = join(work.root, '.ralph', 'config.json');
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), mergeHandoff: {} }));
+    const run = runSupervisor(work, ['1'], { FAKE_HANDOFF_SWEEP_STATUS: '3' });
+    expect(run.status).toBe(0);
+    expect(handOffs(run.argv)).toHaveLength(1);
+    expect(handOffs(run.argv)[0]).toBeGreaterThan(run.argv.indexOf('ralph/claims/park-probe.ts sweep'));
+    expect(handOffs(run.argv)[0]).toBeLessThan(run.argv.indexOf('ralph/frontier/frontier-gate.ts --once --claim'));
+    expect(claudeTurns(run.argv)).toHaveLength(1);
+    expect(readFileSync(join(work.root, '.ralph', 'logs', run.supervisorLogs[0]!), 'utf8')).toMatch(/hand-off sweep exited 3; going on to the gate\./);
+  });
+
   it('asks the blocking gate to sweep before its polls too, and only that gate', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], { RALPH_WAIT_FOR_WORK: '1' });
     expect(run.status).toBe(0);

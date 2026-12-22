@@ -60,7 +60,7 @@
  *   pr-medic/gate.ts --once --dry-run   the verdict only: no claim, no retry
  */
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 
 import { matchesGlob } from "../executor-guard/diff-guard";
 import { classifyRateLimit } from "../frontier/github-rate-limit";
@@ -69,6 +69,7 @@ import { gateMain, realWorld, type GateDefinition, type PollAnswer, type PollCon
 import { projectRoot } from "../loop/paths";
 import { PR_MEDIC_DEFAULTS, loadProjectConfig, type ProjectConfig } from "../loop/project-config";
 import { parseCheck, relevantChecks, type Check } from "../ci/pr-wait";
+import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL } from "../frontier/pull-requests";
 import { roleDescriptor } from "../roles/roles";
 import { retryDepsFrom } from "../ci-doctor/retry-wiring";
 import { jittered, throttleWaitSeconds } from "../ci-doctor/wait-policy";
@@ -76,6 +77,7 @@ import { ghRunner, type Gh, type Ran } from "../ci-doctor/gh";
 import { affordable, due, ledgerAt, ledgerOf, spend, type Cadence } from "../ci-doctor/gh-budget";
 import { headRetried, retryHead, type HeadRetryResult, type HeadTarget } from "../ci-doctor/retry";
 import { readStore, storePathFromGit, withStore, type GhLedger } from "../ci-doctor/store";
+import { spawnSweep } from "../claims/merge-handoff";
 import { leaseBlocksClaim, leasePathFromGit, leaseStatus, readLeaseStore } from "../claims/claim-lease";
 import type { UnattendedLoop } from "../loop/loop-state";
 import {
@@ -83,9 +85,11 @@ import {
   adoptIdentityFrom,
   adoptionMarker,
   liveUnattendedRunner,
+  medicClaimLockPath,
   pickOrphan,
   readUnattended,
   releaseAdoptedLease,
+  rescueComment,
   said,
   takeAdoptedLease,
   ticketOf,
@@ -157,6 +161,12 @@ export interface Rules {
   quietMinutes: number;
   maxPushes: number;
   requiredChecks: readonly string[];
+  /**
+   * The project hands pull requests to the merge queue (`mergeHandoff`). Off,
+   * a `merge-rescue` left behind means nothing: the owner shepherds the pull
+   * request again, and a medic beside it would be two loops on one branch.
+   */
+  rescues: boolean;
 }
 
 /**
@@ -173,6 +183,7 @@ export function rulesFrom(config: ProjectConfig, loop: string): Rules {
     quietMinutes: config.prMedic?.quietMinutes ?? PR_MEDIC_DEFAULTS.quietMinutes,
     maxPushes: config.prMedic?.maxPushes ?? PR_MEDIC_DEFAULTS.maxPushes,
     requiredChecks: config.requiredChecks,
+    rescues: config.mergeHandoff !== undefined,
   };
 }
 
@@ -264,8 +275,12 @@ export type Assessment =
       resumed: boolean;
       /** The roster loop whose `<loop>/` branch this is, or null for the operator's. */
       owner: string | null;
-      /** The unattended owner a NEW adoption takes the PR from; null otherwise. */
-      adopted: UnattendedLoop | null;
+      /**
+       * What lets a NEW adoption take the PR from its owner: the owner is
+       * unattended, or it handed the PR over and the sweep asked for a medic
+       * (`merge-rescue`). Null otherwise.
+       */
+      adopted: UnattendedLoop | "rescue" | null;
       /** A resumed adoption whose owner is back: hand it back, push nothing. */
       handback: boolean;
     }
@@ -288,6 +303,11 @@ export type Assessment =
  * resumed adoption whose owner has come back is handed over as a hand-back.
  * `unattended` null means the read failed: nothing new is adopted and nothing
  * is handed back on a guess.
+ *
+ * `merge-rescue` on a loop's PR is the other way in (`claims/merge-handoff.ts`):
+ * its loop handed it to the merge queue and moved on, so whether that loop is up
+ * decides nothing. There, green with no push of the medic's on top is the PR
+ * that fell out of the queue, which is work and not the cue to release.
  */
 export function assess(pr: OperatorPr, rules: Rules, nowMs: number, unattended: Unattended | null = null): Assessment {
   const owner = agentOwner(pr.headRefName, rules.loops);
@@ -310,7 +330,9 @@ export function assess(pr: OperatorPr, rules: Rules, nowMs: number, unattended: 
   const { red, pending } = checksOf(pr, rules.requiredChecks);
   const dirty = conflicting(pr);
   const ailing = red.length > 0 || dirty;
-  const kase = (reason: string, adopted: UnattendedLoop | null = null, handback = false): Assessment => ({
+  const rescue = rules.rescues && owner !== null && [MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL].every((label) => labels.includes(label));
+  const dequeued = rescue && !ailing && medicPushes(pr) === 0;
+  const kase = (reason: string, adopted: UnattendedLoop | "rescue" | null = null, handback = false): Assessment => ({
     kind: "case",
     pr,
     reason,
@@ -324,22 +346,24 @@ export function assess(pr: OperatorPr, rules: Rules, nowMs: number, unattended: 
   if (resumed) {
     // A known set without the owner is the owner back: the claim goes home
     // whatever CI says. An unknown set hands nothing back on a guess.
-    if (owner !== null && unattended !== null && !unattended.has(owner)) return kase(`handback: ${owner} is back`, null, true);
+    if (owner !== null && !rescue && unattended !== null && !unattended.has(owner)) return kase(`handback: ${owner} is back`, null, true);
     if (!ailing && pending.length > 0) return skip(`this loop's claim; ${pending.join(", ")} still running`);
-    const reason = ailing ? reasonOf(red, dirty) : "green";
+    const reason = ailing ? reasonOf(red, dirty) : dequeued ? "dequeued" : "green";
     return kase(owner === null ? reason : `adopted from ${owner}; ${reason}`);
   }
 
-  const orphaned = owner === null ? undefined : unattended?.get(owner);
+  const orphaned = owner === null ? undefined : rescue ? "rescue" as const : unattended?.get(owner);
   if (owner !== null && orphaned === undefined) return skip(`${pr.headRefName} is the ${owner} loop's branch`);
-  if (!ailing) return skip(pending.length > 0 ? `${pending.join(", ")} still running` : "green");
+  // Any green rescue is work, a medic's push on it or not: the sweep enqueues a
+  // green head by itself and asks only once the queue would not keep it.
+  if (!ailing && (!rescue || pending.length > 0)) return skip(pending.length > 0 ? `${pending.join(", ")} still running` : "green");
 
   const age = headAgeMinutes(pr, nowMs);
   if (age === null) return skip("its head commit's time could not be read");
   if (age < rules.quietMinutes) return skip(`pushed ${age}m ago (quiet for ${rules.quietMinutes}m)`);
   const pushes = medicPushes(pr);
   if (pushes >= rules.maxPushes) return skip(`${pushes} medic pushes since the operator's last (cap ${rules.maxPushes})`);
-  if (orphaned !== undefined) return kase(`adopted from ${owner}; ${reasonOf(red, dirty)}`, orphaned);
+  if (orphaned !== undefined) return kase(`adopted from ${owner}; ${ailing ? reasonOf(red, dirty) : "dequeued"}`, orphaned);
   return kase(reasonOf(red, dirty));
 }
 
@@ -361,6 +385,8 @@ export interface ClaimAdoption {
   take: () => AdoptResult;
   release: () => void;
   comment: { mark: string; body: string };
+  /** A label the live PR must still carry: the sweep takes `merge-rescue` off when it gives the PR back to its owner. */
+  requires?: string;
 }
 
 const parsed = <T>(ran: Ran): T | null => {
@@ -429,6 +455,7 @@ export async function claimPr(
     const liveLabels = labelsOf({ ...pr, labels: live.labels ?? [] });
     const held = others(liveLabels);
     if (held.length > 0) return { outcome: "lost", why: `claimed by ${held.join(", ")} first` };
+    if (adopt?.requires !== undefined && !liveLabels.includes(adopt.requires)) return { outcome: "lost", why: `${adopt.requires} came off it` };
     if (adopt !== undefined) {
       const took = adopt.take();
       if (!took.ok) return { outcome: "lost", why: took.why };
@@ -860,15 +887,18 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
         },
         comment: {
           mark: adoptionMarker("adopt", rules.loop, pr.headRefOid),
-          body: adoptComment({
-            medic: rules.loop,
-            owner: kase.owner!,
-            stopKind: adopting.stopKind,
-            downSince: adopting.downSince,
-            nowMs: now,
-            head: pr.headRefOid,
-          }),
+          body: adopting === "rescue"
+            ? rescueComment({ medic: rules.loop, owner: kase.owner!, reason: kase.reason, head: pr.headRefOid })
+            : adoptComment({
+                medic: rules.loop,
+                owner: kase.owner!,
+                stopKind: adopting.stopKind,
+                downSince: adopting.downSince,
+                nowMs: now,
+                head: pr.headRefOid,
+              }),
         },
+        ...(adopting === "rescue" ? { requires: MERGE_RESCUE_LABEL } : {}),
       };
     }
     const claim = await claimPr(counted, pr, rules.loop, rules.medics, deps.withLock, adopt);
@@ -912,7 +942,7 @@ function wire(root: string, loop: string, env: NodeJS.ProcessEnv, dryRun: boolea
   // which the supervisor retries and then stops on with the reason logged.
   const config = loadProjectConfig(root);
   const storePath = storePathFromGit(root);
-  const lockPath = join(dirname(storePath), "pr-medic-claim.lock");
+  const lockPath = medicClaimLockPath(root);
   const known = knownDepsFrom(env, storePath);
   const retry = retryDepsFrom(root, env);
   return {
@@ -1010,7 +1040,20 @@ async function main(): Promise<void> {
   const loop = process.env.RALPH_LOOP_NAME?.trim() || "medi";
   // A dry run is the gate's wiring, not the runner's: no claim, no retry.
   const deps = wire(root, loop, process.env, argv.includes("--once") && argv.includes("--dry-run"));
-  await gateMain(prMedicGate({ poll: (cached) => poll(deps, cached), loop }), argv, realWorld(root));
+  // While it waits the medic also sweeps the hand-offs: with every coder deep in
+  // an iteration, nobody else would see that one of them needs a medic.
+  const waiting = !argv.includes("--once");
+  await gateMain(
+    prMedicGate({
+      poll: (cached) => {
+        if (waiting) spawnSweep(process.env, root, (line) => console.log(line));
+        return poll(deps, cached);
+      },
+      loop,
+    }),
+    argv,
+    realWorld(root),
+  );
 }
 
 if (import.meta.main) {
