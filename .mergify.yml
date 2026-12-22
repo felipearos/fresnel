@@ -25,6 +25,9 @@ queue_rules:
     merge_method: squash
     batch_size: 5
     batch_max_wait_time: 30 s
-    # A batch takes about 5 min, and its longest job may take 20; the rest is for
-    # the wait for runners when the loops have many pull requests building.
-    checks_timeout: 45 min
+    # A batch takes about 5 min; the rest is for waiting on a runner. The clock
+    # starts when the batch is made, not when its test job does, and the
+    # Buildkite fallback runs one test job at a time. So this covers a full job
+    # ahead of the batch and the batch's own: twice `timeout_in_minutes` in
+    # .buildkite/pipeline.yml (ci/merge-queue-timeout.test.ts, #788).
+    checks_timeout: 80 min

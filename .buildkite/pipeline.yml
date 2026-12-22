@@ -25,6 +25,7 @@ steps:
     concurrency_method: eager
     priority: 0
     # 20 min for the suite, and up to 20 more waiting on the host lock.
+    # .mergify.yml's checks_timeout must stay at least twice this.
     timeout_in_minutes: 40
     # A journal/learnings-only push to main never gets this step, and neither
     # does a tree that already passed the full suite (green-tree.sh): upload.sh
