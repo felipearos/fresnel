@@ -154,7 +154,7 @@ cp ~/ralph/examples/plan.md .ralph/plan.md`}</Code>
                   ["requiredChecks", "The CI checks a pull request must pass before it merges."],
                   [
                     "secrets.runner",
-                    "Where a loop's environment comes from: doppler, dotenv (a file on the host) or none.",
+                    "Where a loop's environment comes from: doppler, dotenv (a file on the host), 1password or none.",
                   ],
                   ["secrets.withhold", "Names stripped from every agent's environment. A deny list."],
                   ["refuseFiles", "Files whose presence refuses startup, because they would shadow the environment."],
@@ -275,6 +275,10 @@ bun ~/ralph/loop/project-sleep.ts wake`}</Code>
                   ["pr-medic", "Takes a red pull request and gets it back to green."],
                   ["sentinel", "Turns new or regressed production errors into diagnosed tickets."],
                   ["verifier", "Follows merged pull requests into production and checks each against its ticket."],
+                  [
+                    "reviewer",
+                    "Reviews each open pull request with a panel of models and posts their merged findings as one summary comment, filing each P1 as a ticket. It only advises.",
+                  ],
                   ["clerk", "Files reports from a Slack channel as tracker issues for a person to confirm."],
                 ]}
               />
@@ -304,7 +308,7 @@ bun ~/ralph/loop/project-sleep.ts wake`}</Code>
                   ["Sentry, PostHog", "Error reports for the sentinel; Sentry also for the verifier."],
                   ["Linear, Jira", "The tracker, when your issues don't live in GitHub."],
                   ["Slack", "The clerk's intake channel, and notifications."],
-                  ["Doppler", "Secrets. A dotenv file on the host works without it."],
+                  ["Doppler, 1Password", "Secrets. A dotenv file on the host works without either."],
                 ]}
               />
             </Section>

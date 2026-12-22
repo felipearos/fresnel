@@ -879,6 +879,12 @@ export type SecretsConfig =
   | { runner: "1password"; vault: string; item: string; withhold: string[] }
   | { runner: "none"; withhold: string[] };
 
+/** Every `secrets.runner` a config may name. The install guide's test (`dashboard/site-guide.test.ts`) reads it too. */
+export const SECRETS_RUNNERS = ["doppler", "dotenv", "1password", "none"] as const satisfies readonly SecretsConfig["runner"][];
+/** `satisfies` refuses a runner the type lacks; this refuses, at typecheck, one the list lacks. */
+export type UnlistedSecretsRunner = AssertNever<Exclude<SecretsConfig["runner"], (typeof SECRETS_RUNNERS)[number]>>;
+type AssertNever<T extends never> = T;
+
 /**
  * The `prodExplain` block: `secret` names the read-only connection string,
  * read through the project's own `secrets` source; `config` a Doppler config
@@ -1111,8 +1117,9 @@ export function validateProjectConfig(raw: unknown): string[] {
       problems.push("'secrets' must be an object");
     } else {
       const runner = secrets.runner;
-      if (runner !== "doppler" && runner !== "dotenv" && runner !== "1password" && runner !== "none") {
-        problems.push("'secrets.runner' must be 'doppler', 'dotenv', '1password' or 'none'");
+      if (!(SECRETS_RUNNERS as readonly unknown[]).includes(runner)) {
+        const names = SECRETS_RUNNERS.map((name) => `'${name}'`);
+        problems.push(`'secrets.runner' must be ${names.slice(0, -1).join(", ")} or ${names.at(-1)}`);
       }
       const allowed =
         runner === "none"
