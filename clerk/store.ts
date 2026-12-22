@@ -190,6 +190,8 @@ export interface SetAside {
   copy: string;
   /** Why it could not be used. */
   problem: string;
+  /** Where the unusable store had read to, when its text still says: reports from there on may be unfiled. */
+  cursor?: string;
   at: string;
 }
 
@@ -392,7 +394,7 @@ export interface StoreRead {
   store: ClerkStore;
   problem: string | null;
   /** The file was read but is no store of this version: writing over it would lose what it holds. */
-  unusable?: true;
+  unusable?: { raw: string };
 }
 
 /**
@@ -430,6 +432,8 @@ function movedChannel(previous: Partial<ClerkStore>, channel: string): ClerkStor
     ...(previous.confirmed === undefined ? {} : { confirmed: previous.confirmed }),
     ...(previous.outcomes === undefined ? {} : { outcomes: withoutReplies(previous.outcomes) }),
     ...(previous.attachments === undefined ? {} : { attachments: previous.attachments }),
+    // About the file, not the channel: the operator has still to be told.
+    ...(previous.setAside === undefined ? {} : { setAside: previous.setAside }),
     // Keyed by ticket, like the attachments: a channel move changes no ticket.
     ...(previous.codeContext === undefined ? {} : { codeContext: previous.codeContext }),
   };
@@ -456,7 +460,7 @@ export function readClerkStore(path: string, channel: string): StoreRead {
   try {
     const value = JSON.parse(raw) as Partial<ClerkStore>;
     if (value?.version !== CLERK_STORE_VERSION) {
-      return { store: emptyStore(channel), problem: `the clerk store ${path} is of another version; starting over`, unusable: true };
+      return { store: emptyStore(channel), problem: `the clerk store ${path} is of another version; starting over`, unusable: { raw } };
     }
     if (value.channel !== channel) {
       return {
@@ -466,7 +470,7 @@ export function readClerkStore(path: string, channel: string): StoreRead {
     }
     return { store: { ...emptyStore(channel), ...value } as ClerkStore, problem: null };
   } catch {
-    return { store: emptyStore(channel), problem: `the clerk store ${path} is not JSON; starting over`, unusable: true };
+    return { store: emptyStore(channel), problem: `the clerk store ${path} is not JSON; starting over`, unusable: { raw } };
   }
 }
 
@@ -478,14 +482,21 @@ function writeClerkStore(path: string, store: ClerkStore): void {
 }
 
 /**
+ * The cursor an unusable store's text still holds, or null. Read off the text,
+ * because a store cut short is not JSON; the cursor is one of its first keys,
+ * so it is usually there. Only a whole Slack ts counts.
+ */
+const cursorIn = (raw: string): string | null => /"cursor"\s*:\s*"(\d{10}\.\d{6})"/.exec(raw)?.[1] ?? null;
+
+/**
  * Copy an unusable store beside itself, then put an empty one in its place.
  * Called under the lock. A copy and not a rename, because a process killed
  * between the two steps must not leave a missing file, which the next read
  * would take for a first start and say nothing about.
  */
-function setStoreAside(path: string, store: ClerkStore, problem: string): SetAside {
+function setStoreAside(path: string, store: ClerkStore, problem: string, raw: string): SetAside {
   const at = new Date().toISOString();
-  const copy = `${path}.unreadable-${at.replace(/[:.]/g, "-")}`;
+  const copy = `${path}.unusable-${at.replace(/[:.]/g, "-")}`;
   const removeCopy = (): void => {
     try {
       unlinkSync(copy);
@@ -498,7 +509,8 @@ function setStoreAside(path: string, store: ClerkStore, problem: string): SetAsi
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") removeCopy();
     throw new Error(`${problem}, but it could not be copied to ${copy}, so it is left as it is: ${(error as Error).message}`);
   }
-  const setAside: SetAside = { copy, problem, at };
+  const cursor = cursorIn(raw);
+  const setAside: SetAside = { copy, problem, at, ...(cursor === null ? {} : { cursor }) };
   try {
     writeClerkStore(path, { ...store, setAside });
   } catch (error) {
@@ -544,7 +556,7 @@ export async function withClerkStore<T>(path: string, channel: string, critical:
       const { store } = read;
       let { problem } = read;
       if (read.unusable && problem !== null) {
-        store.setAside = setStoreAside(path, store, problem);
+        store.setAside = setStoreAside(path, store, problem, read.unusable.raw);
         problem = `${problem}; the file as it was is kept as ${store.setAside.copy}`;
       }
       const result = critical(store, problem);

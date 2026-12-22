@@ -79,7 +79,7 @@ import { appendEvent, clerkMetricsPath, type MetricsEvent } from "./metrics";
 import { JIRA_TOKEN_ENV, JiraError, adfText, jiraClient, jqlString, parseJiraToken, toAdf, type JiraClient, type JiraFailure } from "./jira";
 import { unclassified, validatePlan, type BatchReport, type Candidate, type Decision } from "./plan";
 import { advanceCursor, groupReports, permalink, settled, type Me, type Report } from "./reports";
-import { SLACK_TOKEN_ENV, SlackError, compareTs, msTs, slackClient, slackReader, type AuthIdentity, type SlackClient, type SlackFailure, type SlackMessage } from "./slack";
+import { SLACK_TOKEN_ENV, SlackError, compareTs, msTs, slackClient, slackReader, tsMs, type AuthIdentity, type SlackClient, type SlackFailure, type SlackMessage } from "./slack";
 import { clerkStorePath, markProcessed, recordDetermination, withClerkStore, type Batch, type ClerkStore, type Reopened, type SetAside } from "./store";
 import { WATCH_DAYS, watchThreads } from "./threads";
 import { clerkKpiStatePath, sendDueReport, type KpiDeps } from "./kpi";
@@ -349,14 +349,21 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
  * lose it. One that throws is kept for the next poll and never fails this one.
  */
 async function tellSetAside(deps: PollDeps, setAside: SetAside): Promise<void> {
+  // The old cursor and not the last poll's time: the cursor is held before a
+  // report still being written or handed over and not yet filed, and those
+  // are older than the last poll.
+  const since = setAside.cursor === undefined ? "<date or date-time>" : new Date(tsMs(setAside.cursor)).toISOString();
   try {
     deps.alert({
       occurrence: `clerk-store-set-aside:${basename(setAside.copy)}`,
       subject: "The clerk's store could not be used, and the clerk started over",
       body:
         `${setAside.problem}. The file as it was is kept as ${setAside.copy}. ` +
-        "Reports posted since the last poll before this are not filed until they are read again: " +
-        "in the loop's worktree, run `bun \"$RALPH_HOME/clerk/cursor.ts\" --since <the last poll's time>`.",
+        "Reports it had not finished with, those posted since the last poll included, are not filed until they are read again: " +
+        `stop the loop, run \`bun ${join(RALPH_HOME, "clerk/cursor.ts")} --since ${since}\` in its worktree, and start it. ` +
+        (setAside.cursor === undefined
+          ? "The old store does not say where it had read to, so name a time before the oldest report that has no ticket."
+          : "That is where the old store had read to."),
     });
   } catch {
     return;
@@ -646,21 +653,26 @@ export const FAILURES_BEFORE_ALERT = 3;
  * replace the failure being reported.
  */
 async function countFailure(deps: PollDeps, cached: Cached, why: string): Promise<void> {
-  let failure: { count: number; batch: string | null };
+  let failure: { due: boolean; batch: string | null; occurrence: string };
   try {
     failure = await withClerkStore(deps.storePath, deps.rules.channel, (store) => {
       store.failures = (store.failures ?? 0) + 1;
-      return { count: store.failures, batch: store.batch?.id ?? null };
+      const batch = store.batch?.id ?? null;
+      return { due: store.failures === FAILURES_BEFORE_ALERT, batch, occurrence: `clerk-failing:${batch ?? "poll"}` };
     });
   } catch {
-    failure = { count: cached.transientStreak + 1, batch: null };
+    // An occurrence of its own, or an outage alerted earlier in the run would
+    // dedupe this one away. And from the third on, not only at it: the streak
+    // passes three unseen when that poll could read the store. The push sends
+    // one per run.
+    failure = { due: cached.transientStreak + 1 >= FAILURES_BEFORE_ALERT, batch: null, occurrence: "clerk-failing:store" };
   }
-  if (failure.count !== FAILURES_BEFORE_ALERT) return;
+  if (!failure.due) return;
   // Apart from the count, so an alert that throws is not taken for a count
   // that could not be kept, and raised again.
   try {
     deps.alert({
-      occurrence: `clerk-failing:${failure.batch ?? "poll"}`,
+      occurrence: failure.occurrence,
       subject: `The clerk failed ${FAILURES_BEFORE_ALERT} polls in a row`,
       body: `${why}${failure.batch === null ? "" : `. ${failure.batch} is kept and retried on every poll`}.`,
     });

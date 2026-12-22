@@ -515,7 +515,7 @@ describe("a store that cannot be used (#773)", () => {
     const alerts: Alert[] = [];
     return { alerts, deps: (minutes: number, storePath = r.storePath): PollDeps => ({ ...r.deps(minutes), storePath, alert: (alert) => void alerts.push(alert) }) };
   };
-  const copiesOf = (storePath: string): string[] => readdirSync(dirname(storePath)).filter((name) => name.includes(".unreadable-"));
+  const copiesOf = (storePath: string): string[] => readdirSync(dirname(storePath)).filter((name) => name.includes(".unusable-"));
 
   // Root reads a file whatever its mode.
   it.skipIf(process.getuid?.() === 0)("waits while a healthy store cannot be read, then goes on from the same cursor", async () => {
@@ -572,7 +572,8 @@ describe("a store that cannot be used (#773)", () => {
     expect(alerts[0]!.occurrence).toContain(copies[0]!);
     expect(alerts[0]!.body).toContain(copies[0]!);
     expect(alerts[0]!.body).toContain(why);
-    expect(alerts[0]!.body).toContain("--since");
+    // The old store's own cursor: a report still settling at the last poll is older than that poll.
+    expect(alerts[0]!.body).toContain(`--since ${new Date(at(0)).toISOString()}`);
   });
 
   it("waits, with the store as it was, when the copy cannot be made", async () => {
@@ -600,7 +601,7 @@ describe("a store that cannot be used (#773)", () => {
     expect(copiesOf(r.storePath)).toEqual([]);
   });
 
-  it.each([["is sent", false], ["throws", true]])("raises the failing alert once over five polls of an unreadable store, when the alert %s", async (_name, throws) => {
+  it.each([["is sent", false], ["throws", true]])("raises the failing alert from the third poll of an unreadable store, as one occurrence, when the alert %s", async (_name, throws) => {
     const r = await rig();
     const { alerts, deps } = alerting(r);
     // A directory in its place: unreadable for root too.
@@ -614,8 +615,10 @@ describe("a store that cannot be used (#773)", () => {
       expect(polled.verdict.waitSeconds).toBe(backoffSeconds(300, index));
       cached = polled.cached;
     }
-    expect(raised).toEqual([3]);
-    expect(alerts[0]).toMatchObject({ occurrence: "clerk-failing:poll", subject: "The clerk failed 3 polls in a row" });
+    expect(raised).toEqual([3, 4, 5]);
+    // Not `clerk-failing:poll`: an outage alerted earlier in the run would dedupe it away.
+    expect(new Set(alerts.map((alert) => alert.occurrence))).toEqual(new Set(["clerk-failing:store"]));
+    expect(alerts[0]).toMatchObject({ subject: "The clerk failed 3 polls in a row" });
     expect(alerts[0]!.body).toContain("cannot be read");
   });
 
@@ -644,5 +647,7 @@ describe("a store that cannot be used (#773)", () => {
     for (const minute of [21, 22, 23]) await poll(deps(minute), noCache());
     expect(alerts).toHaveLength(1);
     expect(alerts[0]!.body).toContain(copiesOf(r.storePath)[0]!);
+    // The store was cut before its cursor, so the alert asks for a time instead of guessing one.
+    expect(alerts[0]!.body).toContain("--since <date or date-time>");
   });
 });

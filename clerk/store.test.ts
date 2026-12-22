@@ -118,11 +118,21 @@ describe("a store that cannot be used (#773)", () => {
     ).rejects.toThrow("killed here");
     const { setAside, ...rest } = readClerkStore(path, OLD).store;
     expect(rest).toEqual(emptyStore(OLD));
-    expect(setAside!.copy.startsWith(`${path}.unreadable-`)).toBe(true);
+    expect(setAside!.copy.startsWith(`${path}.unusable-`)).toBe(true);
     expect(setAside!.problem).toContain("is not JSON");
     expect(told).toContain(setAside!.copy);
     expect(readFileSync(setAside!.copy, "utf8")).toBe(TRUNCATED);
     expect(readdirSync(dir)).toHaveLength(2);
+  });
+
+  it("still has the operator to tell after a channel move", async () => {
+    const { path } = scratch();
+    writeFileSync(path, TRUNCATED);
+    await withClerkStore(path, OLD, () => {});
+    const { setAside } = readClerkStore(path, OLD).store;
+    expect(setAside!.cursor).toBe(oldStore().cursor);
+    await withClerkStore(path, NEW, () => {});
+    expect(readClerkStore(path, NEW).store).toEqual({ ...emptyStore(NEW), setAside });
   });
 
   it("removes the copy when the empty store cannot be written, so retries do not pile them up", async () => {
@@ -132,6 +142,6 @@ describe("a store that cannot be used (#773)", () => {
     mkdirSync(`${path}.${process.pid}.tmp`);
     await expect(withClerkStore(path, OLD, () => {})).rejects.toThrow("EISDIR");
     expect(readFileSync(path, "utf8")).toBe(TRUNCATED);
-    expect(readdirSync(dir).filter((name) => name.includes(".unreadable-"))).toEqual([]);
+    expect(readdirSync(dir).filter((name) => name.includes(".unusable-"))).toEqual([]);
   });
 });

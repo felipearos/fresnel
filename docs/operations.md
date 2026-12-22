@@ -1342,12 +1342,14 @@ What is live:
   and the third failed poll in a row raises an alert. Restore access to the
   file and the clerk goes on from the same cursor. A store that is not JSON or
   is of another version is copied, byte for byte, to
-  `<loop>.json.unreadable-<time>` beside it before the clerk starts over at
+  `<loop>.json.unusable-<time>` beside it before the clerk starts over at
   "now", and one alert names the copy. If that copy cannot be made, nothing is
   written and the poll waits, as above. After the alert, stop the loop, move
-  the cursor back to the last poll before it with
-  `bun ~/ralph/clerk/cursor.ts --since <the last poll's time>` in the loop's
-  worktree, and start the loop: the reports posted in between are read again.
+  the cursor back with the `clerk/cursor.ts --since …` command the alert gives,
+  in the loop's worktree, and start the loop: the reports the clerk had not
+  finished with are read again. The time in it is the old store's own cursor;
+  when the old store no longer says it, name a time before the oldest report
+  that has no ticket.
   Nothing is restored from the copy; it is there to be looked at, and can be
   deleted afterwards.
 
