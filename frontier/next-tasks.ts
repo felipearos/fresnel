@@ -4198,7 +4198,7 @@ export async function recoverOwnClaimWithLock(
 
 const CLAIM_LOCK_NAME = "next-tasks-claim.lock";
 /** How long to wait for the holder before giving up. */
-const CLAIM_LOCK_TIMEOUT_MS = 60_000;
+export const CLAIM_LOCK_TIMEOUT_MS = 60_000;
 /** How often to retry while waiting. */
 const CLAIM_LOCK_POLL_MS = 100;
 /**

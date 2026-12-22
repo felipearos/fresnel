@@ -96,9 +96,12 @@ export function exitCodeFor(code: number | null, signal: NodeJS.Signals | null):
   return 128 + (constants.signals[signal] ?? 0);
 }
 
+/** Past this a fetch is hung, and the previous `origin/main` answers instead of the caller's own limit ending the run. */
+const GIT_TIMEOUT_MS = 60_000;
+
 async function git(args: string[], cwd?: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
-    execFile("git", args, { cwd, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile("git", args, { cwd, maxBuffer: 32 * 1024 * 1024, timeout: GIT_TIMEOUT_MS }, (error, stdout, stderr) => {
       if (error) reject(new Error(stderr.trim() || error.message));
       else resolve(stdout);
     });
@@ -248,7 +251,12 @@ export async function materialise(
   return { dir, file: join(dir, PAYLOAD) };
 }
 
-function run(file: string, args: string[], cwd: string): Promise<number> {
+/**
+ * Run the payload to its end. A SIGTERM is handed to it and its close waited
+ * for: dying alone would leave an orphan that can still claim a ticket nobody
+ * works, and would skip the caller's removal of the temp copy.
+ */
+export function run(file: string, args: string[], cwd: string): Promise<number> {
   return new Promise((resolve) => {
     // The project is the cwd AND the environment's RALPH_PROJECT, so a pinned
     // payload running out of a temp directory still resolves the project (and
@@ -260,7 +268,14 @@ function run(file: string, args: string[], cwd: string): Promise<number> {
       // since a pinned copy's own location is a temp directory.
       env: { ...process.env, RALPH_PROJECT: cwd, RALPH_HOME: process.env.RALPH_HOME?.trim() || RALPH_HOME },
     });
-    child.on("close", (code, signal) => resolve(exitCodeFor(code, signal)));
+    const forward = (): void => {
+      child.kill("SIGTERM");
+    };
+    process.on("SIGTERM", forward);
+    child.on("close", (code, signal) => {
+      process.off("SIGTERM", forward);
+      resolve(exitCodeFor(code, signal));
+    });
   });
 }
 

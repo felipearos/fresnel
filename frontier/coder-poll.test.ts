@@ -127,6 +127,8 @@ async function run(scenario: Scenario): Promise<Run> {
   return { outcome, out, probed, claimed, heldReads };
 }
 
+/** A claim run that could not answer leaves this line, ahead of the dry run's verdict. */
+const UNREAD_CLAIM = `frontier-gate: ${UNDETERMINED.why}; the session claims instead.`;
 const CONTROL = "frontier-gate: control command waiting — handing back to the supervisor";
 
 describe("the coder's poll on the gate runner", () => {
@@ -238,7 +240,7 @@ describe("the coder's poll on the gate runner", () => {
   it("reports the dry run's verdict when the claim run cannot answer", async () => {
     const r = await run({ probes: [{ verdict: OTHER, claim: context(43) }], claims: [UNDETERMINED] });
     expect(r.claimed).toEqual([context(43)]);
-    expect(r.out).toEqual([`frontier-gate: work available — ${OTHER.why}`]);
+    expect(r.out).toEqual([UNREAD_CLAIM, `frontier-gate: work available — ${OTHER.why}`]);
     // The dry run's why is reported, so its fields are: not claimed.
     expect(r.outcome).toEqual({ kind: "work", case: OTHER.why, fields: { ticket: 43 } });
   });
@@ -261,7 +263,7 @@ describe("the coder's poll on the gate runner", () => {
     });
     expect(r.heldReads).toBe(0);
     expect(r.claimed).toHaveLength(1);
-    expect(r.out).toEqual([`frontier-gate: work available — ${OTHER.why}`]);
+    expect(r.out).toEqual([UNREAD_CLAIM, `frontier-gate: work available — ${OTHER.why}`]);
     expect(exitStatus(r.outcome)).toBe(0);
   });
 

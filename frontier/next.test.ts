@@ -5,10 +5,14 @@
  * These pin the precedence and the message that explains it.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { readFile, rm } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { subprocessSuite } from '../test-support/test-timeouts';
 
 import {
   candidatePaths,
@@ -20,6 +24,8 @@ import {
   relativeImports,
   splitArgs,
 } from './next';
+
+subprocessSuite('bun processes that run a payload');
 
 describe('splitArgs', () => {
   it('consumes --local and forwards everything else', () => {
@@ -290,6 +296,60 @@ describe('materialise', () => {
       expect(await readFile(pinned.file, 'utf8')).toContain('./gone');
     } finally {
       await rm(pinned.dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('run', () => {
+  const isAlive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('ends the payload too when the launcher gets SIGTERM', async () => {
+    // An orphaned payload could still claim a ticket after its gate gave up.
+    const dir = await mkdtemp(join(tmpdir(), 'next-run-'));
+    const pidFile = join(dir, 'pid');
+    const payload = join(dir, 'payload.ts');
+    const launcher = join(dir, 'launcher.ts');
+    await writeFile(
+      payload,
+      `await Bun.write(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`,
+    );
+    await writeFile(
+      launcher,
+      `import { run } from ${JSON.stringify(join(import.meta.dirname, 'next.ts'))};\n` +
+        `process.exitCode = await run(${JSON.stringify(payload)}, [], ${JSON.stringify(dir)});\n` +
+        `console.log("cleaned up", process.listenerCount("SIGTERM"));\n`,
+    );
+
+    const child = spawn('bun', [launcher], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let pid = 0;
+    try {
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (chunk) => (out += String(chunk)));
+      child.stderr.on('data', (chunk) => (err += String(chunk)));
+      const closed = new Promise<number | null>((resolve) => child.on('close', resolve));
+      await vi.waitFor(async () => {
+        pid = Number(await readFile(pidFile, 'utf8'));
+        expect(pid).toBeGreaterThan(0);
+      }, 20_000);
+
+      child.kill('SIGTERM');
+
+      expect(await closed, err).toBe(143);
+      // The caller's code after `run` still ran, with the listener gone.
+      expect(out).toBe('cleaned up 0\n');
+      await vi.waitFor(() => expect(isAlive(pid)).toBe(false), 20_000);
+    } finally {
+      child.kill('SIGKILL');
+      if (pid > 0 && isAlive(pid)) process.kill(pid, 'SIGKILL');
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });
