@@ -3,7 +3,8 @@ import { ShieldAlert } from "lucide-react";
 
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { initialOutput, parseOutputEvent, reduceOutput, type Connection } from "./output-model";
+import { emptyOutputText, initialOutput, reduceOutput, type Connection } from "./output-model";
+import { followOutput } from "./output-stream";
 import { api } from "./api";
 import { SkeletonLines } from "./loading";
 
@@ -11,6 +12,8 @@ const CONNECTION: Record<Connection, { label: string; dot: string }> = {
   connecting: { label: "connecting", dot: "bg-muted-foreground" },
   open: { label: "live", dot: "bg-status-good animate-pulse" },
   reconnecting: { label: "reconnecting", dot: "bg-status-warn" },
+  failed: { label: "not connected, will try again", dot: "bg-status-warn" },
+  unavailable: { label: "not connected", dot: "bg-muted-foreground" },
 };
 
 /**
@@ -24,15 +27,13 @@ export function LiveOutput({ loop, className }: { loop: string; className?: stri
   const pinned = useRef(true);
 
   useEffect(() => {
-    const source = new EventSource(api(`/api/loops/${encodeURIComponent(loop)}/output`));
-    source.onopen = () => dispatch({ type: "connection", connection: "open" });
-    source.onerror = () => dispatch({ type: "connection", connection: "reconnecting" });
-    source.onmessage = (message: MessageEvent<string>) => {
-      const event = parseOutputEvent(message.data);
-      if (event !== null) dispatch({ type: "event", event });
-    };
-    // Closing the page closes the stream, and the server stops following.
-    return () => source.close();
+    const stream = followOutput({
+      url: api(`/api/loops/${encodeURIComponent(loop)}/output`),
+      onEvent: (event) => dispatch({ type: "event", event }),
+      onConnection: (connection) => dispatch({ type: "connection", connection }),
+    });
+    // Closing the row or the page closes the stream, and the server stops following.
+    return () => stream.close();
   }, [loop]);
 
   useLayoutEffect(() => {
@@ -42,6 +43,7 @@ export function LiveOutput({ loop, className }: { loop: string; className?: stri
 
   const look = CONNECTION[state.connection];
   const empty = state.lines.length === 0;
+  const emptyText = emptyOutputText(state);
 
   return (
     <Card className={cn("gap-4 py-5 shadow-none", className)}>
@@ -67,14 +69,14 @@ export function LiveOutput({ loop, className }: { loop: string; className?: stri
               </p>
             </div>
           </div>
-        ) : empty && state.connection === "connecting" ? (
+        ) : empty && emptyText === null ? (
           // The log's own frame with placeholder lines, not "Nothing printed
           // yet": until the stream opens, nobody knows whether it has printed.
           <div className="rounded-md border bg-muted/30 p-4">
             <SkeletonLines count={4} />
           </div>
         ) : empty ? (
-          <p className="text-sm text-muted-foreground">{state.reason ?? "Nothing printed yet."}</p>
+          <p className="text-sm text-muted-foreground">{emptyText}</p>
         ) : (
           <>
             {state.reason && <p className="mb-2 text-xs text-muted-foreground">{state.reason}</p>}
