@@ -34,6 +34,7 @@ import {
   releaseRun,
   resumePrompt,
   withStore,
+  yieldDrain,
   type AcquireDeps,
   type CiRead,
   type LeaseRequest,
@@ -72,6 +73,13 @@ const storePath = (): string => {
 describe('the policy knobs', () => {
   it('defaults every limit on', () => {
     expect(policy).toMatchObject({ perTicket: 2, queueMax: 2, loopCooldownSeconds: 21600, spacingSeconds: 1800 });
+  });
+
+  it('gives the wait for turns its own deadline, refused like the others when it is invalid (#650)', () => {
+    expect(policy.turnDrainSeconds).toBe(1200);
+    expect(parsePolicy({ RALPH_HOST_LEASE_TURN_DRAIN_SECONDS: '600' }).turnDrainSeconds).toBe(600);
+    expect(() => parsePolicy({ RALPH_HOST_LEASE_TURN_DRAIN_SECONDS: '0' })).toThrow(/TURN_DRAIN_SECONDS must be positive/);
+    expect(() => parsePolicy({ RALPH_HOST_LEASE_TURN_DRAIN_SECONDS: 'soon' })).toThrow(/whole number/);
   });
 
   it('refuses a zero that would switch a limit off', () => {
@@ -294,12 +302,12 @@ describe('the supervisor\'s wait', () => {
       expect(readStore(path).holder?.fenceUntil).toBe(new Date(T0 + 3 * 60_000 + 210 * 60_000).toISOString());
     });
 
-    it('neither pauses nor resumes when the drain times out with a turn still running (#649)', async () => {
+    it('neither pauses nor resumes while a turn outlasts every try (#649)', async () => {
       const path = storePath();
       writeFileSync(path, JSON.stringify(inTurn));
       const { fence, calls } = fakeFence();
       const result = await acquire(request(), 1604, deps(path, { reads: mergeQueue, fence }));
-      expect(result.outcome).toBe('drain-timeout');
+      expect(result.outcome).toBe('queue-timeout');
       expect(calls).toEqual([]);
       expect(readStore(path).holder).toBeNull();
     });
@@ -335,6 +343,100 @@ describe('the supervisor\'s wait', () => {
       expect(result.outcome).toBe('granted');
       expect(calls).toEqual(['pause 210m host lease: testo for #1604']);
       expect(lines).toContain('could not pause the CI agents (Buildkite 401 on listing agents); draining on the checks instead');
+    });
+  });
+
+  describe('behind another loop\'s long turn (#650)', () => {
+    const inTurn = { ...emptyStore(), turns: { 'remo-run': { loop: 'remo', pid: 7, host: 'box', since: 'x' } } };
+    /** Runs `at(seconds)` after every poll, on the injected clock. */
+    const polled = (d: AcquireDeps, at: (seconds: number) => Promise<void> | void): AcquireDeps => {
+      const { sleep } = d;
+      return { ...d, sleep: async (ms) => { await sleep(ms); await at((d.now() - T0) / 1000); } };
+    };
+
+    it('stops holding the other loops once the turn deadline passes, and is granted after the turn ends', async () => {
+      const path = storePath();
+      writeFileSync(path, JSON.stringify(inTurn));
+      const held: number[] = [];
+      const result = await acquire(request(), 1604, polled(deps(path), async (seconds) => {
+        if (heldBack(readStore(path), 'rulo-run') !== null) held.push(seconds);
+        if (seconds === 2400) await withStore(path, (store) => { delete store.turns['remo-run']; });
+      }));
+      expect(result.outcome).toBe('granted');
+      // Held for the 20 minutes, let go for the 30, then held again to drain.
+      expect(held.filter((seconds) => seconds <= 1200)).toHaveLength(20);
+      expect(held.filter((seconds) => seconds > 1200 && seconds <= 3000)).toEqual([]);
+      const store = readStore(path);
+      expect(store.tickets['1604']).toMatchObject({ asks: 1, grants: 1 });
+      expect(store.holder?.since).toBe(new Date(T0 + 3000_000).toISOString());
+      expect(store.holder?.queuedAt).toBe(new Date(T0).toISOString());
+      expect(store.holder).not.toHaveProperty('notBefore');
+    });
+
+    it('is still ended by the queue limit, counted from the first request', async () => {
+      const path = storePath();
+      writeFileSync(path, JSON.stringify(inTurn));
+      const d = deps(path);
+      const result = await acquire(request(), 1604, d);
+      expect(result).toMatchObject({ outcome: 'queue-timeout', detail: expect.stringMatching(/another loop's long turn/) });
+      // The limit is read between drains, so at most one more turn wait and poll.
+      expect((d.now() - T0) / 1000).toBeLessThanOrEqual(policy.queueSeconds + policy.turnDrainSeconds + 60);
+      expect(readStore(path)).toMatchObject({ holder: null, queue: [], tickets: { '1604': { asks: 1, grants: 0 } } });
+    });
+
+    it('does not block the requests behind it', () => {
+      const store = emptyStore();
+      admit(store, party('testo'), request(1), 1, policy, T0);
+      admit(store, party('remo'), request(2), 2, policy, T0);
+      promote(store, 'testo-run', policy, T0);
+      const later = T0 + 1200_000;
+      expect(yieldDrain(store, 'testo-run', policy, later)).toBe(new Date(later + 1800_000).toISOString());
+      expect(promote(store, 'testo-run', policy, later)).toBe(false);
+      expect(promote(store, 'remo-run', policy, later)).toBe(true);
+      expect(store.queue.map((waiter) => waiter.run)).toEqual(['testo-run']);
+    });
+
+    it('lets the held loops go for a poll even with no spacing between leases', async () => {
+      const path = storePath();
+      writeFileSync(path, JSON.stringify(inTurn));
+      let free = 0;
+      const result = await acquire(request(), 1604, polled(deps(path, { policy: { ...policy, spacingSeconds: 0 } }), () => {
+        if (heldBack(readStore(path), 'rulo-run') === null) free++;
+      }));
+      expect(free).toBeGreaterThanOrEqual(1);
+      // And the queue limit still ends it, though it drains again every time.
+      expect(result.outcome).toBe('queue-timeout');
+    });
+
+    it('leaves a drain that waits only on CI its whole deadline', async () => {
+      const path = storePath();
+      writeFileSync(path, JSON.stringify(inTurn));
+      const d = polled(deps(path, { reads: [{ busy: true, detail: 'pending' }] }), async (seconds) => {
+        if (seconds === 600) await withStore(path, (store) => { delete store.turns['remo-run']; });
+      });
+      const result = await acquire(request(), 1604, d);
+      expect(result.outcome).toBe('drain-timeout');
+      expect((d.now() - T0) / 1000).toBe(policy.drainSeconds);
+    });
+
+    it('resumes the agents it paused when it yields, and pauses again on the next try', async () => {
+      const path = storePath();
+      const calls: string[] = [];
+      const fence: Fence = {
+        pause: async () => { calls.push('pause'); return { agents: ['a1'], paused: ['a1'] }; },
+        busy: async () => ({ busy: calls.length === 1, detail: 'acme-a1 running quality' }),
+        resume: async (agents) => { calls.push(`resume ${agents.join(',')}`); return []; },
+      };
+      // `turn-begin` starts no turn under a holder, so a turn after the pause
+      // should not happen; if one is there, no agent may stay paused behind it.
+      const d = polled(deps(path, { fence }), async (seconds) => {
+        await withStore(path, (store) => {
+          if (seconds === 300) store.turns = structuredClone(inTurn.turns);
+          if (seconds === 1500) store.turns = {};
+        });
+      });
+      expect((await acquire(request(), 1604, d)).outcome).toBe('granted');
+      expect(calls).toEqual(['pause', 'resume a1', 'pause']);
     });
   });
 
