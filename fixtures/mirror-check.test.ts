@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createFakeTracker } from "../tracker/fake";
 import type { MirrorComparison } from "./fixture-mirror";
-import { LABEL, MARKER, driftReport, main, reportComparison, timerUnits } from "./mirror-check";
+import { LABEL, MARKER, driftReport, main, reportComparison, timerUnits, withReport } from "./mirror-check";
 
 const read = (drift: Partial<Extract<MirrorComparison, { kind: "read" }>> = {}): MirrorComparison => ({
   kind: "read",
@@ -60,6 +60,33 @@ describe("reportComparison", () => {
     expect(tracker.writes).toEqual(["create 1", "editBody 1"]);
     expect(tracker.issues.get(1)!.body).toBe(driftReport(now));
     expect(out.at(-1)).toContain("updated #1");
+  });
+
+  it("keeps a person's notes when the drift changed", async () => {
+    const tracker = createFakeTracker();
+    await reportComparison(drifted, tracker);
+    const issue = tracker.issues.get(1)!;
+    issue.body = `Asked in chat.\n\n${issue.body}\n\nWaiting for the release.`.replaceAll("\n", "\r\n");
+    const now = { changed: ["plan.md"], missing: [], extra: [] };
+    expect(await reportComparison(read(now), tracker)).toBe(0);
+    expect(issue.body).toBe(`Asked in chat.\n\n${driftReport(now)}\n\nWaiting for the release.`);
+  });
+
+  it("keeps the whole body when the end of the report was edited away", () => {
+    const report = driftReport({ changed: ["plan.md"], missing: [], extra: [] });
+    const body = withReport(`<!-- ${MARKER} -->\nhalf a report\n\na note`, report);
+    expect(body).toBe(`${report}\n\nhalf a report\n\na note`);
+    expect(withReport(body, report)).toBe(body);
+  });
+
+  it("leaves alone an issue that only mentions the marker", async () => {
+    const tracker = createFakeTracker({ issues: [{ number: 7, body: `the ${MARKER} ticket is wrong` }] });
+    expect(await reportComparison(drifted, tracker)).toBe(0);
+    expect(tracker.writes).toEqual(["create 8"]);
+    // The mention is newer than the ticket, and the ticket is still found.
+    tracker.put({ number: 9, body: `the ${MARKER} ticket is wrong` });
+    expect(await reportComparison(read({ changed: ["plan.md"] }), tracker)).toBe(0);
+    expect(tracker.writes).toEqual(["create 8", "editBody 8"]);
   });
 
   it("opens a new ticket when the last one is closed", async () => {
@@ -127,7 +154,9 @@ describe("timerUnits", () => {
 
   it("tries a failed run a few times, with the limit where systemd reads it", () => {
     const [unit, service] = units.service.split("[Service]") as [string, string];
-    expect(unit).toMatch(/^StartLimitIntervalSec=/m);
+    // Longer than four tries take, far shorter than a night: a failed late
+    // catch-up must not refuse the next morning's run.
+    expect(unit).toMatch(/^StartLimitIntervalSec=150min$/m);
     expect(unit).toMatch(/^StartLimitBurst=/m);
     expect(service).toContain("Type=oneshot");
     expect(service).toContain("ExecStart=/usr/bin/bun /opt/ralph/fixtures/mirror-check.ts run");

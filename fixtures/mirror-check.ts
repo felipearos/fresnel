@@ -25,6 +25,10 @@ import { FIXTURE_DIR, MIRROR_REF, compareMirror, type MirrorComparison } from ".
 
 /** One word of letters and digits, because a tracker's search index splits on anything else. */
 export const MARKER = "fresnelMirrorDriftReport";
+// Whole comments, so an issue that merely mentions the word is not taken for
+// the ticket, and an update replaces the report without a person's notes.
+const REPORT_START = `<!-- ${MARKER} -->`;
+const REPORT_END = `<!-- /${MARKER} -->`;
 /** A mirror sync goes to a person: `.ralph/prompt.md` keeps it from the loops. */
 export const LABEL = "ready-for-human";
 const TITLE = `fixtures: ${FIXTURE_DIR} no longer matches loggd's main`;
@@ -35,14 +39,14 @@ const USAGE = "usage: bun fixtures/mirror-check.ts [run|install-timer|uninstall-
 type Drift = Pick<Extract<MirrorComparison, { kind: "read" }>, "changed" | "missing" | "extra">;
 
 /**
- * The ticket's body. The ticket is public and an unchanged drift must read the
+ * The ticket's body, between its two markers. The ticket is public and an unchanged drift must read the
  * same every day, so no host path, no file content and no time goes in.
  */
 export function driftReport(drift: Drift): string {
   const section = (title: string, files: readonly string[]): string[] =>
     files.length === 0 ? [] : ["", `**${title}**`, "", ...files.map((file) => `- \`${file}\``)];
   return [
-    `<!-- ${MARKER} -->`,
+    REPORT_START,
     `\`${FIXTURE_DIR}\`, the copy of loggd's \`.ralph/\` directory our tests read, no longer matches the one on loggd's \`main\`.`,
     "Until it is refreshed, those tests check the harness against a configuration loggd does not have.",
     ...section("Changed (the two copies differ)", drift.changed),
@@ -57,7 +61,27 @@ export function driftReport(drift: Drift): string {
     "",
     "It reads the loggd checkout at `~/loggd`; set `RALPH_MIRROR_SOURCE` to name one that is somewhere else.",
     "Suites that read the mirror may need a fix in the same pull request.",
+    REPORT_END,
   ].join("\n");
+}
+
+/** `body` with its report replaced, and everything a person wrote around it kept. */
+export function withReport(body: string, report: string): string {
+  const start = body.indexOf(REPORT_START);
+  const end = body.indexOf(REPORT_END, start);
+  // The end was edited away: nothing says where the old report stops, so keep it all.
+  if (end === -1) return `${report}\n\n${body.replace(REPORT_START, "").trimStart()}`;
+  return body.slice(0, start) + report + body.slice(end + REPORT_END.length);
+}
+
+/** The open ticket this check keeps, or null. Throws when the tracker cannot say. */
+async function openTicket(tracker: Tracker): Promise<{ number: number; body: string } | null> {
+  for (const { number } of await tracker.findByBodyMarker(MARKER, { state: "open" })) {
+    // GitHub's web editor saves CRLF, which must not read as another report.
+    const body = (await tracker.issue(number)).body.replaceAll("\r\n", "\n");
+    if (body.includes(REPORT_START)) return { number, body };
+  }
+  return null;
 }
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -91,20 +115,18 @@ export async function reportComparison(compared: MirrorComparison, tracker: Trac
   try {
     // A lookup that throws leaves through the catch: creating on "do not
     // know" is how a second ticket would be opened.
-    const [open] = await tracker.findByBodyMarker(MARKER, { state: "open" });
-    if (open === undefined) {
+    const open = await openTicket(tracker);
+    if (open === null) {
       const labels = await usableLabels(tracker, LABEL);
       const created = await tracker.create({ title: TITLE, body: report, labels });
       console.log(`${found}; opened ${tracker.ref(created.number)}`);
       return 0;
     }
-    // GitHub's web editor saves CRLF, which must not read as another report.
-    const { body } = await tracker.issue(open.number);
-    if (body.replaceAll("\r\n", "\n").includes(report)) {
+    if (open.body.includes(report)) {
       console.log(`${found}; ${tracker.ref(open.number)} already says so`);
       return 0;
     }
-    await tracker.editBody(open.number, report);
+    await tracker.editBody(open.number, withReport(open.body, report));
     console.log(`${found}; updated ${tracker.ref(open.number)}`);
     return 0;
   } catch (error) {
@@ -122,9 +144,10 @@ export function timerUnits(bun: string, script: string, path: string): { service
   return {
     service: `[Unit]
 Description=Software Factory: compare the loggd fixture mirror with loggd
-# Four tries a day. The window ends well before the next daily run, or a bad
-# day would refuse the next one its start.
-StartLimitIntervalSec=12h
+# Four tries. The window is just longer than they take (20 min apart, 10 min
+# each at most): a longer one, opened by a catch-up run at night, would refuse
+# the next morning's start.
+StartLimitIntervalSec=150min
 StartLimitBurst=4
 
 [Service]
@@ -169,8 +192,8 @@ function uninstallTimer(): void {
   for (const name of [`${TIMER_NAME}.service`, `${TIMER_NAME}.timer`]) {
     try {
       unlinkSync(join(unitDir(), name));
-    } catch {
-      // Already gone.
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
   spawnSync("systemctl", ["--user", "daemon-reload"], { stdio: "inherit" });

@@ -6450,9 +6450,12 @@ loggd is private and GitHub Actions cannot read it.
 
 - **Drift** opens one `ready-for-human` ticket in this repository, or updates
   the open one, with the files that differ and the command to run. The same
-  drift the next day writes nothing. It never opens a pull request.
+  drift the next day writes nothing, and a changed one replaces only the report,
+  not what a person wrote around it. It never opens a pull request, and never
+  closes the ticket: the pull request that refreshes the mirror does.
 - **A side it could not read** (no checkout, a failed fetch, an empty tree) is
-  an error, not "no drift": it exits 1, touches no ticket, and the unit retries
+  an error, not "no drift": it exits 1 and touches no ticket. A failed tracker
+  call exits 1 too, and never opens a second ticket. Either way the unit retries
   every 20 minutes, four tries in all. After that the unit shows as failed;
   `journalctl --user -u ralph-mirror-check` has the reason.
 
