@@ -6,13 +6,13 @@
  */
 import { ghRunner } from "./gh";
 import { storePathFromGit } from "./store";
-import { Buildkite, configuredPipeline, resolveOrg, retryTokenFrom, tokenFrom } from "../ci/bk-log";
+import { Buildkite, pipelineFromChecks, resolveOrg, retryTokenFrom, tokenFrom } from "../ci/bk-log";
+import { requiredFromBase } from "../ci/check-reading";
 import {
   CI_READ_GH_CALLS,
   leaseInUse,
   readCi,
   readStore as readHostLeaseStore,
-  requiredChecksFrom,
   storePathFromGit as hostLeaseStorePath,
 } from "../claims/host-lease";
 import { loadProjectConfig } from "../loop/project-config";
@@ -24,21 +24,21 @@ import { gitIn } from "./scan";
  * What the scan and the retry both read about the project: its required
  * checks (which say whose CI it is), its repository and base branch, and its
  * config. Read leniently: a missing config leaves the env's answers, and the
- * caller decides what an empty one means.
+ * caller decides what an empty one means. The checks are the base branch's as
+ * of now, so a loop that has run for days sees a change to them (#608).
  */
 export function projectCi(root: string, env: NodeJS.ProcessEnv): { required: string[]; repo: string | null; baseBranch: string; config: unknown } {
   let config: unknown = null;
   let repo: string | null = env.RALPH_PROJECT_REPO?.trim() || null;
   let baseBranch = env.RALPH_BASE_BRANCH?.trim() || "";
-  // `claims/host-lease.ts`'s own reader, not a second copy of the split: the two
-  // copies disagreed by a `.trim()`, and `readCi` matches a check name exactly.
-  let required: string[] = requiredChecksFrom(env);
+  // Asked with the environment as it is: with no RALPH_BASE_BRANCH the list is
+  // the startup one or the project's own config, never the config's base branch.
+  const required = requiredFromBase(env, root, "ci-doctor");
   try {
     const loaded = loadProjectConfig(root);
     config = loaded;
     repo ??= loaded.repo;
     if (baseBranch === "") baseBranch = loaded.baseBranch;
-    if (required.length === 0) required = [...loaded.requiredChecks];
   } catch {
     // Read leniently, as `configuredPollSeconds` does: a project without a readable
     // config still gets the ceilings `retry.ts` clamps to.
@@ -54,13 +54,21 @@ export function projectCi(root: string, env: NodeJS.ProcessEnv): { required: str
  * gate cannot make one (see `retryDep`). Exported for the pr-medic's gate
  * (felipearos/ralph#246), whose one retry per head commit is the same write
  * under the same fences and must not be wired a second way.
+ *
+ * It captures the required checks, so a gate that polls for days asks
+ * `retryWiring` instead.
  */
-export function retryDepsFrom(root: string, env: NodeJS.ProcessEnv): Omit<RetryDeps, "afford"> | undefined {
-  const project = projectCi(root, env);
+export function retryDepsFrom(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  project: ReturnType<typeof projectCi> = projectCi(root, env),
+): Omit<RetryDeps, "afford"> | undefined {
   if (isActionsProject(project.required, env)) return actionsRetryDeps(root, project);
   const token = retryTokenFrom(env);
   const readToken = tokenFrom(env);
-  const pipeline = configuredPipeline(env);
+  // From the list already in hand, not `configuredPipeline`, which would read
+  // it again: the provider, the pipeline and the idle check must agree.
+  const pipeline = env.RALPH_BUILDKITE_PIPELINE?.trim() || pipelineFromChecks(project.required);
   // The READ token is required as well, and not only because the scan needs
   // it: `resolveOrg` asks `/builds` and `/organizations`, and a token whose
   // scope list is exactly `write_builds` — which is the only kind
@@ -107,6 +115,23 @@ export function retryDepsFrom(root: string, env: NodeJS.ProcessEnv): Omit<RetryD
     },
   };
   return deps;
+}
+
+/**
+ * `retryDepsFrom` for a gate, asked once per poll. The gate's process lives for
+ * days, so a list captured when it started goes stale when the base branch
+ * changes its required checks, and with it the provider and the pipeline (#608).
+ * The same object comes back while the list is unchanged, because it memoises
+ * the Buildkite organization.
+ */
+export function retryWiring(root: string, env: NodeJS.ProcessEnv): () => Omit<RetryDeps, "afford"> | undefined {
+  let last: { list: string; deps: Omit<RetryDeps, "afford"> | undefined } | null = null;
+  return () => {
+    const project = projectCi(root, env);
+    const list = JSON.stringify(project.required);
+    if (last === null || last.list !== list) last = { list, deps: retryDepsFrom(root, env, project) };
+    return last.deps;
+  };
 }
 
 /** `git ls-remote` for one branch's head, or null. */

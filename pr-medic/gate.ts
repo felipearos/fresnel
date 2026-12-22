@@ -74,7 +74,7 @@ import type { CancelProbe } from "../ci/ci-cancelled";
 import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
 import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL } from "../frontier/pull-requests";
 import { roleDescriptor } from "../roles/roles";
-import { retryDepsFrom } from "../ci-doctor/retry-wiring";
+import { retryWiring } from "../ci-doctor/retry-wiring";
 import { jittered, throttleWaitSeconds } from "../ci-doctor/wait-policy";
 import { ghRunner, type Gh, type Ran } from "../ci-doctor/gh";
 import { affordable, due, ledgerAt, ledgerOf, spend, type Cadence } from "../ci-doctor/gh-budget";
@@ -655,6 +655,8 @@ export function idleWhy(assessed: readonly Assessment[], notes: readonly string[
 export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
   const now = deps.now();
   const { rules } = deps;
+  // Read once: the wired `retry` is a getter that re-reads the required checks.
+  const retry = deps.retry;
   let ledger: GhLedger = ledgerAt(ledgerOf(readStore(deps.storePath), rules.loop), now);
   let calls = 0;
   let rateLimited = false;
@@ -904,11 +906,11 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
           notes.push(`#${pr.number} ${known.why}; its head had its one retry — the doctor's now`);
           continue;
         }
-        if (deps.dryRun === true || deps.retry === undefined) {
+        if (deps.dryRun === true || retry === undefined) {
           notes.push(`#${pr.number} ${known.why}; ${deps.dryRun === true ? "would retry it" : "no retry token — the doctor's"}`);
           continue;
         }
-        const result = await deps.retry(known.target, { afford: (n) => affordable(ledger, n, now) });
+        const result = await retry(known.target, { afford: (n) => affordable(ledger, n, now) });
         ledger = spend(ledger, result.ghCalls, now);
         calls += result.ghCalls;
         retried.push(result);
@@ -1047,7 +1049,7 @@ function wire(root: string, loop: string, env: NodeJS.ProcessEnv, dryRun: boolea
   const storePath = storePathFromGit(root);
   const lockPath = medicClaimLockPath(root);
   const known = knownDepsFrom(env, storePath);
-  const retry = retryDepsFrom(root, env);
+  const wiring = retryWiring(root, env);
   return {
     gh: ghRunner,
     now: () => Date.now(),
@@ -1055,7 +1057,12 @@ function wire(root: string, loop: string, env: NodeJS.ProcessEnv, dryRun: boolea
     rules: rulesFrom(config, loop, env),
     known: (head, red, rollup) => readKnownRed(known, head, red, rollup),
     cancelled: buildkiteCancelProbe(env),
-    ...(retry === undefined ? {} : { retry: (target, { afford }) => retryHead({ ...retry, afford }, target) }),
+    // A getter, asked once per poll: whether there is a retry at all can change
+    // with the base's required checks. Never spread this object.
+    get retry(): PollDeps["retry"] {
+      const wired = wiring();
+      return wired === undefined ? undefined : (target, { afford }) => retryHead({ ...wired, afford }, target);
+    },
     withLock: (critical) => {
       mkdirSync(dirname(lockPath), { recursive: true });
       return withClaimLock(lockPath, critical);

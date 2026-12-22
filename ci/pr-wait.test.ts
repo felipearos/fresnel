@@ -878,7 +878,7 @@ describe("the required list from the base branch (#372)", () => {
 
   it("waits on the base's list and says it differs from the startup one", () => {
     const errors = stderr();
-    expect(requiredFromBase({ RALPH_BASE_BRANCH: "main", RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual([
+    expect(requiredFromBase({ RALPH_BASE_BRANCH: "main", RALPH_REQUIRED_CHECKS: "test" }, root, "pr-wait")).toEqual([
       "buildkite/software-factory",
     ]);
     expect(errors).toHaveBeenCalledTimes(1);
@@ -890,34 +890,34 @@ describe("the required list from the base branch (#372)", () => {
 
   it("says nothing when the names match in another order", () => {
     const errors = stderr();
-    expect(requiredFromBase({ RALPH_BASE_BRANCH: "two", RALPH_REQUIRED_CHECKS: "b\na\n" }, root)).toEqual(["a", "b"]);
+    expect(requiredFromBase({ RALPH_BASE_BRANCH: "two", RALPH_REQUIRED_CHECKS: "b\na\n" }, root, "pr-wait")).toEqual(["a", "b"]);
     expect(errors).not.toHaveBeenCalled();
   });
 
   it("keeps the startup list, silently, with no base branch", () => {
     const errors = stderr();
-    expect(requiredFromBase({ RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual(["test"]);
-    expect(requiredFromBase({ RALPH_BASE_BRANCH: "  ", RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual(["test"]);
+    expect(requiredFromBase({ RALPH_REQUIRED_CHECKS: "test" }, root, "pr-wait")).toEqual(["test"]);
+    expect(requiredFromBase({ RALPH_BASE_BRANCH: "  ", RALPH_REQUIRED_CHECKS: "test" }, root, "pr-wait")).toEqual(["test"]);
     expect(errors).not.toHaveBeenCalled();
   });
 
   it("keeps the startup list, with one line, when the base has no config", () => {
     const errors = stderr();
-    expect(requiredFromBase({ RALPH_BASE_BRANCH: "none", RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual(["test"]);
+    expect(requiredFromBase({ RALPH_BASE_BRANCH: "none", RALPH_REQUIRED_CHECKS: "test" }, root, "pr-wait")).toEqual(["test"]);
     expect(errors).toHaveBeenCalledTimes(1);
     expect(String(errors.mock.calls[0]![0])).toMatch(/^pr-wait: .*origin\/none/);
   });
 
   it("keeps the startup list, with one line, when the base's config is malformed", () => {
     const errors = stderr();
-    expect(requiredFromBase({ RALPH_BASE_BRANCH: "bad", RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual(["test"]);
+    expect(requiredFromBase({ RALPH_BASE_BRANCH: "bad", RALPH_REQUIRED_CHECKS: "test" }, root, "pr-wait")).toEqual(["test"]);
     expect(errors).toHaveBeenCalledTimes(1);
     expect(String(errors.mock.calls[0]![0])).toMatch(/^pr-wait:/);
   });
 
   it("keeps the startup list, on one line, when the base's config has a key this harness does not know", () => {
     const errors = stderr();
-    expect(requiredFromBase({ RALPH_BASE_BRANCH: "newer", RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual(["test"]);
+    expect(requiredFromBase({ RALPH_BASE_BRANCH: "newer", RALPH_REQUIRED_CHECKS: "test" }, root, "pr-wait")).toEqual(["test"]);
     expect(errors).toHaveBeenCalledTimes(1);
     const line = String(errors.mock.calls[0]![0]);
     expect(line).toMatch(/^pr-wait: .*aKeyFromANewerHarness/);

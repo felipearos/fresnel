@@ -32,7 +32,6 @@ import {
   readCi,
   CI_READ_GH_CALLS,
   readStore,
-  requiredChecksFrom,
   releaseLease,
   releaseRun,
   resumePrompt,
@@ -44,6 +43,7 @@ import {
   type Party,
   type Policy,
 } from './host-lease';
+import { requiredFromEnv } from '../ci/check-reading';
 import type { Fence, FenceHold } from './buildkite-fence';
 
 // `main` resolves the store by shelling out to `git rev-parse`, and the held
@@ -835,18 +835,18 @@ describe('leaseInUse — the question a READER asks (#161)', () => {
   });
 });
 
-describe('requiredChecksFrom', () => {
+describe('requiredFromEnv', () => {
   it('trims every name, because readCi matches a check name exactly', () => {
     // Two callers had two copies of this split and they disagreed by a
     // `.trim()`. An untrimmed name matches no check, so nothing is ever
     // pending and a BUSY host reads as idle — the one answer that must not be
     // wrong by accident.
-    expect(requiredChecksFrom({ RALPH_REQUIRED_CHECKS: ' buildkite/loggd \n\n  test  \n' })).toEqual([
+    expect(requiredFromEnv({ RALPH_REQUIRED_CHECKS: ' buildkite/loggd \n\n  test  \n' })).toEqual([
       'buildkite/loggd',
       'test',
     ]);
-    expect(requiredChecksFrom({})).toEqual([]);
-    expect(requiredChecksFrom({ RALPH_REQUIRED_CHECKS: '   ' })).toEqual([]);
+    expect(requiredFromEnv({})).toEqual([]);
+    expect(requiredFromEnv({ RALPH_REQUIRED_CHECKS: '   ' })).toEqual([]);
   });
 
   it('is what readCi counts on: an untrimmed name would make a pending check invisible', () => {
@@ -855,7 +855,7 @@ describe('requiredChecksFrom', () => {
       args.includes('pr')
         ? { ok: true, out: JSON.stringify([{ number: 7, statusCheckRollup: rollup }]) }
         : { ok: true, out: JSON.stringify({ check_runs: [], statuses: [] }) };
-    const required = requiredChecksFrom({ RALPH_REQUIRED_CHECKS: '  buildkite/loggd  ' });
+    const required = requiredFromEnv({ RALPH_REQUIRED_CHECKS: '  buildkite/loggd  ' });
     expect(readCi('o/r', 'main', required, gh).busy).toBe(true);
     // The pre-fix spelling, for contrast: the same busy host reads as idle.
     expect(readCi('o/r', 'main', ['  buildkite/loggd  '], gh).busy).toBe(false);

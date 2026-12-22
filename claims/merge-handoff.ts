@@ -755,7 +755,7 @@ export function liveDeps(root: string, env: NodeJS.ProcessEnv): HandoffDeps {
     nowMs: () => Date.now(),
     log: (line) => console.log(`${PREFIX}: ${line}`),
     method: config.mergeMethod ?? methodFromEnv(env),
-    required: requiredFromBase({ ...env, RALPH_BASE_BRANCH: env.RALPH_BASE_BRANCH ?? config.baseBranch }, root),
+    required: requiredFromBase({ ...env, RALPH_BASE_BRANCH: env.RALPH_BASE_BRANCH ?? config.baseBranch }, root, PREFIX),
     coders: config.roster.filter((entry) => entry.role === "coder").map((entry) => entry.name),
     medics: config.roster.filter((entry) => entry.role === "pr-medic").map((entry) => entry.name),
     running: (loop) => {

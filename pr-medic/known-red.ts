@@ -39,7 +39,7 @@ import {
   digestLog,
   failedJobs,
   parseBuildRef,
-  projectFacts,
+  projectRepo,
   resolveOrg,
   tokenFrom,
   type Build,
@@ -202,7 +202,7 @@ export async function readKnownRed(
 export function knownDepsFrom(env: NodeJS.ProcessEnv, storePath: string): KnownDeps {
   const token = tokenFrom(env);
   const pipeline = configuredPipeline(env);
-  const repo = projectFacts(env).repo ?? "";
+  const repo = projectRepo(env) ?? "";
   const slash = repo.indexOf("/");
   const repoSlug = slash === -1 ? null : repo.slice(slash + 1);
   if (token === null || pipeline === null) return { buildkite: null, storePath, repoSlug };

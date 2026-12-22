@@ -36,7 +36,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { HelperError, cleanLog, digestLog, formatDigest, grepLog, projectFacts, type Digest } from "./bk-log";
+import { HelperError, cleanLog, digestLog, formatDigest, grepLog, projectChecks, projectRepo, type Digest } from "./bk-log";
 import { isRateLimited, parseCheck, type Check, type Gh } from "./pr-wait";
 
 /* --------------------------------------------------------------------------
@@ -405,7 +405,7 @@ export function parseArgs(argv: string[]): Options | string {
 }
 
 function repoFrom(options: Options, env: NodeJS.ProcessEnv): string {
-  const repo = options.repo ?? projectFacts(env).repo;
+  const repo = options.repo ?? projectRepo(env);
   if (repo === null) throw new HelperError("no repo: pass --repo <owner/name>, or run from a project checkout", 1);
   return repo;
 }
@@ -483,7 +483,7 @@ function resolve(options: Options, env: NodeJS.ProcessEnv, gh: Gh): Resolved {
   }
   const pr = options.pr!;
   const view = readPrView(gh, repo, pr);
-  const check = actionsCheckFromRollup(view.rollup, projectFacts(env).checks);
+  const check = actionsCheckFromRollup(view.rollup, projectChecks(env));
   if (check === null) throw new HelperError(`PR #${pr} has no GitHub Actions check; its checks: ${checkNames(view.rollup)}`, 1);
   return { repo: check.ref.repo, run: check.ref.run, prHead: view.head };
 }

@@ -80,7 +80,7 @@ import { push } from "../loop/push-notification";
 import { loopsWithRole } from "../models/roster";
 import { actionsSource, isActionsProject } from "./actions-source";
 import { retryOnce, type RetryResult } from "./retry";
-import { projectCi, retryDepsFrom } from "./retry-wiring";
+import { projectCi, retryWiring } from "./retry-wiring";
 import { jittered, throttleWaitSeconds } from "./wait-policy";
 import { GitFacts, NO_ACTIONS_CHECKS, defaultScanOptions, gitIn, scan } from "./scan";
 import { gateMain, realWorld, type GateDefinition, type PollAnswer, type PollContext, type WorkFields } from "../loop/gate-runner";
@@ -879,10 +879,12 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
   // colours"), so it must not change what this poll hands over. It costs no
   // model turn and throws nothing — `retryOnce` reports a Buildkite fault
   // rather than raising it, because a 500 must not stop a gate.
+  // Read once: the wired `retry` is a getter that re-reads the required checks.
+  const retry = deps.retry;
   const retried =
-    deps.retry === undefined
+    retry === undefined
       ? null
-      : await deps.retry({ afford: (calls) => affordable(reads.ledger, calls, now) });
+      : await retry({ afford: (calls) => affordable(reads.ledger, calls, now) });
 
   // One write for everything this poll learned: the budget it spent, the block
   // records it read, and the infrastructure incidents the PR checks showed.
@@ -1056,10 +1058,15 @@ export async function scanOnce(
  * repo to ask about CI — and in each of them `poll` simply does not call it, so
  * the doctor behaves exactly as it did on natural reruns alone (#161 AC 6).
  * The token is read here and handed on as a BOUND `put`: nothing downstream of
- * this function is given the value.
+ * this function is given the value. The gate passes the one `wiring` it keeps,
+ * so each poll sees the required checks as they are now.
  */
-export function retryDep(root: string, env: NodeJS.ProcessEnv): NonNullable<PollDeps["retry"]> | undefined {
-  const wired = retryDepsFrom(root, env);
+export function retryDep(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  wiring: ReturnType<typeof retryWiring> = retryWiring(root, env),
+): NonNullable<PollDeps["retry"]> | undefined {
+  const wired = wiring();
   // `afford` is deliberately absent from `wired` rather than a placeholder in
   // it: only this poll's ledger can answer it, and a placeholder would be a
   // trap for a direct caller.
@@ -1067,10 +1074,15 @@ export function retryDep(root: string, env: NodeJS.ProcessEnv): NonNullable<Poll
 }
 
 function deps(root: string, loop: string): PollDeps {
+  const wiring = retryWiring(root, process.env);
   return {
     gh: ghRunner,
     scan: () => scanOnce(storePathFromGit(root), root, process.env),
-    retry: retryDep(root, process.env),
+    // A getter, asked once per poll: whether there is a retry at all can change
+    // with the base's required checks. Never spread this object.
+    get retry() {
+      return retryDep(root, process.env, wiring);
+    },
     notify: (incident) =>
       push(root, {
         kind: "ci-incident",
