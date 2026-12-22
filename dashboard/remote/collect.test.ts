@@ -27,7 +27,6 @@ import { createRecordsAdapter } from "../records-adapter";
 import { createHandler, type ProjectScope } from "../server";
 import { subprocessSuite } from "../../test-support/test-timeouts";
 import {
-  changedSince,
   collect,
   KEY_MAX_BYTES,
   pushBatches,
@@ -426,7 +425,8 @@ describe("collect over the real handler", () => {
     if (!first.ok) throw new Error(first.detail);
     const stored = new Map(bodies(first.snapshots).map((entry) => [`${entry.project ?? "_"}\u0000${entry.key}`, entry.hash]));
     // Everything is new to an empty store.
-    expect(changedSince(first.snapshots, new Map())).toHaveLength(bodies(first.snapshots).length);
+    expect(stored.size).toBeGreaterThan(0);
+    for (const snapshot of bodies(first.snapshots)) expect(snapshot.changed(undefined), snapshot.key).toBe(true);
 
     m.tick(60_000);
     const second = await collect(m.options);
@@ -442,8 +442,8 @@ describe("collect over the real handler", () => {
       }).loops.ralph!.generatedAt;
     expect(controlAt(second)).not.toBe(controlAt(first));
     // ...and still nothing is written.
-    expect(changedSince(second.snapshots, stored)).toEqual([]);
-    for (const snapshot of bodies(second.snapshots)) expect(snapshot.changed(stored.get(`${snapshot.project ?? "_"}\u0000${snapshot.key}`))).toBe(false);
+    expect(bodies(second.snapshots)).toHaveLength(stored.size);
+    for (const snapshot of bodies(second.snapshots)) expect(snapshot.changed(stored.get(`${snapshot.project ?? "_"}\u0000${snapshot.key}`)), snapshot.key).toBe(false);
   });
 
   it("returns a key over 1 MB gzip as too-large, with no body", async () => {

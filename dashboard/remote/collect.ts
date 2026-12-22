@@ -258,15 +258,6 @@ export async function collect(options: CollectOptions & { projects?: readonly st
   return finish([...globals, ...perProject.flat()], options);
 }
 
-/** Only the snapshots whose hash moved since the store's `previous`. */
-export function changedSince(
-  collected: readonly Collected[],
-  previous: ReadonlyMap<string, string>,
-  keyOf: (snapshot: Snapshot) => string = (snapshot) => `${snapshot.project ?? "_"}\u0000${snapshot.key}`,
-): Snapshot[] {
-  return collected.filter((entry): entry is Snapshot => "body" in entry && entry.changed(previous.get(keyOf(entry))));
-}
-
 /** Split snapshots into pushes of at most `PUSH_MAX_BYTES` each, in order. */
 export function pushBatches(snapshots: readonly Snapshot[], max = PUSH_MAX_BYTES): Snapshot[][] {
   const batches: Snapshot[][] = [];

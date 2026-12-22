@@ -349,8 +349,6 @@ export type AfterSave = { kind: "refused"; notice: SaveNotice } | { kind: "done"
 
 export const alreadyConfigured = (name: ReporterName): string => `Token stored on this host; ${name} is already set up in the project config.`;
 
-export const ALREADY_CONFIGURED = alreadyConfigured("Sentry");
-
 export function afterSave(result: ConnectorSaveResult, name: ReporterName = "Sentry"): AfterSave {
   if (!("saved" in result)) return { kind: "refused", notice: { tone: "bad", text: result.message } };
   if (result.configured) return { kind: "done", notice: { tone: "good", text: alreadyConfigured(name) } };
@@ -719,8 +717,6 @@ export function tokenRemoveNotice(...[removal, failure]: SettledStep<ConnectorRe
  * `chatDisconnectNotice` shows as a bad notice.
  */
 export const chatSettingsFree = (result: ProposeProjectResult | null): boolean => trackerCredentialFree(result);
-export const slackSettingsFree = chatSettingsFree;
-export const discordSettingsFree = chatSettingsFree;
 
 /**
  * What a chat plugin's disconnect says, by its name: the PR switching it off,

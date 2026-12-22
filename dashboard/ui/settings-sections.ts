@@ -35,8 +35,6 @@ export const PROJECT_SECTIONS: readonly SettingsSection<ProjectSectionId>[] = [
   { id: "danger", title: "Danger zone", blurb: "Removes the project from this dashboard." },
 ];
 
-export const DEFAULT_SECTION = "general";
-
 const pick = <Id extends string>(list: readonly SettingsSection<Id>[], id: string | undefined): SettingsSection<Id> =>
   list.find((section) => section.id === id) ?? list[0]!;
 
@@ -45,9 +43,3 @@ export const factorySection = (id: string | undefined): SettingsSection<FactoryS
 
 /** The project page a section id names; an unknown id is General. */
 export const projectSection = (id: string | undefined): SettingsSection<ProjectSectionId> => pick(PROJECT_SECTIONS, id);
-
-/** Where a Factory section lives. */
-export const factorySettingsPath = (section: FactorySectionId = "general"): string => `/settings/${section}`;
-
-/** Where a project's section lives, below `/p/<project>`. */
-export const projectSettingsRest = (section: ProjectSectionId = "general"): string => `/settings/${section}`;

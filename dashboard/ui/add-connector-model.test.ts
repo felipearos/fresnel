@@ -42,7 +42,6 @@ import {
   GITHUB_ACTIONS_NO_WORKFLOW,
   SLACK_OFF_BODY,
   SLACK_ON_BODY,
-  discordSettingsFree,
   discordProblems,
   discordRequest,
   DISCORD_OFF_BODY,
@@ -57,14 +56,12 @@ import {
   tokenRemoveNotice,
   VERCEL_NOT_CHOSEN,
   BUILDKITE_NOT_CHOSEN,
-  slackSettingsFree,
   vercelRequest,
   EMPTY_NETLIFY,
   NETLIFY_NEEDS_VERIFIER,
   netlifyProblems,
   netlifyRequest,
   netlifySetupBody,
-  ALREADY_CONFIGURED,
   alreadyConfigured,
   EMPTY_POSTHOG,
   EMPTY_SENTRY,
@@ -84,6 +81,7 @@ import {
   slotChips,
   heldByPendingPr,
   chatDisconnectNotice,
+  chatSettingsFree,
   keptNotice,
   removalAnswer,
   trackerRemovalAnswer,
@@ -282,7 +280,10 @@ describe("after a save", () => {
   });
 
   it("opens no PR when the project already reads Sentry", () => {
-    expect(afterSave({ saved: true, as: "me", configured: true, message: "" })).toEqual({ kind: "done", notice: { tone: "good", text: ALREADY_CONFIGURED } });
+    expect(afterSave({ saved: true, as: "me", configured: true, message: "" })).toEqual({
+      kind: "done",
+      notice: { tone: "good", text: "Token stored on this host; Sentry is already set up in the project config." },
+    });
   });
 
   it("opens the setup PR from the form when the project does not read Sentry yet", () => {
@@ -655,9 +656,9 @@ describe("Vercel, Buildkite, Slack and GitHub Actions (#162)", () => {
     expect(tokenRemoveNotice(null, "Network down").text).toContain("Network down");
   });
 
-  it("frees Slack's settings only when the base branch already has Slack off", () => {
-    expect(slackSettingsFree(nothing)).toBe(true);
-    for (const result of [proposed, reused, refused, failed, null]) expect(slackSettingsFree(result)).toBe(false);
+  it("frees a chat plugin's settings only when the base branch already has it off", () => {
+    expect(chatSettingsFree(nothing)).toBe(true);
+    for (const result of [proposed, reused, refused, failed, null]) expect(chatSettingsFree(result)).toBe(false);
   });
 
   it("keeps Slack's settings when the PR switching it off was not opened or refused", () => {
@@ -700,8 +701,6 @@ describe("Vercel, Buildkite, Slack and GitHub Actions (#162)", () => {
   });
 
   it("says what a Discord disconnect came to in its own name, as Slack's does", () => {
-    expect(discordSettingsFree(nothing)).toBe(true);
-    for (const result of [proposed, reused, refused, failed, null]) expect(discordSettingsFree(result)).toBe(false);
     expect(chatDisconnectNotice("Discord", proposed, null)).toEqual({
       tone: "warn",
       text: "Opened the PR switching Discord off. The stored settings stay until it merges: then restart the loops and Disconnect again to remove them.",
