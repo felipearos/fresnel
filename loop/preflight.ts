@@ -33,7 +33,8 @@
  *    gate may claim (`--claim`, #5) because it runs under the supervisor's
  *    lease, written with RALPH_RUN_ID/RALPH_SUPERVISOR_PID and heartbeated;
  *    the preflight runs before any such lease exists. The other probes are
- *    an executable-bit check on `PATH`, `auth status`, `label list`,
+ *    an executable-bit check on `PATH`, `auth status` (and `api rate_limit`
+ *    when that one is ambiguous), `label list`,
  *    `rev-parse`, and a secret-NAME listing; every one is a read.
  *
  * 2. **Bounded.** Every subprocess runs under a timeout. A supervisor started
@@ -198,7 +199,7 @@ export function report(results: CheckResult[], verdict: Verdict): string[] {
  * is one loud message an operator can act on and re-run.
  */
 const UNAVAILABLE_EVIDENCE =
-  /timed? ?out|deadline exceeded|error connecting to|connection (?:refused|reset)|could not resolve|dns|network is unreachable|unreachable|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|HTTP 50[234]|bad gateway|service unavailable|server error|rate ?limit|githubstatus|try again later/i;
+  /timed? ?out|deadline exceeded|error connecting to|connection (?:refused|reset)|could not resolve|no such host|server misbehaving|dns|network is unreachable|unreachable|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|HTTP 5\d\d|HTTP 429|too many requests|bad gateway|service unavailable|server error|rate ?limit|githubstatus|try again later/i;
 
 export function classifyFailure(output: string, timedOut = false): "denied" | "unavailable" {
   if (timedOut) return "unavailable";
@@ -687,10 +688,23 @@ function checkLoopIdentity(raw: string | undefined, loop: LoopName | null, roste
   };
 }
 
+/**
+ * Does the GitHub login work? `gh auth status` alone cannot say no: with
+ * GitHub unreachable it prints the same "The token in … is invalid" as for a
+ * revoked token, and on 2026-12-08 that stopped every loop on a host whose
+ * network was not up yet after a boot (#632). So a failure its output does not
+ * settle is asked again as an API request, whose error does name the
+ * connection or the 401. `rate_limit` because it refuses a bad token, costs no
+ * quota, and answers an app's token, which may not read `user`.
+ */
 async function checkGitHubCredentials(): Promise<CheckResult> {
-  const { ok, output, timedOut } = await run("gh", ["auth", "status"]);
-  if (ok) return { name: "github-credentials", outcome: { status: "ok" } };
-  if (classifyFailure(output, timedOut) === "unavailable") {
+  let probe = await run("gh", ["auth", "status"]);
+  // "Not logged into any GitHub hosts" is read off this host's own config, so
+  // it is a denial whatever the network is doing.
+  const settled = classifyFailure(probe.output, probe.timedOut) === "unavailable" || /not logged in/i.test(probe.output);
+  if (!probe.ok && !settled) probe = await run("gh", ["api", "rate_limit", "--silent"]);
+  if (probe.ok) return { name: "github-credentials", outcome: { status: "ok" } };
+  if (classifyFailure(probe.output, probe.timedOut) === "unavailable") {
     return {
       name: "github-credentials",
       outcome: { status: "unavailable", why: "GitHub could not be reached to verify credentials" },
