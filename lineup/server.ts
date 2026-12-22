@@ -20,7 +20,7 @@ import {
   type LineupAdapter,
 } from "./adapter";
 import { readAssets, type StaticAssets } from "./assets";
-import { HARNESS_DIR, configFromEnv } from "./config";
+import { HARNESS_DIR, standaloneConfigFrom } from "./config";
 import {
   MODEL_UPDATE_ANSWERS,
   isRecord,
@@ -49,8 +49,8 @@ export interface HandlerOptions {
   /**
    * The project every request edits, whatever it asks for: the dashboard
    * mounts one handler per project, so a project's page can reach no other
-   * project's keys. Absent, a request may name one (`project`), else the
-   * adapter's default applies.
+   * project's keys. Absent, a request may name one (`project`), else it edits
+   * the project the adapter was configured with, and is refused if there is none.
    */
   project?: string;
   /** The static page and its helper module, served on GET. Absent, only the API is served. */
@@ -277,7 +277,7 @@ export function createHandler({ adapter, project, assets = {} }: HandlerOptions)
 }
 
 function main(): void {
-  const config = configFromEnv(process.env, { cliDir: HARNESS_DIR, root: HARNESS_DIR });
+  const config = standaloneConfigFrom(process.argv.slice(2), process.env, { cliDir: HARNESS_DIR, root: HARNESS_DIR });
   const adapter = createLineupAdapter({
     cliDir: config.cliDir,
     roots: config.roots,
@@ -289,7 +289,7 @@ function main(): void {
     port: config.port,
     fetch: createHandler({ adapter, assets: readAssets() }),
   });
-  console.log(`ralph-lineup listening on http://${server.hostname}:${server.port}`);
+  console.log(`ralph-lineup listening on http://${server.hostname}:${server.port} — editing project '${config.project}'`);
 }
 
 if (import.meta.main) {

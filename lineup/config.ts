@@ -7,11 +7,11 @@
  * change which `models.json` is edited. Bad configuration is a loud error at
  * startup rather than an editor that quietly edits nothing.
  */
-import { realpathSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { DEFAULT_PROJECT, type Env } from "./contracts";
+import { isRecord, type Env } from "./contracts";
 
 /**
  * The harness checkout holding `models/models.ts`: this file's parent directory.
@@ -22,7 +22,9 @@ import { DEFAULT_PROJECT, type Env } from "./contracts";
 export const HARNESS_DIR = realpathSync(dirname(dirname(fileURLToPath(import.meta.url))));
 
 export const DEFAULT_HOST = "127.0.0.1";
-export const DEFAULT_PORT = 8792;
+// 8791-8795 are the dashboard's: its server, the design preview, the remote
+// preview, the dev server and the demo (`dashboard/default-ports.test.ts`).
+export const DEFAULT_PORT = 8796;
 
 export const LINEUP_ENV = {
   port: "RALPH_LINEUP_PORT",
@@ -54,6 +56,10 @@ export interface LineupConfig {
   /** Absolute directory holding the ralph CLI scripts. */
   cliDir: string;
   bunPath?: string;
+}
+
+/** The standalone server's config: it edits one project, named at startup. */
+export interface StandaloneLineupConfig extends LineupConfig {
   /** The project whose keys a request that names none edits. */
   project: string;
 }
@@ -65,6 +71,10 @@ export interface ConfigDefaults {
   root: string;
 }
 
+/**
+ * The config every host of the editor shares. It names no project: the
+ * dashboard calls it too, and pins a project per handler instead.
+ */
 export function configFromEnv(env: Env, defaults: ConfigDefaults): LineupConfig {
   const cliDir = resolve(defaults.cliDir);
   const portRaw = env[LINEUP_ENV.port]?.trim();
@@ -92,18 +102,85 @@ export function configFromEnv(env: Env, defaults: ConfigDefaults): LineupConfig 
     }
   }
 
-  const project = env[LINEUP_ENV.project]?.trim() || DEFAULT_PROJECT;
-  if (!PROJECT_ID.test(project)) {
-    throw new LineupConfigError(`${LINEUP_ENV.project} must be a project id; got '${project}'`);
-  }
-
   const bunPath = env[LINEUP_ENV.bun]?.trim();
   return {
     host: DEFAULT_HOST,
     port,
     roots,
     cliDir,
-    project,
     ...(bunPath === undefined || bunPath === "" ? {} : { bunPath }),
   };
+}
+
+/** The keys only a lineup block has; a project block has loop names instead (`models/models.ts`). */
+const STAGE_HEADS = ["orchestrator", "executor", "mapper", "review"];
+
+/**
+ * The project ids the roots' `models/models.json` files hold, and the files
+ * that could not be read. Only for a message, so it never throws, and it never
+ * migrates: a loop block an old file keeps at its top level is left out, since
+ * its name is a loop's and not a project's.
+ */
+function knownProjects(roots: readonly string[]): { ids: string[]; unread: string[] } {
+  const ids = new Set<string>();
+  const unread: string[] = [];
+  for (const root of roots) {
+    const path = join(root, "models", "models.json");
+    let file: unknown;
+    try {
+      file = JSON.parse(readFileSync(path, "utf8"));
+    } catch {
+      file = undefined;
+    }
+    if (!isRecord(file)) {
+      unread.push(path);
+      continue;
+    }
+    for (const [key, value] of Object.entries(file)) {
+      if (key.startsWith("$") || key === "default" || !isRecord(value)) continue;
+      if (STAGE_HEADS.some((head) => head in value)) continue;
+      ids.add(key);
+    }
+  }
+  return { ids: [...ids].sort(), unread };
+}
+
+/** How to name a project, with the ids to choose from. */
+function projectHelp(config: LineupConfig): string {
+  const { ids, unread } = knownProjects(config.roots);
+  const lines = [
+    `Name it as the argument, or in ${LINEUP_ENV.project}:`,
+    `  bun ${join(config.cliDir, "lineup", "server.ts")} <project>`,
+  ];
+  if (ids.length > 0) lines.push(`Known projects: ${ids.join(", ")}`);
+  else if (unread.length === 0) lines.push("Known projects: none; models.json holds no project's block yet");
+  if (unread.length > 0) lines.push(`No project ids could be read from ${unread.join(", ")}`);
+  return lines.join("\n");
+}
+
+/**
+ * The standalone server's config: `configFromEnv` plus the project it edits,
+ * from the one argument or else `RALPH_LINEUP_PROJECT`. Neither is an error,
+ * never a default: a guessed project would be somebody's lineup edited by
+ * mistake. A well-formed id with no block yet is fine, a first save creates it.
+ */
+export function standaloneConfigFrom(argv: readonly string[], env: Env, defaults: ConfigDefaults): StandaloneLineupConfig {
+  const config = configFromEnv(env, defaults);
+  if (argv.length > 1) {
+    throw new LineupConfigError(`expected one project argument; got ${argv.length}: ${argv.join(" ")}\n${projectHelp(config)}`);
+  }
+  const argument = argv[0]?.trim() ?? "";
+  const project = argument || (env[LINEUP_ENV.project]?.trim() ?? "");
+  if (project === "") throw new LineupConfigError(`no project named. ${projectHelp(config)}`);
+
+  const source = argument === "" ? LINEUP_ENV.project : "the project argument";
+  if (!PROJECT_ID.test(project)) {
+    throw new LineupConfigError(`${source} must be a project id (lowercase, a-z0-9 . _ -); got '${project}'\n${projectHelp(config)}`);
+  }
+  if (project === "default") {
+    throw new LineupConfigError(
+      `${source} must be a project id; 'default' is the block every project falls back to, not a project\n${projectHelp(config)}`,
+    );
+  }
+  return { ...config, project };
 }
