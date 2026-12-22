@@ -213,6 +213,9 @@ export const LEASE_LABEL_WAIT_MS = 60_000;
  * rate-limit warning window, lease expiry, `observedAt`) and reads the
  * published journal and the roster, none of which a file stamp covers; this
  * bounds how stale those parts can get.
+ *
+ * Learnings with a file or a remote git did not give are kept this long too
+ * (#639): git fails alike for an absent file and a read that broke.
  */
 export const PRESENCE_CACHE_TTL_MS = 30_000;
 
@@ -1706,6 +1709,18 @@ function statStamp(path: string): string {
   }
 }
 
+/**
+ * The change stamp of a remote-tracking ref (`origin/main`) in a git dir: its
+ * loose file and `packed-refs`, the two files a fetch can move it in. Null
+ * when neither exists: such a ref store (a reftable one, say) keeps the ref
+ * somewhere no stat here sees, so it would never look moved.
+ */
+function remoteRefStamp(gitDir: string, ref: string): string | null {
+  const loose = statStamp(join(gitDir, "refs", "remotes", ref));
+  const packed = statStamp(join(gitDir, "packed-refs"));
+  return loose === "absent" && packed === "absent" ? null : `${loose}|${packed}`;
+}
+
 /** A loop's own log directory, relative to its worktree: what the per-loop CLIs read. */
 const LOOP_LOGS = join(".ralph", "logs");
 /** The iteration event files `timeline.ts` reads. */
@@ -1752,8 +1767,8 @@ function pushUnique(target: string[], value: string): void {
  *
  * Overlapping callers share one in-flight snapshot. Once it settles, the next
  * read gathers fresh loop state; only the frontier, the Following view on
- * the same TTL, and each loop's observer presence (on its own, shorter
- * bound) have a time-based cache.
+ * the same TTL, and each loop's observer presence and learnings with a gap
+ * in them (on their own, shorter bound) have a time-based cache.
  * Each adapter observes one project, so its frontier cache and its `gh` reads
  * are that project's: two projects never share or evict each other's census.
  */
@@ -2187,39 +2202,53 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * again. The promise is stored so concurrent snapshots share one read. A
    * read that came back null (unavailable) or failed is not kept: the next
    * snapshot asks again. Correctness wins over the cache: if in doubt, rerun.
+   *
+   * The journal and the learnings (#639) are kept here too, keyed on the
+   * project root instead of a worktree: they are read from a git ref, so
+   * their stamp is the files that ref lives in.
    */
-  type PerLoopCache<T> = Map<string, { stamp: string; value: Promise<T | null>; at: number }>;
+  type PerLoopCache<T> = Map<string, { stamp: string; value: Promise<T | null>; at: number; ttlMs: number | undefined }>;
   const usageCache: PerLoopCache<UsageView> = new Map();
   const timelineCache: PerLoopCache<TimelineView> = new Map();
   const runnerFailureCache: PerLoopCache<RunnerFailuresView> = new Map();
   const presenceCache: PerLoopCache<PresenceView> = new Map();
+  const journalCache: PerLoopCache<JournalEntryView[]> = new Map();
+  /** `complete`: nothing in the read came back null, so nothing in it can be a failed git. */
+  const learningsCache: PerLoopCache<{ learnings: LearningsRead; complete: boolean }> = new Map();
   /**
    * `ttlMs`, when given, also expires an entry that old on the adapter's
-   * clock; a clock that stepped back expires it too. `keep`, when given,
+   * clock; a clock that stepped back expires it too. As a function it reads
+   * the bound (undefined: none) off the value once that arrives; until then
+   * the read in flight is shared. `keep`, when given,
    * drops a read it refuses once it arrives, as a null read is dropped.
    */
   const cachedPerLoop = <T>(
     cache: PerLoopCache<T>,
-    worktree: string,
+    path: string,
     stamp: string,
     read: () => Promise<T | null>,
-    ttlMs?: number,
+    ttlMs?: number | ((value: T) => number | undefined),
     keep: (value: T) => boolean = () => true,
   ): Promise<T | null> => {
-    const key = resolve(worktree);
+    const key = resolve(path);
     const cached = cache.get(key);
     const at = now();
-    if (cached !== undefined && cached.stamp === stamp && (ttlMs === undefined || (at >= cached.at && at - cached.at < ttlMs))) {
+    if (
+      cached !== undefined &&
+      cached.stamp === stamp &&
+      (cached.ttlMs === undefined || (at >= cached.at && at - cached.at < cached.ttlMs))
+    ) {
       return cached.value;
     }
     const value = read();
-    const entry = { stamp, value, at };
+    const entry = { stamp, value, at, ttlMs: typeof ttlMs === "function" ? undefined : ttlMs };
     cache.set(key, entry);
     const forget = (): void => {
       if (cache.get(key) === entry) cache.delete(key);
     };
     value.then((result) => {
       if (result === null || !keep(result)) forget();
+      else if (typeof ttlMs === "function") entry.ttlMs = ttlMs(result);
     }, forget);
     return value;
   };
@@ -2528,10 +2557,24 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     return branch === null ? { home: journalHome, branch, ref: "origin/main" } : { home: root, branch, ref: `origin/${branch}` };
   };
 
+  /**
+   * Kept while the ref it was read from has not moved (#639). The config is
+   * resolved first and the stamp taken right before git is spawned, so a ref
+   * that moves during the read makes the next snapshot read again.
+   */
   const journalFor = async (root: string): Promise<JournalEntryView[] | null> => {
     const dir = await journalDirFor(root);
     if (dir === null) return null;
     const place = await journalPlaceFor(root);
+    const read = (): Promise<JournalEntryView[] | null> => readJournal(dir, place);
+    const gitDir = commonGitDir(place.home);
+    const refStamp = gitDir === null ? null : remoteRefStamp(gitDir, place.ref);
+    // Nothing to stamp, so nothing would ever say the kept read is old.
+    if (refStamp === null) return read();
+    return cachedPerLoop(journalCache, root, [place.home, dir, place.ref, refStamp].join("|"), read);
+  };
+
+  const readJournal = async (dir: string, place: { home: string; ref: string }): Promise<JournalEntryView[] | null> => {
     const listing = await reader.read(journalListSurface(place.home), {
       cwd: cliDir,
       env: gitEnv,
@@ -2568,16 +2611,44 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * Never fetched here, like the journal: the page refreshes often and a fetch
    * is a network write to the remote-tracking refs.
    *
-   * A missing file is not a failure. `git show` exits non-zero for a path that
-   * is not on the ref, and that is the normal state of a project nobody has
-   * written a learning about yet, so it reads as `text: null` rather than
-   * making the whole project page unknown.
+   * Kept while the refs and the git configs (the remote URLs) it was read from
+   * are unchanged (#639). `git show` fails alike for an absent file and for a
+   * read that broke, so an answer with a gap in it is asked again after
+   * {@link PRESENCE_CACHE_TTL_MS}: a real absence costs a read per bound, a
+   * passing failure does not stay on the page until the ref next moves.
    */
   const learningsFor = async (root: string): Promise<LearningsRead | null> => {
     const value = await configUnlessUnavailable(root);
     // The config itself is unreadable: the learnings are unknown, not empty.
     if (value === null) return null;
     const projectPath = narrowLearningsFile(value);
+    const place = await journalPlaceFor(root);
+    const read = (): Promise<{ learnings: LearningsRead; complete: boolean } | null> => readLearnings(projectPath, place);
+    const sources = [{ home: journalHome, ref: "origin/main" }, ...(place.branch === null ? [] : [place])];
+    const stamps = sources.map(({ home, ref }) => {
+      const gitDir = commonGitDir(home);
+      const refStamp = gitDir === null ? null : remoteRefStamp(gitDir, ref);
+      return gitDir === null || refStamp === null ? null : [home, ref, refStamp, statStamp(join(gitDir, "config"))].join("|");
+    });
+    // One source that cannot be stamped could change unseen: keep nothing.
+    const kept = stamps.includes(null)
+      ? await read()
+      : await cachedPerLoop(learningsCache, root, [projectPath, ...stamps].join("|"), read, ({ complete }) =>
+          complete ? undefined : PRESENCE_CACHE_TTL_MS,
+        );
+    return kept === null ? null : kept.learnings;
+  };
+
+  /**
+   * A missing file is not a failure. `git show` exits non-zero for a path that
+   * is not on the ref, and that is the normal state of a project nobody has
+   * written a learning about yet, so it reads as `text: null` rather than
+   * making the whole project page unknown.
+   */
+  const readLearnings = async (
+    projectPath: string | false,
+    place: { home: string; branch: string | null; ref: string },
+  ): Promise<{ learnings: LearningsRead; complete: boolean } | null> => {
     const call = { cwd: cliDir, env: gitEnv };
     // A project that opted out still shows the harness's file: that read
     // succeeded, and what it found is the truth about Ralph's own list.
@@ -2586,10 +2657,10 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       { scope: "harness" as const, file: HARNESS_FILE },
     ];
     const remote = await reader.read(learningsRemoteSurface(), call);
-    const place = await journalPlaceFor(root);
     // A project file under `journal.branch` links to the project's repository.
+    const projectRemote = place.branch === null ? undefined : await reader.read(learningsRemoteSurface(place.home), call);
     const projectBase =
-      place.branch === null ? undefined : blobBase(await reader.read(learningsRemoteSurface(place.home), call), place.branch);
+      place.branch === null || projectRemote === undefined ? undefined : blobBase(projectRemote, place.branch);
     const reads: LearningsFileRead[] = await Promise.all(
       files.map(async (entry) => {
         const own = entry.scope === "project" && place.branch !== null;
@@ -2608,7 +2679,12 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     // successful remote read is the proof that git and the repository work, so
     // a file still missing after it really is absent.
     if (remote === null && reads.every((read) => read.text === null)) return null;
-    return foldLearnings(reads, remote === null ? null : remote.trim());
+    return {
+      learnings: foldLearnings(reads, remote === null ? null : remote.trim()),
+      // The raw remotes, not their blob bases: a base is also null for a remote
+      // that is simply not on GitHub, which is an answer and not a failure.
+      complete: remote !== null && projectRemote !== null && reads.every((entry) => entry.text !== null),
+    };
   };
 
   const identify = (report: RawLoopReport, roster: readonly string[]): string | null => {
