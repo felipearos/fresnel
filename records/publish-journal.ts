@@ -25,7 +25,7 @@
  * What a failed or killed publish leaves behind, the next one deals with
  * (#779): once its own entry is out it publishes the older drafts still in the
  * worktree (`publishKeptDrafts`), and before it refreshes the shared worktree
- * it removes a git lock file a killed git left there (`clearDeadGitLocks`).
+ * it removes an `index.lock` a killed git left there (`clearDeadIndexLock`).
  *
  * The same script also publishes LEARNINGS, which are the other half of what a
  * loop leaves behind: the journal is the raw history, the learnings file is the
@@ -169,17 +169,23 @@ function heldLockFd(): number | null {
 const NETWORK_COMMANDS = new Set(["fetch", "push", "ls-remote"]);
 
 /**
- * A git command that writes the worktree is handed the machine-wide lock, so a
- * publisher killed under it does not let the next one in while it still runs.
- * Bun closes every inherited descriptor in its children, so without this the
- * lock would end with the publisher. Auto maintenance is off for these: it
- * detaches, and would keep the lock long after the publish.
+ * Under the machine-wide lock, every git command but the network ones is handed
+ * that lock, so a publisher killed under it does not let the next one in while
+ * it still writes the worktree. Bun closes every inherited descriptor in its
+ * children, so without this the lock would end with the publisher.
+ *
+ * Nothing may then keep the lock for good. Auto maintenance is off, since it
+ * detaches; and `timeout` bounds the command, since the bound `spawnSync` sets
+ * dies with the publisher.
  */
 export const defaultGit: GitRunner = (args, extra) => {
   const verb = args[0] === "-C" ? args[2] : args[0];
   const lock = NETWORK_COMMANDS.has(verb ?? "") ? null : heldLockFd();
-  const quiet = lock === null ? [] : ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
-  const result = spawnSync("git", [...quiet, ...args], {
+  const [command, ...before] =
+    lock === null
+      ? ["git"]
+      : ["timeout", "-k", "5", String(commandTimeout() / 1000 + 5), "git", "-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+  const result = spawnSync(command as string, [...before, ...args], {
     stdio: lock === null ? "pipe" : ["pipe", "pipe", "pipe", lock],
     encoding: "utf8",
     timeout: commandTimeout(),
@@ -196,9 +202,6 @@ export const defaultGit: GitRunner = (args, extra) => {
 const why = (result: CommandResult): string =>
   result.stderr.trim() || result.stdout.trim() || `exit ${result.status}`;
 
-/** A draft that no retry will publish, as opposed to a git command that failed this time. */
-export class DraftRefused extends Error {}
-
 /** Validate the draft and derive the published file name from it. */
 export function validateDraft(options: Pick<PublishOptions, "draft" | "issue" | "project">): {
   path: string;
@@ -209,20 +212,20 @@ export function validateDraft(options: Pick<PublishOptions, "draft" | "issue" | 
   const logs = resolve(options.project, LOGS_RELATIVE_DIR);
   const rel = relative(logs, path);
   if (rel === "" || rel.startsWith("..") || rel.includes("/")) {
-    throw new DraftRefused(`the draft must be a file directly inside ${logs}: ${options.draft}`);
+    throw new Error(`the draft must be a file directly inside ${logs}: ${options.draft}`);
   }
   const match = DRAFT_NAME.exec(basename(path));
   if (!match) {
-    throw new DraftRefused(
+    throw new Error(
       `the draft must be named journal-draft-<YYYYMMDDTHHMMSSZ>-<issue|none>-<session>.md: ${basename(path)}`,
     );
   }
-  if (!/^(?:[0-9]+|none)$/.test(options.issue)) throw new DraftRefused(`--issue must be a number or 'none'; got '${options.issue}'`);
+  if (!/^(?:[0-9]+|none)$/.test(options.issue)) throw new Error(`--issue must be a number or 'none'; got '${options.issue}'`);
   if (match[2] !== options.issue) {
-    throw new DraftRefused(`--issue ${options.issue} does not match the draft's issue '${match[2]}'`);
+    throw new Error(`--issue ${options.issue} does not match the draft's issue '${match[2]}'`);
   }
   if (!existsSync(path) || !statSync(path).isFile() || statSync(path).size === 0) {
-    throw new DraftRefused(`the draft is missing or empty: ${path}`);
+    throw new Error(`the draft is missing or empty: ${path}`);
   }
   return { path, name: basename(path).slice("journal-draft-".length), issue: options.issue };
 }
@@ -245,25 +248,25 @@ export function ensureWorktree(home: string, worktree: string, git: GitRunner = 
 }
 
 /**
- * Remove the lock files a killed git left in the publishing worktree's own git
- * directory; with one there, every `checkout` by every loop fails until a
+ * Remove the `index.lock` a killed git left in the publishing worktree's own
+ * git directory; with one there, every `checkout` by every loop fails until a
  * person deletes it. Only under the machine-wide lock, which a git process
- * still writing there holds too (`defaultGit`), so what is found is dead. A
- * worktree that turns out to be a repository's main checkout is left alone:
- * people and other tools run git there without this lock.
+ * still writing there holds too (`defaultGit`), so what is found is dead. The
+ * harness checkout, and any repository's main checkout, is left alone: people
+ * and other tools run git there without this lock. So is `HEAD.lock`, which a
+ * `git gc` started anywhere in the repository may be holding.
  */
-function clearDeadGitLocks(worktree: string, git: GitRunner): void {
+function clearDeadIndexLock(home: string, worktree: string, git: GitRunner): void {
   if (heldLockFd() === null) return;
   const dirs = git(["-C", worktree, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
+  const harness = git(["-C", home, "rev-parse", "--path-format=absolute", "--git-dir"]);
   const [own, common] = dirs.stdout.trim().split("\n");
-  if (dirs.status !== 0 || !own || !common || own === common) return;
-  // `checkout` and `commit` take HEAD.lock as well, a moment after index.lock.
-  for (const name of ["index.lock", "HEAD.lock"]) {
-    const dead = join(own, name);
-    if (!existsSync(dead)) continue;
-    rmSync(dead, { force: true });
-    console.error(`removed ${dead}, left by a git process that was killed`);
-  }
+  if (dirs.status !== 0 || harness.status !== 0 || !own || !common) return;
+  if (own === common || own === harness.stdout.trim()) return;
+  const dead = join(own, "index.lock");
+  if (!existsSync(dead)) return;
+  rmSync(dead, { force: true });
+  console.error(`removed ${dead}, left by a git process that was killed`);
 }
 
 /**
@@ -307,7 +310,7 @@ function harnessTarget(home: string, worktree: string, git: GitRunner): Target {
     suffix: "",
     prepare: () => ensureWorktree(home, wt, git),
     refresh: (dir) => {
-      clearDeadGitLocks(wt, git);
+      clearDeadIndexLock(home, wt, git);
       must(["fetch", "--quiet", "origin", "main"]);
       must(["checkout", "--quiet", "--detach", "--force", "origin/main"]);
       // Only this tool's own directory can hold leftovers from a killed
@@ -474,7 +477,7 @@ export function publishJournal(options: PublishOptions): PublishResult {
       // An earlier publisher, from before entries were signed, may have pushed
       // this very draft unsigned; that is the same entry, not a different one.
       if (published.stdout !== content && published.stdout !== written) {
-        throw new DraftRefused(`${entry} is already published on ${target.label} with different content; the draft is kept`);
+        throw new Error(`${entry} is already published on ${target.label} with different content; the draft is kept`);
       }
       const sha = target.tip();
       rmSync(draft.path, { force: true });
@@ -501,11 +504,8 @@ export function publishJournal(options: PublishOptions): PublishResult {
 }
 
 /** How many kept drafts one run publishes; the rest wait for the next. */
-export const KEPT_DRAFTS_PER_RUN = 3;
-/**
- * No kept draft is started after this long. Other loops wait on the lock, and
- * the dashboard's hand-back gives the whole publish 30 s.
- */
+const KEPT_DRAFTS_PER_RUN = 3;
+/** No kept draft is started after this long: other loops wait on the lock. */
 const KEPT_DRAFTS_BUDGET_MS = 10_000;
 
 /**
@@ -516,8 +516,8 @@ const KEPT_DRAFTS_BUDGET_MS = 10_000;
  * A draft written within the lock wait is left alone: its own publisher may be
  * waiting for the lock right now, and would find its draft gone.
  */
-export function publishKeptDrafts(options: PublishOptions): void {
-  const budgetEnds = Date.now() + KEPT_DRAFTS_BUDGET_MS;
+export function publishKeptDrafts(options: PublishOptions, budgetMs: number = KEPT_DRAFTS_BUDGET_MS): void {
+  const budgetEnds = Date.now() + budgetMs;
   const settled = Date.now() - (lockSeconds() + 60) * 1000;
   const logs = resolve(options.project, LOGS_RELATIVE_DIR);
   let names: string[];
@@ -536,15 +536,14 @@ export function publishKeptDrafts(options: PublishOptions): void {
     try {
       if (statSync(draft).mtimeMs > settled) continue;
       const issue = DRAFT_NAME.exec(name)?.[2] ?? "none";
-      // Two attempts, not five: the next run tries again anyway.
-      const result = publishJournal({ ...options, draft, issue, maxAttempts: 2 });
+      // One attempt, not five: the next run tries again anyway.
+      const result = publishJournal({ ...options, draft, issue, maxAttempts: 1 });
       published += 1;
       console.error(`kept draft ${result.alreadyPublished ? "was already published" : "published"}: ${result.path} at ${result.sha}`);
     } catch (error) {
       console.error(`kept draft not published: ${draft}: ${error instanceof Error ? error.message : String(error)}`);
-      // A refused draft says nothing about the next one, and must not hold it
-      // back on every run. A git failure would meet the next one too.
-      if (!(error instanceof DraftRefused)) return;
+      // On to the next: a draft refused every time, by a pre-push hook say,
+      // must not hold back those behind it. The budget bounds a dead network.
     }
   }
 }

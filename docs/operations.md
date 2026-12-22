@@ -5567,20 +5567,23 @@ failure the draft stays for the next publish from that worktree. It never
 touches the project checkout.
 
 Once its own entry is out, a publish sends the older drafts still in that
-`.ralph/logs/`, oldest first and at most three per run, each under its own name.
-It says `kept draft published:` or `kept draft not published:` on stderr, and
-the exit code stays that of the entry it was asked for. An empty draft, or one
-published already with other content, is refused on every run until a person
-removes it. A draft written within the lock wait plus a minute is left for the
+`.ralph/logs/`, oldest first and at most three per run, each under its own name;
+it starts none after 10 seconds, since other loops wait on the lock. It says
+`kept draft published:`, `kept draft was already published:` or `kept draft not
+published:` on stderr, and the exit code stays that of the entry it was asked
+for. A draft that is empty, that a pre-push hook refuses, or that is published
+already with other content is refused on every run until a person fixes or
+removes it; the ones behind it still go. A draft written within the lock wait plus a minute is left for the
 publisher that may be waiting with it. Kept learning drafts are not sent: they
 need a session's judgement.
 
-A git process killed while it writes leaves `index.lock` or `HEAD.lock` in the
-publishing worktree's git directory, and git then refuses every later checkout
-there. The publisher removes them before it refreshes the worktree and says
-`removed …`. It does so only while it holds the machine-wide lock, which its git
-commands in that worktree hold too, so a git still running after its publisher
-was killed keeps the next publisher waiting. Lock files of the project's
+A git process killed while it writes leaves `index.lock` in the publishing
+worktree's git directory, and git then refuses every later checkout there. The
+publisher removes it before it refreshes the worktree and says `removed …`. It
+does so only while it holds the machine-wide lock, which its git commands in
+that worktree hold too, so a git still running after its publisher was killed
+keeps the next publisher waiting, until that command's own time limit at most.
+Lock files of the project's
 checkout and of the harness checkout are never removed.
 
 `RALPH_JOURNAL_DIR` overrides the config's journal dir. Readers —
