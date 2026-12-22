@@ -3017,6 +3017,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `.kind === "Aborted"` check (or `case "Aborted":`), on hand-written
   empty-answer wording in a string, template or JSX text, and on any use of
   `EMPTY_ANSWER`, each proven by a fixture.
+- `field-error-guard.test.ts` — pins that a form field says what is wrong with
+  it (#644): it fails on any `ui/**/*.tsx` element with `aria-invalid` and no
+  `aria-describedby`. Give the error (or the hint it replaces) an id and name
+  it there, as `UnitField` in `ui/rules-ui.tsx` does. Only a control inside
+  the `Field` of `ui/evals-run-form.tsx` is exempt, since that `Field` is a
+  `<label>` holding the error.
 - `ui/shell-parts.tsx` — the small display helpers both the shell and the
   controls draw with (tones, the status and role badges, the observer's
   reading, ages), kept apart so `ui/controls.tsx` never imports `ui/app.tsx`
