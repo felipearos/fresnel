@@ -4992,7 +4992,8 @@ optional precheck, and one action:
   --full-auto`) with the prompt on stdin, in a fresh detached worktree of the
   project's default branch (or the named base) under
   `$XDG_DATA_HOME/ralph/automations/<project>/<run>`. A worktree the agent left
-  clean is removed afterwards; one holding work is kept for you to look at.
+  clean is removed afterwards; one holding work is kept for you to look at, and
+  so is one whose state git could not report, with the reason in the run's log.
   A run is stopped after 180 minutes.
 
 The precheck is a `bash -c` command run in each project's checkout before
@@ -5013,7 +5014,12 @@ changing its schedule, or resuming a paused one starts its schedule from that
 moment. A run whose `exec` died without an outcome is failed by the next tick.
 
 Definitions live in `$XDG_CONFIG_HOME/ralph/automations.json`; the cursor, run
-records and per-run logs in `$XDG_STATE_HOME/ralph/automations/`. The
+records and per-run logs in `$XDG_STATE_HOME/ralph/automations/`. A record in
+that file that does not validate never runs, but every edit keeps it as it is,
+and `list` and the tick name it with the reason; to change or delete it, edit
+the file by hand. A file that cannot be read at
+all, or that a newer release wrote, starts nothing and refuses every edit and
+manual run (exit 2) until you repair it. The
 dashboard's **Automations** page lists, edits, pauses and runs them through
 this CLI. `uninstall-timer` removes the timer.
 
