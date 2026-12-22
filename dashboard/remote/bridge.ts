@@ -24,7 +24,10 @@
  *   lease did not survive is dropped whole, even if the lease is back.
  * - **Snapshots**, on a per-key cadence that is fast for a hot project and
  *   slow for an idle one, never sooner than twice the key's last read time
- *   after the previous read. Only keys whose hash moved are written.
+ *   after the previous read. Only keys whose hash moved are written. A key
+ *   whose local read fails three times in a row gets a `problem` on its row,
+ *   once, beside the body it last had, so the page does not show old data as
+ *   current; its next good read clears it, even with the body unchanged.
  * - **Hot**: a viewer in the last 120 s (which also pushes the whole project
  *   at once), or a newly appearing `approval`/`errored` need in `_/health` in
  *   the last 20 min.
@@ -64,6 +67,7 @@ import {
   type CollectOptions,
   type CollectResult,
   type Snapshot,
+  type SnapshotProblem,
   type SnapshotTarget,
 } from "./collect";
 import { createLocalStreams, openLocalStream, type LocalStream, type LocalStreamHandlers } from "./local-stream";
@@ -73,6 +77,9 @@ import { backoffDelay, startWake, type CommandWake, type WakeOptions, type WakeS
 
 /** How long a heartbeat's lease lasts: three missed beats and the bridge is offline. */
 export const LEASE_SECONDS = 45;
+
+/** How many reads of a key fail in a row before its row says so: one or two are a blip, such as a dashboard restart. */
+const UNREADABLE_READS = 3;
 
 /** What the bridge reports about the local side. */
 export type LocalStatus = "ok" | "dashboard-down" | "redactor-degraded";
@@ -194,7 +201,7 @@ export const SQL = {
   viewers: `
     select project, (extract(epoch from now() - last_seen_at) * 1000)::float8 as age_ms
     from ralph.viewer where last_seen_at is not null`,
-  /** What the store holds, so a (re)connect writes only what moved. */
+  /** What the store holds, so a bridge that gains the lease writes only what moved. */
   hashes: `select project, key, hash, problem from ralph.snapshot`,
   /** One key, written only while this instance holds the lease. */
   push: `
@@ -204,6 +211,19 @@ export const SQL = {
     on conflict (project, key) do update
       set body = excluded.body, hash = excluded.hash, version = coalesce(s.version, 0) + 1,
           pushed_at = excluded.pushed_at, problem = excluded.problem
+    returning version`,
+  /**
+   * Why a key can no longer be read. The body, its hash and `pushed_at` stay
+   * as they were; the version moves, since the hosted page waits on versions.
+   * `pushed_at` is null on a new row, over the column's default of `now()`:
+   * nothing was pushed.
+   */
+  problem: `
+    insert into ralph.snapshot as s (project, key, version, pushed_at, problem)
+    select $2::text, $3::text, 1, null, $4::text
+    where exists (select 1 from ralph.bridge where instance = $1::text and lease_until > now())
+    on conflict (project, key) do update
+      set problem = excluded.problem, version = coalesce(s.version, 0) + 1
     returning version`,
   /** Give the lease up on a clean stop, so the next process need not wait it out. */
   release: `update ralph.bridge set lease_until = now() where instance = $1::text`,
@@ -278,8 +298,11 @@ export interface Bridge {
   release(): Promise<void>;
 }
 
-/** What the store's hash column holds for a key it keeps as `too-large`. */
-const TOO_LARGE = "\u0000too-large";
+/** What a store row says, as far as deciding whether to write it again needs. */
+interface StoredRow {
+  hash: string | null;
+  problem: string | null;
+}
 
 /** A store row's identity. Global keys are filed under the reserved placeholder project, here and only here. */
 const rowProject = (project: string | null): string => project ?? GLOBAL_SNAPSHOT_PROJECT;
@@ -289,6 +312,17 @@ const rowKey = (project: string | null, key: string): string => `${rowProject(pr
 const STREAM_KEYS: ReadonlySet<string> = new Set(SNAPSHOT_ROUTES.filter((route) => route.scope === "project").map((route) => route.key));
 
 const isSnapshot = (entry: Collected): entry is Snapshot => "body" in entry;
+
+/**
+ * What a row's `problem` says of a key with no body. For a failed read it is
+ * built from the status alone: `detail` may quote an exception, and it never
+ * went through the redactor.
+ */
+const problemOf = ({ problem, status }: SnapshotProblem): string => {
+  if (problem === "too-large") return problem;
+  if (status === null) return "no answer";
+  return status >= 200 && status < 300 ? "not JSON" : `HTTP ${status}`;
+};
 
 const json = (snapshot: Snapshot): unknown => JSON.parse(gunzipSync(snapshot.body).toString("utf8"));
 
@@ -358,8 +392,10 @@ export function createBridge(options: BridgeOptions): Bridge {
   let fullAll = true;
   const fullProjects = new Set<string>();
 
-  /** Row key → the hash the store holds. */
-  const stored = new Map<string, string>();
+  /** Row key → what the store holds; a row missing here is written on its next read. */
+  const stored = new Map<string, StoredRow>();
+  /** Row key → how many reads in a row failed; a read that was answered removes it. */
+  const failedReads = new Map<string, number>();
   /** Row key → when it was last read, and how long that took. */
   const reads = new Map<string, { at: number; readMs: number }>();
   let projects: string[] = [];
@@ -476,15 +512,17 @@ export function createBridge(options: BridgeOptions): Bridge {
       connected = true;
       attempt = 0;
       fullAll = true;
+    }
+    const holds = rows.length > 0;
+    if (holds && !leased) {
+      // On every gain, not only on a reconnect: another bridge may have written
+      // since, and a problem it left would never be cleared if not known here.
       try {
         await loadStored();
       } catch (error) {
         unreachable(error);
         return false;
       }
-    }
-    const holds = rows.length > 0;
-    if (holds && !leased) {
       log(`holding the lease as ${instance}`);
       fullAll = true;
     } else if (!holds && leased) {
@@ -520,23 +558,42 @@ export function createBridge(options: BridgeOptions): Bridge {
   const loadStored = async (): Promise<void> => {
     const rows = await store.query<{ project: string; key: string; hash: string | null; problem: string | null }>(SQL.hashes, []);
     stored.clear();
-    for (const row of rows) {
-      const hash = row.problem === "too-large" ? TOO_LARGE : row.hash;
-      if (hash !== null) stored.set(`${row.project}\u0000${row.key}`, hash);
-    }
+    for (const { project, key, hash, problem } of rows) stored.set(`${project}\u0000${key}`, { hash, problem });
   };
 
   /** Write what moved. False when the lease or the store went away since epoch `from`. */
   const push = async (collected: readonly Collected[], from: number): Promise<boolean> => {
-    const bodies = collected.filter(isSnapshot).filter((entry) => entry.changed(stored.get(rowKey(entry.project, entry.key))));
-    const tooLarge = collected.filter(
-      (entry) => !isSnapshot(entry) && entry.problem === "too-large" && stored.get(rowKey(entry.project, entry.key)) !== TOO_LARGE,
-    );
+    const storedOf = (entry: Collected): StoredRow | undefined => stored.get(rowKey(entry.project, entry.key));
+    // A stored problem counts as a change: only a push clears it.
+    const bodies = collected.filter(isSnapshot).filter((entry) => {
+      const row = storedOf(entry);
+      return (row?.problem ?? null) !== null || entry.changed(row?.hash);
+    });
+    const problems = collected.filter((entry): entry is SnapshotProblem => {
+      if (isSnapshot(entry)) return false;
+      const known = storedOf(entry)?.problem ?? null;
+      if (entry.problem === "too-large") return known !== "too-large";
+      // A read problem already there stays as first written, whatever the status is now.
+      const failed = failedReads.get(rowKey(entry.project, entry.key)) ?? 0;
+      return failed >= UNREADABLE_READS && (known === null || known === "too-large");
+    });
     const write = async (entry: Collected): Promise<void> => {
-      const body = isSnapshot(entry) ? Buffer.from(entry.body) : null;
-      const hash = isSnapshot(entry) ? entry.hash : null;
-      const problem = isSnapshot(entry) ? null : "too-large";
-      const rows = await store.query(SQL.push, [instance, rowProject(entry.project), entry.key, body, hash, problem]);
+      const row = rowKey(entry.project, entry.key);
+      const id = [instance, rowProject(entry.project), entry.key];
+      const unreadable = !isSnapshot(entry) && entry.problem === "unreadable";
+      const next: StoredRow = isSnapshot(entry)
+        ? { hash: entry.hash, problem: null }
+        : { hash: unreadable ? (stored.get(row)?.hash ?? null) : null, problem: problemOf(entry) };
+      let rows: unknown[];
+      try {
+        rows = unreadable
+          ? await store.query(SQL.problem, [...id, next.problem])
+          : await store.query(SQL.push, [...id, isSnapshot(entry) ? Buffer.from(entry.body) : null, next.hash, next.problem]);
+      } finally {
+        // Answered in another epoch, it may have landed after `stored` was
+        // loaded afresh: what the row holds is unknown until it is written again.
+        if (epoch !== from) stored.delete(row);
+      }
       // An answer from an older epoch says nothing about the lease held now.
       if (epoch !== from) return;
       if (rows.length === 0) {
@@ -544,11 +601,12 @@ export function createBridge(options: BridgeOptions): Bridge {
         dropLease();
         return;
       }
-      stored.set(rowKey(entry.project, entry.key), hash ?? TOO_LARGE);
+      stored.set(row, next);
+      if (unreadable) log(`cannot read ${rowProject(entry.project)} ${entry.key}: ${next.problem}; its last snapshot is marked`);
     };
     // One batch at a time, at most `PUSH_MAX_BYTES` in flight; a key per statement,
     // so the database refusing one key costs only that key.
-    for (const batch of [...pushBatches(bodies), tooLarge]) {
+    for (const batch of [...pushBatches(bodies), problems]) {
       if (epoch !== from) return false;
       const results = await Promise.allSettled(batch.map(write));
       for (const [index, result] of results.entries()) {
@@ -587,6 +645,11 @@ export function createBridge(options: BridgeOptions): Bridge {
       return false;
     }
     setLocal("ok");
+    for (const entry of result.snapshots) {
+      const row = rowKey(entry.project, entry.key);
+      if (!isSnapshot(entry) && entry.problem === "unreadable") failedReads.set(row, (failedReads.get(row) ?? 0) + 1);
+      else failedReads.delete(row);
+    }
     for (const entry of result.snapshots.filter(isSnapshot)) {
       if (entry.key === "_/projects") projects = projectsOf(json(entry));
       else if (entry.key === "dashboard" && entry.project !== null) loops.set(entry.project, loopsOf(json(entry)));
