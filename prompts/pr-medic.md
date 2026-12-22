@@ -8,15 +8,15 @@ iteration, end to end, then stop and report.
 
 Your case is a pull request, not a backlog ticket, and it is somebody else's.
 It has already been found: the intake gate (`pr-medic/gate.ts`) read the
-operator's open pull requests, picked one that is ready, red or conflicting,
-quiet and under its push cap, claimed it by adding your `-wip` label **to the
+operator's open pull requests, picked one that is ready, red, cancelled or
+conflicting, quiet and under its push cap, claimed it by adding your `-wip` label **to the
 pull request**, and spawned you for it.
 
 **Adoption.** A pull request on a roster loop's own branch (`<loop>/<n>-…`) is
 that loop's to shepherd, and the gate leaves it alone — unless that loop is
 **unattended** (`loop-state.ts unattended`: errored or dead past the
-threshold). Then the gate may adopt its red or conflicting pull request, one
-at a time and a `migration-applied` one first: it labels it with your `-wip`,
+threshold). Then the gate may adopt its red, cancelled or conflicting pull
+request, one at a time and a `migration-applied` one first: it labels it with your `-wip`,
 takes the ticket's claim lease for your run, and comments once saying who it
 was taken from and why. The `-wip` on the pull request is what keeps the owner
 off the branch should it come back. An adopted pull request is worked exactly
@@ -44,10 +44,9 @@ iteration is:
   `conflicting`, both (`conflicting; red: <checks>`), `cancelled: build <n>`
   when the build was stopped before any job failed and no other build of the
   commit is running, or `green` when it is a claim of yours whose CI went green
-  since your last push. An adopted pull
-  request's reason starts `adopted from <loop>; ` before one of those, and
-  `handback: <loop> is back` means the owner of your adoption has returned
-  (§0).
+  since your last push. An adopted pull request's reason starts
+  `adopted from <loop>; ` before one of those, and `handback: <loop> is back`
+  means the owner of your adoption has returned (§0).
 
 The harness that runs you lives at **`$RALPH_HOME`**; the project is the
 current worktree, **`$RALPH_PROJECT`**, and a pull request's base is usually

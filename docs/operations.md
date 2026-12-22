@@ -1171,10 +1171,11 @@ back. See [Handing a PR to the merge queue](#handing-a-pr-to-the-merge-queue).
 
 The gate takes an open, **ready** PR whose head branch a `prMedic.branches`
 glob matches and no roster loop's `<loop>/` prefix does, when a required check
-on its head commit is red or GitHub reports it conflicting (`DIRTY`), its head
-commit is older than `quietMinutes`, no medic has labelled it `<loop>-blocked`
-or holds another `<loop>-wip` on it, and fewer than `maxPushes` commits at the
-top of the branch carry a `Pr-Medic: <loop>` trailer — the count runs back to
+on its head commit is red, its build was cancelled and nothing replaces it, or
+GitHub reports it conflicting (`DIRTY`), its head commit is older than
+`quietMinutes`, no medic has labelled it `<loop>-blocked` or holds another
+`<loop>-wip` on it, and fewer than `maxPushes` commits at the top of the branch
+carry a `Pr-Medic: <loop>` trailer — the count runs back to
 the newest commit without one, so an operator push clears it. Oldest PR first.
 It claims by adding `<loop>-wip` under a machine-wide lock
 (`<git-common-dir>/ralph/pr-medic-claim.lock`), after re-reading the PR's labels
@@ -1183,16 +1184,16 @@ medic's `-wip` beside its own takes its own back. The case line is
 `operator PR #<n> on <branch> — <reason>`, and the gate (on the gate runner,
 #321) also describes the work as fields: `intake.pr` and `intake.reason`, which
 `ralph.sh` exports as `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON` (`red:
-<checks>`, `conflicting`, or both; or `cancelled: build <n>`), and `watch_pr`, the PR the backoff watches
-as the one the iteration must move. The supervisor reads them from those
+<checks>`, `conflicting`, or both; or `cancelled: build <n>`), and `watch_pr`,
+the PR the backoff watches as the one the iteration must move. The supervisor reads them from those
 fields alone, never from the case line (#325). A PR this loop
 already labelled is resumed without a second claim — including a green one, so
 the iteration can release it.
 
 **Adoption** (felipearos/ralph#425). A roster loop's own pull request has no
 caretaker once that loop dies, so the gate reads `bun loop/loop-state.ts unattended
---json` once per poll and may adopt an **unattended** owner's red or
-conflicting PR — never a green one, a draft, or one inside `quietMinutes` or
+--json` once per poll and may adopt an **unattended** owner's red,
+cancelled or conflicting PR — never a green one, a draft, or one inside `quietMinutes` or
 at `maxPushes` — whatever `prMedic.branches` says, since a loop's branch
 matches no glob by construction. One per poll, a `migration-applied` one
 first, then the lowest number, and none while the medic already holds one: it
@@ -4249,12 +4250,13 @@ pushes an empty commit to start a build instead of diagnosing a failure. A build
 with a failed job is `red` even when it was cancelled afterwards, and so is
 anything Buildkite does not answer clearly, a missing token included.
 
-The pr-medic's gate and its `case.ts status` use the same reading (#605). While
+The pr-medic's gate and its `case.ts` (`status` and `done`) use the same reading (#605). While
 another build replaces the cancelled one, the PR counts as still running and is
 not handed over. With no replacement it is handed over as `cancelled: build <n>`,
 and the session pushes an empty commit instead of looking for a failure. The gate
 asks Buildkite only about a PR it is about to hand over as red, and not about one
-that also conflicts with its base.
+that also conflicts with its base. Its PR list can be ten minutes old, so before
+it claims a cancelled case it checks that GitHub still shows that failed status.
 
 It reads `RALPH_BUILDKITE_READ_TOKEN`, a token that exists for this alone.
 Create a Buildkite API access token (Personal Settings → API Access Tokens)

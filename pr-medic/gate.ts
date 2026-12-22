@@ -39,10 +39,9 @@
  * `intake.reason` (`red: <checks>` or `cancelled: build <n>`, `conflicting`, or
  * a conflict with a red), which `ralph.sh` exports as `RALPH_INTAKE_PR` and
  * `RALPH_INTAKE_REASON` without parsing a reason whose check names may carry
- * dashes and colons of their own. A PR red
- * only on a confirmed flake or an open infra incident
- * (`pr-medic/known-red.ts`) is not handed over at all: it gets the doctor's
- * capped re-run once per head commit
+ * dashes and colons of their own. A PR red only on a confirmed flake or an
+ * open infra incident (`pr-medic/known-red.ts`) is not handed over at all: it
+ * gets the doctor's capped re-run once per head commit
  * (`ci-doctor/retry.ts`'s `retryHead`, on the doctor's own daily cap), and
  * then the gate waits — that red is the doctor's.
  *
@@ -241,6 +240,12 @@ export function checksOf(pr: OperatorPr, required: readonly string[]): ChecksRea
   return { red: names("fail"), pending: names("pending"), cancelled: [] };
 }
 
+/** The failed reports of a required check with the build each links to, one string a report. */
+const failedReports = (pr: OperatorPr, required: readonly string[]): string[] =>
+  reportedChecks(pr)
+    .filter((check) => check.state === "fail" && (required.length === 0 || required.includes(check.name)))
+    .map((check) => `${check.name} ${check.url}`);
+
 export const conflicting = (pr: OperatorPr): boolean => pr.mergeStateStatus === "DIRTY";
 
 /**
@@ -309,6 +314,8 @@ export type Assessment =
       pr: OperatorPr;
       reason: string;
       red: string[];
+      /** The cancelled builds nothing replaces (`ChecksRead`). */
+      cancelled: string[];
       dirty: boolean;
       resumed: boolean;
       /** The roster loop whose `<loop>/` branch this is, or null for the operator's. */
@@ -385,6 +392,7 @@ export function assess(
     pr,
     reason,
     red,
+    cancelled,
     dirty,
     resumed,
     owner,
@@ -466,6 +474,12 @@ const throttledRan = (ran: Ran): boolean => !ran.ok && classifyRateLimit(ran.std
  * is spawned this poll; the next poll finds the PR carrying this loop's `-wip`
  * and resumes it, which is the right ending if the claim did land.
  *
+ * `cancelledOn` is set for a case that is only a cancelled build (#605), to the
+ * required list. The list may be minutes older than Buildkite's answer, so a
+ * replacement that has since finished leaves a pull request with no unfinished
+ * build whose listed status is still the cancelled one: the claim is made only
+ * while GitHub still shows that status.
+ *
  * An ADOPTION (#425) also takes the owner's claim lease, inside the lock and
  * before the label, so a refused lease writes no label; a label that does not
  * stick gives the lease back. The adoption comment follows a claim that held,
@@ -478,6 +492,7 @@ export async function claimPr(
   medics: readonly string[],
   withLock: <T>(critical: () => Promise<T>) => Promise<T>,
   adopt?: ClaimAdoption,
+  cancelledOn?: readonly string[],
 ): Promise<ClaimOutcome> {
   const n = String(pr.number);
   const label = `${loop}-wip`;
@@ -490,18 +505,29 @@ export async function claimPr(
   });
 
   return withLock(async () => {
-    const fields = adopt === undefined ? "state,isDraft,headRefOid,labels" : "state,isDraft,headRefOid,labels,comments";
-    const before = await gh(["pr", "view", n, "--json", fields]);
+    const fields = [
+      "state,isDraft,headRefOid,labels",
+      ...(adopt === undefined ? [] : ["comments"]),
+      ...(cancelledOn === undefined ? [] : ["statusCheckRollup"]),
+    ];
+    const before = await gh(["pr", "view", n, "--json", fields.join(",")]);
     const live = parsed<{
       state?: string;
       isDraft?: boolean;
       headRefOid?: string;
       labels?: { name: string }[];
       comments?: { body?: string }[];
+      statusCheckRollup?: unknown;
     }>(before);
     if (live === null) return unread(before, "re-reading the PR");
     if (live.state !== "OPEN" || live.isDraft === true) return { outcome: "lost", why: "no longer open and ready" };
     if (live.headRefOid !== pr.headRefOid) return { outcome: "lost", why: "its head moved since the list was read" };
+    if (cancelledOn !== undefined && Array.isArray(live.statusCheckRollup)) {
+      const now = failedReports({ ...pr, statusCheckRollup: live.statusCheckRollup }, cancelledOn);
+      if (!failedReports(pr, cancelledOn).every((report) => now.includes(report))) {
+        return { outcome: "lost", why: "its checks moved since the list was read" };
+      }
+    }
     const liveLabels = labelsOf({ ...pr, labels: live.labels ?? [] });
     const held = others(liveLabels);
     if (held.length > 0) return { outcome: "lost", why: `claimed by ${held.join(", ")} first` };
@@ -978,7 +1004,7 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
         ...(adopting === "rescue" ? { requires: MERGE_RESCUE_LABEL } : {}),
       };
     }
-    const claim = await claimPr(counted, pr, rules.loop, rules.medics, deps.withLock, adopt);
+    const claim = await claimPr(counted, pr, rules.loop, rules.medics, deps.withLock, adopt, kase.cancelled.length > 0 ? rules.requiredChecks : undefined);
     if (claim.rateLimited === true) {
       rateLimited = true;
       return finish(throttled());

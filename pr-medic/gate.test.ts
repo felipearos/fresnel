@@ -137,7 +137,11 @@ function hub(prs: OperatorPr[], over: { fail?: (args: string[]) => Ran | null } 
     if (one === undefined) return fail("no such PR");
     if (args[1] === "view") {
       const live = { state: "OPEN", isDraft: one.isDraft, headRefOid: one.headRefOid, labels: one.labels };
-      return ok(args[4]?.includes("comments") ? { ...live, comments: comments.get(one.number) ?? [] } : live);
+      return ok({
+        ...live,
+        ...(args[4]?.includes("comments") ? { comments: comments.get(one.number) ?? [] } : {}),
+        ...(args[4]?.includes("statusCheckRollup") ? { statusCheckRollup: one.statusCheckRollup } : {}),
+      });
     }
     if (args[1] === "comment" && args[3] === "--body") {
       comments.set(one.number, [...(comments.get(one.number) ?? []), { body: args[4]! }]);
@@ -1008,7 +1012,7 @@ describe("a PR red only on a known flake (AC 2)", () => {
 });
 
 describe("a cancelled build is not a red one (#605)", () => {
-  const url = (build: number): string => `https://buildkite.com/loggd/loggd/builds/${build}`;
+  const url = (build: number): string => `https://buildkite.com/acme-org/acme/builds/${build}`;
   const status = (context: string, state: string, build: number) => ({ __typename: "StatusContext", context, state, targetUrl: url(build) });
   const failure = (build: number) => [status("buildkite/loggd", "FAILURE", build)];
 
@@ -1067,6 +1071,22 @@ describe("a cancelled build is not a red one (#605)", () => {
     expect(verdict).toMatchObject({ work: true, pr: 2197, reason: "cancelled: build 5953" });
     expect(verdict.why).toBe("operator PR #2197 on felipearosr/thing — cancelled: build 5953");
     expect(github.labels(2197)).toEqual(["medi-wip"]);
+  });
+
+  it("does not claim a green PR on a list older than the replacement's end", async () => {
+    const store = scratch();
+    const listed = hub([pr({ statusCheckRollup: failure(5953) })]);
+    const first = await poll(wire(listed.gh, { store, cancelled: buildkite([CANCELLED, REPLACEMENT]).cancelled }), noCache());
+    expect(first.verdict.work).toBe(false);
+
+    // Five minutes on, the replacement has passed and the list is not due again.
+    const github = hub([pr({ statusCheckRollup: [status("buildkite/loggd", "SUCCESS", 5954)] })]);
+    const { cancelled } = buildkite([CANCELLED, build(5954, "passed", ["passed"])]);
+    const second = await poll(wire(github.gh, { store, cancelled, now: () => T0 + 300_000 }), first.cached);
+    expect(github.calls.some((call) => call.startsWith("pr list"))).toBe(false);
+    expect(second.verdict.work).toBe(false);
+    expect(second.verdict.why).toContain("#2197 its checks moved since the list was read");
+    expect(edits(github)).toEqual([]);
   });
 
   it("names each cancelled build once, however many checks it carries", async () => {

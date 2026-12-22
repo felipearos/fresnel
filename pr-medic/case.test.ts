@@ -131,7 +131,7 @@ describe("status", () => {
 });
 
 describe("a cancelled build (#605)", () => {
-  const url = (build: number): string => `https://buildkite.com/loggd/loggd/builds/${build}`;
+  const url = (build: number): string => `https://buildkite.com/acme-org/acme/builds/${build}`;
   const rollup = [{ __typename: "StatusContext", context: "buildkite/loggd", state: "FAILURE", targetUrl: url(5953) }];
   const build = (number: number, state: string, jobs: string[]): Build => ({
     number,
