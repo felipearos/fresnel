@@ -33,7 +33,8 @@
  *    gate may claim (`--claim`, #5) because it runs under the supervisor's
  *    lease, written with RALPH_RUN_ID/RALPH_SUPERVISOR_PID and heartbeated;
  *    the preflight runs before any such lease exists. The other probes are
- *    an executable-bit check on `PATH`, `auth status`, `label list`,
+ *    an executable-bit check on `PATH`, `auth status` (and one `api graphql`
+ *    query when that one is ambiguous), `label list`,
  *    `rev-parse`, and a secret-NAME listing; every one is a read.
  *
  * 2. **Bounded.** Every subprocess runs under a timeout. A supervisor started
@@ -196,9 +197,13 @@ export function report(results: CheckResult[], verdict: Verdict): string[] {
  * The two mistakes are not symmetrical: a denial misread as unavailable is a
  * supervisor that waits forever in silence, while an outage misread as denied
  * is one loud message an operator can act on and re-run.
+ *
+ * `Get "https://…":` is how Go, and so `gh` and `doppler`, opens the error of a
+ * request that got no HTTP answer, whatever the cause after it: no route to
+ * host, a cut connection, a certificate not valid yet on an unsynced clock.
  */
 const UNAVAILABLE_EVIDENCE =
-  /timed? ?out|deadline exceeded|error connecting to|connection (?:refused|reset)|could not resolve|dns|network is unreachable|unreachable|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|HTTP 50[234]|bad gateway|service unavailable|server error|rate ?limit|githubstatus|try again later/i;
+  /\b(?:get|post) "https?:\/\/[^"]+":|timed? ?out|deadline exceeded|error connecting to|connection (?:refused|reset)|could not resolve|no such host|server misbehaving|dns|network is unreachable|unreachable|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|HTTP 5\d\d|HTTP 429|too many requests|bad gateway|service unavailable|server error|rate ?limit|githubstatus|try again later/i;
 
 export function classifyFailure(output: string, timedOut = false): "denied" | "unavailable" {
   if (timedOut) return "unavailable";
@@ -687,10 +692,34 @@ function checkLoopIdentity(raw: string | undefined, loop: LoopName | null, roste
   };
 }
 
+/**
+ * What `gh` says when it holds no token at all. The second wording is GitHub's
+ * answer to an anonymous request: an account whose token cannot be read (a
+ * keyring that is gone) sends one, and it is no rate limit to wait out.
+ */
+const NO_LOGIN = /not logged in|authenticated requests get a higher rate limit/i;
+
+/** A read that costs a point of quota at most and that an app's token may make, unlike `user`. */
+const LOGIN_REQUEST = ["api", "graphql", "--silent", "-f", "query={rateLimit{remaining}}"];
+
+/**
+ * Does the GitHub login work? `gh auth status` alone cannot say no: with
+ * GitHub unreachable it prints the same "The token in … is invalid" as for a
+ * revoked token, and on 2026-12-08 that stopped every loop on a host whose
+ * network was not up yet after a boot (#632). So a failure its output does not
+ * settle is asked again as an API request, whose error does name the
+ * connection or the 401. Not REST's `rate_limit`: that one answers a request
+ * with no token too, so it would pass a login that is not there.
+ */
 async function checkGitHubCredentials(): Promise<CheckResult> {
-  const { ok, output, timedOut } = await run("gh", ["auth", "status"]);
-  if (ok) return { name: "github-credentials", outcome: { status: "ok" } };
-  if (classifyFailure(output, timedOut) === "unavailable") {
+  const okay: CheckResult = { name: "github-credentials", outcome: { status: "ok" } };
+  let probe = await run("gh", ["auth", "status"]);
+  if (probe.ok) return okay;
+  if (!NO_LOGIN.test(probe.output) && classifyFailure(probe.output, probe.timedOut) === "denied") {
+    probe = await run("gh", LOGIN_REQUEST);
+    if (probe.ok) return okay;
+  }
+  if (!NO_LOGIN.test(probe.output) && classifyFailure(probe.output, probe.timedOut) === "unavailable") {
     return {
       name: "github-credentials",
       outcome: { status: "unavailable", why: "GitHub could not be reached to verify credentials" },
