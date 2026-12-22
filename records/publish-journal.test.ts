@@ -6,14 +6,14 @@
  * path the publisher would default under ~/.ralph is overridden.
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { findEntry, type LearningEntry } from "./learnings";
 import { harnessChangeRefusal } from "../review/findings";
-import { commitSubject, publishJournal, signEntry, validateDraft, type PublishOptions } from "./publish-journal";
+import { commitSubject, publishJournal, publishKeptDrafts, signEntry, validateDraft, type PublishOptions } from "./publish-journal";
 import { fixtureGitEnv, stripGitLocationEnv } from "../test-support/test-git-env";
 import { cleanupFixtures, scratchProject } from "../dashboard/fixtures";
 import { subprocessSuite } from "../test-support/test-timeouts";
@@ -319,29 +319,29 @@ describe("what the publisher refuses", () => {
   });
 });
 
-describe("the CLI", () => {
-  const cliEnv = (w: World): NodeJS.ProcessEnv => ({
-    ...GIT_ENV,
-    RALPH_PROJECT: w.project,
-    RALPH_LOOP_NAME: "rafa",
-    RALPH_JOURNAL_HOME: w.home,
-    RALPH_JOURNAL_WORKTREE: w.worktree,
-    RALPH_JOURNAL_LOCK: w.lock,
-    RALPH_JOURNAL_DIR: "",
-    RALPH_PROJECT_DISPLAY_NAME: "",
-    RALPH_JOURNAL_LOCKED: "",
+const cliEnv = (w: World): NodeJS.ProcessEnv => ({
+  ...GIT_ENV,
+  RALPH_PROJECT: w.project,
+  RALPH_LOOP_NAME: "rafa",
+  RALPH_JOURNAL_HOME: w.home,
+  RALPH_JOURNAL_WORKTREE: w.worktree,
+  RALPH_JOURNAL_LOCK: w.lock,
+  RALPH_JOURNAL_DIR: "",
+  RALPH_PROJECT_DISPLAY_NAME: "",
+  RALPH_JOURNAL_LOCKED: "",
+});
+
+const runCli = (w: World, draft: string, issue = "849", env: NodeJS.ProcessEnv = {}) =>
+  new Promise<{ status: number; stdout: string; stderr: string }>((resolvePromise) => {
+    const child = spawn(BUN, [CLI, "--draft", draft, "--issue", issue], { env: { ...cliEnv(w), ...env } });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("close", (code) => resolvePromise({ status: code ?? -1, stdout, stderr }));
   });
 
-  const runCli = (w: World, draft: string, issue = "849") =>
-    new Promise<{ status: number; stdout: string; stderr: string }>((resolvePromise) => {
-      const child = spawn(BUN, [CLI, "--draft", draft, "--issue", issue], { env: cliEnv(w) });
-      let stdout = "";
-      let stderr = "";
-      child.stdout.on("data", (chunk) => (stdout += chunk));
-      child.stderr.on("data", (chunk) => (stderr += chunk));
-      child.on("close", (code) => resolvePromise({ status: code ?? -1, stdout, stderr }));
-    });
-
+describe("the CLI", () => {
   it("reads journal.dir and displayName from the project config", async () => {
     const w = world();
     const run = await runCli(w, w.draft());
@@ -381,6 +381,176 @@ describe("the CLI", () => {
     } finally {
       holder.kill();
     }
+  });
+});
+
+describe("the drafts an earlier publish left (#779)", () => {
+  /** A draft from an earlier run: written long before any publisher now waiting. */
+  const kept = (w: World, stamp: string, body: string): string => {
+    const path = join(w.project, ".ralph", "logs", `journal-draft-${stamp}-700-old.md`);
+    writeFileSync(path, body);
+    const then = new Date(Date.now() - 3_600_000);
+    utimesSync(path, then, then);
+    return path;
+  };
+
+  it("publishes a kept draft after the new entry, under its own name", async () => {
+    const w = world();
+    const old = kept(w, "20260901T000000Z", "# old\n");
+    const draft = w.draft();
+    const run = await runCli(w, draft);
+    expect(run.status).toBe(0);
+    expect(run.stdout.trim().split("\n")).toHaveLength(1);
+    expect(run.stderr).toMatch(/kept draft published: journal\/loggd\/20260901T000000Z-700-old\.md/);
+    expect(w.originFiles()).toEqual(
+      expect.arrayContaining(["journal/loggd/20260901T000000Z-700-old.md", "journal/loggd/20260913T220001Z-849-b6542345-b66.md"]),
+    );
+    expect(originLog(w).slice(0, 2)).toEqual(["chore(rafa): journal loggd #700", "chore(rafa): journal loggd #849"]);
+    expect([existsSync(old), existsSync(draft)]).toEqual([false, false]);
+  });
+
+  it("removes a kept draft that is already on the journal, without a second commit", async () => {
+    const w = world();
+    const old = kept(w, "20260901T000000Z", "# old\n");
+    publishJournal(w.options(old, { issue: "700", loop: "rafa" }));
+    kept(w, "20260901T000000Z", "# old\n");
+    const run = await runCli(w, w.draft());
+    expect(run.status).toBe(0);
+    expect(run.stderr).toContain("kept draft was already published");
+    expect(existsSync(old)).toBe(false);
+    expect(originLog(w).filter((subject) => subject.endsWith("#700"))).toHaveLength(1);
+  });
+
+  it("reports an empty one, leaves it, and still exits 0", async () => {
+    const w = world();
+    const empty = kept(w, "20260901T000000Z", "");
+    const run = await runCli(w, w.draft());
+    expect(run.status).toBe(0);
+    expect(run.stderr).toContain(`kept draft not published: ${empty}: the draft is missing or empty`);
+    expect(existsSync(empty)).toBe(true);
+  });
+
+  /** What `publishKeptDrafts` reported; no time budget unless given, so a loaded host changes nothing. */
+  const publishKept = (w: World, budgetMs = Infinity): string[] => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      publishKeptDrafts(w.options(w.draft()), budgetMs);
+      return said.mock.calls.map((call) => String(call[0]));
+    } finally {
+      said.mockRestore();
+    }
+  };
+
+  it("publishes the drafts behind one that is refused every time", () => {
+    const w = world();
+    const changed = kept(w, "20260901T000000Z", "# first\n");
+    publishJournal(w.options(changed, { issue: "700" }));
+    kept(w, "20260901T000000Z", "# not what was published\n");
+    const named = kept(w, "20260902T000000Z", "# names a client\n");
+    const good = kept(w, "20260903T000000Z", "# good\n");
+    // The name guard's shape: a pre-push hook that judges what is pushed.
+    const hook = join(w.home, ".git", "hooks", "pre-push");
+    mkdirSync(dirname(hook), { recursive: true });
+    writeFileSync(hook, "#!/bin/sh\n! git show HEAD | grep -q 'names a client'\n", { mode: 0o755 });
+    const said = publishKept(w);
+    expect(said).toHaveLength(3);
+    expect(said[0]).toMatch(/not published: .*20260901T000000Z.*different content/);
+    expect(said[1]).toMatch(/not published: .*20260902T000000Z.*rejected/);
+    expect(said[2]).toMatch(/published: .*20260903T000000Z/);
+    expect([changed, named, good].map((path) => existsSync(path))).toEqual([true, true, false]);
+  });
+
+  it("publishes the oldest three per run, and starts none once the time is up", () => {
+    const w = world();
+    const drafts = [1, 2, 3, 4].map((day) => kept(w, `2026090${day}T000000Z`, `# ${day}\n`));
+    expect(publishKept(w, 0)).toEqual([]);
+    expect(drafts.map((path) => existsSync(path))).toEqual([true, true, true, true]);
+    expect(publishKept(w)).toHaveLength(3);
+    expect(drafts.map((path) => existsSync(path))).toEqual([false, false, false, true]);
+  });
+
+  it("leaves a draft another publisher may be waiting with", async () => {
+    const w = world();
+    const waiting = join(w.project, ".ralph", "logs", "journal-draft-20260901T000000Z-700-now.md");
+    writeFileSync(waiting, "# mine\n");
+    const run = await runCli(w, w.draft());
+    expect([run.status, run.stderr]).toEqual([0, ""]);
+    expect(existsSync(waiting)).toBe(true);
+  });
+});
+
+describe("a git lock file left by a killed publish (#779)", () => {
+  const ownGitDir = (w: World): string => git(w.worktree, "rev-parse", "--absolute-git-dir").trim();
+
+  it("removes a stale index.lock from the journal worktree, and from nowhere else", async () => {
+    const w = world();
+    publishJournal(w.options(w.draft("849", "# one\n", "one")));
+    git(w.project, "init", "--quiet");
+    const dead = join(ownGitDir(w), "index.lock");
+    const others = [join(w.home, ".git", "index.lock"), join(w.project, ".git", "index.lock")];
+    for (const path of [dead, ...others]) writeFileSync(path, "");
+    const run = await runCli(w, w.draft("849", "# two\n", "two"));
+    expect(run.status).toBe(0);
+    expect(run.stderr).toContain(`removed ${dead}`);
+    expect(existsSync(dead)).toBe(false);
+    expect(others.map((path) => existsSync(path))).toEqual([true, true]);
+  });
+
+  it("removes nothing when the machine-wide lock is not held, whatever the environment says", async () => {
+    const w = world();
+    publishJournal(w.options(w.draft("849", "# one\n", "one")));
+    const live = join(ownGitDir(w), "index.lock");
+    writeFileSync(live, "");
+    const run = await runCli(w, w.draft("849", "# two\n", "two"), "849", { RALPH_JOURNAL_LOCKED: "1" });
+    expect(run.status).toBe(1);
+    expect(existsSync(live)).toBe(true);
+  });
+
+  it.each(["main", "linked"])("removes nothing when the publishing worktree is the harness checkout itself (%s)", async (kind) => {
+    const w = world();
+    const linked = join(w.root, "linked");
+    if (kind === "linked") git(w.home, "worktree", "add", "--quiet", "--detach", linked);
+    const harness = kind === "linked" ? linked : w.home;
+    const live = join(git(harness, "rev-parse", "--absolute-git-dir").trim(), "index.lock");
+    writeFileSync(live, "");
+    const run = await runCli(w, w.draft(), "849", { RALPH_JOURNAL_HOME: harness, RALPH_JOURNAL_WORKTREE: harness });
+    expect(run.status).toBe(1);
+    expect(existsSync(live)).toBe(true);
+  });
+
+  it("waits while a git child of a killed publisher still runs", async () => {
+    const w = world();
+    // `git commit` holds the real index.lock while its pre-commit hook runs. The
+    // hook names the publisher (git's grandparent, over `timeout`) and holds on until it is released.
+    const publisher = join(w.root, "publisher");
+    const release = join(w.root, "release");
+    const hook = join(w.home, ".git", "hooks", "pre-commit");
+    mkdirSync(dirname(hook), { recursive: true });
+    writeFileSync(
+      hook,
+      `#!/bin/sh\nps -o ppid= -p $(ps -o ppid= -p $PPID) > "${publisher}.tmp" && mv "${publisher}.tmp" "${publisher}"\nwhile [ ! -e "${release}" ] && [ -d "${w.root}" ]; do sleep 0.1; done\n`,
+      { mode: 0o755 },
+    );
+    const first = w.draft("849", "# one\n", "one");
+    const second = w.draft("849", "# two\n", "two");
+    const killed = runCli(w, first);
+    try {
+      await vi.waitUntil(() => existsSync(publisher), { timeout: 20_000, interval: 50 });
+      process.kill(Number(readFileSync(publisher, "utf8").trim()), "SIGKILL");
+      expect((await killed).status).not.toBe(0);
+
+      const live = join(ownGitDir(w), "index.lock");
+      expect(existsSync(live)).toBe(true);
+      const early = await runCli(w, second, "849", { RALPH_JOURNAL_LOCK_SECONDS: "1" });
+      expect(early.status).toBe(1);
+      expect(early.stderr).toContain("stayed locked");
+      expect(existsSync(live)).toBe(true);
+    } finally {
+      writeFileSync(release, "");
+    }
+    const late = await runCli(w, second);
+    expect(late.status).toBe(0);
+    expect(existsSync(second)).toBe(false);
   });
 });
 

@@ -765,8 +765,10 @@ bun "$RALPH_HOME/records/publish-journal.ts" --draft "$draft" --issue <n>
 `<n>` is the unit's issue number, or `none` if you took nothing. The publisher
 takes a machine-wide lock, commits the entry in a harness-owned worktree — never
 this project's checkout — and pushes it to the harness repository's `main`. On
-any failure the draft stays where it is so a later iteration can publish it
-again; report the draft path. If the journal does not land, say so in your final
+any failure the draft stays where it is, and the next publish from this worktree
+sends it too, after its own entry; report the draft path. A `kept draft …` line
+is about such an earlier entry, not yours: name a refused one in your output and
+leave the file alone. If the journal does not land, say so in your final
 output and continue to the sigil regardless. An unjournaled iteration is a small
 loss; killing the loop over one is a large one.
 
