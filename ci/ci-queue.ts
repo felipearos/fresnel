@@ -28,7 +28,7 @@
  * null, and the wait reports `timeout` exactly as it did before this existed.
  */
 import type { Build, Job } from "./bk-log";
-import type { Check } from "./pr-wait";
+import type { Check } from "./check-reading";
 
 /** Job states in which an agent holds the job: the build is being worked on. */
 const ACTIVE = new Set(["assigned", "accepted", "running", "canceling", "timing_out"]);

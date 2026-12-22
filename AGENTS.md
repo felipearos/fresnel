@@ -89,8 +89,9 @@ folder by what it does; tests sit beside their sources.
   (#115). Linear/Jira credentials live on the host, never in `.ralph/`.
 - `ci/` — `ci-log.ts` reads a red check's log: routes to `bk-log.ts`
   (Buildkite) or `gh-actions-log.ts` (GitHub Actions, with a one-time
-  `--rerun`); also `pr-wait.ts`, `merge-wait.ts`, `ci-queue.ts`, `ci-cancelled.ts`
-  (a cancelled build is not a red one), `base-red.ts`,
+  `--rerun`); also `check-reading.ts` (what a pull request's checks say: the one
+  reading and verdict, which the CI wait asks, #604), `pr-wait.ts`, `merge-wait.ts`,
+  `ci-queue.ts`, `ci-cancelled.ts` (a cancelled build is not a red one), `base-red.ts`,
   and this repository's own CI helpers: `test-scope.ts` and `typecheck.sh`.
 - `review/` — the review stages' helpers: `local-review.ts`,
   `review-threads.ts`, `findings.ts`, `issue-spec.ts`, `ui-shots.ts`.

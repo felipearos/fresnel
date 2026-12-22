@@ -4170,9 +4170,18 @@ writes, and a missing or unreadable one changes neither the digest nor the
 exit code. `--json` carries the same thing as a `known` key, keyed by the
 store's test id, `null` when the store knows nothing.
 
+What a pull request's checks say is decided in one module,
+`ci/check-reading.ts`: it reads them (`gh pr view`, or REST when GraphQL is rate
+limited), takes the required list from the base branch and answers green, red,
+still running or none yet. The CI wait (`ci/pr-wait.ts`) asks it on every poll
+and decides only how long to wait. A check reported more than once under one
+name counts in its worst state: failed, then running, then passed. When REST
+returns only part of a head's checks (more than 100), a failure on that page is
+red, but passes alone are never green: the wait goes on.
+
 The supervisor's CI wait reads Buildkite with the same token. A cancelled build
-reaches GitHub as a failed status, so before `ci/pr-wait.ts` reports `red` it
-asks Buildkite about each failed check (`ci/ci-cancelled.ts`). If the build was
+reaches GitHub as a failed status, so before a check counts as `red` the module
+asks Buildkite about each failed one (`ci/ci-cancelled.ts`). If the build was
 cancelled before any of its jobs failed, the wait goes on while another build of
 the same commit is running, and otherwise ends as `cancelled`: the next session
 pushes an empty commit to start a build instead of diagnosing a failure. A build

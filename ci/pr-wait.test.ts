@@ -508,7 +508,7 @@ describe("reading over REST when GraphQL is rate limited", () => {
       "view",
       "repos/{owner}/{repo}/pulls/7",
       "repos/{owner}/{repo}/commits/abc/check-runs?per_page=100",
-      "repos/{owner}/{repo}/commits/abc/status",
+      "repos/{owner}/{repo}/commits/abc/status?per_page=100",
     ]);
   });
 
@@ -525,6 +525,13 @@ describe("reading over REST when GraphQL is rate limited", () => {
     const statuses = parseRestSnapshot(pullJson(), runsJson(), JSON.stringify({ total_count: 150, statuses: [] }));
     expect(statuses?.partial).toBe(true);
     expect(parseRestSnapshot(pullJson(), runsJson(), statusJson())?.partial).toBeUndefined();
+  });
+
+  it("never calls a truncated page green, and says so at the deadline", async () => {
+    const passed = snapshot({ checks: [{ name: "test", state: "pass", url: null }], partial: true });
+    const result = await wait(options({ required: ["test"], ciTimeoutSeconds: 0 }), sequence([passed]));
+    expect(result.outcome).toBe("timeout");
+    expect(result.detail).toContain("listed only part of the head's checks");
   });
 
   it("names the repo in the REST path when one is given", () => {
