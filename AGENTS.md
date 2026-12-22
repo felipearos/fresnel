@@ -68,6 +68,9 @@ folder by what it does; tests sit beside their sources.
   `--take-one` claim lock and `<loop>-wip` labels fence loops from each other.
   The coder's gate is one poll (`coderPoll`) on the gate runner, which the
   triager's gate (`triage/gate.ts`) wraps with its hand-off pass (#323).
+  `relations.ts` is the one rule for a ticket's parent, children and blockers
+  (`## Parent` text wins over the tracker's own link); it takes the project's
+  identity as an argument and holds no state (#611).
   `pull-requests.ts` (the provenance pattern and the shepherdable pull
   request) and `plan.ts` (where the plan lives) are what other modules read
   instead of the coder's gate (#314).

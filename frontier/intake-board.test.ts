@@ -22,13 +22,16 @@ import {
   buildTickets,
   claimByNumber,
   classify,
-  parseParent,
+  closedChildParents,
   readKeyedFrontierInputs,
   readLiveIssue,
   roleUnits,
   useFrontierTracker,
   useReferenceKey,
 } from "./next-tasks";
+import type { ProjectIdentity } from "./relations";
+
+const PROJECT: ProjectIdentity = { kind: "keyed", key: "OAI" };
 
 // The claim labels come from the project's roster: loggd's ralph, rafa, remo, rulo, testo.
 process.env.RALPH_PROJECT = join(__dirname, "..", "fixtures", "loggd");
@@ -94,8 +97,8 @@ async function offeredTo(tracker: FakeTracker, loop: string): Promise<number[]> 
   useFrontierTracker(tracker, "OAI", async () => [], SCOPE);
   useReferenceKey("OAI");
   const inputs = await readKeyedFrontierInputs(tracker, { gh: async () => "[]" });
-  const tickets = buildTickets(inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs);
-  const frontier = classify(tickets, inputs.closed.map((issue) => parseParent(issue.body)).filter((n): n is number => n !== null), {});
+  const tickets = buildTickets(PROJECT, inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs);
+  const frontier = classify(tickets, closedChildParents(inputs.closed, PROJECT), {});
   const units = roleUnits("coder", tickets, frontier, { route: javLabelsFor(JAV, loop), javLabels: () => JAV.labels });
   return units.flatMap((unit) => unit.tickets.map((ticket) => ticket.number));
 }
@@ -112,7 +115,7 @@ describe("coder loops on the intake board", () => {
     const tracker = intakeBoard();
     useFrontierTracker(tracker, "OAI", async () => [], SCOPE);
     const inputs = await readKeyedFrontierInputs(tracker, { gh: async () => "[]" });
-    const tickets = buildTickets(inputs.raw, inputs.natives, new Set(), inputs.openPrs);
+    const tickets = buildTickets(PROJECT, inputs.raw, inputs.natives, new Set(), inputs.openPrs);
     const units = roleUnits("coder", tickets, classify(tickets, [], {}), { route: null });
     expect(units.flatMap((unit) => unit.tickets.map((ticket) => ticket.number))).toEqual([7]);
   });

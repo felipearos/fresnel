@@ -277,6 +277,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'loop/speed.ts',
     // It reads a live loop branch as a claim on its ticket (#480).
     'frontier/branch-claims.ts',
+    // The rule it reads a ticket's parent and blockers by (#611).
+    'frontier/relations.ts',
     'loop/backoff.ts',
     // The backoff joins the shared blocker store on a settle (#430).
     'claims/blocker-store.ts',

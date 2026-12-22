@@ -10,13 +10,16 @@
  *
  * A child is any of: an issue the triager split off (its triage-op marker or
  * `Split from #N` line names the spec, `splitParentOf`), an issue whose
- * `## Parent` names the spec, or one of the spec's native sub-issues. Specs
- * written with `/to-spec` and split with `/to-tickets` have only the last two,
- * and stayed open for weeks after their last ticket closed (#575). A spec
- * with no child at all is never closed: nothing says it is done. When its
- * sub-issues could not be read, it is neither closed nor reopened that pass.
+ * parent is the spec by the frontier's rule (`frontier/relations.ts`: the
+ * `## Parent` text first, else the tracker's own link; #611), or one of the
+ * spec's native sub-issues. Specs written with `/to-spec` and split with
+ * `/to-tickets` have only the last two, and stayed open for weeks after their
+ * last ticket closed (#575). A spec with no child at all is never closed:
+ * nothing says it is done. When its sub-issues could not be read, it is
+ * neither closed nor reopened that pass.
  */
-import { SPEC_LABEL, parseParent } from "../frontier/next-tasks";
+import { SPEC_LABEL } from "../frontier/next-tasks";
+import { childrenByParent, type ProjectIdentity } from "../frontier/relations";
 import {
   TrackerUnavailableError,
   type Tracker,
@@ -60,6 +63,8 @@ export function splitParentOf(body: string): number | null {
 }
 
 export interface SplitSpecInput {
+  /** Whose issues these are: another repository's `## Parent` is no edge here. */
+  identity: ProjectIdentity;
   open: TrackerIssue[];
   closed: TrackerClosedIssue[];
   /** Numbers of CLOSED issues carrying `spec-drained`. */
@@ -100,28 +105,36 @@ const closable = (labels: readonly string[]): boolean =>
 
 type ChildMap = Map<number, Set<number>>;
 
-/** Each spec's open and closed children from the census alone: split markers and `## Parent`. */
-function censusChildren(open: readonly TrackerIssue[], closed: readonly TrackerClosedIssue[]): { openChildren: ChildMap; closedChildren: ChildMap } {
-  const openChildren: ChildMap = new Map();
-  const closedChildren: ChildMap = new Map();
-  const record = (into: ChildMap, parent: number | null, child: number): void => {
-    if (parent === null || parent === child) return;
-    const set = into.get(parent) ?? new Set<number>();
+/**
+ * Each spec's children in one census list: the split markers, and the parent
+ * the frontier would read (`## Parent` text first, else the tracker's own link
+ * where the census carries one: Linear and Jira, open issues only). A child
+ * both sources name is counted once.
+ */
+function childrenIn(issues: readonly (TrackerIssue | TrackerClosedIssue)[], identity: ProjectIdentity): ChildMap {
+  const children: ChildMap = new Map();
+  const record = (parent: number, child: number): void => {
+    const set = children.get(parent) ?? new Set<number>();
     set.add(child);
-    into.set(parent, set);
+    children.set(parent, set);
   };
-  for (const issue of open) {
-    record(openChildren, splitParentOf(issue.body), issue.number);
-    // The tracker's own parent link where it has one (Linear, Jira), else the
-    // `## Parent` prose GitHub carries it in. An open one is unfinished work
-    // under the spec, and closing the spec would free everything it blocks.
-    record(openChildren, issue.parent ?? parseParent(issue.body), issue.number);
+  for (const issue of issues) {
+    const splitFrom = splitParentOf(issue.body);
+    if (splitFrom !== null && splitFrom !== issue.number) record(splitFrom, issue.number);
   }
-  for (const issue of closed) {
-    record(closedChildren, splitParentOf(issue.body), issue.number);
-    record(closedChildren, parseParent(issue.body), issue.number);
+  for (const [parent, numbers] of childrenByParent(issues, identity)) {
+    for (const number of numbers) record(parent, number);
   }
-  return { openChildren, closedChildren };
+  return children;
+}
+
+/**
+ * Each spec's open and closed children from the census alone. An open one is
+ * unfinished work under the spec, and closing the spec would free everything
+ * it blocks.
+ */
+function censusChildren({ identity, open, closed }: Pick<SplitSpecInput, "identity" | "open" | "closed">): { openChildren: ChildMap; closedChildren: ChildMap } {
+  return { openChildren: childrenIn(open, identity), closedChildren: childrenIn(closed, identity) };
 }
 
 /**
@@ -130,16 +143,16 @@ function censusChildren(open: readonly TrackerIssue[], closed: readonly TrackerC
  * `spec-drained` ones that could reopen. Not every issue: the read costs API
  * budget, and the pass runs every 10 minutes.
  */
-export function subIssueReadsFor({ open, closed, drainedClosed }: Omit<SplitSpecInput, "subIssues">): number[] {
-  const { openChildren } = censusChildren(open, closed);
+export function subIssueReadsFor({ identity, open, closed, drainedClosed }: Omit<SplitSpecInput, "subIssues">): number[] {
+  const { openChildren } = censusChildren({ identity, open, closed });
   const reads = open
     .filter((issue) => closable(issue.labels) && issue.assignees.length === 0 && !openChildren.has(issue.number))
     .map((issue) => issue.number);
   return [...new Set([...reads, ...drainedClosed])].sort((a, b) => a - b);
 }
 
-export function planSplitSpecs({ open, closed, drainedClosed, subIssues }: SplitSpecInput): SplitSpecPlan {
-  const { openChildren, closedChildren } = censusChildren(open, closed);
+export function planSplitSpecs({ identity, open, closed, drainedClosed, subIssues }: SplitSpecInput): SplitSpecPlan {
+  const { openChildren, closedChildren } = censusChildren({ identity, open, closed });
   for (const [spec, list] of subIssues ?? []) {
     for (const sub of list ?? []) {
       if (sub.number === spec) continue;
@@ -181,6 +194,11 @@ export function planSplitSpecs({ open, closed, drainedClosed, subIssues }: Split
 
 export interface SplitSpecDeps {
   tracker: Tracker;
+  /**
+   * Whose issues the tracker holds. Passed in because the pass runs before a
+   * gate's first poll, when nothing else has set the project up (#611).
+   */
+  identity: ProjectIdentity;
   log: (line: string) => void;
   /**
    * The closed census. Defaults to `tracker.closedIssues()`; on GitHub the
@@ -233,7 +251,7 @@ async function readSpecSubIssues(
  * One pass. Never throws: a failed read ends the pass with one log line, and
  * a failed write on one spec is logged and the pass goes on to the next.
  */
-export async function splitSpecPass({ tracker, log, closedIssues }: SplitSpecDeps): Promise<void> {
+export async function splitSpecPass({ tracker, identity, log, closedIssues }: SplitSpecDeps): Promise<void> {
   let plan: SplitSpecPlan;
   try {
     const open = await tracker.openIssues();
@@ -244,8 +262,8 @@ export async function splitSpecPass({ tracker, log, closedIssues }: SplitSpecDep
     const drained = await tracker.withLabel(SPEC_DRAINED_LABEL, { state: "closed", limit: 1000 });
     const drainedClosed = new Set(drained.map((issue) => issue.number));
     // After the fences, so only the specs a sub-issue could close or reopen are read.
-    const subIssues = await readSpecSubIssues(tracker, subIssueReadsFor({ open, closed, drainedClosed }), log);
-    plan = planSplitSpecs({ open, closed, drainedClosed, ...(subIssues === undefined ? {} : { subIssues }) });
+    const subIssues = await readSpecSubIssues(tracker, subIssueReadsFor({ identity, open, closed, drainedClosed }), log);
+    plan = planSplitSpecs({ identity, open, closed, drainedClosed, ...(subIssues === undefined ? {} : { subIssues }) });
   } catch (error) {
     log(`split-specs: pass skipped, tracker read failed: ${message(error)}`);
     return;
