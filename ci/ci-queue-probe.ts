@@ -9,7 +9,7 @@
 import { Buildkite, parseBuildRef, tokenFrom, type Build, type Fetcher } from "./bk-log";
 import { cancelledClean, judgeCancelled, type CancelProbe } from "./ci-cancelled";
 import { UNFINISHED_BUILD, active, judgeQueue, type QueueProbe, type QueuedBuild } from "./ci-queue";
-import type { Check } from "./pr-wait";
+import type { Check } from "./check-reading";
 
 /** The Buildkite build a pending check links to, preferring a `buildkite/*` check. */
 function pendingBuild(checks: readonly Check[]): { org: string; pipeline: string; number: number } | null {
