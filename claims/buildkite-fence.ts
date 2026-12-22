@@ -37,7 +37,7 @@
  *   bun claims/buildkite-fence.ts --check-token   is the token exactly read_agents + write_agents?
  */
 
-import { CHECK_UNREACHABLE_EXIT, isOutageStatus } from "../secrets/check-exit";
+import { CHECK_UNREACHABLE_EXIT, isOutageStatus, isSendable, UNSENDABLE } from "../secrets/check-exit";
 
 const API = "https://api.buildkite.com/v2";
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -214,6 +214,7 @@ export function buildkiteFence(config: FenceConfig, fetcher: Fetcher = fetch): F
  * 2 when Buildkite refuses it, 75 when Buildkite could not be asked (#653).
  */
 export async function checkToken(token: string, fetcher: Fetcher = fetch): Promise<{ code: number; message: string }> {
+  if (!isSendable(token)) return { code: 2, message: `RALPH_HOST_LEASE_BUILDKITE_TOKEN ${UNSENDABLE}` };
   let scopes: string[] = [];
   try {
     const response = await fetcher(`${API}/access-token`, {

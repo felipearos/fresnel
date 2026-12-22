@@ -168,5 +168,7 @@ describe('--check-token', () => {
     };
     for (const outage of [429, 500, 503, new Error('ECONNREFUSED')]) expect(await answer(outage), String(outage)).toBe(75);
     for (const refusal of [401, 403]) expect(await answer(refusal), String(refusal)).toBe(2);
+    // A token no header can carry is never sent, so no retry would help.
+    expect(await checkToken('bkua_••••', async () => { throw new Error('never asked'); })).toMatchObject({ code: 2 });
   });
 });

@@ -2635,7 +2635,7 @@ RALPH_HOST_LEASE_ENV=()
 #
 # WITHHELD is a third answer, not a shade of missing, and a check that collapsed
 # it into "absent" would print a remedy the operator has already followed: a
-# token stored but withheld (its checker has not shipped, or its check failed)
+# token stored but withheld (its checker has not shipped, or its check refused it)
 # is not fixed by storing it again.
 #
 # UNREAD is a fourth: Doppler failed for a reason other than "not found" — on
@@ -2749,6 +2749,8 @@ for role_secret in "$@"; do
     secret_check_argv[0]="${RALPH_HOME}/${secret_check_argv[0]}"
     secret_status=0
     secret_said="$(export "${role_secret}=${secret_value}"; timeout 60 bun "${secret_check_argv[@]}" 2>&1)" || secret_status=$?
+    # A runtime error can quote the header it failed on, and this is logged.
+    secret_said="${secret_said//"$secret_value"/<redacted>}"
     if [ "$secret_status" = 0 ]; then
       secret_ok=1
       secret_targets=""

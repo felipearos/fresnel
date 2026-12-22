@@ -855,7 +855,7 @@ describe('loop identity', () => {
   const UNPROVED = 'RALPH_BUILDKITE_READ_TOKEN could not be checked (';
 
   it.each([
-    ['could not reach its service', '75', 'Buildkite unreachable: ECONNREFUSED'],
+    ['could not reach its service', '75', 'Buildkite unreachable: ECONNREFUSED Bearer <redacted>'],
     ['timed out', '124', 'its check timed out'],
   ])('lists a secret whose check %s as unread, and hands it over once a later check passes', (_what, status, why) => {
     const run = runSupervisor(scratchWorktree(), ['2'], {
@@ -951,6 +951,7 @@ describe('loop identity', () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain(UNPROVED);
     expect(run.stdout).toContain('RALPH_BUILDKITE_READ_TOKEN withheld: ');
+    expect(run.stdout + run.stderr).not.toContain(BUILDKITE_TOKEN);
     expect(bkReads(run)).toHaveLength(2);
     expect(run.argv.filter((l) => l.startsWith('claude buildkite=')).every((l) => l === 'claude buildkite=')).toBe(true);
   });

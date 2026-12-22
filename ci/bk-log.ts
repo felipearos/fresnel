@@ -83,7 +83,7 @@ import { identify, readStore as readCiHealthStore, storePathFromGit as ciHealthS
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
 import { requiredFromBase } from "./check-reading";
-import { CHECK_UNREACHABLE_EXIT, isOutageStatus } from "../secrets/check-exit";
+import { CHECK_UNREACHABLE_EXIT, isOutageStatus, isSendable, UNSENDABLE } from "../secrets/check-exit";
 import { parseCheck } from "./pr-wait";
 
 export const API = "https://api.buildkite.com/v2";
@@ -1180,6 +1180,10 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
       );
       return 1;
     }
+    if (!isSendable(retryToken)) {
+      console.error(`bk-log: RALPH_BUILDKITE_RETRY_TOKEN ${UNSENDABLE}`);
+      return 2;
+    }
     try {
       const { code, message } = await checkRetryToken(new Buildkite(retryToken, fetcher));
       (code === 0 ? console.log : console.error)(`bk-log: ${message}`);
@@ -1199,6 +1203,10 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         "at start when the secrets scope holds a read-only one; without it, CI logs are not readable from here.",
     );
     return 1;
+  }
+  if (options.checkToken && !isSendable(token)) {
+    console.error(`bk-log: RALPH_BUILDKITE_READ_TOKEN ${UNSENDABLE}`);
+    return 2;
   }
   const api = new Buildkite(token, fetcher);
   try {

@@ -22,14 +22,14 @@
  * Usage:
  *   bun clerk/jira.ts --check-token   can the token read the configured project?
  *
- * Exit codes for `--check-token`: 0 usable · 1 refused · 64 usage · 75 Jira
- * could not be asked.
+ * Exit codes for `--check-token`: 0 usable · 1 refused · 2 an answer that is
+ * neither (a redirect, a 410) · 64 usage · 75 Jira could not be asked.
  */
 import { openAsBlob } from "node:fs";
 
 import { clerkRules, loadProjectConfig, triageRules } from "../loop/project-config";
 import { projectRoot } from "../loop/paths";
-import { CHECK_UNREACHABLE_EXIT } from "../secrets/check-exit";
+import { CHECK_UNREACHABLE_EXIT, isOutageStatus } from "../secrets/check-exit";
 import { retryAfterSeconds, type Fetch } from "./slack";
 
 export const JIRA_TOKEN_ENV = "RALPH_CLERK_JIRA_TOKEN";
@@ -727,16 +727,26 @@ export async function checkToken(env: NodeJS.ProcessEnv, root: string, fetcher: 
     return { code: 1, message: `clerk-jira: the project's config could not be read: ${(error as Error).message.split("\n")[0]}` };
   }
   if (target === null) return { code: 1, message: "clerk-jira: the project's .ralph/config.json has no 'clerk' block and no 'triage.jira'" };
+  // The client calls every odd status transient, which suits a gate that polls;
+  // here only an outage is worth asking again (#653).
+  let answered: number | null = null;
+  const watched: Fetch = async (url, init) => {
+    const response = await fetcher(url, init);
+    answered = response.status;
+    return response;
+  };
+  const unproved = (): number =>
+    answered === null || isOutageStatus(answered) || (answered >= 200 && answered < 300) ? CHECK_UNREACHABLE_EXIT : 2;
   try {
-    const project = await jiraClient(target.site, credential, fetcher).project(target.project);
+    const project = await jiraClient(target.site, credential, watched).project(target.project);
     return { code: 0, message: `clerk-jira: Jira credential ok, reads ${project.key} (${project.name}) on ${target.site}` };
   } catch (error) {
     if (error instanceof JiraError) {
       const { failure } = error;
       if (failure.kind === "denied") return { code: 1, message: `clerk-jira: ${failure.why}; ${failure.remedy}` };
-      return { code: CHECK_UNREACHABLE_EXIT, message: `clerk-jira: ${failure.why}` };
+      return { code: unproved(), message: `clerk-jira: ${failure.why}` };
     }
-    return { code: CHECK_UNREACHABLE_EXIT, message: `clerk-jira: ${(error as Error).message}` };
+    return { code: unproved(), message: `clerk-jira: ${(error as Error).message}` };
   }
 }
 

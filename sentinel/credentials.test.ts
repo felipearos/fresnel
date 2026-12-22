@@ -1,8 +1,8 @@
 // @vitest-environment node
 /**
  * The sentinel's token checker (felipearos/ralph#681): a read-only token is
- * usable, a write-scoped or invalid one is refused, an outage hands the token
- * over unproved, and no message — which lands in the loop's log — ever
+ * usable, a write-scoped or invalid one is refused, an outage is neither (exit
+ * 75, #653), and no message — which lands in the loop's log — ever
  * carries the token.
  */
 import { describe, expect, it } from "vitest";
@@ -144,5 +144,9 @@ describe("an answer about the service, not the token (#653)", () => {
     expect(await code(503)).toBe(75);
     expect(await code(429)).toBe(75);
     expect(await code(401)).toBe(1);
+    // An answer that is no outage proves nothing by being asked again.
+    expect(await code(410)).toBe(1);
+    const masked = { env: { [Object.keys(tokenEnv)[0]!]: "abc••••" }, rules, fetcher: async () => { throw new Error("never asked"); } };
+    expect(await checkToken(kind, masked)).toMatchObject({ code: 1, message: expect.stringContaining("store it again") });
   });
 });

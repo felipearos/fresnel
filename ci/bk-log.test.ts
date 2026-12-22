@@ -644,14 +644,17 @@ describe("main", () => {
 
   it.each(["--check-token", "--check-retry-token"])("%s exits 75 when Buildkite could not be asked, and 2 when it refuses the token (#653)", async (flag) => {
     capture();
-    const code = (reply: number | Error, argv = [flag]) =>
-      main(argv, { RALPH_BUILDKITE_READ_TOKEN: TOKEN, RALPH_BUILDKITE_RETRY_TOKEN: TOKEN }, async () => {
+    const code = (reply: number | Error) =>
+      main([flag], { RALPH_BUILDKITE_READ_TOKEN: TOKEN, RALPH_BUILDKITE_RETRY_TOKEN: TOKEN }, async () => {
         if (reply instanceof Error) throw reply;
         return new Response("{}", { status: reply });
       });
     for (const outage of [429, 500, 503, new Error("ECONNREFUSED")]) expect(await code(outage), String(outage)).toBe(75);
     for (const refusal of [401, 403]) expect(await code(refusal), String(refusal)).toBe(2);
     expect([...out, ...err].join("\n")).not.toContain(TOKEN);
+    const masked = { RALPH_BUILDKITE_READ_TOKEN: "bkua_••••", RALPH_BUILDKITE_RETRY_TOKEN: "bkua_••••" };
+    expect(await main([flag], masked, async () => { throw new Error("never asked"); })).toBe(2);
+    expect(err.at(-1)).toContain("store it again");
   });
 
   it("keeps exit 2 for a build it could not read: only the token checks have the other code", async () => {

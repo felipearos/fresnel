@@ -95,6 +95,10 @@ describe("the token check the supervisor runs", () => {
       expect(result.code, JSON.stringify(failure)).toBe(75);
       expect(result.message).not.toContain("fake-api-token");
     }
+    // An answer that is no outage is not worth asking again.
+    const gone = fakeJira("OA");
+    gone.fail("/rest/api/3/project/", { status: 410 });
+    expect((await checkToken(TOKEN, intakeProject(), gone.fetch)).code).toBe(2);
   });
 });
 

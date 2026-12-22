@@ -15,7 +15,7 @@ import { projectRoot } from "../loop/paths";
 import { createPostHogReporter, READ_ONLY_SCOPES as POSTHOG_READ_SCOPES } from "../reporter/posthog";
 import { createSentryReporter } from "../reporter/sentry";
 import type { Fetch, Reporter } from "../reporter/types";
-import { CHECK_UNREACHABLE_EXIT } from "../secrets/check-exit";
+import { CHECK_UNREACHABLE_EXIT, isSendable, UNSENDABLE } from "../secrets/check-exit";
 
 export const SENTRY_TOKEN_ENV = "RALPH_SENTINEL_SENTRY_TOKEN";
 
@@ -69,6 +69,7 @@ export async function checkToken(
   const { env: tokenEnv, name, scopes } = KINDS[kind];
   const token = deps.env[tokenEnv]?.trim() ?? "";
   if (token === "") return { code: 1, message: `${PREFIX}no ${tokenEnv} in the environment` };
+  if (!isSendable(token)) return { code: 1, message: `${PREFIX}${tokenEnv} ${UNSENDABLE}` };
   const { rules } = deps;
   if (rules === null) return { code: 1, message: `${PREFIX}the project's .ralph/config.json has no 'sentinel' block` };
   if (rules.reporter.kind !== kind) {

@@ -86,6 +86,9 @@ describe("verifier/credentials --check-token", () => {
       expect(offline.code, kind).toBe(75);
       expect(offline.message).toContain(`${host} could not be reached`);
       expect((await checkToken(kind, env, project(config), fake(401).fetcher)).code, kind).toBe(1);
+      // Never sent, so no retry would help: refused, not an outage.
+      const masked = Object.fromEntries(Object.keys(env).map((name) => [name, "abc••••"]));
+      expect((await checkToken(kind, masked, project(config), fake(new Error("never asked")).fetcher)).code, kind).toBe(1);
     }
   });
 

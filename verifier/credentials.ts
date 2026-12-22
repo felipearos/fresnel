@@ -13,7 +13,7 @@
  */
 import { loadProjectConfig, verifierRules, type VerifierRules } from "../loop/project-config";
 import { projectRoot } from "../loop/paths";
-import { CHECK_UNREACHABLE_EXIT, isOutageStatus } from "../secrets/check-exit";
+import { CHECK_UNREACHABLE_EXIT, isOutageStatus, isSendable, UNSENDABLE } from "../secrets/check-exit";
 
 /** The fetch shape the checks call, so a test hands in a fake vendor. */
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -48,6 +48,7 @@ async function probe(
   ok: string,
   refused: (status: number) => string,
 ): Promise<{ code: number; message: string }> {
+  if (!isSendable(token)) return { code: 1, message: `${PREFIX}the token ${UNSENDABLE}` };
   let response: Response;
   try {
     response = await fetcher(url, {

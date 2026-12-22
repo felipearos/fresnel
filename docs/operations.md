@@ -3919,10 +3919,11 @@ that polled without one hands back to the supervisor for that read instead of
 sleeping. A secret that passes its read and its check reaches its targets from
 then on. A secret whose **check** could not ask its service is unread too
 (#653): each check command exits 75 (`secrets/check-exit.ts`) for a network
-error, a timeout, a 429 or a 5xx, and a check that runs past 60 seconds counts
+error, a timeout (a 408 too), a 429 or a 5xx, and a check that runs past 60 seconds counts
 the same. The log says the secret `could not be checked`, it is given to
 nothing, and it is checked again with the re-reads. Any other non-zero exit is
-a refusal and withholds the secret. `clerk/slack.ts` is the exception: it passes
+a refusal and withholds the secret, as does a token no header can carry (copied
+while masked). `clerk/slack.ts` is the exception: it passes
 a token Slack could not be asked about, since the clerk's gate proves it on
 every poll. Absent and withheld secrets are never read again: storing or fixing
 them is an operator's job. An unread secret is never a denial (#767): a
