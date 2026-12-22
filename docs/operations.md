@@ -3401,10 +3401,10 @@ in. Details: `dashboard/README.md`.
 bun ~/ralph/lineup/server.ts <project>   # http://127.0.0.1:8796
 ```
 
-`<project>` is the project's id: `RALPH_PROJECT_ID` when that is set, else the
-directory name of the repo's main checkout, in lowercase, as the dashboard lists
-it. Without it the editor does not start; it prints the ids `models.json` has
-blocks for.
+`<project>` is the project's id, as the dashboard shows it in the address of the
+project's page (`/p/<project>`): `RALPH_PROJECT_ID` when that is set, else usually
+the directory name of the repo's main checkout, in lowercase. Without it the
+editor does not start; it prints the ids `models.json` has blocks for.
 
 The local-only lineup editor page and its HTTP adapter: edit each loop's
 stages — one project's keys at a time — from a form constrained by the runtime schema, preview the resolved

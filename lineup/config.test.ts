@@ -47,6 +47,14 @@ describe("the project the standalone server edits", () => {
     expect(standalone(["acme-new"], {}, rootWith()).project).toBe("acme-new");
   });
 
+  it("says so when the id has no block, since a mistyped one looks the same", () => {
+    const root = rootWith(JSON.stringify(config({ "acme-web": { remo: block() } })));
+    expect(standalone(["acme-web"], {}, root).notice).toBeUndefined();
+    expect(standalone(["acme-wbe"], {}, root).notice).toBe(
+      "models.json has no block for 'acme-wbe' yet (it has acme-web); a save adds one",
+    );
+  });
+
   it("refuses a malformed id, naming where it came from", () => {
     expect(refusal(["Acme Web"])).toMatch(/^the project argument must be a project id.*'Acme Web'/);
     expect(refusal([], { [LINEUP_ENV.project]: "../acme" })).toMatch(/^RALPH_LINEUP_PROJECT must be a project id.*'\.\.\/acme'/);
@@ -82,6 +90,8 @@ describe("the refusal when no project is named", () => {
         "acme-list": [],
         rafa: block(),
         rita: { review: {} },
+        rosa: { "code-context": {} },
+        "Acme Web": { remo: block() },
       })),
     );
     const before = readFileSync(fileOf(root), "utf8");

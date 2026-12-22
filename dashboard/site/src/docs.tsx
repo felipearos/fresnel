@@ -299,9 +299,9 @@ bun ~/ralph/loop/project-sleep.ts wake`}</Code>
               </P>
               <Code>{`bun ~/ralph/lineup/server.ts <project>   # http://127.0.0.1:8796`}</Code>
               <P>
-                <C>{"<project>"}</C> is your project's id: the directory name of its main checkout, in
-                lowercase, unless you set <C>RALPH_PROJECT_ID</C>. The dashboard lists projects by the same
-                id. Leave it out and the editor doesn't start; it prints the ids it knows.
+                <C>{"<project>"}</C> is your project's id, as the dashboard shows it in the address of the
+                project's page (<C>{"/p/<project>"}</C>). Unless you set <C>RALPH_PROJECT_ID</C>, it is usually
+                the directory name of the main checkout, in lowercase. Leave it out and the editor doesn't start; it prints the ids it knows.
               </P>
             </Section>
 

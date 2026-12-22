@@ -1,5 +1,6 @@
 /**
- * Where the lineup editor listens and which checkouts it edits.
+ * Where the lineup editor listens, which checkouts it edits and, run on its
+ * own, which project.
  *
  * The tool is meant to be run from anywhere — its defaults are absolute paths
  * derived from the harness's own location, never the working directory — and a
@@ -62,6 +63,8 @@ export interface LineupConfig {
 export interface StandaloneLineupConfig extends LineupConfig {
   /** The project whose keys a request that names none edits. */
   project: string;
+  /** Said at startup when no root has a block for the project: right for a new one, else a typo. */
+  notice?: string;
 }
 
 export interface ConfigDefaults {
@@ -113,7 +116,7 @@ export function configFromEnv(env: Env, defaults: ConfigDefaults): LineupConfig 
 }
 
 /** The keys only a lineup block has; a project block has loop names instead (`models/models.ts`). */
-const STAGE_HEADS = ["orchestrator", "executor", "mapper", "review"];
+const STAGE_HEADS = ["orchestrator", "executor", "mapper", "code-context", "review"];
 
 /**
  * The project ids the roots' `models/models.json` files hold, and the files
@@ -137,7 +140,7 @@ function knownProjects(roots: readonly string[]): { ids: string[]; unread: strin
       continue;
     }
     for (const [key, value] of Object.entries(file)) {
-      if (key.startsWith("$") || key === "default" || !isRecord(value)) continue;
+      if (!PROJECT_ID.test(key) || key === "default" || !isRecord(value)) continue;
       if (STAGE_HEADS.some((head) => head in value)) continue;
       ids.add(key);
     }
@@ -182,5 +185,9 @@ export function standaloneConfigFrom(argv: readonly string[], env: Env, defaults
       `${source} must be a project id; 'default' is the block every project falls back to, not a project\n${projectHelp(config)}`,
     );
   }
-  return { ...config, project };
+  const { ids, unread } = knownProjects(config.roots);
+  // A file that cannot be read is the page's to report, not a missing block.
+  if (ids.includes(project) || unread.length > 0) return { ...config, project };
+  const known = ids.length === 0 ? "" : ` (it has ${ids.join(", ")})`;
+  return { ...config, project, notice: `models.json has no block for '${project}' yet${known}; a save adds one` };
 }

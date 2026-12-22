@@ -18,13 +18,16 @@ bun ~/ralph/lineup/server.ts <project>
 ```
 
 `<project>` is the id the project's blocks are keyed by in `models.json`, which
-is the id its loops run under: `RALPH_PROJECT_ID` when that is set, else the
-directory name of the repo's main checkout, in lowercase (`~/acme-web` is
-`acme-web`). The dashboard lists its projects under the same ids.
+is the id its loops run under. The dashboard shows it, in the address of the
+project's page (`/p/<project>`). It is `RALPH_PROJECT_ID` when that is set, else
+the directory name of the repo's main checkout, in lowercase and with other
+characters turned into `-` (`~/Acme Web` is `acme-web`); the dashboard adds a
+number when two checkouts share a name.
 `RALPH_LINEUP_PROJECT` names it instead of the argument; the argument wins. With
 neither, the server does not start: it lists the ids `models.json` has blocks
 for and the command to run, and writes nothing. A project with no block yet is
-fine: its first save adds one.
+fine: its first save adds one, and the server says so when it starts, in case
+the id was mistyped.
 
 Then open <http://127.0.0.1:8796/>. The server prints the address it bound,
 including the port when one is chosen for you, and the project it edits.
@@ -221,8 +224,9 @@ environment override would win over the file — `RALPH_MODEL_<STAGE>`,
   check: it resolves the current file through the same CLI the supervisor runs,
   and a missing or malformed file is refused by that CLI at its real path, so
   the restore guidance is the resolver's, naming the root's own checkout.
-- `config.ts` — the listen address, the configured roots, and the harness
-  directory (derived from this file's location, never `pwd`).
+- `config.ts` — the listen address, the configured roots, the harness
+  directory (derived from this file's location, never `pwd`), and the project
+  the standalone server edits, with the refusal when none is named.
 - `server.ts` — a thin HTTP adapter: parse the request, call the adapter,
   serialize. No projection or validation logic, no subprocess, no file write,
   and no `ralph/*.ts` import.

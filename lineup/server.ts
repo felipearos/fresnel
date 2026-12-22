@@ -290,6 +290,7 @@ function main(): void {
     fetch: createHandler({ adapter, assets: readAssets() }),
   });
   console.log(`ralph-lineup listening on http://${server.hostname}:${server.port} — editing project '${config.project}'`);
+  if (config.notice !== undefined) console.log(`ralph-lineup: ${config.notice}`);
 }
 
 if (import.meta.main) {
