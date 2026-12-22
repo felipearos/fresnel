@@ -112,6 +112,7 @@ import { snapshotStamp } from "./remote-model";
 import { ReviewerPanel } from "./reviewer-panel";
 import type { LiveStatus } from "./live-stream";
 import type { Read } from "./query-reads";
+import { ReadNote } from "./read-note";
 import { POLL_MS } from "./reads";
 import { fullListView, recentRows, recentTotal } from "./full-lists-model";
 import {
@@ -992,9 +993,16 @@ function AgentCard({ entry, navigate, onSent }: { entry: DashboardLoop; navigate
 function UsagePage({ repoUrls, navigate }: { repoUrls: Record<string, string | null>; navigate: (path: string) => void }) {
   const { read: usage, refresh } = useUsage();
   if (usage.state === "loading") return <UsageLoading />;
-  // A failed refresh keeps showing the last report it read.
+  // A failed refresh keeps showing the last report it read, under a line saying so.
   const report = usage.data;
-  if (report !== null) return <UsageOverview report={report} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />;
+  if (report !== null) {
+    return (
+      <>
+        <ReadNote read={usage} />
+        <UsageOverview report={report} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />
+      </>
+    );
+  }
   if (usage.state !== "error") return null;
   return (
     <Alert variant="destructive" className="bg-transparent">

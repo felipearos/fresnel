@@ -4,7 +4,9 @@
  *
  * Each panel polls its own route and renders whatever it gets. A route that
  * cannot be reached, or a record that cannot be read, is a sentence in the
- * panel — never an exception that takes the page down with it.
+ * panel — never an exception that takes the page down with it. A read that
+ * fails after a good one keeps the last data, under a line saying why it
+ * failed and when the data is from (`read-note.tsx`).
  */
 import { useRef, useState, type ReactNode } from "react";
 import { Bell, CheckCheck, History, LoaderCircle } from "lucide-react";
@@ -38,6 +40,8 @@ import { RELAY_QUEUED } from "./remote-model";
 import { IssueLink } from "./label";
 import { SkeletonRows } from "./loading";
 import { FacetSelect, FilterChips, Pager, SearchBox } from "./pager";
+import type { Read } from "./query-reads";
+import { ReadNote } from "./read-note";
 import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, type Polled } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
 
@@ -59,11 +63,12 @@ const TONE_TINT: Record<Tone, string> = {
 
 /**
  * A named read as the panels draw it: the data to show (an error keeps the
- * last data, so a failed poll does not blank the feed) and the error, if any.
+ * last data, so a failed poll does not blank the feed), the error, if any, and
+ * the read itself for `ReadNote`.
  */
-function recordOf<T>({ read, refresh }: Polled<T>): { data: T | null; error: string | null; reload: () => void } {
+function recordOf<T>({ read, refresh }: Polled<T>): { read: Read<T>; data: T | null; error: string | null; reload: () => void } {
   const data = read.state === "loading" ? null : read.data;
-  return { data, error: read.state === "error" ? read.message : null, reload: refresh };
+  return { read, data, error: read.state === "error" ? read.message : null, reload: refresh };
 }
 
 function ageOf(iso: string, nowMs: number): string {
@@ -285,7 +290,7 @@ function AlertList({
 
 /** One loop's feed, on its page. */
 export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: string | null }) {
-  const { data, error, reload } = recordOf(useLoopNotifications(loop));
+  const { read, data, error, reload } = recordOf(useLoopNotifications(loop));
   const [filter, setFilter] = useState<AlertFilter>(NO_ALERT_FILTER);
   const [at, setAt] = useState(0);
   const through = data === null ? null : newestAt(data.notifications.filter((alert) => !alert.read));
@@ -307,7 +312,8 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
           <MarkReadButton marks={data !== null && through !== null && data.unread > 0 ? [{ loop, through }] : []} onDone={reload} />
         </CardAction>
       </CardHeader>
-      <CardContent className="px-5">
+      <CardContent className="space-y-3 px-5">
+        <ReadNote read={read} />
         {data === null ? (
           error === null ? (
             <SkeletonRows count={3} />
@@ -342,7 +348,7 @@ export function NotificationsOverview({
 }) {
   const [filter, setFilter] = useState<AlertFilter>(NO_ALERT_FILTER);
   const [at, setAt] = useState(0);
-  const { data: fresh, error, reload } = recordOf(useNotifications(alertPageQuery(filter, at)));
+  const { read, data: fresh, error, reload } = recordOf(useNotifications(alertPageQuery(filter, at)));
   // A new filter or page is a new URL, which starts out loading: keep drawing
   // the last answer until it lands, so the list does not blink back to placeholders.
   const last = useRef<NotificationsView | null>(null);
@@ -368,6 +374,7 @@ export function NotificationsOverview({
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-3 px-5">
+        <ReadNote read={read} kept={fresh === null && data !== null} />
         {data === null ? (
           error === null ? (
             <SkeletonRows count={3} />
@@ -377,28 +384,23 @@ export function NotificationsOverview({
         ) : (data.page?.all ?? data.recent.length) === 0 ? (
           <Quiet>No loop has raised an alert yet.</Quiet>
         ) : (
-          <>
-            {fresh === null && error !== null && (
-              <Quiet tone="warn">This filter or page could not be loaded: {error}. Showing the last answer.</Quiet>
+          <AlertList
+            alerts={data.recent}
+            server={data.page ?? null}
+            filter={filter}
+            onFilter={setFilter}
+            at={at}
+            onAt={setAt}
+            showLoop
+            row={(alert) => (
+              <AlertRow
+                key={`${alert.loop}:${alert.id}`}
+                alert={alert}
+                repoUrl={repoUrls[alert.loop] ?? null}
+                onLoop={(loop) => navigate(`/loops/${encodeURIComponent(loop)}`)}
+              />
             )}
-            <AlertList
-              alerts={data.recent}
-              server={data.page ?? null}
-              filter={filter}
-              onFilter={setFilter}
-              at={at}
-              onAt={setAt}
-              showLoop
-              row={(alert) => (
-                <AlertRow
-                  key={`${alert.loop}:${alert.id}`}
-                  alert={alert}
-                  repoUrl={repoUrls[alert.loop] ?? null}
-                  onLoop={(loop) => navigate(`/loops/${encodeURIComponent(loop)}`)}
-                />
-              )}
-            />
-          </>
+          />
         )}
         {unreadable.map((feed) => (
           <Quiet key={feed.loop} tone="warn">
@@ -412,7 +414,7 @@ export function NotificationsOverview({
 
 /** What operators did to one loop, and what came of it. */
 export function AuditHistory({ loop }: { loop: string }) {
-  const { data, error } = recordOf(useLoopHistory(loop));
+  const { read, data, error } = recordOf(useLoopHistory(loop));
   const notes = data === null ? null : historyNotes(data);
 
   return (
@@ -425,6 +427,7 @@ export function AuditHistory({ loop }: { loop: string }) {
         <CardDescription className="text-xs">Commands, Stop now signals and plugin repairs, newest first, with what each came to.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 px-5">
+        <ReadNote read={read} />
         {data === null || notes === null ? (
           error === null ? (
             <SkeletonRows count={3} />

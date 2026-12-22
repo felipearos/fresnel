@@ -150,27 +150,27 @@ describe("the query reads", () => {
     clock.advance(1_000);
     net.call(1).answer(json({ message: "adapter down", error: "ignored" }, { status: 503 }));
     await flush();
-    expect(store.get("/api/a")).toEqual({ state: "error", message: "adapter down", status: 503, data: { n: 1 }, answered: true });
+    expect(store.get("/api/a")).toEqual({ state: "error", message: "adapter down", status: 503, data: { n: 1 }, answered: true, at: new Date(START), snapshotAt: null });
 
     clock.advance(1_000);
     net.call(2).answer(json({ error: "not set up" }, { status: 409 }));
     await flush();
-    expect(store.get("/api/a")).toEqual({ state: "error", message: "not set up", status: 409, data: { n: 1 }, answered: true });
+    expect(store.get("/api/a")).toEqual({ state: "error", message: "not set up", status: 409, data: { n: 1 }, answered: true, at: new Date(START), snapshotAt: null });
 
     clock.advance(1_000);
     net.call(3).answer(new Response("<html>bad gateway</html>", { status: 502 }));
     await flush();
-    expect(store.get("/api/a")).toEqual({ state: "error", message: "HTTP 502", status: 502, data: { n: 1 }, answered: true });
+    expect(store.get("/api/a")).toEqual({ state: "error", message: "HTTP 502", status: 502, data: { n: 1 }, answered: true, at: new Date(START), snapshotAt: null });
 
     clock.advance(1_000);
     net.call(4).fail(new TypeError("network down"));
     await flush();
-    expect(store.get("/api/a")).toEqual({ state: "error", message: "network down", status: null, data: { n: 1 }, answered: true });
+    expect(store.get("/api/a")).toEqual({ state: "error", message: "network down", status: null, data: { n: 1 }, answered: true, at: new Date(START), snapshotAt: null });
 
     clock.advance(1_000);
     net.call(5).fail("plain string");
     await flush();
-    expect(store.get("/api/a")).toEqual({ state: "error", message: "plain string", status: null, data: { n: 1 }, answered: true });
+    expect(store.get("/api/a")).toEqual({ state: "error", message: "plain string", status: null, data: { n: 1 }, answered: true, at: new Date(START), snapshotAt: null });
   });
 
   it("marks a failed poll after a successful null answer as answered (#67)", async () => {
@@ -182,7 +182,27 @@ describe("the query reads", () => {
     clock.advance(1_000);
     net.call(1).answer(json({}, { status: 500 }));
     await flush();
-    expect(store.get("/api/a")).toEqual({ state: "error", message: "HTTP 500", status: 500, data: null, answered: true });
+    expect(store.get("/api/a")).toEqual({ state: "error", message: "HTTP 500", status: 500, data: null, answered: true, at: new Date(START), snapshotAt: null });
+  });
+
+  it("keeps the good read's times through repeated failures, and takes new ones on recovery (#619)", async () => {
+    const { clock, net, store } = setup();
+    const pushed = "2026-11-03T11:59:30.000Z";
+    store.subscribe("/api/a", 1_000, () => {});
+    net.call(0).answer(json({ n: 1 }, { headers: { "x-ralph-snapshot-at": pushed } }));
+    await flush();
+
+    for (const poll of [1, 2]) {
+      clock.advance(1_000);
+      net.call(poll).answer(json({ message: "adapter down" }, { status: 503 }));
+      await flush();
+      expect(store.get("/api/a")).toMatchObject({ state: "error", data: { n: 1 }, at: new Date(START), snapshotAt: new Date(pushed) });
+    }
+
+    clock.advance(1_000);
+    net.call(3).answer(json({ n: 2 }));
+    await flush();
+    expect(store.get("/api/a")).toEqual({ state: "ready", data: { n: 2 }, at: new Date(START + 3_000), snapshotAt: null });
   });
 
   it("errors with null data when nothing was ever read", async () => {
@@ -882,7 +902,7 @@ describe("keep-alive", () => {
     await flush();
     leave();
     store.subscribe("/api/a", 1_000, () => {});
-    expect(store.get("/api/a")).toEqual({ state: "error", message: "adapter down", status: 503, data: { n: 1 }, answered: true });
+    expect(store.get("/api/a")).toEqual({ state: "error", message: "adapter down", status: 503, data: { n: 1 }, answered: true, at: new Date(START), snapshotAt: null });
     expect(net.calls).toHaveLength(3);
   });
 
