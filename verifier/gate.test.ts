@@ -407,7 +407,9 @@ describe("the gate opening watches", () => {
   it("is idle with the reason when gh, the store or the source fails, and never throws", async () => {
     const { state, gh } = hub();
     state.listFails = true;
-    expect(await poll(deps(gh, vercel().fetcher, { now: T0 }))).toEqual({ work: false, why: "gh pr list failed: HTTP 502: Bad Gateway" });
+    expect(await poll(deps(gh, vercel().fetcher, { now: T0 }))).toEqual({
+      work: false, why: "gh pr list failed: HTTP 502: Bad Gateway", unread: { source: "GitHub", detail: "gh pr list failed: HTTP 502: Bad Gateway" },
+    });
 
     const ok = hub();
     ok.state.prs = [merged(12, 184, "m12", T0)];
@@ -421,9 +423,23 @@ describe("the gate opening watches", () => {
     expect(readFileSync(storePath, "utf8")).toBe("{not json");
 
     const none = { ...deps(gh, v.fetcher, { now: T0 }), landed: { read: null, why: "no token" } };
-    expect(await poll(none)).toEqual({ work: false, why: "no token" });
+    expect(await poll(none)).toEqual({ work: false, why: "no token", unread: { source: "the deploy source", detail: "no token" } });
     const throwing = { ...deps(ok.gh, v.fetcher, { now: T0 }), now: () => { throw new Error("clock"); } };
-    expect(await poll(throwing)).toEqual({ work: false, why: "the poll failed: clock" });
+    expect(await poll(throwing)).toEqual({ work: false, why: "the poll failed: clock", unread: { source: "the source it polls", detail: "clock" } });
+  });
+
+  it("calls the deploy source unread when it fails, not when it cannot place one merge or placed another", async () => {
+    const { state, gh } = hub();
+    state.prs = [merged(12, 184, "m12", T0), merged(13, 185, "m13", T0)];
+    const ask = async (m12: LandedDeploy, m13: LandedDeploy) =>
+      poll({ ...deps(gh, vercel().fetcher, { now: T0 + HOUR }), landed: { read: async (sha) => (sha === "m12" ? m12 : m13) } });
+    const refused: LandedDeploy = { kind: "unavailable", why: "Vercel answered 401 listing deployments of acme" };
+    const unplaced: LandedDeploy = { kind: "unavailable", unplaced: true, why: "could not tell whether deploy d (abc) contains m13" };
+    expect(answerOf(await ask(refused, refused))).toMatchObject({ kind: "idle", unread: { source: "the deploy source" } });
+    const forbidden: LandedDeploy = { kind: "unavailable", why: "GitHub deployments could not be listed: gh: Resource not accessible (HTTP 403)" };
+    expect((await ask(forbidden, forbidden)).unread).toEqual({ source: "the deploy source", detail: forbidden.why });
+    expect(await ask(unplaced, unplaced)).not.toHaveProperty("unread");
+    expect(await ask({ kind: "pending", why: "building" }, refused)).not.toHaveProperty("unread");
   });
 
   it("only reads GitHub: the tracker gets no writes", async () => {

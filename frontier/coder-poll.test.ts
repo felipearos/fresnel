@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { HeldVerdict } from "../claims/gate-verdict-store";
-import { exitStatus, outcomeLine, runGate, type GateOutcome, type GateWorld } from "../loop/gate-runner";
+import { exitStatus, outcomeLine, runGate, type GateOutcome, type GateWorld, type PollAnswer } from "../loop/gate-runner";
 import type { PullRequest } from "./pull-requests";
 import {
   claimVerdict,
@@ -172,6 +172,19 @@ describe("the coder's poll on the gate runner", () => {
       `frontier-gate: GitHub throttled the frontier read at 2026-12-08T12:01:00Z — waiting 60s (poll 2, idle 1m)`,
       CONTROL,
     ]);
+  });
+
+  it("answers what the dry run could not read, and nothing for a claim run that failed", async () => {
+    const unread = { source: "GitHub", detail: "HTTP 502" };
+    const ask = async (probed: Verdict, claim: ClaimContext | null, claimed: Verdict): Promise<PollAnswer> =>
+      coderGate({
+        claiming: true, probe: async () => ({ verdict: probed, claim }), claim: async () => claimed, readHeld: () => null,
+        parkSweep: () => {}, holdBudgetHours: 48, throttleCapSeconds: 1800, now: () => START, log: () => {},
+      }, 60).poll({ once: false, poll: 1, intervalSeconds: 60 });
+    expect(await ask({ ...UNDETERMINED, unread }, null, EMPTY)).toMatchObject({ kind: "idle", unread });
+    expect(await ask({ ...THROTTLED, unread: { ...unread, throttled: { retryAfterSeconds: 9 } } }, null, EMPTY)).toMatchObject({ unread: { throttled: { retryAfterSeconds: 9 } } });
+    expect(await ask(EMPTY, null, EMPTY)).not.toHaveProperty("unread");
+    expect(await ask(WORK, context(42), THROTTLED)).not.toHaveProperty("unread");
   });
 
   it("grows the throttled wait and hands it to the secret re-read", async () => {

@@ -71,7 +71,8 @@ import {
   resolveOrg,
   tokenFrom,
 } from "../ci/bk-log";
-import { classifyRateLimit } from "../frontier/github-rate-limit";
+import { classifyRateLimit, unreadOf } from "../frontier/github-rate-limit";
+import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
 import { runGhForLogs } from "../ci/gh-actions-log";
 import type { Gh as SyncGh } from "../ci/pr-wait";
 import { roleDescriptor } from "../roles/roles";
@@ -172,6 +173,8 @@ export interface Verdict {
    * case (regression, parked ticket, flake), which carries neither mark.
    */
   fields?: WorkFields;
+  /** What could not be read, for the blind-gate alert (#634); "not-asked" when no read was made. */
+  unread?: Unread | "not-asked";
 }
 
 // `weigh` and `subjectOf` live in `./store`, beside the `cost72h` and the key
@@ -561,6 +564,12 @@ export interface Cached {
   registry: RegistryIssue[] | null;
   /** The parked SEARCH's answer — which tickets are parked, not what they say. */
   open: { number: number; loop: string }[] | null;
+  /**
+   * The standing reads whose last attempt failed (#634). Kept until one
+   * succeeds, because the cached answers above go on deciding meanwhile and a
+   * doctor locked out of GitHub would otherwise look like one with no work.
+   */
+  failed?: { prs?: Unread; registry?: Unread };
 }
 
 /** The parked search's `--limit`. An answer this long may have been cut, so it proves no ticket's absence. */
@@ -588,6 +597,20 @@ const jsonOf = <T>(ran: Ran): T | null => {
     return null;
   }
 };
+
+/**
+ * What a poll whose CI scan answered could not read of GitHub (#634). A
+ * throttle remembered from an earlier poll is not a new refusal, so a poll that
+ * asked nothing says nothing about it.
+ */
+export function githubUnread(reads: Pick<Reads, "failed" | "prs" | "registry" | "rateLimited" | "retryAfterSeconds">): Unread | "not-asked" | undefined {
+  const failure = reads.failed?.registry ?? reads.failed?.prs;
+  if (failure !== undefined) return failure.throttled !== undefined && !reads.rateLimited ? "not-asked" : failure;
+  // A throttled search or ticket view: no iteration starts on it either.
+  if (reads.rateLimited) return unreadOf("GitHub", "", { retryAfterSeconds: reads.retryAfterSeconds });
+  // No answer and no failure: a restarted gate whose allowance is spent.
+  return reads.prs === null || reads.registry === null ? "not-asked" : undefined;
+}
 
 /** The `-blocked` label a search hit carries, and whose loop it is. */
 export function blockedLoop(labels: readonly { name: string }[], coders: readonly string[]): string | null {
@@ -620,7 +643,13 @@ export async function readGithub(
   let calls = 0;
   let rateLimited = false;
   let retryAfterSeconds: number | null = null;
+  const failed = { ...cached.failed };
   const out: Reads = { ...cached, ledger, calls, rateLimited, retryAfterSeconds, read: [], released: [] };
+  /** Remember how a standing read that was made went. */
+  const note = (which: "prs" | "registry", ran: Ran, answer: unknown): void => {
+    if (answer !== null) delete failed[which];
+    else failed[which] = unreadOf("GitHub", ran.ok ? "the answer was not JSON" : ran.stderr || ran.stdout);
+  };
 
   /**
    * Make one call, if the budget allows it.
@@ -665,6 +694,7 @@ export async function readGithub(
   );
   if (prs !== null) {
     const parsed = jsonOf<PullRequestWithChecks[]>(prs);
+    note("prs", prs, parsed);
     if (parsed !== null) out.prs = parsed;
   }
 
@@ -675,6 +705,7 @@ export async function readGithub(
   );
   if (registry !== null) {
     const parsed = jsonOf<{ number: number; state: string; labels: { name: string }[] }[]>(registry);
+    note("registry", registry, parsed);
     if (parsed !== null) {
       out.registry = parsed.map((issue) => ({
         number: issue.number,
@@ -724,7 +755,7 @@ export async function readGithub(
     out.read.push(parkedFrom(hit.number, hit.loop, parsed.comments ?? []));
   }
 
-  return { ...out, ledger, calls, rateLimited, retryAfterSeconds };
+  return { ...out, failed, ledger, calls, rateLimited, retryAfterSeconds };
 }
 
 /**
@@ -838,6 +869,8 @@ export interface ScanResult {
   ok: boolean;
   why: string;
   ghCalls?: number;
+  /** Set when the CI itself could not be read, not when none is configured (#634). */
+  unread?: Unread;
 }
 
 export interface Polled {
@@ -893,7 +926,7 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
         // Degrade: the next poll's spend is still recorded.
       }
     }
-    return { verdict: { work: false, why: scanned.why, key: null }, cached, calls: 0, retried: null };
+    return { verdict: { work: false, why: scanned.why, key: null, unread: scanned.unread ?? "not-asked" }, cached, calls: 0, retried: null };
   }
 
   const snapshot = readStore(deps.storePath);
@@ -980,7 +1013,8 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
 
   const holder: Holder = { run: deps.run, loop: deps.loop };
   const skip = new Set(heldElsewhere(store.leases, holder, now, deps.alive));
-  const next: Cached = { prs: reads.prs, registry: reads.registry, open: reads.open };
+  const next: Cached = { prs: reads.prs, registry: reads.registry, open: reads.open, failed: reads.failed };
+  const unread = githubUnread(reads);
 
   for (let round = 0; round <= Object.keys(store.cases).length; round++) {
     const verdict = decide({
@@ -993,6 +1027,7 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
       rateLimited: reads.rateLimited,
       retryAfterSeconds: reads.retryAfterSeconds,
     });
+    if (!verdict.work && unread !== undefined) return { verdict: { ...verdict, unread }, cached: next, calls: reads.calls, retried };
     if (!verdict.work || verdict.key === null) return { verdict, cached: next, calls: reads.calls, retried };
     const taken = await takeCaseLease(deps.storePath, verdict.key, holder, { nowMs: now, alive: deps.alive });
     if (taken.taken) return { verdict, cached: next, calls: reads.calls, retried };
@@ -1038,6 +1073,8 @@ export function configuredPollSeconds(config: unknown): number | null {
  */
 export const DEFAULT_POLL_SECONDS = roleDescriptor("ci-doctor").pollSeconds;
 
+const NO_TOKEN = "no Buildkite token — RALPH_BUILDKITE_READ_TOKEN is not set";
+
 /** The poll, wired as `ci-doctor/scan.ts`'s own CLI wires it: Buildkite builds, or GitHub Actions runs. */
 export async function scanOnce(
   storePath: string,
@@ -1069,11 +1106,12 @@ export async function scanOnce(
         ok: false,
         why: `GitHub Actions could not be read (${error instanceof Error ? error.message : String(error)})`,
         ghCalls,
+        unread: unreadOf("GitHub", error instanceof Error ? error.message : String(error)),
       };
     }
   }
   const token = tokenFrom(env);
-  if (token === null) return { ok: false, why: "no Buildkite token — RALPH_BUILDKITE_READ_TOKEN is not set", ghCalls: 0 };
+  if (token === null) return { ok: false, why: NO_TOKEN, ghCalls: 0, unread: unreadOf("Buildkite", NO_TOKEN) };
   const pipeline = configuredPipeline(env);
   if (pipeline === null) return { ok: false, why: "no Buildkite pipeline configured", ghCalls: 0 };
   const api = new Buildkite(token);
@@ -1082,7 +1120,8 @@ export async function scanOnce(
     await scan(api, new GitFacts(gitIn(root), baseBranch), storePath, defaultScanOptions(org, pipeline, { baseBranch }));
     return { ok: true, why: "", ghCalls: 0 };
   } catch (error) {
-    return { ok: false, why: `Buildkite could not be read (${error instanceof Error ? error.message : String(error)})`, ghCalls: 0 };
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, why: `Buildkite could not be read (${message})`, ghCalls: 0, unread: unreadOf("Buildkite", message) };
   }
 }
 
@@ -1171,7 +1210,7 @@ export function ciDoctorGate(options: CiDoctorGateOptions): GateDefinition {
         // off each other's beat. So the doctor names the wait it always does.
         const message = error instanceof Error ? error.message : String(error);
         const first = message.split("\n").find((text) => text.trim() !== "")?.trim() ?? "";
-        return { kind: "idle", reason: `the poll failed: ${first}`, waitSeconds: jittered(interval, random) };
+        return { kind: "idle", reason: `the poll failed: ${first}`, waitSeconds: jittered(interval, random), unread: { source: UNNAMED_SOURCE, detail: message } };
       }
       cached = polled.cached;
       const line = polled.retried === null ? null : retryLine(polled.retried);
@@ -1194,7 +1233,7 @@ export function ciDoctorGate(options: CiDoctorGateOptions): GateDefinition {
         verdict.rateLimited === true
           ? throttleWaitSeconds(verdict.retryAfterSeconds ?? null)
           : jittered(interval, random);
-      return { kind: "idle", reason: verdict.why, waitSeconds, lines };
+      return { kind: "idle", reason: verdict.why, waitSeconds, lines, ...(verdict.unread === undefined ? {} : { unread: verdict.unread }) };
     },
   };
 }

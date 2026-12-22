@@ -378,7 +378,7 @@ describe("when Slack fails", () => {
     r.slack.post({ ts: after(T0, 1), user: "U0ANA", text: "uno" });
     r.slack.fail("conversations.history", { status: 429, retryAfter: "30" });
     const polled = await poll(r.deps(20), noCache());
-    expect(polled.verdict).toMatchObject({ work: false, waitSeconds: 30 });
+    expect(polled.verdict).toMatchObject({ work: false, waitSeconds: 30, unread: { source: "Slack", throttled: { retryAfterSeconds: 30 } } });
     expect(polled.verdict.stop).toBeUndefined();
     expect(batchOf(r)).toBeNull();
     // And the next poll reads it.
@@ -393,12 +393,14 @@ describe("when Slack fails", () => {
       const polled = await poll(r.deps(5), cached);
       expect(polled.verdict.work).toBe(false);
       expect(polled.verdict.waitSeconds).toBe(backoffSeconds(300, index + 1));
+      expect(polled.verdict.unread).toMatchObject({ source: "Slack" });
       cached = polled.cached;
     }
     expect([1, 2, 3].map((streak) => backoffSeconds(300, streak))).toEqual([300, 600, 1200]);
     expect(backoffSeconds(300, 20)).toBe(3600);
     const recovered = await poll(r.deps(6), cached);
     expect(recovered.cached.transientStreak).toBe(0);
+    expect(recovered.verdict.unread).toBeUndefined();
     expect(r.denials).toEqual([]);
     expect(r.stops).toEqual([]);
   });

@@ -218,7 +218,7 @@ describe("netlifyLandedDeploy", () => {
   it("is unavailable when contains cannot tell, or throws, for a candidate", async () => {
     const page = [netlifyDeploy("n1", "later", T + MIN)];
     const unsure = await netlifyLandedDeploy(NETLIFY, "tok", netlifyPages([page]).fetcher, async () => null)("merge", MERGED_AT);
-    expect(unsure).toEqual({ kind: "unavailable", why: expect.stringContaining("n1") });
+    expect(unsure).toEqual({ kind: "unavailable", unplaced: true, why: expect.stringContaining("n1") });
     const broken: Contains = async () => { throw new Error("git failed"); };
     const thrown = await netlifyLandedDeploy(NETLIFY, "tok", netlifyPages([page]).fetcher, broken)("merge", MERGED_AT);
     expect(thrown.kind).toBe("unavailable");
@@ -244,7 +244,7 @@ describe("netlifyLandedDeploy", () => {
     const full = Array.from({ length: DEPLOY_PAGE }, (_, i) => netlifyDeploy(`d${i}`, "merge", T + (1000 - i) * MIN));
     const { fetcher, urls } = netlifyPages(Array.from({ length: NETLIFY_DEPLOY_PAGES + 1 }, () => full));
     const result = await netlifyLandedDeploy(NETLIFY, "tok", fetcher, history([]))("merge", MERGED_AT);
-    expect(result).toEqual({ kind: "unavailable", why: expect.stringContaining(`more than ${NETLIFY_DEPLOY_PAGES * DEPLOY_PAGE} Netlify deploys`) });
+    expect(result).toEqual({ kind: "unavailable", unplaced: true, why: expect.stringContaining(`more than ${NETLIFY_DEPLOY_PAGES * DEPLOY_PAGE} Netlify deploys`) });
     expect(urls).toHaveLength(NETLIFY_DEPLOY_PAGES);
   });
 });

@@ -18,9 +18,13 @@
  * that would be a cycle.
  */
 
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 
 import { hasPendingControl } from "./control-inbox";
+import { blindLimitSeconds, blindStorePath, notePollInFile, UNNAMED_SOURCE, type Alert, type Poll, type Unread } from "./gate-blind";
+import { harnessPath } from "./paths";
 
 /** `4500` → `1h15m`. Short enough to sit at the end of a status line. */
 export function formatDuration(seconds: number): string {
@@ -218,7 +222,11 @@ export interface WorkFields {
 export type PollAnswer =
   | { kind: "work"; case: string; fields?: WorkFields; lines?: string[] }
   // `waitSeconds`: this poll names its own wait (a throttled read, say).
-  | { kind: "idle"; reason: string; waitSeconds?: number; lines?: string[] }
+  // `unread`: the poll could not read the source it asks (#634), which counts
+  // towards the alert for a gate blind too long. "not-asked" is a poll that
+  // made no read of it, so it says nothing either way (a spent read budget).
+  // Absent: the source was read, and there was nothing to do.
+  | { kind: "idle"; reason: string; waitSeconds?: number; lines?: string[]; unread?: Unread | "not-asked" }
   | { kind: "broken"; reason: string; lines?: string[] }
   // Ends the run on the `control` outcome, as a command seen during the
   // sleep does, so the supervisor reads one hand-back whoever saw it. Answer it
@@ -268,6 +276,10 @@ export interface GateWorld {
    * still type-checks; absent means the real temp-and-rename write.
    */
   writeOutcome?: (path: string, text: string) => void;
+  /** Note a poll in the host's record of blind gates; the alert it is owed, if any (#634). Absent: not recorded. */
+  notePoll?: (poll: Poll) => Promise<Alert | null>;
+  /** Send the operator that alert. */
+  tellBlind?: (gate: string, alert: Alert) => void;
 }
 
 /** The world a gate run by `ralph.sh` lives in. */
@@ -282,7 +294,43 @@ export function realWorld(root: string): GateWorld {
     out: (line) => console.log(line),
     err: (line) => console.error(line),
     writeOutcome: writeOutcomeFile,
+    notePoll: (poll) => notePollInFile(blindStorePath(process.env), poll),
+    tellBlind: pushBlindAlert,
   };
+}
+
+/** The alert's words: only fixed phrases, names and times, never the error's own text (#634). */
+export function blindAlertText(gate: string, alert: Alert, limitSeconds: number): { occurrence: string; subject: string; body: string } {
+  const since = new Date(alert.since).toISOString().replace(/\.\d+Z$/, "Z");
+  const [loop, ...others] = alert.loops;
+  return {
+    // Hashed: the key can hold a project's id or a worktree's path, and an
+    // occurrence is handed to the notify plugins as it is.
+    occurrence: `gate-blind:${createHash("sha256").update(alert.key).digest("hex").slice(0, 12)}:${since}`,
+    subject: `${loop} cannot read ${alert.source}`,
+    body: `${gate} has not been able to read ${alert.source} since ${since}, over ${formatDuration(limitSeconds)}: ${alert.cause}. `
+      + `The loop finds no work until it can; it keeps waiting and asking.`
+      + (others.length === 0 ? "" : ` Blind for the same reason: ${others.join(", ")}.`)
+      + ` This is the one alert for this source and cause on this host until it can be read again.`,
+  };
+}
+
+/**
+ * Through the harness's own notifier, like every alert the supervisor sends.
+ * Not waited for: a push is slowest when the network is down, which is when
+ * this one is sent, and the gate must go on watching its control inbox.
+ */
+function pushBlindAlert(gate: string, alert: Alert): void {
+  const { occurrence, subject, body } = blindAlertText(gate, alert, blindLimitSeconds(process.env.RALPH_GATE_BLIND_ALERT_SECONDS));
+  const push = spawn(
+    process.execPath,
+    [harnessPath("loop", "push-notification.ts"), "push", "--kind", "gate-blind", "--occurrence", occurrence,
+      "--subject", subject, "--body", body, "--priority", "high"],
+    { stdio: "ignore", detached: true },
+  );
+  // Unhandled, a spawn that fails would end the gate.
+  push.on("error", () => {});
+  push.unref();
 }
 
 /**
@@ -378,6 +426,32 @@ const endOutcome = (answer: PollAnswer & { kind: "control" | "broken" }): GateOu
   answer.kind === "control" ? { kind: "control" } : { kind: "broken", reason: answer.reason };
 
 /**
+ * Note one poll of a blocking wait, and tell the operator when the gate has
+ * been unable to read its source for too long (#634). Only for a gate a
+ * supervisor runs: a hand-run one is somebody already looking. A record that
+ * cannot be kept is one log line, never the end of the wait (house rule 1).
+ */
+async function watchBlindness(gate: string, answer: PollAnswer, waitSeconds: number, world: GateWorld): Promise<void> {
+  const { RALPH_PROJECT: id, RALPH_LOOP_NAME: loop, RALPH_RUN_ID: run } = world.env;
+  if (world.notePoll === undefined || !id || !loop || !run) return;
+  // A control hand-back says nothing about the source.
+  const unread = answer.kind === "idle" ? answer.unread ?? null : answer.kind === "control" ? "not-asked" : null;
+  try {
+    const alert = await world.notePoll({
+      id, loop, project: world.env.RALPH_PROJECT_ID || id, unread, waitSeconds,
+      now: world.now().getTime(),
+      limitSeconds: blindLimitSeconds(world.env.RALPH_GATE_BLIND_ALERT_SECONDS),
+    });
+    if (alert === null) return;
+    const since = new Date(alert.since).toISOString().replace(/\.\d+Z$/, "Z");
+    world.out(`${gate}: ${alert.source} unreadable since ${since} — ${alert.cause}; telling the operator, and still waiting`);
+    world.tellBlind?.(gate, alert);
+  } catch (error) {
+    world.out(`${gate}: could not record that poll for the blind-gate alert: ${firstLine(messageOf(error))}`);
+  }
+}
+
+/**
  * Ask once (`--once`) or wait until there is work, a command (seen in the
  * inbox, or asked for by the poll), a secret re-read, a hold hand-back or no
  * supervisor. Never throws for a poll error (house rule 1): a single ask
@@ -412,9 +486,16 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
       answer = await gate.poll({ once: false, poll: count, intervalSeconds: interval });
     } catch (error) {
       // A failed read is one bad poll, not the end of an overnight wait.
-      answer = { kind: "idle", reason: `the poll failed: ${firstLine(messageOf(error))}` };
+      // Which source it was asking is not known here; a gate that knows
+      // answers `unread` itself.
+      const detail = messageOf(error);
+      answer = { kind: "idle", reason: `the poll failed: ${firstLine(detail)}`, unread: { source: UNNAMED_SOURCE, detail } };
     }
     printLines(answer, world);
+    // A broken answer ends the run, and the supervisor reports that itself.
+    if (answer.kind !== "broken") {
+      await watchBlindness(gate.name, answer, answer.kind === "idle" ? answer.waitSeconds ?? interval : interval, world);
+    }
     // A hold hand-back ends the wait at once: no waiting line, no sleep.
     if (answer.kind === "hold-budget" || answer.kind === "hold-released") return holdOutcome(answer, count);
     if (answer.kind === "work") return workOutcome(answer);

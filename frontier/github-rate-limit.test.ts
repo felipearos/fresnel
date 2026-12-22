@@ -9,6 +9,7 @@ import {
   retryPolicy,
   withRateLimitRetry,
   type RateLimitSignal,
+  unreadOf,
 } from './github-rate-limit';
 
 const included = (status: string, headers: Record<string, string>, body = '{}'): string =>
@@ -208,5 +209,16 @@ describe('knobs', () => {
     expect(
       retryPolicy({ RALPH_FRONTIER_RATE_LIMIT_BUDGET_SECONDS: '0', RALPH_FRONTIER_RATE_LIMIT_BASE_SECONDS: '2' }),
     ).toEqual({ budgetSeconds: 0, baseSeconds: 2 });
+  });
+});
+
+describe('unreadOf (#634)', () => {
+  it('knows a throttle from its typed error, its text or a wait it was given, and nothing else as one', () => {
+    const typed = new RateLimitedError('quota', 900, 'Linear rate limit: slow down');
+    expect(unreadOf('Linear', typed).throttled).toEqual({ retryAfterSeconds: 900 });
+    expect(unreadOf('GitHub', 'HTTP 403: API rate limit exceeded').throttled).toEqual({ retryAfterSeconds: null });
+    expect(unreadOf('Sentry', 'Sentry answered 429 for the issue list').throttled).toEqual({ retryAfterSeconds: null });
+    expect(unreadOf('Slack', 'ratelimited', { retryAfterSeconds: 30 }).throttled).toEqual({ retryAfterSeconds: 30 });
+    expect(unreadOf('GitHub', new Error('HTTP 502'))).toEqual({ source: 'GitHub', detail: 'HTTP 502' });
   });
 });

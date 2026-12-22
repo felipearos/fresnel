@@ -115,12 +115,13 @@ import {
 } from "../claims/gate-verdict-store";
 import { spawnSweep } from "../claims/merge-handoff";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
+import type { Unread } from "../loop/gate-blind";
 import { failureReason, runProbe, type ProbeRun } from "../loop/probe-run";
 import { DEFAULT_ROLE, readOnlyCheckout, roleDescriptor, shepherds, type Role } from "../roles/roles";
 import { roleOf } from "../models/roster";
 import { adoptedBy, provenance, shepherdable, type PullRequest } from "./pull-requests";
 import { planIdentity, planLocation } from "./plan";
-import { retryPolicy } from "./github-rate-limit";
+import { isRateLimited, retryPolicy, unreadOf } from "./github-rate-limit";
 
 // Generous rather than tuned: past this many open pull requests the shepherd
 // probe could miss the loop's own, which is the exact failure it exists to
@@ -155,6 +156,8 @@ export type Verdict =
       /** GitHub throttled the frontier read; the gate backs off instead of polling on schedule. */
       rateLimited?: true;
       retryAfterSeconds?: number | null;
+      /** What could not be read, for the blind-gate alert (#634); absent for a fault of this checkout's own. */
+      unread?: Unread;
     };
 
 /** The frontier's report that GitHub throttled it (`frontier/github-rate-limit.ts`). */
@@ -727,6 +730,8 @@ export function probeLimits(env: Record<string, string | undefined>): ProbeLimit
 interface Answer<T> {
   value: T | null;
   reason: string | null;
+  /** The wait a throttled tracker read was given. Its reason does not say it in words `unreadOf` knows. */
+  throttle?: { retryAfterSeconds: number | null };
 }
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -743,7 +748,8 @@ export async function trackerRead<T>(read: () => Promise<T>, limits: Pick<ProbeL
   try {
     return { value: await Promise.race([read(), cutOff]), reason: null };
   } catch (error) {
-    return { value: null, reason: failureReason(messageOf(error)) };
+    const throttle = isRateLimited(error) ? { retryAfterSeconds: error.retryAfterSeconds } : undefined;
+    return { value: null, reason: failureReason(messageOf(error)), throttle };
   } finally {
     clearTimeout(timer);
   }
@@ -1076,6 +1082,28 @@ function trackerUnavailableReason(): string | null {
   }
 }
 
+/** The reads of one probe that failed (#634). */
+export interface ReadFailures {
+  prs?: Unread;
+  claims?: Unread;
+  /** The frontier run, or a read that stands in its place. */
+  frontier?: Unread;
+}
+
+/** The failure an undetermined verdict stands on, in the order `decide` words it. */
+export function decisiveFailure({ prs, claims, frontier }: ReadFailures): Unread | undefined {
+  return frontier?.throttled !== undefined ? frontier : (prs ?? frontier ?? claims);
+}
+
+const TRACKER_NAMES: Record<string, string> = { linear: "Linear", jira: "Jira" };
+
+/** The project's tracker as the operator knows it, also when it cannot be reached. */
+function trackerName(): string {
+  const tracker = probeTracker();
+  if (tracker === null) return TRACKER_NAMES[process.env.RALPH_TRACKER_KIND ?? ""] ?? "the issue tracker";
+  return tracker === "github" ? "GitHub" : (TRACKER_NAMES[tracker.kind] ?? tracker.kind);
+}
+
 /** A tracker that went away between `probeForClaim`'s check and this read, as a failed probe. */
 const trackerGone = (): Answer<never> => {
   const why = trackerUnavailableReason();
@@ -1304,7 +1332,13 @@ async function probeForClaim(
   limits: ProbeLimits,
   options: { recover?: RecoverClaim } = {},
 ): Promise<{ verdict: Verdict; claim: ClaimContext | null }> {
-  const plain = (verdict: Verdict) => ({ verdict, claim: null });
+  const failures: ReadFailures = {};
+  // An undetermined verdict is one a failed read left open. With no failure the
+  // fault was local (Git): the reads before it answered, so nothing is unread.
+  const plain = (verdict: Verdict) => {
+    const unread = "undetermined" in verdict ? decisiveFailure(failures) : undefined;
+    return { verdict: unread === undefined ? verdict : { ...verdict, unread }, claim: null };
+  };
   const loop = currentLoopName();
   // Not asked at all for a role that opens no pull request: the API call would
   // be spent, every poll, to learn that a thing which cannot exist does not.
@@ -1312,8 +1346,10 @@ async function probeForClaim(
   const asks = shepherds(role);
   const reasons: ProbeReasons = {};
   let prs: PullRequest[] | null = null;
-  if (asks) ({ value: prs, reason: reasons.prs } = await probePullRequests(limits));
   if (asks) {
+    ({ value: prs, reason: reasons.prs } = await probePullRequests(limits));
+    // Pull requests are GitHub's whatever the tracker.
+    if (prs === null) failures.prs = unreadOf("GitHub", reasons.prs ?? "");
     const shepherd = shepherdVerdict(prs, loop);
     if (shepherd !== null) return plain(shepherd);
   }
@@ -1323,7 +1359,10 @@ async function probeForClaim(
   // why and wait: the operator reconnects it from the dashboard, and a halt
   // here would stop the loop overnight over a fix nothing in it can make.
   const unavailable = trackerUnavailableReason();
-  if (unavailable !== null) return plain({ work: false, undetermined: true, why: unavailable });
+  if (unavailable !== null) {
+    failures.frontier = unreadOf(trackerName(), unavailable);
+    return plain({ work: false, undetermined: true, why: unavailable });
+  }
 
   // Recovery second, also one API call: when it answers, the frontier cannot
   // express that work (it excludes claimed tickets by design), so the
@@ -1336,6 +1375,7 @@ async function probeForClaim(
   // and with none left the gate goes on as if the label had not been there.
   const labelled = await probeOpenClaims(loop, limits);
   reasons.claims = labelled.reason;
+  if (labelled.value === null) failures.claims = unreadOf(trackerName(), labelled.reason ?? "", labelled.throttle);
   const live = liveClaims(labelled.value, prs, loop) ?? null;
   const claims = live !== null && live.length > 0 ? await recoverableClaims(live, options.recover) : live;
   if (claims !== null && claims.length > 0) return plain(decide({ prs, pick: null, claims }, loop, role));
@@ -1353,6 +1393,12 @@ async function probeForClaim(
   const fences = await readPlanFences(limits);
   const { pick, rateLimit: frontierRateLimit, reason: unreadFrontier } = await probeFrontier(fences, role, limits);
   reasons.frontier = unreadFrontier;
+  if (pick === null) {
+    // A Linear or Jira frontier reads GitHub's pull requests too: with those
+    // just refused, GitHub is what stopped it.
+    const source = failures.prs === undefined ? trackerName() : "GitHub";
+    failures.frontier = unreadOf(source, unreadFrontier ?? "", frontierRateLimit ?? undefined);
+  }
   if (frontierRateLimit !== null) {
     return plain(decide({ prs, pick, claims, localRecovery, frontierRateLimit }, loop, role));
   }
@@ -1371,8 +1417,9 @@ async function probeForClaim(
     return plain(decide({ prs, pick, claims, localRecovery, reasons }, loop, role));
   }
 
-  const { value: open, reason: unreadCensus } = await probeOpenIssues(limits);
+  const { value: open, reason: unreadCensus, throttle } = await probeOpenIssues(limits);
   if (open === null) {
+    failures.frontier = unreadOf(trackerName(), unreadCensus ?? "", throttle);
     const why = `the open-issue census could not be read${because(unreadCensus)}`;
     return plain({ work: false, undetermined: true, why });
   }
@@ -1465,6 +1512,10 @@ export interface CoderPollDeps {
  */
 export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promise<PollAnswer> {
   let throttledStreak = 0;
+
+  /** What the dry run could not read (#634). Never the claim run: a poll that got that far read its source. */
+  const unreadIn = (probed: Verdict): { unread?: Unread } =>
+    "undetermined" in probed && probed.unread !== undefined ? { unread: probed.unread } : {};
 
   /**
    * One step a role's gate adds before a probe. Best-effort by contract: the
@@ -1566,7 +1617,7 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
     const verdict = decision === "hold" && held !== null ? holdingVerdict(probed, held) : polled;
     const throttled = "rateLimited" in verdict && verdict.rateLimited === true;
     throttledStreak = throttled ? throttledStreak + 1 : 0;
-    if (!throttled) return { kind: "idle", reason: verdict.why };
+    if (!throttled) return { kind: "idle", reason: verdict.why, ...unreadIn(probed) };
     const waitSeconds = rateLimitWaitSeconds(
       {
         streak: throttledStreak,
@@ -1576,7 +1627,7 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
       },
       deps.random,
     );
-    return { kind: "idle", reason: verdict.why, waitSeconds };
+    return { kind: "idle", reason: verdict.why, waitSeconds, ...unreadIn(probed) };
   };
 
   return (context) => (context.once ? once() : blocking(context));

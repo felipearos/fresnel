@@ -44,6 +44,8 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { buildkiteCancelReader } from "../ci/ci-queue-probe";
+import { unreadOf } from "../frontier/github-rate-limit";
+import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
 import { gateMain, pollSeconds, realWorld, type PollAnswer } from "../loop/gate-runner";
 import { push, type PushInput } from "../loop/push-notification";
 import { projectRoot } from "../loop/paths";
@@ -91,6 +93,8 @@ import {
 export interface Verdict {
   work: boolean;
   why: string;
+  /** What could not be read, for the blind-gate alert (#634). */
+  unread?: Unread;
 }
 
 export interface PollDeps {
@@ -199,7 +203,8 @@ export async function poll(deps: PollDeps): Promise<Verdict> {
     // again. Nothing that is read here would be acted on, so nothing is read.
     if (deps.rules.enabled === false) return { work: false, why: DISABLED_WHY };
     const now = deps.now();
-    const idle = await openDue(deps, now);
+    const { why: idle, unread } = await openDue(deps, now);
+    const blind = unread === undefined ? {} : { unread };
     // Before the hand-over, so a watch is announced the poll it opens and a
     // decided one is settled the poll after; a report that fails is a note,
     // never a reason to hold back a due check-in.
@@ -209,25 +214,30 @@ export async function poll(deps: PollDeps): Promise<Verdict> {
     const handed = await handOver(deps);
     // The work line is the case `ralph.sh` hands the session and `parseCase` reads back: nothing may follow it.
     if (handed.kind === "work") return { work: true, why: handed.why };
-    if (handed.kind === "failed") return { work: false, why: oneLine([handed.why, ...reports].join("; ")) };
-    return { work: false, why: oneLine([idle, ...reports, ...handed.notes].join("; ")) };
+    if (handed.kind === "failed") return { work: false, why: oneLine([handed.why, ...reports].join("; ")), ...blind };
+    return { work: false, why: oneLine([idle, ...reports, ...handed.notes].join("; ")), ...blind };
   } catch (error) {
-    return { work: false, why: `the poll failed: ${firstLine((error as Error)?.message ?? String(error))}` };
+    const detail = (error as Error)?.message ?? String(error);
+    return { work: false, why: `the poll failed: ${firstLine(detail)}`, unread: unreadOf(UNNAMED_SOURCE, detail) };
   }
 }
+
+const DEPLOY_SOURCE = "the deploy source";
 
 /**
  * Open watches for the merged PRs whose deploy landed, and answer the idle
  * reason. A failure here is only that reason: the check-ins already in the
  * store are handed over regardless, since Sentry is all they need.
  */
-async function openDue(deps: PollDeps, now: Date): Promise<string> {
+async function openDue(deps: PollDeps, now: Date): Promise<{ why: string; unread?: Unread }> {
   const { rules } = deps;
-  if (deps.landed.read === null) return deps.landed.why;
+  if (deps.landed.read === null) {
+    return { why: deps.landed.why, unread: unreadOf(DEPLOY_SOURCE, deps.landed.why) };
+  }
   const read = deps.landed.read;
 
   const listed = await listMerged(deps.gh, deps.baseBranch, new Date(now.getTime() - rules.windowHours * 3_600_000));
-  if (!listed.ok) return listed.why;
+  if (!listed.ok) return { why: listed.why, unread: unreadOf("GitHub", listed.why) };
 
   const qualified: Qualified[] = [];
   const skipped: string[] = [];
@@ -245,9 +255,14 @@ async function openDue(deps: PollDeps, now: Date): Promise<string> {
   const candidates: WatchCandidate[] = [];
   const pending: Qualified[] = [];
   const unavailable: string[] = [];
+  // The deploy source itself failed, rather than one merge it cannot place.
+  let unread: Unread | undefined;
+  let answered = false;
   const unchained: string[] = [];
   for (const q of fresh) {
     const deploy = await read(q.mergeCommit, q.mergedAt);
+    if (deploy.kind !== "unavailable") answered = true;
+    else if (deploy.unplaced !== true) unread = unreadOf(DEPLOY_SOURCE, deploy.why);
     if (deploy.kind === "landed") {
       const chain = await chainOf(deps, q.ticket, rules.mode);
       if ("why" in chain) {
@@ -267,7 +282,7 @@ async function openDue(deps: PollDeps, now: Date): Promise<string> {
     try {
       opened = await withStore(deps.storePath, (store) => openWatches(store, candidates, rules.checkIns, now));
     } catch (error) {
-      return `could not open watches: ${firstLine((error as Error)?.message ?? String(error))}`;
+      return { why: `could not open watches: ${firstLine((error as Error)?.message ?? String(error))}` };
     }
   }
 
@@ -286,7 +301,7 @@ async function openDue(deps: PollDeps, now: Date): Promise<string> {
       : `nothing merged in the last ${rules.windowHours}h qualifies`;
     parts.push(skipped.length === 0 ? why : `${why} (${skipped.length} skipped: ${named}${more})`);
   }
-  return parts.join("; ");
+  return { why: parts.join("; "), ...(answered || unread === undefined ? {} : { unread }) };
 }
 
 /**
@@ -541,7 +556,7 @@ export const DEFAULT_POLL_SECONDS = roleDescriptor("verifier").pollSeconds;
  * with no fields, rather than losing it.
  */
 export function answerOf(verdict: Verdict): PollAnswer {
-  if (!verdict.work) return { kind: "idle", reason: verdict.why };
+  if (!verdict.work) return { kind: "idle", reason: verdict.why, ...(verdict.unread === undefined ? {} : { unread: verdict.unread }) };
   const parsed = parseCase(verdict.why);
   if (parsed === null) return { kind: "work", case: verdict.why };
   return {

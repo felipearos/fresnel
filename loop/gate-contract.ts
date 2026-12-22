@@ -97,6 +97,8 @@ export function gateContract(setup: GateContractSetup): void {
   const gateEnv = (root: string, extra: Record<string, string>): NodeJS.ProcessEnv => ({
     PATH: process.env.PATH ?? "",
     HOME: process.env.HOME ?? root,
+    // The suite's scratch one: a gate records an unreadable poll per host (#634).
+    ...(process.env.XDG_STATE_HOME === undefined ? {} : { XDG_STATE_HOME: process.env.XDG_STATE_HOME }),
     RALPH_PROJECT: root,
     ...setup.env?.(root),
     ...extra,

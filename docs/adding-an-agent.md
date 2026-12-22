@@ -310,7 +310,8 @@ refused is withheld by `ralph.sh`, and with no token the gate logs
 <time> — waiting 300s …` on every poll, all night (`--once` prints it as
 `nothing to do — no Sentry token — …`; a PostHog sentinel says `no PostHog
 token — RALPH_SENTINEL_POSTHOG_TOKEN is not set`), so read `loop.stdout` after
-the start.
+the start. After an hour of it the gate pushes one `gate-blind` alert
+(docs/operations.md, "The gate runner").
 A token the secrets manager could not hand over at startup (a keyring still
 locked at boot) is not final, unlike one that is absent or that its check
 refused. The supervisor reads it again before each gate poll and each
@@ -626,7 +627,8 @@ bun install
   for PostHog)
   ([A sentinel's prerequisites](#a-sentinels-prerequisites)); preflight does
   not check it, so a missing or refused token shows only as the gate's
-  `no Sentry token` (or `no PostHog token`) line on every poll.
+  `no Sentry token` (or `no PostHog token`) line on every poll, and as one
+  `gate-blind` alert after an hour.
 
 ## 11. Preflight and frontier gate, by hand
 
@@ -656,7 +658,11 @@ needs (`formatDuration`, `supervisorPidFrom`, …) is imported from
 `loop/gate-runner.ts`, never from another role's gate
 (`loop/gate-imports.test.ts` reads the new role's `intakeGate` from
 `roles/roles.ts` and fails otherwise, #326). Its test file runs the shared gate
-contract suite (`loop/gate-contract.ts`) against it. It reports its outcome
+contract suite (`loop/gate-contract.ts`) against it. An idle answer to a poll
+that could not read its source says so in `unread` (`unreadOf` in
+`frontier/github-rate-limit.ts` builds it, `"not-asked"` is a poll that made no
+read): without it the runner takes the source as read, and the operator is
+never told that the gate is blind (#634). It reports its outcome
 through the runner: given `RALPH_GATE_OUTCOME_FILE`, the runner writes the
 outcome as fields, and a poll's work answer describes its work in them (the
 ticket, the claim, the PR to watch, whether the loop holds it, and intake

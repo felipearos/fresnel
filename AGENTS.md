@@ -65,6 +65,8 @@ folder by what it does; tests sit beside their sources.
   triager's wrapping the coder's is the one exception),
   `probe-run.ts` (one bounded command a gate asks, and a safe one-line reason
   when it fails, #633),
+  `gate-blind.ts` (which loops of the host cannot read what their gate polls,
+  and the one alert that is owed for it, #634),
   `loop-state.ts`, `observe.ts`, `timeline.ts`, `speed.ts` (the
   claim-to-hand-off ledger, #578), `push-notification.ts`, `inspect.sh`.
   Durable state the dashboard reads over a process boundary.
