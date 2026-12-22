@@ -3741,8 +3741,9 @@ you. Preflight validates the project config first, then distinguishes denied
 access (repair the reported prerequisite) from unavailable services (wait and
 recheck). When `gh auth status` fails without saying which (it calls the token
 invalid when GitHub is merely unreachable, as right after a boot), preflight
-asks `gh api rate_limit` and goes by that answer: a refused login is denied, a
-failed connection, a timeout, a 5xx or a rate limit is waited out. Doppler is read the other way round from GitHub: a failed
+asks the API itself and goes by that answer: a refused or missing login is
+denied; a failed connection, a timeout, a 5xx or a rate limit is waited out.
+Doppler is read the other way round from GitHub: a failed
 `doppler secrets` read is denied only when its output names an authentication,
 setup or scope problem, and is waited out otherwise, with Doppler's own words
 in the reason. A wait that outlasts `RALPH_PREFLIGHT_ALERT_SECONDS` (default

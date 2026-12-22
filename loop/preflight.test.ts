@@ -144,7 +144,7 @@ function fakes(options: { omit?: string[] } = {}): Fakes {
     '  [ -n "${FAKE_GH_AUTH_HANG:-}" ] && { while :; do :; done; }',
     "  exit 0",
     "fi",
-    'if [ "$1 $2" = "api rate_limit" ]; then',
+    'if [ "$1 $2" = "api graphql" ]; then',
     '  [ -n "${FAKE_GH_API_ERROR:-}" ] && { printf \'%s\\n\' "$FAKE_GH_API_ERROR" >&2; exit 1; }',
     '  [ -n "${FAKE_GH_API_HANG:-}" ] && { while :; do :; done; }',
     "  exit 0",
@@ -201,7 +201,7 @@ const TOKEN_INVALID = [
 ].join("\n");
 
 /** The request that tells those two apart. */
-const LOGIN_REQUEST = "gh api rate_limit --silent";
+const LOGIN_REQUEST = "gh api graphql --silent -f query={rateLimit{remaining}}";
 
 /** A repository whose labels this token may read but not create. */
 const CREATE_REFUSED = { FAKE_GH_LABEL_CREATE_ERROR: "HTTP 403: Resource not accessible by integration" };
@@ -336,11 +336,16 @@ describe("telling a denial from an outage", () => {
     "error connecting to api.github.com",
     "dial tcp: lookup api.github.com: no such host (EAI_AGAIN)",
     // Go's own wording, as `gh api` prints it, with nothing else to match on.
-    'Get "https://api.github.com/rate_limit": dial tcp: lookup api.github.com: no such host',
-    'Get "https://api.github.com/rate_limit": dial tcp: lookup api.github.com on 127.0.0.53:53: server misbehaving',
+    "dial tcp: lookup api.github.com: no such host",
+    "dial tcp: lookup api.github.com on 127.0.0.53:53: server misbehaving",
+    // No HTTP answer at all: the request's own prefix says so, not the cause.
+    'Post "https://api.github.com/graphql": dial tcp 192.0.2.1:443: connect: no route to host',
+    'Get "https://api.github.com/repos/acme/app/labels": EOF',
+    'Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: certificate has expired or is not yet valid',
     "HTTP 503: Service Unavailable",
     "gh: HTTP 500",
     "gh: HTTP 429",
+    "Too Many Requests",
     "You have exceeded a secondary rate limit. Please wait a few minutes",
     "connection refused",
   ])("reads %s as unavailable", (output) => {
@@ -351,6 +356,7 @@ describe("telling a denial from an outage", () => {
     "You are not logged into any GitHub hosts. To log in, run: gh auth login",
     "Doppler Error: you must specify a project",
     "HTTP 401: Bad credentials",
+    "HTTP 404: Not Found (https://api.github.com/graphql)",
   ])("reads %s as denied", (output) => {
     expect(classifyFailure(output)).toBe("denied");
   });
@@ -504,7 +510,7 @@ describe("the preflight end to end", () => {
     // config so no project's repo is spelled here (house rule 5).
     const actionsProbe = `gh api repos/${LOGGD_CONFIG.repo}/actions/runs?per_page=1`.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
     const reads = new RegExp(
-      `^(gh auth status|gh api rate_limit --silent|gh label list --limit \\d+ --json name|${actionsProbe}|doppler secrets --only-names --json -p loggd-web -c dev|git rev-parse( --verify --quiet origin\\/main| --git-dir))$`,
+      `^(gh auth status|gh api graphql --silent -f query=\\{rateLimit\\{remaining\\}\\}|gh label list --limit \\d+ --json name|${actionsProbe}|doppler secrets --only-names --json -p loggd-web -c dev|git rev-parse( --verify --quiet origin\\/main| --git-dir))$`,
     );
 
     const ready = fakes();
@@ -601,8 +607,9 @@ describe("the preflight end to end", () => {
   });
 
   it.each([
-    'Get "https://api.github.com/rate_limit": dial tcp 192.0.2.1:443: connect: connection refused',
-    'Get "https://api.github.com/rate_limit": dial tcp: lookup api.github.com on 127.0.0.53:53: server misbehaving',
+    'Post "https://api.github.com/graphql": dial tcp 192.0.2.1:443: connect: connection refused',
+    'Post "https://api.github.com/graphql": dial tcp 192.0.2.1:443: connect: no route to host',
+    'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com on 127.0.0.53:53: server misbehaving',
     "gh: HTTP 502",
     "gh: API rate limit exceeded for user ID 1. (HTTP 403)",
   ])("waits when the token reads as invalid only because the API answers %s", (error) => {
@@ -616,6 +623,18 @@ describe("the preflight end to end", () => {
 
   it("refuses a token the API itself refuses", () => {
     const run = runPreflight(fakes(), { FAKE_GH_AUTH_ERROR: TOKEN_INVALID, FAKE_GH_API_ERROR: "gh: Bad credentials (HTTP 401)" });
+
+    expect(run.status).toBe(1);
+    expect(check(run, "github-credentials")!.outcome).toMatchObject({ status: "denied", remedy: "gh auth login" });
+  });
+
+  it("refuses an account whose token cannot be read, though GitHub words that as a rate limit", () => {
+    // `gh` then sends no token, and this is what GitHub answers an anonymous query.
+    const run = runPreflight(fakes(), {
+      FAKE_GH_AUTH_ERROR: TOKEN_INVALID,
+      FAKE_GH_API_ERROR:
+        "gh: API rate limit exceeded for 192.0.2.7. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.) (HTTP 403)",
+    });
 
     expect(run.status).toBe(1);
     expect(check(run, "github-credentials")!.outcome).toMatchObject({ status: "denied", remedy: "gh auth login" });
