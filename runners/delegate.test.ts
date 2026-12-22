@@ -536,7 +536,8 @@ describe('the claude temp root', () => {
 
 /**
  * A runner account's usage limit (#78). The call that hits it exits 4 and
- * marks the account for an hour; delegations in that hour degrade (exit 2)
+ * marks the account until the reset it names, or for an hour (#631);
+ * delegations while the mark lasts degrade (exit 2)
  * at the preflight without starting the runner. The mark is per runner
  * ACCOUNT: another account of the same runner still runs.
  */
@@ -545,7 +546,7 @@ describe('a runner usage limit', () => {
   const inMinutes = (minutes: number): string => new Date(Date.now() + minutes * 60_000).toISOString();
   const done = JSON.stringify({ type: 'text', part: { text: 'Done.' } });
 
-  it('marks the runner for an hour when the runner itself reports the limit', () => {
+  it('marks the runner for an hour when the runner reports the limit and no reset time', () => {
     const file = limitFile();
     const before = Date.now();
     const run = delegate(
@@ -563,6 +564,35 @@ describe('a runner usage limit', () => {
     const until = Date.parse(store.opencode!.until);
     expect(until).toBeGreaterThanOrEqual(before + 55 * 60_000);
     expect(until).toBeLessThanOrEqual(before + 65 * 60_000);
+  });
+
+  it('degrades until the reset time the runner names', () => {
+    // About ten days from the real clock, in local time, as Codex prints it.
+    const reset = new Date(Date.now() + 10 * 24 * 60 * 60_000);
+    const day = reset.getDate();
+    const suffix = day >= 11 && day <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][day % 10] ?? 'th');
+    const month = reset.toLocaleString('en-US', { month: 'short' });
+    const time = `${reset.getHours() % 12 || 12}:${String(reset.getMinutes()).padStart(2, '0')} ${reset.getHours() < 12 ? 'AM' : 'PM'}`;
+    const message =
+      'You’ve hit your usage limit. Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus), ' +
+      `or try again at ${month} ${day}${suffix}, ${reset.getFullYear()} ${time}.`;
+    const file = limitFile();
+    const marker = join(dir('delegate-limit-marker-'), 'ran');
+    const bin = fakeOpencode([JSON.stringify({ type: 'error', error: { message } })], undefined, { exitCode: 1, execMarker: marker });
+
+    const first = delegate(bin, { RALPH_RUNNER_LIMIT_FILE: file });
+    expect(first.status).toBe(4);
+    const { until } = (JSON.parse(readFileSync(file, 'utf8')) as Record<string, { until: string }>).opencode!;
+    // Nine days, not ten: the sentence has no seconds, and the host's zone may
+    // change its clocks in between.
+    expect(Date.parse(until)).toBeGreaterThanOrEqual(Date.now() + 9 * 24 * 60 * 60_000);
+    expect(first.stderr).toContain(until);
+    expect(readFileSync(marker, 'utf8')).toBe('run\n');
+
+    const second = delegate(bin, { RALPH_RUNNER_LIMIT_FILE: file });
+    expect(second.status).toBe(2);
+    expect(second.stderr).toContain(`delegate: opencode usage limit until ${until}`);
+    expect(readFileSync(marker, 'utf8')).toBe('run\n');
   });
 
   it('writes no mark for a run that finished, whatever it said', () => {

@@ -101,7 +101,7 @@ folder by what it does; tests sit beside their sources.
   `opencode-run.sh`, the stream renderers, `claude-account.ts` (which Claude
   account a loop runs on, and what a spent limit does), `runner-limit.ts`
   (the per-host mark of a runner account's usage limit that makes
-  `delegate.sh` exit 2 for an hour, #78), `runner-failure.ts`
+  `delegate.sh` exit 2 until the limit resets, #78, #631), `runner-failure.ts`
   with `runner-signals.json`, and the permission rails
   (`claude-executor-settings.json`, `claude-orchestrator-settings.json`).
 - `usage/` — `usage.py` and the usage-limit guards.
