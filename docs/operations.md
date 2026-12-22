@@ -4713,6 +4713,10 @@ is taken off (1). When that fails too the command exits 0, since letting go
 leaves one owner either way: with the label the sweep has the PR, and without
 it the loop's gate offers the PR before new work and it is handed over again.
 
+A queue rule that enqueues green PRs by itself can take the PR between two polls
+of the CI wait. The wait then ends `green`, so the session still gets its turn
+to hand the PR over; without the hand-off it waits on for the merge.
+
 From there `merge-handoff.ts sweep` has it. Every supervisor runs it before it
 asks its gate, and the coder's and the pr-medic's gates run it while they wait,
 at most once per `RALPH_MERGE_HANDOFF_SWEEP_SECONDS` (120) for the whole clone.
