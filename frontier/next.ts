@@ -248,7 +248,12 @@ export async function materialise(
   return { dir, file: join(dir, PAYLOAD) };
 }
 
-function run(file: string, args: string[], cwd: string): Promise<number> {
+/**
+ * Run the payload to its end. A SIGTERM is handed to it and its close waited
+ * for: dying alone would leave an orphan that can still claim a ticket nobody
+ * works, and would skip the caller's removal of the temp copy.
+ */
+export function run(file: string, args: string[], cwd: string): Promise<number> {
   return new Promise((resolve) => {
     // The project is the cwd AND the environment's RALPH_PROJECT, so a pinned
     // payload running out of a temp directory still resolves the project (and
@@ -260,7 +265,14 @@ function run(file: string, args: string[], cwd: string): Promise<number> {
       // since a pinned copy's own location is a temp directory.
       env: { ...process.env, RALPH_PROJECT: cwd, RALPH_HOME: process.env.RALPH_HOME?.trim() || RALPH_HOME },
     });
-    child.on("close", (code, signal) => resolve(exitCodeFor(code, signal)));
+    const forward = (): void => {
+      child.kill("SIGTERM");
+    };
+    process.on("SIGTERM", forward);
+    child.on("close", (code, signal) => {
+      process.off("SIGTERM", forward);
+      resolve(exitCodeFor(code, signal));
+    });
   });
 }
 
