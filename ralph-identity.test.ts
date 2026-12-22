@@ -7,8 +7,8 @@
  * its header says what these suites guard and how.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HARNESS, writeExecutable, FIXTURE_CONFIG, scratchWorktree, type Run, supervisorEnvironment, runSupervisor, gateCalls, gateAnswer, workAnswer } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
@@ -1365,6 +1365,173 @@ describe('loop identity', () => {
     expect(run.argv).toContain('git clean -fd');
     // And a human hears about it: a role breaking its own fence is worth an eye.
     expect(run.argv.some((line) => line.includes('push-notification.ts push --kind role-invariant'))).toBe(true);
+  });
+
+  /**
+   * `withRole('triager')` over a REAL repository, for what the fake `git` has
+   * only canned answers to: whether HEAD is behind the base or beside it, and
+   * where it ends up. `session` is shell the session runs in the worktree
+   * before it answers.
+   */
+  const inRealRepo = (session: string) => {
+    const work = withRole('triager');
+    const scratch = dirname(work.root);
+    const origin = join(scratch, 'origin.git');
+    const other = join(scratch, 'other-loop');
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    // The only config git reads here, so the host's (signing, hooks) cannot.
+    const gitConfig = join(scratch, 'gitconfig');
+    writeFileSync(gitConfig, '[user]\n\tname = Test\n\temail = test@example.org\n[init]\n\tdefaultBranch = main\n');
+    writeExecutable(join(scratch, 'real-git'), [
+      '#!/bin/sh',
+      'unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR',
+      `export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=${JSON.stringify(gitConfig)}`,
+      `exec ${JSON.stringify(realGit)} "$@"`,
+    ]);
+    const git = (cwd: string, ...args: string[]): string => {
+      const result = spawnSync(join(scratch, 'real-git'), args, { cwd, encoding: 'utf8' });
+      if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
+      return result.stdout.trim();
+    };
+
+    git(scratch, 'init', '--quiet', '--bare', origin);
+    git(work.root, 'init', '--quiet');
+    // Only `src/` is the project's: the fixture keeps its own files (argv.log,
+    // `.ralph/`, its counters) in this directory, and the tree must start clean.
+    writeFileSync(join(work.root, '.git', 'info', 'exclude'), '/*\n!/src/\n');
+    mkdirSync(join(work.root, 'src'));
+    writeFileSync(join(work.root, 'src', 'app.ts'), 'original\n');
+    git(work.root, 'add', '-A');
+    git(work.root, 'commit', '--quiet', '-m', 'start');
+    git(work.root, 'remote', 'add', 'origin', origin);
+    git(work.root, 'push', '--quiet', 'origin', 'main');
+    git(work.root, 'switch', '--quiet', '--detach', 'origin/main');
+    git(work.root, 'branch', '--quiet', '-D', 'main');
+    git(scratch, 'clone', '--quiet', origin, other);
+    const start = git(work.root, 'rev-parse', 'HEAD');
+
+    writeExecutable(join(work.bin, 'git'), [
+      '#!/bin/sh',
+      `printf 'git %s\\n' "$*" >> ${JSON.stringify(join(work.root, 'argv.log'))}`,
+      // The scratch harness is no repository, so its freshness check is skipped.
+      `[ "$1 $2" = ${JSON.stringify(`-C ${work.home}`)} ] && exit 128`,
+      '[ -n "${FAKE_ANCESTRY_FAILS:-}" ] && [ "$1 $2" = "merge-base --is-ancestor" ] && exit 128',
+      '[ -n "${FAKE_SWITCH_FAILS:-}" ] && [ "$1" = switch ] && exit 1',
+      `exec ${JSON.stringify(join(scratch, 'real-git'))} "$@"`,
+    ]);
+    renameSync(join(work.bin, 'claude'), join(work.bin, 'claude-answer'));
+    writeExecutable(join(work.bin, 'claude'), [
+      '#!/bin/sh',
+      // A step that fails ends the session with no sigil, so the run's status
+      // says so rather than the test passing over a violation never made.
+      `( set -e; cd ${JSON.stringify(work.root)}`,
+      session,
+      // Another loop merges, and its fetch moves the ref this worktree shares.
+      `cd ${JSON.stringify(other)}; echo moved > src/moved.ts; git add -A; git commit --quiet -m moved; git push --quiet origin main`,
+      `cd ${JSON.stringify(work.root)}; git fetch --quiet origin`,
+      ') >&2',
+      // Not `( … ) || exit`: the left side of `||` runs with `set -e` ignored.
+      '[ $? -eq 0 ] || exit 97',
+      `exec ${JSON.stringify(join(work.bin, 'claude-answer'))} "$@"`,
+    ]);
+
+    const supervise = (env: Record<string, string> = {}) => {
+      const run = runSupervisor(work, ['1'], { RALPH_LOOP_NAME: 'tria', FAKE_SIGIL: '<ralph>DONE</ralph>', ...env });
+      const logs = join(work.root, '.ralph', 'logs');
+      return {
+        run,
+        head: git(work.root, 'rev-parse', 'HEAD'),
+        base: git(work.root, 'rev-parse', 'origin/main'),
+        branch: git(work.root, 'branch', '--show-current'),
+        dirty: git(work.root, 'status', '--porcelain'),
+        patches: readdirSync(logs)
+          .filter((f) => f.startsWith('triager-violation-'))
+          .map((f) => readFileSync(join(logs, f), 'utf8')),
+        event: run.argv.some((line) => line.includes('--event role-invariant')),
+        push: run.argv.some((line) => line.includes('push --kind role-invariant')),
+      };
+    };
+    return { start, supervise, git: (...args: string[]) => git(work.root, ...args) };
+  };
+
+  it('moves a clean, detached HEAD forward without a word when only the base moved (#628)', () => {
+    const repo = inRealRepo('');
+    const after = repo.supervise();
+
+    expect(after.run.status).toBe(0);
+    expect(after.base).not.toBe(repo.start);
+    expect(after.head).toBe(after.base);
+    expect(after.branch).toBe('');
+    expect(after.dirty).toBe('');
+    expect(after.patches).toEqual([]);
+    expect(after.event).toBe(false);
+    expect(after.push).toBe(false);
+    expect(after.run.stdout).not.toContain('restored the checkout');
+  });
+
+  it('carries on in silence when that move does not take', () => {
+    const repo = inRealRepo('');
+    const after = repo.supervise({ FAKE_SWITCH_FAILS: '1' });
+
+    expect(after.run.status).toBe(0);
+    expect(after.base).not.toBe(repo.start);
+    expect(after.head).toBe(repo.start);
+    expect(after.patches).toEqual([]);
+    expect(after.event).toBe(false);
+    expect(after.push).toBe(false);
+  });
+
+  // `why` is the whole reason: a dirty tree on an older base says only that,
+  // and never "left HEAD at" as well.
+  it.each([
+    { left: 'a tracked edit', session: 'echo edited > src/app.ts', why: /left the worktree dirty/, work: '+edited' },
+    { left: 'an untracked file', session: 'echo stray > src/stray.ts', why: /left the worktree dirty/, work: '+stray' },
+    {
+      left: 'a branch with a commit',
+      session: 'git switch --quiet -c tria/140-x; echo branched > src/branch.ts; git add -A; git commit --quiet -m branched',
+      why: /left the checkout on tria\/140-x/,
+      work: '+branched',
+      branch: { name: 'tria/140-x', file: 'src/branch.ts', content: 'branched' },
+    },
+    {
+      left: 'a branch with nothing on it',
+      session: 'git switch --quiet -c tria/140-x',
+      why: /left the checkout on tria\/140-x/,
+      branch: { name: 'tria/140-x', file: 'src/app.ts', content: 'original' },
+    },
+    {
+      left: 'a detached commit the base lacks',
+      session: 'echo committed > src/own.ts; git add -A; git commit --quiet -m own',
+      why: /left HEAD at [0-9a-f]{12} rather than origin\/main/,
+      work: '+committed',
+    },
+  ])('still reports and restores $left when the base moved too', ({ session, why, work, branch }) => {
+    const repo = inRealRepo(session);
+    const after = repo.supervise();
+
+    expect(after.run.status).toBe(0);
+    expect(after.run.stdout).toMatch(new RegExp(`the triager ${why.source} — saved \\S+ and restored the checkout`));
+    expect(after.patches).toHaveLength(1);
+    if (work) expect(after.patches[0]).toContain(work);
+    expect(after.event).toBe(true);
+    expect(after.push).toBe(true);
+    expect(after.base).not.toBe(repo.start);
+    expect(after.head).toBe(after.base);
+    expect(after.branch).toBe('');
+    expect(after.dirty).toBe('');
+    if (branch) expect(repo.git('show', `${branch.name}:${branch.file}`)).toBe(branch.content);
+  });
+
+  it('counts an ancestry it cannot read as the violation it always was', () => {
+    const repo = inRealRepo('');
+    const after = repo.supervise({ FAKE_ANCESTRY_FAILS: '1' });
+
+    expect(after.run.status).toBe(0);
+    expect(after.run.stdout).toContain(`left HEAD at ${repo.start.slice(0, 12)} rather than origin/main`);
+    expect(after.patches).toHaveLength(1);
+    expect(after.event).toBe(true);
+    expect(after.push).toBe(true);
+    expect(after.head).toBe(after.base);
   });
 
   it("reads being left on a branch as a violation too, and leaves a role with no invariant alone", () => {
