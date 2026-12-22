@@ -18,7 +18,10 @@
  *   every snapshot write re-checks the lease in the same statement.
  * - **Heartbeat**, every 15 s whatever the mode: renew the lease and report
  *   `schema`, `local`, `wake`, `controls` and `hot`, then read `ralph.viewer`
- *   as the fallback for a missed `viewer` wake-up.
+ *   as the fallback for a missed `viewer` wake-up. It runs beside a read or a
+ *   push, never two at once: a local read may outlast the lease, and a renewal
+ *   that waited for it would lose the lease and the read with it. A read the
+ *   lease did not survive is dropped whole, even if the lease is back.
  * - **Snapshots**, on a per-key cadence that is fast for a hot project and
  *   slow for an idle one, never sooner than twice the key's last read time
  *   after the previous read. Only keys whose hash moved are written.
@@ -255,7 +258,11 @@ export interface BridgeState {
 
 export interface Bridge {
   readonly instance: string;
-  /** One step: heartbeat when due, then whatever reads and pushes are due. */
+  /**
+   * One step: heartbeat when due, then whatever reads and pushes are due.
+   * While an earlier tick still runs, only the heartbeat, so a slow read
+   * cannot let the lease run out. Never throws; nothing after `release`.
+   */
   tick(): Promise<void>;
   /** The callbacks to hand `startWake`. */
   readonly wake: Pick<WakeOptions, "onCommand" | "onViewer" | "onSweep" | "onStatus">;
@@ -264,7 +271,10 @@ export interface Bridge {
   /** Make a project hot: as a viewer (with a full push at once) or for attention. */
   markHot(project: string, why: "viewer" | "attention"): void;
   state(): BridgeState;
-  /** Give up the lease, if held. */
+  /**
+   * Stop for good and give up the lease, if held. Waits for a beat in flight,
+   * which could otherwise retake the lease after it was given up.
+   */
   release(): Promise<void>;
 }
 
@@ -335,6 +345,15 @@ export function createBridge(options: BridgeOptions): Bridge {
   let wakeProblem: string | null = null;
   let relay: RelayHooks | null = null;
   let busy = false;
+  let stopped = false;
+  /** The heartbeat in flight, so there is never a second. */
+  let beating: Promise<boolean> | null = null;
+  /**
+   * Moves whenever a held lease is dropped. A read that began in an older
+   * epoch may be older than what another bridge has written since, so it is
+   * worth nothing even when the lease is back; `leased` alone cannot tell.
+   */
+  let epoch = 0;
   /** Every project wants a full push: on start, on reconnect, on regaining the lease or the dashboard. */
   let fullAll = true;
   const fullProjects = new Set<string>();
@@ -377,7 +396,7 @@ export function createBridge(options: BridgeOptions): Bridge {
   /** Hold a stream open for exactly the hot projects, and only while the bridge is reading at all. */
   const reconcileStreams = (): void => {
     const at = now();
-    const reading = connected && leased && localStatus === "ok";
+    const reading = !stopped && connected && leased && localStatus === "ok";
     const wanted = reading ? projects.filter((project) => hotUntil(project, at) !== null) : [];
     streams.want(wanted);
     // A mark left by a project that cooled would make its next hot spell read at once for nothing.
@@ -403,13 +422,21 @@ export function createBridge(options: BridgeOptions): Bridge {
     if (was <= now()) fullProjects.add(project);
   };
 
+  const dropLease = (): void => {
+    if (!leased) return;
+    leased = false;
+    epoch += 1;
+  };
+
   /** A store that was not reached: drop everything until the backoff runs out. */
   const unreachable = (error: unknown): void => {
+    // A beat and a push that fail together are one outage, not two attempts.
+    if (!connected && now() < backoffUntil) return;
     const delay = backoffDelay(attempt, random);
     attempt += 1;
     if (connected) log(`store unreachable, backing off: ${error instanceof Error ? error.message : String(error)}`);
     connected = false;
-    leased = false;
+    dropLease();
     backoffUntil = now() + delay;
   };
 
@@ -441,7 +468,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       // Reached and refused (read-only over quota, say): no lease, and no
       // retry before the next beat is due.
       log(`heartbeat rejected: ${error instanceof Error ? error.message : String(error)}`);
-      leased = false;
+      dropLease();
       backoffUntil = nextBeat = at + timings.heartbeatMs;
       return false;
     }
@@ -462,6 +489,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       fullAll = true;
     } else if (!holds && leased) {
       log("lost the lease to another bridge; pushing nothing");
+      dropLease();
     }
     leased = holds;
     nextBeat = at + timings.heartbeatMs;
@@ -481,6 +509,14 @@ export function createBridge(options: BridgeOptions): Bridge {
     return true;
   };
 
+  const beatDue = (at: number): boolean => at >= backoffUntil && (!connected || at >= nextBeat);
+  const beat = (): Promise<boolean> => {
+    beating ??= heartbeat().finally(() => {
+      beating = null;
+    });
+    return beating;
+  };
+
   const loadStored = async (): Promise<void> => {
     const rows = await store.query<{ project: string; key: string; hash: string | null; problem: string | null }>(SQL.hashes, []);
     stored.clear();
@@ -490,8 +526,8 @@ export function createBridge(options: BridgeOptions): Bridge {
     }
   };
 
-  /** Write what moved. False when the store went away under the push. */
-  const push = async (collected: readonly Collected[]): Promise<boolean> => {
+  /** Write what moved. False when the lease or the store went away since epoch `from`. */
+  const push = async (collected: readonly Collected[], from: number): Promise<boolean> => {
     const bodies = collected.filter(isSnapshot).filter((entry) => entry.changed(stored.get(rowKey(entry.project, entry.key))));
     const tooLarge = collected.filter(
       (entry) => !isSnapshot(entry) && entry.problem === "too-large" && stored.get(rowKey(entry.project, entry.key)) !== TOO_LARGE,
@@ -501,9 +537,11 @@ export function createBridge(options: BridgeOptions): Bridge {
       const hash = isSnapshot(entry) ? entry.hash : null;
       const problem = isSnapshot(entry) ? null : "too-large";
       const rows = await store.query(SQL.push, [instance, rowProject(entry.project), entry.key, body, hash, problem]);
+      // An answer from an older epoch says nothing about the lease held now.
+      if (epoch !== from) return;
       if (rows.length === 0) {
-        if (leased) log("the lease ran out under a push; pushing nothing until it is back");
-        leased = false;
+        log("the lease ran out under a push; pushing nothing until it is back");
+        dropLease();
         return;
       }
       stored.set(rowKey(entry.project, entry.key), hash ?? TOO_LARGE);
@@ -511,23 +549,29 @@ export function createBridge(options: BridgeOptions): Bridge {
     // One batch at a time, at most `PUSH_MAX_BYTES` in flight; a key per statement,
     // so the database refusing one key costs only that key.
     for (const batch of [...pushBatches(bodies), tooLarge]) {
+      if (epoch !== from) return false;
       const results = await Promise.allSettled(batch.map(write));
       for (const [index, result] of results.entries()) {
         if (result.status === "fulfilled") continue;
         if (!isRejected(result.reason)) {
-          unreachable(result.reason);
+          // The store may have been reached again since an older epoch's write.
+          if (epoch === from) unreachable(result.reason);
           return false;
         }
         const entry = batch[index]!;
         log(`store rejected ${rowProject(entry.project)} ${entry.key}, skipped: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
       }
-      if (!leased) return true;
     }
-    return true;
+    return epoch === from;
   };
 
-  /** Fold one collection into the bridge's picture, then push what moved. */
-  const settle = async (result: CollectResult, targets: readonly string[]): Promise<boolean> => {
+  /**
+   * Fold one collection, begun in epoch `from`, into the bridge's picture, then
+   * push what moved. One whose lease was dropped meanwhile leaves no trace: the
+   * full push owed on regaining it reads everything again.
+   */
+  const settle = async (result: CollectResult, targets: readonly string[], from: number): Promise<boolean> => {
+    if (epoch !== from) return false;
     const at = now();
     if (!result.ok) {
       for (const key of targets) reads.set(key, { at, readMs: reads.get(key)?.readMs ?? 0 });
@@ -558,20 +602,22 @@ export function createBridge(options: BridgeOptions): Bridge {
         needs = current;
       }
     }
-    return push(result.snapshots);
+    return push(result.snapshots, from);
   };
 
   /** Read and push every key of the given projects, or of every project. */
   const pushFull = async (only?: readonly string[]): Promise<void> => {
     for (const row of Array.from(dirty)) if (!only || only.includes(row.split("\u0000")[0]!)) dirty.delete(row);
+    // Only the marks this read answers: a beat beside it may find a new viewer,
+    // whose page some of these bodies were read too early for.
+    const answered = only ?? Array.from(fullProjects);
+    const from = epoch;
     const result = await collect({ ...local, ...(only ? { projects: only } : {}) });
-    const ok = await settle(result, []);
-    if (!ok || !connected || !leased) return;
-    if (only) for (const project of only) fullProjects.delete(project);
-    else {
-      fullAll = false;
-      fullProjects.clear();
-    }
+    const ok = await settle(result, [], from);
+    // Still owed when the epoch moved: some of it was never written.
+    if (!ok || epoch !== from) return;
+    for (const project of answered) fullProjects.delete(project);
+    if (!only) fullAll = false;
   };
 
   /** Every target whose cadence has come round. */
@@ -611,17 +657,17 @@ export function createBridge(options: BridgeOptions): Bridge {
     const at = now();
     // Store unreachable: no local reads at all until the backoff runs out.
     if (at < backoffUntil) return;
-    if (!connected || at >= nextBeat) {
-      if (!(await heartbeat())) return;
-    }
-    if (!leased) return;
+    if (beatDue(at) && !(await beat())) return;
+    // Released during that beat: it may hold the lease again, for a moment.
+    if (!leased || stopped) return;
     // A local failure is retried every `localRetryMs`, never on every tick.
     if (localStatus !== "ok" && now() < nextProbe) return;
     if (localStatus === "dashboard-down") {
       // The probe is the project list; back up, everything is pushed afresh.
       // The table's list puts it first, which collect.test.ts pins.
       const probe = targetFor(SNAPSHOT_ROUTES[0]!, null);
-      await settle(await collectTargets([probe], local), [rowKey(null, probe.key)]);
+      const from = epoch;
+      await settle(await collectTargets([probe], local), [rowKey(null, probe.key)], from);
       return;
     }
     if (fullAll) {
@@ -630,7 +676,8 @@ export function createBridge(options: BridgeOptions): Bridge {
     }
     for (const project of Array.from(fullProjects)) {
       await pushFull([project]);
-      if (!connected || !leased) return;
+      // `fullAll`: the lease was lost and regained under the read.
+      if (!connected || !leased || fullAll) return;
     }
     const targets = due(now());
     if (targets.length === 0) return;
@@ -638,7 +685,24 @@ export function createBridge(options: BridgeOptions): Bridge {
     // A mark is spent when its read STARTS: an event that lands while the read
     // is on the wire names a change that read may have missed, so it stays.
     for (const row of rows) dirty.delete(row);
-    await settle(await collectTargets(targets, local), rows);
+    const from = epoch;
+    await settle(await collectTargets(targets, local), rows, from);
+  };
+
+  /** Run a tick's work without ever throwing, then bring the streams in line with what it found. */
+  const guarded = async (work: () => Promise<unknown>): Promise<void> => {
+    try {
+      await work();
+    } catch (error) {
+      log(`tick failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+    }
+    // After every tick, early returns included: a project that cooled, a
+    // lost lease or a down dashboard closes its stream.
+    try {
+      reconcileStreams();
+    } catch (error) {
+      log(`local streams: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
 
   const fire = (callback: (() => void | Promise<void>) | undefined): void => {
@@ -651,22 +715,17 @@ export function createBridge(options: BridgeOptions): Bridge {
   return {
     instance,
     async tick() {
-      if (busy) return;
-      busy = true;
-      try {
-        await step();
-      } catch (error) {
-        log(`tick failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
-      } finally {
-        busy = false;
-        // After every tick, early returns included: a project that cooled, a
-        // lost lease or a down dashboard closes its stream.
-        try {
-          reconcileStreams();
-        } catch (error) {
-          log(`local streams: ${error instanceof Error ? error.message : String(error)}`);
-        }
+      if (stopped) return;
+      if (busy) {
+        if (beating === null && beatDue(now())) await guarded(beat);
+        return;
       }
+      busy = true;
+      await guarded(() =>
+        step().finally(() => {
+          busy = false;
+        }),
+      );
     },
     wake: {
       onCommand: (wake) => fire(relay?.onCommand && (() => relay!.onCommand!(wake))),
@@ -701,9 +760,14 @@ export function createBridge(options: BridgeOptions): Bridge {
       };
     },
     async release() {
+      stopped = true;
       streams.close();
-      if (!leased) return;
-      leased = false;
+      // Dropped before the wait, so a read that answers during it writes nothing.
+      const held = leased;
+      dropLease();
+      await beating?.catch(() => {});
+      if (!held && !leased) return;
+      dropLease();
       await store.query(SQL.release, [instance]).catch(() => {});
     },
   };
