@@ -4350,6 +4350,12 @@ persistence, with the same injected environment available to the redactor as to
 the child. Observability must not gain write/network permissions merely to
 inspect another stage. Do not publish raw credential-bearing logs.
 
+Events are redacted one string or number at a time, so every line of the
+timeline and of a stage's `.jsonl` log stays valid JSON. An event the redactor
+cannot make safe is replaced whole by
+`{"type":"invalid","raw":"[redacted:event]"}`, which the timeline lists as
+`invalid event`, and the renderer goes on to the next one.
+
 ### Token reporting
 
 ```bash
