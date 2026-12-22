@@ -164,8 +164,12 @@ function testStepFixture(failing = "") {
   );
   chmodSync(join(bin, "bun"), 0o755);
   copyFileSync(TEST_STEP, join(fx.repo, ".buildkite", "test.sh"));
+  // On GitHub Actions this suite itself runs inside one part of the work: its
+  // variables must not reach the script under test.
+  const whole = { FRESNEL_CI_PART: "", FRESNEL_CI_SHARD: "" };
   const step = (branch: string, part: NodeJS.ProcessEnv = {}) => {
     const out = fx.run(["bash", ".buildkite/test.sh"], {
+      ...whole,
       ...part,
       PATH: `${bin}:${process.env.PATH}`,
       BUILDKITE_BRANCH: branch,
@@ -181,6 +185,7 @@ function testStepFixture(failing = "") {
   const redRebuild = () => {
     writeFileSync(join(bin, "bun"), readFileSync(join(bin, "bun"), "utf8").replace('[ "$*" = "" ]', '[ "$*" = "run test" ]'));
     return fx.run(["bash", ".buildkite/test.sh"], {
+      ...whole,
       PATH: `${bin}:${process.env.PATH}`,
       BUILDKITE_BRANCH: "main",
       BUILDKITE_REBUILT_FROM_BUILD_ID: "0191-abc",

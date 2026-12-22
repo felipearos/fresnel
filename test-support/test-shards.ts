@@ -10,7 +10,9 @@
  * The seconds are what a file took on GitHub's 4-core runner (the mean of five
  * full runs on 2026-12-22). They need not be exact, and a file missing here
  * counts as one second: a stale figure makes a shard longer, never drops a
- * test. Refresh them when one shard is regularly minutes behind the others.
+ * test. Refresh them when one shard is regularly minutes behind the others, and
+ * leave out a plugin's suites: the core names no plugin
+ * (plugins/plugin-boundary.test.ts).
  */
 import { relative } from "node:path";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
@@ -49,7 +51,6 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "pr-medic/push.test.ts": 14,
   "start.test.ts": 13,
   "loop/controls.test.ts": 12,
-  "plugins/orca/mailbox.test.ts": 11,
   "loop/preflight.test.ts": 10,
   "evals/evals-set-cli.test.ts": 10,
   "dashboard/server.test.ts": 10,
