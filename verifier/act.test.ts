@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import type { CancelReader } from "../ci/ci-queue-probe";
 import type { PushInput } from "../loop/push-notification";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import type { ActDeps } from "./act";
@@ -141,7 +142,7 @@ function fakeGit(conflict = false, empty = false): { git: Git; calls: string[][]
 const CLEAN_STATUS = { state: "OPEN", rollup: [], mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" };
 const run = (name: string, conclusion: string | null): unknown => ({ __typename: "CheckRun", name, status: conclusion === null ? "IN_PROGRESS" : "COMPLETED", conclusion });
 
-function harness(options: { merge?: "loop" | "human"; mergeCommand?: string[] | null; conflict?: boolean; empty?: boolean; world?: Partial<GhWorld>; act?: boolean } = {}) {
+function harness(options: { merge?: "loop" | "human"; mergeCommand?: string[] | null; conflict?: boolean; empty?: boolean; world?: Partial<GhWorld>; act?: boolean; cancelProbe?: CancelReader; language?: "en" | "es" } = {}) {
   const tracker: FakeTracker = createFakeTracker({ issues: [{ number: 10, state: "closed", closedAt: "2026-10-29T09:00:00.000Z" }] });
   const world: GhWorld = { title: "feat: new checkout", body: "Closes #10", existing: [], status: { ...CLEAN_STATUS }, createdBodies: [], ...options.world };
   const g = fakeGh(world);
@@ -155,12 +156,13 @@ function harness(options: { merge?: "loop" | "human"; mergeCommand?: string[] | 
     merge: options.merge ?? "human",
     mergeCommand: options.mergeCommand ?? null,
     requiredChecks: ["ci"],
+    cancelProbe: options.cancelProbe,
   };
   let now = NOW;
   const deps: ReportDeps = {
     tracker,
     push: (input) => void pushes.push(input),
-    language: "en",
+    language: options.language ?? "en",
     now: () => now,
     repo: "felipearos/loggd",
     act: options.act === false ? null : act,
@@ -303,6 +305,86 @@ describe("act mode's revert", () => {
     expect(h.pushes).toHaveLength(1);
     expect(h.reported()).toMatchObject({ revertMerge: "red", settledAt: NOW.toISOString() });
     expect(h.tracker.issues.get(10)!.state).toBe("closed");
+  });
+
+  const cancelledRevert = {
+    merge: "loop" as const,
+    mergeCommand: ["pr", "merge", "{pr}", "--squash"],
+    world: { status: { ...CLEAN_STATUS, rollup: [run("ci", "FAILURE")] } },
+  };
+  const cancelledBuild: CancelReader = async () => ({ build: 41, url: null, replacement: null });
+
+  it("keeps following a revert PR whose build was cancelled, and merges it once a later build is green", async () => {
+    const h = harness({ ...cancelledRevert, cancelProbe: cancelledBuild });
+    const watch = makeWatch();
+    for (let poll = 0; poll < 2; poll += 1) {
+      expect((await h.step(watch)).error).toBeNull();
+      expect(h.reported().settledAt).toBeUndefined();
+      expect(h.reported().revertMerge).toBeUndefined();
+      expect(h.pushes).toEqual([]);
+      expect(merges(h.ghCalls)).toEqual([]);
+    }
+    h.world.status = { ...CLEAN_STATUS, rollup: [run("ci", "SUCCESS")] };
+    expect((await h.step(watch)).error).toBeNull();
+    expect(merges(h.ghCalls)).toEqual([["pr", "merge", "900", "--squash"]]);
+    expect(h.reported().revertMerge).toBe("requested");
+  });
+
+  it("pages once, naming the cancelled build, when the revert PR passes the stale limit", async () => {
+    const h = harness({ ...cancelledRevert, cancelProbe: cancelledBuild });
+    const watch = makeWatch();
+    await h.step(watch);
+    h.setNow(new Date(NOW.getTime() + 25 * 3600 * 1000));
+    for (let poll = 0; poll < 3; poll += 1) expect((await h.step(watch)).error).toBeNull();
+    expect(h.pushes).toHaveLength(1);
+    expect(h.pushes[0]!.body).toContain("CI build 41 was cancelled");
+    expect(h.reported()).toMatchObject({ revertMerge: "stale" });
+    expect(h.reported().settledAt).toBeDefined();
+    expect(merges(h.ghCalls)).toEqual([]);
+    expect(h.tracker.issues.get(10)!.state).toBe("closed");
+  });
+
+  it("names every cancelled build once, in the project's language", async () => {
+    const rollup = ["41", "42", "42"].map((build) => ({ __typename: "StatusContext", context: "ci", state: "FAILURE", targetUrl: build }));
+    const world = { status: { ...CLEAN_STATUS, rollup } };
+    const h = harness({ ...cancelledRevert, world, language: "es", cancelProbe: async (check) => ({ build: Number(check.url), url: null, replacement: null }) });
+    await h.step(makeWatch());
+    h.setNow(new Date(NOW.getTime() + 25 * 3600 * 1000));
+    await h.step(makeWatch());
+    expect(h.pushes[0]!.body).toContain("sus builds de CI 41, 42 fueron cancelados");
+  });
+
+  it("waits out a Buildkite that cannot be read for an hour, then counts the revert as red", async () => {
+    let answer: Awaited<ReturnType<CancelReader>> = "unread";
+    const h = harness({ ...cancelledRevert, cancelProbe: async () => answer });
+    const at = async (minutes: number): Promise<void> => {
+      h.setNow(new Date(NOW.getTime() + minutes * 60_000));
+      expect((await h.step(makeWatch())).error).toBeNull();
+    };
+    await at(0);
+    await at(50);
+    expect(h.pushes).toEqual([]);
+    // An answer in between starts the hour again.
+    answer = { build: 41, url: null, replacement: null };
+    await at(55);
+    expect(h.reported().revertUnreadSince).toBeUndefined();
+    answer = "unread";
+    await at(70);
+    await at(125);
+    expect(h.pushes).toEqual([]);
+    expect(h.reported().settledAt).toBeUndefined();
+    await at(135);
+    expect(h.pushes).toHaveLength(1);
+    expect(h.pushes[0]!.body).toContain("failing required checks");
+    expect(h.reported()).toMatchObject({ revertMerge: "red" });
+  });
+
+  it("still pages and stops at once when the probe says a job failed", async () => {
+    const h = harness({ ...cancelledRevert, cancelProbe: async () => null });
+    expect((await h.step(makeWatch())).error).toBeNull();
+    expect(h.pushes).toHaveLength(1);
+    expect(h.pushes[0]!.body).toContain("failing required checks");
+    expect(h.reported()).toMatchObject({ revertMerge: "red", settledAt: NOW.toISOString() });
   });
 
   it("settles a revert PR closed unmerged with a comment that production still runs the change", async () => {

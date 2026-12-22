@@ -2232,6 +2232,14 @@ export function verifierRules(config: ProjectConfig): VerifierRules | null {
   };
 }
 
+/**
+ * Does the project's verifier open its own reverts, on a project whose CI is
+ * Buildkite? Only then does its gate read a revert's build (#606). `enabled`
+ * is not asked: it turns back on with no restart, and the token is read at one.
+ */
+export const verifierActsOnBuildkite = (config: ProjectConfig): boolean =>
+  verifierRules(config)?.mode === "act" && config.requiredChecks.some((name) => name.startsWith("buildkite/"));
+
 /** A Sentry organization or project slug. */
 const SENTRY_SLUG = /^[a-z0-9_-]+$/;
 

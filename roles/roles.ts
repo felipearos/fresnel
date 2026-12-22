@@ -138,6 +138,7 @@ export const PREFLIGHT_CHECKS = [
   "buildkite-retry",
   "clerk-credentials",
   "verifier-credentials",
+  "verifier-buildkite",
   "github-credentials",
   "loop-labels",
   "clerk-intake-board",
@@ -226,6 +227,14 @@ export const TRIAGE_LABELS = [
 /** Which process a role's secret is exported to. */
 export type SecretTarget = "iteration" | "gate" | "host-lease";
 
+/**
+ * What a project's config must say for a role to ask for a secret at all.
+ *
+ * A name, not a function: this module imports nothing from the harness, so
+ * `roles/role-behaviour.ts` answers it from the project's config.
+ */
+export type SecretCondition = "verifier-acts-on-buildkite";
+
 export interface RoleSecret {
   /** The environment variable, which is also the name read from the secrets scope. */
   name: string;
@@ -249,6 +258,12 @@ export interface RoleSecret {
    * Several is several.
    */
   targets: readonly SecretTarget[];
+  /**
+   * Ask for it only when the project meets this; absent, always. A secret
+   * whose condition does not hold is neither read nor warned about, and is
+   * stripped from the iteration as another role's would be.
+   */
+  when?: SecretCondition;
 }
 
 /**
@@ -937,6 +952,8 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
         { name: "RALPH_VERIFIER_SENTRY_TOKEN", check: "verifier/credentials.ts --check-token sentry", targets: ["gate"] },
         { name: "RALPH_VERIFIER_VERCEL_TOKEN", check: "verifier/credentials.ts --check-token vercel", targets: ["gate"] },
         { name: "RALPH_VERIFIER_NETLIFY_TOKEN", check: "verifier/credentials.ts --check-token netlify", targets: ["gate"] },
+        // Tells a revert's cancelled build from a failed one (#606).
+        { name: "RALPH_BUILDKITE_READ_TOKEN", check: "ci/bk-log.ts --check-token", targets: ["gate"], when: "verifier-acts-on-buildkite" },
       ],
     },
     // `frontier-prerequisites` drops because it takes nothing off the
@@ -944,7 +961,8 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // refuse a loop that never runs it. `buildkite-logs` and `actions-logs`
     // drop too, as the triager's do: it never reads why a CI check is red, so
     // a missing read token would warn on every start of a loggd verifier over
-    // nothing it needs, and train the operator to skip warnings. Its verdict labels are the spec's loop-labels
+    // nothing it needs, and train the operator to skip warnings. The one use it
+    // has for that token, an acting verifier's revert, is `verifier-buildkite`. Its verdict labels are the spec's loop-labels
     // requirement (felipearos/ralph#560): a ticket it follows is marked with
     // one of them, so a project missing any of them would fail the first
     // verdict it writes. They are in `CREATED_LABELS`, so preflight makes them

@@ -142,6 +142,8 @@ export interface WatchReported {
    * `failed` (the merge command refused) end the watch with the root left closed.
    */
   revertMerge?: "requested" | "proposed" | "merged" | "closed" | "red" | "stale" | "failed";
+  /** Since when Buildkite could not say whether the red revert was only cancelled; absent once it answers. */
+  revertUnreadSince?: string | undefined;
 }
 
 export interface Watch {

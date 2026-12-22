@@ -2160,6 +2160,21 @@ that still holds the broken change. A revert closed unmerged, red, not merged wi
 (whoever was to merge it), or refused by the merge command ends the watch
 with a push and a comment, and leaves the root closed.
 
+A cancelled CI build is not a red revert (#606). Buildkite reports one as a
+failure, so the gate asks Buildkite, by the CI wait's rule (see "Buildkite
+logs"): a build cancelled before any job failed leaves the revert waiting, and
+a new build that passes lets it merge. Nobody restarts the build for it: at the
+24 hours the watch gives up as above, and the text says the build was cancelled
+and names its number. A watch pushes once, so where a person merges, the push
+that proposed the revert was that one and this text is only the ticket comment.
+A Buildkite that cannot be read (down, throttled, or the token not read yet)
+gets an hour of polls before the revert counts as red. This needs `RALPH_BUILDKITE_READ_TOKEN`, the coder's
+token, which the supervisor reads for a verifier only when `mode` is `act` and
+a required check is named `buildkite/…`, and hands to the gate, never the
+session. Without it a cancelled build counts as red, and the
+`verifier-buildkite` preflight check warns. The supervisor reads the token when
+it starts, so restart the loop after promoting a project to `act`.
+
 **The round cap.** A fix ticket carries its lineage, so the watch of the pull
 request that closes it knows which failed round it is on. Rounds one and two
 may file a ticket or revert; a third failure is `needs-human`: the root ticket
@@ -2232,7 +2247,8 @@ needed: every poll the gate fetches `origin/<baseBranch>` (bounded, at most
 once per poll interval) and reads its rules from
 `origin/<baseBranch>:.ralph/config.json`, so a merged change applies on the
 next poll and the log says `verifier-gate: rules changed on origin/main — mode
-observe → report`. A config that does not parse or validate, a `verifier`
+observe → report`. The exception is `act` on a Buildkite project: the revert's
+read token arrives only with a restart (above). A config that does not parse or validate, a `verifier`
 block that is gone, or a fetch that fails changes nothing: the gate keeps the
 rules it last held and logs why once (`verifier-gate: rules may be stale — …`).
 It keeps the last valid copy in the worktree's `.ralph/logs/live-rules-verifier.json`,
@@ -3796,6 +3812,8 @@ whose whole iteration is reading those logs. An `actions-logs` warning is its
 GitHub Actions counterpart: gh's token cannot read the repo's Actions runs, so
 iterations cannot read a red Actions check's logs; it is only ever a warning,
 and asked only of a project with a required check not named `buildkite/…`. A
+`verifier-buildkite` warning means an acting verifier has no Buildkite read
+token, so a cancelled build of its revert counts as failed (see "The verifier"). A
 `buildkite-retry` warning means the ci-doctor cannot re-run a candidate
 flake's failed job itself and so only ever sees a second verdict on a rerun somebody else triggered; it is asked of
 the ci-doctor alone, since that is the one role declaring the token, and it
@@ -3824,7 +3842,7 @@ them is an operator's job. An unread secret is never a denial (#767): a
 check that would deny on it waits instead (`clerk-credentials`,
 `verifier-credentials`, and `buildkite-logs` for the ci-doctor and the
 pr-medic), while a warning stays a warning (`buildkite-logs` for a coder,
-`buildkite-retry`) and the secret is read again before each poll. Likewise, a
+`buildkite-retry`, `verifier-buildkite`) and the secret is read again before each poll. Likewise, a
 turn whose secrets scope cannot be read
 (`doppler run` fails) waits and asks again on the preflight's interval rather
 than running and being recorded as a failure; a failure that names auth or
@@ -4300,9 +4318,9 @@ whole of the loops' write access to Buildkite (an Actions project's retry goes t
 | --- | --- | --- |
 | Scopes | `read_builds`, `read_build_logs`, `read_artifacts` | exactly `write_builds`, and nothing else |
 | Proved by | `ci/bk-log.ts --check-token` — every scope is `read_*` | `ci/bk-log.ts --check-retry-token` — the scope list IS `["write_builds"]` |
-| Held by | the coder's and the doctor's model sessions, and the doctor's gate | the ci-doctor's **intake gate alone** |
-| Roles | coder, ci-doctor | ci-doctor |
-| Used for | reading a failed job's log and its artifacts | re-running one candidate flake's failed job |
+| Held by | the coder's and the doctor's model sessions, the doctor's gate, and an acting verifier's gate | the ci-doctor's **intake gate alone** |
+| Roles | coder, ci-doctor, verifier (`act` mode only) | ci-doctor |
+| Used for | reading a failed job's log and its artifacts; telling a cancelled build from a failed one | re-running one candidate flake's failed job |
 
 ```bash
 doppler secrets set RALPH_BUILDKITE_RETRY_TOKEN -p loggd-web -c dev

@@ -77,7 +77,7 @@ import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig, resolveLineup, type Runner } from "../models/models";
 import { loopRoster, type LoopName } from "../frontier/next-tasks";
 import { RALPH_HOME, projectRoot } from "./paths";
-import { clerkConfigWarnings, clerkJira, clerkRules, loadProjectConfig, verifierRules, triageRules, type ProjectConfig } from "./project-config";
+import { clerkConfigWarnings, clerkJira, clerkRules, loadProjectConfig, verifierActsOnBuildkite, verifierRules, triageRules, type ProjectConfig } from "./project-config";
 import { javPath, readJav, type JavRoster } from "../models/jav";
 import { currentProjectId } from "./project-id";
 import { keyedProjectTracker, projectTrackerConfig } from "../tracker/project";
@@ -1534,6 +1534,40 @@ export function checkVerifierCredentials(
 }
 
 /**
+ * Whether an acting verifier's gate can tell a cancelled build of its revert
+ * from a failed one (#606). Null unless the verifier acts and CI is Buildkite:
+ * no other verifier reads a build, so none is told about a token.
+ *
+ * A warning, never a denial: without the token a cancelled build reads as red,
+ * which pages a person and stops the revert, as it did before the gate could ask.
+ */
+export function checkVerifierBuildkite(
+  config: ProjectConfig | null,
+  role: Role,
+  env: NodeJS.ProcessEnv = process.env,
+): CheckResult | null {
+  if (role !== "verifier" || config === null || !verifierActsOnBuildkite(config)) return null;
+  const name = "verifier-buildkite";
+  const secret = "RALPH_BUILDKITE_READ_TOKEN";
+  const lists = (value: string | undefined): boolean => (value ?? "").split(/\s+/).includes(secret);
+  const withheld = lists(env.RALPH_ROLE_SECRETS_WITHHELD);
+  // A gate secret is unset from this process, so the supervisor's lists answer
+  // first; the environment answers only for a preflight run by hand.
+  if (!withheld && (lists(env.RALPH_ROLE_SECRETS_AVAILABLE) || env[secret]?.trim())) return { name, outcome: { status: "ok" } };
+  const scope = secretsScope(config);
+  if (lists(env.RALPH_ROLE_SECRETS_UNREAD)) return { name, outcome: unreadWarning(secret, scope) };
+  const fault = withheld ? `${secret} is stored but withheld: its check refused it` : "no read-only Buildkite token";
+  return {
+    name,
+    outcome: {
+      status: "warn",
+      why: `${fault}, so a cancelled build of a revert counts as failed and ends it`,
+      remedy: `store a token with only read_builds, read_build_logs and read_artifacts as ${secret}${scope}, and restart`,
+    },
+  };
+}
+
+/**
  * {@link checkVerifierCredentials}, plus a probe that gh can read the
  * project's deployments when the deploy source is github-deployments. That
  * source holds no token of its own, so "reads through gh" was a promise no one
@@ -1750,6 +1784,7 @@ export async function preflight(): Promise<CheckResult[]> {
     ...(runs("buildkite-retry") ? [checkBuildkiteRetry(config, role)].filter((result): result is CheckResult => result !== null) : []),
     ...(runs("clerk-credentials") ? [checkClerkCredentials(config, role)].filter((result): result is CheckResult => result !== null) : []),
     ...(verifierCredentials !== null ? [verifierCredentials] : []),
+    ...(runs("verifier-buildkite") ? [checkVerifierBuildkite(config, role)].filter((result): result is CheckResult => result !== null) : []),
     // Local and ahead of every child: the file is what their environment is.
     // A role that drops the check still has the git-safety half run, since
     // its worktree repair would log and delete an unignored file (PR #54).
