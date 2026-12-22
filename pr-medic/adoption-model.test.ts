@@ -95,6 +95,7 @@ const RULES: Rules = {
   quietMinutes: 15,
   maxPushes: 3,
   requiredChecks: ["buildkite/project"],
+  rescues: false,
 };
 
 const HEAD = "a".repeat(40);

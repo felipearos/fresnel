@@ -16,7 +16,7 @@
  * an assertion over the label it left behind rather than over a call list.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -37,6 +37,7 @@ import {
 } from "../claims/claim-lease";
 import { withClaimLock } from "../frontier/next-tasks";
 import { finishGate, outcomeFileText, runGate, type GateWorld } from "../loop/gate-runner";
+import { parseProjectConfig } from "../loop/project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { adoptionMarker, type Unattended } from "./adoption";
 import type { KnownVerdict } from "./known-red";
@@ -52,6 +53,7 @@ import {
   poll,
   prMedicGate,
   reasonOf,
+  rulesFrom,
   throttledWhy,
   verdictLine,
   type Cached,
@@ -74,6 +76,7 @@ const RULES: Rules = {
   quietMinutes: 15,
   maxPushes: 3,
   requiredChecks: ["buildkite/loggd"],
+  rescues: true,
 };
 
 /** An unattended set naming `loops`, each failed an hour ago. */
@@ -329,6 +332,54 @@ describe("assess — adopting an unattended loop's PR (#425)", () => {
   });
 });
 
+describe("assess — a PR its loop handed to the merge queue (merge-rescue)", () => {
+  const rescue = (over: Partial<OperatorPr> = {}, ...labels: string[]): OperatorPr =>
+    pr({ headRefName: "rafa/12-x", labels: ["merge-handoff", "merge-rescue", ...labels].map((name) => ({ name })), ...over });
+  const why = (one: OperatorPr, set: Unattended | null = unattended()): string => {
+    const result = assess(one, RULES, T0, set);
+    return result.kind === "skip" ? result.why : `case: ${result.reason}`;
+  };
+
+  it("adopts it whether its owner is up, down or unread", () => {
+    for (const set of [unattended(), unattended("rafa"), null]) {
+      expect(assess(rescue(), RULES, T0, set)).toMatchObject({ kind: "case", owner: "rafa", adopted: "rescue", handback: false });
+      expect(why(rescue(), set)).toBe("case: adopted from rafa; red: buildkite/loggd");
+      expect(why(rescue({ statusCheckRollup: GREEN, mergeStateStatus: "DIRTY" }), set)).toBe("case: adopted from rafa; conflicting");
+      expect(why(rescue({ statusCheckRollup: GREEN }), set)).toBe("case: adopted from rafa; dequeued");
+    }
+  });
+
+  it("waits for its checks, and touches no hand-off it was not asked about", () => {
+    expect(why(rescue({ statusCheckRollup: PENDING }))).toBe("buildkite/loggd still running");
+    expect(why(pr({ headRefName: "rafa/12-x", labels: [{ name: "merge-handoff" }] }))).toBe("rafa/12-x is the rafa loop's branch");
+    expect(why(rescue({ isDraft: true }))).toBe("draft");
+    expect(why(pr({ headRefName: "rafa/12-x", labels: [{ name: "merge-rescue" }] }))).toBe("rafa/12-x is the rafa loop's branch");
+    expect(why(rescue({}, "medi-blocked"))).toBe("labelled medi-blocked");
+  });
+
+  it("resumes it without a hand-back, and calls it green only once the medic pushed", () => {
+    expect(why(rescue({ statusCheckRollup: GREEN }, "medi-wip"))).toBe("case: adopted from rafa; dequeued");
+    const pushed = [{ ...operator }, { ...medic(1), oid: HEAD }];
+    expect(why(rescue({ statusCheckRollup: GREEN, commits: pushed }, "medi-wip"))).toBe("case: adopted from rafa; green");
+    expect(why(rescue({}, "medi-wip"))).toBe("case: adopted from rafa; red: buildkite/loggd");
+  });
+
+  it("is its owner's alone once the project turned the hand-off off, and one already held is handed back", () => {
+    const off = { ...RULES, rescues: false };
+    expect(assess(rescue(), off, T0, new Map())).toMatchObject({ kind: "skip", why: "rafa/12-x is the rafa loop's branch" });
+    expect(assess(rescue({}, "medi-wip"), off, T0, new Map())).toMatchObject({ kind: "case", handback: true });
+  });
+
+  it("takes a rescue only while the project hands off and this medic was started with it", () => {
+    const fixture = JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "loggd", ".ralph", "config.json"), "utf8")) as object;
+    const config = parseProjectConfig(JSON.stringify({ ...fixture, mergeHandoff: {} }));
+    const off = parseProjectConfig(JSON.stringify(fixture));
+    expect(rulesFrom(config, "medi", { RALPH_MERGE_HANDOFF_MAX: "2" }).rescues).toBe(true);
+    for (const env of [{ RALPH_MERGE_HANDOFF_MAX: "" }, {}]) expect(rulesFrom(config, "medi", env).rescues).toBe(false);
+    expect(rulesFrom(off, "medi", { RALPH_MERGE_HANDOFF_MAX: "2" }).rescues).toBe(false);
+  });
+});
+
 describe("poll — the exclusions through a fake gh", () => {
   const cases: [string, Partial<OperatorPr>, string][] = [
     ["draft", { isDraft: true }, "draft"],
@@ -471,6 +522,34 @@ describe("poll — adopting an unattended loop's PR (#425)", () => {
     expect(github.comments(3001)[0]!.body).toContain(MARK);
     expect(github.calls).toContain("pr view 3001 --json state,isDraft,headRefOid,labels,comments");
     expect(readStore(deps.storePath).medicAdoptions?.medi).toEqual({ pr: 3001, head: HEAD, issue: 12 });
+  });
+
+  it("adopts a rescue with the owner up: lease, claim, and a comment that does not call the owner down", async () => {
+    const labels = [{ name: "merge-handoff" }, { name: "merge-rescue" }];
+    const github = hub([loopPr({ labels, statusCheckRollup: GREEN })]);
+    const { deps, leases } = adopting(github.gh, { unattended: () => unattended() });
+    const { verdict } = await poll(deps, noCache());
+    expect(verdict).toMatchObject({ work: true, pr: 3001, reason: "adopted from rafa; dequeued" });
+    expect(github.labels(3001)).toContain("medi-wip");
+    expect(leases().leases["12"]).toMatchObject({ loop: "medi" });
+    expect(github.comments(3001)[0]!.body).toContain("handed it to the merge queue");
+    expect(github.comments(3001)[0]!.body).toContain(MARK);
+  });
+
+  it("does not claim a rescue the sweep gave back to its owner since the list was read", async () => {
+    const github = hub([loopPr({ labels: [{ name: "merge-handoff" }, { name: "merge-rescue" }] })]);
+    const { deps, leases } = adopting(github.gh, {
+      unattended: () => unattended(),
+      withLock: async (critical) => {
+        await github.gh(["pr", "edit", "3001", "--remove-label", "merge-rescue"]);
+        return critical();
+      },
+    });
+    const { verdict } = await poll(deps, noCache());
+    expect(verdict.work).toBe(false);
+    expect(verdict.why).toContain("merge-rescue came off it");
+    expect(github.labels(3001)).not.toContain("medi-wip");
+    expect(leases().leases).toEqual({});
   });
 
   it("adopts nothing, and does not throw, when the unattended read is null or throws", async () => {
@@ -1015,6 +1094,22 @@ describe("--once (AC 4)", () => {
       `pr-medic-gate: work available — ${caseText(fresh(), "conflicting; red: buildkite/loggd")}`,
     );
     expect(calls().filter((call) => !call.startsWith("pr list"))).toEqual([]);
+  });
+
+  it("sweeps the merge hand-offs before a waiting poll, and never for a single ask", () => {
+    const { root, env } = project([{ ...fresh(), isDraft: true }]);
+    const swept = join(root, "swept.log");
+    const real = spawnSync("bash", ["-c", "command -v bun"], { encoding: "utf8" }).stdout.trim();
+    // The sweep is the one `bun` the gate finds on PATH. It ends the waiting
+    // gate that started it, which would otherwise poll for ever.
+    writeFileSync(join(root, "bin", "bun"), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(swept)}\nkill $PPID\n`);
+    chmodSync(join(root, "bin", "bun"), 0o755);
+    const on = { ...env, RALPH_MERGE_HANDOFF_MAX: "2" };
+    const once = spawnSync(real, [GATE, "--once"], { cwd: root, env: on, encoding: "utf8", timeout: 30_000 });
+    expect(once.status).toBe(1);
+    expect(existsSync(swept)).toBe(false);
+    spawnSync(real, [GATE, "1"], { cwd: root, env: on, encoding: "utf8", timeout: 30_000 });
+    expect(readFileSync(swept, "utf8")).toMatch(/claims\/merge-handoff\.ts sweep\n$/);
   });
 
   it("prints why there is nothing and exits 1", () => {
