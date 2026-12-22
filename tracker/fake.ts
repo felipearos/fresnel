@@ -67,6 +67,8 @@ export interface FakeTrackerOptions {
    * not affected.
    */
   uncreatableLabels?: string[];
+  /** How many open issues `openIssues` reads before it reports the read cut; unbounded when absent. */
+  openLimit?: number;
   /** Who `assign()` with no login assigns. */
   self?: string;
   issues?: (Partial<FakeIssue> & { number: number })[];
@@ -219,10 +221,11 @@ export function createFakeTracker(options: FakeTrackerOptions = {}): FakeTracker
 
     async openIssues() {
       trip("openIssues");
-      return [...issues.values()]
-        .filter((issue) => issue.state === "open")
-        .sort((a, b) => b.number - a.number)
-        .map((issue) => ({
+      const all = [...issues.values()].filter((issue) => issue.state === "open").sort((a, b) => b.number - a.number);
+      const limit = options.openLimit ?? Number.POSITIVE_INFINITY;
+      return {
+        cut: all.length > limit,
+        issues: all.slice(0, limit).map((issue) => ({
           number: issue.number,
           title: issue.title,
           body: issue.body,
@@ -232,7 +235,8 @@ export function createFakeTracker(options: FakeTrackerOptions = {}): FakeTracker
           parent: issue.parent,
           blockers: issue.blockers.map((number) => ({ number, state: issues.get(number)?.state ?? "open" })),
           comments: issue.comments.slice(-20),
-        }));
+        })),
+      };
     },
 
     async closedIssues() {

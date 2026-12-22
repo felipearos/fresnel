@@ -65,7 +65,8 @@ import { isRateLimited } from "../frontier/github-rate-limit";
 import { CHECK_CASE_PREFIX } from "./classify";
 import { takeCaseLease } from "./case-lease";
 import { emptyStore, failureSignature, readStore, withStore, type Case } from "./store";
-import { buildTickets, classify, type RawIssue } from "../frontier/next-tasks";
+import { classify, type RawIssue } from "../frontier/next-tasks";
+import { ticketsOf } from "../test-support/census";
 import type { Gh, Ran } from "./gh";
 
 // The scratch projects this file registers with the fixtures; nothing drains
@@ -654,7 +655,7 @@ describe("AC 1 — what a coder's frontier offers", () => {
   });
 
   const buckets = (raw: RawIssue[]) => {
-    const frontier = classify(buildTickets({ kind: "github", repository: null }, raw, raw.map(() => [])), [], {});
+    const frontier = classify(ticketsOf(raw), [], {});
     const numbers = (tickets: { number: number }[]): number[] => tickets.map((ticket) => ticket.number);
     return {
       ready: numbers(frontier.readyTasks),

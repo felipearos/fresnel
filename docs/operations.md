@@ -3149,6 +3149,8 @@ open-issue census hit its 500-issue bound` on stderr, and a `## Blocked by` ref
 older than every issue the census holds, found in neither census and not an open
 PR, counts as an open blocker rather than as resolved (#286): it may be an old
 open issue past the cut. A newer unseen ref still gates nothing, as before.
+Linear and Jira reads stop at 500 open issues too, and a cut one is treated the
+same way (#612).
 
 **Blockers in another repository** (#577). On GitHub, a `## Blocked by` entry
 naming another repository's issue, as `owner/repo#n` or as a full
@@ -3620,7 +3622,10 @@ assignee, one with an open child of any kind, and one with no child at all are
 never closed; the spec and every child it lists, sub-issues included, are
 re-read right before the write. A spec whose sub-issues could not be read (a
 failed read, more than 100 of them, an open sub-issue in another repository)
-is neither closed nor reopened that pass, and the pass logs it as unknown. Sub-issues are read only for the open
+is neither closed nor reopened that pass, and the pass logs it as unknown. When
+the open-issue read stopped at its bound (above), the pass closes no spec, since
+a child it did not reach may still be open, and logs one line saying so (#612);
+it still reopens. Sub-issues are read only for the open
 specs that could close and the closed `spec-drained` ones. A `spec-drained`
 spec one of whose children reopens, or gains an open `## Parent` child or
 sub-issue, is reopened and loses the label (its comment goes first, so a
@@ -3713,8 +3718,10 @@ The tool is the one place the rules live:
   steps are skipped; an explicit `add-blocker` still fails there. Linear and
   Jira projects write no edges.
 - **Simulate.** The plan's bodies, labels and edges, the derived ones included,
-  are substituted into the census and the real `buildTickets`/`classify` run
-  over the result. Refused if the frontier would throw, if a tree comes out
+  are applied to the census the apply just read, which gives another census,
+  and the frontier is read from it as the loops read theirs (`frontierOf`,
+  `frontier/census.ts`): native and foreign blockers, live loop branches,
+  leases and a cut read all count (#612). Refused if the frontier would throw, if a tree comes out
   partly annotated, or if a container reaches READY NOW — and the same question
   is asked of every INTERMEDIATE state of the ordered writes, so a plan that
   would offer a half-written child between two `gh` calls is refused before the

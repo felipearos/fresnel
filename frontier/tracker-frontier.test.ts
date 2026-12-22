@@ -11,15 +11,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createFakeTracker, type FakeIssue, type FakeTrackerOptions } from "../tracker/fake";
+import { NO_HOST_CLAIMS } from "../test-support/census";
 import {
-  buildTickets,
   claimByNumber,
-  classify,
-  closedChildParents,
+  frontierOf,
   linkKeyedPullRequests,
   parseParent,
   parseProseBlockers,
-  readKeyedFrontierInputs,
+  readKeyedCensus,
   readLiveIssue,
   readStuckReasons,
   takeOneCandidates,
@@ -55,20 +54,18 @@ function backlog(ref: (n: number) => string, native: boolean): Seeded[] {
   ];
 }
 
-async function frontierOf(options: FakeTrackerOptions, key: string | null, heads: OpenPullRequestHead[] = []) {
+async function readBacklog(options: FakeTrackerOptions, key: string | null, heads: OpenPullRequestHead[] = []) {
   const tracker = createFakeTracker(options);
   const identity: ProjectIdentity = key === null ? { kind: "github", repository: null } : { kind: "keyed", key };
-  const inputs = await readKeyedFrontierInputs(tracker, { gh: async () => JSON.stringify(heads) });
-  const tickets = buildTickets(identity, inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs);
-  const frontier = classify(tickets, closedChildParents(inputs.closed, identity), {});
-  return { tracker, tickets, frontier };
+  const census = await readKeyedCensus(identity, tracker, { gh: async () => JSON.stringify(heads), claims: NO_HOST_CLAIMS });
+  return { tracker, ...frontierOf(census) };
 }
 
 describe("the frontier over a keyed tracker", () => {
   it("offers the same tickets from a Linear backlog as from the same GitHub backlog", async () => {
-    const github = await frontierOf({ issues: backlog((n) => `#${n}`, false) }, null);
-    const linear = await frontierOf({ kind: "linear", key: "AND", issues: backlog((n) => `AND-${n}`, true) }, "AND");
-    const shape = (f: Awaited<ReturnType<typeof frontierOf>>) => ({
+    const github = await readBacklog({ issues: backlog((n) => `#${n}`, false) }, null);
+    const linear = await readBacklog({ kind: "linear", key: "AND", issues: backlog((n) => `AND-${n}`, true) }, "AND");
+    const shape = (f: Awaited<ReturnType<typeof readBacklog>>) => ({
       ready: f.frontier.readyTasks.map((t) => t.number),
       blocked: f.frontier.blocked.map((t) => t.number),
       pick: takeOneCandidates(f.frontier).map((t) => t.number),
@@ -97,7 +94,7 @@ describe("the frontier over a keyed tracker", () => {
 
   it("fences a ticket whose open PR is on a loop's branch for it", async () => {
     const heads = [{ number: 900, headRefName: "rafa/4-unrelated", body: "" }];
-    const { frontier } = await frontierOf({ kind: "linear", key: "AND", issues: backlog((n) => `AND-${n}`, true) }, "AND", heads);
+    const { frontier } = await readBacklog({ kind: "linear", key: "AND", issues: backlog((n) => `AND-${n}`, true) }, "AND", heads);
     expect(frontier.readyTasks.map((t) => t.number)).not.toContain(4);
     expect(frontier.inFlight.map((t) => t.number)).toContain(4);
   });
@@ -192,8 +189,8 @@ describe("claiming on a keyed tracker", () => {
     expect(outcome.refusal).toBe("closed (Mergeado)");
     expect(tracker.writes).toEqual([]);
     useReferenceKey("OA");
-    const inputs = await readKeyedFrontierInputs(tracker, { gh: async () => "[]" });
-    expect(inputs.raw.map((issue) => issue.number)).not.toContain(140);
+    const census = await readKeyedCensus({ kind: "keyed", key: "OA" }, tracker, { gh: async () => "[]", claims: NO_HOST_CLAIMS });
+    expect(census.open.map((issue) => issue.number)).not.toContain(140);
   });
 
   it("reads a stuck ticket's reason off the tracker's comments", async () => {

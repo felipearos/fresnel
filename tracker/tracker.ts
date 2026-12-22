@@ -260,7 +260,7 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
         const t = tracker();
         // Exact, whole-name matches before the limit: grepping the text output
         // also matched titles, and `--limit 1 --label x` means the first x.
-        const open = (await t.openIssues()).filter((issue) => labels.every((label) => issue.labels.includes(label))).slice(0, limit);
+        const open = (await t.openIssues()).issues.filter((issue) => labels.every((label) => issue.labels.includes(label))).slice(0, limit);
         if (json) {
           // The dashboard's claims read narrows this exactly as it narrows `gh issue list`.
           out(JSON.stringify(open.map((issue) => ({ number: issue.number, title: issue.title, labels: issue.labels.map((name) => ({ name })) }))));

@@ -52,7 +52,8 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { writeProjectConfig } from "../dashboard/fixtures";
 import { provenance, shepherdable } from "../frontier/pull-requests";
-import { buildTickets, classify, roleUnits, type RawIssue } from "../frontier/next-tasks";
+import { classify, roleUnits, type RawIssue } from "../frontier/next-tasks";
+import { ticketsOf } from "../test-support/census";
 import { requiredLabelsFor } from "../loop/preflight";
 import { parseProjectConfig, rosterEntries, validateProjectConfig } from "../loop/project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
@@ -817,7 +818,7 @@ describe("a regression nothing may revert, filed urgent and offered to a coder f
       // The filing, with the labels the subprocess actually applied.
       issue(urgent, "main red on the regression", "## What to build\n\nStuff.\n", urgentLabels),
     ];
-    const tickets = buildTickets({ kind: "github", repository: null }, raw, raw.map(() => []), new Set([1199]));
+    const tickets = ticketsOf([...raw, { number: 1199, state: "closed" }]);
     const frontier = classify(tickets, [], {});
     const offered = (): number[] =>
       roleUnits("coder", tickets, frontier, { route: null }).flatMap((unit) =>
@@ -835,7 +836,7 @@ describe("a regression nothing may revert, filed urgent and offered to a coder f
     const plain = raw.map((row) =>
       row.number === urgent ? { ...row, labels: [{ name: "ready-for-agent" }] } : row,
     );
-    const plainTickets = buildTickets({ kind: "github", repository: null }, plain, plain.map(() => []), new Set([1199]));
+    const plainTickets = ticketsOf([...plain, { number: 1199, state: "closed" }]);
     expect(
       roleUnits("coder", plainTickets, classify(plainTickets, [], {}), { route: null }).flatMap((unit) =>
         unit.tickets.map((ticket) => ticket.number),
@@ -857,7 +858,7 @@ describe("a regression nothing may revert, filed urgent and offered to a coder f
     const routed = raw.map((row) =>
       row.number === urgent ? row : { ...row, labels: [...row.labels, { name: "difficulty:hard" }] },
     );
-    const routedTickets = buildTickets({ kind: "github", repository: null }, routed, routed.map(() => []), new Set([1199]));
+    const routedTickets = ticketsOf([...routed, { number: 1199, state: "closed" }]);
     // `javLabels` as well as `route`, the production shape (`next-tasks.ts`'s
     // `main`): the configured list is what makes the exemption narrow, so
     // omitting it here would assert through a blanket exemption instead.

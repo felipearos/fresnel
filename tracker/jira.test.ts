@@ -220,14 +220,25 @@ describe("jira tracker", () => {
 
   it("narrows every listing to the scope label", async () => {
     const scoped = jira(emulatedJira(seed()).fetch, { scopeLabel: "acme-intake" });
-    expect((await scoped.openIssues()).map((issue) => issue.number)).toEqual([410]);
+    expect((await scoped.openIssues()).issues.map((issue) => issue.number)).toEqual([410]);
     expect((await scoped.withLabel("ready-for-agent")).map((issue) => issue.number)).toEqual([410]);
   });
 
   it("pages the search by token", async () => {
     const emulated = emulatedJira(seed(), { pageSize: 1 });
-    expect((await jira(emulated.fetch).openIssues()).map((issue) => issue.number)).toEqual([412, 411, 410]);
+    expect((await jira(emulated.fetch).openIssues()).issues.map((issue) => issue.number)).toEqual([412, 411, 410]);
     expect(emulated.requests.filter((request) => request === "POST /rest/api/3/search/jql")).toHaveLength(3);
+  });
+
+  it("reports an open read cut at 500 issues, without asking for the page past them (#612)", async () => {
+    for (const [total, cut] of [[501, true], [500, false]] as const) {
+      const issues = Array.from({ length: total }, (_, at) => ({ number: at + 1 }));
+      const emulated = emulatedJira({ self: "felipe", labels: [], issues });
+      const open = await jira(emulated.fetch).openIssues();
+      expect(open.issues).toHaveLength(500);
+      expect(open.cut).toBe(cut);
+      expect(emulated.requests.filter((request) => request === "POST /rest/api/3/search/jql")).toHaveLength(5);
+    }
   });
 
   it("drops a done-category issue a lagging search index still returns as open, and reads it closed live", async () => {
@@ -236,7 +247,7 @@ describe("jira tracker", () => {
     const emulated = emulatedJira(seed(), { laggingIndex: true });
     emulated.issues.find((issue) => issue.key === "OA-410")!.status = { name: "Mergeado", statusCategory: { key: "done" } };
     const tracker = jira(emulated.fetch);
-    expect((await tracker.openIssues()).map((issue) => issue.number)).toEqual([412, 411]);
+    expect((await tracker.openIssues()).issues.map((issue) => issue.number)).toEqual([412, 411]);
     expect((await tracker.withLabel("ready-for-agent", { state: "open" })).map((issue) => issue.number)).toEqual([411]);
     expect((await tracker.withLabel("ready-for-agent", { state: "all" })).map((issue) => issue.number)).toEqual([411, 410]);
     expect(await tracker.live(410)).toMatchObject({ state: "closed", status: "Mergeado" });
@@ -286,7 +297,7 @@ describe("jira tracker", () => {
     const scoped = jira(emulatedJira(seed()).fetch, { scopeLabel: "acme-intake" });
     const created = await scoped.create({ title: "A report", body: "x", labels: ["ready-for-agent"] });
     expect((await scoped.issue(created.number)).labels).toEqual(["ready-for-agent", "acme-intake"]);
-    expect((await scoped.openIssues()).map((issue) => issue.number)).toContain(created.number);
+    expect((await scoped.openIssues()).issues.map((issue) => issue.number)).toContain(created.number);
   });
 
   it("warns, with the issue created, when the workflow cannot reach the named status", async () => {

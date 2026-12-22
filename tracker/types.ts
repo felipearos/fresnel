@@ -75,6 +75,18 @@ export interface TrackerIssue {
   comments: IssueComment[];
 }
 
+/** One read of the open issues. */
+export interface TrackerOpenIssues {
+  /** Newest first. */
+  issues: TrackerIssue[];
+  /**
+   * The read stopped at the adapter's bound with open issues unread, so an
+   * issue missing from `issues` may still be open. False is a promise that
+   * the list is whole.
+   */
+  cut: boolean;
+}
+
 /** A closed issue, carried far enough to appear as a done leaf. */
 export interface TrackerClosedIssue {
   number: number;
@@ -200,8 +212,8 @@ export interface Tracker {
   ref(number: number): string;
   url(number: number): string;
 
-  /** Open issues, newest first, bounded by the adapter's census limit. */
-  openIssues(): Promise<TrackerIssue[]>;
+  /** Open issues, bounded by the adapter's census limit, and whether that bound cut the read. */
+  openIssues(): Promise<TrackerOpenIssues>;
   /** Closed issues, bounded; past the bound the oldest fall out. */
   closedIssues(): Promise<TrackerClosedIssue[]>;
   /** One issue in full. Throws when it does not exist. */
