@@ -3048,11 +3048,16 @@ this host can therefore name them in `.ralph/config.json`:
 
 With that and `RALPH_HOST_LEASE_BUILDKITE_TOKEN` in the secrets scope (see
 "The third token: the host lease's agent pause" below), a lease that starts
-draining pauses every connected agent tagged `queue=<one of queues>`
-(`claims/buildkite-fence.ts`). Its drain then waits for those agents to finish
-their running jobs, read twice in a row, instead of waiting for the checks:
-new builds queue up in Buildkite with their checks pending, and they run once
-the agents resume. `release`, a drain timeout or an error resumes only the
+draining first waits until no other loop is inside a turn, with the agents
+still taking jobs, since it cannot be granted before that and an earlier pause
+only leaves CI idle (#649). It then pauses every connected agent tagged
+`queue=<one of queues>` (`claims/buildkite-fence.ts`), and waits for those
+agents to finish their running jobs, read twice in a row, instead of waiting
+for the checks: new builds queue up in Buildkite with their checks pending, and
+they run once the agents resume. A job an agent picked up just before the last
+turn ended is waited for too. `RALPH_HOST_LEASE_DRAIN_SECONDS` covers both
+waits together, and a drain that ends during the first has paused nothing.
+`release`, a drain timeout or an error resumes only the
 agents this lease paused; an agent someone else had paused stays paused.
 A lease cleared as lapsed (a grant that ran out before its turn ended, or a
 wait that woke past its drain deadline) keeps the agents it paused in the
