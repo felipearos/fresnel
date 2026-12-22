@@ -2919,7 +2919,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   lock and one send's pending and queued state) and renders a failure as
   `Kind: message` in `CommandNotice`; a page that is not an operator's console
   says it without the kind (`plainNotice`: the learnings filing receipt) or in
-  its own words (the intake login's Spanish, from `intake-model.ts`). The loop controls, the Agents panel and
+  its own words (the intake login's Spanish, from `intake-model.ts`).
+  `AnswerLine` draws an answer in a line that a screen reader announces; never
+  put it inside another status region or an `Alert`, which would announce it
+  twice. `dashboard/command-answer-guard.test.ts` fails when a `CommandNotice`
+  is drawn where nothing announces it, or an `AnswerLine` where it is announced
+  twice. The loop controls, the Agents panel and
   Mark read go through it, as do the settings editors (Lineup preview and
   save, Jav save, the verifier proposal, the plugin doctor), onboarding
   (Setup validate and submit, the tracker connector's test and save, Add
