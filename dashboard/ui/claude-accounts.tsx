@@ -34,7 +34,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { Confirming } from "./agents";
 import { FormSection } from "./form-section";
-import { LocalOnlyNote, useCommand, useCommandAvailability } from "./command";
+import { AnswerLine, LocalOnlyNote, useCommand, useCommandAvailability } from "./command";
 import { noticeText } from "./command-model";
 import { copyText } from "./copy-text";
 import { settleWrite } from "./form-draft-session";
@@ -117,7 +117,8 @@ function useAccountsCommand(project: string, refresh: () => void) {
 
 function SaidLine({ said }: { said: Said }) {
   if (said === null) return null;
-  return <span className={cn("text-xs whitespace-pre-line", said.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>{said.text}</span>;
+  // `inline`, so a line that sits in a plain div or a table cell keeps that box's line height.
+  return <AnswerLine answer={said} className={cn("inline text-xs whitespace-pre-line", said.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>{said.text}</AnswerLine>;
 }
 
 /** The Factory's Accounts page, where an account is registered: what "add one" leads to from a project. */
@@ -227,8 +228,9 @@ function SpentAlertCard({ project, alert, now, refresh }: { project: string; ale
   const busy = command.disabled || command.pending;
   const who = alert.loops.length === 1 ? `${alert.loops[0]} is waiting` : `${alert.loops.join(", ")} are waiting`;
   return (
-    <div role="alert" className="space-y-2 rounded-md border border-status-warn/50 bg-status-warn/10 p-3 text-sm">
-      <div>
+    <div className="space-y-2 rounded-md border border-status-warn/50 bg-status-warn/10 p-3 text-sm">
+      {/* The alert is this text only: the answer line below is its own status region, and one inside the other is announced twice. */}
+      <div role="alert">
         <div className={cn("flex items-center gap-1.5 font-medium", TONE_TEXT.warn)}>
           <Clock className="size-3.5" />
           {alert.account} is out of usage · resets in {timeLeft(alert.until, now)}

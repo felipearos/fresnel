@@ -33,7 +33,7 @@ import {
   unreadMarks,
   type Tone,
 } from "./feed-model";
-import { CommandNotice, useCommand, type Command } from "./command";
+import { AnswerLine, CommandNotice, useCommand, type Command } from "./command";
 import type { CommandError } from "./command-model";
 import { readAnswer, settleResult } from "./form-draft-session";
 import { RELAY_QUEUED } from "./remote-model";
@@ -122,14 +122,14 @@ async function markRead(
 function MarkReadButton({ marks, onDone }: { marks: { loop: string; through: string }[]; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [queued, setQueued] = useState(false);
-  const [error, setError] = useState<CommandError | string | null>(null);
+  // In an object, so a second failure in the same words is a new answer.
+  const [failed, setFailed] = useState<{ error: CommandError | string } | null>(null);
   const command = useCommand("/api/notifications/read");
   if (marks.length === 0) return null;
   return (
     <div className="flex items-center gap-2">
-      {error !== null && (
-        // A div, not a span: a refusal's problems are a list.
-        <div className="text-xs text-status-bad">{typeof error === "string" ? error : <CommandNotice error={error} />}</div>
+      {failed !== null && (
+        <AnswerLine answer={failed} className="text-xs text-status-bad">{typeof failed.error === "string" ? failed.error : <CommandNotice error={failed.error} />}</AnswerLine>
       )}
       {queued && <span className="text-xs text-muted-foreground">{RELAY_QUEUED}…</span>}
       <DisabledTip why={command.why} disabled={busy || command.disabled}>
@@ -139,7 +139,8 @@ function MarkReadButton({ marks, onDone }: { marks: { loop: string; through: str
           disabled={busy || command.disabled}
           onClick={async () => {
             setBusy(true);
-            setError(await markRead(marks, command, () => setQueued(true)));
+            const error = await markRead(marks, command, () => setQueued(true));
+            setFailed(error === null ? null : { error });
             setQueued(false);
             setBusy(false);
             onDone();
