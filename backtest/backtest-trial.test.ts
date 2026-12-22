@@ -79,7 +79,7 @@ describe("lineupFromFile", () => {
         review: {
           standards: { runner: "codex", model: "gpt-5.5-mini" },
           spec: { runner: "codex", model: "gpt-5.5-mini" },
-          correctness: { runner: "claude", model: "claude-opus-5-5", effort: "high" },
+          correctness: { runner: "claude", model: "claude-opus-5-6", effort: "high" },
         },
       },
     }, null, 2));
@@ -91,7 +91,7 @@ describe("lineupFromFile", () => {
       mapper: { runner: "codex", model: "gpt-5.5-mini" },
       "review.standards": { runner: "codex", model: "gpt-5.5-mini" },
       "review.spec": { runner: "codex", model: "gpt-5.5-mini" },
-      "review.correctness": { runner: "claude", model: "claude-opus-5-5", effort: "high" },
+      "review.correctness": { runner: "claude", model: "claude-opus-5-6", effort: "high" },
     });
   });
 
@@ -108,14 +108,14 @@ describe("lineupFromFile", () => {
     mkdirSync(join(harness, "models"));
     writeFileSync(join(harness, "models/models.json"), JSON.stringify({
       default: {
-        orchestrator: { runner: "claude", model: "claude-opus-5-5", effort: "high" },
+        orchestrator: { runner: "claude", model: "claude-opus-5-6", effort: "high" },
         executor: { runner: "claude", model: "claude-sonnet-5-5" },
         mapper: { runner: "claude", model: "claude-haiku-5-5" },
         review: { standards: { runner: "claude", model: "claude-sonnet-5-5" }, spec: { runner: "claude", model: "claude-sonnet-5-5" } },
       },
     }));
     expect(liveLineup(harness, { projectId: "p", loopName: "rafa" })).toMatchObject({
-      orchestrator: { runner: "claude", model: "claude-opus-5-5", effort: "high" },
+      orchestrator: { runner: "claude", model: "claude-opus-5-6", effort: "high" },
       executor: { runner: "claude", model: "claude-sonnet-5-5" },
     });
   });
@@ -263,7 +263,7 @@ describe("sandboxStarter", () => {
     const start = sandboxStarter({
       source: () => source,
       lineups: { sonnet: { executor: { runner: "claude", model: "claude-sonnet-5-5", effort: "low" } } },
-      live: { executor: { runner: "claude", model: "live-only-model" }, orchestrator: { runner: "claude", model: "claude-opus-5-5", effort: "high" } },
+      live: { executor: { runner: "claude", model: "live-only-model" }, orchestrator: { runner: "claude", model: "claude-opus-5-6", effort: "high" } },
       harness, scratchParent: root, home,
     });
     await expect(start(ticket(), { arm: "c", lineup: "codex" })).rejects.toThrow(/arm c for OA-123 names lineup codex/);
@@ -274,7 +274,7 @@ describe("sandboxStarter", () => {
     const handle = await start(ticket(), { arm: "b", lineup: "live" });
     expect(handle.resolved).toEqual({
       stages: [
-        { stage: "orchestrator", runner: "claude", model: "claude-opus-5-5", effort: "high" },
+        { stage: "orchestrator", runner: "claude", model: "claude-opus-5-6", effort: "high" },
         { stage: "executor", runner: "claude", model: "live-only-model", effort: null },
       ],
       overlayHash: null,
@@ -479,10 +479,10 @@ describe("rescoreBacktest", () => {
     await expect(rescoreBacktest(config, { runDir, signal, log: () => {}, scoreDeps })).rejects.toThrow(/report\.json; run the batch first/);
 
     // Scored by the batch with a panel this rescore's config turns off (#816).
-    const armRecord = { stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-5", effort: null }], overlayHash: null };
+    const armRecord = { stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-6", effort: null }], overlayHash: null };
     const report = {
       id: "bt", startedAt: "2026-10-28T00:00:00Z", finishedAt: "2026-10-28T01:00:00Z", arms: sample.arms, rows: [], skipped: [], notes: [], stoppedBy: null,
-      resolved: { arms: { b: armRecord }, panel: [{ name: "old", runner: "claude", model: "claude-opus-5-5" }], seed: "old-seed" },
+      resolved: { arms: { b: armRecord }, panel: [{ name: "old", runner: "claude", model: "claude-opus-5-6" }], seed: "old-seed" },
     };
     writeFileSync(join(runDir, "report.json"), JSON.stringify(report));
     const result = await rescoreBacktest(config, { runDir, signal, log: () => {}, scoreDeps });

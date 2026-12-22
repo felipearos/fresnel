@@ -10,7 +10,7 @@ const ticket: BacktestTicket = {
   frozen: { title: "Fix the button", body: "It stays disabled.", comments: [] },
 };
 
-const claude: JudgeSpec = { name: "opus", runner: "claude", model: "claude-opus-5-5" };
+const claude: JudgeSpec = { name: "opus", runner: "claude", model: "claude-opus-5-6" };
 const codex: JudgeSpec = { name: "gpt", runner: "codex", model: "gpt-6-luna" };
 
 const axes = (score: number, review: number | null = score) =>

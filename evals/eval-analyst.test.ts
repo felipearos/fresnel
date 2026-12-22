@@ -77,9 +77,9 @@ describe("parseAnalysis", () => {
         { knob: "model", change: "Use Opus for the executor.", evidence: ["OA-99"] },
         { knob: "gate", change: "" , evidence: ["OA-1"] },
       ],
-    }), "claude-opus-5-5", ["OA-1", "OA-2"]);
+    }), "claude-opus-5-6", ["OA-1", "OA-2"]);
     expect(analysis).toEqual({
-      status: "ok", model: "claude-opus-5-5", summary: "Sonnet with the short prompt failed where Opus passed.",
+      status: "ok", model: "claude-opus-5-6", summary: "Sonnet with the short prompt failed where Opus passed.",
       improvements: [{ knob: "prompt", target: "prompts/coder.md", change: "Ask for a test before the fix.", arm: "short", evidence: ["OA-1"] }],
       dropped: ["improvement 2: knob vibes is not one of prompt, lineup, model, gate, review", "improvement 3: cites no case of this run", "improvement 4: no change"],
     });
