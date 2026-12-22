@@ -414,7 +414,7 @@ const DEFINITIONS_VERSION = 1;
  * reaping and stamping whatever the file holds, so the callers that write ask
  * `readForEdit` instead, which refuses on a file problem.
  */
-export function readDefinitions(paths: Paths): Definitions {
+function readDefinitions(paths: Paths): Definitions {
   const file = paths.config;
   const nothing = (problem: string | null): Definitions => ({
     top: {},
@@ -478,13 +478,13 @@ function writeDefinitions(paths: Paths, { top }: Definitions, entries: unknown[]
   writeJson(paths.config, { version: DEFINITIONS_VERSION, ...top, automations: entries });
 }
 
-/** `raw` with the entry at `at` changed; the fields of it this code does not know are kept. */
+/** `raw` with the entry at `at` changed; its top-level fields this code does not know are kept. */
 function withEntry(raw: unknown[], at: number, changes: Partial<Automation>): unknown[] {
   return raw.map((entry, index) => (index === at ? { ...(entry as Record<string, unknown>), ...changes } : entry));
 }
 
 /** What could not be read, one line each: the text `list` and the tick print the same. */
-export function unreadLines({ file, problem, records }: Unread): string[] {
+function unreadLines({ file, problem, records }: Unread): string[] {
   // A hand-edited name may hold a newline; one record is one line.
   const flat = (value: string) => value.replace(/\s+/g, " ").trim();
   return [
@@ -1107,7 +1107,9 @@ function promptStep(
 
   const state = worktreeState(
     startHead,
-    sh("git", ["status", "--porcelain"], { cwd: dir, timeoutMs: 15_000 }),
+    // Asked for by name: with `status.showUntrackedFiles=no` in a git config, a
+    // new file the agent wrote would not show, and be deleted as a clean tree.
+    sh("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd: dir, timeoutMs: 15_000 }),
     sh("git", ["rev-parse", "HEAD"], { cwd: dir, timeoutMs: 10_000 }),
   );
   let removed = false;

@@ -247,24 +247,26 @@ describe("definitions it cannot read", () => {
     expect(() => save(paths, spec())).toThrow(/cannot be read \(EISDIR\)/);
   });
 
-  it("exits 2 naming the file for each edit verb of the CLI", () => {
+  // One CLI start per case, so a loaded host gives each its own time budget.
+  it.each([
+    ["save", ["--json"]],
+    ["enable", ["--id", "last"]],
+    ["disable", ["--id", "last"]],
+    ["remove", ["--id", "last"]],
+    ["run", ["--id", "last"]],
+  ])("the CLI's %s exits 2 naming a file that is not JSON", (verb, args) => {
     store("{ not json");
-    for (const [args, input] of [
-      [["save", "--json"], JSON.stringify(spec())],
-      [["enable", "--id", "last"], ""],
-      [["disable", "--id", "last"], ""],
-      [["remove", "--id", "last"], ""],
-      [["run", "--id", "last"], ""],
-    ] as [string[], string][]) {
-      const result = cli(args, input);
-      expect(result.status, args[0]).toBe(2);
-      expect(result.stderr).toContain(paths.config);
-    }
-    for (const verb of ["list", "tick"]) {
-      const result = cli([verb]);
-      expect(result.status, verb).toBe(0);
-      expect(result.stdout).toContain(`cannot use ${paths.config}: it is not JSON`);
-    }
+    const result = cli([verb, ...args], verb === "save" ? JSON.stringify(spec()) : "");
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(paths.config);
+    expect(readFileSync(paths.config, "utf8")).toBe("{ not json");
+  });
+
+  it.each(["list", "tick"])("the CLI's %s exits 0 and says a file is not JSON", (verb) => {
+    store("{ not json");
+    const result = cli([verb]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`cannot use ${paths.config}: it is not JSON`);
     expect(readFileSync(paths.config, "utf8")).toBe("{ not json");
   });
 
@@ -474,6 +476,15 @@ describe("exec: prompts", () => {
     expect(run?.status).toBe("done");
     expect(run?.workspaces[0]!.removed).toBe(false);
     expect(git(run!.workspaces[0]!.path, "log", "-1", "--format=%s")).toBe("work");
+  });
+
+  it("keeps a new file though the project's git config hides untracked ones", () => {
+    const { repo } = project();
+    git(repo, "config", "status.showUntrackedFiles", "no");
+    fakeClaude("echo draft > NOTES.md; echo ok");
+    const run = exec(paths, runNow(paths, save(paths, promptSpec()).id).id);
+    expect(run?.workspaces[0]!.removed).toBe(false);
+    expect(existsSync(join(run!.workspaces[0]!.path, "NOTES.md"))).toBe(true);
   });
 
   it("keeps a worktree whose status git could not report, and logs why", () => {

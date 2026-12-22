@@ -4973,7 +4973,8 @@ moment. A run whose `exec` died without an outcome is failed by the next tick.
 Definitions live in `$XDG_CONFIG_HOME/ralph/automations.json`; the cursor, run
 records and per-run logs in `$XDG_STATE_HOME/ralph/automations/`. A record in
 that file that does not validate never runs, but every edit keeps it as it is,
-and `list` and the tick name it with the reason. A file that cannot be read at
+and `list` and the tick name it with the reason; to change or delete it, edit
+the file by hand. A file that cannot be read at
 all, or that a newer release wrote, starts nothing and refuses every edit and
 manual run (exit 2) until you repair it. The
 dashboard's **Automations** page lists, edits, pauses and runs them through
