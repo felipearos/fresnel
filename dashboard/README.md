@@ -2891,6 +2891,13 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   holds the shapes of the split screens (the Add agent row, the lineup
   editor), outside their chunks, so drawing one does not pull its screen into
   the first load.
+- `ui/overview-view-model.ts` — what a page drawn from the loops read shows
+  without data (#614): the failure when the first read failed, where the setup
+  stands when the project is not ready, else the placeholder. Data on hand
+  always wins, also through a failed poll. The agents, backlog, ownership and
+  reconciliation pages, the loop page and the sidebar's Loops group use it, so
+  none of them loads for ever. A loop page whose own panel read fails keeps
+  the overview's rows under an alert.
 - `ui/controls.tsx` — the loop controls (start, restart, pause, stop, Stop
   now, Resume work, gates, claims), their notices and the loop header, kept
   out of the shell `ui/app.tsx`. The shell imports `Controls` and `LoopHeader` from it, and the `/states` gallery
