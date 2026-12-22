@@ -24,6 +24,8 @@ export interface FakeSlack {
   calls: SlackCall[];
   /** Post a top-level message (or a reply, with `thread_ts`) as a user. */
   post(message: SlackMessage): void;
+  /** Its author deletes a message that has no replies: Slack then serves it nowhere, and its thread is not found. */
+  remove(ts: string): void;
   /** Answer the next call to `method` (or every call, with `always`) with this failure. */
   fail(method: string, failure: FakeFailure, options?: { always?: boolean }): void;
   scopes: string[];
@@ -121,6 +123,14 @@ export function fakeSlack(
           if (parent.latest_reply === undefined || compareTs(message.ts, parent.latest_reply) > 0) parent.latest_reply = message.ts;
         }
       }
+    },
+    remove(ts) {
+      // Slack keeps a tombstone for a deleted message that has replies, which
+      // this fake does not model: a test that needs one should say so loudly.
+      if (messages.some((message) => message.thread_ts === ts && message.ts !== ts)) throw new Error(`fake Slack: ${ts} has replies`);
+      const at = messages.findIndex((message) => message.ts === ts);
+      if (at === -1) throw new Error(`fake Slack: no message ${ts}`);
+      messages.splice(at, 1);
     },
     fail(method, failure, { always = false } = {}) {
       failures.push({ method, failure, always });
@@ -269,6 +279,7 @@ export function fakeSlack(
         return json({ ok: true, messages: page, has_more: more, response_metadata: { next_cursor: more ? `page:${start + limit}` : "" } });
       }
       if (method === "conversations.replies") {
+        if (!messages.some((message) => message.ts === params.ts)) return json({ ok: false, error: "thread_not_found" });
         const thread = messages
           .filter((message) => message.ts === params.ts || message.thread_ts === params.ts)
           .sort((a, b) => compareTs(a.ts, b.ts));

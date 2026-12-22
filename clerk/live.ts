@@ -17,9 +17,9 @@
  * (felipearos/ralph#466).
  */
 import { clerkJira, type ClerkRules } from "../loop/project-config";
-import { AGENT_LABEL, fieldLines, filedIdentity, INTAKE_LABEL, PERSON_LABEL, TargetGone, type NewIssue, type ThreadReplies, type WritePort } from "./apply";
+import { AGENT_LABEL, fieldLines, filedIdentity, INTAKE_LABEL, PERSON_LABEL, TargetGone, ThreadGone, type NewIssue, type ThreadReplies, type WritePort } from "./apply";
 import { JiraError, jqlString, type JiraClient, type JiraIssue } from "./jira";
-import type { SlackClient } from "./slack";
+import { SlackError, type SlackClient } from "./slack";
 
 /**
  * How many marker hits `findFiled` reads. One report is filed once, so more
@@ -67,6 +67,16 @@ async function aimedAt<T>(key: string, write: () => Promise<T>): Promise<T> {
     return await write();
   } catch (error) {
     if (error instanceof JiraError && error.failure.kind === "denied" && error.failure.code === "jira_not_found") throw new TargetGone(key);
+    throw error;
+  }
+}
+
+/** Slack's "no such thread" on a call aimed at `thread`, as the "it was deleted" the apply knows how to handle. */
+async function inThread<T>(thread: string, call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (error instanceof SlackError && error.failure.kind === "gone") throw new ThreadGone(thread);
     throw error;
   }
 }
@@ -200,10 +210,10 @@ export function intakePort(jira: JiraClient, slack: SlackClient, rules: ClerkRul
 export function liveThreads(slack: Pick<SlackClient, "replies" | "postReply">, rules: Pick<ClerkRules, "channel">): ThreadReplies {
   return {
     async hasReply(thread, text) {
-      return (await slack.replies(rules.channel, thread)).some((message) => message.bot_id !== undefined && message.text === text);
+      return (await inThread(thread, () => slack.replies(rules.channel, thread))).some((message) => message.bot_id !== undefined && message.text === text);
     },
     async reply(thread, text) {
-      await slack.postReply(rules.channel, thread, text);
+      await inThread(thread, () => slack.postReply(rules.channel, thread, text));
     },
   };
 }

@@ -209,7 +209,10 @@ export type Write =
   /** A ticket a duplicate of which must go to a person, moved from `para-agente` to `para-persona`. */
   | { kind: "relabel"; key: string; add: string; remove: string };
 
-/** Replies in any top-level message's thread, not only a report's first. */
+/**
+ * Replies in any top-level message's thread, not only a report's first. Both
+ * throw `ThreadGone` when that message was deleted.
+ */
 export interface ThreadReplies {
   /** Whether the clerk already posted exactly this reply in `thread`. */
   hasReply(thread: string, text: string): Promise<boolean>;
@@ -234,9 +237,9 @@ export interface WritePort {
   link(from: string, to: string, why: string, report: BatchReport): Promise<void>;
   /** Move `key` from `para-agente` to `para-persona`: a duplicate of it must go to a person. Throws `TargetGone` for a ticket that no longer exists. */
   relabel(key: string, report: BatchReport): Promise<void>;
-  /** Reply in the report's thread. */
+  /** Reply in the report's thread. Throws `ThreadGone` when the report's message was deleted. */
   reply(report: BatchReport, text: string): Promise<void>;
-  /** Whether the clerk already posted exactly this reply in the report's thread. */
+  /** Whether the clerk already posted exactly this reply in the report's thread. Throws `ThreadGone` as `reply` does. */
   hasReply(report: BatchReport, text: string): Promise<boolean>;
   /** Copy one thread reply (`reply`, its ts) on report `report` to ticket `key` as a comment. */
   copyReply(key: string, body: string, report: string, reply: string): Promise<void>;
@@ -252,6 +255,18 @@ export class TargetGone extends Error {
   constructor(readonly key: string) {
     super(`${key} no longer exists`);
     this.name = "TargetGone";
+  }
+}
+
+/**
+ * The Slack message a reply was aimed at was deleted, so its thread no longer
+ * exists. Nobody is left to read the reply and no retry can post it: it is
+ * dropped, rather than holding back every report behind it (#772).
+ */
+export class ThreadGone extends Error {
+  constructor(readonly thread: string) {
+    super(`the Slack message ${thread} was deleted`);
+    this.name = "ThreadGone";
   }
 }
 
@@ -522,8 +537,11 @@ export interface Progress {
   key?: string;
   linked?: boolean;
   commented?: boolean;
+  /** The report's own reply is settled: posted, or dropped because the thread is gone. */
   replied?: boolean;
-  /** The follow-up messages whose grouping reply is posted. */
+  /** The reply was dropped because the report's message was deleted: kept, so a rerun writes the same journal line. */
+  threadGone?: boolean;
+  /** The follow-up messages whose grouping reply is posted, or dropped because the message was deleted. */
   followUps?: string[];
   /** A split report's other tickets, by part number: filed, then linked. */
   parts?: Record<string, { key: string; linked?: boolean }>;
@@ -550,7 +568,7 @@ export interface Applied {
   /**
    * Follow-up messages whose grouping reply failed: kept in the store and
    * retried on later polls (`postFollowUps`), never a reason to hold the
-   * report back.
+   * report back. A deleted message's is dropped, not kept.
    */
   pendingFollowUps?: string[];
 }
@@ -571,7 +589,7 @@ export interface ApplyDeps {
    * report of the batch that duplicates it still finds its ticket.
    */
   finished?(report: string): { key: string | null } | undefined;
-  /** A line for the poll's notes: a grouping reply that failed and will be retried. */
+  /** A line for the poll's notes: a grouping reply that failed and will be retried, or was dropped with its message. */
   note?: (line: string) => void;
 }
 
@@ -722,6 +740,26 @@ async function applyOne(outcome: Outcome, report: BatchReport, deps: ApplyDeps):
     return keys.length === 0 ? "" : `, ${keys.join(", ")} relabelled '${PERSON_LABEL}'`;
   };
 
+  // The report's own reply, once. Asked first, because a post that timed out
+  // may still have landed, and a crash between the post and the save leaves no
+  // other record of it. A deleted report has no thread to reply in: the ticket
+  // stays as filed and the reply is dropped, as retrying could never post it.
+  const replyOnce = async (text: string): Promise<void> => {
+    if (progress.replied === true) return;
+    try {
+      if (!(await port.hasReply(report, text))) {
+        await port.reply(report, text);
+        writes.push({ kind: "reply", thread: report.id, text });
+      }
+    } catch (error) {
+      if (!(error instanceof ThreadGone)) throw error;
+      progress.threadGone = true;
+    }
+    progress.replied = true;
+    await save();
+  };
+  const NO_REPLY = ", no thread reply: the message was deleted";
+
   if (outcome.kind === "ignore") {
     return { report: report.id, permalink: report.permalink, outcome: "ignore", key: null, writes, line: `${report.permalink} — ignored: ${outcome.reason}` };
   }
@@ -744,15 +782,7 @@ async function applyOne(outcome: Outcome, report: BatchReport, deps: ApplyDeps):
     }
     const parts = await fileParts(outcome.parts, outcome.key);
     const relabelled = await relabel(outcome.relabel);
-    const reply = grouping ? groupedReply(outcome.reply, report) : outcome.reply;
-    if (progress.replied !== true) {
-      if (!(await port.hasReply(report, reply))) {
-        await port.reply(report, reply);
-        writes.push({ kind: "reply", thread: report.id, text: reply });
-      }
-      progress.replied = true;
-      await save();
-    }
+    await replyOnce(grouping ? groupedReply(outcome.reply, report) : outcome.reply);
     const pendingFollowUps = await followUps();
     return {
       report: report.id,
@@ -762,7 +792,7 @@ async function applyOne(outcome: Outcome, report: BatchReport, deps: ApplyDeps):
       writes,
       // The reply, not "open": one moved to OA is closed on the intake board, and the
       // reply is what says where the reporter was pointed.
-      line: `${report.permalink} — duplicate of ${outcome.key}: comment and thread reply "${outcome.reply}"${partsLine(parts)}${relabelled}${grouped}${shadow}`,
+      line: `${report.permalink} — duplicate of ${outcome.key}: comment${progress.threadGone === true ? NO_REPLY : ` and thread reply "${outcome.reply}"`}${partsLine(parts)}${relabelled}${grouped}${shadow}`,
       ...(parts.length === 0 ? {} : { parts }),
       ...(pendingFollowUps.length === 0 ? {} : { pendingFollowUps }),
     };
@@ -792,17 +822,7 @@ async function applyOne(outcome: Outcome, report: BatchReport, deps: ApplyDeps):
   }
   const parts = await fileParts(outcome.parts, key);
   const relabelled = await relabel(outcome.relabel);
-  if (outcome.reply !== null && progress.replied !== true) {
-    const text = grouping ? groupedReply(outcome.reply, report) : outcome.reply;
-    // Asked first, because a post that timed out may still have landed, and
-    // a crash between the post and the save leaves no other record of it.
-    if (!(await port.hasReply(report, text))) {
-      await port.reply(report, text);
-      writes.push({ kind: "reply", thread: report.id, text });
-    }
-    progress.replied = true;
-    await save();
-  }
+  if (outcome.reply !== null) await replyOnce(grouping ? groupedReply(outcome.reply, report) : outcome.reply);
   const pendingFollowUps = outcome.reply === null ? [] : await followUps();
   const { issue } = outcome;
   return {
@@ -814,7 +834,7 @@ async function applyOne(outcome: Outcome, report: BatchReport, deps: ApplyDeps):
     issue,
     line:
       `${report.permalink} — ${key}: ${issue.type} ${issue.priority} [${issue.labels.join(", ")}] "${issue.summary}"` +
-      `${outcome.link === null ? "" : `, ${outcome.link.why} of ${outcome.link.key}`}${partsLine(parts)}${relabelled}${outcome.reply === null ? "" : `, thread reply${grouped}`}${shadow}`,
+      `${outcome.link === null ? "" : `, ${outcome.link.why} of ${outcome.link.key}`}${partsLine(parts)}${relabelled}${outcome.reply === null ? "" : `${progress.threadGone === true ? NO_REPLY : ", thread reply"}${grouped}`}${shadow}`,
     ...(parts.length === 0 ? {} : { parts }),
     ...(pendingFollowUps.length === 0 ? {} : { pendingFollowUps }),
   };
@@ -825,7 +845,8 @@ async function applyOne(outcome: Outcome, report: BatchReport, deps: ApplyDeps):
  * report at `reportPermalink`, asking first whether it is already there: a
  * post that timed out may still have landed. `posted` hears of each one —
  * and whether this call wrote it — before the next is tried, so the store
- * records it at once. Returns the
+ * records it at once. A root that was deleted can never be replied to, so it
+ * is noted and handed to `posted` as not written, never retried. Returns the
  * roots whose post failed, each with a note, for the caller to retry.
  */
 export async function postFollowUps(
@@ -845,6 +866,11 @@ export async function postFollowUps(
         wrote = true;
       }
     } catch (error) {
+      if (error instanceof ThreadGone) {
+        note(`${reportPermalink}: follow-up message ${root} was deleted, so its grouping reply is dropped`);
+        await posted(root, false);
+        continue;
+      }
       note(`${reportPermalink}: the grouping reply on follow-up message ${root} failed and is retried on a later poll: ${(error as Error).message}`);
       failed.push(root);
       continue;
