@@ -16,7 +16,7 @@
  * an assertion over the label it left behind rather than over a call list.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -37,6 +37,7 @@ import {
 } from "../claims/claim-lease";
 import { withClaimLock } from "../frontier/next-tasks";
 import { finishGate, outcomeFileText, runGate, type GateWorld } from "../loop/gate-runner";
+import { parseProjectConfig } from "../loop/project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { adoptionMarker, type Unattended } from "./adoption";
 import type { KnownVerdict } from "./known-red";
@@ -52,6 +53,7 @@ import {
   poll,
   prMedicGate,
   reasonOf,
+  rulesFrom,
   throttledWhy,
   verdictLine,
   type Cached,
@@ -366,6 +368,15 @@ describe("assess — a PR its loop handed to the merge queue (merge-rescue)", ()
     const off = { ...RULES, rescues: false };
     expect(assess(rescue(), off, T0, new Map())).toMatchObject({ kind: "skip", why: "rafa/12-x is the rafa loop's branch" });
     expect(assess(rescue({}, "medi-wip"), off, T0, new Map())).toMatchObject({ kind: "case", handback: true });
+  });
+
+  it("takes a rescue only while the project hands off and this medic was started with it", () => {
+    const fixture = JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "loggd", ".ralph", "config.json"), "utf8")) as object;
+    const config = parseProjectConfig(JSON.stringify({ ...fixture, mergeHandoff: {} }));
+    const off = parseProjectConfig(JSON.stringify(fixture));
+    expect(rulesFrom(config, "medi", { RALPH_MERGE_HANDOFF_MAX: "2" }).rescues).toBe(true);
+    for (const env of [{ RALPH_MERGE_HANDOFF_MAX: "" }, {}]) expect(rulesFrom(config, "medi", env).rescues).toBe(false);
+    expect(rulesFrom(off, "medi", { RALPH_MERGE_HANDOFF_MAX: "2" }).rescues).toBe(false);
   });
 });
 
@@ -1083,6 +1094,22 @@ describe("--once (AC 4)", () => {
       `pr-medic-gate: work available — ${caseText(fresh(), "conflicting; red: buildkite/loggd")}`,
     );
     expect(calls().filter((call) => !call.startsWith("pr list"))).toEqual([]);
+  });
+
+  it("sweeps the merge hand-offs before a waiting poll, and never for a single ask", () => {
+    const { root, env } = project([{ ...fresh(), isDraft: true }]);
+    const swept = join(root, "swept.log");
+    const real = spawnSync("bash", ["-c", "command -v bun"], { encoding: "utf8" }).stdout.trim();
+    // The sweep is the one `bun` the gate finds on PATH. It ends the waiting
+    // gate that started it, which would otherwise poll for ever.
+    writeFileSync(join(root, "bin", "bun"), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(swept)}\nkill $PPID\n`);
+    chmodSync(join(root, "bin", "bun"), 0o755);
+    const on = { ...env, RALPH_MERGE_HANDOFF_MAX: "2" };
+    const once = spawnSync(real, [GATE, "--once"], { cwd: root, env: on, encoding: "utf8", timeout: 30_000 });
+    expect(once.status).toBe(1);
+    expect(existsSync(swept)).toBe(false);
+    spawnSync(real, [GATE, "1"], { cwd: root, env: on, encoding: "utf8", timeout: 30_000 });
+    expect(readFileSync(swept, "utf8")).toMatch(/claims\/merge-handoff\.ts sweep\n$/);
   });
 
   it("prints why there is nothing and exits 1", () => {

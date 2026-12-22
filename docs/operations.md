@@ -4687,6 +4687,13 @@ always did. It refuses a PR that is not green, conflicts, is a draft, carries
 `hold` or another loop's `-wip`, has an open review thread or came back from an
 earlier hand-off, and a loop already at `maxOpen`.
 
+The `merge-handoff` label goes on last, and a write GitHub answers with an error
+may still have landed, so on a failure the labels are read again: on it, the PR
+is handed over (0); not on it, it is not (1). When they cannot be read the label
+is taken off (1). When that fails too the command exits 0, since letting go
+leaves one owner either way: with the label the sweep has the PR, and without
+it the loop's gate offers the PR before new work and it is handed over again.
+
 From there `merge-handoff.ts sweep` has it. Every supervisor runs it before it
 asks its gate, and the coder's and the pr-medic's gates run it while they wait,
 at most once per `RALPH_MERGE_HANDOFF_SWEEP_SECONDS` (120) for the whole clone.
@@ -4697,10 +4704,11 @@ It never starts a model, and a sweep that fails is one log line.
 | is in the queue | the queue's | nothing; past 3 hours a person is told once |
 | merged | the sweep's | `tracker.ts done`, the learnings named with `--retire` retired, `<loop>-done` on the PR, the `pr-merged` push |
 | is red, conflicting, or out of the queue 10 minutes after it was enqueued | a running pr-medic's | the sweep adds `merge-rescue`, and the medic's gate adopts it although its loop is up. After the medic's `done` the sweep enqueues the new head, once per head |
+| is out of the queue because Mergify's own checks timed out (`CHECKS_TIMEOUT` in its status comment) | the sweep's | `@mergifyio requeue` on the unchanged head, once per head; the next time it is the medic's, as above |
 | is in that state and no medic is rostered or running, none took it within an hour, or it was rescued twice already | its own loop's | the hand-off is undone: labels off, `ready-for-agent` back on the ticket, and the loop's gate offers the PR before new work, as it does any PR of its own. If that loop is not running, a person is told |
 | has open review threads, or checks still running after 3 hours | its own loop's | the same |
-| is held by a medic that stopped | its own loop's | the same, once that medic's lease has lapsed |
-| was closed without merging | a person's | the ticket goes `<loop>-blocked` with a `blocked:` comment, and a push |
+| is held by a medic that stopped | its own loop's | the same, once that medic's lease has lapsed. If the lease store cannot be read, a person is told once and it waits |
+| was closed without merging | a person's | the ticket goes `<loop>-blocked` with a `blocked:` comment, and a push, once per closing |
 | is a draft, or a medic marked it `<medic>-blocked` | a person's | told once; readying it, or taking the label off, puts it back in the sweep |
 | carries `hold` | a person's | nothing until the label comes off |
 
@@ -4714,12 +4722,17 @@ clone, so a medic elsewhere counts as not running. While no loop of the project
 runs, nothing sweeps: the queue still merges and `Closes #<n>` still closes the
 ticket, and the next loop to start finishes the labels.
 
-**Turning it on.** Merge the config change, then restart each coder and the
-pr-medic between iterations; a supervisor reads the setting at start. A loop not
-yet restarted leaves the sweep to those that are.
+**Turning it on.** Merge the config change, then restart the pr-medic and each
+coder once, between iterations. A supervisor reads the setting at start, from the
+checkout it has fast-forwarded to, so the log must say `fast-forwarded it` or the
+worktree must already have the change. One that starts on an unfinished claim or
+uncommitted work stays on its old checkout and keeps the old setting: restart it
+again once that ticket is done. A coder not yet restarted waits for its merges as
+before, and a medic not yet restarted takes no rescues.
 
-**Turning it off.** Set `maxOpen` to `0` and restart, wait until no open PR
-carries `merge-handoff`, then remove the block. Removing it at once is safe too,
+**Turning it off.** Set `maxOpen` to `0`, merge that and restart the same way,
+wait until no open PR carries `merge-handoff`, then remove the block and restart
+once more. Removing it at once is safe too,
 if the pr-medic is restarted before the coders, so it adopts nothing new:
 the label stops meaning anything, and each loop shepherds its own PRs again. The
 tickets of PRs that merge after that keep `<loop>-done` from the hand-off; on a

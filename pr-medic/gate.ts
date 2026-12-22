@@ -174,7 +174,7 @@ export interface Rules {
  * refuses a rostered medic without one, so an empty list here is a project
  * with no medic, and matches nothing.
  */
-export function rulesFrom(config: ProjectConfig, loop: string): Rules {
+export function rulesFrom(config: ProjectConfig, loop: string, env: Record<string, string | undefined> = {}): Rules {
   return {
     loop,
     loops: config.roster.map((entry) => entry.name),
@@ -183,7 +183,10 @@ export function rulesFrom(config: ProjectConfig, loop: string): Rules {
     quietMinutes: config.prMedic?.quietMinutes ?? PR_MEDIC_DEFAULTS.quietMinutes,
     maxPushes: config.prMedic?.maxPushes ?? PR_MEDIC_DEFAULTS.maxPushes,
     requiredChecks: config.requiredChecks,
-    rescues: config.mergeHandoff !== undefined,
+    // Both: the file is what the owner goes by after a restart, and the export
+    // is what this medic's prompt was rendered with. A medic not yet restarted
+    // has no word on rescues in its prompt, so it takes none.
+    rescues: config.mergeHandoff !== undefined && (env.RALPH_MERGE_HANDOFF_MAX ?? "") !== "",
   };
 }
 
@@ -949,7 +952,7 @@ function wire(root: string, loop: string, env: NodeJS.ProcessEnv, dryRun: boolea
     gh: ghRunner,
     now: () => Date.now(),
     storePath,
-    rules: rulesFrom(config, loop),
+    rules: rulesFrom(config, loop, env),
     known: (head, red, rollup) => readKnownRed(known, head, red, rollup),
     ...(retry === undefined ? {} : { retry: (target, { afford }) => retryHead({ ...retry, afford }, target) }),
     withLock: (critical) => {

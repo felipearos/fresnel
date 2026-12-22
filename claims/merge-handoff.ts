@@ -28,7 +28,8 @@
  *   in the queue           the queue; nobody pushes
  *   merged                 the sweep: ticket closed and labelled, learnings retired
  *   red, conflicting or    a running pr-medic (`merge-rescue`), at most
- *   out of the queue       MAX_RESCUES times
+ *   out of the queue       MAX_RESCUES times; a head the queue only ran out of
+ *                          time on is enqueued once more first
  *   the same, with no      the loop that opened it: the hand-off is undone, and
  *   medic to take it       its gate offers the pull request before any new work
  *   open review threads    the same loop: a medic does not answer reviews
@@ -111,6 +112,43 @@ export function markersOf(comments: unknown): Marker[] {
   return markers;
 }
 
+/**
+ * When this login last said anything on the pull request as part of the
+ * hand-off or as its medic. The clocks below start here: a medic that worked on
+ * it for hours has only just let go of it.
+ */
+function lastSaid(comments: unknown): number {
+  if (!Array.isArray(comments)) return 0;
+  const times = (comments as (PrComment | null)[]).map((comment) =>
+    typeof comment?.body === "string" && comment.viewerDidAuthor !== false && /<!-- (?:merge-handoff|pr-medic):/.test(comment.body)
+      ? Date.parse(String(comment.createdAt))
+      : NaN,
+  );
+  return Math.max(0, ...times.filter((at) => !Number.isNaN(at)));
+}
+
+const MERGIFY_PAYLOAD = /-\*- Mergify Payload -\*-\s*(\{.*\})\s*-\*- Mergify Payload End -\*-/;
+
+/**
+ * When Mergify last gave the pull request back because its own build ran out of
+ * time, or null when the last thing it gave it back for was anything else. Read
+ * from the JSON Mergify puts in its status comment; one that cannot be read is
+ * an ordinary dequeue.
+ */
+export function queueTimedOutAt(comments: unknown): number | null {
+  if (!Array.isArray(comments)) return null;
+  let last: { at: number; code: unknown } | null = null;
+  for (const comment of comments as (PrComment & { author?: { login?: unknown } | null } | null)[]) {
+    if (comment?.author?.login !== "mergify" || typeof comment.body !== "string") continue;
+    try {
+      const said = JSON.parse(MERGIFY_PAYLOAD.exec(comment.body)?.[1] ?? "null") as { state?: unknown; left_at?: unknown; dequeue_reason?: { code?: unknown } | null } | null;
+      const at = said?.state === "dequeued" ? Date.parse(String(said.left_at)) : NaN;
+      if (!Number.isNaN(at) && (last === null || at > last.at)) last = { at, code: said?.dequeue_reason?.code };
+    } catch {}
+  }
+  return last?.code === "CHECKS_TIMEOUT" ? last.at : null;
+}
+
 /** Whether this hand-off already put `head` in the queue: a medic that ends on the same head has fixed nothing. */
 export const enqueuedAt = (markers: readonly Marker[], head: string): number | null =>
   markers.filter((one) => one.kind === "enqueued" && one.detail === head).at(-1)?.atMs ?? null;
@@ -120,7 +158,7 @@ export const enqueuedAt = (markers: readonly Marker[], head: string): number | n
  * ----------------------------------------------------------------------- */
 
 export const PR_FIELDS =
-  "number,url,state,isDraft,headRefName,headRefOid,mergeable,mergeStateStatus,labels,statusCheckRollup,comments";
+  "number,url,state,closedAt,isDraft,headRefName,headRefOid,mergeable,mergeStateStatus,labels,statusCheckRollup,comments";
 
 export interface HandedOff {
   number: number;
@@ -139,6 +177,14 @@ export interface HandedOff {
   red: string[];
   markers: Marker[];
   comments: number;
+  /** When it was closed, as GitHub words it: what tells one closing from the next. */
+  closedAt: string | null;
+  /** `lastSaid`. */
+  lastSaidMs: number;
+  /** When the newest check still running started; 0 when none says. */
+  checksSinceMs: number;
+  /** `queueTimedOutAt`. */
+  timedOutAt: number | null;
 }
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
@@ -155,6 +201,11 @@ export function parseHandedOff(raw: unknown, required: readonly string[]): Hande
   const labels = (pr.labels as { name?: unknown }[]).map((label) => label?.name).filter((name): name is string => typeof name === "string");
   const rollup = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
   const checks = relevantChecks(rollup.map(parseCheck).filter((check): check is Check => check !== null), required);
+  const waiting = new Set(checks.filter((check) => check.state === "pending").map((check) => check.name));
+  const started = rollup
+    .filter((entry) => waiting.has(parseCheck(entry)?.name ?? ""))
+    .map((entry) => Date.parse(String((entry as { startedAt?: unknown }).startedAt)))
+    .filter((at) => !Number.isNaN(at));
   const owner = /^([a-z][a-z0-9]*)\//.exec(branch)?.[1] ?? null;
   const mergeStateStatus = text(pr.mergeStateStatus);
   const mergeable = text(pr.mergeable);
@@ -173,6 +224,10 @@ export function parseHandedOff(raw: unknown, required: readonly string[]): Hande
     red: checks.filter((check) => check.state === "fail").map((check) => check.name),
     markers: markersOf(pr.comments),
     comments: Array.isArray(pr.comments) ? pr.comments.length : 0,
+    closedAt: text(pr.closedAt),
+    lastSaidMs: lastSaid(pr.comments),
+    checksSinceMs: Math.max(0, ...started),
+    timedOutAt: queueTimedOutAt(pr.comments),
   };
 }
 
@@ -188,8 +243,8 @@ export interface JudgeContext {
   medics: readonly MedicView[];
   /** Whether the pull request is in the queue; null when that could not be read. */
   queued: boolean | null;
-  /** Whether that loop still holds a live lease on the ticket. */
-  holds: (medic: string) => boolean;
+  /** Whether that loop still holds a live lease on the ticket; null when the store could not be read. */
+  holds: (medic: string) => boolean | null;
   /** Asked only about a green pull request outside the queue: it costs a read. */
   openThreads: () => boolean | null;
 }
@@ -198,7 +253,8 @@ export type Action =
   | { do: "wait"; why: string }
   | { do: "settle" }
   | { do: "closed" }
-  | { do: "enqueue" }
+  /** `again`: the queue ran out of time on this head, so it gets one more go. */
+  | { do: "enqueue"; again?: true }
   /** Ask the pr-medic. */
   | { do: "rescue"; reason: string }
   /** The queue has it again, so nobody need take it. */
@@ -223,21 +279,27 @@ export function judge(pr: HandedOff, context: JudgeContext): Action {
   if (holder !== undefined) {
     // Only a medic known to be gone is relieved: two loops on one branch is
     // the failure to avoid, and an unreadable answer is not "gone".
-    if (holder.running !== false || context.holds(holder.name)) return wait(`${holder.name} is working on it`);
+    if (holder.running !== false) return wait(`${holder.name} is working on it`);
+    const holds = context.holds(holder.name);
+    // Nothing in the sweep repairs the store, so waiting quietly would be for ever.
+    if (holds === null) return notice(`leases ${pr.head}`, `${holder.name} took it and then stopped, and whether its claim lease still stands could not be read; repair the lease store, or take ${holder.name}-wip off`);
+    if (holds) return wait(`${holder.name} is working on it`);
     return { do: "return", reason: `${holder.name} took it and then stopped`, strip: holder.name };
   }
+  // A return that failed half way: it was announced, so it is finished rather
+  // than judged again from a clock that announcement restarted.
+  if (pr.markers.some((one) => one.kind === "returned")) return { do: "return", reason: "an earlier return did not finish" };
   const stuck = medics.find((medic) => has(`${medic.name}-blocked`));
   if (stuck !== undefined) return notice(`blocked ${pr.head}`, `${stuck.name} is blocked on it; take ${stuck.name}-blocked off to have it looked at again`);
   if (pr.isDraft) return notice(`draft ${pr.head}`, "it is a draft, which no queue merges; ready it to go on");
   // A person put `hold` there and knows.
   if (has(HOLD_LABEL)) return wait(`it carries ${HOLD_LABEL}`);
 
-  const lastMark = Math.max(0, ...pr.markers.map((one) => one.atMs));
-  const stale = nowMs - lastMark > STALE_MS;
+  const longer = (sinceMs: number): boolean => nowMs - Math.max(pr.lastSaidMs, sinceMs) > STALE_MS;
   if (context.queued === null) return wait("whether it is queued could not be read");
   if (context.queued) {
     if (has(MERGE_RESCUE_LABEL)) return { do: "unrescue" };
-    return stale ? notice(`queued ${pr.head}`, "it has been in the merge queue for over 3 hours") : wait("in the merge queue");
+    return longer(0) ? notice(`queued ${pr.head}`, "it has been in the merge queue for over 3 hours") : wait("in the merge queue");
   }
 
   const rescue = (reason: string): Action => {
@@ -253,7 +315,7 @@ export function judge(pr: HandedOff, context: JudgeContext): Action {
   const ailing = [...(pr.conflicting ? ["conflicting"] : []), ...(pr.ci === "red" ? [`red: ${pr.red.join(", ")}`] : [])];
   if (ailing.length > 0) return rescue(ailing.join("; "));
   if (pr.ci === "wait" || pr.mergeUnknown) {
-    return stale ? { do: "return", reason: "its checks have not finished in over 3 hours" } : wait("its checks are running");
+    return longer(pr.checksSinceMs) ? { do: "return", reason: "its checks have not finished in over 3 hours" } : wait("its checks are running");
   }
 
   // Green, and not in the queue.
@@ -263,6 +325,11 @@ export function judge(pr: HandedOff, context: JudgeContext): Action {
   const enqueued = enqueuedAt(pr.markers, pr.head);
   if (enqueued === null) return { do: "enqueue" };
   if (nowMs - enqueued < ENQUEUE_GRACE_MS) return wait("enqueued; the queue has not answered yet");
+  // The queue's build said nothing about the change, so a medic would push only
+  // to get a new head and pay for its CI. Once per head, and never beside a
+  // medic already asked.
+  const goes = pr.markers.filter((one) => one.kind === "enqueued" && one.detail === pr.head).length;
+  if (goes === 1 && !has(MERGE_RESCUE_LABEL) && pr.timedOutAt !== null && pr.timedOutAt >= enqueued) return { do: "enqueue", again: true };
   return rescue("dequeued");
 }
 
@@ -291,8 +358,8 @@ export interface HandoffDeps {
   medics: readonly string[];
   /** Whether that loop's supervisor runs on this host; null when that cannot be read. */
   running: (loop: string) => boolean | null;
-  /** Whether `loop` holds a live lease on the ticket. */
-  holds: (loop: string, ticket: number) => boolean;
+  /** Whether `loop` holds a live lease on the ticket; null when the store could not be read. */
+  holds: (loop: string, ticket: number) => boolean | null;
   /** Drop this run's own lease on the ticket. */
   releaseLease: (ticket: number) => void;
   /** The lock a pr-medic claims under, so a claim and a return never cross. */
@@ -330,6 +397,12 @@ const unlabel = (deps: HandoffDeps, pr: HandedOff, labels: readonly string[], ad
     `labelling #${pr.number}`,
   );
 };
+
+/** The pull request as it is now, every comment included, where a list is a search index and a hundred comments. */
+function readPr(deps: HandoffDeps, number: number): HandedOff | null {
+  const what = `reading #${number}`;
+  return parseHandedOff(parseJson(must(deps.gh(["pr", "view", String(number), "--json", PR_FIELDS]), what), what), deps.required);
+}
 
 /** Whether the queue has it: Mergify's label, or GitHub's own answer. */
 function queued(deps: HandoffDeps, pr: HandedOff): boolean | null {
@@ -378,6 +451,27 @@ function refusal(deps: HandoffDeps, request: HandoffRequest, pr: HandedOff, inQu
 }
 
 /**
+ * After the label write failed: whether the pull request is off this loop's
+ * hands all the same. GitHub may have taken a write it answered with an error,
+ * and a loop that then waits for the merge beside the sweep is two owners.
+ *
+ * On it: handed over. Not on it: not. Unreadable: taken off again, so the loop
+ * may keep it. When that fails too nobody knows, and letting go is the one safe
+ * answer: with the label on the sweep has it, and without it the pull request is
+ * an ordinary one of the loop's, which its gate offers before any new work.
+ */
+function landedAnyway(deps: HandoffDeps, number: number): boolean {
+  const read = deps.gh(["pr", "view", String(number), "--json", "labels"]);
+  try {
+    const { labels } = JSON.parse(read.status === 0 ? read.stdout : "null") as { labels: { name?: unknown }[] };
+    return labels.some((label) => label.name === MERGE_HANDOFF_LABEL);
+  } catch {}
+  if (deps.gh(["pr", "edit", String(number), "--remove-label", MERGE_HANDOFF_LABEL]).status === 0) return false;
+  deps.log(`#${number}: whether ${MERGE_HANDOFF_LABEL} went on could not be read or undone, so this loop lets go of it; its gate offers it again if it did not.`);
+  return true;
+}
+
+/**
  * Hand one pull request over. The order is what makes a failure anywhere safe:
  * the label that starts the sweep goes on last, so until everything before it
  * has happened the pull request is still an ordinary one its loop shepherds,
@@ -392,8 +486,7 @@ export function handOff(deps: HandoffDeps, request: HandoffRequest): number {
   if (max === null) return refuse("this project has no mergeHandoff");
   if (!deps.coders.includes(loop)) return refuse(`${loop} is no coder on this project's roster`);
   try {
-    const raw = must(deps.gh(["pr", "view", String(number), "--json", PR_FIELDS]), `reading #${number}`);
-    const pr = parseHandedOff(parseJson(raw, `reading #${number}`), deps.required);
+    const pr = readPr(deps, number);
     if (pr === null) return refuse("GitHub's answer about it could not be read");
     const no = refusal(deps, request, pr, queued(deps, pr));
     if (no !== null) return refuse(no);
@@ -423,7 +516,13 @@ export function handOff(deps: HandoffDeps, request: HandoffRequest): number {
     }
     must(deps.harness("tracker/tracker.ts", ["handoff", String(issue), "--loop", loop, "--pr", pr.url]), `handing off #${issue}`);
     deps.releaseLease(issue);
-    if (!pr.labels.includes(MERGE_HANDOFF_LABEL)) unlabel(deps, pr, [], MERGE_HANDOFF_LABEL);
+    if (!pr.labels.includes(MERGE_HANDOFF_LABEL)) {
+      try {
+        unlabel(deps, pr, [], MERGE_HANDOFF_LABEL);
+      } catch (error) {
+        if (!landedAnyway(deps, number)) throw error;
+      }
+    }
     deps.log(`#${number} is handed over: the queue has it, #${issue} is released, and ${loop} is free for its next ticket.`);
     return 0;
   } catch (error) {
@@ -472,23 +571,26 @@ async function settle(deps: HandoffDeps, pr: HandedOff): Promise<void> {
 /** Closed without merging: a person dropped the work or has to say what becomes of the ticket. */
 async function closed(deps: HandoffDeps, pr: HandedOff): Promise<void> {
   const { owner, ticket } = pr;
-  let asked = false;
+  // This closing, by its time: the ticket's own thread is the record that it was
+  // answered, so labels that will not come off cannot have it said again, nor
+  // block a ticket a person has since freed.
+  const event = `${pr.url} was closed without merging${pr.closedAt === null ? "" : ` at ${pr.closedAt}`}`;
   if (owner !== null && ticket !== null) {
-    const issue = parseJson(must(deps.harness("tracker/tracker.ts", ["view", String(ticket), "--json"], owner), `reading #${ticket}`), `reading #${ticket}`) as { state?: unknown };
+    const issue = parseJson(must(deps.harness("tracker/tracker.ts", ["view", String(ticket), "--json"], owner), `reading #${ticket}`), `reading #${ticket}`) as { state?: unknown; comments?: unknown } | null;
+    const answered = Array.isArray(issue?.comments) && (issue.comments as (PrComment | null)[]).some((one) => typeof one?.body === "string" && one.body.includes(event));
     // Closed along with its pull request, it needs no answer.
-    if (issue?.state !== "closed") {
+    if (issue?.state !== "closed" && !answered) {
       must(deps.harness("tracker/tracker.ts", ["blocked", String(ticket), "--loop", owner], owner), `blocking #${ticket}`);
       must(deps.harness("tracker/tracker.ts", ["label", "remove", String(ticket), doneLabelFor(owner)], owner), `unlabelling #${ticket}`);
       must(
         deps.harness("tracker/tracker.ts", ["comment", String(ticket), "--body",
-          `blocked: ${pr.url} was closed without merging after ${owner} handed it to the merge queue. Reopen it, or take ${owner}-blocked off and add ${READY_LABEL} to have the ticket built again.`], owner),
+          `blocked: ${event}, after ${owner} handed it to the merge queue. Reopen it, or take ${owner}-blocked off and add ${READY_LABEL} to have the ticket built again.`], owner),
         `commenting on #${ticket}`,
       );
-      asked = true;
+      await push(deps, "ticket-blocked", `merge-handoff:closed:${pr.number}`, `PR #${pr.number} was closed without merging`, `${pr.url}\n#${ticket} waits for you.`, ticket);
     }
   }
   unlabel(deps, pr, [MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL]);
-  if (asked) await push(deps, "ticket-blocked", `merge-handoff:closed:${pr.number}`, `PR #${pr.number} was closed without merging`, `${pr.url}\n#${ticket} waits for you.`, ticket);
 }
 
 /**
@@ -508,6 +610,7 @@ async function giveBack(deps: HandoffDeps, pr: HandedOff, reason: string, strip:
     };
     const labels = (live.labels ?? []).map((label) => label.name).filter((name): name is string => typeof name === "string");
     const taken = deps.medics.find((medic) => labels.includes(wipLabelFor(medic)) && (medic !== strip || deps.running(medic) !== false));
+    if (!labels.includes(MERGE_HANDOFF_LABEL)) return "somebody gave it back already";
     if (live.state !== "OPEN" || taken !== undefined) return taken === undefined ? "it is no longer open" : `${taken} has it now`;
     if (!pr.markers.some((one) => one.kind === "returned")) {
       comment(deps, pr.number, `This pull request goes back to **${owner ?? "whoever opened it"}**: ${reason}.\n\n${mark("returned", pr.head)}`);
@@ -527,9 +630,9 @@ async function giveBack(deps: HandoffDeps, pr: HandedOff, reason: string, strip:
   return null;
 }
 
-/** The command that puts a pull request in this project's queue, as the coder's prompt spells it. */
-const enqueueArgs = (method: MergeMethod, pr: number): string[] =>
-  method === "github-queue" ? ["pr", "merge", String(pr)] : ["pr", "comment", String(pr), "--body", "@mergifyio queue"];
+/** The command that puts a pull request in this project's queue, as the coder's prompt spells it; Mergify has its own for a head it already gave back. */
+const enqueueArgs = (method: MergeMethod, pr: number, again: boolean): string[] =>
+  method === "github-queue" ? ["pr", "merge", String(pr)] : ["pr", "comment", String(pr), "--body", again ? "@mergifyio requeue" : "@mergifyio queue"];
 
 async function act(deps: HandoffDeps, pr: HandedOff, action: Action): Promise<string> {
   switch (action.do) {
@@ -544,9 +647,9 @@ async function act(deps: HandoffDeps, pr: HandedOff, action: Action): Promise<st
     case "enqueue":
       // The marker first: a queue command that fails is then a dequeue ten
       // minutes on, where the other order could post it on every sweep.
-      comment(deps, pr.number, `Back in the merge queue at ${pr.head.slice(0, 12)}.\n\n${mark("enqueued", pr.head)}`);
-      must(deps.gh(enqueueArgs(deps.method, pr.number)), `enqueueing #${pr.number}`);
-      return "green again; enqueued";
+      comment(deps, pr.number, `Back in the merge queue at ${pr.head.slice(0, 12)}${action.again ? ", unchanged: its last try there ran out of time" : ""}.\n\n${mark("enqueued", pr.head)}`);
+      must(deps.gh(enqueueArgs(deps.method, pr.number, action.again === true)), `enqueueing #${pr.number}`);
+      return action.again ? "the queue timed out on it; enqueued once more" : "green again; enqueued";
     case "rescue":
       comment(deps, pr.number, `This pull request needs a pr-medic: ${action.reason}.\n\n${mark("rescue", pr.head)}`);
       unlabel(deps, pr, [], MERGE_RESCUE_LABEL);
@@ -581,18 +684,29 @@ export async function sweep(deps: HandoffDeps): Promise<void> {
       continue;
     }
     const { number, ticket } = pr;
-    try {
-      if (pr.comments >= LISTED_COMMENTS) {
-        const whole = parseJson(must(deps.gh(["pr", "view", String(number), "--json", "comments"]), `reading #${number}`), `reading #${number}`) as { comments?: unknown };
-        pr = { ...pr, markers: markersOf(whole.comments) };
-      }
-      const action = judge(pr, {
+    const verdict = (one: HandedOff): Action =>
+      judge(one, {
         nowMs: deps.nowMs(),
         medics,
-        queued: queued(deps, pr),
+        queued: queued(deps, one),
         holds: (medic) => ticket !== null && deps.holds(medic, ticket),
         openThreads: () => openThreads(deps, number),
       });
+    try {
+      let action: Action | null = pr.comments >= LISTED_COMMENTS ? null : verdict(pr);
+      if (action?.do !== "wait") {
+        // The list comes from GitHub's search index, which can lag behind the
+        // labels by minutes: nothing is written on its word alone, or a pull
+        // request already given back would be enqueued under its owner.
+        const live = readPr(deps, number);
+        if (live === null) throw new Error("GitHub's answer about it could not be read");
+        if (!live.labels.includes(MERGE_HANDOFF_LABEL)) {
+          deps.log(`#${number}: no longer handed over`);
+          continue;
+        }
+        pr = live;
+        action = verdict(pr);
+      }
       deps.log(`#${number}: ${await act(deps, pr, action)}`);
     } catch (error) {
       deps.log(`#${number}: left for the next sweep: ${message(error)}`);
@@ -653,8 +767,12 @@ export function liveDeps(root: string, env: NodeJS.ProcessEnv): HandoffDeps {
       }
     },
     holds: (loop, ticket) => {
-      const lease = readLeaseStore(leasePathFromGit(root)).leases[String(ticket)];
-      return lease !== undefined && lease.loop === loop && leaseBlocksClaim(lease, { nowMs: Date.now() });
+      try {
+        const lease = readLeaseStore(leasePathFromGit(root)).leases[String(ticket)];
+        return lease !== undefined && lease.loop === loop && leaseBlocksClaim(lease, { nowMs: Date.now() });
+      } catch {
+        return null;
+      }
     },
     releaseLease: (ticket) => {
       const run = env.RALPH_RUN_ID?.trim() ?? "";

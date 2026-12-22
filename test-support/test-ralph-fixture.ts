@@ -679,7 +679,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // `rev-parse --git-dir` decides whether the guard runs at all.
     '  "rev-parse --git-dir") [ -n "${FAKE_NOT_A_REPO:-}" ] && exit 1; echo .git; exit 0 ;;',
     '  "fetch --quiet") [ -n "${FAKE_FETCH_FAILS:-}" ] && exit 1; exit 0 ;;',
-    '  "checkout --detach") [ -n "${FAKE_CHECKOUT_FAILS:-}" ] && exit 1; exit 0 ;;',
+    // FAKE_BASE_CONFIG is the config the base branch carries: moving there brings it in.
+    '  "checkout --detach") [ -n "${FAKE_CHECKOUT_FAILS:-}" ] && exit 1; [ -n "${FAKE_BASE_CONFIG:-}" ] && printf "%s" "$FAKE_BASE_CONFIG" > .ralph/config.json; exit 0 ;;',
     'esac',
     'case "$1" in',
     '  rev-parse)',

@@ -24,8 +24,10 @@ import {
   REFUSED_EXIT,
   STALE_MS,
   handOff,
+  judge,
   mark,
   markersOf,
+  parseHandedOff,
   parseHandoffArgs,
   runningIn,
   spawnSweep,
@@ -56,7 +58,8 @@ interface Pull {
   mergeStateStatus: string;
   labels: string[];
   statusCheckRollup: unknown[];
-  comments: { body: string; createdAt: string; viewerDidAuthor: boolean }[];
+  comments: { body: string; createdAt: string; viewerDidAuthor: boolean; author?: { login: string } }[];
+  closedAt?: string;
 }
 
 const pull = (over: Partial<Pull> = {}): Pull => ({
@@ -75,9 +78,11 @@ function world(pulls: Pull[], over: Partial<HandoffDeps> = {}) {
   const state = {
     now: T0,
     /** Tickets: open with their labels; `closed` once the tracker closed them. */
-    tickets: new Map<number, { closed: boolean; labels: Set<string> }>([[7, { closed: false, labels: new Set(["ralph-wip", "ready-for-agent"]) }]]),
+    tickets: new Map<number, { closed: boolean; labels: Set<string>; comments?: { body: string }[] }>([[7, { closed: false, labels: new Set(["ralph-wip", "ready-for-agent"]) }]]),
     alive: new Map<string, boolean | null>([["ralph", true], ["medi", true]]),
     leases: new Map<number, string>(),
+    /** The lease store cannot be read. */
+    leasesBroken: false,
     threads: 0,
     /** A call whose joined argv contains this fails, with this stderr. */
     fail: null as null | { on: string; stderr: string },
@@ -109,7 +114,7 @@ function world(pulls: Pull[], over: Partial<HandoffDeps> = {}) {
       if (verb === "comment") {
         const body = args[args.indexOf("--body") + 1]!;
         pr.comments.push(said(body, state.now));
-        state.did.push(body.startsWith("@") ? `queue #${n}` : `comment #${n}`);
+        state.did.push(body.startsWith("@") ? `${body.split(" ")[1]} #${n}` : `comment #${n}`);
         return good();
       }
       if (verb === "merge") return void state.did.push(`gh pr merge #${n}`), good();
@@ -131,7 +136,8 @@ function world(pulls: Pull[], over: Partial<HandoffDeps> = {}) {
       if (script === "records/publish-journal.ts") return void state.did.push(`retire ${args[1]} ${args.at(-1)}`), good();
       const [verb, ...rest] = args;
       const ticket = state.tickets.get(Number(verb === "label" ? rest[1] : rest[0]))!;
-      if (verb === "view") return good(JSON.stringify({ state: ticket.closed ? "closed" : "open" }));
+      if (verb === "view") return good(JSON.stringify({ state: ticket.closed ? "closed" : "open", comments: ticket.comments ?? [] }));
+      if (verb === "comment") (ticket.comments ??= []).push({ body: args[args.indexOf("--body") + 1]! });
       if (verb === "label" && rest[0] === "add") ticket.labels.add(rest[2]!);
       if (verb === "label" && rest[0] === "remove") ticket.labels.delete(rest[2]!);
       if (verb === "handoff") {
@@ -153,7 +159,7 @@ function world(pulls: Pull[], over: Partial<HandoffDeps> = {}) {
     coders: ["ralph", "rafa"],
     medics: ["medi"],
     running: (loop) => (state.alive.has(loop) ? state.alive.get(loop)! : false),
-    holds: (loop, ticket) => state.leases.get(ticket) === loop,
+    holds: (loop, ticket) => (state.leasesBroken ? null : state.leases.get(ticket) === loop),
     releaseLease: (ticket) => void state.released.push(ticket),
     withClaimLock: (critical) => critical(),
     ...over,
@@ -198,6 +204,60 @@ describe("handoff", () => {
       expect(broken.labels).toEqual(["merge-handoff"]);
       expect(broken.comments).toHaveLength(1);
     }
+  });
+
+  /** A label write GitHub answers with a 502; `landed` says whether it took it, and the later calls answer from `then`. */
+  const ambiguous = (landed: boolean, then: (args: string[]) => Ran | null) => {
+    const pr = pull();
+    const w = world([pr]);
+    let written = false;
+    const gh: HandoffDeps["gh"] = (args) => {
+      if (written) return then(args) ?? w.deps.gh(args);
+      if (args[1] !== "edit") return w.deps.gh(args);
+      written = true;
+      if (landed) w.deps.gh(args);
+      return { status: 1, stdout: "", stderr: "HTTP 502" };
+    };
+    return { pr, w, exit: handOff({ ...w.deps, gh }, request) };
+  };
+  const down: Ran = { status: 1, stdout: "", stderr: "HTTP 502" };
+
+  it("counts as handed over when GitHub took the label it answered with an error, so its loop does not wait beside the sweep", () => {
+    const took = ambiguous(true, () => null);
+    expect(took.exit).toBe(0);
+    expect(took.pr.labels).toEqual(["merge-handoff"]);
+    const refused = ambiguous(false, () => null);
+    expect(refused.exit).toBe(1);
+    expect(refused.pr.labels).toEqual([]);
+  });
+
+  it.each([["fails", down], ["says nothing usable", { status: 0, stdout: "{}", stderr: "" }]])("takes the label off again when the re-read %s, and keeps the pull request", (_how, answer) => {
+    const { pr, exit } = ambiguous(true, (args) => (args[1] === "view" ? answer : null));
+    expect(exit).toBe(1);
+    expect(pr.labels).toEqual([]);
+  });
+
+  it("lets go when the label can neither be read nor taken off: one owner whichever way it went", async () => {
+    const { pr, w, exit } = ambiguous(true, () => down);
+    expect(exit).toBe(0);
+    expect(w.state.log.join()).toContain("could not be read or undone");
+    // On it, the sweep has it. Not on it, the loop's own gate offers it, and the
+    // hand-off is run again.
+    pr.state = "MERGED";
+    await sweep(w.deps);
+    expect(w.state.tickets.get(7)!.closed).toBe(true);
+    const gone = ambiguous(false, () => down);
+    expect(gone.exit).toBe(0);
+    expect(handOff(gone.w.deps, request)).toBe(0);
+    expect(gone.pr.labels).toEqual(["merge-handoff"]);
+  });
+
+  it("refuses when whether it is queued could not be read", () => {
+    const w = world([pull()], { method: "github-queue" });
+    const gh: HandoffDeps["gh"] = (args) => (args[0] === "api" ? down : w.deps.gh(args));
+    expect(handOff({ ...w.deps, gh }, request)).toBe(REFUSED_EXIT);
+    expect(w.state.log.join()).toContain("whether it is queued could not be read");
+    expect(w.state.did).toEqual([]);
   });
 
   it("is harmless to run twice", () => {
@@ -309,6 +369,28 @@ describe("sweep: closed without merging", () => {
     expect(w.state.pushes).toEqual(["ticket-blocked PR #70 was closed without merging"]);
   });
 
+  it("says it once per closing, even when the labels will not come off, and leaves a ticket somebody freed alone", async () => {
+    const pr = handed({ state: "CLOSED", closedAt: "2026-12-20T13:00:00Z" });
+    const w = world([pr]);
+    released(w);
+    w.state.fail = { on: "pr edit", stderr: "HTTP 502" };
+    await sweep(w.deps);
+    await sweep(w.deps);
+    const ticket = w.state.tickets.get(7)!;
+    expect(ticket.comments).toHaveLength(1);
+    // Told although the label is still on, or a label that never comes off would hide it.
+    expect(w.state.pushes).toEqual(["ticket-blocked PR #70 was closed without merging"]);
+    ticket.labels = new Set(["ready-for-agent"]);
+    await sweep(w.deps);
+    expect(w.labels()).toEqual(["ready-for-agent"]);
+    // Reopened and closed again is another closing.
+    pr.closedAt = "2026-12-21T13:00:00Z";
+    w.state.fail = null;
+    await sweep(w.deps);
+    expect(ticket.comments).toHaveLength(2);
+    expect(w.labels()).toContain("ralph-blocked");
+  });
+
   it("leaves a ticket closed along with it alone", async () => {
     const pr = handed({ state: "CLOSED" });
     const w = world([pr]);
@@ -415,6 +497,64 @@ describe("sweep: never two loops on one branch", () => {
     }
   });
 
+  // The guard under the lock answers the same for an unreadable medic, so what
+  // `judge` says is asserted on its own too.
+  it("never calls a medic it cannot see stopped, neither when it judges nor under the lock", async () => {
+    const pr = parseHandedOff({ ...pull(), labels: [{ name: "merge-handoff" }, { name: "medi-wip" }] }, [CHECK])!;
+    const context = { nowMs: T0 + STALE_MS * 2, queued: false, holds: () => false, openThreads: () => false };
+    expect(judge(pr, { ...context, medics: [{ name: "medi", running: null }] }).do).toBe("wait");
+    expect(judge(pr, { ...context, medics: [{ name: "medi", running: false }] }).do).toBe("return");
+
+    const { pr: live, w } = taken();
+    w.state.alive.set("medi", false);
+    await sweep({ ...w.deps, withClaimLock: (critical) => (w.state.alive.set("medi", null), critical()) });
+    expect(live.labels).toContain("medi-wip");
+    expect(w.labels()).toEqual(["ralph-done"]);
+  });
+
+  it("tells a person once when a stopped medic's lease cannot be read, and goes on once it can", async () => {
+    const { pr, w } = taken();
+    w.state.alive.set("medi", false);
+    w.state.leasesBroken = true;
+    await sweep(w.deps);
+    await sweep(w.deps);
+    expect(pr.labels).toContain("medi-wip");
+    expect(w.state.pushes).toEqual(["ticket-blocked PR #70 needs you"]);
+    expect(pr.comments.at(-1)!.body).toContain("repair the lease store");
+    w.state.leasesBroken = false;
+    await sweep(w.deps);
+    expect(pr.labels).toEqual([]);
+  });
+
+  it("writes nothing on a stale list: a pull request given back is its owner's", async () => {
+    const pr = handed({ labels: [], headRefOid: NEXT });
+    const w = world([pr]);
+    const gh: HandoffDeps["gh"] = (args) =>
+      args[1] === "list"
+        ? { status: 0, stdout: JSON.stringify([{ ...pr, url: "u", labels: [{ name: "merge-handoff" }] }]), stderr: "" }
+        : w.deps.gh(args);
+    w.state.now = LATER;
+    await sweep({ ...w.deps, gh });
+    expect(w.state.did).toEqual([]);
+    expect(w.state.log.join()).toContain("#70: no longer handed over");
+  });
+
+  it("finishes a return that failed half way at once, without saying it again", async () => {
+    const pr = handed({ labels: ["merge-handoff"], statusCheckRollup: check("PENDING") });
+    const w = world([pr]);
+    released(w);
+    w.state.now = T0 + STALE_MS + 1;
+    w.state.fail = { on: "tracker/tracker.ts label add", stderr: "HTTP 502" };
+    await sweep(w.deps);
+    expect(pr.labels).toEqual(["merge-handoff"]);
+    w.state.fail = null;
+    w.state.now += 1;
+    await sweep(w.deps);
+    expect(pr.labels).toEqual([]);
+    expect(w.labels()).toEqual(["ready-for-agent"]);
+    expect(pr.comments.filter((one) => one.body.includes("merge-handoff:returned"))).toHaveLength(1);
+  });
+
   it("takes it from a stopped medic only once that medic's lease has lapsed", async () => {
     const { pr, w } = taken();
     w.state.alive.set("medi", false);
@@ -475,6 +615,85 @@ describe("sweep: the waits", () => {
     w.state.now += ENQUEUE_GRACE_MS + 1;
     await sweep(w.deps);
     expect(pr.labels).toContain("merge-rescue");
+  });
+
+  /** Mergify's status comment as it leaves one, cut to the payload. */
+  const left = (code: string, atMs: number, login = "mergify"): Pull["comments"][number] => ({
+    body: `<!---\nDO NOT EDIT\n-*- Mergify Payload -*-\n${JSON.stringify({ version: 1, state: "dequeued", left_at: new Date(atMs).toISOString().replace("Z", "066+00:00"), dequeue_reason: { code, label: "x" } })}\n-*- Mergify Payload End -*-\n--->\n`,
+    createdAt: new Date(atMs).toISOString(), viewerDidAuthor: false, author: { login },
+  });
+
+  it("requeues a head the queue ran out of time on, once, and asks a medic when it comes back again", async () => {
+    const pr = handed({ labels: ["merge-handoff", "dequeued"], comments: [said(mark("enqueued", HEAD)), left("CHECKS_TIMEOUT", T0 + 3_600_000)] });
+    const w = world([pr]);
+    w.state.now = T0 + 3_600_001;
+    await sweep(w.deps);
+    expect(w.state.did).toEqual(["comment #70", "requeue #70"]);
+    expect(pr.labels).not.toContain("merge-rescue");
+    await sweep(w.deps);
+    expect(w.state.did).toHaveLength(2);
+    pr.comments.push(left("CHECKS_TIMEOUT", w.state.now + 3_600_000));
+    w.state.now += 3_600_001;
+    await sweep(w.deps);
+    expect(pr.labels).toContain("merge-rescue");
+    // Asked, so no second go beside the medic.
+    await sweep(w.deps);
+    expect(w.state.did.filter((one) => one.startsWith("requeue"))).toHaveLength(1);
+  });
+
+  it.each<[string, Pull["comments"]]>([
+    ["failed its build", [left("CHECKS_FAILED", T0 + 2)]],
+    ["timed out first and then failed", [left("CHECKS_TIMEOUT", T0 + 1), left("CHECKS_FAILED", T0 + 2)]],
+    ["timed out before this head went in", [left("CHECKS_TIMEOUT", T0 - 1)]],
+    ["is only said to have timed out by somebody else", [left("CHECKS_TIMEOUT", T0 + 2, "mallory")]],
+    ["left a payload nobody can read", [{ ...left("CHECKS_TIMEOUT", T0 + 2), body: "-*- Mergify Payload -*-\n{nope}\n-*- Mergify Payload End -*-" }]],
+  ])("goes to a medic as before when the queue's build %s", async (_name, comments) => {
+    const pr = handed({ labels: ["merge-handoff", "dequeued"], comments: [said(mark("enqueued", HEAD)), ...comments] });
+    const w = world([pr]);
+    w.state.now = LATER;
+    await sweep(w.deps);
+    expect(pr.labels).toContain("merge-rescue");
+    expect(w.state.did).toEqual(["comment #70", "label #70"]);
+  });
+
+  it("starts its three hours when a medic let go or the checks began, not when a long rescue was asked for", async () => {
+    const asked = [said(mark("enqueued", HEAD)), said(mark("rescue", HEAD))];
+    const later = T0 + STALE_MS + 1;
+    const queuedAgain = handed({ comments: [...asked, said("fixed\n\n<!-- pr-medic:done medi x -->", later)] });
+    const running = handed({ labels: ["merge-handoff"], comments: asked, statusCheckRollup: [{ ...check("PENDING")[0], startedAt: new Date(later).toISOString() }] });
+    for (const pr of [queuedAgain, running]) {
+      const w = world([pr]);
+      released(w);
+      w.state.now = later + 1;
+      await sweep(w.deps);
+      expect(w.state.did).toEqual([]);
+      // Still bounded.
+      w.state.now = later + STALE_MS + 1;
+      await sweep(w.deps);
+      expect(w.state.did).not.toEqual([]);
+    }
+  });
+
+  it.each<[string, Partial<Pull>, (w: ReturnType<typeof world>) => Partial<HandoffDeps>, string]>([
+    ["whether it is queued", {}, (w) => ({ method: "github-queue", gh: (args) => (args[0] === "api" ? { status: 1, stdout: "", stderr: "HTTP 502" } : w.deps.gh(args)) }), "whether it is queued could not be read"],
+    ["its review threads", { headRefOid: NEXT }, (w) => (void (w.state.threads = 5), {}), "review threads could not be read"],
+  ])("writes nothing while %s cannot be read", async (_name, over, broken, why) => {
+    const w = world([handed({ labels: ["merge-handoff"], ...over })]);
+    w.state.now = LATER;
+    await sweep({ ...w.deps, ...broken(w) });
+    expect(w.state.did).toEqual([]);
+    expect(w.state.log.join()).toContain(why);
+  });
+
+  it("stops at a throttle, and only at a throttle, rather than spend the rest of the list on it", async () => {
+    for (const [stderr, settled] of [["API rate limit exceeded", false], ["HTTP 502", true]] as const) {
+      const second = handed({ number: 71, headRefName: "ralph/8-other", state: "MERGED" });
+      const w = world([handed({ state: "MERGED" }), second]);
+      w.state.tickets.set(8, { closed: false, labels: new Set(["ralph-done"]) });
+      w.state.fail = { on: "tracker/tracker.ts done 7", stderr };
+      await sweep(w.deps);
+      expect(w.state.tickets.get(8)!.closed).toBe(settled);
+    }
   });
 
   it("enqueues through GitHub's queue where that is the project's method, and reads it there", async () => {
