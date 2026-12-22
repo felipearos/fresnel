@@ -85,9 +85,8 @@ window.fetch = demoFetch as typeof window.fetch;
  * A demo has no live stream. The stand-in answers like the remote dashboard's
  * unrelayed stream: closed at once, with an `unavailable` event (on which
  * `ui/live-stream.ts` falls back to polling and never reopens) and then an
- * error (the loop page's Live output shows it is not connected). It never
- * throws: a component that opens one directly (`ui/output.tsx`) would take the
- * page down to its error boundary.
+ * error. The loop page's Raw log (`ui/output-stream.ts`) says it is not
+ * connected and does not retry either. It never throws.
  */
 class NoEventSource extends EventTarget {
   static readonly CONNECTING = 0;

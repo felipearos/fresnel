@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { initialOutput, MAX_LINES, parseOutputEvent, reduceOutput, type OutputState } from "./output-model";
+import { emptyOutputText, initialOutput, MAX_LINES, parseOutputEvent, reduceOutput, type OutputState } from "./output-model";
 
 const apply = (state: OutputState, ...events: Parameters<typeof reduceOutput>[1][]): OutputState =>
   events.reduce(reduceOutput, state);
@@ -45,12 +45,34 @@ describe("reduceOutput", () => {
     expect(state.lines.at(-1)).toBe(`line ${MAX_LINES + 9}`);
   });
 
-  it("tracks the connection without touching what is shown", () => {
+  it.each(["reconnecting", "failed", "unavailable"] as const)("keeps what is shown when the connection is %s", (connection) => {
     const shown = reduceOutput(initialOutput, { type: "event", event: { kind: "append", text: "one\n" } });
-    expect(reduceOutput(shown, { type: "connection", connection: "reconnecting" })).toMatchObject({
-      connection: "reconnecting",
-      lines: ["one"],
-    });
+    expect(reduceOutput(shown, { type: "connection", connection })).toEqual({ ...shown, connection });
+  });
+});
+
+describe("emptyOutputText", () => {
+  const text = (connection: OutputState["connection"], reason: string | null = null) =>
+    emptyOutputText({ ...initialOutput, connection, reason });
+
+  it("is loading until the stream answers", () => {
+    expect(text("connecting")).toBeNull();
+  });
+
+  it("says the log could not be read, over an earlier reason", () => {
+    for (const connection of ["reconnecting", "failed"] as const) {
+      expect(text(connection)).toBe("The log could not be read. Trying again.");
+      expect(text(connection, "No iteration log yet")).toBe("The log could not be read. Trying again.");
+    }
+  });
+
+  it("says live output is not available", () => {
+    expect(text("unavailable", "No iteration log yet")).toBe("Live output is not available here.");
+  });
+
+  it("gives an open stream's reason, or says nothing was printed", () => {
+    expect(text("open", "No iteration log yet")).toBe("No iteration log yet");
+    expect(text("open")).toBe("Nothing printed yet.");
   });
 });
 
