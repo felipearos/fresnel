@@ -252,8 +252,12 @@ export class LineupHttpError extends Error {
   }
 }
 
-const selectors = ({ root, loop } = {}) => ({
+/** The page's heading and tab title: which project's lineup this is, as the server read it. */
+export const editorTitle = (project) => (project ? `Ralph lineup editor · ${project}` : "Ralph lineup editor");
+
+const selectors = ({ root, project, loop } = {}) => ({
   ...(root === undefined ? {} : { root }),
+  ...(project === undefined ? {} : { project }),
   ...(loop === undefined ? {} : { loop }),
 });
 

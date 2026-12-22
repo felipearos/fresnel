@@ -58,7 +58,7 @@ const cleanEnv = (env: Record<string, string> = {}): Record<string, string | und
 };
 
 const adapterFor = (roots: string[], env: Record<string, string> = {}) =>
-  createLineupAdapter({ cliDir: RALPH_HOME, roots, bunPath: BUN, env: cleanEnv(env) });
+  createLineupAdapter({ cliDir: RALPH_HOME, roots, project: "loggd", bunPath: BUN, env: cleanEnv(env) });
 
 /** What `bun models.ts --json <path>` itself prints on refusal, minus its `models: ` tag. */
 const resolverRefusal = (path: string): string => {
@@ -192,9 +192,32 @@ describe("read", () => {
     writeFileSync(bin, "#!/bin/sh\necho 'models: the runtime says: restore it your way' >&2\nexit 1\n");
     chmodSync(bin, 0o755);
     const root = rootWith("not json");
-    const adapter = createLineupAdapter({ cliDir: RALPH_HOME, roots: [root], bunPath: bin });
+    const adapter = createLineupAdapter({ cliDir: RALPH_HOME, roots: [root], project: "loggd", bunPath: bin });
 
     await expect(adapter.read()).rejects.toThrow("the runtime says: restore it your way");
+  });
+});
+
+describe("a request that names no project", () => {
+  it("is refused when the adapter was configured without one, and the file is untouched", async () => {
+    const root = rootWith();
+    const before = readFileSync(join(root, "models", "models.json"), "utf8");
+    const adapter = createLineupAdapter({ cliDir: RALPH_HOME, roots: [root], bunPath: BUN, env: cleanEnv() });
+    // Called outside the matcher: a synchronous throw would fail here, not reject.
+    const calls = [
+      adapter.read(),
+      adapter.preview({ config: config() }),
+      adapter.edit({ loop: "ralph", config: config(), edit: { kind: "create" } }),
+      adapter.save({ config: config() }),
+      adapter.updates(),
+      adapter.answerUpdate({ block: "ralph", answer: "snooze" }),
+    ];
+    for (const outcome of await Promise.allSettled(calls)) {
+      expect(outcome).toMatchObject({ status: "rejected", reason: { name: "LineupRequestError" } });
+      expect(String((outcome as PromiseRejectedResult).reason)).toContain("no project was named");
+    }
+    expect(readFileSync(join(root, "models", "models.json"), "utf8")).toBe(before);
+    expect((await adapter.read({ project: "acme-web" })).project).toBe("acme-web");
   });
 });
 
@@ -575,6 +598,7 @@ describe("contract drift", () => {
     const adapter = createLineupAdapter({
       cliDir: RALPH_HOME,
       roots: [rootWith()],
+      project: "loggd",
       bunPath: bin,
     });
     // The resolved lineup is read FIRST, because the role it reports is what
@@ -605,6 +629,7 @@ describe("contract drift", () => {
     const adapter = createLineupAdapter({
       cliDir: RALPH_HOME,
       roots: [rootWith()],
+      project: "loggd",
       bunPath: bin,
     });
     await expect(adapter.preview({ config: config() })).rejects.toThrow(/models --validate/);
