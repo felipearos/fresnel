@@ -4196,6 +4196,14 @@ name counts in its worst state: failed, then running, then passed. When REST
 returns only part of a head's checks (more than 100), a failure on that page is
 red, but passes alone are never green: the wait goes on.
 
+The readers of a commit's checks ask the same module, over REST, and each keeps
+its own policy. The backoff and the park sweep take a check as passed only when
+every report of that name passed: one that is failing, running, skipped or
+missing, or a page that leaves checks out, clears nothing. The host lease counts
+only checks that have reported, and takes a read that failed or was incomplete
+as a busy host. `ci/check-table.test.ts` refuses a second list of failed
+conclusions anywhere else in the harness.
+
 The supervisor's CI wait reads Buildkite with the same token. A cancelled build
 reaches GitHub as a failed status, so before a check counts as `red` the module
 asks Buildkite about each failed one (`ci/ci-cancelled.ts`). If the build was

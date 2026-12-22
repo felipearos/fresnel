@@ -72,7 +72,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { hasPendingCommand } from "../loop/control-inbox";
 import { controlSliceSeconds, outcomeLine } from "../loop/gate-runner";
-import { parseCheck } from "../ci/pr-wait";
+import { parseCheck, readCommitChecks } from "../ci/check-reading";
 import { buildkiteFence, fenceConfigFrom, pauseMinutes, type Fence, type FenceHold } from "./buildkite-fence";
 
 export const HOST_LEASE_VERSION = 1 as const;
@@ -553,35 +553,45 @@ const ghCli: Gh = (args) => {
   return { ok: out.status === 0, out: out.stdout ?? "" };
 };
 
+/** `gh pr list` returns at most this many checks per PR, unlike `gh pr view`, and does not say when it left some out. */
+const PR_LIST_CHECKS = 100;
+
 /**
  * Only checks that have REPORTED count, unlike `pr-wait`'s view of one PR: a
- * PR with no CI run at all (an idle draft) is not load on the host. A read
- * that fails is busy — the conservative answer, and the drain deadline bounds it.
+ * PR with no CI run at all (an idle draft) is not load on the host. That is
+ * also why this does not ask `judgeChecks`, which answers whether a commit
+ * passed: it reads a required check that never reported as pending, and a name
+ * that both failed and is running again as failed, though that run is load.
+ * A read that fails, or that shows only part of the checks, is busy — the
+ * conservative answer, and the drain deadline bounds it.
  */
 export function readCi(repo: string, base: string, required: readonly string[], gh: Gh = ghCli): CiRead {
   const counts = (name: string): boolean => required.length === 0 || required.includes(name);
   const pending: string[] = [];
   const prs = gh(["pr", "list", "--repo", repo, "--state", "open", "--limit", "200", "--json", "number,statusCheckRollup"]);
   if (!prs.ok) return { busy: true, detail: "could not list open pull requests" };
-  let list: Array<{ number: number; statusCheckRollup?: unknown[] }>;
-  try { list = JSON.parse(prs.out); } catch { return { busy: true, detail: "unreadable pull request list" }; }
-  for (const pr of list) {
-    for (const raw of pr.statusCheckRollup ?? []) {
+  const unreadable: CiRead = { busy: true, detail: "unreadable pull request list" };
+  let list: unknown;
+  try { list = JSON.parse(prs.out); } catch { return unreadable; }
+  if (!Array.isArray(list)) return unreadable;
+  for (const pr of list as Array<{ number: number; statusCheckRollup?: unknown } | null>) {
+    const rollup = pr?.statusCheckRollup ?? [];
+    if (pr === null || !Array.isArray(rollup)) return unreadable;
+    if (rollup.length >= PR_LIST_CHECKS) return { busy: true, detail: `GitHub may have shown only part of #${pr.number}'s checks` };
+    for (const raw of rollup) {
       const check = parseCheck(raw);
       if (check && check.state === "pending" && counts(check.name)) pending.push(`#${pr.number} ${check.name}`);
     }
   }
-  const runs = gh(["api", `repos/${repo}/commits/${base}/check-runs?per_page=100`]);
-  const statuses = gh(["api", `repos/${repo}/commits/${base}/status`]);
-  if (!runs.ok || !statuses.ok) return { busy: true, detail: `could not read ${base}'s checks` };
-  try {
-    for (const run of (JSON.parse(runs.out).check_runs ?? []) as Array<{ name: string; status: string }>) {
-      if (run.status !== "completed" && counts(run.name)) pending.push(`${base} ${run.name}`);
-    }
-    for (const status of (JSON.parse(statuses.out).statuses ?? []) as Array<{ context: string; state: string }>) {
-      if (status.state === "pending" && counts(status.context)) pending.push(`${base} ${status.context}`);
-    }
-  } catch { return { busy: true, detail: `unreadable checks on ${base}` }; }
+  const onBase = readCommitChecks(base, repo, (args) => {
+    const got = gh(args);
+    return { status: got.ok ? 0 : 1, stdout: got.out, stderr: "" };
+  });
+  if (!onBase.ok) return { busy: true, detail: `could not read ${base}'s checks` };
+  if (onBase.read.partial === true) return { busy: true, detail: `GitHub showed only part of ${base}'s checks` };
+  for (const check of onBase.read.checks) {
+    if (check.state === "pending" && counts(check.name)) pending.push(`${base} ${check.name}`);
+  }
   return pending.length > 0
     ? { busy: true, detail: `pending: ${pending.slice(0, 6).join(", ")}${pending.length > 6 ? ` and ${pending.length - 6} more` : ""}` }
     : { busy: false, detail: "no required check pending on any open PR or on " + base };

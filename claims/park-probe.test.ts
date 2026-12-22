@@ -107,6 +107,11 @@ describe("evaluatePark: check on the PR", () => {
     }
   });
 
+  it("waits on a check that both passed and failed", async () => {
+    const checks = [{ name: "buildkite/loggd", state: "pass" as const, url: null }, { name: "Buildkite/Loggd", state: "fail" as const, url: null }];
+    expect(await evaluatePark(check, reader({ prChecks: async () => checks }), REPO)).toBe("waiting");
+  });
+
   it("waits when the read throws", async () => {
     expect(await evaluatePark(check, reader({ prChecks: boom }), REPO)).toBe("waiting");
   });
@@ -127,6 +132,11 @@ describe("evaluatePark: check on main", () => {
   it("waits when the base head fails it", async () => {
     const r = reader({ baseChecks: async () => ({ sha: "abc", checks: [{ name: "buildkite/loggd", state: "fail", url: null }] }) });
     expect(await evaluatePark(check, r, REPO)).toBe("waiting");
+  });
+
+  it("waits when the base head both passed and failed it", async () => {
+    const checks = [{ name: "buildkite/loggd", state: "pass" as const, url: null }, { name: "Buildkite/Loggd", state: "fail" as const, url: null }];
+    expect(await evaluatePark(check, reader({ baseChecks: async () => ({ sha: "abc", checks }) }), REPO)).toBe("waiting");
   });
 
   it("waits when the read throws or has no answer", async () => {
