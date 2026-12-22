@@ -29,6 +29,7 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+import { readCheck } from "./check-reading";
 import { readCiHealth } from "./ci-health";
 import { readTicketTrails } from "./ticket-trails";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
@@ -696,30 +697,24 @@ export function narrowLeases(value: unknown): LeaseView[] {
 /** A loop's claim label, as `frontier/next-tasks.ts` writes it. */
 const claimLabelOf = (loop: string): string => `${loop}-wip`;
 
-/** A check that ended in a way a person has to look at; CANCELLED and SKIPPED are not. */
-const RED_CHECK = new Set(["FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
-
 /**
- * One open PR's standing from its check rollup. A rollup entry is either a
- * check run (`status` + `conclusion`) or a commit status (`state`). Red wins
- * over everything, because a red PR in the queue is about to be thrown out of
- * it; then the merge queue's own check, which only runs once the PR is green;
- * then anything still running.
+ * One open PR's standing from its check rollup, each check read by
+ * `readCheck`. Red (a cancelled check included) wins over everything, because
+ * a red PR in the queue is about to be thrown out of it; then the merge
+ * queue's own check, which only runs once the PR is green; then anything
+ * still running.
  */
 export function pullState(rollup: readonly unknown[]): PullState {
-  const checks = rollup.flatMap((entry) =>
-    entry !== null && typeof entry === "object" ? [entry as Record<string, unknown>] : [],
-  );
+  const checks = rollup.flatMap((entry) => {
+    if (entry === null || typeof entry !== "object") return [];
+    const check = entry as Record<string, unknown>;
+    return [{ name: String(check.name ?? check.context ?? ""), reading: readCheck(check) }];
+  });
   if (checks.length === 0) return "open";
-  const name = (check: Record<string, unknown>): string => String(check.name ?? check.context ?? "");
-  const ended = (check: Record<string, unknown>): boolean =>
-    check.state !== undefined ? check.state !== "PENDING" && check.state !== "EXPECTED" : check.status === "COMPLETED";
-  const result = (check: Record<string, unknown>): string => String(check.conclusion ?? check.state ?? "");
-  if (checks.some((check) => ended(check) && RED_CHECK.has(result(check)))) return "failing";
-  const queue = checks.filter((check) => /merge queue/i.test(name(check)));
-  if (queue.some((check) => !ended(check))) return "queued";
-  if (checks.some((check) => !queue.includes(check) && !ended(check))) return "testing";
-  return "green";
+  if (checks.some((check) => check.reading === "fail")) return "failing";
+  const pending = checks.filter((check) => check.reading === "pending");
+  if (pending.some((check) => /merge queue/i.test(check.name))) return "queued";
+  return pending.length > 0 ? "testing" : "green";
 }
 
 /**

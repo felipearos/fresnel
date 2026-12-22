@@ -141,6 +141,7 @@ const ALLOWED: Record<string, string[]> = {
   "adapter.ts": [
     "node:fs",
     "node:path",
+    "./check-reading",
     "./ci-health",
     "./cli-read",
     "./contracts",
@@ -149,6 +150,8 @@ const ALLOWED: Record<string, string[]> = {
     "./learnings",
     "./ticket-trails",
   ],
+  // The one reading of a pull request check (#609), copied from the harness and never imported from it.
+  "check-reading.ts": [],
   // The open-issue list cache: a clock and promises, no process, no module.
   "issue-list-cache.ts": [],
   // The CLI read module: it spawns nothing itself, only through the executor
@@ -352,7 +355,7 @@ const ALLOWED: Record<string, string[]> = {
   "intake-adapter.ts": ["./cli-read", "./contracts", "./executor"],
   // The side panel's PR tab: four read-only `gh` argv shapes through the
   // executor; its GET-only handlers live in `pull-detail-group.ts`.
-  "pull-detail-adapter.ts": ["./adapter", "./contracts", "./executor"],
+  "pull-detail-adapter.ts": ["./adapter", "./check-reading", "./contracts", "./executor"],
   // The ticket tab: one read-only `tracker/tracker.ts view --json` through the executor.
   "ticket-detail-adapter.ts": ["node:path", "./contracts", "./executor", "./pull-detail-adapter"],
   // The project's sleep: reaches `loop/project-sleep.ts` by CLI only, three verbs,
@@ -408,7 +411,7 @@ const ALLOWED: Record<string, string[]> = {
   // Onboarding: the one module naming the git and gh commands that add and set
   // up a project, the sequences over it, and their routes. None reaches a ralph
   // module by import; `project-config` is run as a CLI.
-  "onboarding-adapter.ts": ["node:path", "./adapter", "./contracts", "./control-adapter"],
+  "onboarding-adapter.ts": ["node:path", "./adapter", "./check-reading", "./contracts", "./control-adapter"],
   "onboarding.ts": ["node:fs", "node:os", "node:path", "./adapter", "./checkout-scan", "./contracts", "./onboarding-adapter", "./projects"],
   // The add dialog's "Found on this machine" scan: directory reads only, no process.
   "checkout-scan.ts": ["node:fs", "node:fs/promises", "node:path"],
@@ -417,7 +420,7 @@ const ALLOWED: Record<string, string[]> = {
   // module; the roster rules are reached through `project-config` by CLI.
   // `./gate-run` runs a new worktree's setup steps (#694) under the same
   // group-kill time limit the Settings page's gate runs use.
-  "agents-adapter.ts": ["node:fs", "node:os", "node:path", "./adapter", "./contracts", "./control-adapter", "./gate-run", "./lifecycle-adapter"],
+  "agents-adapter.ts": ["node:fs", "node:os", "node:path", "./adapter", "./check-reading", "./contracts", "./control-adapter", "./gate-run", "./lifecycle-adapter"],
   "agents.ts": ["node:crypto", "./contracts", "./control-adapter", "./agents-adapter", "./lifecycle"],
   // The Settings overview: built over the agents adapter alone, like `agents.ts`.
   "settings.ts": ["./agents", "./agents-adapter", "./contracts"],
