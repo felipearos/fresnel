@@ -60,7 +60,8 @@
  * It is never printed. The organization and pipeline come from a build URL
  * when one is given, else `RALPH_BUILDKITE_ORG` / `RALPH_BUILDKITE_PIPELINE`;
  * the pipeline defaults to the project's `buildkite/<slug>` required check and
- * the organization to the one its recent builds of that pipeline are under.
+ * the organization to the one the token's recent builds are under, of any
+ * pipeline; the pipeline chooses when they are under several.
  *
  * `--job` exists because the digest reads failed jobs only, and some evidence
  * lives in a job that passed: #1898's per-step timings were printed by a green
@@ -654,6 +655,8 @@ export class HelperError extends Error {
   constructor(
     message: string,
     readonly code: number,
+    /** The HTTP status behind the failure, when a provider answered with one. */
+    readonly status: number | null = null,
   ) {
     super(message);
     this.name = "HelperError";
@@ -696,7 +699,11 @@ export class Buildkite {
       const why = method === "PUT" ? "missing, wrong, revoked or not write_builds" : "missing, wrong or revoked";
       const hint = wrong ? ` (the token is ${why})` : "";
       const where = method === "GET" ? path : `${method} ${path}`;
-      throw new HelperError(`Buildkite ${response.status} on ${where}${message ? `: ${message}` : ""}${hint}`, 2);
+      throw new HelperError(
+        `Buildkite ${response.status} on ${where}${message ? `: ${message}` : ""}${hint}`,
+        2,
+        response.status,
+      );
     }
     return response;
   }
@@ -706,7 +713,13 @@ export class Buildkite {
   }
 
   async json<T>(path: string): Promise<T> {
-    return (await (await this.get(path)).json()) as T;
+    const response = await this.get(path);
+    try {
+      return (await response.json()) as T;
+    } catch (error) {
+      // A 200 whose body is cut off, or is a proxy's page, is a failed read too.
+      throw new HelperError(`Buildkite unreadable on ${path}: ${error instanceof Error ? error.message : String(error)}`, 2);
+    }
   }
 
   /**
@@ -847,23 +860,33 @@ export function configuredPipeline(env: NodeJS.ProcessEnv): string | null {
   return pipelineFromChecks(projectFacts(env).checks);
 }
 
+/** What Buildkite answers a token that may not list organizations; anything else is a read that failed. */
+const MAY_NOT_LIST = new Set([401, 403, 404]);
+
 /**
  * The organization, when nothing named it. A token with only `read_builds` and
  * `read_build_logs` cannot list organizations, but it can list recent builds,
- * and a build of this pipeline carries its organization in its URL.
+ * and every build carries its organization in its URL. A build of any pipeline
+ * will do: another pipeline's busy hour can fill the whole page (#630). The
+ * pipeline only chooses between several organizations.
+ *
+ * A read that failed throws as itself, so an outage is never reported as a
+ * missing setting.
  */
 export async function resolveOrg(api: Buildkite, env: NodeJS.ProcessEnv, pipeline: string): Promise<string> {
   const explicit = env.RALPH_BUILDKITE_ORG?.trim();
   if (explicit) return explicit;
-  const builds = await api.json<Build[]>("/builds?per_page=30").catch(() => [] as Build[]);
-  const orgs = new Set(
-    builds
-      .map((build) => parseBuildRef(build.web_url ?? ""))
-      .filter((ref) => ref !== null && ref.pipeline === pipeline)
-      .map((ref) => ref!.org!),
-  );
-  if (orgs.size === 1) return [...orgs][0]!;
-  const listed = await api.json<{ slug: string }[]>("/organizations").catch(() => []);
+  const refs = (await api.json<Build[]>("/builds?per_page=30"))
+    .map((build) => parseBuildRef(build.web_url ?? ""))
+    .filter((ref) => ref !== null && ref.org !== null) as { org: string; pipeline: string | null }[];
+  const every = new Set(refs.map((ref) => ref.org));
+  if (every.size === 1) return [...every][0]!;
+  const ours = new Set(refs.filter((ref) => ref.pipeline === pipeline).map((ref) => ref.org));
+  if (ours.size === 1) return [...ours][0]!;
+  const listed = await api.json<{ slug: string }[]>("/organizations").catch((error: unknown) => {
+    if (error instanceof HelperError && error.status !== null && MAY_NOT_LIST.has(error.status)) return [];
+    throw error;
+  });
   if (listed.length === 1) return listed[0]!.slug;
   throw new HelperError("which Buildkite organization? set RALPH_BUILDKITE_ORG, or pass a build URL", 1);
 }
