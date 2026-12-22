@@ -754,7 +754,8 @@ these are tripwires (a `--body-file` or a path to `gh` goes round them);
 The dashboard reads the doctor too (felipearos/ralph#160). A **CI health**
 page in the project's sidebar (`/ci`) shows the base branch's colour and since when, any
 open infra incident, the flake and regression table with what each has cost in
-72 hours, the tickets parked on a flake and their unpark history, the estimated
+72 hours, the tickets parked on a flake and their unpark history (shown until the gate
+sees the ticket released), the estimated
 CI time lost to known flakes, the day's retries against their cap, and any
 revert with its forward fix. A ci-doctor's loop card leads with the case its
 lease holds rather than with a ticket, and a ticket parked on a flake is listed
@@ -1054,7 +1055,8 @@ per poll rather than anything visible:
   refused ticket keeps its block label, so it stays in the gate's parked
   search, and its refusal comment is suppressed by its own marker — a run that
   wrote neither GitHub nor the store would be offered again every poll in
-  silence. A completed unpark has dropped the label and left that search, so
+  silence. The gate honours the record whether the flake is `confirmed` or
+  `fixed`. A completed unpark has dropped the label and left that search, so
   there the record only closes the window where the search answer is still
   cached. Only a fault records nothing, because a fault has established
   nothing.
@@ -4760,7 +4762,15 @@ label to claim. And a **GitHub budget** (`ci-doctor/gh-budget.ts`) of twelve
 gets no fresh allowance: three fifteen-minute cadences (open pull requests with
 their check rollup, the `ci-health` registry, one OR'd search over every coder's
 `-blocked` label) plus one read of each newly parked ticket's block comments,
-recorded as a `parked:<n>` case so it is never read twice. A cadence is stamped
+recorded as a `parked:<n>` case so a ticket that stays parked is not read twice.
+The comments are read again only when the ticket is parked again: a parked search
+that succeeded and was not cut at its limit (100) drops the case of every ticket
+it no longer lists, and the next search that lists the ticket reads its newest
+block. A block older than the ticket's latest unpark is already answered, so it
+does not count. A failed, skipped or full search drops nothing. A ticket released
+and parked again between two searches keeps its old reading; the gate does not
+search while its own iteration runs or the doctor is stopped, so that gap can be
+hours. A cadence is stamped
 only when its read succeeds, and a read with no cached answer yet — `--once`, or
 a restarted gate — is always attempted, so only the ceiling ever refuses one.
 

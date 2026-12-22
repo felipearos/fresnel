@@ -719,9 +719,9 @@ export function mergeCases(store: CiHealthStore, next: Classification): void {
   for (const [key, prev] of Object.entries(cases)) {
     // `parked:` is the gate's record of a coder ticket and `infra:check:` its
     // record of a GitHub check — a scan proposes neither, so a scan must not
-    // delete either. Before #156 the check cases were swept away on every
-    // poll and rewritten, which is how the "one page per incident" record kept
-    // vanishing.
+    // delete either; the gate's poll drops both, from the reads that show them.
+    // Before #156 the check cases were swept away on every poll and rewritten,
+    // which is how the "one page per incident" record kept vanishing.
     if (key in next.cases || prev.kind === "parked" || key.startsWith(CHECK_CASE_PREFIX)) continue;
     // A rejected case is kept for the reason a confirmed flake is: deleting it
     // drops the only record of the decision, and the next red build would
