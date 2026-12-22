@@ -3,9 +3,11 @@
  * one, so two pages cannot disagree about the same check.
  *
  * The rules are the harness's own (`parseCheck` in `ci/pr-wait.ts`), so a page
- * says what a loop waiting on that pull request sees. They are copied because
- * the dashboard may not import harness code; `check-reading.test.ts` is the
- * parity fence that fails when either side changes alone. The harness's single
+ * reads a check as a loop does. A loop then judges only the required checks;
+ * the pages summarise all of them. The rules are copied because the dashboard
+ * may not import harness code; `check-reading.test.ts` runs both over every
+ * value GitHub documents, and fails when one side reads one differently (a new
+ * GitHub value needs a row there). The harness's single
  * `skip` is split into `neutral` and `skipped`, which the pull request page
  * draws apart.
  *

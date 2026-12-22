@@ -84,10 +84,12 @@ describe("only check-reading.ts lists the failed conclusions", () => {
   });
 
   it("finds no other source naming one, so no page can grow a list of its own", () => {
-    const quoted = /(["'`])(FAILURE|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE|STALE)\1/g;
+    // Quoted, or as an object's key; and in REST's lowercase, for the words that mean nothing else here.
+    const named =
+      /(?:(["'`])(?:FAILURE|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE|STALE|timed_out|action_required|startup_failure)\1|\b(?:FAILURE|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE|STALE)(?=\s*:))/g;
     const hits = sources
       .filter((file) => file !== "check-reading.ts")
-      .flatMap((file) => [...readFileSync(join(__dirname, file), "utf8").matchAll(quoted)].map((match) => `${file}: ${match[2]}`));
+      .flatMap((file) => [...readFileSync(join(__dirname, file), "utf8").matchAll(named)].map((match) => `${file}: ${match[0].replace(/["'`]/g, "")}`));
     // The one allowed: a Supabase channel's subscribe status, no check conclusion.
     expect([...new Set(hits)]).toEqual(["remote/wake.ts: TIMED_OUT"]);
   });
