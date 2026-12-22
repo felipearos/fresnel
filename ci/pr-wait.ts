@@ -82,8 +82,6 @@
  * `isInMergeQueue` for `github-queue` (one extra `gh api graphql` read per
  * poll), and never for `direct`, which has no queue.
  */
-import { spawnSync } from "node:child_process";
-
 import {
   DEFAULT_DEQUEUED_LABEL,
   DEFAULT_GRACE_POLLS,
@@ -101,9 +99,39 @@ import {
   type Progress,
 } from "./merge-wait";
 import { projectRoot } from "../loop/paths";
-import { MERGE_METHODS, parseProjectConfig, readProjectConfigAt, type MergeMethod } from "../loop/project-config";
-import { describeCancelled, type CancelProbe, type CancelledBuild } from "./ci-cancelled";
+import { MERGE_METHODS, type MergeMethod } from "../loop/project-config";
+import {
+  callGh,
+  judgeChecks,
+  readPullRequest,
+  relevantChecks,
+  requiredFromBase,
+  requiredFromEnv,
+  runGh,
+  verdictOf,
+  type Check,
+  type Gh,
+  type PullRequestRead,
+  type ReadResult,
+  type Verdict,
+} from "./check-reading";
+import { describeCancelled, type CancelProbe } from "./ci-cancelled";
 import { describeQueue, type QueueProbe, type QueueReport } from "./ci-queue";
+
+// What other modules still import from here; #603's later tickets move them.
+export {
+  isRateLimited,
+  parseCheck,
+  parseRestSnapshot,
+  parseSnapshot,
+  relevantChecks,
+  requiredFromBase,
+  runGh,
+  type Check,
+  type CheckState,
+  type Gh,
+  type GhResult,
+} from "./check-reading";
 
 export type Mode = "ci" | "merge";
 export type Outcome =
@@ -121,20 +149,8 @@ export type Outcome =
   | "missing-check"
   | "unreadable";
 
-export type CheckState = "pass" | "fail" | "pending" | "skip";
-
-export interface Check {
-  name: string;
-  state: CheckState;
-  url: string | null;
-}
-
-export interface PrSnapshot {
-  state: "OPEN" | "CLOSED" | "MERGED";
-  mergedAt: string | null;
-  labels: string[];
-  head: string;
-  checks: Check[];
+/** The pull request as read, plus its place in the merge queue. */
+export interface PrSnapshot extends PullRequestRead {
   /** GitHub's `isInMergeQueue`, read for `github-queue` only; when set it, not the label, decides "queued". */
   inQueue?: boolean;
   /**
@@ -143,16 +159,6 @@ export interface PrSnapshot {
    * counted, and the wait goes on to its deadline.
    */
   queueUnread?: string;
-  /** GitHub's `mergeStateStatus` (DIRTY, CLEAN, BLOCKED, UNKNOWN, …), null when unread. */
-  mergeStateStatus?: string | null;
-  /** GitHub's `mergeable` (MERGEABLE, CONFLICTING, UNKNOWN), null when unread. */
-  mergeable?: string | null;
-  /**
-   * Set when the read holds only the first page of the head's checks (the
-   * REST fallback, past 100 check runs or statuses). A check absent from it
-   * may still have reported, so a partial read never judges `missing-check`.
-   */
-  partial?: boolean;
 }
 
 export interface WaitResult {
@@ -176,90 +182,6 @@ export const DEFAULT_QUEUE_TIMEOUT_SECONDS = 3600;
 export const DEFAULT_INTERVAL_SECONDS = 60;
 /** Five minutes at the default interval: long past the seconds CI takes to register its checks. */
 export const DEFAULT_MISSING_POLLS = 5;
-
-const FAILED_CONCLUSIONS = new Set([
-  "FAILURE",
-  "CANCELLED",
-  "TIMED_OUT",
-  "ACTION_REQUIRED",
-  "STARTUP_FAILURE",
-  "STALE",
-]);
-
-const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
-
-/** One `statusCheckRollup` entry: a CheckRun or a legacy StatusContext. */
-export function parseCheck(raw: unknown): Check | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const entry = raw as Record<string, unknown>;
-  if (entry.__typename === "StatusContext" || ("context" in entry && !("name" in entry))) {
-    const name = text(entry.context);
-    if (name === null) return null;
-    const state = text(entry.state);
-    return {
-      name,
-      state: state === "SUCCESS" ? "pass" : state === "FAILURE" || state === "ERROR" ? "fail" : "pending",
-      url: text(entry.targetUrl),
-    };
-  }
-  const name = text(entry.name);
-  if (name === null) return null;
-  const url = text(entry.detailsUrl);
-  if (entry.status !== "COMPLETED") return { name, state: "pending", url };
-  const conclusion = text(entry.conclusion);
-  if (conclusion === "SUCCESS") return { name, state: "pass", url };
-  if (conclusion === "NEUTRAL" || conclusion === "SKIPPED") return { name, state: "skip", url };
-  if (conclusion !== null && FAILED_CONCLUSIONS.has(conclusion)) return { name, state: "fail", url };
-  return { name, state: "pending", url };
-}
-
-/** Label names, or null when one is not a `{ name }` — GraphQL and REST spell labels alike. */
-function labelNames(labels: readonly unknown[]): string[] | null {
-  const names: string[] = [];
-  for (const label of labels) {
-    const name = typeof label === "object" && label !== null ? (label as Record<string, unknown>).name : null;
-    if (typeof name !== "string") return null;
-    names.push(name);
-  }
-  return names;
-}
-
-/** A GraphQL enum value as read, or null for anything that is not a string. */
-const enumValue = (value: unknown): string | null => (typeof value === "string" ? value : null);
-
-/** `gh pr view --json state,mergedAt,labels,headRefOid,statusCheckRollup,mergeable,mergeStateStatus`, or null. */
-export function parseSnapshot(raw: string): PrSnapshot | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-  const { state, mergedAt, labels, headRefOid, statusCheckRollup, mergeable, mergeStateStatus } = parsed as Record<
-    string,
-    unknown
-  >;
-  if (state !== "OPEN" && state !== "CLOSED" && state !== "MERGED") return null;
-  if (!Array.isArray(labels)) return null;
-  const names = labelNames(labels);
-  if (names === null) return null;
-  const checks: Check[] = [];
-  for (const entry of Array.isArray(statusCheckRollup) ? statusCheckRollup : []) {
-    const check = parseCheck(entry);
-    if (check !== null) checks.push(check);
-  }
-  return {
-    state,
-    mergedAt: text(mergedAt),
-    labels: names,
-    head: text(headRefOid) ?? "",
-    checks,
-    // Absent stays absent: a read that did not ask for them says nothing about a conflict.
-    ...(mergeable !== undefined ? { mergeable: enumValue(mergeable) } : {}),
-    ...(mergeStateStatus !== undefined ? { mergeStateStatus: enumValue(mergeStateStatus) } : {}),
-  };
-}
 
 /**
  * Whether GitHub reads the PR as conflicting with its base. UNKNOWN is never a
@@ -289,26 +211,17 @@ export function absentRequired(checks: readonly Check[], required: readonly stri
   return absent.length > 0 ? absent : null;
 }
 
-/**
- * The checks a CI verdict is judged on. A required check that has not reported
- * yet is pending, not absent: CI registers its checks some seconds after the
- * push, and "not there" must not read as "nothing to wait for".
- */
-export function relevantChecks(checks: readonly Check[], required: readonly string[]): Check[] {
-  if (required.length === 0) return [...checks];
-  return required.map(
-    (name) => checks.find((check) => check.name === name) ?? { name, state: "pending" as const, url: null },
-  );
-}
-
 export type CiVerdict = "green" | "red" | "no-checks" | "wait";
 
-/** What one read of the head commit's checks means. Pure; the test table is the contract. */
-export function judgeCi(checks: readonly Check[], polls: number, gracePolls: number): CiVerdict {
-  if (checks.length === 0) return polls >= gracePolls ? "no-checks" : "wait";
-  if (checks.some((check) => check.state === "pending")) return "wait";
-  return checks.some((check) => check.state === "fail") ? "red" : "green";
+/** A verdict on the head's checks, once "none yet" has had `gracePolls` polls to change. */
+function graced(verdict: Verdict, polls: number, gracePolls: number): CiVerdict {
+  if (verdict === "none") return polls >= gracePolls ? "no-checks" : "wait";
+  return verdict === "running" ? "wait" : verdict;
 }
+
+/** What one list of judged checks means to a wait on its `polls`th poll. */
+export const judgeCi = (checks: readonly Check[], polls: number, gracePolls: number): CiVerdict =>
+  graced(verdictOf(checks), polls, gracePolls);
 
 export interface Options {
   pr: string;
@@ -342,49 +255,6 @@ export const handsOffFromEnv = (env: Record<string, string | undefined> = proces
 const USAGE =
   "usage: pr-wait.ts <pr> [--mode ci|merge] [--head sha] [--repo owner/name] [--required name]... " +
   "[--ci-timeout s] [--queue-timeout s] [--interval s] [--grace polls] [--missing-polls polls] [--method mergify|github-queue|direct]";
-
-const requiredFromEnv = (env: NodeJS.ProcessEnv): string[] =>
-  (env.RALPH_REQUIRED_CHECKS ?? "")
-    .split("\n")
-    .map((name) => name.trim())
-    .filter(Boolean);
-
-const sameNames = (a: readonly string[], b: readonly string[]): boolean => {
-  const left = new Set(a);
-  const right = new Set(b);
-  return left.size === right.size && [...left].every((name) => right.has(name));
-};
-
-/**
- * The required checks committed in `.ralph/config.json` at
- * `origin/<RALPH_BASE_BRANCH>`, read now rather than at loop startup: the list
- * the supervisor exported when it started goes stale the moment the base
- * changes `requiredChecks`, and a wait on a renamed check runs to its deadline
- * (#372). With no base branch, or a config that cannot be read or parsed, the
- * startup list stands, with one line saying why. Never throws.
- */
-export function requiredFromBase(env: NodeJS.ProcessEnv, root: string): string[] {
-  const fromEnv = requiredFromEnv(env);
-  const base = env.RALPH_BASE_BRANCH?.trim();
-  if (!base) return fromEnv;
-  const ref = `origin/${base}`;
-  let fromBase: string[];
-  try {
-    fromBase = parseProjectConfig(readProjectConfigAt(root, ref)).requiredChecks;
-  } catch (error) {
-    // One line: a strict-parse failure lists its problems on lines of their own.
-    const message = (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, " ").trim();
-    console.error(`pr-wait: cannot read requiredChecks at ${ref} (${message}); waiting on the loop's startup list`);
-    return fromEnv;
-  }
-  if (!sameNames(fromBase, fromEnv)) {
-    console.error(
-      `pr-wait: requiredChecks at ${ref} is [${fromBase.join(", ")}]; ` +
-        `the loop started with [${fromEnv.join(", ")}]; waiting on the base's list`,
-    );
-  }
-  return fromBase;
-}
 
 /** The list a wait judges on: `--required` when given, else the base's. */
 export function resolveRequired(options: Options, env: NodeJS.ProcessEnv, root: string): string[] {
@@ -475,144 +345,8 @@ export function parseArgs(argv: string[]): Options | string {
   return options;
 }
 
-/**
- * A read, and whether it went over REST. `resetAt` is when the GraphQL quota
- * resets, set only when that quota refused the read and REST failed as well.
- */
-export type Read =
-  | { ok: true; snapshot: PrSnapshot; via?: "rest" }
-  | { ok: false; error: string; via?: "rest"; resetAt?: string };
-
-export interface GhResult {
-  status: number | null;
-  stdout: string;
-  stderr: string;
-  error?: Error;
-}
-
-export type Gh = (args: string[]) => GhResult;
-
-export const runGh: Gh = (args) => {
-  const result = spawnSync("gh", args, { encoding: "utf8", timeout: 30_000 });
-  return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "", error: result.error };
-};
-
-/** stdout of a successful gh call, or why it failed. */
-const call = (gh: Gh, args: string[]): { ok: true; stdout: string } | { ok: false; error: string } => {
-  const result = gh(args);
-  if (result.error) return { ok: false, error: result.error.message };
-  if (result.status !== 0) {
-    return { ok: false, error: (result.stderr || result.stdout || `gh exited ${result.status}`).trim() };
-  }
-  return { ok: true, stdout: result.stdout };
-};
-
-/** GraphQL's primary and secondary rate limits, as gh reports them. */
-export const isRateLimited = (error: string): boolean => /rate limit|submitted too quickly/i.test(error);
-
-const json = (raw: string): Record<string, unknown> | null => {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-};
-
-const upper = (value: unknown): string | null => (typeof value === "string" ? value.toUpperCase() : null);
-
-/**
- * The REST answers, as one snapshot, or null. REST spells statuses and
- * conclusions lowercase; they are uppercased into the GraphQL shape so
- * `parseCheck` stays the only rule table.
- */
-export function parseRestSnapshot(pullRaw: string, runsRaw: string, statusRaw: string): PrSnapshot | null {
-  const pull = json(pullRaw);
-  const runs = json(runsRaw);
-  const status = json(statusRaw);
-  if (pull === null || runs === null || status === null) return null;
-  const head = (pull.head as Record<string, unknown> | null | undefined)?.sha;
-  if (typeof head !== "string" || head === "") return null;
-  const mergedAt = text(pull.merged_at);
-  const state = mergedAt !== null ? "MERGED" : pull.state === "closed" ? "CLOSED" : pull.state === "open" ? "OPEN" : null;
-  if (state === null || !Array.isArray(pull.labels)) return null;
-  const names = labelNames(pull.labels);
-  if (names === null) return null;
-  if (!Array.isArray(runs.check_runs) || !Array.isArray(status.statuses)) return null;
-  const checks: Check[] = [];
-  for (const raw of runs.check_runs) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const entry = raw as Record<string, unknown>;
-    const check = parseCheck({
-      __typename: "CheckRun",
-      name: entry.name,
-      status: upper(entry.status),
-      conclusion: upper(entry.conclusion),
-      detailsUrl: entry.details_url,
-    });
-    if (check !== null) checks.push(check);
-  }
-  for (const raw of status.statuses) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const entry = raw as Record<string, unknown>;
-    const check = parseCheck({
-      __typename: "StatusContext",
-      context: entry.context,
-      state: upper(entry.state),
-      targetUrl: entry.target_url,
-    });
-    if (check !== null) checks.push(check);
-  }
-  // One page holds 100 check runs and 100 statuses; `total_count` says how
-  // many there are. A truncated page is kept for green/red, but cannot prove
-  // a required check absent.
-  const runsTotal = typeof runs.total_count === "number" ? runs.total_count : 0;
-  const statusTotal = typeof status.total_count === "number" ? status.total_count : 0;
-  const partial = runsTotal > runs.check_runs.length || statusTotal > status.statuses.length;
-  // REST spells mergeable_state lowercase, and mergeable as a boolean: false
-  // is a conflict, null is GitHub still computing it.
-  const mergeStateStatus = upper(pull.mergeable_state);
-  const mergeable =
-    pull.mergeable === false ? "CONFLICTING" : pull.mergeable === true ? "MERGEABLE" : "UNKNOWN";
-  return { state, mergedAt, labels: names, head, checks, mergeStateStatus, mergeable, ...(partial ? { partial } : {}) };
-}
-
-/** The same snapshot over REST, which has its own quota. */
-export function readRestSnapshot(pr: string, repo: string | null, gh: Gh = runGh): Read {
-  // gh api fills {owner}/{repo} from the checkout's remote, as `gh pr view` does without --repo.
-  const base = `repos/${repo ?? "{owner}/{repo}"}`;
-  const pull = call(gh, ["api", `${base}/pulls/${pr}`]);
-  if (!pull.ok) return { ok: false, error: pull.error, via: "rest" };
-  const sha = (json(pull.stdout)?.head as Record<string, unknown> | null | undefined)?.sha;
-  if (typeof sha !== "string" || sha === "") {
-    return { ok: false, error: `unparseable gh api output: ${pull.stdout.trim().slice(0, 200)}`, via: "rest" };
-  }
-  const runs = call(gh, ["api", `${base}/commits/${sha}/check-runs?per_page=100`]);
-  if (!runs.ok) return { ok: false, error: runs.error, via: "rest" };
-  const status = call(gh, ["api", `${base}/commits/${sha}/status`]);
-  if (!status.ok) return { ok: false, error: status.error, via: "rest" };
-  const snapshot = parseRestSnapshot(pull.stdout, runs.stdout, status.stdout);
-  if (snapshot === null) return { ok: false, error: "unparseable gh api output for the PR's checks", via: "rest" };
-  return { ok: true, snapshot, via: "rest" };
-}
-
-/** When the exhausted GraphQL quota resets, as ISO; `rate_limit` does not count against any quota. Null when unknown or not exhausted. */
-export function graphqlResetAt(gh: Gh = runGh): string | null {
-  const got = call(gh, ["api", "rate_limit"]);
-  if (!got.ok) return null;
-  const resources = json(got.stdout)?.resources as Record<string, unknown> | null | undefined;
-  const graphql = resources?.graphql as Record<string, unknown> | null | undefined;
-  // A secondary limit refuses reads with quota left, and lifts in about a
-  // minute: naming the quota's hourly reset then would send the next session
-  // to wait out a block that is already gone.
-  if (graphql?.remaining !== 0) return null;
-  const reset = graphql.reset;
-  if (typeof reset !== "number" || !Number.isFinite(reset)) return null;
-  const date = new Date(reset * 1000);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString().replace(/\.000Z$/, "Z");
-}
+/** `ReadResult`, with the queue fields on the snapshot. */
+export type Read = { ok: true; snapshot: PrSnapshot; via?: "rest" } | Extract<ReadResult, { ok: false }>;
 
 export function readSnapshot(
   pr: string,
@@ -621,12 +355,12 @@ export function readSnapshot(
   method: MergeMethod = "mergify",
   mode: Mode = "merge",
 ): Read {
-  if (method !== "github-queue") return readPrSnapshot(pr, repo, gh);
+  if (method !== "github-queue") return readPullRequest(pr, repo, gh);
   // The queue is read BEFORE the state, so the state is the later of the two
   // reads: a PR the queue merges between them reads MERGED, never "open and
   // out of the queue", which `judge` would call dequeued.
-  const queue = call(gh, inQueueArgs(pr, repo));
-  const got = readPrSnapshot(pr, repo, gh);
+  const queue = callGh(gh, inQueueArgs(pr, repo));
+  const got = readPullRequest(pr, repo, gh);
   if (!got.ok) return got;
   // A merged or closed PR is judged on its state; the queue read adds nothing.
   if (got.snapshot.state !== "OPEN") return got;
@@ -653,46 +387,16 @@ export function readSnapshot(
   return { ...got, snapshot: { ...got.snapshot, queueUnread: error } };
 }
 
-function readPrSnapshot(pr: string, repo: string | null, gh: Gh): Read {
-  const args = ["pr", "view", pr, "--json", "state,mergedAt,labels,headRefOid,statusCheckRollup,mergeable,mergeStateStatus"];
-  if (repo !== null) args.push("--repo", repo);
-  const got = call(gh, args);
-  if (!got.ok) {
-    if (!isRateLimited(got.error)) return got;
-    const rest = readRestSnapshot(pr, repo, gh);
-    if (rest.ok) return rest;
-    const resetAt = graphqlResetAt(gh);
-    return resetAt === null ? rest : { ...rest, resetAt };
-  }
-  const snapshot = parseSnapshot(got.stdout);
-  if (snapshot === null) return { ok: false, error: `unparseable gh output: ${got.stdout.trim().slice(0, 200)}` };
-  return { ok: true, snapshot };
-}
-
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A probe that never answers: the wait's outcomes as they were before `queued`. */
 const noProbe: QueueProbe = async () => null;
 
-/** Likewise: a red check stays red. */
-const noCancelProbe: CancelProbe = async () => null;
-
-/** The cancelled build behind each red check, or null when any of them may be a real failure. */
-async function onlyCancelled(failed: readonly Check[], probe: CancelProbe): Promise<Map<string, CancelledBuild> | null> {
-  const builds = new Map<string, CancelledBuild>();
-  for (const check of failed) {
-    const build = await probe(check).catch(() => null);
-    if (build === null) return null;
-    builds.set(check.name, build);
-  }
-  return builds;
-}
-
 export async function wait(
   options: Options,
   read: typeof readSnapshot = readSnapshot,
   probe: QueueProbe = noProbe,
-  cancelProbe: CancelProbe = noCancelProbe,
+  cancelProbe?: CancelProbe,
 ): Promise<WaitResult> {
   const method: MergeMethod = options.method ?? "mergify";
   const started = Date.now();
@@ -821,31 +525,27 @@ export async function wait(
         }
       } else {
         ciPolls += 1;
-        let checks = relevantChecks(snapshot.checks, options.required);
-        const verdict = judgeCi(checks, ciPolls, options.gracePolls);
+        const reading = await judgeChecks(snapshot, options.required, cancelProbe);
+        // What the module says each check is, a replaced build's pending one
+        // included, is what the deadline and the result report.
+        snapshot = { ...snapshot, checks: reading.reported };
+        last = snapshot;
+        const { checks } = reading;
+        const verdict = graced(reading.verdict, ciPolls, options.gracePolls);
         const pending = checks.filter((check) => check.state === "pending").map((check) => check.name);
         console.error(
-          `pr-wait: #${options.pr} ci poll ${ciPolls}, ${elapsed()}s → ${verdict}${pending.length ? ` (pending: ${pending.join(", ")})` : ""}`,
+          `pr-wait: #${options.pr} ci poll ${ciPolls}, ${elapsed()}s → ${verdict}` +
+            `${pending.length ? ` (pending: ${pending.join(", ")})` : ""}${reading.incomplete ? " (GitHub listed only part of the checks)" : ""}`,
         );
         if (verdict === "green" && !holdGreen) return result("green", "every judged check passed");
         if (verdict === "red") {
-          const failed = checks.filter((check) => check.state === "fail");
-          const cancelled = await onlyCancelled(failed, cancelProbe);
-          if (cancelled === null) return result("red", `failed: ${failed.map((check) => check.name).join(", ")}`);
-          const builds = [...cancelled.values()];
-          if (builds.every((build) => build.replacement === null)) return result("cancelled", describeCancelled(builds));
-          // GitHub still shows the cancelled build's status while its
-          // replacement runs, so the check is pending on the replacement: the
-          // deadline then reports a timeout, or a queue behind that build.
-          const replaced = (check: Check): Check => {
-            const next = cancelled.get(check.name)?.replacement;
-            return check.state === "fail" && next ? { ...check, state: "pending", url: next.url } : check;
-          };
-          snapshot = { ...snapshot, checks: snapshot.checks.map(replaced) };
-          last = snapshot;
-          checks = relevantChecks(snapshot.checks, options.required);
+          if (reading.cancelled !== null) return result("cancelled", describeCancelled(reading.cancelled));
+          const failed = checks.filter((check) => check.state === "fail").map((check) => check.name);
+          return result("red", `failed: ${failed.join(", ")}`);
+        }
+        if (reading.cancelled !== null) {
           console.error(
-            `pr-wait: #${options.pr} build ${builds.map(({ build }) => build).join(", ")} was cancelled and another build of the commit is running → wait`,
+            `pr-wait: #${options.pr} build ${reading.cancelled.map(({ build }) => build).join(", ")} was cancelled and another build of the commit is running → wait`,
           );
         }
         // Still waiting: end early when nothing will change before the deadline.
@@ -896,10 +596,12 @@ export async function wait(
           return { ...result("queued", describeQueue(report, elapsed())), queue: report };
         }
       }
+      // Every check that was listed may have passed, and only the unread ones hold the verdict.
+      const unread = last?.partial === true ? "; GitHub listed only part of the head's checks, which proves no pass" : "";
       return result(
         "timeout",
         mode === "ci"
-          ? `checks still pending after ${options.ciTimeoutSeconds}s`
+          ? `checks still pending after ${options.ciTimeoutSeconds}s${unread}`
           : `still not merged after ${options.queueTimeoutSeconds}s in the queue`,
       );
     }

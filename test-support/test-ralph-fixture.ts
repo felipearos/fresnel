@@ -291,6 +291,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // Every wait between iterations asks it whether the project sleeps.
     'loop/project-sleep.ts',
     'ci/pr-wait.ts',
+    // The reading of a pull request's checks behind it, imported at load (#604).
+    'ci/check-reading.ts',
     // Its queued-build judgement, imported at load (#3451's learning); the
     // Buildkite probe beside it loads only when pr-wait runs as the CLI.
     'ci/ci-queue.ts',

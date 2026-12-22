@@ -9,7 +9,7 @@
  * then cancelled (a newer push skips it) says the same thing: 33 of those 152
  * builds read that way. Only the build's jobs can say.
  *
- * So `ci/pr-wait.ts` asks this about each red check, and the answer is never a
+ * So `ci/check-reading.ts` asks this about each red check, and the answer is never a
  * guess. A build counts as cancelled only when Buildkite says `canceled` and
  * every job in it, retried ones included, is in a state that is known not to
  * be a failure. No token, no Buildkite link, an unreadable or malformed
@@ -21,7 +21,7 @@
  */
 import type { Build } from "./bk-log";
 import { UNFINISHED_BUILD } from "./ci-queue";
-import type { Check } from "./pr-wait";
+import type { Check } from "./check-reading";
 
 /**
  * Job states that are no failure in a build that was stopped. `broken` is a
