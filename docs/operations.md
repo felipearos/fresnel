@@ -3056,7 +3056,26 @@ A loop held before its next turn looks at its control inbox every control-poll
 slice and hands an operator command back to the supervisor's checkpoint, so a
 Stop sent to a loop parked behind a sibling's lease is read within a slice
 rather than after the lease.
-`bun ~/ralph/claims/host-lease.ts status` shows the holder and the queue.
+`bun ~/ralph/claims/host-lease.ts status` shows the holder and the queue of
+each kind of lease.
+
+Not all of that work needs a quiet host. A request's optional `needs` field
+says which kind of lease it asks for (#651); any other value is refused:
+
+| `needs` | Ask for it when | What it does |
+| --- | --- | --- |
+| `quiet-host` (default) | other load would change the result, or the project's rules forbid the command while CI is busy | everything described here: holds the other loops, pauses the CI agents, waits for CI |
+| `device` | the work drives an emulator or a phone the loops share, such as screenshots or a recording | keeps other loops off the device, and nothing else |
+
+A `device` lease holds no loop, pauses no agent and reads no CI. It has its own
+queue and its own counts per ticket, under the same `PER_TICKET`,
+`ASKS_PER_TICKET`, `QUEUE_MAX`, `QUEUE_SECONDS` and `RALPH_HOST_LEASE_SECONDS`
+limits, with no spacing and no cooldown. It waits while a `quiet-host` lease is
+granted. One that is only draining does not hold it: the `device` turn goes
+ahead, and the drain waits for it like any other turn, and so may yield to it.
+It is released when its turn ends and pruned with its supervisor. The project's
+own host rules still win: if they forbid an emulator while CI runs, a `device`
+lease does not lift that, and the resumed session is told so.
 
 Holding the loops is not always enough to quiet the host. On 2026-12-01 a
 loggd lease drained for the full 5400 s because Mergify's merge queue kept

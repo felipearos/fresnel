@@ -690,9 +690,22 @@ and end with `<ralph>AWAIT_HOST <n></ralph>`. The supervisor queues it,
 holds every other loop before its next turn until the host is quiet, and
 resumes this session with the answer. Granted: re-check the fence, run only
 the named command, continue. Refused or timed out: take the blocked path in
-§6 and quote the answer. The limits are the supervisor's, not yours to test —
-one request per iteration, a few per ticket ever, one per loop every few
-hours, a short FIFO queue — so never ask speculatively, never ask to run a
+§6 and quote the answer.
+
+That is the `quiet-host` lease. It stops every other loop and may pause CI, so
+it is only for a result that other load on the host would change, or a command
+the project's rules forbid while CI is busy. **Screenshots or a recording from
+an emulator or a phone that other loops share are not that: ask for the
+`device` lease.** Add `"needs": "device"` to the same request (without the
+field you get `quiet-host`), say in `fenceEvidence` what the project's host
+rules and the fence say about using the device now, and end the same way. It
+does not need the fence to have refused you. Other loops and CI keep running;
+it only makes sure no other loop has the device. It lifts none of the project's
+host rules: if they forbid an emulator while CI runs, that still holds.
+
+For either kind, the limits are the supervisor's, not yours to test —
+one request per iteration, a few per ticket ever, one `quiet-host` per loop
+every few hours, a short FIFO queue — so never ask speculatively, never ask to run a
 gate early, and never ask again after a refusal.
 
 Once the gates are green, `verify` is done: write

@@ -17,7 +17,7 @@
  *
  *   1. The session writes `.ralph/logs/host-lease-request.json` (the ticket,
  *      the command, the acceptance criterion that needs it, why CI cannot
- *      produce it, and what the fence showed) and ends
+ *      produce it, what the fence showed, and optionally `needs`) and ends
  *      `<ralph>AWAIT_HOST <n></ralph>`.
  *   2. `acquire` validates the request against a policy (below), queues it
  *      FIFO, and waits with no model. At the head of the queue it becomes the
@@ -47,6 +47,14 @@
  *   - a drain waits RALPH_HOST_LEASE_TURN_DRAIN_SECONDS for the other loops'
  *     turns. Past it the request yields (#650): the held loops go, and it goes
  *     to the back of the queue for one spacing before it drains again.
+ *
+ * TWO KINDS (#651). A request's `needs` says how much of the host the work
+ * takes. `quiet-host`, the default, is everything above. `device` is for work
+ * that needs an emulator or a phone and not a quiet host, such as screenshots:
+ * it holds no other loop, pauses no agent and does not wait for CI. It only
+ * keeps two loops off the same device, in a queue of its own with no spacing or
+ * cooldown, and it is not granted while a `quiet-host` lease is, because that
+ * lease was promised a quiet host.
  *
  * Every wait is bounded (queue, drain, grant), and a holder whose supervisor
  * died is cleared on the next read, so a crash never wedges the other loops.
@@ -125,6 +133,22 @@ export interface Holder extends Waiter {
   fenceUntil?: string;
 }
 
+/** The loop that has the device (#651). It never drains: it is granted or it waits. */
+export interface DeviceHolder extends Waiter {
+  since: string;
+  expiresAt: string;
+}
+
+/**
+ * The `device` lease's own holder, queue and per-ticket counts, apart from the
+ * quiet host's so that neither kind uses up the other's.
+ */
+export interface DeviceLane {
+  holder: DeviceHolder | null;
+  queue: Waiter[];
+  tickets: HostLeaseStore["tickets"];
+}
+
 export interface Turn {
   loop: string;
   pid: number;
@@ -151,6 +175,8 @@ export interface HostLeaseStore {
    * Optional: a store written before it reads as having none.
    */
   orphanFences?: Record<string, OrphanFence>;
+  /** Optional: a store written before #651 reads as having no device lease. */
+  device?: DeviceLane;
 }
 
 export interface OrphanFence {
@@ -216,8 +242,14 @@ export function parsePolicy(env: Record<string, string | undefined>): Policy {
  * The request a session writes.
  * ----------------------------------------------------------------------- */
 
+/** What a request may need (#651). The first is what one without the field gets. */
+export const LEASE_NEEDS = ["quiet-host", "device"] as const;
+export type LeaseNeeds = (typeof LEASE_NEEDS)[number];
+
 export interface LeaseRequest {
   ticket: number;
+  /** Absent means `quiet-host`. */
+  needs?: LeaseNeeds;
   /** The heavy command(s) the grant is for, and nothing else. */
   command: string;
   /** The acceptance criterion that needs the command's output. */
@@ -241,8 +273,14 @@ export function parseRequest(raw: string): LeaseRequest | string {
       return `the request's \`${field}\` is missing or too short to say anything`;
     }
   }
+  // Refused, never guessed: read as the default, a misspelt `device` would stop
+  // CI and every other loop for a few screenshots.
+  if (r.needs !== undefined && !(LEASE_NEEDS as readonly unknown[]).includes(r.needs)) {
+    return `the request's \`needs\` is ${JSON.stringify(r.needs)}; it must be one of ${LEASE_NEEDS.map((kind) => `\`${kind}\``).join(", ")}`;
+  }
   return {
     ticket: r.ticket as number,
+    ...(r.needs === undefined ? {} : { needs: r.needs as LeaseNeeds }),
     command: (r.command as string).trim(),
     criterion: (r.criterion as string).trim(),
     whyNotCi: (r.whyNotCi as string).trim(),
@@ -326,12 +364,28 @@ export function prune(store: HostLeaseStore, now: number, alive: (party: { pid: 
     }
   }
   if (store.orphanFences && Object.keys(store.orphanFences).length === 0) delete store.orphanFences;
+  const device = store.device;
+  if (device) {
+    const waiting = device.queue.length;
+    device.queue = device.queue.filter((waiter) => alive(waiter));
+    if (device.queue.length !== waiting) cleared.push(`${waiting - device.queue.length} queued device request(s) of a stopped supervisor`);
+    const user = device.holder;
+    if (user && (!alive(user) || Date.parse(user.expiresAt) <= now)) {
+      device.holder = null;
+      cleared.push(`device lease of ${user.loop} for #${user.ticket} (${alive(user) ? "past its deadline" : "supervisor gone"})`);
+    }
+  }
   return cleared;
 }
 
 export type Admission = { ok: true } | { ok: false; why: string };
 
-/** May this request join the queue? Every refusal says which limit it hit. */
+/** The store's device lane, made on first use. */
+function deviceLane(store: HostLeaseStore): DeviceLane {
+  return (store.device ??= { holder: null, queue: [], tickets: {} });
+}
+
+/** May this request join its kind's queue? Every refusal says which limit it hit. */
 export function admit(
   store: HostLeaseStore,
   party: Party,
@@ -342,28 +396,32 @@ export function admit(
 ): Admission {
   if (claimed === null) return { ok: false, why: "this loop holds no claimed ticket; a host lease is only for the ticket being worked" };
   if (request.ticket !== claimed) return { ok: false, why: `the request names #${request.ticket}, but this loop's claimed ticket is #${claimed}` };
-  if (store.holder?.run === party.run || store.queue.some((waiter) => waiter.run === party.run)) {
+  const parties = [store.holder, ...store.queue, store.device?.holder, ...(store.device?.queue ?? [])];
+  if (parties.some((other) => other?.run === party.run)) {
     return { ok: false, why: "this run already holds or is queued for the host lease" };
   }
+  const device = request.needs === "device";
+  const lane = device ? deviceLane(store) : store;
+  const what = device ? "the device" : "the host";
   const key = String(request.ticket);
-  const record = store.tickets[key] ?? { grants: 0, lastGrantAt: null };
+  const record = lane.tickets[key] ?? { grants: 0, lastGrantAt: null };
   const asks = record.asks ?? 0;
-  store.tickets[key] = { ...record, asks: asks + 1 };
+  lane.tickets[key] = { ...record, asks: asks + 1 };
   if (asks >= policy.asksPerTicket) {
-    return { ok: false, why: `#${request.ticket} has asked for the host ${asks} time(s), the most a ticket may (RALPH_HOST_LEASE_ASKS_PER_TICKET=${policy.asksPerTicket})` };
+    return { ok: false, why: `#${request.ticket} has asked for ${what} ${asks} time(s), the most a ticket may (RALPH_HOST_LEASE_ASKS_PER_TICKET=${policy.asksPerTicket})` };
   }
   const grants = record.grants;
   if (grants >= policy.perTicket) {
-    return { ok: false, why: `#${request.ticket} has had ${grants} host lease(s), the most a ticket gets (RALPH_HOST_LEASE_PER_TICKET=${policy.perTicket})` };
+    return { ok: false, why: `#${request.ticket} has had ${grants} ${device ? "device" : "host"} lease(s), the most a ticket gets (RALPH_HOST_LEASE_PER_TICKET=${policy.perTicket})` };
   }
   const last = store.loops[party.loop]?.lastGrantAt;
-  if (since(last, now) < policy.loopCooldownSeconds) {
+  if (!device && since(last, now) < policy.loopCooldownSeconds) {
     return { ok: false, why: `${party.loop} had a host lease at ${last}; one per ${policy.loopCooldownSeconds}s (RALPH_HOST_LEASE_LOOP_COOLDOWN_SECONDS)` };
   }
-  if (store.queue.length >= policy.queueMax) {
-    return { ok: false, why: `${store.queue.length} request(s) already wait for the host (RALPH_HOST_LEASE_QUEUE_MAX=${policy.queueMax})` };
+  if (lane.queue.length >= policy.queueMax) {
+    return { ok: false, why: `${lane.queue.length} request(s) already wait for ${what} (RALPH_HOST_LEASE_QUEUE_MAX=${policy.queueMax})` };
   }
-  store.queue.push({ ...party, ticket: request.ticket, command: request.command, queuedAt: iso(now) });
+  lane.queue.push({ ...party, ticket: request.ticket, command: request.command, queuedAt: iso(now) });
   return { ok: true };
 }
 
@@ -404,9 +462,33 @@ export function yieldDrain(store: HostLeaseStore, run: string, policy: Policy, n
   return notBefore;
 }
 
-/** Other supervisors still inside a model turn. */
+/**
+ * Give `run` the device, if it is first in the device queue, nobody has the
+ * device and no `quiet-host` lease is granted (#651). One that is only draining
+ * does not stand in the way: it waits for this turn as for any other.
+ */
+export function grantDevice(store: HostLeaseStore, run: string, policy: Policy, now: number): DeviceHolder | null {
+  const lane = store.device;
+  if (!lane || lane.holder !== null || lane.queue[0]?.run !== run) return null;
+  // Anything but `draining` counts as granted, a hand-edited state included.
+  if (store.holder !== null && store.holder.state !== "draining") return null;
+  const waiter = lane.queue.shift()!;
+  lane.holder = { ...waiter, since: iso(now), expiresAt: iso(now + policy.grantSeconds * 1000) };
+  const key = String(waiter.ticket);
+  lane.tickets[key] = { ...lane.tickets[key], grants: (lane.tickets[key]?.grants ?? 0) + 1, lastGrantAt: iso(now) };
+  return lane.holder;
+}
+
+/**
+ * Other supervisors still inside a model turn. The one that has the device
+ * counts from its grant on: its turn begins a moment later, and a quiet host
+ * granted in between would not be quiet (#651).
+ */
 export function othersInTurn(store: HostLeaseStore, run: string): Turn[] {
-  return Object.entries(store.turns).filter(([other]) => other !== run).map(([, turn]) => turn);
+  const turns = Object.entries(store.turns).filter(([other]) => other !== run).map(([, turn]) => turn);
+  const user = store.device?.holder;
+  if (user && user.run !== run && !store.turns[user.run]) turns.push({ loop: user.loop, pid: user.pid, host: user.host, since: user.since });
+  return turns;
 }
 
 /** Turn the draining holder `run` into a grant. */
@@ -421,18 +503,36 @@ export function grant(store: HostLeaseStore, run: string, policy: Policy, now: n
   return holder;
 }
 
-/** Give up whatever `run` holds or waits for. Returns true when it held the lease. */
+/**
+ * Give up whatever `run` holds or waits for, of either kind. Returns true when
+ * it held a lease. A device lease leaves `lastReleasedAt` alone: it uses up
+ * none of the quiet host's spacing.
+ */
 export function releaseRun(store: HostLeaseStore, run: string, now: number): boolean {
   store.queue = store.queue.filter((waiter) => waiter.run !== run);
+  if (store.device) {
+    store.device.queue = store.device.queue.filter((waiter) => waiter.run !== run);
+    if (store.device.holder?.run === run) {
+      store.device.holder = null;
+      return true;
+    }
+  }
   if (store.holder?.run !== run) return false;
   store.holder = null;
   store.lastReleasedAt = iso(now);
   return true;
 }
 
-/** Is `run` held back from starting a model turn? */
-export const heldBack = (store: HostLeaseStore, run: string): Holder | null =>
-  store.holder !== null && store.holder.run !== run ? store.holder : null;
+/**
+ * Is `run` held back from starting a model turn? The run that has the device is
+ * let past a drain (#651): held, it would keep the device from everyone while
+ * the drain waited for it.
+ */
+export function heldBack(store: HostLeaseStore, run: string): Holder | null {
+  const holder = store.holder;
+  if (holder === null || holder.run === run) return null;
+  return holder.state === "draining" && store.device?.holder?.run === run ? null : holder;
+}
 
 /* --------------------------------------------------------------------------
  * The file and its lock.
@@ -620,6 +720,8 @@ export type AcquireOutcome = "granted" | "refused" | "queue-timeout" | "drain-ti
 export interface AcquireResult {
   outcome: AcquireOutcome;
   ticket: number | null;
+  /** The kind asked for; absent on a request that could not be read. */
+  needs?: LeaseNeeds;
   command: string | null;
   expiresAt: string | null;
   detail: string;
@@ -642,11 +744,51 @@ export interface AcquireDeps {
   log: (line: string) => void;
 }
 
+/**
+ * The `device` lease's wait (#651): a place in the device queue, and nothing
+ * else. It reads no CI, touches no agent and holds no other loop.
+ */
+async function acquireDevice(
+  deps: AcquireDeps, queuedAt: number, result: (outcome: AcquireOutcome, detail: string, expiresAt?: string | null) => AcquireResult,
+): Promise<AcquireResult> {
+  const { path, party, policy, log } = deps;
+  try {
+    for (;;) {
+      const now = deps.now();
+      const view = await withStore(path, (store) => {
+        prune(store, now, deps.alive).forEach((line) => log(`cleared ${line}`));
+        const granted = grantDevice(store, party.run, policy, now);
+        const user = store.device?.holder ?? null;
+        const place = store.device?.queue.findIndex((w) => w.run === party.run) ?? -1;
+        const behind = user ? `${user.loop} has the device for #${user.ticket}`
+          : place > 0 ? "an earlier request goes first"
+          : `${store.holder?.loop} has a quiet host for #${store.holder?.ticket}`;
+        return { granted, place, behind };
+      });
+      if (view.granted) {
+        log(`device granted until ${view.granted.expiresAt}`);
+        return result("granted", "no other loop has the device lease", view.granted.expiresAt);
+      }
+      if (view.place < 0) return result("refused", "this request left the device queue (released by its own supervisor, or cleared as stale)");
+      if ((now - queuedAt) / 1000 >= policy.queueSeconds) {
+        await withStore(path, (store) => releaseRun(store, party.run, deps.now()));
+        return result("queue-timeout", `waited ${policy.queueSeconds}s in the device queue: ${view.behind}`);
+      }
+      log(`place ${view.place + 1} in the device queue; ${view.behind}`);
+      await deps.sleep(policy.pollSeconds * 1000);
+    }
+  } catch (error) {
+    try { await withStore(path, (store) => releaseRun(store, party.run, deps.now())); } catch {}
+    return result("unreadable", error instanceof Error ? error.message : String(error));
+  }
+}
+
 export async function acquire(request: LeaseRequest | string, claimed: number | null, deps: AcquireDeps): Promise<AcquireResult> {
   const { path, party, policy, log } = deps;
   const result = (outcome: AcquireOutcome, detail: string, expiresAt: string | null = null): AcquireResult => ({
     outcome, detail, expiresAt,
     ticket: typeof request === "string" ? null : request.ticket,
+    ...(typeof request === "string" ? {} : { needs: request.needs ?? LEASE_NEEDS[0] }),
     command: typeof request === "string" ? null : request.command,
   });
   if (typeof request === "string") return result("refused", request);
@@ -656,9 +798,11 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
     return admit(store, party, request, claimed, policy, deps.now());
   });
   if (!admission.ok) return result("refused", admission.why);
-  log(`queued for the host: #${request.ticket} — ${request.command}`);
+  const device = request.needs === "device";
+  log(`queued for the ${device ? "device" : "host"}: #${request.ticket} — ${request.command}`);
 
   const queuedAt = deps.now();
+  if (device) return acquireDevice(deps, queuedAt, result);
   let drainingSince: number | null = null;
   let idleStreak = 0;
   // The fence is tried once, when the drain first finds no other loop inside a
@@ -801,7 +945,18 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
         await deps.sleep(policy.pollSeconds * 1000);
         continue;
       }
-      const holder = await withStore(path, (store) => grant(store, party.run, policy, deps.now()));
+      // Read again with the grant: a loop may have been given the device since
+      // this pass began, and its turn is let past the drain (#651).
+      const holder = await withStore(path, (store) => {
+        const others = othersInTurn(store, party.run);
+        return others.length > 0 ? others : grant(store, party.run, policy, deps.now());
+      });
+      if (Array.isArray(holder)) {
+        idleStreak = 0;
+        log(`draining: ${holder.map((turn) => turn.loop).join(", ")} began a turn with the device`);
+        await deps.sleep(policy.pollSeconds * 1000);
+        continue;
+      }
       if (holder === null) {
         await unfence();
         return result("refused", "the lease was cleared while it drained");
@@ -821,6 +976,7 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
  * ----------------------------------------------------------------------- */
 
 export function resumePrompt(result: AcquireResult): string {
+  if (result.needs === "device") return devicePrompt(result);
   if (result.outcome === "granted") {
     return [
       `Host lease GRANTED for #${result.ticket} until ${result.expiresAt}. The supervisor resumed this same session.`,
@@ -837,6 +993,25 @@ export function resumePrompt(result: AcquireResult): string {
     result.outcome === "refused"
       ? "Take the blocked path in §6. Quote this refusal in the stuck comment, so a human can see which limit was hit."
       : "Take the blocked path in §6, and say in the stuck comment that the host never went quiet long enough.",
+    "End with one of the endings in §6, per the HARD RAIL.",
+  ].join("\n\n");
+}
+
+function devicePrompt(result: AcquireResult): string {
+  if (result.outcome === "granted") {
+    return [
+      `Device lease GRANTED for #${result.ticket} until ${result.expiresAt}. The supervisor resumed this same session.`,
+      `Of the loops on this project, only this one has the device now: ${result.detail}. The host is NOT quiet: the other loops and CI keep running, so nothing you time or measure here is a valid result.`,
+      "The project's own host rules still apply, and this lease lifts none of them. Read them and check the host fence once more: if they forbid an emulator, or this command, while CI is running and CI is running, do not run it. Take the blocked path in §6 and say so.",
+      `Otherwise run only what your request named — ${result.command} — then record the result where the ticket needs it and continue the work.`,
+      "The lease is released when this turn ends, whatever it ends with. Do not end with AWAIT_HOST again in this iteration: it will be refused.",
+      "End with one of the endings in §6, per the HARD RAIL.",
+    ].join("\n\n");
+  }
+  return [
+    `Device lease NOT granted (${result.outcome}): ${result.detail}. The supervisor resumed this same session.`,
+    "Do not use the device, and do not end with AWAIT_HOST again in this iteration: it will be refused.",
+    "Take the blocked path in §6, and quote this answer in the stuck comment.",
     "End with one of the endings in §6, per the HARD RAIL.",
   ].join("\n\n");
 }
@@ -915,6 +1090,9 @@ export async function main(argv: string[], env = process.env): Promise<number> {
       ? `${holder.state} by ${holder.loop} for #${holder.ticket}${holder.expiresAt ? ` until ${holder.expiresAt}` : ` (drain deadline ${holder.drainDeadline})`}`
       : "no host lease held");
     for (const waiter of store.queue) console.log(`queued: ${waiter.loop} for #${waiter.ticket} since ${waiter.queuedAt}`);
+    const user = store.device?.holder;
+    console.log(user ? `device: granted to ${user.loop} for #${user.ticket} until ${user.expiresAt}` : "device: no lease held");
+    for (const waiter of store.device?.queue ?? []) console.log(`device: queued: ${waiter.loop} for #${waiter.ticket} since ${waiter.queuedAt}`);
     return 0;
   }
 
