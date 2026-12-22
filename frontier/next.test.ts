@@ -327,11 +327,13 @@ describe('run', () => {
         `console.log("cleaned up", process.listenerCount("SIGTERM"));\n`,
     );
 
-    const child = spawn('bun', [launcher], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const child = spawn('bun', [launcher], { stdio: ['ignore', 'pipe', 'pipe'] });
     let pid = 0;
     try {
       let out = '';
+      let err = '';
       child.stdout.on('data', (chunk) => (out += String(chunk)));
+      child.stderr.on('data', (chunk) => (err += String(chunk)));
       const closed = new Promise<number | null>((resolve) => child.on('close', resolve));
       await vi.waitFor(async () => {
         pid = Number(await readFile(pidFile, 'utf8'));
@@ -340,7 +342,7 @@ describe('run', () => {
 
       child.kill('SIGTERM');
 
-      expect(await closed).toBe(143);
+      expect(await closed, err).toBe(143);
       // The caller's code after `run` still ran, with the listener gone.
       expect(out).toBe('cleaned up 0\n');
       await vi.waitFor(() => expect(isAlive(pid)).toBe(false), 20_000);
