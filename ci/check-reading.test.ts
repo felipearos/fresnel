@@ -15,6 +15,7 @@ import {
   judgeChecks,
   readCommitChecks,
   readPullRequest,
+  requiredFromEnv,
   type CheckState,
   type ChecksReading,
   type CommitChecks,
@@ -551,5 +552,15 @@ describe("a read that fails", () => {
       const got = readPullRequest("7", null, restGh({ ...good, [call]: answer }));
       expect(got, call).toEqual({ ok: false, error: expect.any(String), via: "rest" });
     }
+  });
+});
+
+describe("requiredFromEnv", () => {
+  it("trims every name and drops blanks, because a check name is matched exactly", () => {
+    // An untrimmed name matches no check, so nothing is ever pending and a busy
+    // host reads as idle to the host lease.
+    expect(requiredFromEnv({ RALPH_REQUIRED_CHECKS: " buildkite/acme-app \n\n  test  \n" })).toEqual(["buildkite/acme-app", "test"]);
+    expect(requiredFromEnv({})).toEqual([]);
+    expect(requiredFromEnv({ RALPH_REQUIRED_CHECKS: "   " })).toEqual([]);
   });
 });

@@ -80,7 +80,8 @@ import { dirname, join, resolve } from "node:path";
 
 import { hasPendingCommand } from "../loop/control-inbox";
 import { controlSliceSeconds, outcomeLine } from "../loop/gate-runner";
-import { parseCheck, readCommitChecks } from "../ci/check-reading";
+import { parseCheck, readCommitChecks, requiredFromBase } from "../ci/check-reading";
+import { projectRoot } from "../loop/paths";
 import { buildkiteFence, fenceConfigFrom, pauseMinutes, type Fence, type FenceHold } from "./buildkite-fence";
 
 export const HOST_LEASE_VERSION = 1 as const;
@@ -631,21 +632,6 @@ export interface CiRead { busy: boolean; detail: string }
  */
 export const CI_READ_GH_CALLS = 3;
 
-/**
- * The required check names `readCi` should be asked about, off the environment.
- *
- * Shared because `readCi`'s two callers had two copies and they disagreed by a
- * `.trim()`: `counts()` below matches a name EXACTLY, so an untrimmed name
- * matches no check, nothing is ever pending, and a busy host reads as idle —
- * which is the one answer that must never be wrong by accident.
- */
-export function requiredChecksFrom(env: NodeJS.ProcessEnv): string[] {
-  return (env.RALPH_REQUIRED_CHECKS ?? "")
-    .split("\n")
-    .map((name) => name.trim())
-    .filter(Boolean);
-}
-
 type Gh = (args: string[]) => { ok: boolean; out: string };
 
 const ghCli: Gh = (args) => {
@@ -1135,12 +1121,14 @@ export async function main(argv: string[], env = process.env): Promise<number> {
     }
     const repo = env.RALPH_PROJECT_REPO?.trim() ?? "";
     const base = env.RALPH_BASE_BRANCH?.trim() || "main";
-    const required = requiredChecksFrom(env);
+    const root = projectRoot(process.cwd(), env);
     const fenceConfig = fenceConfigFrom(env);
     const result = await acquire(request, claimed, {
       path, party, policy, log,
       now: Date.now, sleep, alive: partyAlive,
-      ci: () => (repo ? readCi(repo, base, required) : { busy: true, detail: "RALPH_PROJECT_REPO is not set" }),
+      // Resolved on each read: a drain can last hours, and the base may change
+      // its required checks meanwhile (#608).
+      ci: () => (repo ? readCi(repo, base, requiredFromBase(env, root, "host-lease")) : { busy: true, detail: "RALPH_PROJECT_REPO is not set" }),
       ...(fenceConfig ? { fence: buildkiteFence(fenceConfig) } : {}),
     });
     console.log(JSON.stringify(result));

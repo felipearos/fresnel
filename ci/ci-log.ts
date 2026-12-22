@@ -12,8 +12,8 @@
  * reads the project's repo itself) and `--no-history` for gh-actions-log (it
  * has no build history to skip). The reader's output and exit code are
  * ci-log's own: for a Buildkite project this is `ci/bk-log.ts` with the same
- * arguments. ci-log prints nothing of its own before routing, so a session
- * reads the same digest it always did.
+ * arguments. ci-log prints nothing of its own on stdout before routing, so a
+ * session reads the same digest it always did.
  *
  * Routing: an Actions run/job URL → Actions; a Buildkite URL → Buildkite;
  * `--pr` → the provider of the PR's failing checks (both, Buildkite first, when
@@ -26,7 +26,7 @@
  * 0: the job lives in one CI, not both); 1 for `--rerun` on a Buildkite check (no session re-run
  * there); 2 for an unexpected error in ci-log itself.
  */
-import { main as buildkiteMain, parseBuildRef, projectFacts } from "./bk-log";
+import { main as buildkiteMain, parseBuildRef, projectChecks, projectRepo } from "./bk-log";
 import { main as actionsMain, parseActionsUrl } from "./gh-actions-log";
 import { parseCheck, runGh, type Gh } from "./pr-wait";
 
@@ -180,13 +180,12 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
       console.log(USAGE);
       return 0;
     }
-    const facts = projectFacts(env);
     let route: Route;
     // The retry-token check exists in bk-log only; Actions has no such token.
     if (args.checkRetryToken) route = ["buildkite"];
     else {
-      const rollup = args.target === null && args.pr !== null ? readRollup(gh, args.pr, args.repo ?? facts.repo) : undefined;
-      route = routeFor({ target: args.target, rollup, requiredChecks: facts.checks, buildkitePipeline: env.RALPH_BUILDKITE_PIPELINE ?? null });
+      const rollup = args.target === null && args.pr !== null ? readRollup(gh, args.pr, args.repo ?? projectRepo(env)) : undefined;
+      route = routeFor({ target: args.target, rollup, requiredChecks: projectChecks(env), buildkitePipeline: env.RALPH_BUILDKITE_PIPELINE ?? null });
     }
     // A re-run with an Actions run on the route is that run's re-run: printing
     // the Buildkite refusal beside it would read as "nothing was re-run" and

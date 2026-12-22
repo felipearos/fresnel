@@ -46,7 +46,7 @@ import {
   type Job,
 } from "../ci/bk-log";
 import { runGhForLogs } from "../ci/gh-actions-log";
-import { requiredChecksFrom } from "../claims/host-lease";
+import { requiredFromBase } from "../ci/check-reading";
 import { projectRoot } from "../loop/paths";
 import type { Gh } from "../ci/pr-wait";
 import { loadProjectConfig } from "../loop/project-config";
@@ -650,12 +650,12 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
   const root = projectRoot(process.cwd(), env);
   let baseBranch = env.RALPH_BASE_BRANCH?.trim() || "";
   let repo: string | null = env.RALPH_PROJECT_REPO?.trim() || null;
-  let required = requiredChecksFrom(env);
+  // Not `projectCi`: `retry-wiring.ts` imports `gitIn` from this file.
+  const required = requiredFromBase(env, root, "ci-doctor/scan");
   try {
     const config = loadProjectConfig(root);
     if (baseBranch === "") baseBranch = config.baseBranch;
     repo ??= config.repo;
-    if (required.length === 0) required = [...config.requiredChecks];
   } catch {
     // No readable config: the env's answers, and the default base branch.
   }

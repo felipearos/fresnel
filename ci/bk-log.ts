@@ -80,6 +80,7 @@ import { knownNotes, type FailureRef, type KnownNotes } from "../ci-doctor/known
 import { identify, readStore as readCiHealthStore, storePathFromGit as ciHealthStorePath } from "../ci-doctor/store";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
+import { requiredFromBase } from "./check-reading";
 import { parseCheck } from "./pr-wait";
 
 export const API = "https://api.buildkite.com/v2";
@@ -522,7 +523,7 @@ export function readKnown(build: Build, reports: readonly JobReport[], env: Node
     }
     // `felipearos/loggd` → `loggd`: the slug is what a human reads an issue
     // reference as, and it is the project's own name on both GitHub and here.
-    const repo = projectFacts(env).repo ?? "";
+    const repo = projectRepo(env) ?? "";
     const slash = repo.indexOf("/");
     const notes = knownNotes(store, failures, {
       branch: build.branch ?? null,
@@ -817,27 +818,27 @@ export function parseArgs(argv: string[]): Options | string {
 }
 
 /**
- * The project's repo and required checks: what `ralph.sh` exports, else the
- * project's `.ralph/config.json`, so a run by hand from a checkout works too.
+ * The project's repo: what `ralph.sh` exports, else the project's
+ * `.ralph/config.json`, so a run by hand from a checkout works too. Apart from
+ * `projectChecks`, so a caller that wants only the repo reads no base branch.
  */
-export function projectFacts(env: NodeJS.ProcessEnv): { repo: string | null; checks: string[] } {
-  let repo = env.RALPH_PROJECT_REPO?.trim() || null;
-  let checks = (env.RALPH_REQUIRED_CHECKS ?? "").split("\n").filter((name) => name.trim() !== "");
-  if (repo === null || checks.length === 0) {
-    try {
-      const config = loadProjectConfig(projectRoot(process.cwd(), env));
-      repo ??= config.repo;
-      if (checks.length === 0) checks = config.requiredChecks;
-    } catch {
-      // Not in a project: a build URL, or the RALPH_BUILDKITE_* overrides, still work.
-    }
+export function projectRepo(env: NodeJS.ProcessEnv): string | null {
+  const exported = env.RALPH_PROJECT_REPO?.trim();
+  if (exported) return exported;
+  try {
+    return loadProjectConfig(projectRoot(process.cwd(), env)).repo;
+  } catch {
+    // Not in a project: a build URL, or the RALPH_BUILDKITE_* overrides, still work.
+    return null;
   }
-  return { repo, checks };
 }
+
+/** The project's required checks, through the resolver the CI wait uses (`ci/check-reading.ts`). */
+export const projectChecks = (env: NodeJS.ProcessEnv): string[] => requiredFromBase(env, projectRoot(process.cwd(), env), "ci-log");
 
 function prBuildUrl(pr: string, env: NodeJS.ProcessEnv, pipeline: string | null): string {
   const args = ["pr", "view", pr, "--json", "statusCheckRollup"];
-  const { repo } = projectFacts(env);
+  const repo = projectRepo(env);
   if (repo) args.push("--repo", repo);
   const result = spawnSync("gh", args, { encoding: "utf8", timeout: 30_000 });
   if (result.error || result.status !== 0) {
@@ -857,7 +858,7 @@ function prBuildUrl(pr: string, env: NodeJS.ProcessEnv, pipeline: string | null)
 export function configuredPipeline(env: NodeJS.ProcessEnv): string | null {
   const explicit = env.RALPH_BUILDKITE_PIPELINE?.trim();
   if (explicit) return explicit;
-  return pipelineFromChecks(projectFacts(env).checks);
+  return pipelineFromChecks(projectChecks(env));
 }
 
 /** What Buildkite answers a token that may not list organizations; anything else is a read that failed. */
