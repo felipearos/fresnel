@@ -108,7 +108,7 @@ import {
   type RetryBudget,
 } from "./github-rate-limit";
 import { branchClaimMaxAgeMs, readBranchClaims, type BranchClaim } from "./branch-claims";
-import { escapeKey, readReferences, type DroppedReference, type ProjectIdentity } from "./relations";
+import { escapeKey, identityOf, readReferences, relationsOf, type DroppedReference, type ProjectIdentity } from "./relations";
 import { CommandError, run } from "../tracker/command";
 import {
   OPEN_ISSUE_CENSUS_LIMIT,
@@ -846,8 +846,12 @@ const isHandBack = (comment: IssueComment): boolean =>
  * Fold raw issues into the ticket graph. Pure, so the edge logic — the part
  * where a wrong parse silently invents or drops a blocker — is testable
  * without touching the network.
+ *
+ * `identity` comes first and has no default, so no caller can build a graph
+ * without saying whose issues it reads.
  */
 export function buildTickets(
+  identity: ProjectIdentity,
   raw: RawIssue[],
   nativesByIndex: BlockerRef[][],
   closedNumbers = new Set<number>(),
@@ -892,9 +896,9 @@ export function buildTickets(
   raw.forEach((issue, index) => {
     const body = issue.body ?? "";
     const labels = new Set(issue.labels.map((l) => l.name));
-    const blockedBy = readRefsUnderHeading(body, "Blocked by");
-    const prose = blockedBy.refs;
-    const parentSection = readRefsUnderHeading(body, "Parent");
+    const relations = relationsOf(issue, identity);
+    warnDropped(relations.dropped, identity);
+    const prose = relations.blockers;
     const staffing = readStaffingGroup(body);
     // A REST-read blocker in another repository carries its `repo`: it is a
     // foreign blocker, never the local issue that shares its number.
@@ -902,7 +906,7 @@ export function buildTickets(
     const native = allNative.filter((b) => b.repo === undefined);
     const foreignBlockers = foreignBlockersOf(
       [...(options.foreignNatives?.[index] ?? []), ...allNative.flatMap((b) => (b.repo === undefined ? [] : [{ repo: b.repo, number: b.number, state: b.state }]))],
-      blockedBy.foreign,
+      relations.foreignBlockers,
       options.foreignStates ?? new Map(),
     );
     const nativeNumbers = new Set(native.map((b) => b.number));
@@ -937,7 +941,7 @@ export function buildTickets(
       assignees: (issue.assignees ?? []).map((a) => a.login),
       openPullRequest: prByIssue.get(issue.number) ?? null,
       liveBranch: liveBranchOf(branchClaims.get(issue.number), labels, issue.comments ?? []),
-      parent: parentSection.refs[0] ?? issue.parent ?? null,
+      parent: relations.parent,
       staffingGroup: staffing.group,
       malformed: staffing.problem,
       openBlockers: openBlockers.sort((a, b) => a - b),
@@ -945,7 +949,7 @@ export function buildTickets(
       proseOnlyBlockers: prose.filter(
         (n) => openNumbers.has(n) && !nativeNumbers.has(n),
       ),
-      droppedReferences: [...blockedBy.dropped, ...parentSection.dropped],
+      droppedReferences: relations.dropped,
       foreignBlockers,
     });
   });
@@ -959,6 +963,24 @@ export function buildTickets(
   }
 
   return tickets;
+}
+
+/**
+ * The parent each closed issue names under `## Parent`, one entry per child:
+ * `classify` counts them, so a parent of two closed children is listed twice.
+ *
+ * Only that section is read, not `relationsOf`: a closed issue's
+ * `## Blocked by` gates nothing, so its drops are not worth a warning.
+ */
+export function closedChildParents(
+  closed: readonly { body: string | null }[],
+  identity: ProjectIdentity,
+): number[] {
+  return closed.flatMap((issue) => {
+    const { refs, dropped } = readReferences(issue.body ?? "", "Parent", identity);
+    warnDropped(dropped, identity);
+    return refs.slice(0, 1);
+  });
 }
 
 /**
@@ -4908,8 +4930,10 @@ async function main(): Promise<void> {
   }
 
   let inputs: Awaited<ReturnType<typeof readFrontierInputs>>;
+  let identity: ProjectIdentity;
   try {
     inputs = await readProjectFrontierInputs();
+    identity = identityOf(loadProjectConfig(projectRoot()));
   } catch (error) {
     // Take-one's contract is one line of JSON even when the census itself
     // fails — see the catch below. Before this, a census failure (the
@@ -4938,6 +4962,7 @@ async function main(): Promise<void> {
   }
 
   const tickets = buildTickets(
+    identity,
     raw,
     natives,
     new Set(closed.map((i) => i.number)),
@@ -4950,7 +4975,7 @@ async function main(): Promise<void> {
   // equivalent by convention.
   const frontier = classify(
     tickets,
-    closed.map((i) => parseParent(i.body ?? "")).filter((n): n is number => n !== null),
+    closedChildParents(closed, identity),
     readLeaseStore(leasePathFromGit()).leases,
   );
 

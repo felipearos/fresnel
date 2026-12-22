@@ -16,13 +16,14 @@
 import {
   buildTickets,
   classify,
-  parseParent,
+  closedChildParents,
   type BlockerRef,
   type ClosedIssue,
   type Frontier,
   type OpenPullRequest,
   type RawIssue,
 } from "../frontier/next-tasks";
+import type { ProjectIdentity } from "../frontier/relations";
 import type { ForeignBlocker, ForeignIssueState } from "../tracker/types";
 import { leasePathFromGit, readLeaseStore } from "../claims/claim-lease";
 import { applySection, issueBodyWithOpMarker } from "./body";
@@ -30,8 +31,10 @@ import { deriveEdges, type EdgeFacts } from "./edges";
 import { orderOps } from "./order";
 import { isRefLabelOp, type ApplyOp, type TriagePlan } from "./plan";
 
-/** The census a simulation starts from: exactly what `readFrontierInputs` returns. */
+/** The census a simulation starts from: what `readFrontierInputs` returns, and whose issues they are. */
 export interface Census {
+  /** The project the bodies are read for, so the simulated graph is the one its loops see (#22). */
+  identity: ProjectIdentity;
   raw: RawIssue[];
   natives: BlockerRef[][];
   closed: ClosedIssue[];
@@ -226,6 +229,7 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
   });
   // The cut is a fact about the read, not about any op: carry it to the after-state.
   return {
+    identity: census.identity,
     raw,
     natives,
     closed,
@@ -247,15 +251,13 @@ const closesOnly = (pr: OpenPullRequest, removed: ReadonlySet<number>): boolean 
 export function frontierOf(census: Census): { frontier: Frontier } | { error: string } {
   try {
     const closedNumbers = new Set(census.closed.map((issue) => issue.number));
-    const tickets = buildTickets(census.raw, census.natives, closedNumbers, census.openPrs, new Map(), {
+    const tickets = buildTickets(census.identity, census.raw, census.natives, closedNumbers, census.openPrs, new Map(), {
       openCensusCut: census.openCensusCut === true,
       ...(census.foreignNatives === undefined ? {} : { foreignNatives: census.foreignNatives }),
       ...(census.foreignStates === undefined ? {} : { foreignStates: census.foreignStates }),
     });
-    const closedChildParents = census.closed
-      .map((issue) => parseParent(issue.body ?? ""))
-      .filter((parent): parent is number => parent !== null);
-    return { frontier: classify(tickets, closedChildParents, readLeaseStore(leasePathFromGit()).leases) };
+    const closedParents = closedChildParents(census.closed, census.identity);
+    return { frontier: classify(tickets, closedParents, readLeaseStore(leasePathFromGit()).leases) };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }

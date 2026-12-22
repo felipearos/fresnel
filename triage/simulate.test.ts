@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { RawIssue } from "../frontier/next-tasks";
+import type { ProjectIdentity } from "../frontier/relations";
 import type { TriageOp, TriagePlan } from "./plan";
 import { orderOps } from "./order";
 import { edgeFactsOf, frontierOf, simulate, stepwiseRefusals, substitute, substituteOps, type Census } from "./simulate";
@@ -15,8 +16,11 @@ const issue = (number: number, body: string, labels: string[] = [], title = `#${
   comments: [],
 });
 
+const PROJECT: ProjectIdentity = { kind: "github", repository: null };
+
 /** A spec with two children, one of them annotated with a staffing group. */
 const census = (): Census => ({
+  identity: PROJECT,
   raw: [
     issue(100, "A spec.\n", ["spec"]),
     issue(101, "## Parent\n\n#100\n\n## Staffing group\n\ncli\n", ["ready-for-agent"]),
@@ -213,6 +217,7 @@ describe("simulate", () => {
 
   it("refuses a plan that puts a spec on the frontier as work", () => {
     const start: Census = {
+      identity: PROJECT,
       raw: [issue(100, "A spec with no children yet.\n", ["spec", "ready-for-agent"])],
       natives: [[]],
       closed: [],
@@ -237,7 +242,7 @@ describe("simulate", () => {
   it("does not hold an unrelated plan hostage to a ticket that was already malformed", () => {
     // Before the frontier tolerated one bad ticket, this census could not be
     // read at all and every plan was refused — including the one fixing it.
-    const broken: Census = { raw: [issue(1, "## Staffing group\n\nWeb UI\n")], natives: [[]], closed: [], openPrs: [] };
+    const broken: Census = { identity: PROJECT, raw: [issue(1, "## Staffing group\n\nWeb UI\n")], natives: [[]], closed: [], openPrs: [] };
     expect(refusalsOf(simulate(broken, plan([{ op: "add-label", opId: "a1", issue: 1, label: "needs-info" }])))).toEqual([]);
     const fix = simulate(
       broken,
@@ -302,6 +307,7 @@ describe("stepwiseRefusals — the frontier after every single write", () => {
 
   it("refuses a split whose children do not name the parent, so the original stays offerable", () => {
     const standalone: Census = {
+      identity: PROJECT,
       raw: [issue(500, "A ticket too big for one agent.\n", ["ready-for-agent"])],
       natives: [[]],
       closed: [],
@@ -409,6 +415,7 @@ describe("stepwiseRefusals — the frontier after every single write", () => {
 describe("substitute — unblock", () => {
   it("takes the block label off the census, so the frontier sees the rescued ticket", () => {
     const input: Census = {
+      identity: PROJECT,
       raw: [issue(101, "## What to build\n\nA thing.\n", ["ready-for-agent", "rafa-blocked"])],
       natives: [[]],
       closed: [],
@@ -430,6 +437,7 @@ describe("substitute — unblock", () => {
 describe("a cut open-issue census", () => {
   it("holds a ticket behind an unseen older blocker, before and after an op, as the frontier does", () => {
     const start: Census = {
+      identity: PROJECT,
       raw: [issue(600, "## Blocked by\n\n- #3\n", ["ready-for-agent"]), issue(601, "Other.\n", ["ready-for-agent"])],
       natives: [[], []],
       closed: [],
@@ -453,6 +461,7 @@ describe("the derived native edges (#567)", () => {
     body,
   });
   const blocked = (labels: string[], natives = [12]): Census => ({
+    identity: PROJECT,
     raw: [
       issue(500, "## Blocked by\n\n- #12\n", labels),
       issue(12, "Work.\n"),
