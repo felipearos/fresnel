@@ -213,6 +213,9 @@ export const LEASE_LABEL_WAIT_MS = 60_000;
  * rate-limit warning window, lease expiry, `observedAt`) and reads the
  * published journal and the roster, none of which a file stamp covers; this
  * bounds how stale those parts can get.
+ *
+ * Learnings with a file or a remote git did not give are kept this long too
+ * (#639): git fails alike for an absent file and a read that broke.
  */
 export const PRESENCE_CACHE_TTL_MS = 30_000;
 
@@ -2608,11 +2611,6 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * Never fetched here, like the journal: the page refreshes often and a fetch
    * is a network write to the remote-tracking refs.
    *
-   * A missing file is not a failure. `git show` exits non-zero for a path that
-   * is not on the ref, and that is the normal state of a project nobody has
-   * written a learning about yet, so it reads as `text: null` rather than
-   * making the whole project page unknown.
-   *
    * Kept while the refs and the git configs (the remote URLs) it was read from
    * are unchanged (#639). `git show` fails alike for an absent file and for a
    * read that broke, so an answer with a gap in it is asked again after
@@ -2641,6 +2639,12 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     return kept === null ? null : kept.learnings;
   };
 
+  /**
+   * A missing file is not a failure. `git show` exits non-zero for a path that
+   * is not on the ref, and that is the normal state of a project nobody has
+   * written a learning about yet, so it reads as `text: null` rather than
+   * making the whole project page unknown.
+   */
   const readLearnings = async (
     projectPath: string | false,
     place: { home: string; branch: string | null; ref: string },
