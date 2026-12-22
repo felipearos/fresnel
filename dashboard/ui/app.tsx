@@ -2711,7 +2711,18 @@ export function LabelsOverviewPage(): React.ReactNode {
 export function LoopPage(): React.ReactNode {
   const { project, feed, refresh, navigate } = useProjectPage();
   const { name } = useParams({ from: "/p/$project/loops/$name" });
-  return <LoopDetail project={project} name={name} dashboard={feed} onSent={refresh} navigate={navigate} />;
+  // Keyed by project and loop: a command or answer pending on one loop must never carry over to another's page,
+  // and two projects can each have a loop of the same name.
+  return (
+    <LoopDetail
+      key={`${project}/${name}`}
+      project={project}
+      name={name}
+      dashboard={feed}
+      onSent={refresh}
+      navigate={navigate}
+    />
+  );
 }
 
 /** `/p/$project/settings/$section`: one route for every section, so the draft survives moving between them. */
