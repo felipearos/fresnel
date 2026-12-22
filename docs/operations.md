@@ -487,9 +487,11 @@ next readable poll ends the episode, so a later one alerts again.
   `$XDG_STATE_HOME/ralph/gate-blind.json` (default `~/.local/state/…`). Loops
   that cannot read the same source for the same reason share one alert,
   whatever their project; a loop with another source or another cause gets its
-  own. A refused or missing credential is shared within one project only
-  (GitHub's login is the host's, so that one is shared by all), and so is a
-  reason the gate does not recognise.
+  own. A refused or missing credential, a refused access and a reason the gate
+  does not recognise are shared within one project only (GitHub's login is the
+  host's, so a refused one is shared by all).
+- *One source at a time.* A gate that reads two sources (the ci-doctor's CI,
+  then GitHub) starts its count again when the one it cannot read changes.
 - *Throttled reads* are left out until the reset they named has passed (the
   gate's own wait, when they named none). A service that still throttles after
   that counts as unreadable from then on.
@@ -2520,7 +2522,8 @@ token it cannot check because Sentry is unreachable. `ralph.sh` withholds a
 token whose check fails, and a gate with no token logs every poll
 `sentinel-gate: no Sentry token — … is not set at <time> — waiting 300s …` (`--once` prints `nothing to do — no Sentry token …`).
 An unreachable reporter is the same: one quiet waiting poll, never a spawn and
-never a stuck loop.
+never a stuck loop. Either one, lasting an hour, pushes one `gate-blind` alert
+([The gate runner](#the-gate-runner)).
 
 Rolling one out on loggd is in
 [`docs/adding-an-agent.md`](adding-an-agent.md#rolling-out-a-sentinel-on-loggd).

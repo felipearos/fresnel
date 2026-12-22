@@ -44,8 +44,9 @@ it("tells the operator once, waits on, and forgets the episode when GitHub answe
   let said = "";
   gate.stdout.setEncoding("utf8").on("data", (chunk: string) => (said += chunk));
   gate.stderr.setEncoding("utf8").on("data", (chunk: string) => (said += chunk));
+  // One deadline for every wait, inside the test's own, so a slow run says what it never saw.
+  const deadline = Date.now() + 22_000;
   const until = async (what: string, met: () => boolean): Promise<void> => {
-    const deadline = Date.now() + 25_000;
     while (!met()) {
       if (Date.now() > deadline || gate.exitCode !== null) throw new Error(`never saw ${what}:\n${said}`);
       await new Promise((resolve) => setTimeout(resolve, 50));

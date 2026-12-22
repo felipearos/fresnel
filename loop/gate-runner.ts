@@ -18,7 +18,8 @@
  * that would be a cycle.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 
 import { hasPendingControl } from "./control-inbox";
@@ -303,7 +304,9 @@ export function blindAlertText(gate: string, alert: Alert, limitSeconds: number)
   const since = new Date(alert.since).toISOString().replace(/\.\d+Z$/, "Z");
   const [loop, ...others] = alert.loops;
   return {
-    occurrence: `gate-blind:${alert.key}:${since}`,
+    // Hashed: the key can hold a project's id or a worktree's path, and an
+    // occurrence is handed to the notify plugins as it is.
+    occurrence: `gate-blind:${createHash("sha256").update(alert.key).digest("hex").slice(0, 12)}:${since}`,
     subject: `${loop} cannot read ${alert.source}`,
     body: `${gate} has not been able to read ${alert.source} since ${since}, over ${formatDuration(limitSeconds)}: ${alert.cause}. `
       + `The loop finds no work until it can; it keeps waiting and asking.`
@@ -312,15 +315,22 @@ export function blindAlertText(gate: string, alert: Alert, limitSeconds: number)
   };
 }
 
-/** Through the harness's own notifier, like every alert the supervisor sends. It never fails the gate. */
+/**
+ * Through the harness's own notifier, like every alert the supervisor sends.
+ * Not waited for: a push is slowest when the network is down, which is when
+ * this one is sent, and the gate must go on watching its control inbox.
+ */
 function pushBlindAlert(gate: string, alert: Alert): void {
   const { occurrence, subject, body } = blindAlertText(gate, alert, blindLimitSeconds(process.env.RALPH_GATE_BLIND_ALERT_SECONDS));
-  spawnSync(
+  const push = spawn(
     process.execPath,
     [harnessPath("loop", "push-notification.ts"), "push", "--kind", "gate-blind", "--occurrence", occurrence,
       "--subject", subject, "--body", body, "--priority", "high"],
-    { stdio: "ignore", timeout: 120_000 },
+    { stdio: "ignore", detached: true },
   );
+  // Unhandled, a spawn that fails would end the gate.
+  push.on("error", () => {});
+  push.unref();
 }
 
 /**

@@ -81,6 +81,23 @@ describe("one loop", () => {
     expect(every5(0, 600, "cira", (minute) => (minute < 90 ? DOWN : LOGIN))).toEqual([60, 150]);
   });
 
+  it("counts each source from its own first failure, and forgets one it got past", () => {
+    const { at, every5 } = host();
+    // Buildkite for 55 minutes, then GitHub: the doctor reads Buildkite first.
+    expect(every5(0, 115, "cira", (minute) => (minute < 60 ? BUILDKITE : DOWN))).toEqual([]);
+    expect(at(120, "cira", DOWN)).toMatchObject({ source: "GitHub", since: START + 60 * MINUTE });
+    // Told about GitHub, it moves to Buildkite: a later GitHub outage of another loop is news.
+    expect(at(125, "cira", BUILDKITE)).toBeNull();
+    expect(every5(126, 186, "rafa", () => DOWN)).toEqual([186]);
+  });
+
+  it("knows a service its reader says could not be reached, whatever the runtime said", () => {
+    const { at, every5 } = host();
+    const sentry: Unread = { source: "Sentry", detail: "Sentry could not be reached for the issue list: something new" };
+    every5(0, 55, "cira", () => sentry);
+    expect(at(60, "cira", sentry)?.cause).toBe("it could not be reached");
+  });
+
   it("does not count the hours in which it did not poll", () => {
     const { at, every5 } = host();
     expect(at(0, "cira", DOWN)).toBeNull();
@@ -170,6 +187,31 @@ describe("several loops of one host", () => {
       every5(1, 56, "vero", () => unread, { project: "other" });
       const told = [at(60, "cira", unread), at(61, "vero", unread, { project: "other" })].filter((alert) => alert !== null);
       expect(told).toHaveLength(alerts);
+    }
+  });
+
+  it("are told of a new outage while another loop is still blind for a different reason", () => {
+    const { at, every5 } = host();
+    // cira is told of the outage, then stays blind on a refused login.
+    expect(every5(0, 60, "cira", () => DOWN)).toEqual([60]);
+    every5(65, 300, "cira", () => LOGIN);
+    at(70, "rafa", null);
+    const told: number[] = [];
+    for (let minute = 305; minute <= 400; minute += 5) {
+      at(minute, "cira", LOGIN);
+      if (at(minute, "rafa", DOWN) !== null) told.push(minute);
+    }
+    expect(told).toEqual([365]);
+  });
+
+  it("do not share what a login may not see, nor an error nothing recognised, across projects", () => {
+    for (const detail of ["gh: Resource not accessible by integration (HTTP 403)", "ticket #9 has a section nobody can parse"]) {
+      const { at, every5 } = host();
+      const unread: Unread = { source: "GitHub", detail };
+      every5(0, 55, "cira", () => unread);
+      every5(0, 55, "vero", () => unread, { project: "other" });
+      expect(at(60, "cira", unread)).not.toBeNull();
+      expect(at(60, "vero", unread, { project: "other" })).not.toBeNull();
     }
   });
 
@@ -294,7 +336,7 @@ describe("the gate runner", () => {
     const { told, store } = await run((poll) => (poll < 14 ? blind : work));
     const text = blindAlertText("ci-doctor-gate", { ...told[0]!, loops: ["cira", "rafa"] }, 3600);
     expect(text).toEqual({
-      occurrence: "gate-blind:GitHub|it refused the login:2026-12-11T17:25:00Z",
+      occurrence: expect.stringMatching(/^gate-blind:[0-9a-f]{12}:2026-12-11T17:25:00Z$/),
       subject: "cira cannot read GitHub",
       body: "ci-doctor-gate has not been able to read GitHub since 2026-12-11T17:25:00Z, over 1h00m: it refused the login. "
         + "The loop finds no work until it can; it keeps waiting and asking. Blind for the same reason: rafa. "

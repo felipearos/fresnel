@@ -603,11 +603,13 @@ const jsonOf = <T>(ran: Ran): T | null => {
  * throttle remembered from an earlier poll is not a new refusal, so a poll that
  * asked nothing says nothing about it.
  */
-export function githubUnread(reads: Pick<Reads, "failed" | "rateLimited" | "retryAfterSeconds">): Unread | "not-asked" | undefined {
+export function githubUnread(reads: Pick<Reads, "failed" | "prs" | "registry" | "rateLimited" | "retryAfterSeconds">): Unread | "not-asked" | undefined {
   const failure = reads.failed?.registry ?? reads.failed?.prs;
   if (failure !== undefined) return failure.throttled !== undefined && !reads.rateLimited ? "not-asked" : failure;
   // A throttled search or ticket view: no iteration starts on it either.
-  return reads.rateLimited ? unreadOf("GitHub", "", { retryAfterSeconds: reads.retryAfterSeconds }) : undefined;
+  if (reads.rateLimited) return unreadOf("GitHub", "", { retryAfterSeconds: reads.retryAfterSeconds });
+  // No answer and no failure: a restarted gate whose allowance is spent.
+  return reads.prs === null || reads.registry === null ? "not-asked" : undefined;
 }
 
 /** The `-blocked` label a search hit carries, and whose loop it is. */

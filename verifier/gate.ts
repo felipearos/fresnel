@@ -223,8 +223,6 @@ export async function poll(deps: PollDeps): Promise<Verdict> {
 }
 
 const DEPLOY_SOURCE = "the deploy source";
-/** How `verifier/deploys.ts` words a service that did not answer, against a deploy it cannot place. */
-const SERVICE_FAILED = /could not be reached|\banswered \d{3}\b/;
 
 /**
  * Open watches for the merged PRs whose deploy landed, and answer the idle
@@ -264,7 +262,7 @@ async function openDue(deps: PollDeps, now: Date): Promise<{ why: string; unread
   for (const q of fresh) {
     const deploy = await read(q.mergeCommit, q.mergedAt);
     if (deploy.kind !== "unavailable") answered = true;
-    else if (SERVICE_FAILED.test(deploy.why)) unread = unreadOf(DEPLOY_SOURCE, deploy.why);
+    else if (deploy.unplaced !== true) unread = unreadOf(DEPLOY_SOURCE, deploy.why);
     if (deploy.kind === "landed") {
       const chain = await chainOf(deps, q.ticket, rules.mode);
       if ("why" in chain) {

@@ -434,8 +434,10 @@ describe("the gate opening watches", () => {
     const ask = async (m12: LandedDeploy, m13: LandedDeploy) =>
       poll({ ...deps(gh, vercel().fetcher, { now: T0 + HOUR }), landed: { read: async (sha) => (sha === "m12" ? m12 : m13) } });
     const refused: LandedDeploy = { kind: "unavailable", why: "Vercel answered 401 listing deployments of acme" };
-    const unplaced: LandedDeploy = { kind: "unavailable", why: "could not tell whether deploy d (abc) contains m13" };
+    const unplaced: LandedDeploy = { kind: "unavailable", unplaced: true, why: "could not tell whether deploy d (abc) contains m13" };
     expect(answerOf(await ask(refused, refused))).toMatchObject({ kind: "idle", unread: { source: "the deploy source" } });
+    const forbidden: LandedDeploy = { kind: "unavailable", why: "GitHub deployments could not be listed: gh: Resource not accessible (HTTP 403)" };
+    expect((await ask(forbidden, forbidden)).unread).toEqual({ source: "the deploy source", detail: forbidden.why });
     expect(await ask(unplaced, unplaced)).not.toHaveProperty("unread");
     expect(await ask({ kind: "pending", why: "building" }, refused)).not.toHaveProperty("unread");
   });

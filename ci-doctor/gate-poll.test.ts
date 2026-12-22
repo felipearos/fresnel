@@ -153,6 +153,8 @@ describe("a poll that could not read (#634)", () => {
     const { verdict, calls } = await poll(wire(path, gh), cached);
     expect(calls).toBe(0);
     expect(verdict.unread).toEqual({ source: "GitHub", detail: down.stderr });
+    // A restarted gate remembers neither answer nor failure, and must not read as one that answered.
+    expect((await poll(wire(path, gh), noCache())).verdict.unread).toBe("not-asked");
   });
 
   it("calls a throttle a throttle, and repeats none it did not meet again", async () => {

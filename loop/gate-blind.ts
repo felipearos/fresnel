@@ -19,7 +19,7 @@
  * poll: a suspended host, a sleeping project or a dead loop made no polls in
  * that time, so nothing is known about it.
  *
- * `notePoll` is pure over a Store value: no file, no clock.
+ * `notePoll` works on a Store value alone: no file, no clock.
  */
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -43,7 +43,8 @@ export interface BlindRecord {
   loop: string;
   /** From when the blindness counts: a throttle's own window is left out. */
   since: number;
-  /** What it cannot read and why, now, and from when that has been so. */
+  /** Which source, and why it cannot be read (`key`), from when that has been so. */
+  source: string;
   key: string | null;
   keySince: number;
   /** The keys the operator has been told about, by this loop or by another. */
@@ -102,19 +103,19 @@ export const THROTTLED_CAUSE = "it still refuses reads as rate limited, past the
  * it. Fixed phrases, because they are both the message and what decides that
  * two loops share one cause.
  */
-const CAUSES: { cause: string; credential?: true; pattern: RegExp }[] = [
+const CAUSES: { cause: string; scope?: "login" | "project"; pattern: RegExp }[] = [
   {
     cause: "it refused the login",
-    credential: true,
+    scope: "login",
     pattern: /\b(?:HTTP|status|answered|Buildkite) 401\b|refused the (?:api )?(?:key|token|credential)|invalid or revoked|bad credentials|unauthori[sz]ed|not logged in|gh auth login|authentication (?:failed|required)|invalid (?:api |auth )?token|token (?:is|has) (?:invalid|expired)/i,
   },
-  { cause: "it refused access", credential: true, pattern: /\b(?:HTTP|status|answered|Buildkite) 40[34]\b|forbidden|permission denied|resource not accessible|could not resolve to a/i },
-  { cause: "there is no credential for it", credential: true, pattern: /\bis not set\b|no credential|not connected|no token|missing token/i },
+  { cause: "it refused access", scope: "project", pattern: /\b(?:HTTP|status|answered|Buildkite) 40[34]\b|forbidden|permission denied|resource not accessible|could not resolve to a/i },
+  { cause: "there is no credential for it", scope: "project", pattern: /\bis not set\b|no credential|not connected|no token|missing token/i },
   { cause: "it answered with a server error", pattern: /\b(?:HTTP|status|answered|Buildkite) 5\d\d\b|bad gateway|service unavailable|server error|server misbehaving/i },
   {
     cause: "it could not be reached",
     pattern:
-      /\b(?:get|post) "https?:\/\/[^"]+":|timed? ?out|timeout|deadline exceeded|error connecting|unable to connect|connection (?:refused|reset|closed)|could not resolve host|no such host|\bdns\b|unreachable|dial tcp|fetch failed|socket|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|aborted/i,
+      /\b(?:get|post) "https?:\/\/[^"]+":|timed? ?out|timeout|deadline exceeded|error connecting|unable to connect|connection (?:refused|reset|closed)|could not be reached|certificate|getaddrinfo|could not resolve host|no such host|\bdns\b|unreachable|dial tcp|fetch failed|socket|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|aborted/i,
   },
 ];
 
@@ -130,8 +131,9 @@ function causeOf(unread: Unread, poll: Poll): { cause: string; scope: string[] }
   const found = CAUSES.find(({ pattern }) => pattern.test(unread.detail));
   const cause = found?.cause ?? UNKNOWN_CAUSE;
   if (unread.source === UNNAMED_SOURCE) return { cause, scope: [poll.id] };
-  // A host has one GitHub login; every other credential is a project's own.
-  const own = found === undefined || (found.credential === true && unread.source !== "GitHub");
+  // A host has one GitHub login; every other credential, and what a login may
+  // see, is a project's own.
+  const own = found === undefined || found.scope === "project" || (found.scope === "login" && unread.source !== "GitHub");
   return { cause, scope: own ? [poll.project] : [] };
 }
 
@@ -155,8 +157,12 @@ export function notePoll(store: Store, poll: Poll): Alert | null {
     return null;
   }
 
+  // A gate that names another source got past the one before it, so that
+  // episode is over: its time is not this source's, and what was told about it
+  // must not silence its next outage.
+  if (store.loops[id] !== undefined && store.loops[id].source !== unread.source) delete store.loops[id];
   const mine: BlindRecord = (store.loops[id] ??= {
-    loop: poll.loop, since: now, key: null, keySince: now, told: [], throttle: null, nextBy: now,
+    loop: poll.loop, source: unread.source, since: now, key: null, keySince: now, told: [], throttle: null, nextBy: now,
   });
   mine.nextBy = nextBy;
 
@@ -189,7 +195,9 @@ export function notePoll(store: Store, poll: Poll): Alert | null {
   }
   if (mine.told.includes(key)) return null;
   const others = Object.entries(store.loops).filter(([other]) => other !== id).map(([, record]) => record);
-  if (others.some((record) => record.told.includes(key))) {
+  // Blind to it now, not only once: one that has moved on to another cause no
+  // longer speaks for this one.
+  if (others.some((record) => record.key === key && record.told.includes(key))) {
     mine.told.push(key);
     return null;
   }
@@ -219,8 +227,8 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 function isRecord(value: unknown): value is BlindRecord {
   if (!isObject(value)) return false;
-  const { loop, since, key, keySince, told, throttle, nextBy } = value;
-  return typeof loop === "string" && [since, keySince, nextBy].every(Number.isFinite)
+  const { loop, source, since, key, keySince, told, throttle, nextBy } = value;
+  return typeof loop === "string" && typeof source === "string" && [since, keySince, nextBy].every(Number.isFinite)
     && (key === null || typeof key === "string")
     && Array.isArray(told) && told.every((entry) => typeof entry === "string")
     && (throttle === null || (isObject(throttle) && Number.isFinite(throttle.until)));
