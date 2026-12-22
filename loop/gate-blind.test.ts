@@ -98,6 +98,13 @@ describe("one loop", () => {
     expect(at(60, "cira", sentry)?.cause).toBe("it could not be reached");
   });
 
+  it("knows a read the gate cut off, in the words the probe runner gives it (#633)", () => {
+    const { at, every5 } = host();
+    const hung: Unread = { source: "GitHub", detail: "gh timed out after 60s" };
+    every5(0, 55, "cira", () => hung);
+    expect(at(60, "cira", hung)?.cause).toBe("it could not be reached");
+  });
+
   it("does not count the hours in which it did not poll", () => {
     const { at, every5 } = host();
     expect(at(0, "cira", DOWN)).toBeNull();
