@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { BridgeStatusView, RelayedCommandView } from "../contracts";
+import { schemaMismatch, type BridgeStatusView, type RelayedCommandView } from "../contracts";
+import { bridgeView } from "../remote/handler";
 import { bridgeBanner, controlLock, relayAnswer, settleRelay, snapshotAtOf, snapshotStamp } from "./remote-model";
 
 const NOW = Date.parse("2026-10-09T21:05:00.000Z");
@@ -66,15 +67,25 @@ describe("the bridge banner", () => {
     });
   });
 
-  it("names both schemas when the machine runs an older ralph", () => {
+  it("names both schemas and the side to deploy, in the words the tooltip has (#623)", () => {
     expect(banner(bridge({ schema: { bridge: 1, app: 2 }, controls: "disabled", why: "older" }))).toEqual([
       { tone: "good", text: "Live, machine seen 3 s ago" },
-      { tone: "warn", text: "The machine runs an older ralph (schema 1, app 2); deploy ~/ralph" },
+      { tone: "warn", text: "The machine runs an older ralph (snapshot schema 1, this page expects 2); deploy ~/ralph" },
     ]);
     expect(banner(bridge({ schema: { bridge: 3, app: 2 }, controls: "disabled", why: "newer" }))[1]).toEqual({
       tone: "warn",
-      text: "The machine runs a newer ralph (schema 3, app 2); redeploy the remote dashboard",
+      text: "The machine runs a newer ralph (snapshot schema 3, this page expects 2); redeploy the remote dashboard",
     });
+    for (const machine of [1, 3]) {
+      const view = bridgeView(
+        { live: true, last_seen_at: null, schema: machine, local: "ok", wake: "realtime", controls: "enabled", hot_until: null, now: null },
+        2,
+      );
+      const { disabled, why } = controlLock(true, view);
+      expect(disabled).toBe(true);
+      expect(why).toBe(schemaMismatch(machine, 2));
+      expect(banner(view).map((line) => line.text.toLowerCase())).toContain(why!.toLowerCase());
+    }
   });
 
   it("gives the reason when controls are off for any other reason", () => {

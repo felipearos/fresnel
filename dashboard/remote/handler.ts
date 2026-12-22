@@ -48,6 +48,7 @@ import {
   GLOBAL_SNAPSHOT_PROJECT,
   jsonbTextBytes,
   RELAYED_COMMAND_BODY_MAX_BYTES,
+  schemaMismatch,
   SNAPSHOT_SCHEMA,
   type BridgeStatusView,
   type IntakeSessionView,
@@ -391,13 +392,8 @@ export function createRemoteHandler({
     if (key === "dashboard" && surface !== "intake") {
       const [bridgeRow] = await sql<{ schema: number | null }>("select schema from ralph.bridge");
       const bridgeSchema = bridgeRow?.schema ?? null;
-      if (bridgeSchema !== null && bridgeSchema < schema) {
-        return failure(
-          503,
-          "SnapshotSchema",
-          `the machine runs an older ralph (snapshot schema ${bridgeSchema}, this page expects ${schema}); deploy ~/ralph`,
-        );
-      }
+      const older = bridgeSchema !== null && bridgeSchema < schema ? schemaMismatch(bridgeSchema, schema) : null;
+      if (older !== null) return failure(503, "SnapshotSchema", older);
     }
     const version = head.version === null ? null : String(head.version);
     let entry = version === null ? undefined : cache.get(cacheKey);
@@ -840,11 +836,8 @@ export function bridgeView(row: BridgeRow | null, appSchema: number): BridgeStat
           ? "the machine is up, but its local dashboard is down"
           : local === "redactor-degraded"
             ? "the machine's redactor is failing, so nothing is relayed"
-            : bridgeSchema !== appSchema
-              ? `the machine runs an older ralph (snapshot schema ${bridgeSchema}, this page expects ${appSchema}); deploy ~/ralph`
-              : row.controls !== "enabled"
-                ? "remote control is disabled on the machine"
-                : null;
+            : schemaMismatch(bridgeSchema, appSchema) ??
+              (row.controls !== "enabled" ? "remote control is disabled on the machine" : null);
   return {
     live,
     snapshots: hot ? "hot" : "idle",

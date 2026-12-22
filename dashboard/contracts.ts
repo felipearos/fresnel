@@ -4446,6 +4446,20 @@ export interface HandbackResult {
 export const SNAPSHOT_SCHEMA = 2;
 
 /**
+ * What a schema difference between the machine and the hosted app means, and
+ * which side to deploy; null when they match. The one wording: the function's
+ * `why` (the disabled controls' tooltip) and the page's banner both read it,
+ * because two copies once told the operator to deploy opposite sides (#623).
+ */
+export function schemaMismatch(bridge: number, app: number): string | null {
+  if (bridge === app) return null;
+  const schemas = `(snapshot schema ${bridge}, this page expects ${app})`;
+  return bridge < app
+    ? `the machine runs an older ralph ${schemas}; deploy ~/ralph`
+    : `the machine runs a newer ralph ${schemas}; redeploy the remote dashboard`;
+}
+
+/**
  * The `ralph.snapshot.project` the `_/` keys (`_/projects`, `_/health`) are
  * stored under. They span every project and the column is NOT NULL, so the
  * bridge writes them under a reserved placeholder and the remote app reads them back with
