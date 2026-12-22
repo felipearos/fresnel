@@ -679,7 +679,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // `rev-parse --git-dir` decides whether the guard runs at all.
     '  "rev-parse --git-dir") [ -n "${FAKE_NOT_A_REPO:-}" ] && exit 1; echo .git; exit 0 ;;',
     '  "fetch --quiet") [ -n "${FAKE_FETCH_FAILS:-}" ] && exit 1; exit 0 ;;',
-    '  "checkout --detach") [ -n "${FAKE_CHECKOUT_FAILS:-}" ] && exit 1; exit 0 ;;',
+    // FAKE_BASE_CONFIG is the config the base branch carries: moving there brings it in.
+    '  "checkout --detach") [ -n "${FAKE_CHECKOUT_FAILS:-}" ] && exit 1; [ -n "${FAKE_BASE_CONFIG:-}" ] && printf "%s" "$FAKE_BASE_CONFIG" > .ralph/config.json; exit 0 ;;',
     'esac',
     'case "$1" in',
     '  rev-parse)',
@@ -1120,6 +1121,11 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '  *park-blocked-pr.ts)',
     '    [ -n "${FAKE_PARK_BLOCKED:-}" ] && { echo "park-blocked-pr: parked"; exit 0; }',
     '    echo "park-blocked-pr: not parked"; exit 1 ;;',
+    // The merge hand-off sweep, pinned by `claims/merge-handoff.test.ts`: here
+    // it only has to be called for a project that hands off, and be harmless.
+    '  *merge-handoff.ts)',
+    '    echo "merge-handoff: swept"',
+    '    exit ${FAKE_HANDOFF_SWEEP_STATUS:-0} ;;',
     '  *park-probe.ts)',
     `    [ -n "\${REAL_PARK_SWEEP:-}" ] && exec ${JSON.stringify(REAL_BUN)} "$@"`,
     '    [ -n "${FAKE_PARK_SWEEP_CRASH:-}" ] && kill -SEGV $$',

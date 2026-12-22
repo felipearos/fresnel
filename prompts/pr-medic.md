@@ -25,6 +25,17 @@ it**: at green you hand it over with `case.ts done`, and the owner or the
 operator merges. Every ending (`done`, `blocked`, `handoff`, `drop`,
 `handback`) releases the adopted ticket's lease.
 
+<!-- ralph:if MERGE_HANDOFF -->
+**Rescue.** On this project a coder hands its green pull request to the merge
+queue and takes its next ticket (`claims/merge-handoff.ts`). When the queue
+gives such a pull request back, or it goes red or conflicts, the hand-off sweep
+labels it `merge-rescue` and the gate adopts it for you although its loop is
+running. It is an adoption like any other, and its owner stays off the branch.
+Two things differ. The reason may end in `dequeued`: green, but the queue would
+not merge it (§0). And after your `done` nobody merges by hand: the sweep puts
+the new green head back in the queue. You still never enqueue it.
+
+<!-- ralph:endif MERGE_HANDOFF -->
 What the gate handed over is in two variables, and they are the only thing that says which pull request this
 iteration is:
 
@@ -306,6 +317,18 @@ it.
   to say anything on. `case.ts drop <pr>`, journal it, `<ralph>DONE</ralph>`.
 - **no `$RALPH_LOOP_NAME-wip`** on it — the claim is gone (an operator or
   another medic took it off). Touch nothing; journal it; `<ralph>DONE</ralph>`.
+<!-- ralph:if MERGE_HANDOFF -->
+- **green**, and `$RALPH_INTAKE_REASON` ends in `dequeued` — the queue tried
+  this head and gave it back, so its own checks say nothing about why. Read the
+  queue's last comment on the pull request and the log of the queue build it
+  names (`"$RALPH_HOME/ci/ci-log.ts" <build-url>`), and diagnose that failure as
+  §1 does. The queue builds the branch on what merged before it, so start from
+  a rebase onto the base (§2.1), then reproduce. A failure that was the queue
+  build's own (a flake, an outage) needs only a new head: the rebase, or an
+  empty commit with the trailer. `case.ts done` refuses the head the queue gave
+  back. When the queue wants something you may not give, such as a person's
+  approval, take the blocked path (§5.7).
+<!-- ralph:endif MERGE_HANDOFF -->
 - **green** — CI passed on the head you last pushed. This is the handover:
   write the `select` note and go straight to `finish`, §5.6.
 - **pending** — its checks are still running on your last push. Write

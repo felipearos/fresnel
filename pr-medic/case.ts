@@ -44,6 +44,13 @@
  *   It says so once (`adoption.ts`'s `handbackComment`), drops `-wip`, labels
  *   nothing and pushes nothing, so the owner resumes its own branch.
  *
+ * On a pull request its loop handed to the merge queue (`merge-rescue`,
+ * `claims/merge-handoff.ts`), `done`, `blocked` and `drop` take that label off
+ * too, so the hand-off sweep has it again: it enqueues a green head by itself.
+ * `done` there refuses a head the queue has already given back, since nothing
+ * would come of enqueueing it again. `handoff` leaves the label on, so a red
+ * the doctor does not clear goes back to the loop that opened the PR.
+ *
  * Every ending releases the ticket's claim lease the gate took when it
  * adopted a loop's pull request; an operator's pull request holds none.
  *
@@ -60,7 +67,10 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
+import { DEFAULT_QUEUED_LABEL } from "../ci/merge-wait";
+import { enqueuedAt, markersOf } from "../claims/merge-handoff";
 import { classifyRateLimit, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
+import { MERGE_RESCUE_LABEL } from "../frontier/pull-requests";
 import { projectRoot } from "../loop/paths";
 import { PR_MEDIC_DEFAULTS, loadProjectConfig } from "../loop/project-config";
 import { leasePathFromGit } from "../claims/claim-lease";
@@ -258,6 +268,12 @@ export function run(deps: CaseDeps, project: CaseProject, request: CaseRequest):
   const owner = agentOwner(r.branch, project.loops);
   const handedBack = saidOn(pulled.comments, marker("handback", loop, r.head));
   const problems = refusals(verb, r, loop, request.comment, owner, handedBack);
+  const labels = labelsOf(pulled);
+  const rescue = labels.includes(MERGE_RESCUE_LABEL);
+  if (verb === "done" && rescue && !labels.includes(DEFAULT_QUEUED_LABEL) && enqueuedAt(markersOf(pulled.comments), r.head) !== null) {
+    problems.push(`the merge queue already gave ${r.head.slice(0, 12)} back, so releasing it changes nothing: push a fix, a rebase or an empty commit first`);
+  }
+  const unrescue = rescue ? ["--remove-label", MERGE_RESCUE_LABEL] : [];
   if (problems.length > 0) {
     return { exit: REFUSED_EXIT, lines: [`${PREFIX}: refused ${verb} on #${pr}:`, ...problems.map((problem) => `  - ${problem}`)] };
   }
@@ -270,7 +286,7 @@ export function run(deps: CaseDeps, project: CaseProject, request: CaseRequest):
   const wip = `${loop}-wip`;
   if (verb === "drop") {
     if (!r.claim.includes(wip)) return { exit: 0, lines: [`${PREFIX}: nothing to drop — #${pr} carries no ${wip}${release()}.`] };
-    const edited = deps.gh(["pr", "edit", String(pr), "--repo", project.repo, "--remove-label", wip]);
+    const edited = deps.gh(["pr", "edit", String(pr), "--repo", project.repo, "--remove-label", wip, ...unrescue]);
     if (edited.status !== 0) return throttledOrThrow(edited, `removing ${wip} from #${pr}`);
     return { exit: 0, lines: [`${PREFIX}: dropped ${wip} from #${pr}${release()}.`] };
   }
@@ -317,6 +333,7 @@ export function run(deps: CaseDeps, project: CaseProject, request: CaseRequest):
   if (r.claim.includes(wip) || !r.claim.includes(target)) {
     const args = ["pr", "edit", String(pr), "--repo", project.repo, "--add-label", target];
     if (r.claim.includes(wip)) args.push("--remove-label", wip);
+    args.push(...unrescue);
     const edited = deps.gh(args);
     if (edited.status !== 0) return throttledOrThrow(edited, `labelling #${pr} ${target}`);
   }
