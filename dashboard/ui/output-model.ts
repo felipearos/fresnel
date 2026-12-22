@@ -8,7 +8,16 @@ import type { OutputEvent } from "../contracts";
 /** The most lines the pane keeps; older ones fall off the top. */
 export const MAX_LINES = 2000;
 
-export type Connection = "connecting" | "open" | "reconnecting";
+export type Connection =
+  /** The first source has not answered yet. */
+  | "connecting"
+  | "open"
+  /** The connection dropped and the browser is retrying it by itself. */
+  | "reconnecting"
+  /** The answer was not a stream (a 404, a 502): the page opens a new source after a backoff. */
+  | "failed"
+  /** This dashboard has no live output (the demo, a browser without EventSource): nothing retries. */
+  | "unavailable";
 
 export interface OutputState {
   connection: Connection;
@@ -44,6 +53,25 @@ export function reduceOutput(state: OutputState, action: OutputAction): OutputSt
       const lines = state.lines.concat(added);
       return { ...state, connection: "open", lines: lines.length > MAX_LINES ? lines.slice(-MAX_LINES) : lines };
     }
+  }
+}
+
+/**
+ * What a pane with no lines says, or null while it is still loading: until the
+ * stream answers, nobody knows whether the loop has printed. A log that cannot
+ * be read says so over an earlier `reason`, which may no longer be true.
+ */
+export function emptyOutputText(state: OutputState): string | null {
+  switch (state.connection) {
+    case "connecting":
+      return null;
+    case "reconnecting":
+    case "failed":
+      return "The log could not be read. Trying again.";
+    case "unavailable":
+      return "Live output is not available here.";
+    case "open":
+      return state.reason ?? "Nothing printed yet.";
   }
 }
 

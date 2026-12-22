@@ -9,6 +9,7 @@
  * interval comes back, so a dropped stream costs freshness, never correctness.
  */
 import type { ReadStore } from "./query-reads";
+import { createReopenBackoff } from "./reopen-backoff";
 
 export type LiveStatus = "connecting" | "live" | "fallback";
 
@@ -45,10 +46,6 @@ export interface LiveStreamOptions {
   setTimeout?: (fn: () => void, ms: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
 }
-
-/** The first wait before re-opening a stream the browser gave up on, doubled per failure. */
-export const REOPEN_FIRST_MS = 5_000;
-export const REOPEN_MAX_MS = 60_000;
 
 /** Event key → the store URL, or URLs, it refreshes. */
 export type LiveReads = Readonly<Record<string, string | readonly string[]>>;
@@ -104,8 +101,8 @@ export function bindLiveStream({
   openSource = browserSource,
   slowMs,
   refreshOnFirstOpen = false,
-  setTimeout: setTimer = (fn, ms) => globalThis.setTimeout(fn, ms),
-  clearTimeout: clearTimer = (handle) => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
+  setTimeout,
+  clearTimeout,
 }: LiveStreamOptions): LiveStream {
   const listeners = new Set<() => void>();
   let keyed = normalise(reads);
@@ -116,8 +113,7 @@ export function bindLiveStream({
   // Whether the stream has been open before: a re-open may have missed events.
   let opened = refreshOnFirstOpen;
   let source: LiveSource | null = null;
-  let reopenTimer: unknown = null;
-  let backoffMs = REOPEN_FIRST_MS;
+  const backoff = createReopenBackoff({ setTimeout, clearTimeout });
 
   const set = (next: LiveStatus): void => {
     if (current === next) return;
@@ -136,19 +132,6 @@ export function bindLiveStream({
     set("fallback");
   };
 
-  // An EventSource that got a non-stream answer (a 503, say) is CLOSED for
-  // good: the browser never retries it. Re-open it ourselves, backing off, so
-  // one bad answer does not leave the tab polling for its life.
-  const scheduleReopen = (): void => {
-    if (closed || reopenTimer !== null) return;
-    const wait = backoffMs;
-    backoffMs = Math.min(backoffMs * 2, REOPEN_MAX_MS);
-    reopenTimer = setTimer(() => {
-      reopenTimer = null;
-      connect();
-    }, wait);
-  };
-
   function connect(): void {
     if (closed) return;
     let opening: LiveSource;
@@ -165,7 +148,7 @@ export function bindLiveStream({
     const stale = (): boolean => closed || source !== opening;
     opening.onopen = () => {
       if (stale()) return;
-      backoffMs = REOPEN_FIRST_MS;
+      backoff.reset();
       for (const target of targets) store.livePoll(target, slowMs);
       // Down for a while, the stream may have dropped changes: read once now.
       if (opened) for (const target of targets) store.refresh(target);
@@ -183,7 +166,8 @@ export function bindLiveStream({
     opening.onerror = () => {
       if (stale()) return;
       fallBack();
-      if (opening.readyState === CLOSED) scheduleReopen();
+      // CLOSED (a non-stream answer) is the one the browser never retries.
+      if (opening.readyState === CLOSED) backoff.schedule(connect);
     };
     // The remote dashboard does not relay the stream: reopening is pointless.
     opening.addEventListener("unavailable", () => {
@@ -216,8 +200,7 @@ export function bindLiveStream({
     close() {
       if (closed) return;
       closed = true;
-      if (reopenTimer !== null) clearTimer(reopenTimer);
-      reopenTimer = null;
+      backoff.cancel();
       source?.close();
       source = null;
       for (const target of targets) store.livePoll(target, null);
