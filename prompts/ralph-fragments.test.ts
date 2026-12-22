@@ -46,7 +46,7 @@ describe("ralph's own merge gate", () => {
 });
 
 describe("ralph's own plan", () => {
-  // The fences are machine-read, and `issueRefsUnderHeading` matches `#<n>`
+  // The fences are machine-read, and `readReferences` matches `#<n>`
   // against the section's raw text — an HTML comment included. So a note
   // recording that a hold ENDED re-fences every number it names, which is the
   // defect #299 shipped and then fixed. Asserting the live file, because the
@@ -54,7 +54,7 @@ describe("ralph's own plan", () => {
   // the thing that keeps breaking is this plan.
   it("fences nothing it only mentions inside a comment", () => {
     const plan = read(".ralph/plan.md");
-    const fences = parsePlanFences(plan);
+    const fences = parsePlanFences(plan, { kind: "github", repository: null });
     const inComments = new Set(
       (plan.match(/<!--[\s\S]*?-->/g) ?? []).flatMap((comment) =>
         (comment.match(/#(\d+)/g) ?? []).map((ref) => Number(ref.slice(1))),

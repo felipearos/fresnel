@@ -281,6 +281,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'frontier/relations.ts',
     // The census both readers produce and its frontier is read from (#612).
     'frontier/census.ts',
+    // Where the plan lives and whose tickets its fences name (#613).
+    'frontier/plan.ts',
     'loop/backoff.ts',
     // The backoff joins the shared blocker store on a settle (#430).
     'claims/blocker-store.ts',

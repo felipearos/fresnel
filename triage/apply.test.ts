@@ -52,6 +52,7 @@ const harness = (
       plan,
       // As `triage-apply.ts` builds them, so the derived edges are in every test.
       steps: orderOps(plan, {
+        identity: { kind: "github", repository: "acme/widgets" },
         bodies: new Map([...state].map(([number, issue]) => [number, issue.body])),
         done: new Set(doneOps(readLedger(ledger)).keys()),
       }),
