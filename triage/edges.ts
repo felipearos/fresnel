@@ -8,14 +8,16 @@
  * section it is about to write.
  *
  * Pure. The census bodies and the ledger's done ops arrive as facts, and the
- * parse is the frontier's own (`parseProseBlockers`), so the native edge and
+ * parse is the frontier's own (`readReferences`), so the native edge and
  * the gate cannot disagree about what a section names.
  */
-import { parseProseBlockers } from "../frontier/next-tasks";
+import { readReferences, type ProjectIdentity } from "../frontier/relations";
 import { applySection } from "./body";
 import type { LinkBlockerOp, TriageOp, TriagePlan, UnlinkBlockerOp } from "./plan";
 
 export interface EdgeFacts {
+  /** The census's: which references in a section are the project's own. */
+  identity: ProjectIdentity;
   /** The open-issue census: a number in it is an open issue; closed issues and PRs are absent. */
   bodies: ReadonlyMap<number, string>;
   /** The opIds the ledger says were applied. */
@@ -35,10 +37,11 @@ export function deriveEdges(plan: TriagePlan, facts: EdgeFacts): DerivedEdges {
   const links: LinkBlockerOp[] = [];
   const explicit = explicitEdges(plan);
   const sections = sectionsByTicket(plan);
+  const blockersIn = (body: string): number[] => readReferences(body, "Blocked by", facts.identity).refs;
 
   for (const op of plan.ops) {
     if (op.op === "create-issue") {
-      for (const blocker of parseProseBlockers(op.body)) {
+      for (const blocker of blockersIn(op.body)) {
         if (!facts.bodies.has(blocker)) continue;
         links.push({ op: "link-blocker", opId: linkId(op.opId, blocker), target: op.ref, blocker });
       }
@@ -60,7 +63,7 @@ export function deriveEdges(plan: TriagePlan, facts: EdgeFacts): DerivedEdges {
     const after = edits
       .filter((edit) => !facts.done.has(edit.opId))
       .reduce((body, edit) => applySection(body, edit.heading, edit.mode, edit.body), before);
-    const named = parseProseBlockers(after);
+    const named = blockersIn(after);
     const derivable = (blocker: number): boolean =>
       blocker !== op.issue && !explicit.has(edgeKey(op.issue, blocker));
 
@@ -73,7 +76,7 @@ export function deriveEdges(plan: TriagePlan, facts: EdgeFacts): DerivedEdges {
     // shows the OLD section. What it names may be an edge a person added since,
     // and that is not this plan's to take away.
     if (blockedBy.some((edit) => facts.done.has(edit.opId))) continue;
-    for (const blocker of parseProseBlockers(before)) {
+    for (const blocker of blockersIn(before)) {
       // Not filtered by the census: a closed former blocker's edge is as stale
       // as an open one's.
       if (named.includes(blocker) || !derivable(blocker)) continue;

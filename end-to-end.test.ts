@@ -2236,7 +2236,7 @@ describe("a loop that stopped itself on a transient fault is retried end to end"
  * is the bug.
  */
 const pickAndClaim = async (tracker: FakeTracker, expected: number, key = "AND"): Promise<number> => {
-  useFrontierTracker(tracker, key, async () => []);
+  useFrontierTracker(tracker, async () => []);
   const inputs = await readKeyedCensus({ kind: "keyed", key }, tracker, { gh: async () => "[]", claims: NO_HOST_CLAIMS });
   const [pick] = takeOneCandidates(frontierOf(inputs).frontier);
   expect(pick?.number).toBe(expected);
@@ -2329,7 +2329,7 @@ describe("a coder iteration on a Linear project", () => {
     expect(issue).toMatchObject({ state: "open", status: "In Progress", labels: ["ready-for-agent", "ralph-blocked"] });
     expect(issue.comments.at(-1)!.body).toMatch(/^blocked: /);
     // A parked ticket is nobody's to take until a human unblocks it.
-    useFrontierTracker(tracker, "AND", async () => []);
+    useFrontierTracker(tracker, async () => []);
     expect(await claimByNumber(n, "rafa-wip", { readLive: readLiveIssue, claim: async () => {} })).toMatchObject({
       claimed: false,
       refusal: "labeled ralph-blocked",
@@ -2486,7 +2486,7 @@ describe("a coder whose pull request waits on something it cannot change", () =>
     };
     const census = async () => {
       const heads = [{ number: pr.number, headRefName: pr.headRefName ?? "", body: pr.body ?? "" }];
-      useFrontierTracker(tracker, "AND", async () => heads);
+      useFrontierTracker(tracker, async () => heads);
       const inputs = await readKeyedCensus({ kind: "keyed", key: "AND" }, tracker, { gh: async () => JSON.stringify(heads), claims: NO_HOST_CLAIMS });
       return frontierOf(inputs).frontier;
     };
@@ -2672,7 +2672,7 @@ describe("a Slack report through the intake board, from filing to a valuable out
 
     // 2. Waiting for a person, it is nobody's to take.
     const waiting = coderTracker(key);
-    useFrontierTracker(waiting, "OAI", async () => []);
+    useFrontierTracker(waiting, async () => []);
     const census = await readKeyedCensus({ kind: "keyed", key: "OAI" }, waiting, { gh: async () => "[]", claims: NO_HOST_CLAIMS });
     const unconfirmed = frontierOf(census).frontier;
     expect(takeOneCandidates(unconfirmed)).toEqual([]);
