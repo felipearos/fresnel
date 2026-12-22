@@ -582,10 +582,13 @@ function FieldLabel({ htmlFor, aside, children }: { htmlFor: string | null; asid
   );
 }
 
-function FieldError({ problems, tone = "bad" }: { problems: string[]; tone?: "bad" | "warn" }) {
+/** The id for an input's `aria-describedby`: none while `FieldError` draws nothing, so it never dangles. */
+const drawnErrorId = (id: string, problems: string[]): string | undefined => (problems.length > 0 ? id : undefined);
+
+function FieldError({ id, problems, tone = "bad" }: { id?: string; problems: string[]; tone?: "bad" | "warn" }) {
   if (problems.length === 0) return null;
   return (
-    <ul className={cn("mt-1 space-y-0.5 text-xs", TONE_TEXT[tone])}>
+    <ul id={id} className={cn("mt-1 space-y-0.5 text-xs", TONE_TEXT[tone])}>
       {[...new Set(problems)].map((problem) => (
         <li key={problem}>{problem}</li>
       ))}
@@ -644,6 +647,8 @@ function ProjectBand({
   // Repository and owner come from the config but are not edited here; the
   // checkout's own facts are the registry's, shown whatever the config's state.
   const facts = [...(model.fields ?? []).filter((field) => field.label === "Repository" || field.label === "Owner"), ...model.location.slice(0, 2)];
+  const nameProblems = problemsFor(problems, (field) => field.kind === "displayName");
+  const branchProblems = problemsFor(problems, (field) => field.kind === "baseBranch");
   return (
     <div className="space-y-4">
       {model.fields === null && (
@@ -672,11 +677,12 @@ function ProjectBand({
                 id="settings-display-name"
                 value={draft.project.displayName}
                 placeholder={view.project}
-                aria-invalid={problemsFor(problems, (field) => field.kind === "displayName").length > 0}
+                aria-invalid={nameProblems.length > 0}
+                aria-describedby={drawnErrorId("settings-display-name-error", nameProblems)}
                 onChange={(event) => change((current) => ({ ...current, project: { ...current.project, displayName: event.target.value } }))}
               />
             )}
-            <FieldError problems={problemsFor(problems, (field) => field.kind === "displayName")} />
+            <FieldError id="settings-display-name-error" problems={nameProblems} />
           </div>
           <div className="space-y-1.5">
             <FieldLabel
@@ -692,11 +698,12 @@ function ProjectBand({
                 id="settings-base-branch"
                 className="font-mono"
                 value={draft.project.baseBranch}
-                aria-invalid={problemsFor(problems, (field) => field.kind === "baseBranch").length > 0}
+                aria-invalid={branchProblems.length > 0}
+                aria-describedby={drawnErrorId("settings-base-branch-error", branchProblems)}
                 onChange={(event) => change((current) => ({ ...current, project: { ...current.project, baseBranch: event.target.value } }))}
               />
             )}
-            <FieldError problems={problemsFor(problems, (field) => field.kind === "baseBranch")} />
+            <FieldError id="settings-base-branch-error" problems={branchProblems} />
           </div>
         </div>
       )}
@@ -898,11 +905,12 @@ function GatesBand({
                         value={gate.name}
                         placeholder="name"
                         aria-invalid={nameProblems.length > 0}
+                        aria-describedby={drawnErrorId(`settings-gate-${index}-name-error`, nameProblems)}
                         onChange={(event) => setGates(gates.map((row, at) => (at === index ? { ...row, name: kebabName(event.target.value) } : row)))}
                       />
                     )}
                     {gate.name !== "" && <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">${gateVar(gate.name)}</p>}
-                    <FieldError problems={nameProblems} />
+                    <FieldError id={`settings-gate-${index}-name-error`} problems={nameProblems} />
                   </div>
                   <div className="min-w-0">
                     {readOnly ? (
@@ -914,10 +922,11 @@ function GatesBand({
                         value={gate.command}
                         placeholder="command"
                         aria-invalid={commandProblems.length > 0}
+                        aria-describedby={drawnErrorId(`settings-gate-${index}-command-error`, commandProblems)}
                         onChange={(event) => setGates(gates.map((row, at) => (at === index ? { ...row, command: event.target.value } : row)))}
                       />
                     )}
-                    <FieldError problems={commandProblems} />
+                    <FieldError id={`settings-gate-${index}-command-error`} problems={commandProblems} />
                   </div>
                   <div className="flex items-center gap-1.5">
                     <RowBadge state={state} />
@@ -1253,6 +1262,13 @@ function SetupSteps({
       ) : (
         steps.map((step, index) => {
           const state = stepRowState(step, seed);
+          const nameProblems = stepProblems(index, "name");
+          const commandProblems = stepProblems(index, "command");
+          const commandWarnings = problemsFor(warnings, (field) => field.kind === "step" && field.index === index);
+          const timeoutProblems = stepProblems(index, "timeoutSeconds");
+          const errorId = `settings-step-${index}-command-error`;
+          const warningId = `settings-step-${index}-command-warning`;
+          const commandNotes = [drawnErrorId(errorId, commandProblems), drawnErrorId(warningId, commandWarnings)].filter((id) => id !== undefined);
           return (
             // By position: a row has no identity of its own while its name is being typed.
             <div key={index} className={cn("space-y-2 rounded-md border p-2.5", ROW_TINT[state])}>
@@ -1267,11 +1283,12 @@ function SetupSteps({
                       className="font-mono"
                       value={step.name}
                       placeholder="name"
-                      aria-invalid={stepProblems(index, "name").length > 0}
+                      aria-invalid={nameProblems.length > 0}
+                      aria-describedby={drawnErrorId(`settings-step-${index}-name-error`, nameProblems)}
                       onChange={(event) => changeStep(index, { name: kebabName(event.target.value) })}
                     />
                   )}
-                  <FieldError problems={stepProblems(index, "name")} />
+                  <FieldError id={`settings-step-${index}-name-error`} problems={nameProblems} />
                 </div>
                 <div className="min-w-0">
                   {readOnly ? (
@@ -1282,13 +1299,14 @@ function SetupSteps({
                       className="font-mono"
                       value={step.command}
                       placeholder="command"
-                      aria-invalid={stepProblems(index, "command").length > 0}
+                      aria-invalid={commandProblems.length > 0}
+                      aria-describedby={commandNotes.length > 0 ? commandNotes.join(" ") : undefined}
                       onChange={(event) => changeStep(index, { command: event.target.value })}
                     />
                   )}
-                  <FieldError problems={stepProblems(index, "command")} />
+                  <FieldError id={errorId} problems={commandProblems} />
                   {/* A warning, never a refusal: read off the command's text, which can spell a copy many ways. */}
-                  <FieldError tone="warn" problems={problemsFor(warnings, (field) => field.kind === "step" && field.index === index)} />
+                  <FieldError id={warningId} tone="warn" problems={commandWarnings} />
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:pl-[1.75rem]">
@@ -1304,7 +1322,8 @@ function SetupSteps({
                         className="h-7 w-16 text-right"
                         value={step.timeoutSeconds}
                         placeholder={String(SETUP_DEFAULT_SECONDS)}
-                        aria-invalid={stepProblems(index, "timeoutSeconds").length > 0}
+                        aria-invalid={timeoutProblems.length > 0}
+                        aria-describedby={drawnErrorId(`settings-step-${index}-timeoutSeconds-error`, timeoutProblems)}
                         onChange={(event) => changeStep(index, { timeoutSeconds: event.target.value })}
                       />
                       s
@@ -1361,7 +1380,7 @@ function SetupSteps({
                 </span>
               </div>
               <div className="sm:pl-[1.75rem]">
-                <FieldError problems={stepProblems(index, "timeoutSeconds")} />
+                <FieldError id={`settings-step-${index}-timeoutSeconds-error`} problems={timeoutProblems} />
               </div>
             </div>
           );
@@ -1690,6 +1709,7 @@ function WorktreesFolder({ project, view, reload }: { project: string; view: Pro
               value={draft}
               placeholder={view.defaultWorktreesDir}
               aria-invalid={problems.length > 0}
+              aria-describedby={drawnErrorId("settings-worktrees-folder-error", problems)}
               autoFocus
               onChange={(event) => {
                 setDraft(event.target.value);
@@ -1709,7 +1729,7 @@ function WorktreesFolder({ project, view, reload }: { project: string; view: Pro
               Cancel
             </Button>
           </div>
-          <FieldError problems={problems} />
+          <FieldError id="settings-worktrees-folder-error" problems={problems} />
           {typed && problems.length === 0 && check !== null && (
             <p className={cn("inline-flex items-center gap-1 text-xs", TONE_TEXT.good)}>
               <Check className="size-3.5" aria-hidden />
