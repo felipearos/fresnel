@@ -125,6 +125,11 @@ export const NOTIFICATION_KINDS = [
   // across loops, and the occurrence `gate-blind:<hash of source and
   // cause>:<since>` names the episode, so an outage that comes back pages again.
   "gate-blind",
+  // A held loop's polls of its controls have all failed for
+  // RALPH_CONTROL_BLIND_ALERT_SECONDS (#778): it stays held, and no resume or
+  // stop reaches it until one works. Pushed by the supervisor once per
+  // episode, occurrence `control-blind:<run>:<since>`.
+  "control-blind",
   // A loop crossed its plan usage stop (`usage/usage-stop.ts`) and parked until the
   // window it watches resets. Pushed by the supervisor once per park,
   // occurrence `usage-stop:<loop>:<window>:<reset>`, and never with a ticket:

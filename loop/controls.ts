@@ -65,7 +65,8 @@
  *
  * 5. **It cannot stop, wait, or fail a loop by accident.** The verdict is read
  *    off the durable record alone, so an existing hold keeps holding and an
- *    absent one never appears. A plugin that hangs or crashes is the host's to
+ *    absent one never appears. A poll that fails is no verdict: `ralph.sh`
+ *    keeps a held loop held and lets one that is not held go on (#778). A plugin that hangs or crashes is the host's to
  *    record against the plugin; this channel carries on without it.
  *
  * `pause`, `stop` and `request-approval` take a scope: `iteration`, the
@@ -167,8 +168,12 @@
  *
  * `poll` prints one machine line — `<verdict>\t<detail>\t<why>` — followed by
  * any notices worth showing an operator, and exits 0 for *continue*, 10 for
- * *hold*, 20 for *stop* and 30 for *retry* the phase named in `<detail>`. Any other status is a fault in this file, and
- * `ralph.sh` reads it as *continue*: see property 5.
+ * *hold*, 20 for *stop* and 30 for *retry* the phase named in `<detail>`.
+ * Any other status, or a 0 without a *continue* line, is a poll that did not
+ * answer, and it changes nothing: `ralph.sh` lets a loop that is not held go
+ * on, and keeps one that is held where it is, polling again until a poll
+ * answers 0, 20 or 30. After `RALPH_CONTROL_BLIND_ALERT_SECONDS` (600) of
+ * failed polls in a row it pushes one `control-blind` alert. See property 5.
  *
  * A command is one file in the inbox:
  *
@@ -2202,9 +2207,10 @@ if (import.meta.main) {
   try {
     process.exitCode = main();
   } catch (error) {
-    // Reported, never fatal, and never a hold: an exception in the control
-    // channel must read as "no control", not as "stop". `ralph.sh` treats any
-    // status but 10 and 20 as continue, and this is the path that produces it.
+    // Reported, never fatal, and never a verdict: an exception in the control
+    // channel neither holds, stops nor releases a loop. `ralph.sh` lets a loop
+    // that is not held go on and keeps a held one held, naming this line in
+    // its alert once polls have failed for long enough.
     console.error(`controls: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
   }

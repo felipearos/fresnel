@@ -509,6 +509,7 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
   const viewCountFile = join(root, 'tracker-view.count');
   const controlOnceFile = join(root, 'control.once');
   const controlPollsFile = join(root, 'control.polls');
+  const controlFailsFile = join(root, 'control.fails');
   const phaseHoldsFile = join(root, 'phase-control.holds');
   const phaseRetryFile = join(root, 'phase-control.retried');
   const leaseProbes = join(root, 'lease-probes');
@@ -1097,6 +1098,24 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     `        printf '%s' "$((held + 1))" > ${JSON.stringify(controlOnceFile)}`,
     '        printf \'%s\\n\' "${FAKE_CONTROL_HOLD_LINE:-hold\thold\tan operator paused this loop}"',
     '        exit 10',
+    '      fi',
+    '    fi',
+    // FAKE_CONTROL_FAILS=<n>: once the holds are spent, the next n polls fail
+    // with FAKE_CONTROL_FAIL_STATUS (1) and no verdict, as a crashed poll does.
+    // FAKE_CONTROL_HOLD_AGAIN=<n> then holds n polls more, and
+    // FAKE_CONTROL_FAILS_AGAIN=<n> fails n after those: a second episode.
+    '    if [ -n "${FAKE_CONTROL_FAILS:-}" ]; then',
+    `      failed=$(cat ${JSON.stringify(controlFailsFile)} 2>/dev/null || echo 0)`,
+    '      again=$(( FAKE_CONTROL_FAILS + ${FAKE_CONTROL_HOLD_AGAIN:-0} ))',
+    '      if [ "$failed" -lt "$(( again + ${FAKE_CONTROL_FAILS_AGAIN:-0} ))" ]; then',
+    `        printf '%s' "$((failed + 1))" > ${JSON.stringify(controlFailsFile)}`,
+    '        if [ "$failed" -ge "$FAKE_CONTROL_FAILS" ] && [ "$failed" -lt "$again" ]; then',
+    '          printf \'%s\\n\' "${FAKE_CONTROL_HOLD_LINE:-hold\thold\tan operator paused this loop}"',
+    '          exit 10',
+    '        fi',
+    // Bun prints the source around a syntax error before the line naming it.
+    '        printf \'%s\\n\' "12 | const root = ;" "controls: ENOSPC: no space left on device" >&2',
+    '        exit "${FAKE_CONTROL_FAIL_STATUS:-1}"',
     '      fi',
     '    fi',
     // FAKE_CONTROL_STOP_FROM=<n>: polls before the n-th continue, and the

@@ -208,6 +208,7 @@ describe("problem and terminal-state pushes", () => {
     expect(NOTIFICATION_KINDS).toContain("migration-applied-stalled");
     expect(NOTIFICATION_KINDS).toContain("gate-hold-exhausted");
     expect(NOTIFICATION_KINDS).toContain("gate-blind");
+    expect(NOTIFICATION_KINDS).toContain("control-blind");
   });
 
   it("pushes one occurrence once to Orca and the held ticket, through shared redaction", () => {

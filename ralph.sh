@@ -809,7 +809,7 @@ last_sigil_name() { # <file>
 # `ralph/controls.ts` reads the loop's local inbox (`.ralph/control/inbox/`,
 # which the dashboard writes, and which an enabled plugin may write through its
 # `inbox` hook) for operator commands — pause, resume, stop, approve, deny,
-# retry, abandon, release — and answers with one of three verdicts, which it
+# retry, abandon, release — and answers with one of four verdicts, which it
 # prints on its first line and repeats as an exit status:
 #
 #   0  continue   nothing is holding this loop.
@@ -819,10 +819,17 @@ last_sigil_name() { # <file>
 #                 exited on one would need a human to start it again, which is
 #                 the opposite of what "pause" means.
 #   20 stop       end the run, with the stop kind on the second field.
+#   30 retry      only at a phase boundary: release the hold and run the phase
+#                 on the second field again.
 #
-# ANY other status is continue. A plugin that is down, a `bun` that is missing,
-# a bug in the poller — none of them may hold or stop a loop that is otherwise
-# fine.
+# ANY other status is a poll that did not answer: a plugin that is down, a `bun`
+# that is missing, a bug in the poller. It changes nothing. A loop that is not
+# held goes on, because no fault here may hold or stop a loop that is otherwise
+# fine; a loop that is already held stays held and polls again, because only an
+# answer (0, 20 or 30) ends a hold (#778). That wait has no limit: a person, or
+# the project's sleep, asked for it. After RALPH_CONTROL_BLIND_ALERT_SECONDS of
+# failed polls in a row one alert names the loop and the error. A poll that
+# answers, another hold included, ends the episode.
 #
 # The checkpoint sits between iterations, and at each phase boundary inside
 # one, which are the only honest places for it: `claude -p` holds one turn for
@@ -834,6 +841,11 @@ last_sigil_name() { # <file>
 CONTROL_POLL_SECONDS="${RALPH_CONTROL_POLL_SECONDS:-15}"
 if [[ ! "$CONTROL_POLL_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
   echo "${LOOP_DISPLAY}: RALPH_CONTROL_POLL_SECONDS must be a positive integer; got '${CONTROL_POLL_SECONDS}'." >&2
+  exit 1
+fi
+CONTROL_BLIND_ALERT="${RALPH_CONTROL_BLIND_ALERT_SECONDS:-600}"
+if [[ ! "$CONTROL_BLIND_ALERT" =~ ^[0-9]+$ ]]; then
+  echo "${LOOP_DISPLAY}: RALPH_CONTROL_BLIND_ALERT_SECONDS must be a non-negative integer; got '${CONTROL_BLIND_ALERT}'." >&2
   exit 1
 fi
 CONTROL_STOP_KIND=""
@@ -901,8 +913,12 @@ control_sleep() {
 # approve, retry-phase) or turns it into a stop (stop, deny). Parked time runs
 # no model, so it spends no tokens and nothing the iteration's cap counts; the
 # lease is renewed on every poll, and the background heartbeat keeps running.
+# A poll that fails while it is parked is not a release: it stays parked.
 control_checkpoint() {
   local held=0 held_as="" finished="${1:-}" next="${2:-}"
+  # The run of failed polls while held: since when, and whether it was alerted.
+  local blind_since="" blind_alerted="" blind_for error
+  local error_file=".ralph/logs/.control-poll-error-$$" error_to
   local -a where=()
   [ -n "$next" ] && where=(--phase "$next" ${finished:+--after "$finished"})
   [ -z "$next" ] && [ -n "${CONTROL_IN_ITERATION:-}" ] && where=(--in-iteration)
@@ -913,9 +929,24 @@ control_checkpoint() {
     # lets a stop it reads be recorded as confirmed rather than as a note left
     # for a process nobody can find. `--phase` says the boundary is inside an
     # iteration, so a command meant for the next one waits for it.
-    out="$(bun "${RALPH_HOME}/loop/controls.ts" poll --supervised "${where[@]}" 2>/dev/null)"
+    # Its stderr is kept for the alert below, and only where it can be: a file
+    # that cannot be opened must not be what fails the poll.
+    error_to=/dev/null
+    { : > "$error_file"; } 2>/dev/null && error_to="$error_file"
+    out="$(bun "${RALPH_HOME}/loop/controls.ts" poll --supervised "${where[@]}" 2>"$error_to")"
     status=$?
+    # The line that names the error: bun prints the source around a syntax
+    # error before it. Any first line when none does.
+    error="$({ grep -m 1 -E '^(controls:|[A-Za-z]*[Ee]rror)' "$error_file" ||
+      grep -m 1 '[^[:space:]]' "$error_file"; } 2>/dev/null | cut -c 1-200)"
+    rm -f "$error_file" 2>/dev/null
     IFS=$'\t' read -r verdict detail why <<< "$(printf '%s\n' "$out" | head -n 1)"
+    # A half-updated harness checkout can hold an empty `controls.ts`, which
+    # exits 0 having said nothing. That is not an answer either.
+    if [ "$status" -eq 0 ] && [ "$verdict" != continue ]; then
+      status=1
+      error="${error:-the poll exited 0 without a verdict}"
+    fi
     # Everything after the machine line is for a human reading the pane.
     printf '%s\n' "$out" | tail -n +2 | while IFS= read -r notice; do
       [ -n "$notice" ] && say "${LOOP_DISPLAY}: control — ${notice}"
@@ -942,6 +973,11 @@ control_checkpoint() {
         return 0
         ;;
       10)
+        if [ -n "$blind_since" ]; then
+          say "${LOOP_DISPLAY}: its controls can be read again; still held."
+          blind_since=""
+          blind_alerted=""
+        fi
         # Recorded once per hold rather than once per poll: a loop parked for an
         # hour would otherwise write four events a minute, and the record's job
         # here is to say WHAT is holding it, which does not change while it is.
@@ -968,7 +1004,7 @@ control_checkpoint() {
         fi
         sleep "$CONTROL_POLL_SECONDS"
         ;;
-      *)
+      0)
         if [ "$held" -eq 1 ]; then
           say "${LOOP_DISPLAY}: released — ${why:-resumed}"
           # Released inside an iteration goes back to it, in the phase it was
@@ -980,6 +1016,28 @@ control_checkpoint() {
           fi
         fi
         return 0
+        ;;
+      *)
+        [ "$held" -eq 1 ] || return 0
+        error="${error:-exit ${status}, no error output}"
+        if [ -z "$blind_since" ]; then
+          blind_since="$(date +%s)"
+          say "${LOOP_DISPLAY}: a poll of its controls failed (${error}); still held, polling again every ${CONTROL_POLL_SECONDS}s."
+        fi
+        blind_for=$(( $(date +%s) - blind_since ))
+        # Marked only once the push ran: whatever fails the polls (no `bun`, no
+        # memory) can fail this too, and then the next poll tries it again.
+        if [ -z "$blind_alerted" ] && [ "$blind_for" -ge "$CONTROL_BLIND_ALERT" ] &&
+          bun "${RALPH_HOME}/loop/push-notification.ts" push --kind control-blind \
+            --occurrence "control-blind:${RALPH_RUN_ID}:${blind_since}" \
+            --subject "${RALPH_LOOP_NAME} is held and cannot read its controls" \
+            --body "the ${RALPH_LOOP_NAME} loop is held (${held_as}) and every poll of its controls has failed for ${blind_for}s: ${error}. It stays held and keeps polling; a resume or a stop reaches it only once a poll works. See ${SUPERVISOR_LOG}." \
+            --priority high >/dev/null 2>&1; then
+          blind_alerted=1
+          say "${LOOP_DISPLAY}: its controls have been unreadable for ${blind_for}s; the operator is notified, and the loop stays held."
+        fi
+        renew_leases
+        sleep "$CONTROL_POLL_SECONDS"
         ;;
     esac
   done
