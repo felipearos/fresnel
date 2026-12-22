@@ -4743,8 +4743,11 @@ recorded as a `parked:<n>` case so a ticket that stays parked is not read twice.
 The comments are read again only when the ticket is parked again: a parked search
 that succeeded and was not cut at its limit (100) drops the case of every ticket
 it no longer lists, and the next search that lists the ticket reads its newest
-block. A failed, skipped or full search drops nothing, and a ticket released and
-parked again between two searches keeps its old reading. A cadence is stamped
+block. A block older than the ticket's latest unpark is already answered, so it
+does not count. A failed, skipped or full search drops nothing. A ticket released
+and parked again between two searches keeps its old reading; the gate does not
+search while its own iteration runs or the doctor is stopped, so that gap can be
+hours. A cadence is stamped
 only when its read succeeds, and a read with no cached answer yet — `--once`, or
 a restarted gate — is always attempted, so only the ceiling ever refuses one.
 

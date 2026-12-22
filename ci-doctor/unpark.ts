@@ -51,7 +51,6 @@
  * felipearos/ralph#155.
  */
 
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { blockReasonOf, type BlockKind, type IssueComment } from "../claims/block-reason";
@@ -69,25 +68,13 @@ import { flagValue } from "./case-issue";
 import { ghRunner, throttled, write, type Gh } from "./gh";
 import { parkedCase } from "./gate";
 import { storePathFromGit, withStore, type Case, type CiHealthStore } from "./store";
+import { diagnosisToken, markerIndex, unparkMarker } from "./unpark-marker";
+
+// Re-exported for this module's own callers and tests.
+export { diagnosisToken, markerIndex, unparkMarker };
 
 /** How many times one ticket may ever be unparked, however many flakes it meets. */
 export const MAX_UNPARKS_PER_TICKET = 2;
-
-/**
- * The searchable half of an unpark marker: the diagnosis as a hash.
- *
- * A case key is `flake:src/a.test.ts > flaps` — quotes, spaces, `>`, `/` — so
- * it cannot go in an HTML comment attribute unescaped and cannot be searched
- * for. `caseToken` in `case-issue.ts:81-83` makes the same trade for the same
- * reason, at the same 16 hex characters, which is the width GitHub's search
- * matches exactly.
- */
-export const diagnosisToken = (diagnosis: string): string =>
-  createHash("sha256").update(diagnosis).digest("hex").slice(0, 16);
-
-/** `<!-- ci-doctor unpark ticket=1557 diagnosis=0f1e… -->` — the durable record that this unpark happened. */
-export const unparkMarker = (ticket: number, diagnosis: string): string =>
-  `<!-- ci-doctor unpark ticket=${ticket} diagnosis=${diagnosisToken(diagnosis)} -->`;
 
 /**
  * The marker a REFUSAL carries, when the budget is spent and the doctor only
@@ -101,10 +88,9 @@ export const unparkMarker = (ticket: number, diagnosis: string): string =>
 export const declinedMarker = (ticket: number, diagnosis: string): string =>
   `<!-- ci-doctor unpark-declined ticket=${ticket} diagnosis=${diagnosisToken(diagnosis)} -->`;
 
-const MARKER = /<!--\s*ci-doctor unpark ticket=(\d+) diagnosis=([0-9a-f]{16})\s*-->/g;
-
 /**
- * The same pattern without `g`, for a one-shot test.
+ * `unpark-marker.ts`'s pattern without `g`, and matching a refusal's marker
+ * too, for a one-shot test.
  *
  * `MARKER` carries `g` because `matchAll` requires it, and `RegExp.test` on a
  * global regex advances `lastIndex` — so testing with `MARKER` would answer
@@ -126,29 +112,6 @@ const ANY_MARKER = /<!--\s*ci-doctor unpark(?:-declined)? ticket=\d+ diagnosis=[
  * it stays parked.
  */
 const CASE_KEY = /^flake:\S/;
-
-/**
- * Each diagnosis this ticket has been unparked for, and the index of the
- * newest comment that records it.
- *
- * The index, not the timestamp. `gh issue view --json comments` lists oldest
- * first, so position alone answers the one question that needs an ordering —
- * has the coder parked this ticket AGAIN since the unpark? — without trusting
- * a `createdAt` that may be absent, and without a clock.
- *
- * Keyed on the ticket number as well as the hash, because a comment may quote
- * another ticket's marker — a hand-off note, a mirrored block — and a quoted
- * marker must not spend this ticket's budget.
- */
-export function markerIndex(ticket: number, comments: readonly IssueComment[]): Map<string, number> {
-  const seen = new Map<string, number>();
-  for (const [at, comment] of comments.entries()) {
-    for (const found of comment.body.matchAll(MARKER)) {
-      if (Number(found[1]) === ticket) seen.set(found[2]!, at);
-    }
-  }
-  return seen;
-}
 
 /**
  * The kind of the newest block record written AFTER the comment at `since`, or

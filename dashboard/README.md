@@ -1793,7 +1793,8 @@ them, and refuses the writes.
   ones, worst first by the store's own `mainReds×3 + dequeues×2 + redBuilds`),
   `incidents` (the OPEN infra cases — `fixed` and `retired` are history and are
   left out of a list headed "open"), `parked` (one per `parked:<issue>` case,
-  with its unpark history newest first), `retries` (`day`, `count`, `cap` and
+  with its unpark history newest first, until the gate sees the ticket
+  released), `retries` (`day`, `count`, `cap` and
   `today`, which says whether the count's day is the read's — the store carries
   one day and rolls it over lazily), `reverts` (open first; the store records no
   timestamp, so "recent" cannot be expressed and is not claimed), `lostTime`,

@@ -27,6 +27,7 @@ import {
   type PollDeps,
 } from "./gate";
 import type { Gh, Ran } from "./gh";
+import { unparkMarker } from "./unpark-marker";
 import { GH_CALLS_PER_HOUR, readStore, withStore, type BuildRecord, type Case, type CiHealthStore } from "./store";
 import { DEFAULT_CLASSIFY, classify, mergeCases } from "./classify";
 
@@ -510,6 +511,21 @@ describe("a coder ticket parked a second time (#640)", () => {
     expect(readStore(path).cases["parked:1557"]).toMatchObject({ rule: OTHER, unparks: {} });
   });
 
+  it("is not handed over on a block the doctor already answered, when it is labelled again with no new record", async () => {
+    // `unpark.ts` would read this as an unfinished unpark and undo the new block.
+    const path = storeFile();
+    const step = gate(path);
+    const unparked = { body: `unparked: flake:${FLAKE}\n\n${unparkMarker(1557, `flake:${FLAKE}`)}` };
+    const comments = [blockedOn(FLAKE), unparked];
+    expect((await step(fakeGh({ search: HIT, comments: { 1557: { comments } } }))).work).toBe(false);
+    expect(readStore(path).cases["parked:1557"]).toMatchObject({ rule: null, parkedOn: "unknown" });
+
+    // The same flake blocked on again AFTER the unpark is a current block.
+    await step(fakeGh({ search: [] }));
+    const again = fakeGh({ search: HIT, comments: { 1557: { comments: [...comments, blockedOn(FLAKE)] } } });
+    expect((await step(again)).key).toBe("parked:1557");
+  });
+
   const full = Array.from({ length: PARKED_SEARCH_LIMIT }, (_, at) => ({
     number: 5000 + at,
     labels: [{ name: "rafa-blocked" }],
@@ -527,7 +543,9 @@ describe("a coder ticket parked a second time (#640)", () => {
     await withStore(path, (store) => {
       store.cases["parked:1402"] = parkedCase(OTHER, "flake");
     });
-    await step(fakeGh(answer), later);
+    const gh = fakeGh(answer);
+    await step(gh, later);
+    expect(gh.calls.filter((call) => call.includes("--search"))).toHaveLength(later === 60_000 ? 0 : 1);
     expect(readStore(path).cases["parked:1557"]?.rule).toBe(FLAKE);
     expect(readStore(path).cases["parked:1402"]?.rule).toBe(OTHER);
   });

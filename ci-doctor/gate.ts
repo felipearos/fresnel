@@ -64,6 +64,7 @@ import {
   type Cadence,
 } from "./gh-budget";
 import { readStore, storePathFromGit, subjectOf, utcDay, weigh, withStore, type Case, type CiHealthStore, type GhLedger } from "./store";
+import { markerIndex } from "./unpark-marker";
 import {
   Buildkite,
   configuredPipeline,
@@ -525,14 +526,23 @@ const parkedOnOf = (kind: BlockKind, body: string): string =>
  * Read one parked ticket's block record from its comments: the newest comment
  * that IS a block record, so the reason and the test id come from one record
  * rather than from two different comments.
+ *
+ * A record older than the ticket's newest unpark marker is not the current
+ * block: the doctor has already answered it. A ticket can carry its block label
+ * again with no new record on it — `claims/park-blocked-pr.ts` labels before
+ * it comments, and a person may add the label by hand — and read off the old
+ * record it would be handed over, and `unpark.ts` would take it for an
+ * unfinished unpark and undo the new block. It is parked on nothing known (#640).
  */
 export const parkedFrom = (
   number: number,
   loop: string,
   comments: readonly IssueComment[],
 ): { ticket: ParkedTicket; block: BlockReason } => {
-  const block = latestBlockReason(comments);
-  const record = [...comments].reverse().find((comment) => blockReasonOf(comment) !== null);
+  const answered = Math.max(-1, ...markerIndex(number, comments).values());
+  const current = comments.slice(answered + 1);
+  const block = latestBlockReason(current);
+  const record = [...current].reverse().find((comment) => blockReasonOf(comment) !== null);
   // A ticket waiting on a person to apply a migration is not parked on a
   // flake, whatever test its record happens to mention.
   const testId =
