@@ -344,8 +344,16 @@ export function runPlugin(
     maxBuffer: 256 * 1024,
     stdio: ["pipe", "pipe", "ignore"],
   });
-  const error = ran.error as NodeJS.ErrnoException | undefined;
-  if (error?.code === "ETIMEDOUT" || (ran.signal !== null && ran.status === null && error === undefined)) {
+  const failure = ran.error as NodeJS.ErrnoException | undefined;
+  // A plugin may end before it has read its input. The write then fails with
+  // EPIPE although the process ran, so how it ended is the answer. Whether the
+  // write loses that race is timing, and must not change what is recorded.
+  const ended = ran.status !== null || ran.signal !== null;
+  const error = failure?.code === "EPIPE" && ended ? undefined : failure;
+  // A signal alone is not a timeout: the plugin may have been killed by
+  // something else, long before its time was up.
+  const outOfTime = ran.signal !== null && error === undefined && Date.now() - started >= timeoutMs;
+  if (error?.code === "ETIMEDOUT" || outOfTime) {
     return { ok: false, why: `${command} timed out after ${timeoutMs / 1000}s`, slow: true, value: null };
   }
   if (error !== undefined) {
