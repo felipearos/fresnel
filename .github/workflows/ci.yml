@@ -92,4 +92,7 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         env:
           BUILDKITE_BRANCH: ${{ github.head_ref || github.ref_name }}
+          # The runner's 4 cores but one. Left to itself the suite reads the load
+          # typecheck and lint leave behind, and takes a single worker: 28 min.
+          RALPH_TEST_MAX_WORKERS: 3
         run: .buildkite/test.sh

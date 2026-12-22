@@ -211,7 +211,7 @@ describe("the dialog's spec", () => {
         project: "acme-shop",
         action: { kind: "loop", op: "sleep", loops: [] },
         schedule: "0 9 * * 1-5",
-        timezone: "America/Santiago",
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         graceMinutes: 720,
         precheck: null,
         enabled: true,

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { fixtureGitEnv } from "../test-support/test-git-env";
+import { FIXTURE_GIT_IDENTITY, fixtureGitEnv } from "../test-support/test-git-env";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
@@ -39,7 +39,7 @@ function fixture(files: string[]): { repo: string; log: string; env: NodeJS.Proc
   );
   chmodSync(agent, 0o755);
 
-  const env = { ...fixtureGitEnv(), PATH: `${bin}:${process.env.PATH}` };
+  const env = { ...fixtureGitEnv(FIXTURE_GIT_IDENTITY), PATH: `${bin}:${process.env.PATH}` };
   const git = (...args: string[]) => {
     const out = spawnSync("git", args, { cwd: repo, env, encoding: "utf8", timeout: 15_000 });
     if (out.status !== 0) throw new Error(`git ${args.join(" ")}: ${out.stderr}`);
