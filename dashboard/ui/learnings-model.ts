@@ -195,13 +195,6 @@ export function nothingLearned(panel: LearningsPanelView): boolean {
   return panel.total === 0 && panel.rows.every((row) => row.absent);
 }
 
-/** What a row's count reads as. The absent case is words, not a zero. */
-export function learningsCount(row: LearningsRow): string {
-  if (row.absent) return "nothing learned yet";
-  if (row.count === 0) return "no open entries";
-  return `${row.count} open`;
-}
-
 /** Which file's entries the list shows. */
 export type LearningsFilter = "all" | LearningScope;
 
@@ -242,24 +235,6 @@ export function learningsSummary(panel: LearningsPanelView, filter: LearningsFil
     open: rows.reduce((sum, row) => sum + row.items.length, 0),
     fixed: rows.reduce((sum, row) => sum + row.fixed.length, 0),
   };
-}
-
-/**
- * What the row's last column says: the ticket, or that one is coming, or that
- * it is a person's job. Nothing at all for an entry with no ticket: an empty
- * column is the quiet way to say so, and File ticket is one click away.
- */
-export function fixLabel(fix: FixStatus): string | null {
-  switch (fix.kind) {
-    case "ticket":
-      return fix.label;
-    case "queued":
-      return "queued";
-    case "operator":
-      return "operator";
-    default:
-      return null;
-  }
 }
 
 /** What a File ticket answered, as the entry then shows it. */
@@ -321,12 +296,6 @@ export const fileNow = (item: LearningItem, filed: FilingOutcome | null, canFile
 /** The Fixed rows the filter keeps, newest first (the table is written oldest first). */
 export function listedFixed(panel: LearningsPanelView, filter: LearningsFilter): (LearningFixedView & { scope: LearningScope })[] {
   return filteredRows(panel, filter).flatMap((row) => row.fixed.map((one) => ({ ...one, scope: row.scope })).reverse());
-}
-
-/** What the age reads as: `today`, `1d`, `25d`. */
-export function ageLabel(days: number | null): string | null {
-  if (days === null) return null;
-  return days === 0 ? "today" : `${days}d`;
 }
 
 /** One run of an entry's text: plain, `code`, or **bold**. */
