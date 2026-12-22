@@ -342,6 +342,41 @@ describe('a project where a person merges (merge: human)', () => {
   });
 });
 
+describe('a project whose coders hand off to the merge queue (mergeHandoff)', () => {
+  function handingOff(role: 'coder' | 'pr-medic', block?: object): string {
+    const root = loggdProject();
+    const path = join(root, '.ralph', 'config.json');
+    const config = JSON.parse(readFileSync(path, 'utf8'));
+    writeFileSync(path, JSON.stringify({ ...config, ...(block === undefined ? {} : { mergeHandoff: block }) }));
+    const run = render(null, root, ['--role', role]);
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).not.toMatch(/\{\{|ralph:(if|endif)/);
+    return run.stdout;
+  }
+
+  it('sends the coder to hand over after the enqueue and before the merge wait', () => {
+    const out = handingOff('coder', {});
+    const step = out.slice(out.indexOf('- `MERGEABLE` with every check green'));
+    const command = step.indexOf('bun "$RALPH_HOME/claims/merge-handoff.ts" handoff <pr> --issue <n>');
+    expect(command).toBeGreaterThan(step.indexOf('@mergifyio queue'));
+    expect(command).toBeLessThan(step.indexOf('Then hand the queue wait back'));
+    expect(out.replace(/\s+/g, ' ')).toContain('An open PR of this loop carrying `merge-handoff` was handed to the merge queue');
+  });
+
+  it('tells the medic what a rescue is and what dequeued means', () => {
+    const out = handingOff('pr-medic', {}).replace(/\s+/g, ' ');
+    expect(out).toContain('labels it `merge-rescue`');
+    expect(out).toContain('`$RALPH_INTAKE_REASON` ends in `dequeued`');
+    expect(out).toContain('You still never enqueue it.');
+  });
+
+  it('says nothing of it on a project that has not opted in', () => {
+    for (const role of ['coder', 'pr-medic'] as const) {
+      expect(handingOff(role)).not.toMatch(/merge-handoff|merge-rescue/);
+    }
+  });
+});
+
 describe('the merge method (mergeMethod) picks step 6\'s commands', () => {
   /** loggd's config with no prompt fragment, so the commands come from `mergeMethod` alone. */
   function withMethod(method?: string, merge?: string): string {
