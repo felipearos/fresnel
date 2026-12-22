@@ -32,7 +32,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { duration } from "./backlog-model";
 import { copyText } from "./copy-text";
-import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead, SHIPPED_WINDOW_MS } from "./factory-model";
+import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead, type ReadOutcome, SHIPPED_WINDOW_MS } from "./factory-model";
 import {
   age,
   type AgentLine,
@@ -66,6 +66,7 @@ import {
   type Track,
   tracks,
 } from "./factory-views-model";
+import { emptyFloorLine, NO_AGENTS } from "./floor-reads-model";
 import { InAppLink, isPlainClick } from "./in-app-link";
 import { trackerKind } from "./issue-link";
 import { lazyNamed } from "./lazy";
@@ -473,23 +474,30 @@ function DoingBadge({ agent, nowMs }: { agent: AgentLine; nowMs: number }) {
 function ProjectCard({ project, nowMs }: { project: ProjectSummary; nowMs: number }) {
   const busy = project.agents.filter((agent) => !isQuiet(agent));
   const quiet = project.agents.filter(isQuiet);
+  const { outcome } = project;
   return (
-    <Card size="sm">
+    <Card size="sm" data-project-card={project.id}>
       <CardHeader>
         <CardTitle className="min-w-0">
           <ProjectName id={project.id} />
         </CardTitle>
-        <CardDescription className="text-xs tabular-nums">
-          {!project.read
+        <CardDescription className={cn("text-xs tabular-nums", outcome.state === "failed" && "text-status-warn")}>
+          {outcome.state === "loading"
             ? "Reading…"
-            : project.agents.length === 0
-              ? "No agents"
-              : `${project.busy} of ${plural(project.agents.length, "agent")} mid-iteration`}
+            : outcome.state === "failed"
+              ? "Could not be read"
+              : project.agents.length === 0
+                ? "No agents"
+                : `${project.busy} of ${plural(project.agents.length, "agent")} mid-iteration`}
         </CardDescription>
         <CardAction>
           <ProjectSleepButton project={project.id} />
         </CardAction>
       </CardHeader>
+      {outcome.state === "failed" && (
+        // In full: the reason is what the operator acts on, and its end is often the part that says it.
+        <CardContent className="text-xs break-words text-muted-foreground">{outcome.message}</CardContent>
+      )}
       {project.agents.length > 0 && (
         <CardContent className="space-y-3">
           {busy.length > 0 && (
@@ -517,7 +525,7 @@ function ProjectCard({ project, nowMs }: { project: ProjectSummary; nowMs: numbe
           <QuietAgents agents={quiet} />
         </CardContent>
       )}
-      {project.read && (
+      {outcome.state === "read" && (
         <CardFooter className="mt-auto">
           <TicketBar project={project} />
         </CardFooter>
@@ -625,7 +633,14 @@ export function Inbox({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: 
   const nothing = groups["needs-you"].length === 0 && asks.length === 0;
   return (
     <div className="space-y-3">
-      {nothing && <p className="rounded-xl border px-4 py-3 text-sm text-muted-foreground">Nothing is waiting on you.</p>}
+      {nothing && (
+        <p className="rounded-xl border px-4 py-3 text-sm text-muted-foreground">
+          {emptyFloorLine(reads, {
+            all: "Nothing is waiting on you.",
+            some: "Nothing is waiting on you on the projects that were read.",
+          })}
+        </p>
+      )}
       <NeedsYou items={groups["needs-you"]} asks={asks} nowMs={nowMs} />
       {ATTENTION_GROUPS.map((group) => {
         if (group === "needs-you") return null;
@@ -667,28 +682,44 @@ function Framed({ children }: { children: ReactNode }) {
 
 const HEAD = "h-9 text-xs font-normal text-muted-foreground";
 
+/** A project's row while the page holds no overview of it: still reading, or why it could not be read. */
+function UnreadCell({ outcome, span }: { outcome: Exclude<ReadOutcome, { state: "read" }>; span: number }) {
+  const failed = outcome.state === "failed";
+  return (
+    // `anywhere`, not `break-words`: a table column is sized by its longest unbreakable word, and a path is one.
+    <TableCell colSpan={span} className={cn("align-top text-xs wrap-anywhere whitespace-normal", failed ? "text-status-warn" : "text-muted-foreground")}>
+      {failed ? `Could not be read: ${outcome.message}` : "Reading…"}
+    </TableCell>
+  );
+}
+
 function MatrixRows({ projects, roles }: { projects: readonly ProjectSummary[]; roles: readonly LoopRole[] }) {
   return projects.map((project) => (
     <TableRow key={project.id}>
       <TableCell className="max-w-56 pl-4 align-top">
         <ProjectName id={project.id} />
       </TableCell>
-      {roles.map((role) => {
-        const agents = project.agents.filter((agent) => agent.role === role);
-        return (
-          <TableCell key={role} className="align-top whitespace-normal">
-            {agents.length === 0 ? (
-              <span className="text-muted-foreground/50">—</span>
-            ) : (
-              <div className="flex flex-wrap gap-x-3 gap-y-1.5 py-0.5">
-                {agents.map((agent) => (
-                  <AgentChip key={agent.key} agent={agent} />
-                ))}
-              </div>
-            )}
-          </TableCell>
-        );
-      })}
+      {project.outcome.state !== "read" ? (
+        // One cell for the row: a dash per role would claim the project has no agents.
+        <UnreadCell outcome={project.outcome} span={roles.length} />
+      ) : (
+        roles.map((role) => {
+          const agents = project.agents.filter((agent) => agent.role === role);
+          return (
+            <TableCell key={role} className="align-top whitespace-normal">
+              {agents.length === 0 ? (
+                <span className="text-muted-foreground/50">—</span>
+              ) : (
+                <div className="flex flex-wrap gap-x-3 gap-y-1.5 py-0.5">
+                  {agents.map((agent) => (
+                    <AgentChip key={agent.key} agent={agent} />
+                  ))}
+                </div>
+              )}
+            </TableCell>
+          );
+        })
+      )}
     </TableRow>
   ));
 }
@@ -697,7 +728,9 @@ export function Matrix({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs:
   const { live, dormant } = projectSummaries(reads, nowMs);
   const present = new Set([...live, ...dormant].flatMap((project) => project.agents.map((agent) => agent.role)));
   const roles = ROLE_ORDER.filter((role) => present.has(role));
-  if (roles.length === 0) return <Empty>No agents on any project.</Empty>;
+  if (roles.length === 0) {
+    return <Empty>{emptyFloorLine(reads, NO_AGENTS)}</Empty>;
+  }
   const header = (
     <TableHeader>
       <TableRow className="hover:bg-transparent">
@@ -1920,7 +1953,16 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
     }
     return null;
   })();
-  if (rows.length === 0) return <Empty>No project has tickets or a running agent.</Empty>;
+  if (rows.length === 0) {
+    return (
+      <Empty>
+        {emptyFloorLine(reads, {
+          all: "No project has tickets or a running agent.",
+          some: "No tickets or running agents on the projects that were read.",
+        })}
+      </Empty>
+    );
+  }
   return (
     <DrawerContext.Provider value={openDrawer}>
       <div className="space-y-3">

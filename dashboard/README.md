@@ -2844,6 +2844,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   floor reads every project's full frontier (`floorFrontierRead`, 15 s,
   through `useFloorFrontiers`, on the backlog page's `/api/frontier` URL),
   since its cells draw the tree and the PRs the overview leaves out (#67).
+  A project whose read fails keeps what the page last held. One that never
+  answered says `Could not be read` with the server's reason, on its card, on
+  its Matrix row and in the banner, instead of `Reading…` (#638), and a view
+  says "no agents on any project" only once every project was read.
+  `ui/floor-reads-model.ts` decides each project's outcome and these words.
   The loop page reads its panel (`loopPanelRead`, `/api/loops/<loop>`) for
   the full recent activity, and the CI and Learnings pages the full body
   (`fullDashboardRead`, `/api/dashboard`), each only while on screen. The lineup
