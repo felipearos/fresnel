@@ -24,6 +24,7 @@ import {
   offerEvents,
   parsePluginHealth,
   parsePluginList,
+  runPlugin,
 } from "./plugins";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
@@ -230,6 +231,34 @@ describe("offering a hook", () => {
       // Fast failures cost the loop nothing, so they are not backed off from.
       expect(health.plugins[name]?.degraded?.retryAt).toBeNull();
     }
+  });
+
+  it("goes by how a plugin ended when it never read its input, not by the failed write (#806)", () => {
+    const h = host("unread");
+    h.plugin("crash", "process.exit(7);");
+    h.plugin("killed", 'process.kill(process.pid, "SIGTERM"); setInterval(() => {}, 1000);');
+    h.plugin("fine", `console.log('{"ok":true}');`);
+    const env = { ...h.env, RALPH_PLUGINS: "crash killed fine" };
+    // More than any pipe buffer holds, so the write cannot finish and always
+    // fails once the plugin is gone.
+    const results = offer(h.root, "notify", { alert: { body: "x".repeat(4 * 1024 * 1024) } }, { env });
+    expect(results.map((row) => [row.plugin, row.ok, row.why])).toEqual([
+      ["crash", false, "notify exited 7"],
+      ["killed", false, "notify exited SIGTERM"],
+      ["fine", true, null],
+    ]);
+    expect(h.health()?.plugins.fine?.degraded).toBeNull();
+  });
+
+  it("still says a plugin could not run when it never started, or timed out, with input it did not read", () => {
+    const h = host("unstarted");
+    h.plugin("hang", "setInterval(() => {}, 1000);");
+    const payload = { alert: { body: "x".repeat(4 * 1024 * 1024) } };
+    // A working directory that does not exist fails the spawn itself.
+    const unstarted = runPlugin(join(h.root, "missing"), "hang", "notify", payload, h.env, 30_000);
+    expect(unstarted).toMatchObject({ ok: false, why: "notify could not run (ENOENT)", slow: false });
+    const late = runPlugin(h.root, "hang", "notify", payload, h.env, 1000);
+    expect(late).toMatchObject({ ok: false, why: "notify timed out after 1s", slow: true });
   });
 
   it("still hands an alert to the second notify plugin when the first fails (several chat Connectors, ADR 0001)", () => {
