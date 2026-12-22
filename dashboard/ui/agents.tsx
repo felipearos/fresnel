@@ -902,6 +902,7 @@ function AddAgentFlow({
                         setName(event.target.value.trim());
                       }}
                       aria-invalid={name !== "" && problem !== null}
+                      aria-describedby="new-agent-name-hint"
                     />
                     <Tip content="Suggest another name">
                       <Button
@@ -920,9 +921,9 @@ function AddAgentFlow({
                     </Tip>
                   </span>
                   {name !== "" && problem !== null ? (
-                    <p className="text-xs text-status-bad">{problem}</p>
+                    <p id="new-agent-name-hint" className="text-xs text-status-bad">{problem}</p>
                   ) : (
-                    <p className="text-xs text-muted-foreground">
+                    <p id="new-agent-name-hint" className="text-xs text-muted-foreground">
                       One lowercase word: the agent, its worktree and its claim labels.
                       {taken.size > 0 && <> Taken: {[...taken].sort().join(", ")}.</>}
                     </p>

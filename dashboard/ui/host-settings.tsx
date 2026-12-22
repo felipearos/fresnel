@@ -71,6 +71,7 @@ function TimeZoneSection() {
   const browser = useMemo(() => browserTimeZone(), []);
   const zones = useMemo(() => timeZoneOptions(), []);
   const listId = useId();
+  const problemId = useId();
   const now = useNow();
   const command = useCommand(PATH);
   const view: HostSettingsView | null = read.state === "loading" ? null : read.data;
@@ -134,6 +135,7 @@ function TimeZoneSection() {
                     placeholder="Search a zone, e.g. America/Santiago"
                     aria-label="Time zone"
                     aria-invalid={pick !== "" && !pickKnown}
+                    aria-describedby={pick !== "" && state.problems.length > 0 ? problemId : undefined}
                     disabled={command.disabled}
                     onChange={(event) => session.edit({ ...draft, typed: event.target.value })}
                   />
@@ -155,7 +157,7 @@ function TimeZoneSection() {
               {outcome?.kind === "refused" && <span className={cn("text-xs", TONE_TEXT.bad)}>{plainNotice(outcome.error)}</span>}
             </div>
             {/* The model's problems, in its words; held back while the field is empty, which Save already refuses. */}
-            {pick !== "" && state.problems.length > 0 && <p className={cn("text-xs", TONE_TEXT.warn)}>{state.problems.join(" ")}</p>}
+            {pick !== "" && state.problems.length > 0 && <p id={problemId} className={cn("text-xs", TONE_TEXT.warn)}>{state.problems.join(" ")}</p>}
             {/* The effective zone falls back to the browser's until the stored one is read, so its clock waits too. */}
             {view === null ? <Skeleton aria-hidden="true" className="h-3.5 w-56" /> : <ZoneClock zone={effective} now={now} label="Now:" />}
             {/* The pick not saved yet, so its clock can be checked before it applies to every page. */}
