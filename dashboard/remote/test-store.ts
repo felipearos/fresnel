@@ -1,8 +1,9 @@
 /**
  * The remote store in a test: PGlite (Postgres compiled to wasm) with the
- * Supabase pieces the store leans on, then `schema.sql` and `roles.sql`
- * applied exactly as the owner runs them. That happens once per process; each
- * store is then its own database, loaded from a dump of the result.
+ * Supabase pieces the store leans on, then `schema.sql`, `roles.sql` and
+ * `intake.sql` applied exactly as the owner runs them. That happens once per
+ * process for each bridge user; each store is then its own database, loaded
+ * from a dump of the result.
  *
  * The Supabase shim is the smallest stand-in that keeps the store's own SQL
  * unchanged:
@@ -319,6 +320,10 @@ async function buildDatabase(bridgeUid: string): Promise<PGlite> {
  */
 const dumps = new Map<string, Promise<Blob | null>>();
 
+/** Say why the stores are built the slow way: the suites still pass, so nothing else would. */
+const warnFallback = (what: string, error: unknown): void =>
+  console.warn(`test store: ${what}, so each store is built from the SQL: ${error instanceof Error ? error.message : String(error)}`);
+
 async function dumpReadyStore(bridgeUid: string): Promise<Blob | null> {
   try {
     const db = await buildDatabase(bridgeUid);
@@ -327,8 +332,9 @@ async function dumpReadyStore(bridgeUid: string): Promise<Blob | null> {
     } finally {
       await db.close();
     }
-  } catch {
+  } catch (error) {
     // The caller builds from the SQL instead, which reports a real fault in it.
+    warnFallback("no dump could be made", error);
     return null;
   }
 }
@@ -344,7 +350,8 @@ async function freshDatabase(bridgeUid: string): Promise<PGlite> {
   if (dump !== null) {
     try {
       return await PGlite.create({ loadDataDir: dump });
-    } catch {
+    } catch (error) {
+      warnFallback("the dump could not be loaded", error);
       dumps.set(bridgeUid, Promise.resolve(null));
     }
   }

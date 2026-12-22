@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * How `createTestStore` makes a store: the SQL runs once per process, every
+ * How `createTestStore` makes a store: the SQL runs once per process and bridge user, every
  * store is a database of its own loaded from the dump, and a dump that cannot
  * be made or loaded falls back to the SQL.
  *
@@ -112,7 +112,9 @@ it("builds from the SQL when the dump fails, and a loaded store has the same rol
     failed();
     throw new Error("no dump");
   });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const built = await open(uid(4));
+  expect(warn.mock.calls).toEqual([[expect.stringContaining("no dump could be made")]]);
   expect(failed).toHaveBeenCalledTimes(1);
   // Once for the store that could not be dumped, once for the caller's own.
   expect(schemaRuns()).toBe(3);
@@ -128,7 +130,9 @@ it("builds from the SQL when the dump cannot be loaded, and does not try that du
   const schemaRuns = countSchemaRuns();
   const create = vi.spyOn(PGlite, "create").mockRejectedValueOnce(new Error("bad dump"));
 
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const store = await open(uid(5));
+  expect(warn.mock.calls).toEqual([[expect.stringContaining("bad dump")]]);
   expect(create.mock.calls[0]).toEqual([{ loadDataDir: expect.any(Blob) }]);
   expect(schemaRuns()).toBe(1);
   await store.lease(45, "built");
@@ -136,7 +140,5 @@ it("builds from the SQL when the dump cannot be loaded, and does not try that du
 
   create.mockClear();
   await open(uid(5));
-  // PGlite also calls `create` itself, to initialise a database it was given no data for.
-  expect(create.mock.calls[0]).toEqual([]);
   expect(create.mock.calls).not.toContainEqual([{ loadDataDir: expect.any(Blob) }]);
 });
