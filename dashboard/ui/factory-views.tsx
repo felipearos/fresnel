@@ -66,7 +66,7 @@ import {
   type Track,
   tracks,
 } from "./factory-views-model";
-import { emptyFloorLine } from "./floor-reads-model";
+import { emptyFloorLine, NO_AGENTS } from "./floor-reads-model";
 import { InAppLink, isPlainClick } from "./in-app-link";
 import { trackerKind } from "./issue-link";
 import { lazyNamed } from "./lazy";
@@ -633,7 +633,14 @@ export function Inbox({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: 
   const nothing = groups["needs-you"].length === 0 && asks.length === 0;
   return (
     <div className="space-y-3">
-      {nothing && <p className="rounded-xl border px-4 py-3 text-sm text-muted-foreground">Nothing is waiting on you.</p>}
+      {nothing && (
+        <p className="rounded-xl border px-4 py-3 text-sm text-muted-foreground">
+          {emptyFloorLine(reads, {
+            all: "Nothing is waiting on you.",
+            some: "Nothing is waiting on you on the projects that were read.",
+          })}
+        </p>
+      )}
       <NeedsYou items={groups["needs-you"]} asks={asks} nowMs={nowMs} />
       {ATTENTION_GROUPS.map((group) => {
         if (group === "needs-you") return null;
@@ -722,7 +729,7 @@ export function Matrix({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs:
   const present = new Set([...live, ...dormant].flatMap((project) => project.agents.map((agent) => agent.role)));
   const roles = ROLE_ORDER.filter((role) => present.has(role));
   if (roles.length === 0) {
-    return <Empty>{emptyFloorLine(reads, { all: "No agents on any project.", some: "No agents on the projects that were read." })}</Empty>;
+    return <Empty>{emptyFloorLine(reads, NO_AGENTS)}</Empty>;
   }
   const header = (
     <TableHeader>

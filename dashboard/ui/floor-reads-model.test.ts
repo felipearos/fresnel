@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { DashboardOverview, FrontierRead } from "../contracts";
 import { overviewOf } from "../overview";
 import type { ProjectRead, ReadOutcome } from "./factory-model";
-import { emptyFloorLine, floorNotes, type KeptRead, projectRead } from "./floor-reads-model";
+import { emptyFloorLine, floorNotes, projectRead } from "./floor-reads-model";
 import type { Read } from "./query-reads";
 
 const AT = new Date("2026-12-22T10:00:00Z");
@@ -28,7 +28,13 @@ const frontierAt = (readAt: string): FrontierRead => ({ readAt, view: null, prob
 const olderFrontier = frontierAt("2026-12-22T09:00:00.000Z");
 const newerFrontier = frontierAt("2026-12-22T10:00:00.000Z");
 
-const nothing: KeptRead = { dashboard: null, frontier: null };
+const nothing = undefined;
+const held = (dashboard: DashboardOverview, frontier: FrontierRead | null = null): ProjectRead => ({
+  id: "acme",
+  outcome: { state: "read" },
+  dashboard,
+  frontier,
+});
 const ready = <T>(data: T): Read<T> => ({ state: "ready", data, at: AT, snapshotAt: null });
 const failed = <T>(data: T | null): Read<T> => ({ state: "error", message: "HTTP 500", status: 500, data });
 
@@ -40,23 +46,22 @@ describe("a project's read", () => {
   });
 
   it("is read once it answers, with the answer over what was kept", () => {
-    const read = projectRead("acme", ready(newer), ready(newerFrontier), { dashboard: older, frontier: olderFrontier });
+    const read = projectRead("acme", ready(newer), ready(newerFrontier), held(older, olderFrontier));
     expect(read).toEqual({ id: "acme", outcome: { state: "read" }, dashboard: newer, frontier: newerFrontier });
   });
 
   it("stays read through a rebind that starts loading again", () => {
-    const kept = { dashboard: older, frontier: olderFrontier };
-    const read = { id: "acme", outcome: { state: "read" }, ...kept };
-    expect(projectRead("acme", { state: "loading" }, { state: "loading" }, kept)).toEqual(read);
-    expect(projectRead("acme", undefined, undefined, kept)).toEqual(read);
+    const kept = held(older, olderFrontier);
+    expect(projectRead("acme", { state: "loading" }, { state: "loading" }, kept)).toEqual(kept);
+    expect(projectRead("acme", undefined, undefined, kept)).toEqual(kept);
   });
 
   it("stays read after a failed poll, whether the error or the page kept the overview", () => {
-    expect(projectRead("acme", failed(newer), undefined, { dashboard: older, frontier: null })).toMatchObject({
+    expect(projectRead("acme", failed(newer), undefined, held(older))).toMatchObject({
       outcome: { state: "read" },
       dashboard: newer,
     });
-    expect(projectRead("acme", failed<DashboardOverview>(null), undefined, { dashboard: older, frontier: null })).toMatchObject({
+    expect(projectRead("acme", failed<DashboardOverview>(null), undefined, held(older))).toMatchObject({
       outcome: { state: "read" },
       dashboard: older,
     });
@@ -72,6 +77,13 @@ describe("a project's read", () => {
     expect(projectRead("acme", ready(newer), undefined, nothing).outcome).toEqual({ state: "read" });
   });
 
+  it("keeps the reason through a rebind, until the new read settles", () => {
+    const refused = projectRead("acme", failed<DashboardOverview>(null), undefined, nothing);
+    expect(projectRead("acme", { state: "loading" }, undefined, refused)).toEqual(refused);
+    expect(projectRead("acme", undefined, undefined, refused)).toEqual(refused);
+    expect(projectRead("acme", ready(newer), undefined, refused).outcome).toEqual({ state: "read" });
+  });
+
   it("does not take a frontier for an overview", () => {
     expect(projectRead("acme", failed<DashboardOverview>(null), ready(newerFrontier), nothing)).toMatchObject({
       outcome: { state: "failed" },
@@ -81,7 +93,7 @@ describe("a project's read", () => {
 });
 
 describe("a project's frontier", () => {
-  const kept: KeptRead = { dashboard: older, frontier: olderFrontier };
+  const kept = held(older, olderFrontier);
   const frontierOf = (read: Read<FrontierRead | null> | undefined) => projectRead("acme", ready(newer), read, kept).frontier;
 
   it("is replaced by an answer, a project with no frontier included", () => {
@@ -145,7 +157,7 @@ describe("the banner's sentences", () => {
 });
 
 describe("what an empty view says", () => {
-  const words = { all: "Nothing waits on you.", some: "Nothing waits on you in the projects read." };
+  const words = { all: "None anywhere.", some: "None on the projects read." };
 
   it("speaks for every project only when every one was read", () => {
     expect(emptyFloorLine([], words)).toBe(words.all);

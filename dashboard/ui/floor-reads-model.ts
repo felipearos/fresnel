@@ -11,40 +11,42 @@ import type { DashboardOverview, FrontierRead } from "../contracts";
 import type { ProjectRead, ReadOutcome } from "./factory-model";
 import type { Read } from "./query-reads";
 
-/** What the page last held of a project, null for what it never held. */
-export interface KeptRead {
-  dashboard: DashboardOverview | null;
-  frontier: FrontierRead | null;
-}
+/** What Matrix and Lanes say with no agent to draw; one place, so the two cannot drift apart. */
+export const NO_AGENTS = { all: "No agents on any project.", some: "No agents on the projects that were read." };
 
-function outcomeOf(read: Read<DashboardOverview> | undefined, dashboard: DashboardOverview | null): ReadOutcome {
+function outcomeOf(read: Read<DashboardOverview> | undefined, dashboard: DashboardOverview | null, kept: ReadOutcome | undefined): ReadOutcome {
   // An overview in hand wins over a failed poll: the page still has the project to draw.
   if (dashboard !== null) return { state: "read" };
   if (read?.state === "error") return { state: "failed", message: read.message };
+  // A change to the project list rebinds every read, and the Query layer drops
+  // an error with no data behind it: the last reason stands until the new read
+  // settles, or the card would go back to "Reading…".
+  if (kept?.state === "failed") return kept;
   return { state: "loading" };
 }
 
 /**
  * One project's read as the views take it. A failed or rebound read keeps what
  * the page last held: the Query layer forgets an entry nobody has held for a
- * minute, and a blip is not an empty project.
+ * minute, and a blip is not an empty project. `kept` is what this returned for
+ * the project last time, undefined the first time.
  */
 export function projectRead(
   id: string,
   read: Read<DashboardOverview> | undefined,
   frontierRead: Read<FrontierRead | null> | undefined,
-  kept: KeptRead,
+  kept: ProjectRead | undefined,
 ): ProjectRead {
   const data = read === undefined || read.state === "loading" ? null : read.data;
-  const dashboard = data ?? kept.dashboard;
+  const dashboard = data ?? kept?.dashboard ?? null;
   // A ready null is an answer (a project with no frontier) and replaces the
   // kept one; an error's null only says nothing was ever read.
   const frontierAnswered = frontierRead?.state === "ready" || (frontierRead?.state === "error" && frontierRead.data !== null);
   return {
     id,
-    outcome: outcomeOf(read, dashboard),
+    outcome: outcomeOf(read, dashboard, kept?.outcome),
     dashboard,
-    frontier: frontierAnswered ? frontierRead.data : kept.frontier,
+    frontier: frontierAnswered ? frontierRead.data : (kept?.frontier ?? null),
   };
 }
 

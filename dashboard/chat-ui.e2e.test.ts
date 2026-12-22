@@ -425,10 +425,11 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
       await failReads(opening, everyLoops);
     });
     const main = page.locator("main");
-    for (const view of ["Matrix", "Lanes"]) {
+    for (const view of ["Inbox", "Matrix", "Lanes"]) {
       await page.getByRole("tab", { name: view }).click();
       await main.getByRole("tabpanel", { name: view }).getByText("No project could be read.", { exact: true }).waitFor();
       expect(await main.innerText()).not.toContain("No agents on any project.");
+      expect(await main.innerText()).not.toContain("Nothing is waiting on you.");
     }
     await page.context().close();
   });

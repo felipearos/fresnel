@@ -18,7 +18,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 
-import type { DashboardLoop, DashboardOverview, FrontierRead, ProjectView } from "../contracts";
+import type { DashboardLoop, ProjectView } from "../contracts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
@@ -51,7 +51,7 @@ import {
   StateLegend,
   Timeline,
 } from "./factory-views";
-import { emptyFloorLine, floorNotes, projectRead } from "./floor-reads-model";
+import { emptyFloorLine, floorNotes, NO_AGENTS, projectRead } from "./floor-reads-model";
 import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
 import { projectMarks } from "./project-rail-model";
@@ -100,8 +100,7 @@ function useFloor(projects: readonly ProjectView[] | null): { reads: ProjectRead
   // forgets an entry nobody has held for a minute (or never read), so without
   // these an added project could send the floor back to a skeleton: a blip
   // is not an empty floor.
-  const seen = useRef<Map<string, DashboardOverview>>(new Map());
-  const seenFrontier = useRef<Map<string, FrontierRead | null>>(new Map());
+  const seen = useRef<Map<string, ProjectRead>>(new Map());
   const everLoaded = useRef(false);
   // Keyed on the store's snapshot, which keeps its identity until a read
   // changes: `Factory` and `useHistory` act on every new `reads`, and a fresh
@@ -111,13 +110,8 @@ function useFloor(projects: readonly ProjectView[] | null): { reads: ProjectRead
     // A failed read keeps the project's last cells (the store keeps the last
     // success's data, and `seen` covers a rebind); `projectRead` has the rules.
     const reads = list.map((id, index): ProjectRead => {
-      const read = projectRead(id, snapshot[index], frontierReads[index], {
-        dashboard: seen.current.get(id) ?? null,
-        frontier: seenFrontier.current.get(id) ?? null,
-      });
-      if (read.dashboard !== null) seen.current.set(id, read.dashboard);
-      // Null too: a project that answered it has no frontier must not get an older one back.
-      seenFrontier.current.set(id, read.frontier);
+      const read = projectRead(id, snapshot[index], frontierReads[index], seen.current.get(id));
+      seen.current.set(id, read);
       return read;
     });
     // No projects keeps the floor unloaded, as before the store.
@@ -162,7 +156,7 @@ function Lanes({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number 
   if (floor.lanes.length === 0) {
     return (
       <p className="rounded-xl border px-4 py-8 text-center text-sm text-muted-foreground">
-        {emptyFloorLine(reads, { all: "No agents on any project.", some: "No agents on the projects that were read." })}
+        {emptyFloorLine(reads, NO_AGENTS)}
       </p>
     );
   }
