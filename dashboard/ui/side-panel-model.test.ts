@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { FrontierTreeNode, FrontierView, PullRowView } from "../contracts";
 import {
   closeTab,
+  focusAfterClose,
   INITIAL_PANEL,
   matches,
   openTab,
@@ -11,6 +12,7 @@ import {
   pullGroups,
   restorePanel,
   shortAge,
+  tabKeyTarget,
   ticketRows,
   type PanelState,
 } from "./side-panel-model";
@@ -84,6 +86,35 @@ describe("the panel's tabs", () => {
     expect(closeTab({ ...three, active: 2 }, 0).active).toBe(1);
     expect(closeTab({ ...three, active: 0 }, 2).active).toBe(0);
     expect(closeTab({ open: true, tabs: [{ kind: "tickets" }], active: 0 }, 0)).toEqual({ open: true, tabs: [], active: null });
+  });
+
+  it("names the tab that takes focus after a close, or the launcher when none is left", () => {
+    const tabs: PanelState["tabs"] = [{ kind: "tickets" }, { kind: "pulls" }, { kind: "pull", number: 1 }];
+    const closing = (index: number) => focusAfterClose(closeTab({ open: true, tabs, active: index }, index));
+    expect(closing(0)).toBe(0);
+    expect(closing(1)).toBe(1);
+    expect(closing(2)).toBe(1);
+    // Closing a tab that is not the shown one: focus goes to the shown one, at its new index.
+    expect(focusAfterClose(closeTab({ open: true, tabs, active: 2 }, 0))).toBe(1);
+    expect(focusAfterClose(closeTab({ open: true, tabs: [{ kind: "tickets" }], active: 0 }, 0))).toBe("launcher");
+  });
+
+  it("moves with the arrows, wrapping, and jumps with Home and End", () => {
+    expect(tabKeyTarget("ArrowLeft", 1, 3)).toBe(0);
+    expect(tabKeyTarget("ArrowRight", 1, 3)).toBe(2);
+    expect(tabKeyTarget("ArrowLeft", 0, 3)).toBe(2);
+    expect(tabKeyTarget("ArrowRight", 2, 3)).toBe(0);
+    expect(tabKeyTarget("Home", 2, 3)).toBe(0);
+    expect(tabKeyTarget("End", 0, 3)).toBe(2);
+  });
+
+  it("stays on a single tab, and moves nowhere with no tab or on another key", () => {
+    for (const key of ["ArrowLeft", "ArrowRight", "Home", "End"]) {
+      expect(tabKeyTarget(key, 0, 1), key).toBe(0);
+      expect(tabKeyTarget(key, 0, 0), key).toBeNull();
+    }
+    expect(tabKeyTarget("ArrowDown", 1, 3)).toBeNull();
+    expect(tabKeyTarget("a", 1, 3)).toBeNull();
   });
 
   it("restores a saved state, and falls back on a malformed one", () => {
