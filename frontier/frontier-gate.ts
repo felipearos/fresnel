@@ -112,6 +112,7 @@ import {
   verdictSubject,
   type HeldVerdict,
 } from "../claims/gate-verdict-store";
+import { spawnSweep } from "../claims/merge-handoff";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { DEFAULT_ROLE, readOnlyCheckout, roleDescriptor, shepherds, type Role } from "../roles/roles";
 import { roleOf } from "../models/roster";
@@ -1552,7 +1553,11 @@ export async function runFrontierGate(argv: string[], hooks: FrontierGateHooks =
     probe: () => probeForClaim(role, probeOptions),
     claim: claimFrontier,
     readHeld: () => readHeld(gateVerdictPath(process.env, root)),
-    parkSweep: () => parkSweep(process.env, root),
+    parkSweep: () => {
+      parkSweep(process.env, root);
+      // Beside it, and on the same terms: only while the supervisor's own ask waits.
+      if (process.env.RALPH_PARK_SWEEP_IN_GATE === "1") spawnSweep(process.env, root, (line) => console.log(line));
+    },
     beforePoll: hooks.beforePoll,
     // A malformed budget falls back to the default rather than stopping the gate.
     holdBudgetHours: holdBudgetHours(process.env.RALPH_GATE_HOLD_BUDGET_HOURS) ?? DEFAULT_HOLD_BUDGET_HOURS,

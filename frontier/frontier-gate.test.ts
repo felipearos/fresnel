@@ -119,6 +119,24 @@ describe('shepherdable', () => {
     expect(shepherdable([pr({ number: 41, body: STAMPED, labels: [{ name: 'rafa-done' }] })], 'ralph')?.number).toBe(41);
   });
 
+  it('leaves a PR handed to the merge queue alone while the project hands off, and only then', () => {
+    const handed = pr({ number: 41, body: STAMPED, labels: [{ name: 'merge-handoff' }] });
+    expect(shepherdable([handed], 'ralph', () => true)).toBeNull();
+    expect(shepherdable([handed, pr({ number: 42, body: STAMPED })], 'ralph', () => true)?.number).toBe(42);
+    // Turned off, nothing sweeps: its loop has to take it back.
+    expect(shepherdable([handed], 'ralph', () => false)?.number).toBe(41);
+    const previous = process.env.RALPH_MERGE_HANDOFF_MAX;
+    try {
+      for (const [max, taken] of [['0', undefined], ['2', undefined], ['', 41], ['lots', 41]] as const) {
+        process.env.RALPH_MERGE_HANDOFF_MAX = max;
+        expect(shepherdable([handed], 'ralph')?.number).toBe(taken);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.RALPH_MERGE_HANDOFF_MAX;
+      else process.env.RALPH_MERGE_HANDOFF_MAX = previous;
+    }
+  });
+
   it('ignores an unstamped pull request even on a ralph branch', () => {
     // The branch prefix is a naming convention parallel agents share; only the
     // provenance line in the body is evidence.
@@ -1195,6 +1213,7 @@ const writeFake = (name: string, lines: string[]): void => {
 writeFake('bun', [
   'printf \'%s\\n\' "bun $*" >> "$FAKE_ARGV_FILE"',
   // The park sweep (#775) answers for itself, so a test can fail it alone.
+  'case "$*" in *"merge-handoff.ts sweep"*) printf \'%s\\n\' "merge-handoff: swept"; exit 0;; esac',
   'case "$*" in *"park-probe.ts sweep"*) printf \'%s\\n\' "park-probe: swept"; exit ${FAKE_SWEEP_STATUS:-0};; esac',
   // `--recover` (#275) answers for itself: a claiming gate re-leases its own claim before resuming it.
   'case "$*" in *"frontier/next.ts --recover"*) ok=\'{"recovered":true,"refusal":null}\'; printf \'%s\\n\' "${FAKE_RECOVER_JSON:-$ok}"; exit ${FAKE_RECOVER_STATUS:-0};; esac',
@@ -1889,7 +1908,7 @@ describe('the gate as a process', () => {
     return { lines, argv: readFileSync(argvFile, 'utf8').split('\n').filter(Boolean) };
   };
   const bunCalls = (argv: string[]): string[] =>
-    argv.filter((line) => line.startsWith('bun ')).map((line) => (line.includes('park-probe.ts sweep') ? 'sweep' : 'probe'));
+    argv.filter((line) => line.startsWith('bun ')).map((line) => (line.includes('park-probe.ts sweep') ? 'sweep' : line.includes('merge-handoff.ts sweep') ? 'hand-offs' : 'probe'));
 
   it('runs the park sweep before every poll when the supervisor asks for it (#775)', async () => {
     const run = await twoPolls({ RALPH_PARK_SWEEP_IN_GATE: '1' });
@@ -1901,8 +1920,15 @@ describe('the gate as a process', () => {
     expect(run.lines[1]).toContain('poll 1');
   });
 
+  it('sweeps the merge hand-offs beside it on a project that hands off', async () => {
+    const run = await twoPolls({ RALPH_PARK_SWEEP_IN_GATE: '1', RALPH_MERGE_HANDOFF_MAX: '2' });
+    expect(bunCalls(run.argv).slice(0, 3)).toEqual(['sweep', 'hand-offs', 'probe']);
+    expect(run.lines.slice(0, 2)).toEqual(['park-probe: swept', 'merge-handoff: swept']);
+  });
+
   it('spawns no sweep without RALPH_PARK_SWEEP_IN_GATE (#775)', async () => {
-    const run = await twoPolls({});
+    const run = await twoPolls({ RALPH_MERGE_HANDOFF_MAX: '2' });
+    expect(bunCalls(run.argv)).not.toContain('hand-offs');
     expect(bunCalls(run.argv)).not.toContain('sweep');
     expect(run.lines[0]).toContain('poll 1');
   });

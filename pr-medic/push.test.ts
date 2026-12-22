@@ -655,6 +655,19 @@ describe("the pure parts", () => {
       ]);
     });
 
+    it("is allowed on a hand-off the sweep asked a medic for, whether its owner is up or unread", () => {
+      const labelled = (...names: string[]) => ({ ...pr, labels: names.map((name) => ({ name })) });
+      const rescue = labelled("merge-handoff", "merge-rescue", `${LOOP}-wip`);
+      for (const set of [new Map(), null]) {
+        expect(eligibilityProblems(rescue, "a".repeat(40), noGlob, { loop: LOOP, unattended: set })).toEqual([]);
+        // Any of the three gone, and the branch is its owner's again.
+        for (const missing of ["merge-handoff", "merge-rescue", `${LOOP}-wip`]) {
+          const less = labelled(...rescue.labels.map((label) => label.name).filter((name) => name !== missing));
+          expect(eligibilityProblems(less, "a".repeat(40), project, { loop: LOOP, unattended: set })).toHaveLength(1);
+        }
+      }
+    });
+
     it("is refused when the unattended loops could not be read", () => {
       expect(eligibilityProblems(wip, "a".repeat(40), project, { loop: LOOP, unattended: null })).toEqual([
         `${OWNER_LINE} — the unattended loops could not be read, so an adoption cannot be confirmed`,

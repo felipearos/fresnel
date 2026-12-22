@@ -31,6 +31,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 
+import { mergeHandoffMax } from "../loop/project-config";
 import { phasePrompt } from "./phase-prompt";
 import { DEFAULT_ROLE, isRole, type Role } from "../roles/roles";
 
@@ -141,6 +142,7 @@ export function nextStep(
   role: Role = DEFAULT_ROLE,
   merge: string = process.env.RALPH_MERGE ?? "loop",
   method: string = process.env.RALPH_MERGE_METHOD ?? "",
+  handoffMax: number | null = mergeHandoffMax(process.env),
 ): string {
   if (role === "pr-medic") return medicNextStep(wait);
   const pr = wait.pr ?? "<pr>";
@@ -166,6 +168,16 @@ export function nextStep(
           `CI is green on the PR's head. Continue at §5.5, then §5.6: check mergeability and merge it`,
           `(\`gh pr merge ${pr} --squash\`, §5.6). Once it succeeds, end with`,
           `\`<ralph>AWAIT_PR ${pr} merge</ralph>\` so the supervisor sees the merge land.`,
+        ].join("\n");
+      }
+      // `mergeHandoff`: §5.6 hands the enqueued PR over, and the merge wait is
+      // what is left when it refuses. At 0 it always would, so nothing is said.
+      if (handoffMax !== null && handoffMax > 0) {
+        return [
+          `CI is green on the PR's head. Continue at §5.5, then §5.6: check mergeability, enqueue`,
+          `unless the queue already has it, then hand the PR over (\`claims/merge-handoff.ts handoff ${pr}\`)`,
+          `and end with \`<ralph>DONE</ralph>\` as §5.6 says. If it is not handed over, end with`,
+          `\`<ralph>AWAIT_PR ${pr} merge</ralph>\` instead of running the merge wait yourself.`,
         ].join("\n");
       }
       // GitHub's queue puts no label on the PR; §5.6's enqueue note names the read.
