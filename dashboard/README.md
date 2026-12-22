@@ -287,7 +287,8 @@ successful snapshot for `RUNTIME_REUSE_MS` (4 s, below the page's 5 s poll) from
 when that read started, so `/api/controls` after `/api/loops` runs no second
 `loop-state status` (#66). A write (any non-GET) drops the kept snapshot, the
 change stream's recompute always reads fresh (bar the open-issue list's cache
-below), and the preview turns reuse off
+below and the reads kept until their files move, the journal and the learnings
+among them, #639), and the preview turns reuse off
 (`runtimeReuseMs: 0`). GitHub claim reads overlap local loop reads, and the frontier retains
 its separate 60-second cache; past it the last census is served at once while
 one background census refreshes it, so only a root with nothing cached waits
@@ -2210,7 +2211,19 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   Once per root it resolves the journal dir
   (`RALPH_JOURNAL_DIR`, else `project-config --json`) and reads the newest
   entries from the harness checkout's `origin/main` with `git ls-tree` and one
-  `git cat-file --batch`; it never fetches. It narrows and validates the JSON,
+  `git cat-file --batch`; it never fetches. The journal and the learnings
+  (`git show`, `git remote get-url`) are kept per root while what they were
+  read from is unchanged (#639). The journal's stamp is the repository, the
+  journal dir, the ref's name and a stat stamp of that ref's loose file and of
+  `packed-refs` in the common git dir; the learnings' is the learnings path
+  (or that the project opted out), the same two ref stamps for the harness's
+  `origin/main` and, with a `journal.branch`, for the project's ref, plus a
+  stat stamp of each of those repositories' git `config` (the remote URL). A
+  null journal or null learnings is not kept, and nothing is kept when there
+  is no git dir or neither ref file exists. A learnings answer with a file or
+  a remote git did not give is kept at most `PRESENCE_CACHE_TTL_MS` (30 s),
+  since git fails alike for an absent file and a failed read; a complete one
+  has no time bound. It narrows and validates the JSON,
   and fails loudly via a contract/shape guard on drift. It reads the roster by
   running `project-config --json` against the project's root — the config the
   loops read it from — re-reading only when the file changes; a config that
@@ -3667,7 +3680,7 @@ bun x vitest run dashboard
 
 The runtime adapter suites (`adapter.test.ts`, `adapter-claims.test.ts`,
 `adapter-performance.test.ts`, `adapter-timeline-failure.test.ts`,
-`adapter-per-loop-cache.test.ts`) spawn
+`adapter-per-loop-cache.test.ts`, `adapter-ref-cache.test.ts`) spawn
 nothing: `adapter-script.ts` builds a scripted world on the recording executor
 with a neutral, contract-valid answer for every surface a snapshot reads, a
 fixed clock, and a scratch root for what the adapter reads off disk. A test
