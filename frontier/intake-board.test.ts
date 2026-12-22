@@ -84,7 +84,9 @@ const BOARD: (Partial<FakeIssue> & { number: number })[] = [
  * nothing closed, so only the open listing needs it.
  */
 function intakeBoard(): FakeTracker {
-  const tracker = createFakeTracker({ kind: "jira", key: "OAI", states: STATES, workflow: ["Por confirmar", "Confirmado", "En curso", "Listo"], issues: BOARD });
+  // Copied: a claim adds a label to the issue it is given, and the next test reads BOARD too.
+  const issues = structuredClone(BOARD);
+  const tracker = createFakeTracker({ kind: "jira", key: "OAI", states: STATES, workflow: ["Por confirmar", "Confirmado", "En curso", "Listo"], issues });
   const openIssues = tracker.openIssues.bind(tracker);
   const scoped: FakeTracker["openIssues"] = async (...args) => {
     const { issues, cut } = await openIssues(...args);
