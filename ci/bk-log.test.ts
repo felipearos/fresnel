@@ -692,18 +692,18 @@ describe("main", () => {
     });
   });
 
-  it("resolveOrg needs a READING token: a write-only one cannot answer either of its reads", async () => {
+  it("resolveOrg needs a READING token: a write-only one is refused by its first read", async () => {
     // Why `ci-doctor/gate.ts`'s `retryDep` requires the read token as well as
-    // the retry token. Both of `resolveOrg`'s probes are reads, both swallow
-    // their error, and a token whose scope list is exactly `write_builds`
-    // 401s on each — so asking it leaves no organization and a throw.
+    // the retry token. Both of `resolveOrg`'s probes are reads, and a token
+    // whose scope list is exactly `write_builds` 401s on the first, which is
+    // the failure it reports.
     const refusesReads: Fetcher = async () =>
       new Response(JSON.stringify({ message: "Unauthorized" }), { status: 401 });
     const error = await resolveOrg(new Buildkite("bkua_write_only", refusesReads), {}, "loggd").catch(
       (e: unknown) => e,
     );
     expect(error).toBeInstanceOf(HelperError);
-    expect((error as HelperError).message).toContain("which Buildkite organization?");
+    expect((error as HelperError).message).toContain("Buildkite 401 on /builds");
     // And with the org named outright it never reads at all, which is the one
     // configuration in which a write-only token would have been enough.
     const seen: string[] = [];
@@ -715,6 +715,74 @@ describe("main", () => {
       "loggd",
     );
     expect(seen).toEqual([]);
+  });
+
+  describe("resolveOrg — whose builds these are (#630)", () => {
+    const ASK = "which Buildkite organization? set RALPH_BUILDKITE_ORG, or pass a build URL";
+    const under = (org: string, pipeline: string, count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        number: i + 1,
+        state: "passed",
+        web_url: `https://buildkite.com/${org}/${pipeline}/builds/${i + 1}`,
+      }));
+    /** Answers by path: a number is an error status, anything else a JSON body. */
+    const resolve = async (routes: Record<string, unknown>) => {
+      const asked: string[] = [];
+      const fetcher: Fetcher = async (url) => {
+        const path = url.replace("https://api.buildkite.com/v2", "").replace(/\?.*$/, "");
+        asked.push(path);
+        const answer = routes[path];
+        if (answer instanceof Error) throw answer;
+        if (typeof answer === "number") return new Response("{}", { status: answer });
+        return new Response(typeof answer === "string" ? answer : JSON.stringify(answer), { status: 200 });
+      };
+      const outcome = await resolveOrg(new Buildkite(TOKEN, fetcher), {}, "acme-app").catch((e: unknown) => e as HelperError);
+      return { outcome, asked };
+    };
+
+    it("takes the organization from another pipeline's builds when they fill the page", async () => {
+      expect(await resolve({ "/builds": under("acme-org", "acme-other", 30), "/organizations": 403 })).toEqual({
+        outcome: "acme-org",
+        asked: ["/builds"],
+      });
+    });
+
+    it("chooses the organization with this pipeline when the builds name several", async () => {
+      const builds = [...under("example-org", "acme-other", 20), ...under("acme-org", "acme-app", 1)];
+      expect((await resolve({ "/builds": builds })).outcome).toBe("acme-org");
+    });
+
+    it("does not guess between organizations that lack the pipeline, or both have it", async () => {
+      for (const pipeline of ["acme-other", "acme-app"]) {
+        const builds = [...under("example-org", pipeline, 2), ...under("acme-org", pipeline, 2)];
+        for (const organizations of [401, 403, 404, [], [{ slug: "acme-org" }, { slug: "example-org" }]]) {
+          const { outcome } = await resolve({ "/builds": builds, "/organizations": organizations });
+          expect(outcome).toMatchObject({ message: ASK, code: 1 });
+        }
+        expect((await resolve({ "/builds": builds, "/organizations": [{ slug: "acme-org" }] })).outcome).toBe("acme-org");
+      }
+    });
+
+    it("asks /organizations when the token sees no build at all", async () => {
+      expect((await resolve({ "/builds": [], "/organizations": [{ slug: "acme-org" }] })).outcome).toBe("acme-org");
+    });
+
+    it.each([
+      [new Error("getaddrinfo ENOTFOUND"), "Buildkite unreachable: getaddrinfo ENOTFOUND"],
+      [401, "Buildkite 401 on "],
+      [503, "Buildkite 503 on "],
+      ["<html>", "Buildkite unreadable on "],
+    ])("names a failed builds read instead of asking for a setting: %s", async (answer, message) => {
+      const { outcome, asked } = await resolve({ "/builds": answer, "/organizations": [{ slug: "acme-org" }] });
+      expect(outcome).toBeInstanceOf(HelperError);
+      expect(outcome).toMatchObject({ code: 2, message: expect.stringContaining(message) });
+      expect(asked).toEqual(["/builds"]);
+    });
+
+    it("names a failed organizations read too, when that read had to settle it", async () => {
+      const { outcome } = await resolve({ "/builds": [], "/organizations": 502 });
+      expect(outcome).toMatchObject({ code: 2, message: "Buildkite 502 on /organizations" });
+    });
   });
 
   describe("--job — a job's log whatever its state", () => {
