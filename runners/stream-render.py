@@ -172,6 +172,8 @@ class Renderer:
         self.classify = classify
         self.evidence_max = evidence_max
         self.tools: dict[str, str] = {}
+        # The error the latest `result` ended on, as (kind, evidence, at).
+        self.ending: tuple[str, str, str] | None = None
         for path in (final, signals):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("", encoding="utf8")
@@ -305,19 +307,26 @@ class Renderer:
                 self.say(at, "permission denial", evidence)
                 self.signal("permission-denied", evidence, at)
             # The flag, never the words: a turn that worked may well discuss a
-            # login or a usage limit in its final message.
+            # login or a usage limit in its final message. Held until the stream
+            # ends, because one session can print a result, go on, and print a
+            # better one: only the last says how the turn ended.
+            self.ending = None
             if redacted_event.get("is_error") is True:
                 evidence = turn_error_text(redacted_event)
                 # Classified whole: the words that name the kind can sit past the evidence bound.
                 error_kind = self.classify(evidence) or "runner-error"
                 self.say(at, "turn error", f"{error_kind} — {evidence}")
-                self.signal(error_kind, evidence, at, ending=True)
+                self.ending = (error_kind, evidence, at)
             return
 
         if kind == "system":
             self.say(at, "system", str(redacted_event.get("subtype") or "event"))
             return
         self.say(at, "event", str(kind or "unknown"))
+
+    def finish(self) -> None:
+        if self.ending is not None:
+            self.signal(*self.ending, ending=True)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -373,6 +382,7 @@ def main(argv: list[str]) -> int:
         else:
             renderer.persist({"type": "invalid", "value": event}, received_at)
             renderer.say(received_at, "event", "non-object JSON")
+    renderer.finish()
     return 0
 
 

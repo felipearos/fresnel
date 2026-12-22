@@ -531,6 +531,13 @@ describe("redaction keeps every event valid JSON", () => {
       expect(`${out.signals}${out.stdout}`).not.toContain("abcdefghijklmnop");
     });
 
+    it("raises nothing for an error the session went on from", () => {
+      const failed = result({ is_error: true, result: LOGIN, permission_denials: [] });
+      const fine = result({ is_error: false, permission_denials: [] });
+      expect(render([failed, fine]).signals).toBe("");
+      expect(signalsOf(render([fine, failed]))).toHaveLength(1);
+    });
+
     it("leaves a permission denial of the same turn without the ending mark", () => {
       const [denial, error] = signalsOf(render([result({ is_error: true, result: LOGIN })]));
       expect(denial).toMatchObject({ kind: "permission-denied" });

@@ -683,7 +683,8 @@ export function classify(
   const signals: Signal[] = [];
 
   const push = (signal: Signal): void => {
-    if (benign?.test(signal.evidence)) return;
+    // Unless it is what ended the turn: then it is the only evidence there is.
+    if (!signal.ending && benign?.test(signal.evidence)) return;
     // One piece of evidence per kind: a transcript that says "permission
     // denied" forty times is one repair, and forty copies of it in the record
     // buries the OTHER kind that fired once. When a kind was raised on both
@@ -702,7 +703,11 @@ export function classify(
     signals.push(signal);
   };
 
-  for (const signal of input.liveSignals ?? []) {
+  // What ended the turn goes first: it is the evidence a one-line summary
+  // quotes, and the one kept when its kind was also raised earlier.
+  const live = input.liveSignals ?? [];
+  const ending = live.filter((signal) => signal.ending && signal.source !== "tool");
+  for (const signal of [...ending, ...live.filter((candidate) => !ending.includes(candidate))]) {
     const at = signal.at ? Date.parse(signal.at) : Number.NaN;
     const endedAt = input.endedAt ?? Date.now();
     const visibility: "live" | "post-hoc" =
@@ -754,10 +759,15 @@ export function classify(
   // "requires approval" is a denial, and reporting it as `runner-error` would
   // send an operator to read a 900-line transcript for a one-line repair.
   const ranked = order.map((spec) => spec.kind);
-  const best = ranked.find((kind) => {
-    const signal = seen.get(kind);
-    return signal !== undefined && decides(signal);
-  });
+  // The runner naming what ended the turn beats that order: a denial the model
+  // worked around did not kill a turn whose login then expired. An ending with
+  // no name (`runner-error`) decides nothing over a kind that has one.
+  const best =
+    ending.map((signal) => signal.kind).filter((kind) => ranked.includes(kind)).at(-1) ??
+    ranked.find((kind) => {
+      const signal = seen.get(kind);
+      return signal !== undefined && decides(signal);
+    });
   // `runner-error` has no patterns, so it is not in the ranking: raised by the
   // runner itself it says the turn failed, and a clean exit does not unsay it.
   const unnamed = seen.get("runner-error");

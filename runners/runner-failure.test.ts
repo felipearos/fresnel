@@ -208,6 +208,17 @@ describe('classifying a permission denial', () => {
 });
 
 describe('classifying an authentication or API failure', () => {
+  it("knows Claude Code's own words for a login that no longer works", () => {
+    for (const text of [
+      'Failed to authenticate: OAuth token revoked. Log in again.',
+      'Session expired. Please run /login to sign in again.',
+      'Failed to authenticate. API Error: 401 {"type":"error"}',
+      'API Error: 401 {"type":"error"}',
+    ]) {
+      expect(classify({ exitCode: 1, text }, config, bare).kind, text).toBe('authentication');
+    }
+  });
+
   it('separates a missing credential from a provider refusing the call', () => {
     expect(
       classify({ exitCode: 2, text: 'codex: not logged in (run: codex login)' }, config, bare).kind,
@@ -1058,14 +1069,6 @@ describe('the record', () => {
   });
 });
 
-/**
- * The half of the record that exists while a runner is still working.
- *
- * The durable line is written at the stage's exit, which for a review is up to
- * fifteen minutes after the denial that made it worthless. Until then the
- * signal file is the only thing that can answer "what is it doing?" with
- * something other than silence.
- */
 describe('what ended a turn', () => {
   const LOGIN = 'Failed to authenticate: this login reached its time limit. Run `claude auth login` to sign in again';
   const signalFile = (root: string, name: string, ...rows: object[]): string => {
@@ -1104,6 +1107,40 @@ describe('what ended a turn', () => {
     const denial = { kind: 'permission-denied', evidence: 'edit: denied', visibility: 'post-hoc' } as const;
     expect(classify({ exitCode: 0, liveSignals: [error, denial] }, config, bare).kind).toBe('permission-denied');
     expect(classify({ exitCode: 0, liveSignals: [{ ...error, source: 'tool' }] }, config, bare).kind).toBe('none');
+  });
+
+  it('records what ended the turn over a denial it had worked around, and quotes it first', () => {
+    const root = scratchRoot();
+    const path = signalFile(
+      root,
+      'signals.jsonl',
+      { kind: 'permission-denied', evidence: 'permission denied: Bash' },
+      { kind: 'authentication', evidence: LOGIN, ending: true },
+    );
+    const observation = observed(root, 1, path);
+    expect(observation.kind).toBe('authentication');
+    expect(observation.signals.map((signal) => signal.kind)).toEqual(['authentication', 'permission-denied']);
+    expect(pushArgsForObservation(observation)).toContain('credential-expiry');
+  });
+
+  it('keeps a usage limit the kind when the text that ended the turn has no name', () => {
+    const root = scratchRoot();
+    const path = signalFile(
+      root,
+      'signals.jsonl',
+      { kind: 'usage-limit', evidence: 'rate limit rejected: five_hour' },
+      { kind: 'runner-error', evidence: 'come back later', ending: true },
+    );
+    expect(observed(root, 1, path).kind).toBe('usage-limit');
+  });
+
+  it('keeps the evidence of an ending that reads like benign chatter', () => {
+    const root = scratchRoot();
+    const evidence = 'failed to refresh available models: timed out';
+    const path = signalFile(root, 'signals.jsonl', { kind: 'runner-error', evidence, ending: true });
+    for (const exitCode of [0, 1]) {
+      expect(observed(root, exitCode, path)).toMatchObject({ kind: 'runner-error', signals: [{ evidence }] });
+    }
   });
 
   it('answers with the last ending signal, and never with a denial', () => {
@@ -1146,6 +1183,14 @@ describe('what ended a turn', () => {
   });
 });
 
+/**
+ * The half of the record that exists while a runner is still working.
+ *
+ * The durable line is written at the stage's exit, which for a review is up to
+ * fifteen minutes after the denial that made it worthless. Until then the
+ * signal file is the only thing that can answer "what is it doing?" with
+ * something other than silence.
+ */
 describe('a denial raised by a stage that has not ended', () => {
   const writeSignals = (root: string, name: string, kinds: string[]): string => {
     const file = join(root, '.ralph', 'logs', name);

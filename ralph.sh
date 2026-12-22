@@ -4074,8 +4074,8 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
     continue
   fi
   if ! stop_sigil_seen DONE "$final"; then
-    # Still fatal in either mode. A missing sigil means the iteration died for
-    # an unknown reason, and a supervisor that shrugged that off and waited
+    # Still fatal in either mode. A missing sigil means the iteration died, for
+    # the reason in TURN_ERROR or an unknown one, and a supervisor that shrugged that off and waited
     # would restart the same failure until it hit the cap.
     # A spent usage limit is its own event, so a reader can tell it from a
     # lost sigil without parsing the sentence: the notifier pushes it as a
@@ -4090,9 +4090,9 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
       record --event no-sigil --stop failed --detail "$log" \
         --why "iteration ${i} and its recovery ended without a sigil${TURN_ERROR:+ (${TURN_ERROR})}; see ${log}"
     fi
-    # The one place this is worth saying out loud: a missing sigil is the
-    # supervisor admitting it does not know why the turn ended, and the
-    # observation above is the only thing in the run that might.
+    # The one place this is worth saying out loud: with no TURN_ERROR the
+    # supervisor does not know why the turn ended, and what the run recorded
+    # about its other turns and stages is the only thing that might.
     say "       $(bun "${RALPH_HOME}/runners/runner-failure.ts" status --line 2>/dev/null || echo 'runner failures: unavailable')"
     exit 1
   fi
