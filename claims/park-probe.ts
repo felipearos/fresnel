@@ -37,7 +37,8 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
-import { defaultNotify, defaultProbeReader, ghJson, type Notify, parseClearedBy, readProjectRepo, type ProbeReader } from "../loop/backoff";
+import { checkPasses, defaultNotify, defaultProbeReader, ghJson, type Notify, parseClearedBy, readProjectRepo, type ProbeReader } from "../loop/backoff";
+import type { Check } from "../ci/check-reading";
 import { Buildkite, jobsNamed, pipelineFromChecks, resolveOrg, tokenFrom, type Build } from "../ci/bk-log";
 import {
   type ListedPark,
@@ -89,8 +90,7 @@ export interface ParkReader extends ProbeReader {
 
 const sameCheck = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-const passes = (checks: { name: string; state: string }[] | null, name: string): boolean =>
-  checks !== null && checks.some((check) => check.state === "pass" && sameCheck(check.name, name));
+const passes = (checks: Check[] | null, name: string): boolean => checkPasses(checks, (reported) => sameCheck(reported, name));
 
 /**
  * Whether `park`'s condition holds now. `repo` resolves a bare `#n`

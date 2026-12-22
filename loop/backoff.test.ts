@@ -38,7 +38,6 @@ import {
   parseCiKey,
   parseClearedBy,
   parseConfig,
-  parseRestCheck,
   readBlockerFile,
   readProjectRepo,
   readState,
@@ -51,7 +50,8 @@ import {
   type WaitDeps,
 } from './backoff';
 import { readStore, withStore } from '../claims/blocker-store';
-import type { Check, PrSnapshot } from '../ci/pr-wait';
+import type { Check } from '../ci/check-reading';
+import type { PrSnapshot } from '../ci/pr-wait';
 import { NOTIFICATION_KINDS } from './push-notification';
 import { subprocessSuite } from '../test-support/test-timeouts';
 
@@ -1145,6 +1145,13 @@ describe('the clear probe for a shared blocker (#431)', () => {
       expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: 12, prFailing: true })).toBe(false);
     });
 
+    it.each(['fail', 'pending', 'skip'] as const)('does not clear when the check both passed and is %s', async (state) => {
+      for (const states of [['pass', state], [state, 'pass']] as const) {
+        const fake = reader({ prChecks: async () => states.map((each) => check('buildkite/loggd', each)) });
+        expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: 12, prFailing: true })).toBe(false);
+      }
+    });
+
     it('does not clear when the key’s check is absent, even with another check green', async () => {
       const fake = reader({ prChecks: async () => [check('vercel', 'pass')] });
       expect(await clearedProbe(fake, 'o/r')({ ...view(), key: KEY, pr: 12, prFailing: true })).toBe(false);
@@ -1204,32 +1211,20 @@ describe('the clear probe for a shared blocker (#431)', () => {
     });
   });
 
-  describe('parseRestCheck', () => {
-    it.each([
-      [{ name: 'unit', status: 'completed', conclusion: 'success', html_url: 'https://x/1' }, { name: 'unit', state: 'pass', url: 'https://x/1' }],
-      [{ name: 'unit', status: 'completed', conclusion: 'failure', details_url: 'https://x/2' }, { name: 'unit', state: 'fail', url: 'https://x/2' }],
-      [{ name: 'unit', status: 'in_progress', conclusion: null }, { name: 'unit', state: 'pending', url: null }],
-      [{ name: 'unit', status: 'completed', conclusion: 'skipped' }, { name: 'unit', state: 'skip', url: null }],
-      [{ context: 'buildkite/loggd', state: 'success', target_url: 'https://bk/1' }, { name: 'buildkite/loggd', state: 'pass', url: 'https://bk/1' }],
-      [{ context: 'buildkite/loggd', state: 'failure' }, { name: 'buildkite/loggd', state: 'fail', url: null }],
-      [{ context: 'buildkite/loggd', state: 'pending' }, { name: 'buildkite/loggd', state: 'pending', url: null }],
-    ])('maps the lowercase REST entry %j', (raw, expected) => {
-      expect(parseRestCheck(raw)).toEqual(expected);
-    });
-
-    it('reads garbage as null', () => {
-      for (const raw of [null, undefined, 'unit', 7, {}, { status: 'completed' }, { context: '' }]) {
-        expect(parseRestCheck(raw)).toBeNull();
-      }
-    });
-  });
-
   describe('the base head', () => {
     const red = { baseSha: 'aaa', baseFailing: true };
 
     it('clears when the base was red and a new head passes the key’s check', async () => {
       const fake = reader({ baseChecks: async () => ({ sha: 'bbb', checks: [check('buildkite/loggd', 'pass')] }) });
       expect(await clearedProbe(fake, 'o/r')({ ...view(red), key: KEY, pr: null, prFailing: false })).toBe(true);
+    });
+
+    it.each(['fail', 'pending', 'skip'] as const)('does not clear when the check both passed and is %s on the new head', async (state) => {
+      for (const states of [['pass', state], [state, 'pass']] as const) {
+        const checks = states.map((each) => check('buildkite/loggd', each));
+        const fake = reader({ baseChecks: async () => ({ sha: 'bbb', checks }) });
+        expect(await clearedProbe(fake, 'o/r')({ ...view(red), key: KEY, pr: null, prFailing: false })).toBe(false);
+      }
     });
 
     it('does not clear on a new green head when the base was never red', async () => {
@@ -1317,7 +1312,7 @@ describe('the default base-branch lookup', () => {
   const KEY = 'ci:buildkite/loggd:production-migrations';
   const SHA = 'c0ffee1234';
   // `git` and `gh` are stubs on the PATH of the env passed in: no network, no repo.
-  const stubbed = (body: { runs?: unknown[]; statuses?: unknown[]; ghExit?: number }) => {
+  const stubbed = (body: { runs?: unknown[]; statuses?: unknown[]; runsTotal?: number; statusTotal?: number; ghExit?: number }) => {
     const cwd = join(dir, `project-${++n}`);
     const bin = join(cwd, 'bin');
     mkdirSync(join(cwd, '.ralph'), { recursive: true });
@@ -1332,8 +1327,8 @@ describe('the default base-branch lookup', () => {
         `echo "$*" >> '${calls}'`,
         `[ ${body.ghExit ?? 0} -eq 0 ] || exit ${body.ghExit}`,
         'case "$2" in',
-        `  */check-runs*) echo '${JSON.stringify({ check_runs: body.runs ?? [] })}' ;;`,
-        `  */status) echo '${JSON.stringify({ statuses: body.statuses ?? [] })}' ;;`,
+        `  */check-runs*) echo '${JSON.stringify({ check_runs: body.runs ?? [], total_count: body.runsTotal })}' ;;`,
+        `  */status[?]per_page=100) echo '${JSON.stringify({ statuses: body.statuses ?? [], total_count: body.statusTotal })}' ;;`,
         '  *) exit 3 ;;',
         'esac',
         '',
@@ -1349,7 +1344,7 @@ describe('the default base-branch lookup', () => {
     const { lookup, calls } = stubbed(status('failure'));
     expect(await lookup(KEY)).toEqual({ baseSha: SHA, baseFailing: true });
     expect(readFileSync(calls, 'utf8')).toBe(
-      `api repos/o/r/commits/${SHA}/check-runs?per_page=100\napi repos/o/r/commits/${SHA}/status\n`,
+      `api repos/o/r/commits/${SHA}/check-runs?per_page=100\napi repos/o/r/commits/${SHA}/status?per_page=100\n`,
     );
   });
 
@@ -1362,6 +1357,19 @@ describe('the default base-branch lookup', () => {
   it('matches a check run by name case-insensitively', async () => {
     const runs = [{ name: 'Buildkite/Loggd', status: 'completed', conclusion: 'failure' }];
     expect(await stubbed({ runs }).lookup(KEY)).toEqual({ baseSha: SHA, baseFailing: true });
+  });
+
+  it.each(['failure', 'FAILURE'])('records a check that ended %s as failing, run or status', async (ended) => {
+    const runs = [{ name: 'buildkite/loggd', status: ended === 'FAILURE' ? 'COMPLETED' : 'completed', conclusion: ended }];
+    expect(await stubbed({ runs }).lookup(KEY)).toEqual({ baseSha: SHA, baseFailing: true });
+    expect(await stubbed(status(ended)).lookup(KEY)).toEqual({ baseSha: SHA, baseFailing: true });
+  });
+
+  it('takes a failure from a page that leaves checks out, but no pass', async () => {
+    for (const total of [{ runsTotal: 101 }, { statusTotal: 101 }]) {
+      expect(await stubbed({ ...status('failure'), ...total }).lookup(KEY)).toEqual({ baseSha: SHA, baseFailing: true });
+      expect(await stubbed({ ...status('success'), ...total }).lookup(KEY)).toEqual({ baseSha: SHA, baseFailing: null });
+    }
   });
 
   it('records only the sha for a ref key, without asking gh', async () => {
@@ -1556,9 +1564,10 @@ describe('the default clear-probe reader', () => {
   let n = 0;
   const SHA = 'c0ffee1234';
   // `git` and `gh` are stubs on the PATH of the env passed in: no network, no repo.
-  const stubbed = (body: { runs?: unknown[]; statuses?: unknown[]; pull?: unknown; issue?: unknown; ghExit?: number }) => {
+  const stubbed = (body: { runs?: unknown[]; statuses?: unknown[]; runsTotal?: number; statusTotal?: number; prView?: unknown; graphqlLimited?: boolean; pull?: unknown; issue?: unknown; ghExit?: number }) => {
     const cwd = join(dir, `project-${++n}`);
     const bin = join(cwd, 'bin');
+    const calls = join(cwd, 'gh-calls.log');
     mkdirSync(join(cwd, '.ralph'), { recursive: true });
     mkdirSync(bin);
     writeFileSync(join(cwd, '.ralph/config.json'), JSON.stringify({ repo: 'o/r' }));
@@ -1568,10 +1577,12 @@ describe('the default clear-probe reader', () => {
       join(bin, 'gh'),
       [
         '#!/bin/sh',
+        `echo "$*" >> '${calls}'`,
         `[ ${body.ghExit ?? 0} -eq 0 ] || exit ${body.ghExit}`,
         'case "$2" in',
-        `  */check-runs*) echo '${JSON.stringify({ check_runs: body.runs ?? [] })}' ;;`,
-        `  */status) echo '${JSON.stringify({ statuses: body.statuses ?? [] })}' ;;`,
+        body.graphqlLimited ? "  view) echo 'API rate limit exceeded' >&2; exit 1 ;;" : `  view) echo '${JSON.stringify(body.prView ?? {})}' ;;`,
+        `  */check-runs*) echo '${JSON.stringify({ check_runs: body.runs ?? [], total_count: body.runsTotal })}' ;;`,
+        `  */status[?]per_page=100) echo '${JSON.stringify({ statuses: body.statuses ?? [], total_count: body.statusTotal })}' ;;`,
         `  */pulls/*) echo '${JSON.stringify(body.pull ?? {})}' ;;`,
         `  */issues/*) echo '${JSON.stringify(body.issue ?? {})}' ;;`,
         `  */commits/main) echo '${JSON.stringify({ sha: SHA })}' ;;`,
@@ -1581,7 +1592,7 @@ describe('the default clear-probe reader', () => {
       ].join('\n'),
       { mode: 0o755 },
     );
-    return defaultProbeReader({ PATH: `${bin}:${process.env.PATH}` }, cwd);
+    return { ...defaultProbeReader({ PATH: `${bin}:${process.env.PATH}` }, cwd), calls };
   };
 
   it('reads the base head from both REST endpoints in their lower-case spellings', async () => {
@@ -1596,6 +1607,37 @@ describe('the default clear-probe reader', () => {
         { name: 'vercel', state: 'fail', url: null },
       ],
     });
+  });
+
+  it('spends three gh calls on the base head', async () => {
+    const reader = stubbed({});
+    expect(await reader.baseChecks()).toEqual({ sha: SHA, checks: [] });
+    expect(readFileSync(reader.calls, 'utf8').trim().split('\n')).toEqual([
+      'api repos/o/r/commits/main',
+      `api repos/o/r/commits/${SHA}/check-runs?per_page=100`,
+      `api repos/o/r/commits/${SHA}/status?per_page=100`,
+    ]);
+  });
+
+  it('answers null when GitHub shows only part of the base head’s checks', async () => {
+    const statuses = [{ context: 'buildkite/loggd', state: 'success' }];
+    expect(await stubbed({ statuses, runsTotal: 101 }).baseChecks()).toBeNull();
+    expect(await stubbed({ statuses, statusTotal: 101 }).baseChecks()).toBeNull();
+    expect(await stubbed({ statuses, runsTotal: 0, statusTotal: 1 }).baseChecks()).toMatchObject({ sha: SHA });
+  });
+
+  it('reads the PR’s checks through the gh of the env it was given, in one call', async () => {
+    const statusCheckRollup = [{ __typename: 'StatusContext', context: 'buildkite/loggd', state: 'SUCCESS' }];
+    const reader = stubbed({ prView: { state: 'OPEN', labels: [], headRefOid: SHA, statusCheckRollup } });
+    expect(await reader.prChecks(12)).toEqual([{ name: 'buildkite/loggd', state: 'pass', url: null }]);
+    expect(readFileSync(reader.calls, 'utf8').trim().split('\n')).toHaveLength(1);
+  });
+
+  it('answers null when the REST fallback shows only part of the PR’s checks', async () => {
+    const pull = { state: 'open', labels: [], head: { sha: SHA } };
+    const statuses = [{ context: 'buildkite/loggd', state: 'success' }];
+    expect(await stubbed({ graphqlLimited: true, pull, statuses }).prChecks(12)).toHaveLength(1);
+    expect(await stubbed({ graphqlLimited: true, pull, statuses, statusTotal: 101 }).prChecks(12)).toBeNull();
   });
 
   it('maps a referenced PR to merged, closed or open', async () => {

@@ -30,6 +30,7 @@ import {
   promote,
   prune,
   readCi,
+  CI_READ_GH_CALLS,
   readStore,
   requiredChecksFrom,
   releaseLease,
@@ -697,7 +698,7 @@ describe('the other supervisors', () => {
 
 describe('reading CI', () => {
   const gh = (answers: Record<string, string | null>) => (args: string[]) => {
-    const key = args[0] === 'pr' ? 'prs' : args[1]!.endsWith('/status') ? 'status' : 'runs';
+    const key = args[0] === 'pr' ? 'prs' : args[1]!.includes('/status?') ? 'status' : 'runs';
     const out = answers[key];
     return out === null ? { ok: false, out: '' } : { ok: true, out: out ?? '' };
   };
@@ -717,6 +718,46 @@ describe('reading CI', () => {
     const status = '{"statuses":[{"context":"buildkite/loggd","state":"pending"}]}';
     expect(readCi('o/r', 'main', ['buildkite/loggd'], gh({ prs: '[]', runs: quiet.runs, status }))).toMatchObject({ busy: true, detail: /main buildkite/ });
     expect(readCi('o/r', 'main', [], gh({ prs: null }))).toMatchObject({ busy: true });
+    for (const broken of [{ runs: null }, { status: null }, { runs: 'not json' }, { status: '{}' }]) {
+      expect(readCi('o/r', 'main', [], gh({ prs: '[]', ...quiet, ...broken }))).toEqual({ busy: true, detail: "could not read main's checks" });
+    }
+  });
+
+  it('counts a check that failed and is running again', () => {
+    const runs = JSON.stringify({ check_runs: [
+      { name: 'test', status: 'completed', conclusion: 'failure' },
+      { name: 'test', status: 'in_progress', conclusion: null },
+    ] });
+    expect(readCi('o/r', 'main', ['test'], gh({ prs: '[]', ...quiet, runs }))).toEqual({ busy: true, detail: 'pending: main test' });
+  });
+
+  it('is busy when GitHub shows only part of the base branch’s checks', () => {
+    const detail = "GitHub showed only part of main's checks";
+    const runs = '{"check_runs":[],"total_count":101}';
+    const status = '{"statuses":[],"total_count":101}';
+    expect(readCi('o/r', 'main', [], gh({ prs: '[]', ...quiet, runs }))).toEqual({ busy: true, detail });
+    expect(readCi('o/r', 'main', [], gh({ prs: '[]', ...quiet, status }))).toEqual({ busy: true, detail });
+  });
+
+  it('is busy on a pull request with as many checks as the list can show', () => {
+    const rollup = (length: number) =>
+      JSON.stringify([{ number: 1810, statusCheckRollup: Array.from({ length }, (_, i) => ({ name: `job ${i}`, status: 'COMPLETED', conclusion: 'SUCCESS' })) }]);
+    expect(readCi('o/r', 'main', [], gh({ prs: rollup(100), ...quiet }))).toEqual({ busy: true, detail: "GitHub may have shown only part of #1810's checks" });
+    expect(readCi('o/r', 'main', [], gh({ prs: rollup(99), ...quiet }))).toMatchObject({ busy: false });
+  });
+
+  it('is busy, and does not throw, on a pull request list of another shape', () => {
+    for (const prs of ['{"message":"moved"}', 'null', '[null]', '[{"number":1,"statusCheckRollup":{}}]']) {
+      expect(readCi('o/r', 'main', [], gh({ prs, ...quiet }))).toEqual({ busy: true, detail: 'unreadable pull request list' });
+    }
+  });
+
+  it('costs the gh calls a caller on a budget reserves', () => {
+    const calls: string[][] = [];
+    const answer = gh({ prs: '[]', ...quiet });
+    readCi('o/r', 'main', [], (args) => (calls.push(args), answer(args)));
+    expect(calls).toHaveLength(3);
+    expect(CI_READ_GH_CALLS).toBe(3);
   });
 });
 

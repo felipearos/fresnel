@@ -126,8 +126,8 @@ export interface ActionsRun {
 
 /**
  * The conclusions that make a job red. `cancelled` counts: a fail-fast matrix
- * cancels a failing job's siblings, a run's check shows red for it (pr-wait's
- * FAILED_CONCLUSIONS has CANCELLED too), and GitHub's `rerun-failed-jobs`
+ * cancels a failing job's siblings, a run's check shows red for it
+ * (`ci/check-reading.ts` counts CANCELLED as failed too), and GitHub's `rerun-failed-jobs`
  * re-runs cancelled jobs. `action_required` counts too — pr-wait reads its
  * check as failed, so the digest must list the job a session is stuck on —
  * but a re-run cannot clear it (RERUNNABLE_CONCLUSIONS).
