@@ -67,7 +67,15 @@ function seedRun(project: string, options: { analysis?: boolean; set?: boolean }
 
 const OVERLAY_ANSWER = JSON.stringify({ kind: "prompt-overlay", content: { files: { "prompts/coder.md": "Run the tests." } }, rationale: "c1 failed untested.\nMore detail.", answers: [0] });
 
-const MODELS = JSON.parse(readFileSync(join(dirname(import.meta.dirname), "models/models.json"), "utf8")) as Record<string, unknown>;
+const CHECKED_IN = JSON.parse(readFileSync(join(dirname(import.meta.dirname), "models/models.json"), "utf8")) as Record<string, unknown>;
+
+/** The checked-in lineup, with two review stages on another runner whatever it names today: the runner moves below need one to leave. */
+const OPENCODE_STAGE = { runner: "opencode", model: "opencode-go/example", fallback: ["opus"] };
+const CHECKED_IN_DEFAULT = CHECKED_IN.default as { review: Record<string, unknown> };
+const MODELS: Record<string, unknown> = {
+  ...CHECKED_IN,
+  default: { ...CHECKED_IN_DEFAULT, review: { ...CHECKED_IN_DEFAULT.review, standards: OPENCODE_STAGE, spec: OPENCODE_STAGE } },
+};
 
 function fakeDeps(answer: string | { ok: false; reason: string }, over: Partial<EvalsImproveDeps> = {}) {
   const out: string[] = [];
