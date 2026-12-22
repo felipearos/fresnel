@@ -238,6 +238,13 @@ If the done label is absent, resume step 7's post-merge cleanup before detaching
    labelled `migration-applied` first: the operator applied its migration by
    hand and readied it, so production stays ahead of the base branch until it
    merges. The supervisor's gate picks the same one.
+<!-- ralph:if MERGE_HANDOFF -->
+   An open PR of this loop carrying `merge-handoff` was handed to the merge
+   queue (step 6) and is not yours any more, whatever its checks say: the
+   harness watches it, and takes the label off if it ever gives it back to you.
+   Leave the PR, its branch and its ticket alone. A clean checkout still on its
+   branch is finished work: run `git switch --detach "origin/$RALPH_BASE_BRANCH"`.
+<!-- ralph:endif MERGE_HANDOFF -->
    The rule runs both ways: a PR stamped by THIS loop that carries another
    loop's `-wip` label was adopted by that loop while this one was down. It is
    that loop's work now. Leave the PR and its branch alone, say so in the
@@ -248,6 +255,10 @@ If the done label is absent, resume step 7's post-merge cleanup before detaching
    with `<ralph>AWAIT_PR <pr> ci</ralph>` the same way, rather than polling. If
    it carries `dequeued`, read the queue's comment on it before touching
    anything.
+<!-- ralph:if MERGE_HANDOFF -->
+   On this project a `queued` PR is handed over first (step 6's `handoff`
+   command); the merge wait is for the one that command refuses.
+<!-- ralph:endif MERGE_HANDOFF -->
 
    If the PR is ready but something outside the repository stops it moving —
    the CI or deploy provider is down or blocking deployments, the merge queue
@@ -1009,6 +1020,31 @@ Once the gates are green, `verify` is done: write
 
      {{PROJECT_PROMPT_ENQUEUE}}{{RALPH_MERGE_ENQUEUE}}
 
+<!-- ralph:if MERGE_HANDOFF -->
+     **Then hand the PR over instead of waiting for the merge.** On this
+     project the harness looks after an enqueued PR until it merges, closes the
+     ticket then, and you go on to the next one. If the PR already carries
+     `queued`, skip the enqueue and hand it over just the same:
+
+     ```bash
+     bun "$RALPH_HOME/claims/merge-handoff.ts" handoff <pr> --issue <n>
+     ```
+
+     When a learning §0 printed names this ticket in its **Fix** line and this
+     PR closes it, add `--retire <slug>:project` or `--retire <slug>:harness`
+     (step 7's last part), and it is retired after the merge.
+
+     - **Exit 0**: the PR is handed over and the claim is released. Do not push
+       to the branch again, and skip the merge wait and all of step 7. Comment
+       the token footer on the PR (`"$RALPH_HOME/usage/usage.py" --step "handed
+       off #<n>" --md`, §5.3), run `git fetch origin && git switch --detach
+       "origin/$RALPH_BASE_BRANCH"`, journal the outcome as handed off (§6)
+       and end with `<ralph>DONE</ralph>`.
+     - **Anything else**: it was not handed over, and the line it printed says
+       why. Do not retry it. Go on with the merge wait below, which is what
+       every reason comes to.
+
+<!-- ralph:endif MERGE_HANDOFF -->
      Then hand the queue wait back exactly as §5.4 hands back CI: update the
      handoff note and end with `<ralph>AWAIT_PR <pr> merge</ralph>`. If the
      PR already carries `queued`, a previous session enqueued it: skip the

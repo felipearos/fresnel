@@ -8,7 +8,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { scratchWorktree, type Run, runSupervisor, gateCalls, parkAtStart, gateAnswer, workAnswer } from './test-support/test-ralph-fixture';
+import { FIXTURE_CONFIG, scratchWorktree, type Run, runSupervisor, gateCalls, parkAtStart, gateAnswer, workAnswer } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');
@@ -224,6 +224,41 @@ describe('the park sweep before the gate', () => {
     expect(claudeTurns(run.argv)).toHaveLength(2);
     const log = readFileSync(join(work.root, '.ralph', 'logs', run.supervisorLogs[0]!), 'utf8');
     expect(log).toMatch(/the park sweep exited \d+; going on to the gate\./);
+  });
+
+  it('sweeps the merge hand-offs after it, only on a project that hands off, and whatever that sweep says', () => {
+    const handOffs = (argv: string[]): number[] => argv.flatMap((l, at) => (l === 'ralph/claims/merge-handoff.ts sweep' ? [at] : []));
+    expect(handOffs(runSupervisor(scratchWorktree(), ['1']).argv)).toEqual([]);
+
+    const work = scratchWorktree();
+    const path = join(work.root, '.ralph', 'config.json');
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), mergeHandoff: {} }));
+    const run = runSupervisor(work, ['1'], { FAKE_HANDOFF_SWEEP_STATUS: '3' });
+    expect(run.status).toBe(0);
+    expect(handOffs(run.argv)).toHaveLength(1);
+    expect(handOffs(run.argv)[0]).toBeGreaterThan(run.argv.indexOf('ralph/claims/park-probe.ts sweep'));
+    expect(handOffs(run.argv)[0]).toBeLessThan(run.argv.indexOf('ralph/frontier/frontier-gate.ts --once --claim'));
+    expect(claudeTurns(run.argv)).toHaveLength(1);
+    expect(readFileSync(join(work.root, '.ralph', 'logs', run.supervisorLogs[0]!), 'utf8')).toMatch(/hand-off sweep exited 3; going on to the gate\./);
+  });
+
+  it('goes by the config of the checkout it fast-forwards to, which its prompt is rendered from, on the first start', () => {
+    const handOffs = (argv: string[]): number => argv.filter((l) => l === 'ralph/claims/merge-handoff.ts sweep').length;
+    const start = (before: object, base: object | null) => {
+      const work = scratchWorktree();
+      writeFileSync(join(work.root, '.ralph', 'config.json'), JSON.stringify({ ...FIXTURE_CONFIG, ...before }));
+      const run = runSupervisor(work, ['1'], {
+        FAKE_HEAD: 'old111', FAKE_MAIN: 'new222',
+        ...(base === null ? {} : { FAKE_BASE_CONFIG: JSON.stringify({ ...FIXTURE_CONFIG, ...base }) }),
+      });
+      expect(run.status).toBe(0);
+      expect(run.argv).toContain('git checkout --detach origin/main --quiet');
+      return handOffs(run.argv);
+    };
+    expect(start({}, { mergeHandoff: {} })).toBe(1);
+    expect(start({ mergeHandoff: {} }, {})).toBe(0);
+    expect(start({ mergeHandoff: {} }, null)).toBe(1);
+    expect(start({}, { displayName: 'Other' })).toBe(0);
   });
 
   it('asks the blocking gate to sweep before its polls too, and only that gate', () => {
