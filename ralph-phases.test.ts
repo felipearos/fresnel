@@ -453,6 +453,22 @@ describe('phase control', () => {
     expect(records(run).at(-1)).toContain('--event control-stop --stop failed --phase verify');
   });
 
+  it('stays held at a boundary through polls that fail, and resumes only on an answer (#778)', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      FAKE_SIGIL_SEQUENCE: '<ralph>PHASE review 612</ralph>|<ralph>DONE</ralph>',
+      FAKE_PHASE_HOLDS: '1',
+      FAKE_PHASE_FAILS: '2',
+      RALPH_CONTROL_POLL_SECONDS: '1',
+    });
+    expect(run.status, run.stdout).toBe(0);
+    expect(phasePolls(run)).toHaveLength(4);
+    expect(run.stdout).toContain('a poll of its controls failed (exit 137, no error output); still held');
+    expect(turns(run)).toHaveLength(2);
+    // The next turn starts only after the last poll, the one that answered.
+    const lastPoll = run.argv.map((line) => line.includes('controls.ts poll') && line.includes('--phase')).lastIndexOf(true);
+    expect(run.argv.map((line) => line.startsWith('claude argv=')).lastIndexOf(true)).toBeGreaterThan(lastPoll);
+  });
+
   it('resumes the session as before when the channel cannot answer at a boundary', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], {
       FAKE_SIGIL_SEQUENCE: '<ralph>PHASE implement 612</ralph>|<ralph>DONE</ralph>',

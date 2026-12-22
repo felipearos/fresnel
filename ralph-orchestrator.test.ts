@@ -522,6 +522,100 @@ describe('the control channel', () => {
 
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('iteration cap (1) reached');
+    expect(polls(run)).toHaveLength(1);
+    expect(run.argv.some((line) => line.includes('--kind control-blind'))).toBe(false);
+  });
+
+  /** What a failed poll must not cause: a release, on the pane or the record. */
+  const resumes = (run: Run): string[] => run.argv.filter((line) => line.includes('loop-state.ts record --event control-resume'));
+  const blindAlerts = (run: Run): string[] =>
+    run.argv.filter((line) => line.includes('push-notification.ts push --kind control-blind'));
+
+  it.each([
+    ['an operator', 'hold\tpause\tan operator paused this loop', '1'],
+    ['an approval', 'hold\tapproval\tship it?', '137'],
+    ['its sleeping project', 'hold\tsleep\tthe project is asleep', '1'],
+    // An empty controls.ts, mid-update, exits 0 and says nothing.
+    ['an operator, and the poll exits 0 without a verdict', 'hold\tpause\tan operator paused this loop', '0'],
+  ])('keeps a loop held by %s when polls fail, until one answers (#778)', (_who, line, status) => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+      FAKE_CONTROL_HOLDS: '1',
+      FAKE_CONTROL_HOLD_LINE: line,
+      FAKE_CONTROL_FAILS: '2',
+      FAKE_CONTROL_FAIL_STATUS: status,
+      RALPH_CONTROL_POLL_SECONDS: '1',
+    });
+
+    expect(run.status, run.stdout).toBe(0);
+    // One hold, two failures, and the answer that released it.
+    expect(polls(run)).toHaveLength(4);
+    expect(run.stdout).toContain('a poll of its controls failed (controls: ENOSPC: no space left on device); still held');
+    // The release is the answer's, recorded once, after the last poll.
+    expect(resumes(run)).toHaveLength(1);
+    const released = run.argv.findIndex((entry) => entry.includes('--event control-resume'));
+    expect(released).toBeGreaterThan(run.argv.map((entry) => entry.includes('controls.ts poll')).lastIndexOf(true));
+    // Two failures are nowhere near ten minutes.
+    expect(blindAlerts(run)).toHaveLength(0);
+  });
+
+  it('stops a held loop on the stop that follows a failed poll, recording no resume (#778)', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      FAKE_CONTROL_HOLDS: '1',
+      FAKE_CONTROL_FAILS: '1',
+      FAKE_CONTROL_STATUS: '20',
+      FAKE_CONTROL_VERDICT: 'stop\tblocked\tan operator stopped this loop',
+      RALPH_CONTROL_POLL_SECONDS: '1',
+    });
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('stopped by an operator — an operator stopped this loop');
+    expect(resumes(run)).toHaveLength(0);
+  });
+
+  it('alerts once per run of failed polls, naming the loop and the error; an answer ends the episode (#778)', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+      FAKE_CONTROL_HOLDS: '1',
+      FAKE_CONTROL_FAILS: '3',
+      FAKE_CONTROL_HOLD_AGAIN: '1',
+      FAKE_CONTROL_FAILS_AGAIN: '2',
+      RALPH_CONTROL_POLL_SECONDS: '1',
+      RALPH_CONTROL_BLIND_ALERT_SECONDS: '0',
+    });
+
+    expect(run.status, run.stdout).toBe(0);
+    const alerts = blindAlerts(run);
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toContain('--subject ralph is held and cannot read its controls');
+    expect(alerts[0]).toContain('controls: ENOSPC: no space left on device');
+    expect(alerts[0]).toContain('--priority high');
+    expect(run.stdout).toContain('its controls can be read again; still held');
+    // The same hold throughout: recorded once, released once.
+    expect(run.argv.filter((line) => line.includes('loop-state.ts record --event control-hold'))).toHaveLength(1);
+    expect(resumes(run)).toHaveLength(1);
+  });
+
+  it('tries the alert again at the next poll when it reached nobody, and not after it did (#778)', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+      FAKE_CONTROL_HOLDS: '1',
+      FAKE_CONTROL_FAILS: '4',
+      FAKE_PUSH_MISSES: '2',
+      RALPH_CONTROL_POLL_SECONDS: '1',
+      RALPH_CONTROL_BLIND_ALERT_SECONDS: '0',
+    });
+
+    expect(run.status, run.stdout).toBe(0);
+    // Missed twice, raised on the third, and the fourth failed poll says nothing.
+    expect(blindAlerts(run)).toHaveLength(3);
+    expect(run.stdout.match(/the operator is notified, and the loop stays held/g)).toHaveLength(1);
+  });
+
+  it('refuses an alert threshold it cannot read', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], { RALPH_CONTROL_BLIND_ALERT_SECONDS: 'later' });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('RALPH_CONTROL_BLIND_ALERT_SECONDS must be a non-negative integer');
   });
 });
 

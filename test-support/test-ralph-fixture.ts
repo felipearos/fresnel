@@ -511,6 +511,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
   const viewCountFile = join(root, 'tracker-view.count');
   const controlOnceFile = join(root, 'control.once');
   const controlPollsFile = join(root, 'control.polls');
+  const controlFailsFile = join(root, 'control.fails');
+  const pushMissesFile = join(root, 'push.misses');
   const phaseHoldsFile = join(root, 'phase-control.holds');
   const phaseRetryFile = join(root, 'phase-control.retried');
   const leaseProbes = join(root, 'lease-probes');
@@ -1044,6 +1046,18 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // The real sleep reader, which `control_pending` asks once a marker is there.
     '  *project-sleep.ts)',
     `    exec ${JSON.stringify(REAL_BUN)} ${JSON.stringify(join(HARNESS, 'loop/project-sleep.ts'))} "\${@:2}" ;;`,
+    // An alert whose sender asks whether it was raised. FAKE_PUSH_MISSES=<n>:
+    // the first n reach nobody, and exit 0 all the same, as the real one does.
+    '  *push-notification.ts)',
+    '    if [[ " $* " == *" --sole-sender "* ]]; then',
+    `      missed=$(cat ${JSON.stringify(pushMissesFile)} 2>/dev/null || echo 0)`,
+    '      if [ "$missed" -lt "${FAKE_PUSH_MISSES:-0}" ]; then',
+    `        printf '%s' "$((missed + 1))" > ${JSON.stringify(pushMissesFile)}`,
+    '      else',
+    '        echo raised',
+    '      fi',
+    '    fi',
+    '    exit 0 ;;',
     '  *controls.ts)',
     // REAL_CONTROLS runs the real channel on the worktree's own inbox, for the
     // cases that need its rules and the supervisor's together. With
@@ -1083,6 +1097,14 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '          exit 10',
     '        fi',
     '      fi',
+    // FAKE_PHASE_FAILS=<n>: the n phase polls after those holds fail.
+    '      if [ -n "${FAKE_PHASE_FAILS:-}" ]; then',
+    `        failed=$(cat ${JSON.stringify(controlFailsFile)} 2>/dev/null || echo 0)`,
+    '        if [ "$failed" -lt "$FAKE_PHASE_FAILS" ]; then',
+    `          printf '%s' "$((failed + 1))" > ${JSON.stringify(controlFailsFile)}`,
+    '          exit 137',
+    '        fi',
+    '      fi',
     '      [ -n "${FAKE_PHASE_STOP:-}" ] && { printf \'%s\\n\' "stop\t${FAKE_PHASE_STOP}\tstop before it opens a PR"; exit 20; }',
     '      [ -n "${FAKE_PHASE_STATUS:-}" ] && { echo "controls: broken"; exit "$FAKE_PHASE_STATUS"; }',
     `      if [ -n "\${FAKE_PHASE_RETRY:-}" ] && [[ " $* " == *" --after \${FAKE_PHASE_RETRY} "* ]] && [ ! -f ${JSON.stringify(phaseRetryFile)} ]; then`,
@@ -1099,6 +1121,24 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     `        printf '%s' "$((held + 1))" > ${JSON.stringify(controlOnceFile)}`,
     '        printf \'%s\\n\' "${FAKE_CONTROL_HOLD_LINE:-hold\thold\tan operator paused this loop}"',
     '        exit 10',
+    '      fi',
+    '    fi',
+    // FAKE_CONTROL_FAILS=<n>: once the holds are spent, the next n polls fail
+    // with FAKE_CONTROL_FAIL_STATUS (1) and no verdict, as a crashed poll does.
+    // FAKE_CONTROL_HOLD_AGAIN=<n> then holds n polls more, and
+    // FAKE_CONTROL_FAILS_AGAIN=<n> fails n after those: a second episode.
+    '    if [ -n "${FAKE_CONTROL_FAILS:-}" ]; then',
+    `      failed=$(cat ${JSON.stringify(controlFailsFile)} 2>/dev/null || echo 0)`,
+    '      again=$(( FAKE_CONTROL_FAILS + ${FAKE_CONTROL_HOLD_AGAIN:-0} ))',
+    '      if [ "$failed" -lt "$(( again + ${FAKE_CONTROL_FAILS_AGAIN:-0} ))" ]; then',
+    `        printf '%s' "$((failed + 1))" > ${JSON.stringify(controlFailsFile)}`,
+    '        if [ "$failed" -ge "$FAKE_CONTROL_FAILS" ] && [ "$failed" -lt "$again" ]; then',
+    '          printf \'%s\\n\' "${FAKE_CONTROL_HOLD_LINE:-hold\thold\tan operator paused this loop}"',
+    '          exit 10',
+    '        fi',
+    // Bun prints the source around a syntax error before the line naming it.
+    '        printf \'%s\\n\' "12 | const root = ;" "controls: ENOSPC: no space left on device" >&2',
+    '        exit "${FAKE_CONTROL_FAIL_STATUS:-1}"',
     '      fi',
     '    fi',
     // FAKE_CONTROL_STOP_FROM=<n>: polls before the n-th continue, and the

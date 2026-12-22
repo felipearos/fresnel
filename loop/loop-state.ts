@@ -64,6 +64,7 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -1328,8 +1329,15 @@ export function writeState(path: string, state: LoopState): void {
 export function writeJsonAtomically(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(temp, path);
+  try {
+    writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
+    renameSync(temp, path);
+  } catch (error) {
+    // Each writer is a process of its own, so a full disk would collect one
+    // partial file per try: a held loop tries every few seconds (#778).
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 /**

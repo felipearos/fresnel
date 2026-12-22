@@ -699,7 +699,7 @@ function feedOf(spec: LoopSpec, minutesAgo: (minutes: number) => string, ahead: 
       rows.push(alert(520, "cap-reached", "kai reached its 20 iterations", "the run's iteration cap; start it again for another 20.", "normal", null), alert(520, "run-finished", "kai's run ended: completed", "20 iterations, 17 merged, 3 handed off.", "normal", null, slack));
       break;
     case "lux":
-      rows.push(alert(64, "control-stop", "lux was stopped now", "Stop now from the dashboard: it was rewriting a file the migration owns", "high", 4109));
+      rows.push(alert(64, "control-stop", "lux was stopped now", "Stop now from the dashboard: it was rewriting a file the migration owns", "high", 4109), alert(700, "control-blind", "lux is held and cannot read its controls", "the lux loop is held (pause) and every poll of its controls has failed for 612s: error: ENOSPC: no space left on device. It stays held and keeps polling.", "high", null));
       break;
     case "moe":
       rows.push(alert(212, "credential-expiry", "The GitHub token expires in 3 days", "the token moe pushes with expires on Friday; rotate it in the secrets manager.", "high", null), alert(260, "secrets-env", "A secret the config names is missing", "PAYMENTS_SANDBOX_KEY is named in envCheck and the secrets manager has no entry for it.", "high", null));
