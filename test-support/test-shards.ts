@@ -24,7 +24,6 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "ralph-gate.test.ts": 122,
   "dashboard/remote/bridge.test.ts": 110,
   "ralph-identity.test.ts": 99,
-  "runners/opencode-run.test.ts": 88,
   "runners/delegate.test.ts": 74,
   "ralph-preflight.test.ts": 66,
   "end-to-end.test.ts": 64,
@@ -45,6 +44,9 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "dashboard/remote/e2e.test.ts": 20,
   "review/ui-shots.test.ts": 18,
   "dashboard/lifecycle-http.test.ts": 18,
+  // Measured on a loop's host: its cases wait side by side since #777, and the
+  // five runs above are from before that.
+  "runners/opencode-run.test.ts": 16,
   "frontier/frontier-gate.test.ts": 16,
   "fake-gh/fake-gh.test.ts": 16,
   "dashboard/dev.test.ts": 15,
