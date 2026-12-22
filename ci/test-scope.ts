@@ -58,6 +58,7 @@ export type Scope = { mode: "full"; reason: string } | { mode: "affected"; relat
  * second.
  */
 export const ALWAYS_RUN = [
+  "dashboard/card-link-guard.test.ts",
   "dashboard/demo/browser-safe.test.ts",
   "dashboard/field-error-guard.test.ts",
   "dashboard/guide-model.test.ts",

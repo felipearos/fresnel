@@ -210,7 +210,8 @@ export function Reading({
   const Icon = now.tone === "bad" ? CircleAlert : now.tone === "info" ? Activity : TriangleAlert;
   return (
     // minmax(0,1fr): a plain 1fr column grows to its content, so a compact reading's truncate never kicks in.
-    <Alert variant={now.tone === "bad" ? "destructive" : "default"} className={cn(compact && "px-3 py-2 has-[>svg]:grid-cols-[auto_minmax(0,1fr)]")}>
+    // On a card it is no alert: it changes on every poll of every loop, and a screen reader would read each one out (#617).
+    <Alert role={compact ? undefined : "alert"} variant={now.tone === "bad" ? "destructive" : "default"} className={cn(compact && "px-3 py-2 has-[>svg]:grid-cols-[auto_minmax(0,1fr)]")}>
       <Icon className={TONE_TEXT[now.tone]} />
       <AlertTitle className="line-clamp-none">
         {/* Compact (a card) keeps this to one line, so every card's reading is the same height. */}
