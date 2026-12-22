@@ -211,7 +211,7 @@
   </head>
   <body>
     <header>
-      <h1>Ralph lineup editor</h1>
+      <h1 id="title">Ralph lineup editor</h1>
       <span id="root-picker"></span>
       <span class="stamp" id="stamp">loading…</span>
     </header>
@@ -256,6 +256,7 @@
         createLineupClient,
         draftFor,
         draftProblems,
+        editorTitle,
         hasBlock,
         loopNames,
         previewRows,
@@ -273,6 +274,10 @@
       const state = {
         roots: [],
         root: undefined,
+        // The server's on the first read, then sent with every request: a tab
+        // left open while the server is restarted for another project must not
+        // save this project's lineup under that one's key.
+        project: undefined,
         loop: null,
         known: [],
         schema: null,
@@ -340,8 +345,10 @@
       function load() {
         return run(async () => {
           if (state.roots.length === 0) state.roots = await client.roots();
-          const read = await client.read({ root: state.root, loop: state.loop ?? undefined });
+          const read = await client.read({ root: state.root, project: state.project, loop: state.loop ?? undefined });
           state.root = read.root;
+          state.project = read.project;
+          $("title").textContent = document.title = editorTitle(read.project);
           state.loop = read.loop;
           remember(read.loop);
           Object.keys(read.config).forEach((key) => !key.startsWith("$") && remember(key));
@@ -359,13 +366,19 @@
         state.loop = loop;
         state.editing = null;
         return run(async () => {
-          state.preview = await client.preview({ root: state.root, loop, config: state.candidate });
+          state.preview = await client.preview({ root: state.root, project: state.project, loop, config: state.candidate });
         });
       }
 
       function applyEdit(edit) {
         return run(async () => {
-          const edited = await client.edit({ root: state.root, loop: state.loop, config: state.candidate, edit });
+          const edited = await client.edit({
+            root: state.root,
+            project: state.project,
+            loop: state.loop,
+            config: state.candidate,
+            edit,
+          });
           state.candidate = edited.config;
           state.preview = edited;
           state.saveResult = null;
@@ -375,7 +388,12 @@
 
       function save() {
         return run(async () => {
-          const result = await client.save({ root: state.root, loop: state.loop, config: state.candidate });
+          const result = await client.save({
+            root: state.root,
+            project: state.project,
+            loop: state.loop,
+            config: state.candidate,
+          });
           state.saveResult = result;
           if (result.valid) state.saved = structuredClone(state.candidate);
         });
