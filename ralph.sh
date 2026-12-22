@@ -2635,7 +2635,7 @@ RALPH_HOST_LEASE_ENV=()
 #
 # WITHHELD is a third answer, not a shade of missing, and a check that collapsed
 # it into "absent" would print a remedy the operator has already followed: a
-# token stored but withheld (its checker has not shipped, or its check failed)
+# token stored but withheld (its checker has not shipped, or its check refused it)
 # is not fixed by storing it again.
 #
 # UNREAD is a fourth: Doppler failed for a reason other than "not found" — on
@@ -2645,6 +2645,11 @@ RALPH_HOST_LEASE_ENV=()
 # was fine and the 09:00 KPI report never went out. An unread secret is a wait:
 # the preflight answers unavailable for it, and it is read again before each
 # gate poll and each iteration (`reread_role_secrets`, #759).
+#
+# A secret whose CHECK could not ask its service is unread too (#653): on
+# 2026-12-18 one refused connection at boot withheld a good Buildkite token for
+# the whole run. It is handed to nobody until a later check passes, and a check
+# that refuses it then withholds it as ever.
 RALPH_ROLE_SECRETS_AVAILABLE=""
 RALPH_ROLE_SECRETS_WITHHELD=""
 RALPH_ROLE_SECRETS_UNREAD=""
@@ -2666,7 +2671,15 @@ for role_secret in "$@"; do
   case " ${RALPH_ROLE_SECRETS_ITERATION} " in *" ${role_secret} "*) secret_iteration=1 ;; *) secret_iteration=0 ;; esac
   case " ${RALPH_ROLE_SECRETS_HOST_LEASE:-} " in *" ${role_secret} "*) secret_hostlease=1 ;; *) secret_hostlease=0 ;; esac
   secret_unread=""
+  secret_unproved=""
   secret_refused=""
+  # A value the operator set in the environment is in no secrets manager, and
+  # an unproved one is unset below: the copy kept for its next check is here,
+  # in a shell variable no child sees.
+  [ -n "$secret_value" ] || eval "secret_value=\"\${secret_held_${role_secret}:-}\""
+  unset "secret_held_${role_secret}"
+  secret_from_env=0
+  [ -z "$secret_value" ] || secret_from_env=1
   if [ -z "$secret_value" ]; then
     # Through the one secret-source seam (#759), for every runner: Doppler,
     # or the environment for `none`, so a future manager is one more source
@@ -2734,13 +2747,29 @@ for role_secret in "$@"; do
     # would show to every user on the host.
     read -r -a secret_check_argv <<< "$secret_check"
     secret_check_argv[0]="${RALPH_HOME}/${secret_check_argv[0]}"
-    if secret_said="$(export "${role_secret}=${secret_value}"; timeout 60 bun "${secret_check_argv[@]}" 2>&1)"; then
+    secret_status=0
+    secret_said="$(export "${role_secret}=${secret_value}"; timeout 60 bun "${secret_check_argv[@]}" 2>&1)" || secret_status=$?
+    # A runtime error can quote the header it failed on, and this is logged.
+    secret_said="${secret_said//"$secret_value"/<redacted>}"
+    if [ "$secret_status" = 0 ]; then
       secret_ok=1
       secret_targets=""
       [ "$secret_iteration" = 1 ] && secret_targets="the iteration"
       [ "$secret_gate" = 1 ] && secret_targets="${secret_targets:+${secret_targets} and }the intake gate"
       [ "$secret_hostlease" = 1 ] && secret_targets="${secret_targets:+${secret_targets} and }the host lease"
       say "${LOOP_DISPLAY}: ${secret_said#*: } — ${role_secret} is available to ${secret_targets}."
+    elif [ "$secret_status" = 75 ] || [ "$secret_status" = 124 ]; then
+      # 75 is CHECK_UNREACHABLE_EXIT (secrets/check-exit.ts), 124 the
+      # `timeout` above: nothing refused the token, so it is a wait (#653).
+      secret_unproved=1
+      if [ "$secret_status" = 124 ]; then
+        secret_said="its check timed out"
+      else
+        secret_said="$(printf '%s' "${secret_said#*: }" | tr '\n' ' ' | cut -c1-200)"
+      fi
+      say "${LOOP_DISPLAY}: warning — ${role_secret} could not be checked (${secret_said% }); it is given to nothing, and is checked again before the next gate poll or iteration."
+      RALPH_ROLE_SECRETS_UNREAD="${RALPH_ROLE_SECRETS_UNREAD:+${RALPH_ROLE_SECRETS_UNREAD} }${role_secret}"
+      [ "$secret_from_env" = 0 ] || eval "secret_held_${role_secret}=\"\$secret_value\""
     else
       say "${LOOP_DISPLAY}: warning — ${role_secret} withheld: ${secret_said#*: }"
     fi
@@ -2751,7 +2780,7 @@ for role_secret in "$@"; do
   [ "$secret_ok" = 1 ] && [ "$secret_hostlease" = 1 ] && RALPH_HOST_LEASE_ENV+=("${role_secret}=${secret_value}")
   if [ "$secret_ok" = 1 ]; then
     RALPH_ROLE_SECRETS_AVAILABLE="${RALPH_ROLE_SECRETS_AVAILABLE:+${RALPH_ROLE_SECRETS_AVAILABLE} }${role_secret}"
-  elif [ -n "$secret_value" ]; then
+  elif [ -n "$secret_value" ] && [ -z "$secret_unproved" ]; then
     RALPH_ROLE_SECRETS_WITHHELD="${RALPH_ROLE_SECRETS_WITHHELD:+${RALPH_ROLE_SECRETS_WITHHELD} }${role_secret}"
   fi
   if [ "$secret_ok" = 1 ] && [ "$secret_iteration" = 1 ]; then
@@ -2785,7 +2814,7 @@ for role_secret in "$@"; do
       *) RALPH_ENV_FILTER=(env -u "$role_secret" "${RALPH_ENV_FILTER[@]:1}") ;;
     esac
   fi
-  unset secret_source secret_value secret_check secret_check_argv secret_said secret_ok secret_gate secret_iteration secret_hostlease secret_targets secret_unread secret_status secret_from
+  unset secret_source secret_value secret_check secret_check_argv secret_said secret_ok secret_gate secret_iteration secret_hostlease secret_targets secret_unread secret_unproved secret_from_env secret_status secret_from
 done
 unset role_secret secret_rereading
 export RALPH_ROLE_SECRETS_AVAILABLE RALPH_ROLE_SECRETS_WITHHELD RALPH_ROLE_SECRETS_UNREAD
@@ -2797,7 +2826,7 @@ resolve_role_secrets $RALPH_ROLE_SECRETS
 # does not export it, and its gates keep sleeping as they always did.
 export RALPH_SECRET_REREAD=1
 
-# Every UNREAD secret is read again before each gate poll and each iteration,
+# Every UNREAD secret is read, and checked, again before each gate poll and each iteration,
 # for every role and target (#759): a keyring still locked when the reconciler
 # started the loop after a reboot otherwise costs the run that secret until a
 # restart — a sentinel watching nothing, a coder explaining red CI blind. At

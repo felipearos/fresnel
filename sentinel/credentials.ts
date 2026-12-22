@@ -7,7 +7,7 @@
  *
  *   bun sentinel/credentials.ts --check-token sentry|posthog   can the token read the configured project, and only read it?
  *
- * Exit codes: 0 usable (or unproved: the reporter could not be reached) · 1 refused · 64 usage.
+ * Exit codes: 0 usable · 1 refused · 64 usage · 75 the reporter could not be asked.
  * The token itself is never printed: these messages land in the loop's log.
  */
 import { loadProjectConfig, sentinelRules, type SentinelRules } from "../loop/project-config";
@@ -15,6 +15,7 @@ import { projectRoot } from "../loop/paths";
 import { createPostHogReporter, READ_ONLY_SCOPES as POSTHOG_READ_SCOPES } from "../reporter/posthog";
 import { createSentryReporter } from "../reporter/sentry";
 import type { Fetch, Reporter } from "../reporter/types";
+import { CHECK_UNREACHABLE_EXIT, isSendable, UNSENDABLE } from "../secrets/check-exit";
 
 export const SENTRY_TOKEN_ENV = "RALPH_SENTINEL_SENTRY_TOKEN";
 
@@ -37,18 +38,14 @@ export interface CheckResult {
 }
 
 /**
- * A reporter outage or no network is not the token's fault, so the token is
- * handed over unproved: exit 0. The supervisor withholds a token on ANY other
- * exit, and preflight then denies the loop as "stored but withheld" — so a
- * 503 from Sentry, or a boot that started the loop before the network was up,
- * would leave a sentinel stopped all night over a token that is fine. A token
- * that can write is refused when it IS reachable, and the gate degrades a
- * refused read to a quiet poll, so a bad token handed over this way costs a
- * quiet gate, not a wrong action; the next start proves it again.
+ * A reporter outage or no network is not the token's fault, so it is neither
+ * passed nor refused: the supervisor hands the token to nobody, and checks it
+ * again before the next gate poll (#653). Nothing here has shown that the
+ * token only reads, which is what the check is for.
  */
 const unproved = (name: string, why: string): CheckResult => ({
-  code: 0,
-  message: `${PREFIX}${name} could not be reached (${why}); handing the token over unproved, and the next start checks it again`,
+  code: CHECK_UNREACHABLE_EXIT,
+  message: `${PREFIX}${name} could not be reached (${why}), so the token is unproved`,
 });
 
 /** Each token kind's variable, name, and the read-only scopes a refusal advises. */
@@ -72,6 +69,7 @@ export async function checkToken(
   const { env: tokenEnv, name, scopes } = KINDS[kind];
   const token = deps.env[tokenEnv]?.trim() ?? "";
   if (token === "") return { code: 1, message: `${PREFIX}no ${tokenEnv} in the environment` };
+  if (!isSendable(token)) return { code: 1, message: `${PREFIX}${tokenEnv} ${UNSENDABLE}` };
   const { rules } = deps;
   if (rules === null) return { code: 1, message: `${PREFIX}the project's .ralph/config.json has no 'sentinel' block` };
   if (rules.reporter.kind !== kind) {

@@ -37,6 +37,8 @@
  *   bun claims/buildkite-fence.ts --check-token   is the token exactly read_agents + write_agents?
  */
 
+import { CHECK_UNREACHABLE_EXIT, isOutageStatus, isSendable, UNSENDABLE } from "../secrets/check-exit";
+
 const API = "https://api.buildkite.com/v2";
 const REQUEST_TIMEOUT_MS = 30_000;
 /** Buildkite's ceiling on `timeout_in_minutes` (seven days). */
@@ -207,18 +209,25 @@ export function buildkiteFence(config: FenceConfig, fetcher: Fetcher = fetch): F
   };
 }
 
-/** `--check-token`: the token carries exactly read_agents and write_agents. */
+/**
+ * `--check-token`: the token carries exactly read_agents and write_agents.
+ * 2 when Buildkite refuses it, 75 when Buildkite could not be asked (#653).
+ */
 export async function checkToken(token: string, fetcher: Fetcher = fetch): Promise<{ code: number; message: string }> {
+  if (!isSendable(token)) return { code: 2, message: `RALPH_HOST_LEASE_BUILDKITE_TOKEN ${UNSENDABLE}` };
   let scopes: string[] = [];
   try {
     const response = await fetcher(`${API}/access-token`, {
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
+    if (isOutageStatus(response.status)) {
+      return { code: CHECK_UNREACHABLE_EXIT, message: `Buildkite ${response.status} reading the token` };
+    }
     if (!response.ok) return { code: 2, message: `Buildkite ${response.status} reading the token (missing, wrong or revoked)` };
     scopes = ((await response.json()) as { scopes?: string[] }).scopes ?? [];
   } catch (error) {
-    return { code: 2, message: `Buildkite unreachable: ${error instanceof Error ? error.message : String(error)}` };
+    return { code: CHECK_UNREACHABLE_EXIT, message: `Buildkite unreachable: ${error instanceof Error ? error.message : String(error)}` };
   }
   const exact = scopes.length === FENCE_SCOPES.length && FENCE_SCOPES.every((scope) => scopes.includes(scope));
   return exact

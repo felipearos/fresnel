@@ -13,6 +13,7 @@
  * result rows, `@current` key scopes) are recorded from PostHog's docs, not
  * from the live API; `posthog-emulator.ts` serves the same shapes.
  */
+import { isOutageStatus } from "../secrets/check-exit";
 import { boundEvidence, type RawEvidence } from "./evidence";
 import {
   writeScopes,
@@ -322,17 +323,18 @@ export function createPostHogReporter(options: PostHogReporterOptions): Reporter
         if (details.status === 403 || details.status === 404) {
           throw new Refusal(`the PostHog key cannot see project ${project}`);
         }
+        if (isOutageStatus(details.status)) throw new Failure(`PostHog answered ${details.status} for the project ${project}`);
         if (details.status < 200 || details.status >= 300) {
-          throw new Failure(`PostHog answered ${details.status} for the project ${project}`);
+          throw new Refusal(`PostHog answered ${details.status} for the project ${project}`);
         }
 
         const key = await call("/api/personal_api_keys/@current/", "the key's scopes");
         if (key.status === 401) throw new Refusal("PostHog refused the key: it is an invalid or revoked key");
         // PostHog answered for the project a moment ago, so only a busy or
-        // failing PostHog (429, 5xx) is an outage here. Any other answer (a
+        // failing PostHog (408, 429, 5xx) is an outage here. Any other answer (a
         // 403, a self-hosted PostHog with no `@current`) leaves no proof the
         // key is read-only: refused, never handed over unproved.
-        if (key.status === 429 || key.status >= 500) {
+        if (isOutageStatus(key.status)) {
           throw new Failure(`PostHog answered ${key.status} for the key's scopes`);
         }
         if (key.status < 200 || key.status >= 300) {

@@ -131,7 +131,8 @@ folder by what it does; tests sit beside their sources.
 - `secrets/` — the `SecretSource` interface every named-secret read goes
   through (value, absent or unread; #759): the Doppler, dotenv-file (#49),
   1Password (`onepassword.ts`, #166) and environment sources, its in-memory
-  fake and shared contract suite, `read.ts`, the CLI `ralph.sh` calls, and
+  fake and shared contract suite, `read.ts`, the CLI `ralph.sh` calls,
+  `check-exit.ts` (the exit of a token check that could not ask its service, #653), and
   `dotenv-run.sh` / `onepassword-run.sh`, the wrappers a dotenv or 1Password
   project's children run under.
 - `ci-doctor/`, `pr-medic/`, `triage/`, `clerk/`, `verifier/`, `sentinel/`, `reviewer/` —

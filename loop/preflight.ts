@@ -1190,11 +1190,18 @@ function dopplerOutput(output: string, limit = 300): string {
   return flat.length > limit ? `${flat.slice(0, limit)}…` : flat;
 }
 
-/** The warning a secret the supervisor could not read answers (#767). */
+const unreadWhy = (secret: string, where: string): string =>
+  `${secret} could not be read from the secrets manager${where}, or its check could not reach its service`;
+
+/**
+ * The warning a secret the supervisor could not read answers (#767), or could
+ * not check because its service did not answer (#653). The supervisor lists
+ * both as unread, and its own log line says which it was.
+ */
 function unreadWarning(secret: string, scope: string): Outcome {
   return {
     status: "warn",
-    why: `${secret} could not be read from the secrets manager${scope}`,
+    why: unreadWhy(secret, scope),
     remedy: "nothing to do if it reads on a later try; the supervisor reads it again before each poll",
     unread: true,
   };
@@ -1423,7 +1430,7 @@ export function checkClerkCredentials(
     if (unread.includes(secret.name)) {
       return {
         name: "clerk-credentials",
-        outcome: { status: "unavailable", why: `${secret.name} could not be read from the secrets manager${scope}` },
+        outcome: { status: "unavailable", why: unreadWhy(secret.name, scope) },
       };
     }
     if (withheld.includes(secret.name)) {
@@ -1514,7 +1521,7 @@ export function checkVerifierCredentials(
     if (unread.includes(secret.name)) {
       return {
         name: "verifier-credentials",
-        outcome: { status: "unavailable", why: `${secret.name} could not be read from the secrets manager${config.secrets.runner === "none" ? "" : scope}` },
+        outcome: { status: "unavailable", why: unreadWhy(secret.name, config.secrets.runner === "none" ? "" : scope) },
       };
     }
     if (withheld.includes(secret.name)) {

@@ -68,17 +68,28 @@ describe("verifier/credentials --check-token", () => {
     expect(missing.message).toContain("verifier.sentry");
   });
 
-  it("hands the token over unproved on a vendor outage or no network, never withholding it", async () => {
-    // Any non-zero exit makes the supervisor withhold the token and preflight
-    // deny the loop, so an outage at startup must not be one (#561 review).
-    for (const answer of [500, 503, 429]) {
-      const outage = await checkToken("sentry", sentryEnv, project(VERCEL), fake(answer).fetcher);
-      expect(outage.code, String(answer)).toBe(0);
-      expect(outage.message).toContain(`sentry.io answered ${answer}; handing the token over unproved`);
+  it("neither passes nor refuses a token on a vendor outage or no network (#653)", async () => {
+    // Its own exit, so the supervisor checks the token again instead of
+    // withholding it, which would deny the loop at startup (#561 review).
+    const kinds = [
+      ["sentry", sentryEnv, VERCEL, "sentry.io"],
+      ["vercel", vercelEnv, VERCEL, "api.vercel.com"],
+      ["netlify", netlifyEnv, NETLIFY, "api.netlify.com"],
+    ] as const;
+    for (const [kind, env, config, host] of kinds) {
+      for (const answer of [500, 503, 429]) {
+        const outage = await checkToken(kind, env, project(config), fake(answer).fetcher);
+        expect(outage.code, `${kind} ${answer}`).toBe(75);
+        expect(outage.message).toContain(`${host} answered ${answer}, so the token is unproved`);
+      }
+      const offline = await checkToken(kind, env, project(config), fake(new Error("ECONNREFUSED")).fetcher);
+      expect(offline.code, kind).toBe(75);
+      expect(offline.message).toContain(`${host} could not be reached`);
+      expect((await checkToken(kind, env, project(config), fake(401).fetcher)).code, kind).toBe(1);
+      // Never sent, so no retry would help: refused, not an outage.
+      const masked = Object.fromEntries(Object.keys(env).map((name) => [name, "abc••••"]));
+      expect((await checkToken(kind, masked, project(config), fake(new Error("never asked")).fetcher)).code, kind).toBe(1);
     }
-    const offline = await checkToken("sentry", sentryEnv, project(VERCEL), fake(new Error("ECONNREFUSED")).fetcher);
-    expect(offline.code).toBe(0);
-    expect(offline.message).toContain("sentry.io could not be reached");
   });
 
   it("refuses a missing or blank token without calling anyone", async () => {
@@ -153,12 +164,6 @@ describe("verifier/credentials --check-token", () => {
     expect(missing.code).toBe(1);
     expect(missing.message).toContain("Netlify has no site acme-web the token can see (404)");
     expect(missing.message).toContain("verifier.deploy.site");
-  });
-
-  it("hands a Netlify token over unproved on a Netlify outage", async () => {
-    const outage = await checkToken("netlify", netlifyEnv, project(NETLIFY), fake(503).fetcher);
-    expect(outage.code).toBe(0);
-    expect(outage.message).toContain("api.netlify.com answered 503; handing the token over unproved");
   });
 
   it("proves a Netlify token against a site named outright, before any config names it", async () => {
