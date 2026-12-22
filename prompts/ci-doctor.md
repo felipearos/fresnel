@@ -718,7 +718,7 @@ Check the fence before each batch of runs, and quote what it showed into the
 pull request. If it shows CI busy, wait for the next iteration rather than
 measuring anyway: a wrong number here becomes the evidence a human trusts.
 
-**The host lease is for exactly this case, and nothing else.** If the fence has
+**The `quiet-host` lease is for exactly this case, and nothing else.** If the fence has
 shown the host busy **three times** and a hard acceptance criterion of your
 case still needs the measurement's output, write
 `.ralph/logs/host-lease-request.json`:
@@ -738,6 +738,15 @@ Refused or timed out: take the blocked path in §6 and quote the answer. Never
 ask speculatively, never ask to run a gate early, never ask twice for one case,
 and never ask before the case has an issue — the lease is checked against the
 ticket this loop has claimed.
+
+That is the `quiet-host` lease, for a result that other load on the host would
+change or a command the project's rules forbid while CI is busy. Screenshots or
+a recording from an emulator or a phone that other loops share need the
+`device` lease instead: add `"needs": "device"` to the request, with what the
+project's host rules and the fence say about using the device now as
+`fenceEvidence`. It does not need three busy readings. Other loops and CI keep
+running; it only keeps other loops off the device, and it lifts none of the
+project's host rules.
 
 ### 3.2 Delegate the code, own the review
 

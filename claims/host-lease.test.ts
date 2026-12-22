@@ -9,7 +9,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import { subprocessSuite } from '../test-support/test-timeouts';
 
@@ -18,6 +18,7 @@ import {
   admit,
   emptyStore,
   grant,
+  grantDevice,
   HELD_CONTROL_EXIT,
   heldBack,
   holderLapsed,
@@ -31,6 +32,7 @@ import {
   readCi,
   readStore,
   requiredChecksFrom,
+  releaseLease,
   releaseRun,
   resumePrompt,
   withStore,
@@ -455,6 +457,186 @@ describe('the supervisor\'s wait', () => {
     const result = await acquire(request(), 1604, deps(path, { policy: { ...policy, queueSeconds: 600 } }));
     expect(result.outcome).toBe('queue-timeout');
     expect(readStore(path).queue).toEqual([]);
+  });
+});
+
+describe('a device lease (#651)', () => {
+  const deviceRequest = (ticket = 651): LeaseRequest => ({ ...request(ticket), needs: 'device', command: 'three screenshots in the shared emulator' });
+  const deps = (path: string, loop: string, overrides: Partial<AcquireDeps> = {}): AcquireDeps => {
+    let now = T0;
+    return {
+      path, party: party(loop), policy, now: () => now, sleep: async (ms) => { now += ms; }, alive,
+      ci: () => { throw new Error('a device lease reads no CI'); }, log: () => {}, ...overrides,
+    };
+  };
+  const quietHolder = (state: 'draining' | 'granted') => {
+    const store = emptyStore();
+    admit(store, party('remo'), request(2), 2, policy, T0);
+    promote(store, 'remo-run', policy, T0);
+    if (state === 'granted') grant(store, 'remo-run', policy, T0);
+    return store;
+  };
+  const deviceStore = (loop: string, store = emptyStore()) => {
+    admit(store, party(loop), deviceRequest(), 651, policy, T0);
+    grantDevice(store, `${loop}-run`, policy, T0);
+    return store;
+  };
+
+  it('holds no other loop, pauses no agent and waits for neither turns nor CI', async () => {
+    const path = storePath();
+    writeFileSync(path, JSON.stringify({ ...emptyStore(), turns: { 'remo-run': { loop: 'remo', pid: 7, host: 'box', since: 'x' } } }));
+    const calls: string[] = [];
+    const fence: Fence = {
+      pause: async () => { calls.push('pause'); return { agents: ['a1'], paused: ['a1'] }; },
+      busy: async () => { calls.push('busy'); return { busy: false, detail: 'idle' }; },
+      resume: async () => { calls.push('resume'); return []; },
+    };
+    const d = deps(path, 'testo', { fence });
+    expect(await acquire(deviceRequest(), 651, d)).toMatchObject({ outcome: 'granted', needs: 'device' });
+    expect(d.now()).toBe(T0);
+    expect(calls).toEqual([]);
+    const store = readStore(path);
+    expect(store.device?.holder).toMatchObject({ loop: 'testo', ticket: 651 });
+    expect(heldBack(store, 'remo-run')).toBeNull();
+    expect(heldBack(store, 'rulo-run')).toBeNull();
+  });
+
+  it('goes to one loop at a time, in the order they asked', async () => {
+    const path = storePath();
+    writeFileSync(path, JSON.stringify(deviceStore('testo')));
+    const d = deps(path, 'remo');
+    let polls = 0;
+    const { sleep } = d;
+    d.sleep = async (ms) => {
+      await sleep(ms);
+      expect(readStore(path).device?.holder?.loop).toBe('testo');
+      if (++polls === 3) await withStore(path, (store) => releaseRun(store, 'testo-run', d.now()));
+    };
+    expect((await acquire(deviceRequest(652), 652, d)).outcome).toBe('granted');
+    expect(polls).toBe(3);
+    expect(readStore(path).device?.holder?.loop).toBe('remo');
+
+    const store = emptyStore();
+    admit(store, party('testo'), deviceRequest(1), 1, policy, T0);
+    admit(store, party('remo'), deviceRequest(2), 2, policy, T0);
+    expect(grantDevice(store, 'remo-run', policy, T0)).toBeNull();
+    expect(grantDevice(store, 'testo-run', policy, T0)).not.toBeNull();
+  });
+
+  it('waits for a quiet-host lease that is granted, and not for one that only drains', async () => {
+    const granted = storePath();
+    writeFileSync(granted, JSON.stringify(quietHolder('granted')));
+    expect(await acquire(deviceRequest(), 651, deps(granted, 'testo', { policy: { ...policy, queueSeconds: 600 } })))
+      .toMatchObject({ outcome: 'queue-timeout', detail: expect.stringMatching(/remo has a quiet host for #2/) });
+    expect(readStore(granted).device?.queue).toEqual([]);
+
+    const draining = storePath();
+    writeFileSync(draining, JSON.stringify(quietHolder('draining')));
+    expect((await acquire(deviceRequest(), 651, deps(draining, 'testo'))).outcome).toBe('granted');
+    // Its turn is let past the drain; everyone else's is still held.
+    expect(heldBack(readStore(draining), 'testo-run')).toBeNull();
+    expect(heldBack(readStore(draining), 'rulo-run')).toMatchObject({ loop: 'remo' });
+  });
+
+  it('keeps a draining quiet-host lease from its grant until it is released, turn begun or not', async () => {
+    const path = storePath();
+    writeFileSync(path, JSON.stringify(deviceStore('testo')));
+    const d = deps(path, 'remo', { ci: () => ({ busy: false, detail: 'idle' }) });
+    const { sleep } = d;
+    d.sleep = async (ms) => {
+      await sleep(ms);
+      if (d.now() === T0 + 600_000) await withStore(path, (store) => releaseRun(store, 'testo-run', d.now()));
+    };
+    expect((await acquire(request(2), 2, d)).outcome).toBe('granted');
+    expect(d.now()).toBeGreaterThanOrEqual(T0 + 600_000);
+  });
+
+  it('given out between the last idle read and the grant still stops that grant', async () => {
+    const path = storePath();
+    let reads = 0;
+    const d = deps(path, 'remo', {
+      ci: () => {
+        if (++reads === policy.idleReads) writeFileSync(path, JSON.stringify(deviceStore('testo', readStore(path))));
+        return { busy: false, detail: 'idle' };
+      },
+    });
+    const { sleep } = d;
+    let blocked = 0;
+    d.sleep = async (ms) => {
+      await sleep(ms);
+      if (readStore(path).device?.holder && ++blocked === 2) await withStore(path, (store) => releaseRun(store, 'testo-run', d.now()));
+    };
+    expect((await acquire(request(2), 2, d)).outcome).toBe('granted');
+    expect(blocked).toBe(2);
+    expect(readStore(path).device?.holder).toBeNull();
+  });
+
+  it('uses up none of the quiet host\'s spacing, cooldown, asks or grants, and has its own', () => {
+    const store = deviceStore('testo');
+    expect(releaseRun(store, 'testo-run', T0)).toBe(true);
+    expect(store).toMatchObject({ lastReleasedAt: null, loops: {}, tickets: {}, device: { tickets: { '651': { asks: 1, grants: 1 } } } });
+    // A quiet-host cooldown does not bind it, and its own count per ticket does.
+    store.loops.testo = { lastGrantAt: new Date(T0).toISOString() };
+    expect(admit(store, party('testo'), deviceRequest(), 651, policy, T0)).toEqual({ ok: true });
+    grantDevice(store, 'testo-run', policy, T0);
+    releaseRun(store, 'testo-run', T0);
+    expect(admit(store, party('testo'), deviceRequest(), 651, policy, T0)).toMatchObject({ ok: false, why: /2 device lease\(s\).*PER_TICKET/ });
+  });
+
+  it('gives a run one place across both kinds', () => {
+    const store = deviceStore('testo');
+    expect(admit(store, party('testo'), request(651), 651, policy, T0)).toMatchObject({ ok: false, why: /already/ });
+  });
+
+  it('is released by its turn\'s end, and pruned when its supervisor is gone or its time is up', async () => {
+    const path = storePath();
+    writeFileSync(path, JSON.stringify(deviceStore('testo')));
+    const lines: string[] = [];
+    await releaseLease(path, party('testo'), T0, null, (line) => lines.push(line));
+    expect(lines).toEqual(['released by testo']);
+    expect(readStore(path).device?.holder).toBeNull();
+
+    const gone = deviceStore('testo');
+    admit(gone, party('remo'), deviceRequest(2), 2, policy, T0);
+    expect(prune(gone, T0, () => false)).toHaveLength(2);
+    expect(gone.device).toMatchObject({ holder: null, queue: [] });
+
+    const late = deviceStore('testo');
+    expect(prune(late, T0 + policy.grantSeconds * 1000, alive)).toEqual(['device lease of testo for #651 (past its deadline)']);
+  });
+
+  it('is asked for by name, and an unknown kind is refused with the ones there are', () => {
+    expect(parseRequest(JSON.stringify(deviceRequest()))).toEqual(deviceRequest());
+    expect(parseRequest(JSON.stringify({ ...request(), needs: 'quiet-host' }))).toMatchObject({ needs: 'quiet-host' });
+    expect(parseRequest(JSON.stringify(request()))).not.toHaveProperty('needs');
+    for (const needs of ['emulator', '', null, 3]) {
+      expect(parseRequest(JSON.stringify({ ...request(), needs }))).toMatch(/`needs` is .*`quiet-host`, `device`/);
+    }
+  });
+
+  it('is shown by status, holder and queue', async () => {
+    const root = join(storePath(), '..');
+    const store = deviceStore('testo');
+    admit(store, party('remo'), deviceRequest(2), 2, policy, T0);
+    writeFileSync(join(root, '.ralph-host-lease.json'), JSON.stringify(store));
+    const said = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await main(['status'], { RALPH_STATE_ROOT: root })).toBe(0);
+      expect(said.mock.calls.map(([line]) => line)).toEqual([
+        'no host lease held',
+        `device: granted to testo for #651 until ${store.device!.holder!.expiresAt}`,
+        `device: queued: remo for #2 since ${new Date(T0).toISOString()}`,
+      ]);
+    } finally { said.mockRestore(); }
+  });
+
+  it('tells the session the host is not quiet and the project\'s rules still apply', () => {
+    const text = resumePrompt({ outcome: 'granted', needs: 'device', ticket: 651, command: 'three screenshots', expiresAt: '2026-12-22T12:00:00Z', detail: 'idle' });
+    expect(text).toContain('Device lease GRANTED for #651 until 2026-12-22T12:00:00Z');
+    expect(text).toContain('The host is NOT quiet');
+    expect(text).toContain("The project's own host rules still apply, and this lease lifts none of them");
+    expect(resumePrompt({ outcome: 'queue-timeout', needs: 'device', ticket: 651, command: 'x', expiresAt: null, detail: 'testo has the device' }))
+      .toContain('Device lease NOT granted (queue-timeout): testo has the device');
   });
 });
 
