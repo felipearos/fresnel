@@ -606,9 +606,9 @@ export interface AcquireDeps {
   alive: (party: { pid: number; host: string }) => boolean;
   ci: () => CiRead;
   /**
-   * The project's CI fence, when it has one (#90): the holder pauses these
-   * agents and drains on them instead of on the checks, since paused agents
-   * leave every queued check pending.
+   * The project's CI fence, when it has one (#90): once no other loop is
+   * inside a turn, the holder pauses these agents and drains on them instead
+   * of on the checks, since paused agents leave every queued check pending.
    */
   fence?: Fence;
   log: (line: string) => void;
@@ -633,8 +633,9 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
   const queuedAt = deps.now();
   let drainingSince: number | null = null;
   let idleStreak = 0;
-  // The fence is tried once, when this run starts draining; null means it was
-  // not tried yet, false that it is absent or did not take.
+  // The fence is tried once, when the drain first finds no other loop inside a
+  // turn; null means it was not tried yet, false that it is absent or did not
+  // take.
   let fenced: FenceHold | false | null = deps.fence ? null : false;
   const unfence = async (): Promise<void> => {
     if (!deps.fence || !fenced || fenced.paused.length === 0) return;
@@ -685,6 +686,21 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
         continue;
       }
       drainingSince ??= now;
+      if ((now - drainingSince) / 1000 >= policy.drainSeconds) {
+        await withStore(path, (store) => releaseRun(store, party.run, deps.now()));
+        await unfence();
+        return result("drain-timeout", `the host did not go quiet within ${policy.drainSeconds}s; the other loops were released`);
+      }
+      if (view.others.length > 0) {
+        idleStreak = 0;
+        log(`draining: ${view.others.map((turn) => turn.loop).join(", ")} still inside a turn; they start no new one`);
+        await deps.sleep(policy.pollSeconds * 1000);
+        continue;
+      }
+      // Only now, with every other loop held out of a turn (#649): the lease
+      // cannot be granted before that, so an earlier pause would idle CI for a
+      // whole turn and gain nothing. None can start one from here on, since
+      // `turn-begin` refuses while this run is the holder.
       if (fenced === null && deps.fence) {
         const minutes = pauseMinutes(policy.drainSeconds, policy.grantSeconds);
         const pausedAt = deps.now();
@@ -718,17 +734,6 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
             return result("refused", "the lease was cleared while it drained");
           }
         }
-      }
-      if ((now - drainingSince) / 1000 >= policy.drainSeconds) {
-        await withStore(path, (store) => releaseRun(store, party.run, deps.now()));
-        await unfence();
-        return result("drain-timeout", `the host did not go quiet within ${policy.drainSeconds}s; the other loops were released`);
-      }
-      if (view.others.length > 0) {
-        idleStreak = 0;
-        log(`draining: ${view.others.map((turn) => turn.loop).join(", ")} still inside a turn; they start no new one`);
-        await deps.sleep(policy.pollSeconds * 1000);
-        continue;
       }
       const ci = deps.fence && fenced ? await deps.fence.busy(fenced.agents) : deps.ci();
       idleStreak = ci.busy ? 0 : idleStreak + 1;
