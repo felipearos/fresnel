@@ -2370,7 +2370,13 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `iteration-output.ts` — the loop page's **Raw log** row: follows a
   worktree's newest iteration log and pipes whole lines through the
   harness's redactor, the one process it runs (without `--done`, so it writes
-  nothing). `read-only.test.ts` pins that surface.
+  nothing). `read-only.test.ts` pins that surface. In the page,
+  `ui/output-stream.ts` holds the stream: a dropped connection is left to the
+  browser's own retry, and an answer that is not a stream (a 404, 500 or 502),
+  which the browser never retries, is opened again after a backoff
+  (`ui/reopen-backoff.ts`, 5 seconds doubling to 60, shared with
+  `ui/live-stream.ts`). Until a stream opens, a pane with no lines says the
+  log could not be read; lines already received stay.
 - `preview.ts` — `bun run dashboard:preview` serves the real shell over canned
   loops on its own port, rebuilding on `ui/` changes (`RALPH_PREVIEW_WATCH=0`
   turns that off, as `dashboard:dev` does); `/states` renders every
