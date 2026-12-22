@@ -55,7 +55,7 @@ describe("the four readers agree on a check", () => {
     const drawnFailed = [...TABLE.map((row) => row.check), failedStatus].filter((check) => {
       const view = narrowPullDetail(
         { number: 7, state: "OPEN", statusCheckRollup: [PASSING, check] },
-        { timeline: [], threads: [], problems: [], readAt: "2026-12-01T12:00:00Z" },
+        { timeline: [], threads: [], problems: { timeline: null, threads: null }, readAt: "2026-12-01T12:00:00Z" },
       )!;
       expect(view.checks).toHaveLength(2);
       const failed = view.checks.some((drawn) => drawn.result === "fail");

@@ -1,9 +1,10 @@
 /**
  * The side panel's PR tab as registry decisions (#350). Each handler reads
  * `number` from the query (a 400 refusal unless it is a PR number), then
- * answers the adapter's PR or patch; a PR gh could not read is a 502 refusal
- * carrying its problem. The dispatcher owns the path and the 405. Without an
- * adapter neither row is served.
+ * answers the adapter's PR or patch; a PR or patch gh could not read is a 502
+ * refusal carrying its problem, since the page's Query layer keeps the last
+ * good answer over a refusal but would replace it with a 200. The dispatcher
+ * owns the path and the 405. Without an adapter neither row is served.
  */
 import type { PullDetailView } from "./contracts";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
@@ -33,7 +34,9 @@ export function pullDetailGroup(pulls: PullDetailAdapter | undefined): PullDetai
     "GET /api/pull/diff": async ({ search }) => {
       const number = numberOf(search);
       if (number === null) return BAD_NUMBER;
-      return { body: await pulls.diff(number) };
+      const diff = await pulls.diff(number);
+      if ("problem" in diff) return { status: 502, error: diff.problem };
+      return { body: diff };
     },
   };
 }

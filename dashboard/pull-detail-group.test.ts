@@ -12,7 +12,7 @@ const PROJECT = "alpha";
 
 const pulls: PullDetailAdapter = {
   view: vi.fn(async (number: number) => (number === 404 ? { problem: "no pull requests found" } : ({ number } as never))),
-  diff: vi.fn(async (number: number) => ({ number, diff: "", truncated: false, problem: null })),
+  diff: vi.fn(async (number: number) => (number === 404 ? { problem: "HTTP 403: rate limit" } : { number, diff: "", truncated: false })),
 };
 
 /** The local dashboard with one project whose only reader is the PR adapter. */
@@ -53,7 +53,7 @@ describe("the side panel's PR tab, through the local server", () => {
     expect(diff.status).toBe(200);
     expect(diff.headers.get("content-type")).toBe("application/json; charset=utf-8");
     expect(diff.headers.get("cache-control")).toBe("no-store");
-    expect(await diff.json()).toEqual({ number: 7, diff: "", truncated: false, problem: null });
+    expect(await diff.json()).toEqual({ number: 7, diff: "", truncated: false });
   });
 
   it("refuses a number that is not one", async () => {
@@ -81,5 +81,12 @@ describe("the side panel's PR tab, through the local server", () => {
     expect(failed.status).toBe(502);
     expect(failed.headers.get("cache-control")).toBe("no-store");
     expect(await failed.json()).toEqual({ error: "no pull requests found" });
+  });
+
+  it("answers a patch gh could not read as 502 with its problem, never as an empty patch", async () => {
+    const failed = await send("/api/pull/diff?number=404");
+    expect(failed.status).toBe(502);
+    expect(failed.headers.get("cache-control")).toBe("no-store");
+    expect(await failed.json()).toEqual({ error: "HTTP 403: rate limit" });
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PullThreadView } from "../contracts";
-import { checkDuration, checksLine, displayLogin, foldsAt, labelStyle, parseDiff, pullNumbersOf, splitPath, unquote, tallyChecks, threadsByLine, visibleText } from "./pull-detail-model";
+import { checkDuration, checksLine, displayLogin, foldsAt, headerTitle, labelStyle, parseDiff, pullHeaderStatus, pullNumbersOf, splitPath, unquote, tallyChecks, threadsByLine, visibleText } from "./pull-detail-model";
 
 const PATCH = [
   "diff --git a/src/a.ts b/src/a.ts",
@@ -35,6 +35,37 @@ const PATCH = [
   "Binary files a/logo.png and b/logo.png differ",
   "",
 ].join("\n");
+
+describe("pullHeaderStatus", () => {
+  it("names what the full read says, over the row", () => {
+    expect(pullHeaderStatus({ status: "merged", draft: false }, { draft: false })).toBe("merged");
+    expect(pullHeaderStatus({ status: "closed", draft: true }, { draft: true })).toBe("closed");
+    expect(pullHeaderStatus({ status: "open", draft: true }, { draft: false })).toBe("draft");
+    expect(pullHeaderStatus({ status: "open", draft: false }, { draft: true })).toBe("open");
+  });
+
+  it("goes by the open list's row until the full read lands", () => {
+    expect(pullHeaderStatus(null, { draft: false })).toBe("open");
+    expect(pullHeaderStatus(null, { draft: true })).toBe("draft");
+  });
+
+  it("claims nothing when nothing was read", () => {
+    expect(pullHeaderStatus(null, null)).toBeNull();
+  });
+});
+
+describe("headerTitle", () => {
+  it("is the known title, whether or not the read is still out", () => {
+    expect(headerTitle("Fix it", true, "#12")).toBe("Fix it");
+    expect(headerTitle("Fix it", false, "#12")).toBe("Fix it");
+  });
+
+  it("waits only while the first read is out, then falls back to the number", () => {
+    expect(headerTitle(null, true, "#12")).toBeNull();
+    expect(headerTitle(null, false, "ENG-12")).toBe("ENG-12");
+    expect(headerTitle("", false, "#12")).toBe("#12");
+  });
+});
 
 describe("parseDiff", () => {
   const files = parseDiff(PATCH);
