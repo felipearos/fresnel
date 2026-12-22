@@ -3014,8 +3014,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   bar is a sensitivity preset (Balanced is the default), with the raw fields
   under Advanced. For the verifier, sentinel and reviewer alike,
   `role-rules-round-trip.test.ts` sends each of the harness's rules from a
-  config through `parseAgentConfig` and the form and back, so a rule the
-  dashboard forgets to copy fails by name.
+  config through `parseAgentConfig` and the form to what a save would send, so
+  a rule the dashboard forgets to copy fails by name.
 - `ui/rules-save-model.ts` — what the Sentinel and Verifier sheets say about
   a save (its `SaveNotice` is the form draft session's notice for every form
   on it; `items` is the list only the routing sheet draws, a refused save's

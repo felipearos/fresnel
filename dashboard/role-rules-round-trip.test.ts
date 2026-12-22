@@ -90,17 +90,22 @@ const ROLES: Role[] = [
       skipBranchPrefixes: ["acme-bump/"],
       docsPattern: "^acme-docs/",
     },
+    // Spread because the form names its values with an interface, which is no `Json`.
     saved: (config) => ({ ...reviewerForm.formValues(reviewerForm.formFromView(config.reviewer)) }),
   },
 ];
 
 const isPlainObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The harness's rule paths: each rule key, or its nested keys where the default is an object. */
+/**
+ * The harness's rule paths: each rule key, or its nested keys where the default
+ * is an object. The harness lists nested keys nowhere but in the defaults, so a
+ * nested rule added without a default is not seen here.
+ */
 const rulePaths = ({ keys, defaults }: Role): string[] =>
   keys.flatMap((key) => {
     const fallback = defaults[key];
-    return isPlainObject(fallback) ? Object.keys(fallback).map((nested) => `${key}.${nested}`) : [key];
+    return isPlainObject(fallback) && Object.keys(fallback).length > 0 ? Object.keys(fallback).map((nested) => `${key}.${nested}`) : [key];
   });
 
 const at = (block: Json, path: string): unknown => path.split(".").reduce<unknown>((value, key) => (isPlainObject(value) ? value[key] : undefined), block);
