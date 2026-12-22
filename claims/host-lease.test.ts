@@ -354,22 +354,53 @@ describe('the supervisor\'s wait', () => {
       const unfinished: CiRead = { busy: true, detail: 'merge-queue build #821 is unfinished (buildkite/acme)' };
       const waiting = 'draining: merge-queue build #821 is unfinished (buildkite/acme); the CI agents are paused once it ends';
 
+      const idle: CiRead = { busy: false, detail: 'no merge-queue build is unfinished' };
+      const between = 'draining: no merge-queue build is unfinished; the CI agents are paused if no other one starts';
+
       it('lets the build finish before it pauses the agents, and says so', async () => {
         const path = storePath();
         const { fence, calls } = fakeFence({ busyReads: 0 });
         let polls = 0;
         const d = deps(path, {
           reads: mergeQueue, fence,
-          mergeQueue: () => (polls++ < 3 ? unfinished : { busy: false, detail: 'clear' }),
+          mergeQueue: () => (polls++ < 3 ? unfinished : idle),
           log: (line) => { if (line.includes('merge-queue')) calls.push(line); },
         });
         expect((await acquire(request(), 1604, d)).outcome).toBe('granted');
         expect(calls).toEqual([
-          waiting, waiting, waiting,
+          waiting, waiting, waiting, between,
           'pause 210m host lease: testo for #1604',
           'busy a1,a2', 'busy a1,a2',
         ]);
-        expect(readStore(path).holder?.fenceUntil).toBe(new Date(T0 + 3 * 60_000 + 210 * 60_000).toISOString());
+        expect(readStore(path).holder?.fenceUntil).toBe(new Date(T0 + 4 * 60_000 + 210 * 60_000).toISOString());
+      });
+
+      it('does not take the moment between two batches for an empty queue', async () => {
+        const path = storePath();
+        const { fence, calls } = fakeFence({ busyReads: 0 });
+        const seen = [unfinished, idle, unfinished, idle, idle];
+        const d = deps(path, {
+          reads: mergeQueue, fence,
+          mergeQueue: () => seen.shift()!,
+          log: (line) => { if (line.includes('merge-queue')) calls.push(line); },
+        });
+        expect((await acquire(request(), 1604, d)).outcome).toBe('granted');
+        expect(calls.slice(0, 5)).toEqual([waiting, between, waiting, between, 'pause 210m host lease: testo for #1604']);
+      });
+
+      it('pauses anyway once the merge queue could not be read three times in a row', async () => {
+        const path = storePath();
+        const unread: CiRead = { busy: true, detail: 'could not list open pull requests', unread: true };
+        const lines: string[] = [];
+        // One hiccup is forgotten by the next answer; only the last three count.
+        const seen = [unfinished, unread, unfinished, unread, unread, unread];
+        const { fence, calls } = fakeFence({ busyReads: 0 });
+        const d = deps(path, { reads: mergeQueue, fence, mergeQueue: () => seen.shift()!, log: (line) => lines.push(line) });
+        expect((await acquire(request(), 1604, d)).outcome).toBe('granted');
+        expect(seen).toEqual([]);
+        expect(calls[0]).toBe('pause 210m host lease: testo for #1604');
+        expect(lines).toContain('draining: could not list open pull requests; the CI agents are not paused yet (unreadable 2/3)');
+        expect(lines).toContain('could not read the merge queue (could not list open pull requests); pausing the CI agents anyway');
       });
 
       it('pauses on the first pass when only ordinary pull requests are building', async () => {
@@ -527,7 +558,8 @@ describe('a device lease (#651)', () => {
     let now = T0;
     return {
       path, party: party(loop), policy, now: () => now, sleep: async (ms) => { now += ms; }, alive,
-      ci: () => { throw new Error('a device lease reads no CI'); }, log: () => {}, ...overrides,
+      ci: () => { throw new Error('a device lease reads no CI'); },
+      mergeQueue: () => { throw new Error('a device lease reads no merge queue'); }, log: () => {}, ...overrides,
     };
   };
   const quietHolder = (state: 'draining' | 'granted') => {
@@ -809,7 +841,7 @@ describe('reading CI', () => {
 
   it('is busy, and does not throw, on a pull request list of another shape', () => {
     for (const prs of ['{"message":"moved"}', 'null', '[null]', '[{"number":1,"statusCheckRollup":{}}]']) {
-      expect(readCi('o/r', 'main', [], gh({ prs, ...quiet }))).toEqual({ busy: true, detail: 'unreadable pull request list' });
+      expect(readCi('o/r', 'main', [], gh({ prs, ...quiet }))).toEqual({ busy: true, detail: 'unreadable pull request list', unread: true });
     }
   });
 
@@ -829,7 +861,7 @@ describe('reading the merge queue (#660)', () => {
     readMergeQueue('acme/web', required, () => ({ ok: true, out: typeof prs === 'string' ? prs : JSON.stringify(prs) }));
   const clear = { busy: false, detail: 'no merge-queue build is unfinished' };
   const unfinished = { busy: true, detail: 'merge-queue build #821 is unfinished (buildkite/acme)' };
-  const unreadable = { busy: true, detail: 'unreadable pull request list' };
+  const unreadable: CiRead = { busy: true, detail: 'unreadable pull request list', unread: true };
   const passed = (length: number) => Array.from({ length }, (_, i) => ({ name: `job ${i}`, status: 'COMPLETED', conclusion: 'SUCCESS' }));
 
   it.each<[string, unknown, CiRead]>([
@@ -862,7 +894,7 @@ describe('reading the merge queue (#660)', () => {
 
   it('costs one gh call, and is busy when it fails', () => {
     const calls: string[][] = [];
-    expect(readMergeQueue('acme/web', [], (args) => (calls.push(args), { ok: false, out: '' }))).toEqual({ busy: true, detail: 'could not list open pull requests' });
+    expect(readMergeQueue('acme/web', [], (args) => (calls.push(args), { ok: false, out: '' }))).toEqual({ busy: true, detail: 'could not list open pull requests', unread: true });
     expect(calls).toEqual([['pr', 'list', '--repo', 'acme/web', '--state', 'open', '--limit', '200', '--json', 'number,headRefName,statusCheckRollup']]);
   });
 });

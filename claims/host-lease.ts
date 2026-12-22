@@ -619,7 +619,12 @@ export function identity(env = process.env): Party {
  * Is CI idle? Every required check on every open PR, and on the base branch.
  * ----------------------------------------------------------------------- */
 
-export interface CiRead { busy: boolean; detail: string }
+export interface CiRead {
+  busy: boolean;
+  detail: string;
+  /** Nothing could be read, so `busy` is the cautious answer and not a finding. */
+  unread?: true;
+}
 
 /**
  * `gh` calls one `readCi` costs: the open-pull-request list, the base branch's
@@ -644,12 +649,12 @@ const PR_LIST_CHECKS = 100;
 
 type OpenPull = { number: number; headRefName?: unknown; statusCheckRollup?: unknown } | null;
 
-const UNREADABLE_PULLS: CiRead = { busy: true, detail: "unreadable pull request list" };
+const UNREADABLE_PULLS: CiRead = { busy: true, detail: "unreadable pull request list", unread: true };
 
 /** The open pull requests, or the busy answer a list that cannot be read stands for. */
 function listOpenPulls(repo: string, fields: string, gh: Gh): OpenPull[] | CiRead {
   const prs = gh(["pr", "list", "--repo", repo, "--state", "open", "--limit", "200", "--json", fields]);
-  if (!prs.ok) return { busy: true, detail: "could not list open pull requests" };
+  if (!prs.ok) return { busy: true, detail: "could not list open pull requests", unread: true };
   let list: unknown;
   try { list = JSON.parse(prs.out); } catch { return UNREADABLE_PULLS; }
   return Array.isArray(list) ? list as OpenPull[] : UNREADABLE_PULLS;
@@ -697,6 +702,13 @@ export function readCi(repo: string, base: string, required: readonly string[], 
     ? { busy: true, detail: `pending: ${pending.slice(0, 6).join(", ")}${pending.length > 6 ? ` and ${pending.length - 6} more` : ""}` }
     : { busy: false, detail: "no required check pending on any open PR or on " + base };
 }
+
+/**
+ * Unreadable merge-queue reads in a row before the lease pauses anyway, as it
+ * did before it asked (#660). One hiccup must not strand a build, and GitHub
+ * being down must not cost the lease a grant that never needed GitHub.
+ */
+const MERGE_QUEUE_UNREAD_READS = 3;
 
 /** Mergify tests a batch on a draft pull request from such a branch, and closes it when the batch ends. */
 const MERGE_QUEUE_BRANCH = "mergify/merge-queue/";
@@ -792,6 +804,7 @@ export interface AcquireDeps {
    * Is a merge-queue build unfinished? Read before the pause, and only with a
    * fence (#660): a build whose jobs cannot start runs into the queue's own
    * timeout, and its pull request is dequeued though nothing failed.
+   * A caller without a fence, such as the backtest, pauses nothing and has none.
    */
   mergeQueue?: () => CiRead;
   log: (line: string) => void;
@@ -862,6 +875,11 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
   // turn and no merge-queue build it would strand; null means it was not tried
   // yet, false that it is absent or did not take.
   let fenced: FenceHold | false | null = deps.fence ? null : false;
+  // Clear merge-queue reads still wanted before the pause: none until a build
+  // is seen, then `idleReads` in a row, since the queue opens its next batch
+  // some seconds after one ends and one clear read can fall in between.
+  let queueReadsLeft = 0;
+  let queueUnread = 0;
   const unfence = async (): Promise<void> => {
     if (!deps.fence || !fenced || fenced.paused.length === 0) return;
     const hold = fenced;
@@ -961,13 +979,19 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
         // A merge-queue build still needs the agents (#660). Read again on every
         // pass, so the drain deadline above is what bounds a queue that never
         // empties. The agents are asked last: only a wait needs their answer.
-        const queue = deps.mergeQueue?.();
-        if (queue?.busy && await deps.fence.takingJobs()) {
+        const queue = deps.mergeQueue?.() ?? { busy: false, detail: "no merge queue to read" };
+        queueUnread = queue.unread ? queueUnread + 1 : 0;
+        if (queue.busy && !queue.unread) queueReadsLeft = policy.idleReads;
+        else if (!queue.busy && queueReadsLeft > 0) queueReadsLeft--;
+        const wait = queue.unread ? queueUnread < MERGE_QUEUE_UNREAD_READS : queueReadsLeft > 0;
+        if (wait && await deps.fence.takingJobs()) {
           idleStreak = 0;
-          log(`draining: ${queue.detail}; the CI agents are paused once it ends`);
+          log(`draining: ${queue.detail}; ${queue.unread ? `the CI agents are not paused yet (unreadable ${queueUnread}/${MERGE_QUEUE_UNREAD_READS})`
+            : queue.busy ? "the CI agents are paused once it ends" : "the CI agents are paused if no other one starts"}`);
           await deps.sleep(policy.pollSeconds * 1000);
           continue;
         }
+        if (queue.unread) log(`could not read the merge queue (${queue.detail}); pausing the CI agents anyway`);
         const minutes = pauseMinutes(policy.drainSeconds, policy.grantSeconds);
         const pausedAt = deps.now();
         const hold = await deps.fence.pause(`host lease: ${party.loop} for #${request.ticket}`, minutes);
@@ -1193,7 +1217,7 @@ export async function main(argv: string[], env = process.env): Promise<number> {
     // its required checks meanwhile (#608).
     const required = (): string[] => requiredFromBase(env, root, "host-lease");
     const fenceConfig = fenceConfigFrom(env);
-    const noRepo: CiRead = { busy: true, detail: "RALPH_PROJECT_REPO is not set" };
+    const noRepo: CiRead = { busy: true, detail: "RALPH_PROJECT_REPO is not set", unread: true };
     const result = await acquire(request, claimed, {
       path, party, policy, log,
       now: Date.now, sleep, alive: partyAlive,
