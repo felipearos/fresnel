@@ -321,6 +321,84 @@ describe("stepwiseRefusals — the frontier after every single write", () => {
     expect(stepwiseRefusals(standalone, noParent).join(" ")).toContain("still offer #500");
   });
 
+  /** Standalone #500 beside spec #600, whose one child has no staffing group. */
+  const besideCollapsed = (childLabels = ["ready-for-agent"], unitLabels = ["ready-for-agent"]): Census => ({
+    raw: [
+      issue(500, "A ticket too big for one agent.\n", unitLabels),
+      issue(600, "A spec.\n", ["spec"]),
+      issue(601, "## Parent\n\n#600\n", childLabels),
+    ],
+    natives: [[], [], []],
+    closed: [],
+    openPrs: [],
+  });
+  const child = (ref: string, parent: number, group?: string): TriageOp => ({
+    op: "create-issue",
+    opId: `n-${ref}`,
+    ref,
+    title: `Slice ${ref}`,
+    body: `## Parent\n\n#${parent}\n${group === undefined ? "" : `\n## Staffing group\n\n${group}\n`}`,
+    labels: ["ready-for-agent"],
+  });
+  const startOf = (start: Census): { collapsed: number[]; ready: number[] } => {
+    const read = frontierOf(start);
+    if ("error" in read) throw new Error(read.error);
+    return {
+      collapsed: [...read.frontier.collapsedTrees.keys()],
+      ready: read.frontier.readyTasks.map((task) => task.number),
+    };
+  };
+
+  it("does not refuse over an unrelated tree that was collapsed before the plan (#601)", () => {
+    const start = besideCollapsed();
+    expect(startOf(start).collapsed).toEqual([600]);
+    expect(startOf(start).ready).toContain(601);
+    const split = plan([child("a", 500, "cli"), child("b", 500, "web")], { unit: 500, outcome: "split" });
+    expect(stepwiseRefusals(start, split)).toEqual([]);
+    expect(refusalsOf(simulate(start, split))).toEqual([]);
+  });
+
+  it("refuses a child added to another collapsed tree, when that child is the one offered", () => {
+    // #601 collapses the tree without being queued, so only the new child is on offer.
+    const start = besideCollapsed([], ["needs-triage"]);
+    expect(startOf(start).collapsed).toEqual([600]);
+    expect(startOf(start).ready).not.toContain(601);
+    // Grouped or not: a grouped one is offered as if its siblings were known.
+    for (const added of [child("a", 600), child("a", 600, "cli")]) {
+      const refusals = stepwiseRefusals(start, plan([added], { unit: 500 }));
+      expect(refusals.join(" ")).toContain("offer #602, whose tree is not yet annotated");
+    }
+  });
+
+  it("refuses an ungrouped child added to another collapsed tree, when an older sibling is offered ahead of it", () => {
+    const start = besideCollapsed(["ready-for-agent"], ["needs-triage"]);
+    expect(startOf(start).collapsed).toEqual([600]);
+    const refusals = stepwiseRefusals(start, plan([child("a", 600)], { unit: 500 }));
+    expect(refusals.join(" ")).toContain("offer #601, whose tree is not yet annotated");
+  });
+
+  it("refuses an existing ungrouped ticket moved into another collapsed tree", () => {
+    const start = besideCollapsed(["ready-for-agent"], ["needs-triage"]);
+    start.raw.push(issue(700, "Work.\n", ["ready-for-agent"]));
+    start.natives.push([]);
+    const move: TriageOp = { op: "set-section", opId: "s1", issue: 700, heading: "Parent", mode: "replace", body: "#600" };
+    const refusals = stepwiseRefusals(start, plan([child("a", 500, "cli"), move], { unit: 500 }));
+    expect(refusals.join(" ")).toContain("offer #601, whose tree is not yet annotated");
+  });
+
+  it("refuses, at its step, a plan that collapses a tree that was complete", () => {
+    expect(startOf(census()).collapsed).toEqual([]);
+    const refusals = stepwiseRefusals(census(), plan([child("a", 100)], { unit: 500 }));
+    expect(refusals[0]).toMatch(/^after 1 of 2 writes .*whose tree is not yet annotated$/);
+  });
+
+  it("refuses when the unit's own tree was already collapsed", () => {
+    const start = besideCollapsed();
+    expect(startOf(start).collapsed).toEqual([600]);
+    const refusals = stepwiseRefusals(start, plan([child("a", 600, "cli")], { unit: 600 }));
+    expect(refusals.join(" ")).toContain("offer #601, whose tree is not yet annotated");
+  });
+
   it("has nothing to check for a plan that creates no issues", () => {
     expect(stepwiseRefusals(census(), plan([{ op: "add-label", opId: "a1", issue: 101, label: "needs-info" }]))).toEqual(
       [],
