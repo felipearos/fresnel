@@ -115,7 +115,8 @@ import type { LiveStatus } from "./live-stream";
 import type { Read } from "./query-reads";
 import { ReadNote } from "./read-note";
 import { POLL_MS } from "./reads";
-import { fullListView, recentRows, recentTotal } from "./full-lists-model";
+import { dataOf, fullListView, recentRows, recentTotal } from "./full-lists-model";
+import { loopPageView, overviewView, rowRead, type OverviewProblem } from "./overview-view-model";
 import {
   useBridgeStatus,
   useDashboard,
@@ -682,19 +683,6 @@ function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: Set
   );
 }
 
-/**
- * Narrow a feed to a part of its data. A part the data does not have reads as
- * a 404, the way the per-loop endpoint answers a loop the roster does not list.
- */
-function feedOf<T, U>(feed: Feed<T>, pick: (data: T) => U | null): Feed<U> {
-  if (feed.state === "loading") return feed;
-  const data = feed.data === null ? null : pick(feed.data);
-  if (feed.state === "ready") {
-    return data === null ? { state: "error", message: "HTTP 404", status: 404, data: null } : { ...feed, data };
-  }
-  return { ...feed, data };
-}
-
 /* -------------------------------------------------------------- overview */
 
 function LoopCard({ entry }: { entry: DashboardLoop }) {
@@ -1040,7 +1028,10 @@ function Overview({
   refreshSetup: () => void;
   navigate: (path: string) => void;
 }) {
-  const data = feed.state === "loading" ? null : feed.data;
+  const view = overviewView(feed, setupStamp(dataOf(setup)));
+  const data = view.kind === "data" ? view.data : null;
+  const problem =
+    view.kind === "error" || view.kind === "not-ready" ? <ReadProblem title="The loops could not be read" problem={view} /> : null;
   const repoUrls = repoUrlsOf(data?.loops ?? []);
 
   switch (page) {
@@ -1052,7 +1043,7 @@ function Overview({
         <>
           <AgentsAdmin onChanged={refresh} />
           <ModelUpdatesPanel />
-          {data ? <Summary data={data} /> : <SkeletonStats labels={SUMMARY_LABELS} />}
+          {problem ?? (data ? <Summary data={data} /> : <SkeletonStats labels={SUMMARY_LABELS} />)}
           {/* No placeholder for these two while the roster loads: each is
               absent on a project without its role, and a card that drew and
               then vanished would be worse than one that arrives late. */}
@@ -1060,12 +1051,16 @@ function Overview({
           {data && <FollowingPanel data={data} repoUrls={repoUrls} />}
           <SentinelPanel repoUrls={repoUrls} />
           <ReviewerPanel repoUrls={repoUrls} />
-          <Separator />
-          <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3" aria-live="polite">
-            {data
-              ? data.loops.map((entry) => <AgentCard key={entry.loop} entry={entry} navigate={navigate} onSent={refresh} />)
-              : [0, 1, 2].map((index) => <LoadingCard key={index} />)}
-          </div>
+          {problem === null && (
+            <>
+              <Separator />
+              <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3" aria-live="polite">
+                {data
+                  ? data.loops.map((entry) => <AgentCard key={entry.loop} entry={entry} navigate={navigate} onSent={refresh} />)
+                  : [0, 1, 2].map((index) => <LoadingCard key={index} />)}
+              </div>
+            </>
+          )}
         </>
       );
     case "notifications":
@@ -1073,6 +1068,7 @@ function Overview({
     case "usage":
       return <UsagePage repoUrls={repoUrls} navigate={navigate} />;
     case "backlog":
+      if (problem !== null) return problem;
       return data ? <BacklogOverview project={project} data={data} repoUrls={repoUrls} /> : <BacklogLoading />;
     case "ci":
       return (
@@ -1087,8 +1083,10 @@ function Overview({
     case "evals":
       return <EvalsPage />;
     case "ownership":
+      if (problem !== null) return problem;
       return <Ownership ownership={data?.ownership ?? null} repoUrls={repoUrls} />;
     case "reconciliation":
+      if (problem !== null) return problem;
       return <Reconciliation data={data} />;
     case "labels":
       return <LabelsPage />;
@@ -1115,7 +1113,7 @@ function BacklogOverview({
   return <Backlog frontier={view.data} repoUrls={repoUrls} nowMs={new Date(data.generatedAt).getTime()} loops={data.loops} />;
 }
 
-/** A full-list read that failed before it ever answered (#67), drawn as `UsagePage` draws one. */
+/** A read that failed before it ever answered (#67, #614), drawn as `UsagePage` draws one. */
 function FullListError({ title, message }: { title: string; message: string }) {
   return (
     <Alert variant="destructive" className="bg-transparent">
@@ -1124,6 +1122,18 @@ function FullListError({ title, message }: { title: string; message: string }) {
       <AlertDescription>
         <p>{message}</p>
       </AlertDescription>
+    </Alert>
+  );
+}
+
+/** What a page draws in place of its data (#614): why its first read failed, or where the project's setup stands. */
+function ReadProblem({ title, problem }: { title: string; problem: OverviewProblem }) {
+  if (problem.kind === "error") return <FullListError title={title} message={problem.message} />;
+  return (
+    <Alert className="bg-transparent">
+      <CircleSlash className={TONE_TEXT.neutral} />
+      <AlertTitle>{problem.setup.label}</AlertTitle>
+      <AlertDescription>{problem.setup.detail}</AlertDescription>
     </Alert>
   );
 }
@@ -1448,12 +1458,15 @@ function LoopDetail({
   project,
   name,
   dashboard,
+  setup,
   onSent,
   navigate,
 }: {
   project: string;
   name: string;
   dashboard: Feed<DashboardOverview>;
+  /** Where the project's setup stands; null when it is ready or not known. */
+  setup: SetupStamp | null;
   onSent: () => void;
   navigate: (path: string) => void;
 }) {
@@ -1471,10 +1484,11 @@ function LoopDetail({
     onSent();
   }, [refreshControl, refreshPanel, onSent]);
   // The loop's panel is its row of the dashboard feed the app already polls.
-  const feed = feedOf(dashboard, (data) => data.loops.find((entry) => entry.loop === name) ?? null);
+  const feed = rowRead(dashboard, (data) => data.loops.find((entry) => entry.loop === name) ?? null);
   const panel = loopPanel.read;
   const control = loopControl.read;
-  const entry = feed.state === "loading" ? null : feed.data;
+  const view = loopPageView(feed, panel, setup);
+  const entry = view.kind === "data" ? view.data : null;
   // One read of the role's rules for the whole page, as `LoopCard` does.
   const panels = entry === null ? null : ROLE_PANELS[entry.role];
   const controlStatus = control.state === "loading" ? null : control.data;
@@ -1501,7 +1515,7 @@ function LoopDetail({
     </Button>
   );
 
-  if (feed.state === "error" && feed.status === 404) {
+  if (view.kind === "missing") {
     return (
       <>
         {back}
@@ -1514,12 +1528,28 @@ function LoopDetail({
     );
   }
 
+  if (view.kind === "error" || view.kind === "not-ready") {
+    return (
+      <>
+        {back}
+        <ReadProblem title="The loop could not be read" problem={view} />
+      </>
+    );
+  }
+
   return (
     <>
       {!entry ? (
         <LoopDetailLoading name={name} />
       ) : (
         <>
+          {/* The page below still draws the overview's capped rows (#67). */}
+          {view.kind === "data" && view.problem !== null && (
+            <>
+              {back}
+              <FullListError title="The loop's full activity could not be read" message={view.problem} />
+            </>
+          )}
           <header>
             <LoopHeader entry={entry} status={controlStatus} onSent={refresh} />
           </header>
@@ -2063,7 +2093,8 @@ function AppSidebar({
   setup: SetupStamp | null;
   go: (path: string) => void;
 }) {
-  const data = feed.state === "loading" ? null : feed.data;
+  const view = overviewView(feed, setup);
+  const data = view.kind === "data" ? view.data : null;
   const badges: Partial<Record<Page, number>> = data
     ? {
         agents: data.loops.length,
@@ -2145,11 +2176,11 @@ function AppSidebar({
                           onSent={onSent}
                         />
                       ))
-                    : setup !== null
+                    : view.kind === "not-ready" || view.kind === "error"
                       ? (
                           <SidebarMenuItem>
                             <p className="px-2 py-1.5 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
-                              {setup.label}. {setup.detail}
+                              {view.kind === "error" ? "The loops could not be read." : `${view.setup.label}. ${view.setup.detail}`}
                             </p>
                           </SidebarMenuItem>
                         )
@@ -2439,7 +2470,7 @@ function ProjectApp({
   const tracker: TrackerState = feed.state !== "loading" && feed.data != null ? "known" : feed.state === "error" ? "failed" : "loading";
   if (feed.state !== "loading" && feed.data != null) setTrackerLinks(feed.data.tracker);
   const { read: setup, refresh: refreshSetup } = useProjectSetup(project);
-  const stamp = setupStamp(setup.state === "loading" ? null : setup.data);
+  const stamp = setupStamp(dataOf(setup));
   // Every other project, read locally for the switcher. The server reads each
   // at most every 30 seconds however often this asks; while the stream is
   // live it is refreshed when another project's hub reports a change (`_/health`).
@@ -2720,11 +2751,12 @@ export function LabelsOverviewPage(): React.ReactNode {
 
 /** `/p/$project/loops/$name`: one loop, named by the route's (decoded) param. */
 export function LoopPage(): React.ReactNode {
-  const { project, feed, refresh, navigate } = useProjectPage();
+  const { project, feed, setup, refresh, navigate } = useProjectPage();
   const { name } = useParams({ from: "/p/$project/loops/$name" });
+  const stamp = setupStamp(dataOf(setup));
   // Keyed by loop: a command or answer pending on one loop must never carry over to another's page.
   // `ProjectApp` is keyed by project, so a loop of the same name in another project starts fresh too.
-  return <LoopDetail key={name} project={project} name={name} dashboard={feed} onSent={refresh} navigate={navigate} />;
+  return <LoopDetail key={name} project={project} name={name} dashboard={feed} setup={stamp} onSent={refresh} navigate={navigate} />;
 }
 
 /** `/p/$project/settings/$section`: one route for every section, so the draft survives moving between them. */
