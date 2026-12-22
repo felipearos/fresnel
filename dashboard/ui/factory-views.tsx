@@ -1584,7 +1584,7 @@ function ChipDrawer({
     // Before the switch: leaving the PR tab removes it, and focus with it.
     document.getElementById(`${base}-${kind}`)?.focus();
     if (kind === "ticket") showTicket();
-    else showTrail();
+    else if (kind === "trail") showTrail();
   };
   const tabProps = (kind: (typeof kinds)[number]) => ({
     type: "button" as const,

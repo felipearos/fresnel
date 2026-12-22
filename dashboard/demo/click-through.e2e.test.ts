@@ -604,6 +604,78 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     expect(problems).toEqual([]);
   });
 
+  // Before the reset, like the saves above: the panel's tabs are kept in this browser.
+  it("works the side panel's tabs with the keyboard alone (#627)", async () => {
+    const target = shared!.page;
+    await target.goto(`${origin}/p/${DEMO_PROJECT_IDS[0]}/backlog`);
+    expect(await rendered(target)).toBe(true);
+    await target.getByRole("button", { name: "Toggle side panel" }).click();
+    const panel = target.getByRole("complementary", { name: "Side panel" });
+    const tabs = panel.getByRole("tab");
+    await expect.poll(() => tabs.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(2);
+    /** What has focus, the selected tab, and the tab that names the panel's body. */
+    const at = () =>
+      target.evaluate(() => {
+        const aside = document.querySelector('aside[aria-label="Side panel"]')!;
+        const selected = aside.querySelector('[role="tab"][aria-selected="true"]');
+        const body = aside.querySelector('[role="tabpanel"]');
+        return {
+          focus: (document.activeElement?.getAttribute("title") ?? document.activeElement?.textContent ?? "").trim(),
+          selected: selected?.getAttribute("title") ?? null,
+          labelled: body !== null && selected !== null && body.getAttribute("aria-labelledby") === selected.id,
+        };
+      });
+    const titles = await tabs.evaluateAll((all) => all.map((tab) => tab.getAttribute("title") ?? ""));
+    const on = (title: string | undefined) => ({ focus: title, selected: title, labelled: true });
+
+    // One Tab press, from the control before the strip, reaches the active tab; one more, its close button.
+    await target.getByRole("separator").focus();
+    await target.keyboard.press("Tab");
+    await expect.poll(at, { timeout: RENDER_TIMEOUT_MS }).toEqual(on(titles[0]));
+    await target.keyboard.press("ArrowRight");
+    await expect.poll(at, { timeout: RENDER_TIMEOUT_MS }).toEqual(on(titles[1]));
+    await target.keyboard.press("ArrowRight");
+    await expect.poll(at, { timeout: RENDER_TIMEOUT_MS }).toEqual(on(titles[0]));
+    await target.keyboard.press("End");
+    await expect.poll(at, { timeout: RENDER_TIMEOUT_MS }).toEqual(on(titles[1]));
+
+    await target.keyboard.press("Delete");
+    await expect.poll(() => tabs.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+    await expect.poll(at, { timeout: RENDER_TIMEOUT_MS }).toEqual(on(titles[0]));
+    await target.keyboard.press("Tab");
+    expect(await target.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe(`Close ${titles[0]}`);
+    // The last tab closed: focus is on the launcher's first list, and nothing is a tab panel.
+    await target.keyboard.press("Enter");
+    await expect.poll(() => tabs.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+    await expect.poll(at, { timeout: RENDER_TIMEOUT_MS }).toEqual({ focus: titles[0], selected: null, labelled: false });
+  });
+
+  it("moves between the ticket drawer's tabs with the arrow keys (#627)", async () => {
+    const target = shared!.page;
+    await target.goto(`${origin}/`);
+    expect(await rendered(target)).toBe(true);
+    await target.getByRole("navigation", { name: "Projects" }).getByRole("link", { name: "All projects" }).click();
+    await target.getByRole("tab", { name: "Pipeline" }).click();
+    await target.locator("[data-chip] > .font-mono").first().click();
+    const drawer = target.locator('[data-slot="sheet-content"]');
+    const strip = drawer.getByRole("tablist", { name: "Ticket views" });
+    await expect.poll(() => strip.isVisible(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+    /** The focused tab's words, when it is also the selected one and names the drawer's body. */
+    const at = () =>
+      target.evaluate(() => {
+        const focused = document.activeElement;
+        const body = focused === null ? null : document.getElementById(focused.getAttribute("aria-controls") ?? "");
+        const shown = focused?.getAttribute("aria-selected") === "true" && body?.getAttribute("aria-labelledby") === focused.id;
+        return shown ? (focused?.textContent ?? "").trim() : null;
+      });
+    await strip.getByRole("tab", { name: /^Ticket/ }).focus();
+    await expect.poll(at, { timeout: RENDER_TIMEOUT_MS }).toMatch(/^Ticket #/);
+    await target.keyboard.press("ArrowRight");
+    await expect.poll(at, { timeout: RENDER_TIMEOUT_MS }).toBe("Pipeline");
+    await target.keyboard.press("Home");
+    await expect.poll(at, { timeout: RENDER_TIMEOUT_MS }).toMatch(/^Ticket #/);
+  });
+
   it("resets the demo to a fresh world", async () => {
     const target = shared!.page;
     await target.goto(`${origin}/p/${DEMO_PROJECT_IDS[0]}/`);

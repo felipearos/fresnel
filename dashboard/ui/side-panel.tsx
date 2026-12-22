@@ -249,10 +249,10 @@ export function SidePanel({
     const lost = closedFocused.current;
     closedFocused.current = false;
     if (!lost && !tablist.current?.contains(document.activeElement)) return;
-    const target = focusAfterClose({ open: true, tabs: state.tabs, active: state.active });
+    const target = focusAfterClose(state);
     if (target === "launcher") launcherFirst.current?.focus();
     else tablist.current?.querySelectorAll<HTMLElement>('[role="tab"]')[target]?.focus();
-  }, [state.tabs, state.active]);
+  }, [state]);
 
   let body: ReactNode;
   if (tab === null) body = <Launcher open={open} first={launcherFirst} />;
@@ -479,7 +479,16 @@ function Launcher({ open, first }: { open: (tab: PanelTab) => void; first: Ref<H
     <div className="grid flex-1 place-items-center p-6">
       <div className="w-full max-w-60">
         <p className="mb-2 px-2.5 text-sm text-muted-foreground">Open a list</p>
-        <button ref={first} type="button" onClick={() => open({ kind: "tickets" })} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
+        <button
+          ref={first}
+          type="button"
+          onClick={() => open({ kind: "tickets" })}
+          // Closing the last tab puts focus here: an Enter still held from that close must not open a list.
+          onKeyDown={(event) => {
+            if (event.repeat && event.key === "Enter") event.preventDefault();
+          }}
+          className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+        >
           <TrackerIcon className="size-3.5 text-muted-foreground" />
           {TRACKER_WORD[trackerKind()]}
         </button>

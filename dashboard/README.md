@@ -1641,7 +1641,7 @@ them, and refuses the writes.
   or card opens the drawer: the side panel's ticket and PR views, and a
   Pipeline tab with the trail and the ticket's label edits in words
   (`labelSteps`: `<loop>-wip` on is a claim, `<loop>-blocked` on a block);
-  Left, Right, Home and End move between its tabs. `view` carries `ready` (one staffing group per
+  Left and Right (wrapping), Home and End move between its tabs. `view` carries `ready` (one staffing group per
   entry, with its spec and the ticket it offers), `occupied`, `specs`,
   `inFlight` (with the claiming `loop` when a `-wip` label names one),
   `blocked` (with `blockers`, and `foreignBlockers`, each `{ reference,
