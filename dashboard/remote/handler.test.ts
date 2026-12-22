@@ -536,7 +536,17 @@ describe("GET /api/bridge", () => {
 
   it("disables controls on a schema mismatch, a local outage or the kill switch", async () => {
     await bridge({ leaseSeconds: 45, schema: SNAPSHOT_SCHEMA - 1 });
-    expect(await (await remote().get("/api/p/alpha/bridge")).json()).toMatchObject({ live: true, controls: "disabled", why: expect.stringMatching(/older ralph/) });
+    expect(await (await remote().get("/api/p/alpha/bridge")).json()).toMatchObject({
+      live: true,
+      controls: "disabled",
+      why: `the machine runs an older ralph (snapshot schema ${SNAPSHOT_SCHEMA - 1}, this page expects ${SNAPSHOT_SCHEMA}); deploy ~/ralph`,
+    });
+    await bridge({ leaseSeconds: 45, schema: SNAPSHOT_SCHEMA + 1 });
+    expect(await (await remote().get("/api/p/alpha/bridge")).json()).toMatchObject({
+      live: true,
+      controls: "disabled",
+      why: `the machine runs a newer ralph (snapshot schema ${SNAPSHOT_SCHEMA + 1}, this page expects ${SNAPSHOT_SCHEMA}); redeploy the remote dashboard`,
+    });
     await bridge({ leaseSeconds: 45, local: "dashboard-down" });
     expect(await (await remote().get("/api/p/alpha/bridge")).json()).toMatchObject({ controls: "disabled", local: "dashboard-down" });
     await bridge({ leaseSeconds: 45, controls: "disabled" });
