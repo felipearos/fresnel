@@ -4242,8 +4242,10 @@ logged; the redactors strike it by name and by its `bkua_` shape.
 
 The pipeline is `RALPH_BUILDKITE_PIPELINE`, else the project's one
 `buildkite/<slug>` required check; the organization is `RALPH_BUILDKITE_ORG`,
-else the one the token's recent builds of that pipeline are under. A build URL
-supplies both.
+else the one the token's 30 most recent builds are under, whatever their
+pipeline; when they are under several, the one with builds of this pipeline. A
+build URL supplies both. If that read fails, the error is the failure itself
+(`Buildkite 503 on /builds…`), not a question about the organization.
 
 #### The second token: the ci-doctor's retry
 
@@ -4313,7 +4315,7 @@ An hour with no room left makes no retry, which is the right way round — the
 ceiling is what protects the account. It is asked LAST, after the local
 host-lease file and after the eligibility rules, so a poll with nothing to
 retry and a poll on a busy host both cost nothing — and the Buildkite
-organization is resolved lazily, once per process and only when there is a
+organization is resolved lazily, once per process (a failed lookup is asked again) and only when there is a
 retry to make, for the same reason. The gate logs the retry's outcome only
 when it CHANGES: both "nothing to retry" and "the host is busy" are steady
 states, and either repeated every five minutes would bury the lines that

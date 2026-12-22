@@ -74,7 +74,8 @@ export function retryDepsFrom(root: string, env: NodeJS.ProcessEnv): Omit<RetryD
   const writer = new Buildkite(token);
   const reader = new Buildkite(readToken);
   const git = gitIn(root);
-  // Resolved at most once per process, and only when there is a retry to make:
+  // Resolved successfully at most once per process (a failure is asked again,
+  // below), and only when there is a retry to make:
   // `resolveOrg` is itself one or two Buildkite reads unless
   // `RALPH_BUILDKITE_ORG` is set, so the eager version paid them on every poll
   // whatever the fences said — and on a project whose organization is
@@ -84,7 +85,13 @@ export function retryDepsFrom(root: string, env: NodeJS.ProcessEnv): Omit<RetryD
   let org: Promise<string> | null = null;
   const deps: Omit<RetryDeps, "afford"> = {
     storePath: storePathFromGit(root),
-    org: () => (org ??= resolveOrg(reader, env, pipeline)),
+    // A failure is forgotten rather than memoised, as `pr-medic/known-red.ts`
+    // does: this process polls for days, and one blip must not end the retry.
+    org: () =>
+      (org ??= resolveOrg(reader, env, pipeline).catch((error: unknown) => {
+        org = null;
+        throw error;
+      })),
     pipeline,
     baseBranch,
     config,

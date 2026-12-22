@@ -176,6 +176,26 @@ describe("retryDepsFrom", () => {
     ).toBeUndefined();
   });
 
+  it("asks a Buildkite project for its organization again after a failed read, and only then (#630)", async () => {
+    const answers = [
+      new Response("{}", { status: 503 }),
+      new Response(JSON.stringify([{ number: 1, web_url: "https://buildkite.com/acme-org/acme-other/builds/1" }])),
+    ];
+    const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async () => answers.shift()!);
+    const deps = retryDepsFrom(tempDir(), {
+      RALPH_REQUIRED_CHECKS: "buildkite/acme",
+      RALPH_BUILDKITE_PIPELINE: "acme",
+      RALPH_BUILDKITE_READ_TOKEN: "bkua_0123456789abcdef0123456789abcdef01234567",
+      RALPH_BUILDKITE_RETRY_TOKEN: "bkua_fedcba9876543210fedcba9876543210fedcba98",
+      RALPH_PROJECT_REPO: REPO,
+      RALPH_BASE_BRANCH: "main",
+    })!;
+    await expect(deps.org()).rejects.toThrow("Buildkite 503 on /builds");
+    expect(await deps.org()).toBe("acme-org");
+    expect(await deps.org()).toBe("acme-org");
+    expect(fetched).toHaveBeenCalledTimes(2);
+  });
+
   it("makes no retry for an Actions project whose repository is unknown", () => {
     expect(retryDepsFrom(tempDir(), { RALPH_REQUIRED_CHECKS: "test", RALPH_BASE_BRANCH: "main" })).toBeUndefined();
   });
