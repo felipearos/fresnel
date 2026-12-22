@@ -20,14 +20,20 @@
  *   1. holds the other loops and waits until none is inside a model turn, with
  *      the agents still taking jobs: the lease cannot be granted before that,
  *      so pausing them earlier only leaves CI idle (#649);
- *   2. pauses every connected agent tagged with one of those queues, with a
+ *   2. waits, still inside the drain's deadline, while a merge-queue build of
+ *      the project is unfinished (#660). Paused agents cannot start its
+ *      remaining jobs, but Mergify's `checks_timeout` keeps counting, so the
+ *      pull request was dequeued though nothing had failed. The build is read
+ *      from GitHub, since the token may not read builds. No wait when every
+ *      agent is already paused: the build could not run anyway;
+ *   3. pauses every connected agent tagged with one of those queues, with a
  *      Buildkite-side timeout so a supervisor that dies never leaves CI
  *      paused (the agent resumes on its own);
- *   3. drains on the AGENTS, not the checks: done when none of them is running
+ *   4. drains on the AGENTS, not the checks: done when none of them is running
  *      a job. Jobs that arrive meanwhile wait in Buildkite's queue — their
  *      checks stay pending, which is why the check read cannot be the test
  *      once the agents are paused;
- *   4. resumes only the agents IT paused when the lease ends. One an operator
+ *   5. resumes only the agents IT paused when the lease ends. One an operator
  *      had already paused stays paused.
  *
  * Every failure degrades to the lease as it was: a pause that does not take
@@ -66,6 +72,13 @@ export interface FenceHold {
 export interface FenceRead { busy: boolean; detail: string }
 
 export interface Fence {
+  /**
+   * Is any connected agent on the queues not paused? A failed read is true, and
+   * it never throws. The lease waits for a merge-queue build only on a yes
+   * (#660): with every agent already paused, by a lease whose supervisor died
+   * or by an operator, that build cannot run and the wait would burn the drain.
+   */
+  takingJobs(): Promise<boolean>;
   /** Pause the queues' agents. A string is why it could not, after undoing any part that took. */
   pause(note: string, minutes: number): Promise<FenceHold | string>;
   /** Is any of these agents running a job? A failed read is busy. */
@@ -154,6 +167,15 @@ export function buildkiteFence(config: FenceConfig, fetcher: Fetcher = fetch): F
   };
 
   return {
+    async takingJobs() {
+      try {
+        const agents = await listAgents();
+        return typeof agents === "string" || agents.some((agent) => agent.paused !== true);
+      } catch {
+        return true;
+      }
+    },
+
     async pause(note, minutes) {
       let agents: Agent[] | string;
       try { agents = await listAgents(); } catch (error) { return `listing agents: ${error instanceof Error ? error.message : String(error)}`; }

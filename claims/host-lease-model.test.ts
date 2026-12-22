@@ -84,6 +84,7 @@ describe('the paused Buildkite agents', () => {
     const path = storePath();
     const calls: string[] = [];
     const fence: Fence = {
+      takingJobs: async () => true,
       pause: async () => { calls.push('pause'); return { agents: ['a1', 'a2'], paused: ['a1'] }; },
       busy: async () => ({ busy: true, detail: 'acme-a1 running quality' }),
       resume: async (agents) => { calls.push(`resume ${agents.join(',')}`); return []; },
@@ -147,6 +148,7 @@ describe('the paused Buildkite agents', () => {
 
     const calls: string[] = [];
     const fence: Fence = {
+      takingJobs: async () => true,
       // a1 is still paused from testo's lease, so this lease pauses only a2.
       pause: async () => { calls.push('pause'); return { agents: ['a1', 'a2'], paused: ['a2'] }; },
       busy: async () => ({ busy: false, detail: 'paused and idle' }),
