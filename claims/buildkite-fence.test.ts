@@ -156,4 +156,19 @@ describe('--check-token', () => {
     expect(await check(['read_agents'])).toMatchObject({ code: 3 });
     expect(await check([])).toMatchObject({ code: 3, message: expect.stringMatching(/no scopes/) });
   });
+
+  it('tells Buildkite being down (75) from Buildkite refusing the token (2) (#653)', async () => {
+    const answer = async (reply: number | Error) => {
+      const result = await checkToken('bkua_test', async () => {
+        if (reply instanceof Error) throw reply;
+        return new Response('{}', { status: reply });
+      });
+      expect(result.message).not.toContain('bkua_test');
+      return result.code;
+    };
+    for (const outage of [429, 500, 503, new Error('ECONNREFUSED')]) expect(await answer(outage), String(outage)).toBe(75);
+    for (const refusal of [401, 403]) expect(await answer(refusal), String(refusal)).toBe(2);
+    // A token no header can carry is never sent, so no retry would help.
+    expect(await checkToken('bkua_••••', async () => { throw new Error('never asked'); })).toMatchObject({ code: 2 });
+  });
 });

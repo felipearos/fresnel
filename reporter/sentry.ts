@@ -9,6 +9,7 @@
  * call timeout) follow `sentinel/sentry.ts`, copied rather than imported
  * because that directory is being renamed on another branch.
  */
+import { isOutageStatus } from "../secrets/check-exit";
 import { boundEvidence, type RawEvidence } from "./evidence";
 import {
   writeScopes,
@@ -300,15 +301,21 @@ export function createSentryReporter(options: SentryReporterOptions): Reporter {
         const details = await projectDetails();
         const refused = refusalFor(details.status);
         if (refused !== null) throw new Refusal(refused);
+        // Only an outage says nothing about the token. Any other answer leaves
+        // it unproved for good, so it is refused rather than asked for ever (#653).
+        if (isOutageStatus(details.status)) throw new Failure(`Sentry answered ${details.status} for the project ${projectName}`);
         if (details.status < 200 || details.status >= 300) {
-          throw new Failure(`Sentry answered ${details.status} for the project ${projectName}`);
+          throw new Refusal(`Sentry answered ${details.status} for the project ${projectName}`);
         }
         const id = record(details.body).id;
         if (typeof id === "string" && id !== "") projectId = id;
 
         const root = await get(url("/api/0/"), "the API root");
         if (root.status === 401) throw new Refusal("Sentry refused the token: it is invalid or revoked");
-        if (root.status < 200 || root.status >= 300) throw new Failure(`Sentry answered ${root.status} for the API root`);
+        if (isOutageStatus(root.status)) throw new Failure(`Sentry answered ${root.status} for the API root`);
+        if (root.status < 200 || root.status >= 300) {
+          throw new Refusal(`Sentry answered ${root.status} when asked for the token's scopes, so nothing proves it is read-only`);
+        }
         // Without the scopes there is no proof the token is read-only, so it is refused.
         const scopes = record(record(root.body).auth).scopes;
         if (!Array.isArray(scopes) || !scopes.every((scope) => typeof scope === "string")) {

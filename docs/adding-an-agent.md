@@ -313,7 +313,7 @@ token — RALPH_SENTINEL_POSTHOG_TOKEN is not set`), so read `loop.stdout` after
 the start. After an hour of it the gate pushes one `gate-blind` alert
 (docs/operations.md, "The gate runner").
 A token the secrets manager could not hand over at startup (a keyring still
-locked at boot) is not final, unlike one that is absent or that its check
+locked at boot), or whose check could not reach Sentry or PostHog, is not final, unlike one that is absent or that its check
 refused. The supervisor reads it again before each gate poll and each
 iteration, at most once per poll interval and without lengthening it; the gate
 hands back for that read after a tokenless poll. The token reaches the gate

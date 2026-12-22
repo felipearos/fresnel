@@ -88,11 +88,17 @@ describe("the token check the supervisor runs", () => {
   });
 
   it("tells Jira being unreachable from a refusal, and never prints the token", async () => {
-    const jira = fakeJira("OA");
-    jira.fail("/rest/api/3/project/", { network: "ECONNRESET" });
-    const result = await checkToken(TOKEN, intakeProject(), jira.fetch);
-    expect(result.code).toBe(2);
-    expect(result.message).not.toContain("fake-api-token");
+    for (const failure of [{ network: "ECONNRESET" }, { status: 503 }, { status: 429 }]) {
+      const jira = fakeJira("OA");
+      jira.fail("/rest/api/3/project/", failure);
+      const result = await checkToken(TOKEN, intakeProject(), jira.fetch);
+      expect(result.code, JSON.stringify(failure)).toBe(75);
+      expect(result.message).not.toContain("fake-api-token");
+    }
+    // An answer that is no outage is not worth asking again.
+    const gone = fakeJira("OA");
+    gone.fail("/rest/api/3/project/", { status: 410 });
+    expect((await checkToken(TOKEN, intakeProject(), gone.fetch)).code).toBe(2);
   });
 });
 

@@ -34,6 +34,7 @@ import { dirname, join } from "node:path";
 import { isReporterHost, loadProjectConfig, POSTHOG_PROJECT_ID, sentinelRules, verifierRules, type ProjectConfig, type SentinelRules, type VerifierRules } from "../loop/project-config";
 import { projectRoot } from "../loop/paths";
 import type { Fetch } from "../reporter/types";
+import { CHECK_UNREACHABLE_EXIT } from "../secrets/check-exit";
 import { checkToken, POSTHOG_TOKEN_ENV, SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 
 type Env = Record<string, string | undefined>;
@@ -284,6 +285,13 @@ function boundedFetcher(fetcher: Fetch, ms: number): Fetch {
 const CHECK_PREFIX = "sentinel-credentials: ";
 const VERIFIER_PREFIX = "verifier-credentials: ";
 
+/**
+ * Whether a checked token may be saved: a proved one, or one whose vendor
+ * could not be asked. The save is not what hands it to a loop: `ralph.sh`
+ * runs the same check first, and again until the vendor answers (#653).
+ */
+const storable = (code: number): boolean => code === 0 || code === CHECK_UNREACHABLE_EXIT;
+
 export interface StoreDeps {
   env: Env;
   /** What the CLI read on stdin; only `test` and `save` read it. */
@@ -510,8 +518,8 @@ async function checkSentry(_projectId: string, input: Input, deps: StoreDeps): P
     fetcher: deps.fetcher,
   });
   const message = check.message.startsWith(CHECK_PREFIX) ? check.message.slice(CHECK_PREFIX.length) : check.message;
-  if (check.code !== 0) return refused(message);
-  // An unproved check (Sentry unreachable) stores anyway, as the supervisor hands such a token over; the message says so.
+  if (!storable(check.code)) return refused(message);
+  // An unproved check (Sentry unreachable) stores anyway: the supervisor proves it before any loop gets it. The message says so.
   return { as: `${rules.reporter.org}/${rules.reporter.project}`, message, configured: configuredFrom(own, "sentry"), record: { token } };
 }
 
@@ -578,7 +586,7 @@ async function checkPostHog(_projectId: string, input: Input, deps: StoreDeps): 
     fetcher: deps.fetcher,
   });
   const message = check.message.startsWith(CHECK_PREFIX) ? check.message.slice(CHECK_PREFIX.length) : check.message;
-  if (check.code !== 0) return refused(message);
+  if (!storable(check.code)) return refused(message);
   // An unproved check (PostHog unreachable) stores anyway, as Sentry's does; the message says so.
   const as = `project ${rules.reporter.project}${rules.reporter.host !== null ? ` on ${rules.reporter.host}` : ""}`;
   return { as, message, configured, record: { token } };
@@ -599,7 +607,7 @@ async function checkVercel(_projectId: string, input: Input, deps: StoreDeps): P
   const { vercelCheck } = await import("../verifier/credentials");
   const check = await vercelCheck(rules, input.token, deps.fetcher ?? fetch);
   const message = check.message.startsWith(VERIFIER_PREFIX) ? check.message.slice(VERIFIER_PREFIX.length) : check.message;
-  if (check.code !== 0) return refused(message);
+  if (!storable(check.code)) return refused(message);
   return { as: rules.deploy.project, message, configured: true, record: { token: input.token } };
 }
 
@@ -626,7 +634,7 @@ async function checkNetlify(_projectId: string, input: Input, deps: StoreDeps): 
   const { netlifySiteCheck } = await import("../verifier/credentials");
   const check = await netlifySiteCheck(site, input.token, deps.fetcher ?? fetch);
   const message = check.message.startsWith(VERIFIER_PREFIX) ? check.message.slice(VERIFIER_PREFIX.length) : check.message;
-  if (check.code !== 0) return refused(message);
+  if (!storable(check.code)) return refused(message);
   // `configured: false` tells the dashboard the config does not read this site yet, so it opens the setup PR.
   return { as: site, message, configured: own === site, record: { token: input.token } };
 }

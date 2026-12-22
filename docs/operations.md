@@ -2517,16 +2517,16 @@ cap. It is not a cache: never delete it to "reset" the sentinel.
 ```bash
 bun ~/ralph/sentinel/issues.ts --json                   # every issue in the store, and today's cap use
 bun ~/ralph/sentinel/gate.ts --once                     # one real poll: 0 work, 1 none, 2 config error
-bun ~/ralph/sentinel/credentials.ts --check-token sentry # 0 usable (or unproved), 1 refused
+bun ~/ralph/sentinel/credentials.ts --check-token sentry # 0 usable, 1 refused, 75 Sentry could not be asked
 ```
 
 Run them in the loop's worktree. `issues.ts` only reads. `gate.ts --once` is not a dry run, in either
 mode: a work answer leases the issue and spends one of its two session
 attempts, so two by-hand runs on one issue send it straight to the templated
 fallback; and in file mode it also files, comments and pages as a poll does. `--check-token` refuses a
-token with any scope not ending `:read`, and hands over unproved (exit 0) a
+token with any scope not ending `:read`, and exits 75 for a
 token it cannot check because Sentry is unreachable. `ralph.sh` withholds a
-token whose check fails, and a gate with no token logs every poll
+token its check refuses and checks an unproved one again later, and a gate with no token logs every poll
 `sentinel-gate: no Sentry token — … is not set at <time> — waiting 300s …` (`--once` prints `nothing to do — no Sentry token …`).
 An unreachable reporter is the same: one quiet waiting poll, never a spawn and
 never a stuck loop. Either one, lasting an hour, pushes one `gate-blind` alert
@@ -3917,7 +3917,15 @@ token taken as absent cost the run that token until somebody restarted it. So
 iteration, at most once per poll interval and without lengthening it. A gate
 that polled without one hands back to the supervisor for that read instead of
 sleeping. A secret that passes its read and its check reaches its targets from
-then on. Absent and withheld secrets are never read again: storing or fixing
+then on. A secret whose **check** could not ask its service is unread too
+(#653): each check command exits 75 (`secrets/check-exit.ts`) for a network
+error, a timeout (a 408 too), a 429 or a 5xx, and a check that runs past 60 seconds counts
+the same. The log says the secret `could not be checked`, it is given to
+nothing, and it is checked again with the re-reads. Any other non-zero exit is
+a refusal and withholds the secret, as does a token no header can carry (copied
+while masked). `clerk/slack.ts` is the exception: it passes
+a token Slack could not be asked about, since the clerk's gate proves it on
+every poll. Absent and withheld secrets are never read again: storing or fixing
 them is an operator's job. An unread secret is never a denial (#767): a
 check that would deny on it waits instead (`clerk-credentials`,
 `verifier-credentials`, and `buildkite-logs` for the ci-doctor and the
@@ -4388,7 +4396,7 @@ A token with any write scope is refused and stripped from the children's
 environment, since `doppler run` would inject it again. No token, or a refused
 one, is a one-line warning plus a `buildkite-logs` preflight warning, and the
 loop starts without logs. A token Doppler could not hand over (unread, not
-absent) is read again before each later iteration, and the first iteration
+absent), or whose check could not reach Buildkite, is read again before each later iteration, and the first iteration
 after a read that passes has the logs. An operator-set
 `RALPH_BUILDKITE_READ_TOKEN` is checked the same way. The value is never
 logged; the redactors strike it by name and by its `bkua_` shape.
@@ -4856,8 +4864,9 @@ what a given role answers, and `--export <role>` the shell `ralph.sh` evals):
   from the iteration, which is how a credential that can retry a build stays
   out of every model turn. A declared name must also be listed in
   `runners/runner-signals.json`'s `never.except`, or the redactor does not know it is a
-  credential; `roles/role-behaviour.test.ts` fails if one is missing. A secret whose check fails — or that has no checker
-  yet — is withheld with a one-line warning, never a stop, and another role's
+  credential; `roles/role-behaviour.test.ts` fails if one is missing. A secret whose check refuses it — or that has no checker
+  yet — is withheld with a one-line warning, never a stop (one that could not ask
+  its service exits 75 and is run again later), and another role's
   declared secrets are stripped by name, because the manager injects the whole
   scope into every child. The triager is given no application environment at
   all, and the project's env check is skipped with it.

@@ -553,9 +553,8 @@ export async function checkToken(
       return { code: 1, message: `clerk-slack: ${error.failure.why}; ${error.failure.remedy}` };
     }
     // Slack could not be asked — a timeout, a 5xx, a 429. That proves nothing
-    // either way, and `ralph.sh` withholds a token whose check exits non-zero,
-    // which the preflight then DENIES: a blip at start would stop a loop meant
-    // to run all night. So it passes, saying so, and the gate settles it: every
+    // either way. The other checks exit 75 for it and are run again (#653);
+    // this one passes, saying so, because the gate settles it sooner: every
     // poll asks `auth.test` again, and a real refusal there stops the loop
     // with the remedy.
     const why = error instanceof SlackError ? error.failure.why : (error as Error).message;
