@@ -608,16 +608,16 @@ export function createBridge(options: BridgeOptions): Bridge {
   /** Read and push every key of the given projects, or of every project. */
   const pushFull = async (only?: readonly string[]): Promise<void> => {
     for (const row of Array.from(dirty)) if (!only || only.includes(row.split("\u0000")[0]!)) dirty.delete(row);
+    // Only the marks this read answers: a beat beside it may find a new viewer,
+    // whose page some of these bodies were read too early for.
+    const answered = only ?? Array.from(fullProjects);
     const from = epoch;
     const result = await collect({ ...local, ...(only ? { projects: only } : {}) });
     const ok = await settle(result, [], from);
     // Still owed when the epoch moved: some of it was never written.
     if (!ok || epoch !== from) return;
-    if (only) for (const project of only) fullProjects.delete(project);
-    else {
-      fullAll = false;
-      fullProjects.clear();
-    }
+    for (const project of answered) fullProjects.delete(project);
+    if (!only) fullAll = false;
   };
 
   /** Every target whose cadence has come round. */

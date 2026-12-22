@@ -491,6 +491,30 @@ describe("a heartbeat beside a slow read (#621)", () => {
     expect(r.callsSince(START).filter((path) => path === "/api/p/fixture/setup")).toHaveLength(1);
   });
 
+  it("beats while a push is on the wire", async () => {
+    const r = await rig();
+    const write = holdOne(r.link, SQL.push);
+    const tick = r.bridge.tick();
+    await write.reached;
+    await pass(r, 60);
+    expect(sent(r, SQL.heartbeat)).toEqual([0, 15, 30, 45, 60]);
+    write.free();
+    await tick;
+    expect(r.bridge.state().leased).toBe(true);
+    expect((await r.rows()).map((row) => row.key)).toEqual(expect.arrayContaining(["dashboard", "usage", "_/projects"]));
+  });
+
+  it("pushes a project afresh for a viewer a beat found during the full read", async () => {
+    const { r, answer } = await reading();
+    await r.store.owner("insert into ralph.viewer (project, last_seen_at) values ('fixture', now())");
+    await pass(r, 20);
+    r.m.local.cost = 99;
+    await answer();
+    expect((await usage(r)).cost).not.toBe(99);
+    await pass(r, 1);
+    expect(await usage(r)).toEqual({ version: 2, cost: 99 });
+  });
+
   it("writes nothing when another bridge took the lease during the read", async () => {
     const { r, answer } = await reading();
     await r.store.lease(600, "bridge-b");
