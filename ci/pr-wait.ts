@@ -128,6 +128,7 @@ export {
   requiredFromBase,
   runGh,
   type Check,
+  type CheckState,
   type Gh,
   type GhResult,
 } from "./check-reading";
