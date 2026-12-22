@@ -86,7 +86,7 @@ export function medicNextStep(wait: WaitResult): string {
         `pull request straight back to this loop, and that iteration diagnoses it afresh. ${never}`,
       ].join("\n");
     case "cancelled":
-      // The gate reads GitHub's status alone, which is red for a cancelled build.
+      // The gate reads it the same way and names the case `cancelled: build <n>` (#605).
       return [
         `CI has not failed: the build was **cancelled** before any job failed, and nothing replaced it.`,
         `There is no failure to diagnose. Write the build number into the handoff note, leave the claim,`,

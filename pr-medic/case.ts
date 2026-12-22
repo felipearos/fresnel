@@ -17,13 +17,14 @@
  *   bun pr-medic/case.ts drop    <pr>
  *   bun pr-medic/case.ts handback <pr>
  *
- * - `status` writes nothing: the head, the base, the merge state, the red and
- *   pending required checks, the medic pushes since the operator's last
- *   (`gate.ts`'s `medicPushes`, the count the cap is held to) and the claim.
+ * - `status` writes nothing: the head, the base, the merge state, the red,
+ *   cancelled and pending required checks, the medic pushes since the
+ *   operator's last (`gate.ts`'s `medicPushes`, the count the cap is held to)
+ *   and the claim.
  * - `done` is the green handover. It refuses unless every required check on
- *   the head is green, none is still running, and GitHub does not call the
- *   branch conflicting — "green, ready for you to merge" on a red head is the
- *   one comment worse than none. Then it comments and swaps `-wip` for
+ *   the head is green, none is still running or was cancelled, and GitHub does
+ *   not call the branch conflicting — "green, ready for you to merge" on a red
+ *   head is the one comment worse than none. Then it comments and swaps `-wip` for
  *   `-done`. It never merges, enqueues or approves anything: nothing here can.
  * - `blocked` is the stuck path. The comment's first line must start
  *   `blocked:`, which is the line the dashboard reads. Then `-wip` → `-blocked`,
@@ -43,6 +44,10 @@
  *   red branch the gate claimed for this medic (#425) — whose owner is back.
  *   It says so once (`adoption.ts`'s `handbackComment`), drops `-wip`, labels
  *   nothing and pushes nothing, so the owner resumes its own branch.
+ *
+ * `status` and `done` tell a cancelled build from a failed one the way the gate
+ * does (`settledChecks`, #605): it stands `cancelled` when no other build
+ * replaces it, and `pending` while one does.
  *
  * On a pull request its loop handed to the merge queue (`merge-rescue`,
  * `claims/merge-handoff.ts`), `done`, `blocked` and `drop` take that label off
@@ -67,6 +72,8 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
+import type { CancelProbe } from "../ci/ci-cancelled";
+import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
 import { DEFAULT_QUEUED_LABEL } from "../ci/merge-wait";
 import { enqueuedAt, markersOf } from "../claims/merge-handoff";
 import { classifyRateLimit, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
@@ -75,7 +82,7 @@ import { projectRoot } from "../loop/paths";
 import { PR_MEDIC_DEFAULTS, loadProjectConfig } from "../loop/project-config";
 import { leasePathFromGit } from "../claims/claim-lease";
 import { handbackComment, releaseAdoptedLease, said as saidOn, ticketOf } from "./adoption";
-import { agentOwner, checksOf, conflicting, labelsOf, medicPushes, type OperatorPr } from "./gate";
+import { agentOwner, checksOf, conflicting, labelsOf, medicPushes, settledChecks, type ChecksRead, type OperatorPr } from "./gate";
 
 const PREFIX = "pr-medic/case";
 
@@ -97,6 +104,8 @@ export interface CaseDeps {
   read(path: string): string;
   /** Release this run's claim lease on an adopted ticket. False when nothing was held. */
   releaseLease(issue: number): boolean;
+  /** Was a red check's build only cancelled? Absent, a red stays red. */
+  cancelled?: CancelProbe;
 }
 
 /** What the tool needs to know about the project, read once from its config. */
@@ -120,8 +129,8 @@ export interface CaseView extends OperatorPr {
 export const VIEW_FIELDS =
   "number,state,isDraft,headRefName,headRefOid,baseRefName,mergeStateStatus,labels,statusCheckRollup,commits,comments";
 
-/** `green`, `red`, `conflicting`, `pending`, `draft` or `closed`: where the pull request stands, in that precedence reversed. */
-export type Standing = "closed" | "draft" | "conflicting" | "red" | "pending" | "green";
+/** Where the pull request stands: the first of these that holds. */
+export type Standing = "closed" | "draft" | "conflicting" | "red" | "cancelled" | "pending" | "green";
 
 export interface Reading {
   pr: number;
@@ -132,6 +141,8 @@ export interface Reading {
   head: string;
   merge: string;
   red: string[];
+  /** Builds that were cancelled with nothing failed and nothing replacing them: `build 5953`. */
+  cancelled: string[];
   pending: string[];
   pushes: number;
   maxPushes: number;
@@ -143,8 +154,13 @@ export interface Reading {
 }
 
 /** The pull request read against the project's required checks and push cap. Pure. */
-export function reading(view: CaseView, project: CaseProject, loop: string): Reading {
-  const { red, pending } = checksOf(view, project.requiredChecks);
+export function reading(
+  view: CaseView,
+  project: CaseProject,
+  loop: string,
+  checks: ChecksRead = checksOf(view, project.requiredChecks),
+): Reading {
+  const { red, pending, cancelled } = checks;
   const labels = labelsOf(view);
   const standing: Standing =
     view.state !== "OPEN"
@@ -155,9 +171,11 @@ export function reading(view: CaseView, project: CaseProject, loop: string): Rea
           ? "conflicting"
           : red.length > 0
             ? "red"
-            : pending.length > 0
-              ? "pending"
-              : "green";
+            : cancelled.length > 0
+              ? "cancelled"
+              : pending.length > 0
+                ? "pending"
+                : "green";
   return {
     pr: view.number,
     state: view.state,
@@ -167,6 +185,7 @@ export function reading(view: CaseView, project: CaseProject, loop: string): Rea
     head: view.headRefOid,
     merge: view.mergeStateStatus ?? "UNKNOWN",
     red,
+    cancelled,
     pending,
     pushes: medicPushes(view),
     maxPushes: project.maxPushes,
@@ -185,6 +204,7 @@ export function statusLines(r: Reading): string[] {
     `  head:    ${r.head}`,
     `  merge:   ${r.merge}`,
     `  red:     ${list(r.red)}`,
+    ...(r.cancelled.length > 0 ? [`  cancelled: ${list(r.cancelled)}`] : []),
     `  pending: ${list(r.pending)}`,
     `  pushes:  ${r.pushes} of ${r.maxPushes} medic pushes since the operator's last`,
     `  claim:   ${list(r.claim)}`,
@@ -225,6 +245,9 @@ export function refusals(
   if (verb === "done") {
     if (r.standing === "conflicting") problems.push("GitHub calls the branch conflicting (DIRTY), so it is not ready to merge");
     if (r.red.length > 0) problems.push(`required checks are red on ${r.head.slice(0, 12)}: ${r.red.join(", ")}`);
+    if (r.cancelled.length > 0) {
+      problems.push(`required checks were cancelled on ${r.head.slice(0, 12)}, and no other build replaces them: ${r.cancelled.join(", ")}`);
+    }
     if (r.pending.length > 0) problems.push(`required checks are still running on ${r.head.slice(0, 12)}: ${r.pending.join(", ")}`);
   }
   if (verb === "blocked" && !(comment ?? "").trimStart().startsWith("blocked:")) {
@@ -246,8 +269,8 @@ function throttledOrThrow(ran: Ran, what: string): Verdict {
   throw new Error(`${what} failed: ${message || `exit ${ran.status}`}`);
 }
 
-/** The whole tool. Throws only when gh could not be asked at all. */
-export function run(deps: CaseDeps, project: CaseProject, request: CaseRequest): Verdict {
+/** The whole tool. Rejects only when gh could not be asked at all. */
+export async function run(deps: CaseDeps, project: CaseProject, request: CaseRequest): Promise<Verdict> {
   const { loop, pr } = request;
   if (!project.medics.includes(loop)) {
     return {
@@ -258,7 +281,9 @@ export function run(deps: CaseDeps, project: CaseProject, request: CaseRequest):
   const view = deps.gh(["pr", "view", String(pr), "--repo", project.repo, "--json", VIEW_FIELDS]);
   if (view.status !== 0) return throttledOrThrow(view, `reading #${pr}`);
   const pulled = JSON.parse(view.stdout) as CaseView;
-  const r = reading(pulled, project, loop);
+  // Only these two read what CI says; the other verbs must not wait on Buildkite.
+  const readsChecks = request.verb === "status" || request.verb === "done";
+  const r = reading(pulled, project, loop, await settledChecks(pulled, project.requiredChecks, readsChecks ? deps.cancelled : undefined));
 
   if (request.verb === "status") {
     return { exit: 0, lines: request.json === true ? [JSON.stringify(r)] : statusLines(r) };
@@ -396,6 +421,7 @@ export function liveDeps(cwd: string, env: NodeJS.ProcessEnv = process.env): Cas
       return { status: out.status ?? 1, stdout: out.stdout ?? "", stderr: out.stderr ?? (out.error?.message ?? "") };
     },
     read: (path) => readFileSync(path, "utf8"),
+    cancelled: buildkiteCancelProbe(env),
     releaseLease: (issue) => {
       const run = env.RALPH_RUN_ID?.trim() ?? "";
       const loop = env.RALPH_LOOP_NAME?.trim() ?? "";
@@ -412,7 +438,12 @@ export function liveDeps(cwd: string, env: NodeJS.ProcessEnv = process.env): Cas
   };
 }
 
-export function main(argv: string[], env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd(), deps?: CaseDeps): number {
+export async function main(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+  deps?: CaseDeps,
+): Promise<number> {
   const args = parseArgs(argv);
   if (args === null) {
     console.error(USAGE);
@@ -429,7 +460,7 @@ export function main(argv: string[], env: NodeJS.ProcessEnv = process.env, cwd: 
         return USAGE_EXIT;
       }
     }
-    const verdict = run(live, caseProject(projectRoot(cwd, env)), { verb: args.verb, pr: args.pr, loop, comment, json: args.json });
+    const verdict = await run(live, caseProject(projectRoot(cwd, env)), { verb: args.verb, pr: args.pr, loop, comment, json: args.json });
     (verdict.exit === 0 ? console.log : console.error)(verdict.lines.join("\n"));
     return verdict.exit;
   } catch (error) {
@@ -438,4 +469,4 @@ export function main(argv: string[], env: NodeJS.ProcessEnv = process.env, cwd: 
   }
 }
 
-if (import.meta.main) process.exitCode = main(process.argv.slice(2));
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2));
