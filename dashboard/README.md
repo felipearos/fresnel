@@ -1696,7 +1696,13 @@ them, and refuses the writes.
   (commits, comments, reviews, labels, review requests, renames, force-pushes,
   references, merge and close, oldest first) and **Code** (the patch from
   `GET /api/pull/diff?number=N`, read only when that tab opens, file by file
-  with review threads on their lines). Both routes are local-only and served
+  with review threads on their lines). One function, `check-reading.ts`, reads
+  each check for the backlog's PR state, the roster and setup banners, the
+  setup counts and this tab, so they cannot disagree about one. Its rules are
+  the harness's (`ci/pr-wait.ts`): cancelled, timed out and stale are failed;
+  neutral and skipped are not; a value it does not know is still running. A
+  cancelled Buildkite build reaches GitHub as a failure, and reads as one.
+  Both routes are local-only and served
   through the route registry by the PR feature group, `pull-detail-group.ts`,
   over `pull-detail-adapter.ts`, whose
   `PULL_DETAIL_SURFACE` is four read-only argv: `gh pr view --json …`,
