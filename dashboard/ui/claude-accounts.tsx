@@ -36,6 +36,7 @@ import { Confirming } from "./agents";
 import { FormSection } from "./form-section";
 import { LocalOnlyNote, useCommand, useCommandAvailability } from "./command";
 import { noticeText } from "./command-model";
+import { copyText } from "./copy-text";
 import { settleWrite } from "./form-draft-session";
 import {
   ALL_AGENTS,
@@ -576,14 +577,10 @@ function AccountRow({ project, account, view, now, refresh }: { project: string;
     return () => clearTimeout(timer);
   }, [copied]);
   const copy = () => {
-    if (navigator.clipboard === undefined) return setCopied(false);
-    navigator.clipboard.writeText(line).then(
-      () => {
-        setCopied(true);
-        setAwaiting(true);
-      },
-      () => setCopied(false),
-    );
+    void copyText(line).then((ok) => {
+      setCopied(ok);
+      if (ok) setAwaiting(true);
+    });
   };
   const waiting = limited ? waitingOn(view, account.name) : [];
   const impact = removalImpact(view, account.name);

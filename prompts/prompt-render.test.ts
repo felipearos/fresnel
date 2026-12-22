@@ -305,6 +305,8 @@ describe('a project where a person merges (merge: human)', () => {
     const root = coderProject({ kind: 'jira', site: 'example.atlassian.net', project: 'OAI', scopeLabel: 'acme-pwa' });
     const path = join(root, '.ralph', 'config.json');
     const config = JSON.parse(readFileSync(path, 'utf8'));
+    // Loggd's own hand-off is refused beside `merge: "human"`.
+    delete config.mergeHandoff;
     if (merge !== undefined) config.merge = merge;
     writeFileSync(path, JSON.stringify(config));
     return root;
@@ -347,7 +349,9 @@ describe('a project whose coders hand off to the merge queue (mergeHandoff)', ()
     const root = loggdProject();
     const path = join(root, '.ralph', 'config.json');
     const config = JSON.parse(readFileSync(path, 'utf8'));
-    writeFileSync(path, JSON.stringify({ ...config, ...(block === undefined ? {} : { mergeHandoff: block }) }));
+    // Loggd hands off itself, so "not opted in" has to take its block out:
+    // JSON.stringify drops an undefined value.
+    writeFileSync(path, JSON.stringify({ ...config, mergeHandoff: block }));
     const run = render(null, root, ['--role', role]);
     expect(run.status, run.stderr).toBe(0);
     expect(run.stdout).not.toMatch(/\{\{|ralph:(if|endif)/);
@@ -383,6 +387,9 @@ describe('the merge method (mergeMethod) picks step 6\'s commands', () => {
     const root = projectWithFragment('');
     const path = join(root, '.ralph', 'config.json');
     const config = JSON.parse(readFileSync(path, 'utf8'));
+    // Loggd's own hand-off adds a command to the step, and is refused beside
+    // `direct` and `merge: "human"`.
+    delete config.mergeHandoff;
     if (method !== undefined) config.mergeMethod = method;
     if (merge !== undefined) config.merge = merge;
     writeFileSync(path, JSON.stringify(config));
