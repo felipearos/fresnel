@@ -114,6 +114,8 @@ function machine(over: { evalsExec?: Executor } = {}) {
     calls: [] as { at: number; path: string }[],
     /** Runs as each local read reaches the server, before it answers. */
     onCall: null as ((path: string) => void) | null,
+    /** Holds a local read's answer back, once its body is made. */
+    hold: null as ((path: string) => Promise<void> | undefined) | null,
   };
   const project = { id: "fixture", path: f.root, addedAt: "2026-10-01T00:00:00.000Z", source: "local" as const };
   const jav: JavAdapter = { read: async () => ({ path: join(HARNESS, "jav.json") }) as never, save: async () => ({}) as never };
@@ -163,7 +165,10 @@ function machine(over: { evalsExec?: Executor } = {}) {
     local.onCall?.(`${parsed.pathname}${parsed.search}`);
     if (local.down === "refused") throw new TypeError("Unable to connect. Is the computer able to access the url?");
     if (local.down === "5xx") return new Response("upstream gone", { status: 502 });
-    return handler(new Request(url));
+    const response = await handler(new Request(url));
+    const held = local.hold?.(`${parsed.pathname}${parsed.search}`);
+    if (held) await held;
+    return response;
   };
   const notify = (id: string): void =>
     writeFileSync(
@@ -268,7 +273,13 @@ interface Rig {
   store: TestStore;
   bridge: Bridge;
   /** The store as the bridge sees it: `down` makes every statement fail to connect. */
-  link: { down: boolean; reject: ((text: string, params: unknown[]) => boolean) | null; queries: { at: number; text: string }[] };
+  link: {
+    down: boolean;
+    reject: ((text: string, params: unknown[]) => boolean) | null;
+    /** Holds a statement back before the database sees it. */
+    hold: ((text: string) => Promise<void> | undefined) | null;
+    queries: { at: number; text: string }[];
+  };
   logs: string[];
   /** Advance the clock by `ms` in `step`s, ticking after each. */
   run(ms: number, step?: number): Promise<void>;
@@ -283,10 +294,12 @@ async function rig({ evalsExec, ...over }: Partial<BridgeOptions> & { redact?: R
   const m = machine({ evalsExec });
   const store = await createTestStore();
   stores.push(store);
-  const link: Rig["link"] = { down: false, reject: null, queries: [] };
+  const link: Rig["link"] = { down: false, reject: null, hold: null, queries: [] };
   const bridgeStore: BridgeStore = {
     query: async <T>(text: string, params: unknown[]) => {
       link.queries.push({ at: clock.t, text });
+      const held = link.hold?.(text);
+      if (held) await held;
       if (link.down) throw Object.assign(new Error("connect ECONNREFUSED 10.0.0.1:5432"), { code: "ECONNREFUSED" });
       if (link.reject?.(text, params)) {
         throw Object.assign(new Error('new row violates check constraint "snapshot_body_check"'), { code: "23514" });
@@ -408,6 +421,176 @@ describe("the lease", () => {
     const [{ left } = { left: 0 }] = await r.store.owner<{ left: number }>("select extract(epoch from lease_until - now())::float8 as left from ralph.bridge");
     expect(left).toBeGreaterThan(40);
     expect(left).toBeLessThanOrEqual(45);
+  });
+});
+
+describe("a heartbeat beside a slow read (#621)", () => {
+  const USAGE = "/api/p/fixture/usage";
+  const START = Date.parse("2026-10-09T00:00:00.000Z");
+
+  /** Hold the first call that names `wanted`; `reached` resolves once it is held. */
+  function holdOne(on: { hold: ((name: string) => Promise<void> | undefined) | null }, wanted: string) {
+    let reach!: () => void;
+    let free!: () => void;
+    const reached = new Promise<void>((resolve) => (reach = resolve));
+    const gate = new Promise<void>((resolve) => (free = resolve));
+    on.hold = (name) => {
+      if (name !== wanted) return undefined;
+      on.hold = null;
+      reach();
+      return gate;
+    };
+    return { reached, free };
+  }
+
+  /** A bridge whose first full read is stuck on `usage`, its body already made. */
+  async function reading() {
+    const r = await rig();
+    const read = holdOne(r.m.local, USAGE);
+    const tick = r.bridge.tick();
+    await read.reached;
+    return {
+      r,
+      /** Let the read answer, and wait for the tick that made it. */
+      async answer(): Promise<void> {
+        read.free();
+        await tick;
+      },
+    };
+  }
+
+  const pass = async (r: Rig, seconds: number): Promise<void> => {
+    for (let i = 0; i < seconds; i++) {
+      clock.t += SECOND;
+      await r.bridge.tick();
+    }
+  };
+  const sent = (r: Rig, text: string): number[] => r.link.queries.filter((query) => query.text === text).map((query) => (query.at - START) / SECOND);
+  const usage = async (r: Rig): Promise<{ version: number; cost: unknown }> => {
+    const [row] = await r.store.owner<{ version: number; body: Uint8Array }>("select version::int as version, body from ralph.snapshot where key = 'usage'");
+    return { version: row!.version, cost: (JSON.parse(gunzipSync(Buffer.from(row!.body)).toString("utf8")) as { cost: unknown }).cost };
+  };
+  const leaseHeld = async (r: Rig): Promise<boolean> => {
+    const [row] = await r.store.owner<{ held: boolean }>("select lease_until > now() as held from ralph.bridge");
+    return row?.held ?? false;
+  };
+
+  it("keeps the lease through a 60 s read, writes what it read, and does not read it all again", async () => {
+    const { r, answer } = await reading();
+    await pass(r, 60);
+    expect(sent(r, SQL.heartbeat)).toEqual([0, 15, 30, 45, 60]);
+    expect(sent(r, SQL.viewers)).toEqual([0, 15, 30, 45, 60]);
+    expect(r.bridge.state().leased).toBe(true);
+    expect(await r.rows()).toEqual([]);
+
+    await answer();
+    expect((await r.rows()).map((row) => row.key)).toEqual(expect.arrayContaining(["dashboard", "usage", "_/projects"]));
+    // The beats started no read of their own.
+    expect(r.callsSince(START).sort()).toEqual([...FULL].sort());
+    await pass(r, 30);
+    expect(r.callsSince(START).filter((path) => path === "/api/p/fixture/setup")).toHaveLength(1);
+  });
+
+  it("writes nothing when another bridge took the lease during the read", async () => {
+    const { r, answer } = await reading();
+    await r.store.lease(600, "bridge-b");
+    await pass(r, 20);
+    expect(r.bridge.state().leased).toBe(false);
+    await answer();
+    await pass(r, 20);
+    expect(sent(r, SQL.push)).toEqual([]);
+    expect(await r.rows()).toEqual([]);
+  });
+
+  it("drops a read whose lease was lost and regained, and pushes everything afresh", async () => {
+    const { r, answer } = await reading();
+    await r.store.lease(600, "bridge-b");
+    await pass(r, 20);
+    expect(r.bridge.state().leased).toBe(false);
+    await r.store.lease(-1, "bridge-b");
+    await pass(r, 15);
+    expect(r.bridge.state().leased).toBe(true);
+
+    r.m.local.cost = 99;
+    await answer();
+    expect(sent(r, SQL.push)).toEqual([]);
+    await pass(r, 1);
+    expect(r.callsSince(clock.t).sort()).toEqual([...FULL].sort());
+    expect(await usage(r)).toEqual({ version: 1, cost: 99 });
+  });
+
+  it("backs its beats off while the store is down during the read, then pushes everything afresh", async () => {
+    const { r, answer } = await reading();
+    r.link.down = true;
+    await pass(r, 60);
+    expect(r.bridge.state().connected).toBe(false);
+    const tried = sent(r, SQL.heartbeat).filter((at) => at > 0);
+    expect(tried.length).toBeGreaterThanOrEqual(3);
+    expect(tried.length).toBeLessThanOrEqual(6);
+
+    r.link.down = false;
+    await pass(r, 60);
+    expect(r.bridge.state()).toMatchObject({ connected: true, leased: true });
+    r.m.local.cost = 99;
+    await answer();
+    expect(sent(r, SQL.push)).toEqual([]);
+    await pass(r, 1);
+    expect(r.callsSince(clock.t).sort()).toEqual([...FULL].sort());
+    expect(await usage(r)).toEqual({ version: 1, cost: 99 });
+  });
+
+  it("never has two heartbeats in flight", async () => {
+    const { r, answer } = await reading();
+    const beat = holdOne(r.link, SQL.heartbeat);
+    clock.t += 15 * SECOND;
+    const beating = r.bridge.tick();
+    await beat.reached;
+    await pass(r, 40);
+    expect(sent(r, SQL.heartbeat)).toEqual([0, 15]);
+    beat.free();
+    await beating;
+    await pass(r, 1);
+    expect(sent(r, SQL.heartbeat)).toEqual([0, 15, 56]);
+    await answer();
+  });
+
+  it("gives the lease up on release during a read, and writes nothing when the read answers", async () => {
+    const { r, answer } = await reading();
+    expect(await leaseHeld(r)).toBe(true);
+    await r.bridge.release();
+    expect(await leaseHeld(r)).toBe(false);
+    await answer();
+    await pass(r, 20);
+    expect(await r.rows()).toEqual([]);
+    expect(sent(r, SQL.heartbeat)).toEqual([0]);
+    expect(await leaseHeld(r)).toBe(false);
+  });
+
+  it("gives the lease up on release during a beat, which cannot take it back", async () => {
+    const { r, answer } = await reading();
+    const beat = holdOne(r.link, SQL.heartbeat);
+    clock.t += 15 * SECOND;
+    const beating = r.bridge.tick();
+    await beat.reached;
+    const released = r.bridge.release();
+    // The read answers while the release still waits for the beat.
+    await answer();
+    beat.free();
+    await Promise.all([released, beating]);
+    expect(await leaseHeld(r)).toBe(false);
+    expect(await r.rows()).toEqual([]);
+  });
+
+  it("starts no read when released during the beat that opens a tick", async () => {
+    const r = await rig();
+    const beat = holdOne(r.link, SQL.heartbeat);
+    const tick = r.bridge.tick();
+    await beat.reached;
+    const released = r.bridge.release();
+    beat.free();
+    await Promise.all([released, tick]);
+    expect(await leaseHeld(r)).toBe(false);
+    expect(r.m.local.calls).toEqual([]);
   });
 });
 
