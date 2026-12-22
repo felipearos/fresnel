@@ -367,9 +367,98 @@ describe("tick", () => {
     expect(outcome.reaped.map((entry) => entry.id)).toEqual([run.id]);
     expect(readRun(paths, run.id)?.status).toBe("failed");
   });
+
+  // Without /proc nobody can say when a process started, and the pid alone decides.
+  it.skipIf(!existsSync("/proc/stat"))("fails a run whose pid is now a younger process, and starts its next slot", () => {
+    project();
+    save(paths, spec({ schedule: "*/30 * * * *" }), new Date("2020-12-07T08:00:00Z"));
+    const [run] = tick(paths, new Date("2020-12-07T08:30:10Z")).started;
+    // Picked up in 2020; the number is this test's own process today.
+    const file = join(paths.runs, `${run!.id}.json`);
+    writeFileSync(file, JSON.stringify({ ...run, pid: process.pid }));
+    const next = tick(paths, new Date("2020-12-07T09:00:10Z"));
+    expect(next.reaped.map((entry) => entry.id)).toEqual([run!.id]);
+    expect(readRun(paths, run!.id)?.status).toBe("failed");
+    expect(next.missed).toEqual([]);
+    expect(next.started).toHaveLength(1);
+  });
+
+  it("leaves a run alone while its own process works, however late that process started", () => {
+    project();
+    const snapshot = join(root, "mid-run.json");
+    // The precheck copies the record as it stands while exec is at work.
+    const created = save(
+      paths,
+      spec({ precheck: { command: `cat "${paths.runs}"/*.json > "${snapshot}"`, timeoutSeconds: 30 } }),
+    );
+    // Recorded long before the process that carries it out existed.
+    const run = runNow(paths, created.id, new Date("2020-12-07T08:00:00Z"));
+    exec(paths, run.id);
+    writeFileSync(join(paths.runs, `${run.id}.json`), readFileSync(snapshot));
+    expect(readRun(paths, run.id)).toMatchObject({ status: "running", pid: process.pid });
+    expect(tick(paths).reaped).toEqual([]);
+    expect(readRun(paths, run.id)?.status).toBe("running");
+  });
 });
 
+/** Put a `git` first on PATH that runs `body` instead of listing worktrees, and is the real git otherwise. */
+function brokenListing(body: string): void {
+  const real = execFileSync("bash", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const bin = join(root, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "git"), `#!/bin/bash\nif [[ " $* " == *" worktree list "* ]]; then ${body}; fi\nexec "${real}" "$@"\n`);
+  chmodSync(join(bin, "git"), 0o755);
+  process.env.PATH = `${bin}:${savedPath}`;
+}
+
 describe("exec: loop actions", () => {
+  it.each(["stop", "pause", "start"])("fails a %s of all loops when git could not list them", (op) => {
+    const { loop } = project();
+    const created = save(paths, spec({ action: { kind: "loop", op, loops: [] } }));
+    brokenListing("echo 'fatal: index busy' >&2; exit 128");
+    const run = exec(paths, runNow(paths, created.id).id);
+    const reason = `acme-app: could not list the loops to ${op}: git worktree list exited 128: fatal: index busy`;
+    expect(run).toMatchObject({ status: "failed", summary: reason });
+    expect(readFileSync(run!.logPath, "utf8")).toContain(reason);
+    expect(existsSync(join(loop, ".ralph", "control", "inbox"))).toBe(false);
+  });
+
+  it.each(["stop", "pause", "start"])("fails a %s of all loops when git outlasts the limit", (op) => {
+    project();
+    const created = save(paths, spec({ action: { kind: "loop", op, loops: [] } }));
+    brokenListing("exec sleep 60");
+    const run = exec(paths, runNow(paths, created.id).id, 200);
+    const reason = `acme-app: could not list the loops to ${op}: git worktree list timed out`;
+    expect(run).toMatchObject({ status: "failed", summary: reason });
+    expect(readFileSync(run!.logPath, "utf8")).toContain(reason);
+  });
+
+  it("still reaches the other projects when one could not be listed", () => {
+    const { loop } = project();
+    const other = join(root, "acme-docs");
+    mkdirSync(other, { recursive: true });
+    const registry = JSON.parse(readFileSync(paths.projects, "utf8"));
+    writeFileSync(paths.projects, JSON.stringify([{ id: "acme-docs", path: other }, ...registry]));
+    const created = save(paths, spec({ project: null }));
+    brokenListing('if [[ "$*" == *acme-docs* ]]; then exit 128; fi');
+    const run = exec(paths, runNow(paths, created.id).id);
+    expect(run).toMatchObject({
+      status: "failed",
+      summary: "acme-docs: could not list the loops to stop: git worktree list exited 128",
+    });
+    expect(existsSync(join(loop, ".ralph", "control", "inbox"))).toBe(true);
+  });
+
+  it("is done when the listing worked and holds no loop", () => {
+    const { loop } = project();
+    rmSync(join(loop, ".ralph"), { recursive: true });
+    const created = save(paths, spec());
+    expect(exec(paths, runNow(paths, created.id).id)).toMatchObject({
+      status: "done",
+      summary: "acme-app: no loop to stop",
+    });
+  });
+
   it("finds a project's loops by the record each worktree carries", () => {
     const { repo, loop } = project();
     expect(loopsOf(repo)).toEqual([{ name: "alpha", path: loop }]);

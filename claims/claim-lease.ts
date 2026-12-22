@@ -22,6 +22,7 @@ import { appendFileSync, mkdirSync, openSync, closeSync, readFileSync, renameSyn
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { wasRunningAt } from "../loop/process-start";
 import { renewRoleLeaseStore } from "../roles/role-leases";
 
 export const LEASE_VERSION = 1 as const;
@@ -99,40 +100,18 @@ const pidAlive = (pid: number): boolean => {
 };
 
 /**
- * When a process started, in epoch ms, from `/proc`; null where there is no
- * `/proc` to ask. `starttime` is field 22 of `/proc/<pid>/stat`, counted in
- * USER_HZ ticks since boot — fixed at 100 by the Linux ABI — and `btime` in
- * `/proc/stat` is the boot time in whole seconds. The command name (field 2)
- * may itself hold spaces or parentheses, so fields are counted after its
- * closing parenthesis, where field 3 starts.
- */
-function processStartedAtMs(pid: number): number | null {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[22 - 3]);
-    const btime = Number(/^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf8"))?.[1]);
-    return Number.isFinite(ticks) && Number.isFinite(btime) ? btime * 1000 + ticks * 10 : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Is the supervisor that holds this lease still running on this machine?
  *
  * The lease's pid means something only on the host that wrote it, so a lease
  * from another host is never judged live here. A pid that exists can still be
  * a stranger that reused the number after the supervisor died; the supervisor
  * was running when it last heartbeat, so a process that started after
- * `heartbeatAt` is not it. The one-second slack covers `btime` being whole
- * seconds. Without `/proc` the pid alone decides.
+ * `heartbeatAt` is not it (`loop/process-start.ts`).
  */
 function holderRunsHere(lease: ClaimLease): boolean {
   if (lease.pid === null) return false;
   if (lease.host !== hostname() && lease.host !== process.env.HOSTNAME) return false;
-  if (!pidAlive(lease.pid)) return false;
-  const started = processStartedAtMs(lease.pid);
-  return started === null || started <= Date.parse(lease.heartbeatAt) + 1_000;
+  return pidAlive(lease.pid) && wasRunningAt(lease.pid, lease.heartbeatAt);
 }
 
 /**

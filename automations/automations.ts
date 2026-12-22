@@ -75,6 +75,7 @@ import { dirname, join } from "node:path";
 import { RALPH_HOME } from "../loop/paths";
 import { cronProblem, isTimezone, latestSlotBetween, nextSlot, parseCron } from "./schedule";
 import { writeInboxCommand } from "../loop/control-inbox";
+import { wasRunningAt } from "../loop/process-start";
 import { sleep as sleepProject, sleepPathFor, wake as wakeProject } from "../loop/project-sleep";
 
 /* ------------------------------------------------------------------ shapes */
@@ -257,6 +258,11 @@ function processAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/** Is the `exec` that recorded `pid` at `startedAt` still running, and not a stranger that reused its number? */
+function runAlive(pid: number, startedAt: string): boolean {
+  return processAlive(pid) && wasRunningAt(pid, startedAt);
 }
 
 /* ------------------------------------------------------------- validation */
@@ -752,19 +758,24 @@ export interface TickOutcome {
 /**
  * Decide what is due at `now`, record it, and return the runs to start. Pure
  * apart from the store: the caller spawns. Runs whose `exec` died without
- * finishing are recorded as failed first, so a crash never leaves a run
- * "running" for ever. Definitions that cannot be read start nothing and are
- * reported in `unread`; the reaping and the tick's stamp go on without them.
+ * finishing are recorded as failed first, even when another process has its
+ * pid by now, so neither a crash nor a reboot leaves a run "running" for ever.
+ * Definitions that cannot be read start nothing and are reported in `unread`;
+ * the reaping and the tick's stamp go on without them.
  */
-export function tick(paths: Paths, now = new Date(), alive: (pid: number) => boolean = processAlive): TickOutcome {
+export function tick(
+  paths: Paths,
+  now = new Date(),
+  alive: (pid: number, startedAt: string) => boolean = runAlive,
+): TickOutcome {
   return withLock(paths, () => {
     const { readable, unread } = readDefinitions(paths);
     const outcome: TickOutcome = { started: [], missed: [], reaped: [], unread };
     for (const run of readRuns(paths)) {
       if (run.status !== "running") continue;
-      const startedAt = Date.parse(run.startedAt ?? run.scheduledFor);
+      const startedAt = run.startedAt ?? run.scheduledFor;
       // A run not yet handed a pid gets a minute to be picked up.
-      const orphan = run.pid === null ? now.getTime() - startedAt > 60_000 : !alive(run.pid);
+      const orphan = run.pid === null ? now.getTime() - Date.parse(startedAt) > 60_000 : !alive(run.pid, startedAt);
       if (!orphan) continue;
       // Read again: the run may have finished between the listing and now.
       const current = readRun(paths, run.id);
@@ -927,6 +938,14 @@ const lastLine = (output: string): string => {
   return line.length > 200 ? `${line.slice(0, 197)}...` : line;
 };
 
+/** Why a command gave no answer worth reading, or null when it exited 0. */
+function commandProblem(command: string, result: ReturnType<typeof sh>): string | null {
+  if (result.timedOut) return `${command} timed out`;
+  if (result.status === 0) return null;
+  const why = lastLine(result.stderr);
+  return `${command} ${result.status === null ? "did not finish" : `exited ${result.status}`}${why === "" ? "" : `: ${why}`}`;
+}
+
 export type WorktreeState = { kind: "clean" } | { kind: "work" } | { kind: "unknown"; reason: string };
 
 /**
@@ -940,14 +959,9 @@ export function worktreeState(
   status: ReturnType<typeof sh>,
   head: ReturnType<typeof sh>,
 ): WorktreeState {
-  const problemOf = (command: string, result: ReturnType<typeof sh>, printsCommit: boolean): string | null => {
-    if (result.timedOut) return `${command} timed out`;
-    if (result.status !== 0) {
-      const why = lastLine(result.stderr);
-      return `${command} ${result.status === null ? "did not finish" : `exited ${result.status}`}${why === "" ? "" : `: ${why}`}`;
-    }
-    return printsCommit && result.stdout.trim() === "" ? `${command} printed no commit` : null;
-  };
+  const problemOf = (command: string, result: ReturnType<typeof sh>, printsCommit: boolean): string | null =>
+    commandProblem(command, result) ??
+    (printsCommit && result.stdout.trim() === "" ? `${command} printed no commit` : null);
   const startProblem = problemOf("git rev-parse HEAD (before the run)", start, true);
   const statusProblem = problemOf("git status --porcelain", status, false);
   const headProblem = problemOf("git rev-parse HEAD (after the run)", head, true);
@@ -959,10 +973,17 @@ export function worktreeState(
   return problems.length === 0 ? { kind: "clean" } : { kind: "unknown", reason: problems.join("; ") };
 }
 
-/** The loops of a project: its worktrees that hold a loop record, by the name each record carries. */
-export function loopsOf(root: string): { name: string; path: string }[] {
-  const result = sh("git", ["-C", root, "worktree", "list", "--porcelain"], { cwd: root, timeoutMs: 15_000 });
-  if (result.status !== 0) return [];
+const LIST_LOOPS_TIMEOUT_MS = 15_000;
+
+/**
+ * The loops of a project: its worktrees that hold a loop record, by the name
+ * each record carries. Throws when git did not list the worktrees: an empty
+ * answer would record "stop every loop" as done with the loops still running.
+ */
+export function loopsOf(root: string, timeoutMs = LIST_LOOPS_TIMEOUT_MS): { name: string; path: string }[] {
+  const result = sh("git", ["-C", root, "worktree", "list", "--porcelain"], { cwd: root, timeoutMs });
+  const problem = commandProblem("git worktree list", result);
+  if (problem !== null) throw new Error(problem);
   const loops: { name: string; path: string }[] = [];
   for (const line of result.stdout.split("\n")) {
     if (!line.startsWith("worktree ")) continue;
@@ -974,7 +995,14 @@ export function loopsOf(root: string): { name: string; path: string }[] {
   return loops;
 }
 
-function loopStep(project: ProjectEntry, action: Extract<Action, { kind: "loop" }>, automation: Automation, run: Run, log: RunLog): Step {
+function loopStep(
+  project: ProjectEntry,
+  action: Extract<Action, { kind: "loop" }>,
+  automation: Automation,
+  run: Run,
+  log: RunLog,
+  listTimeoutMs: number,
+): Step {
   const why = `automation "${automation.name}" (run #${run.number})`;
   if (action.op === "sleep" || action.op === "wake") {
     try {
@@ -989,7 +1017,15 @@ function loopStep(project: ProjectEntry, action: Extract<Action, { kind: "loop" 
       return { ok: false, summary: `${project.id}: ${message}` };
     }
   }
-  const all = loopsOf(project.path);
+  let all: ReturnType<typeof loopsOf>;
+  try {
+    all = loopsOf(project.path, listTimeoutMs);
+  } catch (error) {
+    // Caught per project, so an all-projects run still reaches the others.
+    const summary = `${project.id}: could not list the loops to ${action.op}: ${error instanceof Error ? error.message : String(error)}`;
+    log.line(summary);
+    return { ok: false, summary };
+  }
   const loops = action.loops.length === 0 ? all : all.filter((loop) => action.loops.includes(loop.name));
   const unknown = action.loops.filter((name) => !all.some((loop) => loop.name === name));
   for (const name of unknown) log.line(`${project.id}: no loop called '${name}' has a worktree`);
@@ -1147,11 +1183,16 @@ function precheckStep(precheck: Precheck, cwd: string, log: RunLog): Step {
   return { ok: false, summary: `skipped: ${why}` };
 }
 
-/** Carry out one recorded run, writing its outcome. Never throws: a fault is a failed run. */
-export function exec(paths: Paths, runId: string): Run | null {
+/**
+ * Carry out one recorded run, writing its outcome. Never throws: a fault is a
+ * failed run. `listTimeoutMs` is how long git may take to list a project's loops.
+ */
+export function exec(paths: Paths, runId: string, listTimeoutMs = LIST_LOOPS_TIMEOUT_MS): Run | null {
   const recorded = readRun(paths, runId);
   if (recorded === null || recorded.status !== "running") return recorded;
-  const run: Run = { ...recorded, pid: process.pid, startedAt: recorded.startedAt ?? ts() };
+  // The tick stamped the run before this process existed. Stamp it again beside
+  // the pid, or the next tick would take this process for a stranger that reused it.
+  const run: Run = { ...recorded, pid: process.pid, startedAt: ts() };
   writeRun(paths, run);
   const log = new RunLog(run.logPath);
   const automation = run.automation;
@@ -1186,7 +1227,7 @@ export function exec(paths: Paths, runId: string): Run | null {
         }
       }
       if (automation.action.kind === "loop") {
-        steps.push(loopStep(project, automation.action, automation, run, log));
+        steps.push(loopStep(project, automation.action, automation, run, log, listTimeoutMs));
       } else {
         const step = promptStep(paths, project, automation.action, run, log);
         if (step.workspace !== null) {
