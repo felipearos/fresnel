@@ -13,7 +13,8 @@ create schema ralph;
 
 -- One row per (project, key), overwritten in place. `body` is gzip(compact
 -- JSON), served as is; a key the bridge could not store carries `problem`
--- (for example "too-large") instead. One key is at most 1 MB after gzip.
+-- "too-large" instead, and one it can no longer read carries why (for example
+-- "HTTP 500") beside its last body. One key is at most 1 MB after gzip.
 create table ralph.snapshot (
   project   text not null,
   key       text not null,

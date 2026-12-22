@@ -20,7 +20,9 @@
  *   `content-encoding: gzip` and `x-ralph-snapshot-at` (the push time). Each
  *   body is kept in instance memory per `(project, key, version)` and the
  *   version is read before the body, so a version crosses the wire about once
- *   per instance (Supabase Free egress is 5 GB a month).
+ *   per instance (Supabase Free egress is 5 GB a month). A key the machine can
+ *   no longer read keeps answering its last body, with the reason in
+ *   `x-ralph-snapshot-problem`, so the page can say the data is old (#622).
  * - **Derived** routes parse a stored body and project it exactly as
  *   `server.ts` does.
  * - **Command** routes check the request, insert one `ralph.command` row and
@@ -221,6 +223,12 @@ const iso = (value: unknown): string | null => {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 };
 
+/** Says the machine can no longer read the key whose last body this answers; the page's name for it is in `ui/remote-model.ts`. */
+const SNAPSHOT_PROBLEM_HEADER = "x-ralph-snapshot-problem";
+
+/** `problem` is a free text column, and `Headers` throws on a newline or a character past Latin-1: that would cost the whole answer. */
+const headerText = (value: string): string => value.replace(/[^\x20-\x7e]/g, "?");
+
 /* ------------------------------------------------------------------ outputs */
 
 /**
@@ -324,6 +332,8 @@ interface CachedSnapshot {
 interface SnapshotRead {
   body: Uint8Array<ArrayBuffer>;
   pushedAt: string | null;
+  /** Why the machine can no longer read the key; null when the body is its current answer. */
+  problem: string | null;
   parse(): unknown;
 }
 
@@ -381,9 +391,8 @@ export function createRemoteHandler({
     if (head === undefined) {
       return failure(503, "NoSnapshot", `the machine has not pushed '${key}' yet`);
     }
-    if (head.problem !== null) {
-      if (head.problem === "too-large") return failure(503, "SnapshotTooLarge", `'${key}' is over the store's size limit, so it is not relayed`);
-      return failure(503, "SnapshotUnavailable", `the machine could not read '${key}': ${head.problem}`);
+    if (head.problem === "too-large") {
+      return failure(503, "SnapshotTooLarge", `'${key}' is over the store's size limit, so it is not relayed`);
     }
     // An older bridge (schema 1) still pushes `GET /api/loops` as `dashboard`,
     // which is now the capped overview: the full-list pages would draw it
@@ -396,13 +405,20 @@ export function createRemoteHandler({
       if (older !== null) return failure(503, "SnapshotSchema", older);
     }
     const version = head.version === null ? null : String(head.version);
+    let problem = head.problem;
     let entry = version === null ? undefined : cache.get(cacheKey);
     if (entry === undefined || entry.version !== version) {
-      const [row] = await sql<{ body: Uint8Array | null; version: string | number | null; pushed_at: unknown }>(
-        `select body, version, pushed_at from ${SNAPSHOT_TABLE} where project = $1::text and key = $2::text`,
+      const [row] = await sql<{ body: Uint8Array | null; version: string | number | null; pushed_at: unknown; problem: string | null }>(
+        `select body, version, pushed_at, problem from ${SNAPSHOT_TABLE} where project = $1::text and key = $2::text`,
         [project, key],
       );
-      if (row === undefined || row.body === null) return failure(503, "NoSnapshot", `the machine has not pushed '${key}' yet`);
+      // This row's own, so a mark written or cleared since `head` stays with its body.
+      if (row !== undefined) problem = row.problem;
+      if (row === undefined || row.body === null) {
+        return problem === null
+          ? failure(503, "NoSnapshot", `the machine has not pushed '${key}' yet`)
+          : failure(503, "SnapshotUnavailable", `the machine could not read '${key}': ${problem}`);
+      }
       entry = { version: row.version === null ? "" : String(row.version), body: new Uint8Array(row.body), pushedAt: iso(row.pushed_at) };
       if (row.version !== null) cache.set(cacheKey, entry);
     }
@@ -410,6 +426,8 @@ export function createRemoteHandler({
     return {
       body: hit.body,
       pushedAt: hit.pushedAt,
+      // From the row just read, never the cache: it comes and goes beside the same body.
+      problem,
       parse: () => (hit.parsed ??= JSON.parse(gunzipSync(hit.body).toString("utf8")) as unknown),
     };
   };
@@ -417,6 +435,7 @@ export function createRemoteHandler({
   const snapshotHeaders = (read: SnapshotRead): Record<string, string> => ({
     "cache-control": "no-store",
     ...(read.pushedAt === null ? {} : { "x-ralph-snapshot-at": read.pushedAt }),
+    ...(read.problem === null ? {} : { [SNAPSHOT_PROBLEM_HEADER]: headerText(read.problem) }),
   });
 
   const serveSnapshot = async (project: string, key: SnapshotKey): Promise<Response> => {
@@ -452,7 +471,7 @@ export function createRemoteHandler({
       : projected.why !== undefined
         ? failure(404, "NotFound", projected.why)
         : noLoop(input.loop);
-    if (read.pushedAt !== null) response.headers.set("x-ralph-snapshot-at", read.pushedAt);
+    for (const [name, value] of Object.entries(snapshotHeaders(read))) response.headers.set(name, value);
     return response;
   };
 
