@@ -26,8 +26,10 @@ import { cn } from "@/lib/utils";
 import type { EvalOpenPrResult, EvalProposalRowView } from "../contracts";
 import { CommandNotice, useCommand } from "./command";
 import { isTestSetProposal, proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, type EvalsTab, type ProposalTone } from "./evals-model";
+import { evalsScreen } from "./evals-screen-model";
 import { Quiet } from "./label";
 import { SkeletonTable } from "./loading";
+import { ReadNote } from "./read-note";
 import { useEvalProposals, useTimeFormat } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
 
@@ -155,26 +157,24 @@ const PROPOSAL_COLUMNS = ["Proposal", "Status", "Why and verdict", "Runs"] as co
 
 export function EvalProposalsScreen({ onOpenRun, onOpenTab }: { onOpenRun: (id: string) => void; onOpenTab: (tab: EvalsTab) => void }) {
   const { read } = useEvalProposals();
-  const loading = read.state === "loading";
-  // `null` while the first read is out too: the intro draws at once, a table placeholder holds the rows.
-  const view = loading ? null : read.data;
-  const proposals = view?.proposals ?? [];
+  const screen = evalsScreen(read, (view) => view.proposals.length);
   return (
     <div className="space-y-4">
       <p className="text-xs text-muted-foreground">What the improver proposed from a run, and the runs and verdict that settle each proposal.</p>
-      {view?.problem && (
+      {screen.stale && <ReadNote read={read} />}
+      {screen.show === "problem" && (
         <Alert className="bg-transparent">
           <CircleAlert className="text-status-warn" />
           <AlertTitle>The proposals could not be read</AlertTitle>
-          <AlertDescription><p className="font-mono text-xs break-all">{view.problem}</p></AlertDescription>
+          <AlertDescription><p className="font-mono text-xs break-all">{screen.problem}</p></AlertDescription>
         </Alert>
       )}
-      {read.state === "error" && view === null && <Quiet>{read.message}</Quiet>}
-      {loading && <SkeletonTable columns={PROPOSAL_COLUMNS} rows={3} className="rounded-none border-0" />}
-      {view !== null && view.problem === null && proposals.length === 0 && (
+      {screen.show === "failed" && <Quiet>{screen.message}</Quiet>}
+      {screen.show === "loading" && <SkeletonTable columns={PROPOSAL_COLUMNS} rows={3} className="rounded-none border-0" />}
+      {screen.show === "empty" && (
         <Quiet>No proposals yet: Improve quality or Cut cost under a finished test-set run's Analyst starts one.</Quiet>
       )}
-      {view?.problem === null && proposals.length > 0 && (
+      {screen.show === "rows" && (
         <Table>
           <TableHeader>
             <TableRow>
@@ -183,13 +183,13 @@ export function EvalProposalsScreen({ onOpenRun, onOpenTab }: { onOpenRun: (id: 
             </TableRow>
           </TableHeader>
           <TableBody>
-            {proposals.map((row) => <ProposalRow key={row.id} row={row} onOpenRun={onOpenRun} onOpenTab={onOpenTab} />)}
+            {screen.view.proposals.map((row) => <ProposalRow key={row.id} row={row} onOpenRun={onOpenRun} onOpenTab={onOpenTab} />)}
           </TableBody>
         </Table>
       )}
-      {view?.problem === null && view.problems.length > 0 && (
+      {(screen.show === "rows" || screen.show === "empty") && screen.view.problems.length > 0 && (
         <ul className="space-y-0.5 text-xs text-muted-foreground">
-          {view.problems.map((problem, index) => <li key={index} className="font-mono break-all">{problem}</li>)}
+          {screen.view.problems.map((problem, index) => <li key={index} className="font-mono break-all">{problem}</li>)}
         </ul>
       )}
     </div>
