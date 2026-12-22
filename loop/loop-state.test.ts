@@ -18,8 +18,10 @@
 import { execFileSync, spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
   chmodSync,
+  closeSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -1407,6 +1409,28 @@ describe("supervisorPidMatches against a process that vanishes mid-read", () => 
   it("reads a cwd that no longer resolves as dead, not unknown", () => {
     const { proc, worktree } = fakeProc("gone");
     expect(supervisorPidMatches(4242, worktree, proc)).toBe("dead");
+  });
+
+  it.runIf(process.platform === "linux")("reads a process that exits between the open and the read as dead", async () => {
+    // The real ESRCH, without the race: a descriptor held on a child's
+    // `cmdline` keeps the entry openable after the child is reaped, and every
+    // read of it then fails the way a mid-read exit does (CI, 2026-12-22).
+    const { proc, worktree } = fakeProc("gone");
+    const child = spawn("sleep", ["30"]);
+    const exited = new Promise((settle) => child.once("exit", settle));
+    const held = openSync(`/proc/${child.pid}/cmdline`, "r");
+    try {
+      child.kill("SIGKILL");
+      await exited;
+      const cmdline = join(proc, "4242", "cmdline");
+      rmSync(cmdline);
+      symlinkSync(`/proc/${process.pid}/fd/${held}`, cmdline);
+      expect(() => readFileSync(cmdline)).toThrow(/ESRCH/);
+      expect(supervisorPidMatches(4242, worktree, proc)).toBe("dead");
+      expect(scanSupervisors(proc)).toEqual({ cwds: new Set(), sawUnknown: false });
+    } finally {
+      closeSync(held);
+    }
   });
 
   it("still reads a matching cwd as alive", () => {
