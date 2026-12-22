@@ -37,6 +37,7 @@ import {
   claimVerdict,
   closableParent,
   decide,
+  decisiveFailure,
   frontierOutcome,
   holdBudgetLine,
   holdDecision,
@@ -827,6 +828,18 @@ describe('the reason an unreadable probe carries (#633)', () => {
     const answer = await trackerRead(() => Promise.reject(throttled), { readMs: 60_000 });
     expect(answer.throttle).toEqual({ retryAfterSeconds: 900 });
     expect(unreadOf('Linear', answer.reason, answer.throttle).throttled).toEqual({ retryAfterSeconds: 900 });
+  });
+
+  it('blames the read its verdict is worded on, and a throttled frontier first (#634)', () => {
+    const prs = { source: 'GitHub', detail: 'HTTP 401' };
+    const claims = { source: 'Linear', detail: 'Linear answered 502' };
+    const frontier = { source: 'Linear', detail: 'Linear answered 503' };
+    const throttled = { ...frontier, throttled: { retryAfterSeconds: 900 } };
+    expect(decisiveFailure({ prs, claims, frontier })).toBe(prs);
+    expect(decisiveFailure({ claims, frontier })).toBe(frontier);
+    expect(decisiveFailure({ claims })).toBe(claims);
+    expect(decisiveFailure({ prs, claims, frontier: throttled })).toBe(throttled);
+    expect(decisiveFailure({})).toBeUndefined();
   });
 
   it('lets a frontier run wait out its rate-limit budget and the claim lock', () => {

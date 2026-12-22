@@ -93,8 +93,13 @@ export function blindLimitSeconds(raw: string | undefined): number {
   return raw !== undefined && /^[1-9]\d*$/.test(raw.trim()) ? Number(raw.trim()) : DEFAULT_LIMIT_SECONDS;
 }
 
-/** How late a poll may be before the loop counts as having stopped polling. */
-const LATE_MS = 15 * 60_000;
+/**
+ * How late a poll may be before the loop counts as having stopped polling. A
+ * poll is noted when it ends, so this must outlast the slowest one: the coder's
+ * takes up to about 15 minutes with every read hung to its limit (#633), and
+ * about 28 with the longest rate-limit budget in use.
+ */
+const LATE_MS = 30 * 60_000;
 
 export const THROTTLED_CAUSE = "it still refuses reads as rate limited, past the reset it named";
 

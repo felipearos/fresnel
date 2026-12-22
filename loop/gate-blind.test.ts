@@ -105,6 +105,14 @@ describe("one loop", () => {
     expect(at(60, "cira", hung)?.cause).toBe("it could not be reached");
   });
 
+  it("keeps the count over polls that hang to their limit before they answer", () => {
+    const { at } = host();
+    const hung: Unread = { source: "GitHub", detail: "bun timed out after 1260s" };
+    // 21 minutes of polling, then the gate's own five.
+    expect([0, 26, 52].map((minute) => at(minute, "cira", hung))).toEqual([null, null, null]);
+    expect(at(78, "cira", hung)?.since).toBe(START);
+  });
+
   it("does not count the hours in which it did not poll", () => {
     const { at, every5 } = host();
     expect(at(0, "cira", DOWN)).toBeNull();

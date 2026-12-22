@@ -156,8 +156,8 @@ export type Verdict =
       /** GitHub throttled the frontier read; the gate backs off instead of polling on schedule. */
       rateLimited?: true;
       retryAfterSeconds?: number | null;
-      /** What could not be read, for the blind-gate alert (#634); "not-asked" for a fault of this checkout's own. */
-      unread?: Unread | "not-asked";
+      /** What could not be read, for the blind-gate alert (#634); absent for a fault of this checkout's own. */
+      unread?: Unread;
     };
 
 /** The frontier's report that GitHub throttled it (`frontier/github-rate-limit.ts`). */
@@ -1082,6 +1082,19 @@ function trackerUnavailableReason(): string | null {
   }
 }
 
+/** The reads of one probe that failed (#634). */
+export interface ReadFailures {
+  prs?: Unread;
+  claims?: Unread;
+  /** The frontier run, or a read that stands in its place. */
+  frontier?: Unread;
+}
+
+/** The failure an undetermined verdict stands on, in the order `decide` words it. */
+export function decisiveFailure({ prs, claims, frontier }: ReadFailures): Unread | undefined {
+  return frontier?.throttled !== undefined ? frontier : (prs ?? frontier ?? claims);
+}
+
 const TRACKER_NAMES: Record<string, string> = { linear: "Linear", jira: "Jira" };
 
 /** The project's tracker as the operator knows it, also when it cannot be reached. */
@@ -1319,20 +1332,13 @@ async function probeForClaim(
   limits: ProbeLimits,
   options: { recover?: RecoverClaim } = {},
 ): Promise<{ verdict: Verdict; claim: ClaimContext | null }> {
-  // The reads that failed, in the order they were made (#634).
-  const failures: Unread[] = [];
-  const failed = (source: string, reason: string | null | undefined, throttle?: Answer<never>["throttle"]): void => {
-    failures.push(unreadOf(source, reason ?? "", throttle));
+  const failures: ReadFailures = {};
+  // An undetermined verdict is one a failed read left open. With no failure the
+  // fault was local (Git): the reads before it answered, so nothing is unread.
+  const plain = (verdict: Verdict) => {
+    const unread = "undetermined" in verdict ? decisiveFailure(failures) : undefined;
+    return { verdict: unread === undefined ? verdict : { ...verdict, unread }, claim: null };
   };
-  // An undetermined verdict is one a failed read left open, so it carries the
-  // last of them: the probes run cheapest first, and the last is the one that
-  // decided. With none, the fault was local (Git), and no source was asked.
-  const plain = (verdict: Verdict) => ({
-    verdict: "undetermined" in verdict && verdict.undetermined
-      ? { ...verdict, unread: failures.at(-1) ?? ("not-asked" as const) }
-      : verdict,
-    claim: null,
-  });
   const loop = currentLoopName();
   // Not asked at all for a role that opens no pull request: the API call would
   // be spent, every poll, to learn that a thing which cannot exist does not.
@@ -1343,7 +1349,7 @@ async function probeForClaim(
   if (asks) {
     ({ value: prs, reason: reasons.prs } = await probePullRequests(limits));
     // Pull requests are GitHub's whatever the tracker.
-    if (prs === null) failed("GitHub", reasons.prs);
+    if (prs === null) failures.prs = unreadOf("GitHub", reasons.prs ?? "");
     const shepherd = shepherdVerdict(prs, loop);
     if (shepherd !== null) return plain(shepherd);
   }
@@ -1354,7 +1360,7 @@ async function probeForClaim(
   // here would stop the loop overnight over a fix nothing in it can make.
   const unavailable = trackerUnavailableReason();
   if (unavailable !== null) {
-    failed(trackerName(), unavailable);
+    failures.frontier = unreadOf(trackerName(), unavailable);
     return plain({ work: false, undetermined: true, why: unavailable });
   }
 
@@ -1369,7 +1375,7 @@ async function probeForClaim(
   // and with none left the gate goes on as if the label had not been there.
   const labelled = await probeOpenClaims(loop, limits);
   reasons.claims = labelled.reason;
-  if (labelled.value === null) failed(trackerName(), labelled.reason, labelled.throttle);
+  if (labelled.value === null) failures.claims = unreadOf(trackerName(), labelled.reason ?? "", labelled.throttle);
   const live = liveClaims(labelled.value, prs, loop) ?? null;
   const claims = live !== null && live.length > 0 ? await recoverableClaims(live, options.recover) : live;
   if (claims !== null && claims.length > 0) return plain(decide({ prs, pick: null, claims }, loop, role));
@@ -1387,7 +1393,12 @@ async function probeForClaim(
   const fences = await readPlanFences(limits);
   const { pick, rateLimit: frontierRateLimit, reason: unreadFrontier } = await probeFrontier(fences, role, limits);
   reasons.frontier = unreadFrontier;
-  if (pick === null) failed(trackerName(), unreadFrontier, frontierRateLimit ?? undefined);
+  if (pick === null) {
+    // A Linear or Jira frontier reads GitHub's pull requests too: with those
+    // just refused, GitHub is what stopped it.
+    const source = failures.prs === undefined ? trackerName() : "GitHub";
+    failures.frontier = unreadOf(source, unreadFrontier ?? "", frontierRateLimit ?? undefined);
+  }
   if (frontierRateLimit !== null) {
     return plain(decide({ prs, pick, claims, localRecovery, frontierRateLimit }, loop, role));
   }
@@ -1408,7 +1419,7 @@ async function probeForClaim(
 
   const { value: open, reason: unreadCensus, throttle } = await probeOpenIssues(limits);
   if (open === null) {
-    failed(trackerName(), unreadCensus, throttle);
+    failures.frontier = unreadOf(trackerName(), unreadCensus ?? "", throttle);
     const why = `the open-issue census could not be read${because(unreadCensus)}`;
     return plain({ work: false, undetermined: true, why });
   }
@@ -1503,7 +1514,7 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
   let throttledStreak = 0;
 
   /** What the dry run could not read (#634). Never the claim run: a poll that got that far read its source. */
-  const unreadIn = (probed: Verdict): { unread?: Unread | "not-asked" } =>
+  const unreadIn = (probed: Verdict): { unread?: Unread } =>
     "undetermined" in probed && probed.unread !== undefined ? { unread: probed.unread } : {};
 
   /**
