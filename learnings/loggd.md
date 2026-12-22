@@ -5,6 +5,14 @@ split.
 
 ## Open: fix these
 
+### Unit tests that scan the source tree time out at 5000ms when the host is busy (2026-12-22)
+<!-- learning: unit-tree-scans-time-out-under-host-load -->
+- **Seen:** PR #5702 (#5535, rico), Buildkite build 7633, job `quality`: 4 failed, 2709 passed, every failure "Test timed out in 5000ms" with no assertion error. The diff touches only `e2e/`. The tests are `scripts/dependency-policy.test.ts` ("is imported by no module"), `src/lib/analytics-consent-conformance.test.ts` ("live only in the two consent-gate owners"), `src/lib/api/adult-preference-seam-conformance.test.ts` ("only the seam and the allowlisted reader name profiles.show_adult_content") and `src/lib/supabase/profile-projection.conformance.test.ts` ("has no source reference to a removed profile column"). Host load average read 106/93/97 on 16 threads minutes after the job ended. #4535 fixed the same symptom, but only for four subprocess tests in the `sentinel` job.
+- **Workaround:** a `quality` red that is only these timeouts is a flake, not a strike. Re-run once if this iteration has not; otherwise end RETRY_LATER with the claim kept and re-run when `uptime` is down.
+- **Fix:** https://github.com/felipearos/loggd/issues/5715
+- **Change:** in those four files, declare a named timeout constant of at least 30_000 ms and pass it to each `it` (or its `describe`) that walks the source tree and reads its files, as `scripts/unit-test-always-run.test.ts` does with `LIST_TIMEOUT_MS`. Leave `vitest.config.ts` and the assertions as they are.
+- **Verify:** a read-from-disk check, like the one #4535 added in `scripts/unit-test-selection.test.ts`, fails when any of the four tests loses its explicit timeout; `bun run test` on the four files passes.
+
 ### Loggd E2E goes red on unrelated specs when the host is overloaded (2026-12-22)
 <!-- learning: e2e-timeouts-under-host-load -->
 - **Seen:** PR #5661 (#5527, testo), builds 7544 and 7547, same tree: a different spec failed all 3 attempts each time (`email-confirmation.spec.ts:93`, then `feed-controls.spec.ts:64` on its 45 s timeout). Build 7546, another branch in the same window, passed but had `email-confirmation.spec.ts:93` flaky too. Suite time was 10.7, 13.8 and 12.2 min against 6.6 min for queue build 7542. Host load average read 55/72/70 shortly after 7547.
