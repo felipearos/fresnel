@@ -67,7 +67,8 @@ folder by what it does; tests sit beside their sources.
   when it fails, #633),
   `gate-blind.ts` (which loops of the host cannot read what their gate polls,
   and the one alert that is owed for it, #634),
-  `loop-state.ts`, `observe.ts`, `timeline.ts`, `speed.ts` (the
+  `loop-state.ts`, `process-start.ts` (whether a recorded pid is still the
+  process that recorded it), `observe.ts`, `timeline.ts`, `speed.ts` (the
   claim-to-hand-off ledger, #578), `push-notification.ts`, `inspect.sh`.
   Durable state the dashboard reads over a process boundary.
 - `frontier/` — `next-tasks.ts`, `frontier-gate.ts`: pick the next ticket; the
