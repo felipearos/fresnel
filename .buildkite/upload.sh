@@ -21,7 +21,7 @@
 set -euo pipefail
 
 if [ "${BUILDKITE_PULL_REQUEST:-false}" = "false" ] && [ "${BUILDKITE_BRANCH:-}" = "main" ] \
-  && changed=$(git diff --name-only HEAD~1 HEAD 2>/dev/null) \
+  && changed=$(git diff --name-only --no-renames HEAD~1 HEAD 2>/dev/null) \
   && ! grep -qvE '^(journal|learnings)/' <<<"$changed"; then
   echo "journal/learnings-only push to main: nothing to test"
   exit 0

@@ -46,8 +46,9 @@ jobs:
           fetch-depth: 0
 
       # The loops push their journal and learnings to main all day, and no test
-      # reads them (as in .buildkite/upload.sh): such a push passes at once. A
-      # push whose old tip is unknown runs everything.
+      # reads them (as in .buildkite/upload.sh): such a push passes at once,
+      # which says nothing of the commits below it. A push whose old tip is
+      # unknown runs everything. --no-renames: code moved into journal/ counts.
       - name: Look for anything to test
         id: scope
         env:
@@ -55,7 +56,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           run=true
-          if [ "$EVENT" = push ] && changed=$(git diff --name-only "$BEFORE" HEAD 2>/dev/null) \
+          if [ "$EVENT" = push ] && changed=$(git diff --name-only --no-renames "$BEFORE" HEAD 2>/dev/null) \
             && ! grep -qvE '^(journal|learnings)/' <<<"$changed"; then
             run=false
             echo "journal/learnings-only push to main: nothing to test"
