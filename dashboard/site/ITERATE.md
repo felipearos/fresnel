@@ -44,10 +44,9 @@ an install guide at `/docs/` (`src/docs.tsx`).
 
 ## Next
 
-1. Fix the demo's "NotInDemo" banner on a fresh loop page, then retake every
-   shot with `scripts/shots.ts` (the sidebar changed since `factory` and
-   `backlog` were taken) and move `review-loop`'s clip up to include the
-   loop's header.
+1. Fix the demo's "NotInDemo" banner on a fresh loop page, then retake the
+   other shots with `scripts/shots.ts` (the sidebar changed since `backlog`
+   was taken) and move `review-loop`'s clip up to include the loop's header.
 2. Give each vignette's data a typed key (roles and steps carry their own
    vignette) instead of string lookups.
 
