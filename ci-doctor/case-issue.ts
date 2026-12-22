@@ -595,9 +595,9 @@ export const rejectedBuild = (value: Case): number => Math.max(0, ...(value.evid
  *   check merge preserves `state` and `rejectedAt` through `...prev`. A
  *   rejected check case would be inert forever, and the gate would report "CI
  *   is healthy" through a live outage.
- * - `parked:` is the gate's record of a coder's ticket, rewritten from
- *   scratch by `parkedCase` on every poll, so a rejection there is erased
- *   rather than honoured. Priority 4 and `unparks` are how a parked ticket is
+ * - `parked:` is the gate's record of a coder's ticket, dropped when the
+ *   ticket is released and written afresh by `parkedCase` when it is parked
+ *   again, so a rejection there is erased rather than honoured. Priority 4 and `unparks` are how a parked ticket is
  *   settled.
  *
  * Refusing takes nothing away in either case: a rejection there never

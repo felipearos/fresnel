@@ -18,7 +18,9 @@ import {
   poll,
   retryDep,
   retryLine,
+  parkedCase,
   parkedOnFlake,
+  PARKED_SEARCH_LIMIT,
   searchLabels,
   type Cached,
   type Incident,
@@ -364,7 +366,7 @@ describe("two doctors on one store", () => {
 });
 
 describe("a parked coder ticket", () => {
-  it("has its block comments read once ever, and is decided from the store after that", async () => {
+  it("has its block comments read once while it stays parked, and is decided from the store after that", async () => {
     const path = storeFile();
     const search = [{ number: 1557, labels: [{ name: "rafa-blocked" }, { name: "ready-for-agent" }] }];
     const comments = {
@@ -453,6 +455,111 @@ describe("a parked coder ticket", () => {
     const { verdict } = await poll(deps, noCache());
     expect(verdict.key).not.toBe("parked:1557");
     expect(readStore(path).cases["parked:1557"]!.rule).toBeNull();
+  });
+});
+
+describe("a coder ticket parked a second time (#640)", () => {
+  const OTHER = "src/b.test.ts > also flaps";
+  const HIT = [{ number: 1557, labels: [{ name: "rafa-blocked" }] }];
+  const MIGRATION = { body: "needs-migration: draft PR #1681 ready; apply migrations/0062_x.sql before merging" };
+  const blockedOn = (test: string) => ({ body: `blocked: PR #1681 red twice in CI\nunit: FAIL ${test} — Error: timeout` });
+  const views = (gh: { calls: string[] }) => gh.calls.filter((call) => call.startsWith("issue view"));
+  const bothFixed = (store: CiHealthStore) => {
+    store.cases[`flake:${FLAKE}`] = flake({ state: "fixed" });
+    store.cases[`flake:${OTHER}`] = flake({ state: "fixed" });
+  };
+
+  /** One gate polling on, sixteen minutes a step, so every poll's search is due. */
+  function gate(path: string) {
+    let now = T0 - 16 * 60_000;
+    let cached = noCache();
+    return async (gh: Gh, later = 16 * 60_000) => {
+      now += later;
+      const polled = await poll(wire(path, gh, { now: () => now, seed: bothFixed }), cached);
+      cached = polled.cached;
+      return polled.verdict;
+    };
+  }
+
+  it("is read again after a migration park, and becomes actionable for the flake it now names", async () => {
+    const path = storeFile();
+    const step = gate(path);
+    expect((await step(fakeGh({ search: HIT, comments: { 1557: { comments: [MIGRATION] } } }))).work).toBe(false);
+    await step(fakeGh({ search: [] }));
+    expect(readStore(path).cases["parked:1557"]).toBeUndefined();
+
+    const again = fakeGh({ search: HIT, comments: { 1557: { comments: [MIGRATION, blockedOn(FLAKE)] } } });
+    expect((await step(again)).key).toBe("parked:1557");
+    expect(views(again)).toHaveLength(1);
+  });
+
+  it("is matched against its new flake only, not the one it was released from", async () => {
+    const path = storeFile();
+    const step = gate(path);
+    expect((await step(fakeGh({ search: HIT, comments: { 1557: { comments: [blockedOn(FLAKE)] } } }))).why).toContain(FLAKE);
+    await withStore(path, (store) => {
+      store.cases["parked:1557"]!.unparks = { [`flake:${FLAKE}`]: ["2026-09-30T10:05:00.000Z"] };
+    });
+    await step(fakeGh({ search: [] }));
+
+    const verdict = await step(
+      fakeGh({ search: HIT, comments: { 1557: { comments: [blockedOn(FLAKE), blockedOn(OTHER)] } } }),
+    );
+    expect(verdict.why).toContain(OTHER);
+    expect(verdict.why).not.toContain(FLAKE);
+    expect(readStore(path).cases["parked:1557"]).toMatchObject({ rule: OTHER, unparks: {} });
+  });
+
+  const full = Array.from({ length: PARKED_SEARCH_LIMIT }, (_, at) => ({
+    number: 5000 + at,
+    labels: [{ name: "rafa-blocked" }],
+  }));
+  const failedSearch = (args: string[]): Ran | null =>
+    args.includes("--search") ? { ok: false, stdout: "", stderr: "HTTP 502" } : null;
+  it.each([
+    ["failed", { fail: failedSearch }, 16 * 60_000],
+    ["was not due", { search: [] }, 60_000],
+    ["returned its full limit", { search: full }, 16 * 60_000],
+  ])("keeps its case when the search %s", async (_, answer, later) => {
+    const path = storeFile();
+    const step = gate(path);
+    await step(fakeGh({ search: HIT, comments: { 1557: { comments: [blockedOn(FLAKE)] } } }));
+    await withStore(path, (store) => {
+      store.cases["parked:1402"] = parkedCase(OTHER, "flake");
+    });
+    await step(fakeGh(answer), later);
+    expect(readStore(path).cases["parked:1557"]?.rule).toBe(FLAKE);
+    expect(readStore(path).cases["parked:1402"]?.rule).toBe(OTHER);
+  });
+
+  it("is not recorded from its old block by a doctor whose search answer is stale", async () => {
+    // Another doctor saw the ticket released and dropped its case; this one's
+    // search is not due for a while and still lists it.
+    const path = storeFile();
+    const step = gate(path);
+    await step(fakeGh({ search: HIT, comments: { 1557: { comments: [blockedOn(FLAKE)] } } }));
+    await withStore(path, (store) => {
+      delete store.cases["parked:1557"];
+    });
+    const released = { 1557: { comments: [blockedOn(FLAKE)], labels: [{ name: "ready-for-agent" }] } };
+    const stale = fakeGh({ comments: released });
+    await step(stale, 60_000);
+    expect(views(stale)).toHaveLength(1);
+    expect(readStore(path).cases["parked:1557"]).toBeUndefined();
+    // Off the cached list too, so the next poll does not ask about it again.
+    const next = fakeGh({ comments: released });
+    await step(next, 60_000);
+    expect(views(next)).toHaveLength(0);
+  });
+
+  it("costs no further comment read while it stays parked", async () => {
+    const path = storeFile();
+    const step = gate(path);
+    const gh = fakeGh({ search: HIT, comments: { 1557: { comments: [blockedOn(FLAKE)] } } });
+    // Three polls, because a fourth would meet the hourly ceiling instead.
+    for (let tick = 0; tick < 3; tick++) await step(gh);
+    expect(gh.calls.filter((call) => call.includes("--search"))).toHaveLength(3);
+    expect(views(gh)).toHaveLength(1);
   });
 });
 

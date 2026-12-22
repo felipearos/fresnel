@@ -121,8 +121,9 @@ const ANY_MARKER = /<!--\s*ci-doctor unpark(?:-declined)? ticket=\d+ diagnosis=[
  * `regression:` or `pr-specific:` key here would be recorded under a key the
  * gate never looks up, and the ticket would be offered on every poll with the
  * record sitting right there. Free text is worse still: `subjectOrNull` would
- * derive a null `rule`, and the gate never re-reads a ticket it already has a
- * case for (`gate.ts:592-598`), so that ticket goes blind for good.
+ * derive a null `rule`, and the gate does not re-read a ticket it already has a
+ * case for (`gate.ts`'s `readGithub`), so that ticket goes blind for as long as
+ * it stays parked.
  */
 const CASE_KEY = /^flake:\S/;
 

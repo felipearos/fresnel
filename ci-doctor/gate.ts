@@ -111,9 +111,10 @@ export interface RegistryIssue {
 
 /**
  * A coder ticket parked on a flake, as the decision needs it. The block
- * comments it came from are read ONCE per ticket ever — a `gh` call each — so
- * this is persisted as a `parked:<n>` case and re-read from the store on every
- * later poll rather than re-fetched.
+ * comments it came from are read ONCE per park — a `gh` call each — so this is
+ * persisted as a `parked:<n>` case and re-read from the store on every later
+ * poll rather than re-fetched. The case goes when the parked search no longer
+ * lists the ticket, so a ticket parked again is judged by its new block (#640).
  */
 export interface ParkedTicket {
   number: number;
@@ -228,12 +229,11 @@ export function actionable(ticket: ParkedTicket, store: CiHealthStore): { case: 
   // Two openings, both from the spec: the flake it was parked on is FIXED, so
   // the ticket can go back to its loop; or the diagnosis is new, meaning this
   // doctor has confirmed the flake since and has not unparked this ticket for
-  // it yet. `unparks` is the record that keeps the second from repeating.
-  if (value.state === "fixed") return { case: value, key, state: "fixed" };
-  if (value.state === "confirmed" && store.cases[`parked:${ticket.number}`]?.unparks[key] === undefined) {
-    return { case: value, key, state: "confirmed" };
-  }
-  return null;
+  // it yet. `unparks` is the record that keeps either from repeating: a refused
+  // ticket keeps its block label, so without it a fixed flake's ticket would
+  // start a session every poll that could only be refused again (#640).
+  if (store.cases[`parked:${ticket.number}`]?.unparks[key] !== undefined) return null;
+  return value.state === "fixed" || value.state === "confirmed" ? { case: value, key, state: value.state } : null;
 }
 
 /**
@@ -553,6 +553,9 @@ export interface Cached {
   open: { number: number; loop: string }[] | null;
 }
 
+/** The parked search's `--limit`. An answer this long may have been cut, so it proves no ticket's absence. */
+export const PARKED_SEARCH_LIMIT = 100;
+
 export const noCache = (): Cached => ({ prs: null, registry: null, open: null });
 
 export interface Reads extends Cached {
@@ -563,6 +566,8 @@ export interface Reads extends Cached {
   retryAfterSeconds: number | null;
   /** Tickets whose block comments were read this poll, to be recorded. */
   read: { ticket: ParkedTicket; block: BlockReason }[];
+  /** `parked:<n>` cases whose ticket this poll's search no longer lists, to be dropped. */
+  released: string[];
 }
 
 const jsonOf = <T>(ran: Ran): T | null => {
@@ -605,7 +610,7 @@ export async function readGithub(
   let calls = 0;
   let rateLimited = false;
   let retryAfterSeconds: number | null = null;
-  const out: Reads = { ...cached, ledger, calls, rateLimited, retryAfterSeconds, read: [] };
+  const out: Reads = { ...cached, ledger, calls, rateLimited, retryAfterSeconds, read: [], released: [] };
 
   /**
    * Make one call, if the budget allows it.
@@ -670,7 +675,7 @@ export async function readGithub(
   }
 
   const search = await ask(
-    ["issue", "list", "--state", "open", "--limit", "100", "--search", options.searchLabels, "--json", "number,labels"],
+    ["issue", "list", "--state", "open", "--limit", String(PARKED_SEARCH_LIMIT), "--search", options.searchLabels, "--json", "number,labels"],
     PARKED,
     cached.open === null,
   );
@@ -680,15 +685,32 @@ export async function readGithub(
       out.open = parsed
         .map((issue) => ({ number: issue.number, loop: blockedLoop(issue.labels ?? [], options.coders) }))
         .filter((hit): hit is { number: number; loop: string } => hit.loop !== null);
+      // Only a whole answer proves a ticket is no longer parked. Read off the
+      // snapshot rather than the store at write time, so a case another doctor
+      // records while this poll runs is not dropped by a search older than it.
+      if (parsed.length < PARKED_SEARCH_LIMIT) {
+        const listed = new Set(parsed.map((issue) => `parked:${issue.number}`));
+        out.released = Object.entries(store.cases)
+          .filter(([key, value]) => value.kind === "parked" && !listed.has(key))
+          .map(([key]) => key);
+      }
     }
   }
 
   for (const hit of out.open ?? []) {
-    if (store.cases[`parked:${hit.number}`] !== undefined) continue;
-    const view = await ask(["issue", "view", String(hit.number), "--json", "comments"]);
+    const key = `parked:${hit.number}`;
+    if (store.cases[key] !== undefined) continue;
+    const view = await ask(["issue", "view", String(hit.number), "--json", "comments,labels"]);
     if (view === null) break;
-    const parsed = jsonOf<{ comments: IssueComment[] }>(view);
+    const parsed = jsonOf<{ comments: IssueComment[]; labels?: { name: string }[] }>(view);
     if (parsed === null) continue;
+    // The search answer may be fifteen minutes old, and another doctor may have
+    // dropped this case since because the ticket was released. Recording the
+    // old block again would have the ticket's next park judged by it.
+    if (parsed.labels !== undefined && blockedLoop(parsed.labels, options.coders) === null) {
+      out.open = (out.open ?? []).filter((other) => other.number !== hit.number);
+      continue;
+    }
     out.read.push(parkedFrom(hit.number, hit.loop, parsed.comments ?? []));
   }
 
@@ -888,6 +910,9 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
   // records it read, and the infrastructure incidents the PR checks showed.
   const checks = reads.prs === null ? {} : checkIncidents(checkReadings(reads.prs), undefined, scannedJobNames(snapshot));
   const store = await withStore(deps.storePath, (open) => {
+    // A ticket no longer parked is forgotten, so that a second park is read
+    // afresh. Its budget of unparks is not: that is counted from its comments.
+    for (const key of reads.released) delete open.cases[key];
     open.gh = { ...open.gh, [deps.loop]: spend(reads.ledger, scanGhCalls + (retried?.ghCalls ?? 0), now) };
     for (const { ticket } of reads.read)
       open.cases[`parked:${ticket.number}`] = parkedCase(ticket.testId, ticket.parkedOn);
