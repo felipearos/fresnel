@@ -300,6 +300,16 @@ if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; th
         echo "${LOOP_DISPLAY}: this worktree was behind ${RALPH_BASE_REF}; fast-forwarded it." >&2
         echo "       was:     ${RALPH_HEAD}" >&2
         echo "       now:     ${RALPH_BASE}" >&2
+        # The exports above came from the checkout this just moved off, and the
+        # prompt below is rendered from the one it moved to: a `mergeHandoff`
+        # merged in between would have the prompt hand pull requests over while
+        # the bound said off. Only that setting is read again; the rest keeps
+        # the values the checks above were made with. A config that cannot be
+        # read keeps the old bound, and the render below refuses it.
+        if RALPH_PROJECT_EXPORTS="$(bun "${RALPH_HOME}/loop/project-config.ts" --export 2>/dev/null)"; then
+          RALPH_MERGE_HANDOFF_MAX="$(eval "$RALPH_PROJECT_EXPORTS"; printf '%s' "${RALPH_MERGE_HANDOFF_MAX:-}")"
+          export RALPH_MERGE_HANDOFF_MAX
+        fi
       else
         # Detaching a clean ancestor is as safe as git gets, so a failure here
         # is not staleness — it is a worktree that does not do what it says.
@@ -2843,6 +2853,21 @@ park_sweep() {
   return 0
 }
 
+# The hand-off sweep (`claims/merge-handoff.ts`): what this project's coders
+# handed to the merge queue is settled once merged, and given to a pr-medic or
+# back to its loop when it is in trouble. Before the gate, so a pull request that
+# comes back is offered by the gate that follows. Skipped unless the project
+# opted in, and never fatal, like the park sweep above.
+merge_handoff_sweep() {
+  [ -n "${RALPH_MERGE_HANDOFF_MAX:-}" ] || return 0
+  timeout --kill-after=5s 180s bun "${RALPH_HOME}/claims/merge-handoff.ts" sweep 2>&1 | tee -a "$SUPERVISOR_LOG"
+  local sweep_status="${PIPESTATUS[0]}"
+  if [ "$sweep_status" -ne 0 ]; then
+    say "${LOOP_DISPLAY}: the merge hand-off sweep exited ${sweep_status}; going on to the gate."
+  fi
+  return 0
+}
+
 # A backoff is armed, so the iteration left its PR waiting on something. When
 # that is a person's `hold` or an open issue or PR, park the ticket instead: the
 # loop takes other work and the sweep above wakes the ticket. Any other answer,
@@ -3331,6 +3356,7 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   # #775: wake what is due before the gate is asked, so a woken ticket is
   # visible to the gate that follows. Never fatal; see `park_sweep`.
   park_sweep || true
+  merge_handoff_sweep || true
   GATE_SAID=""
   # The fields an earlier described case exported are that iteration's: gone
   # before this gate is asked, so neither it nor the next session sees them.
