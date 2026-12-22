@@ -17,12 +17,15 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { fixtureGitEnv } from "../test-support/test-git-env";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { commonGitDir, configCheckout, createRalphAdapter, hasRemoteRef, readBaseBranch } from "./adapter";
 import { createAgentsAdapter } from "./agents-adapter";
 import { coderRoster } from "./contracts";
 import { cleanupFixtures, createFixture, realGitPath, writeProjectConfig } from "./fixtures";
 import { readProjectHealth } from "./health";
 import { createRecordingExecutor } from "./recording-executor";
+
+subprocessSuite("runs git, and the project-config and loop-state CLIs, against a stale checkout");
 
 const CLI_DIR = join(__dirname, "..");
 const NAMES_BEHIND = ["ralph", "rafa", "remo", "rulo"];

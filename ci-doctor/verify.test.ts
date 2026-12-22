@@ -19,7 +19,10 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { collectDiff, defaultBase, liveDeps, main, nearestConfig, verify, type VerifyDeps } from "./verify";
+
+subprocessSuite("runs git in a scratch repository for the liveDeps cases");
 
 const SKIP_DIFF = [
   "diff --git a/src/a.test.ts b/src/a.test.ts",

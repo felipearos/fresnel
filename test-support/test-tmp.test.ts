@@ -10,6 +10,7 @@ import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { fileScratchDir } from "./test-scratch";
+import { subprocessSuite } from "./test-timeouts";
 import {
   RUN_ROOT_PREFIX,
   createRunRoot,
@@ -21,6 +22,8 @@ import {
   runRootName,
   runStamp,
 } from "./test-tmp";
+
+subprocessSuite("runs mktemp under bash");
 
 const scratch = fileScratchDir("ralph-test-tmp-");
 

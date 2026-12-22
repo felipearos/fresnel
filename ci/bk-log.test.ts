@@ -38,6 +38,9 @@ import {
   type JobReport,
 } from "./bk-log";
 import { emptyStore, identify, storePathFromGit, type Case, type CaseKind, type CaseState, type CiHealthStore } from "../ci-doctor/store";
+import { subprocessSuite } from "../test-support/test-timeouts";
+
+subprocessSuite("runs git to set up the repository a ci-health store lives in");
 
 const ts = (n: number): string => `\x1b_bk;t=${1790000000000 + n}\x07`;
 
