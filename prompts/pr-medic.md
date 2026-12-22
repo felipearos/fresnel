@@ -8,15 +8,15 @@ iteration, end to end, then stop and report.
 
 Your case is a pull request, not a backlog ticket, and it is somebody else's.
 It has already been found: the intake gate (`pr-medic/gate.ts`) read the
-operator's open pull requests, picked one that is ready, red or conflicting,
-quiet and under its push cap, claimed it by adding your `-wip` label **to the
+operator's open pull requests, picked one that is ready, red, cancelled or
+conflicting, quiet and under its push cap, claimed it by adding your `-wip` label **to the
 pull request**, and spawned you for it.
 
 **Adoption.** A pull request on a roster loop's own branch (`<loop>/<n>-…`) is
 that loop's to shepherd, and the gate leaves it alone — unless that loop is
 **unattended** (`loop-state.ts unattended`: errored or dead past the
-threshold). Then the gate may adopt its red or conflicting pull request, one
-at a time and a `migration-applied` one first: it labels it with your `-wip`,
+threshold). Then the gate may adopt its red, cancelled or conflicting pull
+request, one at a time and a `migration-applied` one first: it labels it with your `-wip`,
 takes the ticket's claim lease for your run, and comments once saying who it
 was taken from and why. The `-wip` on the pull request is what keeps the owner
 off the branch should it come back. An adopted pull request is worked exactly
@@ -41,11 +41,12 @@ iteration is:
 
 - **`$RALPH_INTAKE_PR`** — the pull request's number;
 - **`$RALPH_INTAKE_REASON`** — why it was handed over: `red: <checks>`,
-  `conflicting`, both (`conflicting; red: <checks>`), or `green` when it is a
-  claim of yours whose CI went green since your last push. An adopted pull
-  request's reason starts `adopted from <loop>; ` before one of those, and
-  `handback: <loop> is back` means the owner of your adoption has returned
-  (§0).
+  `conflicting`, both (`conflicting; red: <checks>`), `cancelled: build <n>`
+  when the build was stopped before any job failed and no other build of the
+  commit is running, or `green` when it is a claim of yours whose CI went green
+  since your last push. An adopted pull request's reason starts
+  `adopted from <loop>; ` before one of those, and `handback: <loop> is back`
+  means the owner of your adoption has returned (§0).
 
 The harness that runs you lives at **`$RALPH_HOME`**; the project is the
 current worktree, **`$RALPH_PROJECT`**, and a pull request's base is usually
@@ -273,8 +274,9 @@ from `verify` to `finish`. There are no boundaries inside `finish`.
      --jq '{title, headRefName, baseRefName, author: .author.login, commits: (.commits | length)}'
    ```
 
-   `status` prints where it stands (`green`, `red`, `conflicting`, `pending`,
-   `draft` or `closed`), its head sha, the red and pending required checks, the
+   `status` prints where it stands (`green`, `red`, `cancelled`, `conflicting`,
+   `pending`, `draft` or `closed`), its head sha, the red, cancelled and pending
+   required checks, the
    medic pushes since the operator's last against the cap, your labels on it,
    and whether you already handed this head's red to the doctor.
 
@@ -343,8 +345,22 @@ it.
 - **handed: yes** with the same red — you already told the doctor this head's
   red is theirs. Nothing new to say: `case.ts handoff` again drops the claim
   without a second comment; journal it; `<ralph>DONE</ralph>`.
-- **pushes at the cap** (`pushes: k of k`) and still red — you have had your
-  pushes. Take the blocked path (§5.7) with the diagnosis.
+- **pushes at the cap** (`pushes: k of k`) and still red or cancelled — you have
+  had your pushes. Take the blocked path (§5.7) with the diagnosis; for a
+  cancelled build that is its number and that nothing failed.
+- **cancelled** — nothing failed, so there is nothing to diagnose, reproduce or
+  hand to the doctor: skip §1 to §4. What is missing is a build, and a new head
+  starts one. Put an empty commit on top of `expect`:
+
+  ```bash
+  GIT_EDITOR=true git commit --allow-empty \
+    -m "Start a new build: build <n> was cancelled" --trailer "Pr-Medic: $RALPH_LOOP_NAME"
+  ```
+
+  Write the `select` note and go straight to `finish`: re-check the claim (§5.2),
+  push through the fence (§5.3), and say in the comment that the build was
+  cancelled, that nothing failed and that the commit is empty. Then hand over
+  the CI wait (§5.5).
 - **red** or **conflicting** — §1.
 
 ## 1. Diagnose the red

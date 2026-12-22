@@ -15,7 +15,8 @@
  *   pull request is that loop's to shepherd — unless that loop is unattended
  *   (#425): then its red or conflicting PR is adopted, glob or not, under the
  *   exclusions below, and handed back once the loop returns;
- * - a required check on its head commit is red, or GitHub says it conflicts
+ * - a required check on its head commit is red, or its build was cancelled and
+ *   no other build replaces it (#605), or GitHub says the PR conflicts
  *   (`mergeStateStatus` `DIRTY`);
  * - its head commit is older than `prMedic.quietMinutes` — the operator is
  *   probably still pushing to a younger one;
@@ -35,12 +36,12 @@
  *
  * The hand-over is the case line, `operator PR #<n> on <branch> — <reason>`,
  * and the same work as fields in the outcome file: `watch_pr`, `intake.pr` and
- * `intake.reason` (`red: <checks>`, `conflicting`, or both), which `ralph.sh`
- * exports as `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON` without parsing a
- * reason whose check names may carry dashes and colons of their own. A PR red
- * only on a confirmed flake or an open infra incident
- * (`pr-medic/known-red.ts`) is not handed over at all: it gets the doctor's
- * capped re-run once per head commit
+ * `intake.reason` (`red: <checks>` or `cancelled: build <n>`, `conflicting`, or
+ * a conflict with a red), which `ralph.sh` exports as `RALPH_INTAKE_PR` and
+ * `RALPH_INTAKE_REASON` without parsing a reason whose check names may carry
+ * dashes and colons of their own. A PR red only on a confirmed flake or an
+ * open infra incident (`pr-medic/known-red.ts`) is not handed over at all: it
+ * gets the doctor's capped re-run once per head commit
  * (`ci-doctor/retry.ts`'s `retryHead`, on the doctor's own daily cap), and
  * then the gate waits — that red is the doctor's.
  *
@@ -68,7 +69,9 @@ import { withClaimLock } from "../frontier/next-tasks";
 import { gateMain, realWorld, type GateDefinition, type PollAnswer, type PollContext, type WorkFields } from "../loop/gate-runner";
 import { projectRoot } from "../loop/paths";
 import { PR_MEDIC_DEFAULTS, loadProjectConfig, type ProjectConfig } from "../loop/project-config";
-import { parseCheck, relevantChecks, type Check } from "../ci/pr-wait";
+import { judgeChecks, parseCheck, relevantChecks, type Check } from "../ci/check-reading";
+import type { CancelProbe } from "../ci/ci-cancelled";
+import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
 import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL } from "../frontier/pull-requests";
 import { roleDescriptor } from "../roles/roles";
 import { retryDepsFrom } from "../ci-doctor/retry-wiring";
@@ -211,23 +214,56 @@ export const agentOwner = (branch: string, loops: readonly string[]): string | n
 export const operatorBranch = (branch: string, globs: readonly string[]): boolean =>
   globs.some((glob) => matchesGlob(glob, branch));
 
+/** What the head's required checks say, by name; `cancelled` names builds (`build 5953`). */
+export interface ChecksRead {
+  red: string[];
+  pending: string[];
+  /** The builds behind the failed checks, when all were only cancelled and nothing replaces them. */
+  cancelled: string[];
+}
+
+const reportedChecks = (pr: OperatorPr): Check[] =>
+  (pr.statusCheckRollup ?? []).map(parseCheck).filter((check): check is Check => check !== null);
+
 /**
  * The required checks on the head commit that are red, and the ones that have
- * not finished. `ci/pr-wait.ts`'s reading, so a PR this gate calls red is one
- * `AWAIT_PR … ci` would call red: a required check that has not reported yet is
- * pending, and with no `requiredChecks` every check counts. The one difference:
- * a cancelled build is red here and `cancelled` there (`ci/ci-cancelled.ts`).
+ * not finished. `ci/check-reading.ts`'s reading, so a PR this gate calls red is
+ * one `AWAIT_PR … ci` would call red: a required check that has not reported
+ * yet is pending, and with no `requiredChecks` every check counts. GitHub alone
+ * cannot tell a cancelled build from a failed one; `settledChecks` asks.
  */
-export function checksOf(pr: OperatorPr, required: readonly string[]): { red: string[]; pending: string[] } {
-  const checks = (pr.statusCheckRollup ?? []).map(parseCheck).filter((check): check is Check => check !== null);
-  const relevant = relevantChecks(checks, required);
+export function checksOf(pr: OperatorPr, required: readonly string[]): ChecksRead {
+  const relevant = relevantChecks(reportedChecks(pr), required);
   const names = (state: Check["state"]): string[] => [
     ...new Set(relevant.filter((check) => check.state === state).map((check) => check.name)),
   ];
-  return { red: names("fail"), pending: names("pending") };
+  return { red: names("fail"), pending: names("pending"), cancelled: [] };
 }
 
+/** The failed reports of a required check with the build each links to, one string a report. */
+const failedReports = (pr: OperatorPr, required: readonly string[]): string[] =>
+  reportedChecks(pr)
+    .filter((check) => check.state === "fail" && (required.length === 0 || required.includes(check.name)))
+    .map((check) => `${check.name} ${check.url}`);
+
 export const conflicting = (pr: OperatorPr): boolean => pr.mergeStateStatus === "DIRTY";
+
+/**
+ * `checksOf`, with a red that is only a cancelled build told apart (#605): the
+ * check is pending while another build replaces it, and `cancelled` when none
+ * does. Without a probe, or when it cannot tell, a red stays red. A conflict is
+ * the medic's whatever CI says, so it is not worth a read.
+ */
+export async function settledChecks(pr: OperatorPr, required: readonly string[], probe?: CancelProbe): Promise<ChecksRead> {
+  const seen = checksOf(pr, required);
+  if (probe === undefined || conflicting(pr) || seen.red.length === 0) return seen;
+  // The red names, not the project's list: `judgeChecks` asks nothing while a
+  // judged check is pending, and a red beside a pending check is work here.
+  const { verdict, cancelled } = await judgeChecks({ checks: reportedChecks(pr) }, seen.red, probe);
+  if (cancelled === null) return seen;
+  if (verdict === "running") return { red: [], pending: [...new Set([...seen.red, ...seen.pending])], cancelled: [] };
+  return { red: [], pending: seen.pending, cancelled: [...new Set(cancelled.map(({ build }) => `build ${build}`))] };
+}
 
 /** The head commit out of the PR's commit list, or null when the list does not carry it. */
 export function headCommit(pr: OperatorPr): PrCommit | null {
@@ -262,9 +298,13 @@ export function medicPushes(pr: OperatorPr): number {
   return count;
 }
 
-/** `red: a, b`, `conflicting`, or `conflicting; red: a` — `RALPH_INTAKE_REASON`. */
-export function reasonOf(red: readonly string[], dirty: boolean): string {
-  const parts = [dirty ? "conflicting" : null, red.length > 0 ? `red: ${red.join(", ")}` : null];
+/** `red: a, b`, `cancelled: build 1`, `conflicting`, or `conflicting; red: a` — `RALPH_INTAKE_REASON`. */
+export function reasonOf(red: readonly string[], dirty: boolean, cancelled: readonly string[] = []): string {
+  const parts = [
+    dirty ? "conflicting" : null,
+    red.length > 0 ? `red: ${red.join(", ")}` : null,
+    cancelled.length > 0 ? `cancelled: ${cancelled.join(", ")}` : null,
+  ];
   return parts.filter((part) => part !== null).join("; ");
 }
 
@@ -274,6 +314,8 @@ export type Assessment =
       pr: OperatorPr;
       reason: string;
       red: string[];
+      /** The cancelled builds nothing replaces (`ChecksRead`). */
+      cancelled: string[];
       dirty: boolean;
       resumed: boolean;
       /** The roster loop whose `<loop>/` branch this is, or null for the operator's. */
@@ -311,8 +353,18 @@ export type Assessment =
  * its loop handed it to the merge queue and moved on, so whether that loop is up
  * decides nothing. There, green with no push of the medic's on top is the PR
  * that fell out of the queue, which is work and not the cue to release.
+ *
+ * `checks` is GitHub's word unless the caller passes a settled reading
+ * (`settledChecks`). A cancelled build nothing replaces is ailing like a red:
+ * no result is coming unless somebody acts.
  */
-export function assess(pr: OperatorPr, rules: Rules, nowMs: number, unattended: Unattended | null = null): Assessment {
+export function assess(
+  pr: OperatorPr,
+  rules: Rules,
+  nowMs: number,
+  unattended: Unattended | null = null,
+  checks: ChecksRead = checksOf(pr, rules.requiredChecks),
+): Assessment {
   const owner = agentOwner(pr.headRefName, rules.loops);
   // Only the operator's own branch counts in the idle line: a loop's draft is
   // not an operator PR waiting on anything.
@@ -330,9 +382,9 @@ export function assess(pr: OperatorPr, rules: Rules, nowMs: number, unattended: 
   if (holder !== undefined && holder !== rules.loop) return skip(`held by ${holder}-wip`);
   const resumed = holder === rules.loop;
 
-  const { red, pending } = checksOf(pr, rules.requiredChecks);
+  const { red, pending, cancelled } = checks;
   const dirty = conflicting(pr);
-  const ailing = red.length > 0 || dirty;
+  const ailing = red.length > 0 || cancelled.length > 0 || dirty;
   const rescue = rules.rescues && owner !== null && [MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL].every((label) => labels.includes(label));
   const dequeued = rescue && !ailing && medicPushes(pr) === 0;
   const kase = (reason: string, adopted: UnattendedLoop | "rescue" | null = null, handback = false): Assessment => ({
@@ -340,6 +392,7 @@ export function assess(pr: OperatorPr, rules: Rules, nowMs: number, unattended: 
     pr,
     reason,
     red,
+    cancelled,
     dirty,
     resumed,
     owner,
@@ -351,7 +404,7 @@ export function assess(pr: OperatorPr, rules: Rules, nowMs: number, unattended: 
     // whatever CI says. An unknown set hands nothing back on a guess.
     if (owner !== null && !rescue && unattended !== null && !unattended.has(owner)) return kase(`handback: ${owner} is back`, null, true);
     if (!ailing && pending.length > 0) return skip(`this loop's claim; ${pending.join(", ")} still running`);
-    const reason = ailing ? reasonOf(red, dirty) : dequeued ? "dequeued" : "green";
+    const reason = ailing ? reasonOf(red, dirty, cancelled) : dequeued ? "dequeued" : "green";
     return kase(owner === null ? reason : `adopted from ${owner}; ${reason}`);
   }
 
@@ -366,14 +419,16 @@ export function assess(pr: OperatorPr, rules: Rules, nowMs: number, unattended: 
   if (age < rules.quietMinutes) return skip(`pushed ${age}m ago (quiet for ${rules.quietMinutes}m)`);
   const pushes = medicPushes(pr);
   if (pushes >= rules.maxPushes) return skip(`${pushes} medic pushes since the operator's last (cap ${rules.maxPushes})`);
-  if (orphaned !== undefined) return kase(`adopted from ${owner}; ${ailing ? reasonOf(red, dirty) : "dequeued"}`, orphaned);
-  return kase(reasonOf(red, dirty));
+  if (orphaned !== undefined) return kase(`adopted from ${owner}; ${ailing ? reasonOf(red, dirty, cancelled) : "dequeued"}`, orphaned);
+  return kase(reasonOf(red, dirty, cancelled));
 }
 
+type Case = Extract<Assessment, { kind: "case" }>;
+
 /** The cases in the order they are taken: this loop's own claims, then the oldest PR first. */
-export function casesOf(assessed: readonly Assessment[]): Extract<Assessment, { kind: "case" }>[] {
+export function casesOf(assessed: readonly Assessment[]): Case[] {
   return assessed
-    .filter((one): one is Extract<Assessment, { kind: "case" }> => one.kind === "case")
+    .filter((one): one is Case => one.kind === "case")
     .sort((a, b) => Number(b.resumed) - Number(a.resumed) || a.pr.number - b.pr.number);
 }
 
@@ -419,6 +474,12 @@ const throttledRan = (ran: Ran): boolean => !ran.ok && classifyRateLimit(ran.std
  * is spawned this poll; the next poll finds the PR carrying this loop's `-wip`
  * and resumes it, which is the right ending if the claim did land.
  *
+ * `cancelledOn` is set for a case that is only a cancelled build (#605), to the
+ * required list. The list may be minutes older than Buildkite's answer, so a
+ * replacement that has since finished leaves a pull request with no unfinished
+ * build whose listed status is still the cancelled one: the claim is made only
+ * while GitHub still shows that status.
+ *
  * An ADOPTION (#425) also takes the owner's claim lease, inside the lock and
  * before the label, so a refused lease writes no label; a label that does not
  * stick gives the lease back. The adoption comment follows a claim that held,
@@ -431,6 +492,7 @@ export async function claimPr(
   medics: readonly string[],
   withLock: <T>(critical: () => Promise<T>) => Promise<T>,
   adopt?: ClaimAdoption,
+  cancelledOn?: readonly string[],
 ): Promise<ClaimOutcome> {
   const n = String(pr.number);
   const label = `${loop}-wip`;
@@ -443,18 +505,29 @@ export async function claimPr(
   });
 
   return withLock(async () => {
-    const fields = adopt === undefined ? "state,isDraft,headRefOid,labels" : "state,isDraft,headRefOid,labels,comments";
-    const before = await gh(["pr", "view", n, "--json", fields]);
+    const fields = [
+      "state,isDraft,headRefOid,labels",
+      ...(adopt === undefined ? [] : ["comments"]),
+      ...(cancelledOn === undefined ? [] : ["statusCheckRollup"]),
+    ];
+    const before = await gh(["pr", "view", n, "--json", fields.join(",")]);
     const live = parsed<{
       state?: string;
       isDraft?: boolean;
       headRefOid?: string;
       labels?: { name: string }[];
       comments?: { body?: string }[];
+      statusCheckRollup?: unknown;
     }>(before);
     if (live === null) return unread(before, "re-reading the PR");
     if (live.state !== "OPEN" || live.isDraft === true) return { outcome: "lost", why: "no longer open and ready" };
     if (live.headRefOid !== pr.headRefOid) return { outcome: "lost", why: "its head moved since the list was read" };
+    if (cancelledOn !== undefined && Array.isArray(live.statusCheckRollup)) {
+      const now = failedReports({ ...pr, statusCheckRollup: live.statusCheckRollup }, cancelledOn);
+      if (!failedReports(pr, cancelledOn).every((report) => now.includes(report))) {
+        return { outcome: "lost", why: "its checks moved since the list was read" };
+      }
+    }
     const liveLabels = labelsOf({ ...pr, labels: live.labels ?? [] });
     const held = others(liveLabels);
     if (held.length > 0) return { outcome: "lost", why: `claimed by ${held.join(", ")} first` };
@@ -505,6 +578,8 @@ export interface PollDeps {
    * to the doctor, which is how the medic behaves on a project without one.
    */
   retry?: (target: HeadTarget, budget: { afford: (calls: number) => boolean }) => Promise<HeadRetryResult>;
+  /** Was a red check's build only cancelled? ABSENT, a red stays red. */
+  cancelled?: CancelProbe;
   /** The machine-wide claim lock. */
   withLock: <T>(critical: () => Promise<T>) => Promise<T>;
   /** The verdict only: no claim, no retry. `--once --dry-run`. */
@@ -568,7 +643,8 @@ export function idleWhy(assessed: readonly Assessment[], notes: readonly string[
 }
 
 /**
- * Read, decide, retry a known-only red, claim the first case left.
+ * Read, decide, settle a red that may be a cancelled build, retry a known-only
+ * red, claim the first case left.
  *
  * Every `gh` call goes through `ask`, which charges it to this loop's ledger
  * and refuses it when the hour's allowance is spent; the ledger is written back
@@ -758,7 +834,7 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
     }
   })();
   const pidAlive = deps.adoption?.pidAlive;
-  const adoptable: OperatorPr[] = [];
+  let adoptable: OperatorPr[] = [];
   for (const one of assessed) {
     if (one.kind !== "case" || one.adopted === null || one.owner === null) continue;
     const ticket = ticketOf(one.pr.headRefName, one.owner);
@@ -784,10 +860,34 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
     else if (deps.adoption === undefined || identity === null) notes.push("no adoption identity — nothing adopted");
     else orphan = pickOrphan(adoptable);
   }
-  const taken = assessed.filter((one) => one.kind !== "case" || one.adopted === null || one.pr === orphan);
+  const queue = casesOf(assessed.filter((one) => one.kind !== "case" || one.adopted === null || one.pr === orphan));
 
-  for (const kase of casesOf(taken)) {
-    const { pr } = kase;
+  /**
+   * The case judged again with its cancelled builds told from failed ones. Two
+   * cases are not asked about: a hand-back, which happens whatever CI says, and
+   * a head already known to be red on a job that failed.
+   */
+  const settle = async (kase: Case): Promise<Assessment> => {
+    if (kase.handback || next.known[`${kase.pr.number}@${kase.pr.headRefOid}`]?.kind === "known") return kase;
+    return assess(kase.pr, rules, now, unattended, await settledChecks(kase.pr, rules.requiredChecks, deps.cancelled));
+  };
+
+  // Settled one at a time, as each comes up: a case behind the one handed over
+  // costs no Buildkite read.
+  for (let listedCase = queue.shift(); listedCase !== undefined; listedCase = queue.shift()) {
+    const { pr } = listedCase;
+    const kase = await settle(listedCase);
+    if (kase.kind === "skip") {
+      notes.push(`#${pr.number} ${kase.why}`);
+      if (pr === orphan) {
+        // Still running, so it adopts nothing: the poll's one pick goes to the next orphan.
+        adoptable = adoptable.filter((one) => one !== pr);
+        orphan = pickOrphan(adoptable);
+        const again = casesOf([...queue, ...assessed.filter((one) => one.kind === "case" && one.pr === orphan)]);
+        queue.splice(0, queue.length, ...again);
+      }
+      continue;
+    }
     // Only a red that is nothing else: a conflict is the medic's whatever CI
     // says, and a resumed claim was judged when it was taken.
     if (!kase.resumed && !kase.dirty && kase.red.length > 0) {
@@ -904,7 +1004,7 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
         ...(adopting === "rescue" ? { requires: MERGE_RESCUE_LABEL } : {}),
       };
     }
-    const claim = await claimPr(counted, pr, rules.loop, rules.medics, deps.withLock, adopt);
+    const claim = await claimPr(counted, pr, rules.loop, rules.medics, deps.withLock, adopt, kase.cancelled.length > 0 ? rules.requiredChecks : undefined);
     if (claim.rateLimited === true) {
       rateLimited = true;
       return finish(throttled());
@@ -954,6 +1054,7 @@ function wire(root: string, loop: string, env: NodeJS.ProcessEnv, dryRun: boolea
     storePath,
     rules: rulesFrom(config, loop, env),
     known: (head, red, rollup) => readKnownRed(known, head, red, rollup),
+    cancelled: buildkiteCancelProbe(env),
     ...(retry === undefined ? {} : { retry: (target, { afford }) => retryHead({ ...retry, afford }, target) }),
     withLock: (critical) => {
       mkdirSync(dirname(lockPath), { recursive: true });
