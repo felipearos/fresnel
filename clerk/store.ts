@@ -54,8 +54,8 @@ export interface ProcessedReport {
   movedTo?: string;
   /**
    * Its follow-up messages whose grouping reply ("Agregado al reporte de
-   * arriba") failed to post: retried each live poll, and dropped once posted
-   * or once the thread is no longer watched.
+   * arriba") failed to post: retried each live poll, and dropped once posted,
+   * once its message is deleted, or once the thread is no longer watched.
    */
   pendingFollowUps?: string[];
 }

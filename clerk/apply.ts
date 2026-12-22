@@ -568,7 +568,7 @@ export interface Applied {
   /**
    * Follow-up messages whose grouping reply failed: kept in the store and
    * retried on later polls (`postFollowUps`), never a reason to hold the
-   * report back.
+   * report back. A deleted message's is dropped, not kept.
    */
   pendingFollowUps?: string[];
 }
@@ -589,7 +589,7 @@ export interface ApplyDeps {
    * report of the batch that duplicates it still finds its ticket.
    */
   finished?(report: string): { key: string | null } | undefined;
-  /** A line for the poll's notes: a grouping reply that failed and will be retried. */
+  /** A line for the poll's notes: a grouping reply that failed and will be retried, or was dropped with its message. */
   note?: (line: string) => void;
 }
 

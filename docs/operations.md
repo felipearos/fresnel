@@ -1493,7 +1493,8 @@ What is live:
   twice. A post that fails is a note in the poll, never a failed apply: the
   report is still marked processed, the follow-up is kept in
   `pendingFollowUps` in the clerk's store and retried every live poll until
-  it lands or the thread leaves the 14-day watch. Shadow and quiet post none
+  it lands or the thread leaves the 14-day watch. One whose message was
+  deleted is dropped with a note instead. Shadow and quiet post none
   of these: only the live port carries the Slack writer they need, and the
   shadow record keeps the plain reply. The follow-up messages' threads are
   watched like the first one's, so a later reply there is still copied to the

@@ -277,31 +277,33 @@ describe("a follow-up message deleted after the hand-over", () => {
   });
 });
 
-describe("any other failure to read a report's thread", () => {
-  it.each<[string, FakeFailure]>([
-    ["a timeout", { network: "The operation timed out" }],
-    ["a 503", { status: 503 }],
-  ])("%s keeps the batch, and the next poll replies and files nothing twice", async (_, failure) => {
+describe("any other failure to answer in a report's thread", () => {
+  // Both of a reply's calls: the read of its thread, and the post.
+  it.each<[string, string, FakeFailure]>([
+    ["a timeout", "conversations.replies", { network: "The operation timed out" }],
+    ["a 503", "conversations.replies", { status: 503 }],
+    ["a timeout", "chat.postMessage", { network: "The operation timed out" }],
+    ["a 503", "chat.postMessage", { status: 503 }],
+  ])("%s on %s keeps the batch, and the next poll replies and files nothing twice", async (_, method, failure) => {
     const r = await rig();
     postTwo(r);
     const batch = await handOver(r, 20);
     plan(r, batch);
-    r.slack.fail("conversations.replies", failure);
+    r.slack.fail(method, failure);
     const failed = await poll(r.deps(21), noCache());
     expect(failed.verdict).toMatchObject({ work: false, waitSeconds: expect.any(Number) });
     expect(r.store().batch?.id).toBe(batch.id);
     expect(r.store().failures).toBe(1);
     expect(filedFor(r, FIRST)).toHaveLength(1);
-    expect(posts(r)).toEqual([]);
+    // The refused post is one the clerk tried, so the fake counts it.
+    const tried = method === "chat.postMessage" ? [[FIRST, RECEIVED_REPLY]] : [];
+    expect(posts(r)).toEqual(tried);
     expect(r.journal).toEqual([]);
 
     await poll(r.deps(26), failed.cached);
     expect(filedFor(r, FIRST)).toHaveLength(1);
     expect(filedFor(r, SECOND)).toHaveLength(1);
-    expect(posts(r)).toEqual([
-      [FIRST, RECEIVED_REPLY],
-      [SECOND, RECEIVED_REPLY],
-    ]);
+    expect(posts(r)).toEqual([...tried, [FIRST, RECEIVED_REPLY], [SECOND, RECEIVED_REPLY]]);
     expect(r.store().batch).toBeNull();
     expect(r.store().failures ?? 0).toBe(0);
     expect(journalLine(r, FIRST)).not.toContain(DELETED);
