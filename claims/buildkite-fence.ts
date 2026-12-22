@@ -17,14 +17,17 @@
  * agents (`RALPH_HOST_LEASE_BUILDKITE_TOKEN`, read_agents + write_agents and
  * nothing else), the lease:
  *
- *   1. pauses every connected agent tagged with one of those queues, with a
+ *   1. holds the other loops and waits until none is inside a model turn, with
+ *      the agents still taking jobs: the lease cannot be granted before that,
+ *      so pausing them earlier only leaves CI idle (#649);
+ *   2. pauses every connected agent tagged with one of those queues, with a
  *      Buildkite-side timeout so a supervisor that dies never leaves CI
  *      paused (the agent resumes on its own);
- *   2. drains on the AGENTS, not the checks: done when none of them is running
+ *   3. drains on the AGENTS, not the checks: done when none of them is running
  *      a job. Jobs that arrive meanwhile wait in Buildkite's queue — their
  *      checks stay pending, which is why the check read cannot be the test
  *      once the agents are paused;
- *   3. resumes only the agents IT paused when the lease ends. One an operator
+ *   4. resumes only the agents IT paused when the lease ends. One an operator
  *      had already paused stays paused.
  *
  * Every failure degrades to the lease as it was: a pause that does not take
