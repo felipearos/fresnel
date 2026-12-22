@@ -43,7 +43,10 @@ export type Read<T> =
   // `answered`: the read had a successful answer before this failure. A
   // successful answer may itself be null (a project with no frontier), so
   // `data: null` alone cannot tell a first-read failure from a failed poll.
-  | { state: "error"; message: string; status: number | null; data: T | null; answered?: boolean };
+  // `at`: when that last good answer was read, so a panel still drawing its
+  // data can say how old it is. Absent when nothing was ever read, and
+  // optional because derived errors are built without it.
+  | { state: "error"; message: string; status: number | null; data: T | null; answered?: boolean; at?: Date };
 
 export interface ReadClock {
   now(): number;
@@ -381,6 +384,7 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
           status: error instanceof ReadError ? error.status : null,
           data: last === undefined ? null : last.data,
           answered: last !== undefined,
+          ...(last === undefined ? {} : { at: new Date(last.at) }),
         });
         return;
       }
