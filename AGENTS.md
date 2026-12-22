@@ -188,6 +188,10 @@ folder by what it does; tests sit beside their sources.
   `census.ts` (a census out of one list of issues, for the frontier and triage
   suites); `stalling-server.ts` (a local server that never finishes an answer);
   `fake-gh/` is the fake `gh`, `fixtures/` the mirrored project fixtures.
+- `fixtures/mirror-check.ts` — the daily comparison of `fixtures/loggd/.ralph`
+  with loggd's `origin/main`, on a systemd user timer. It is not a test, so
+  another repository's merge cannot turn a build here red (#775);
+  `fixtures/sync-fixtures.ts` is the fix it names.
 - `tools/` — `docs-sync.ts` keeps the docs in step with the code: the Claude
   Code Stop hook in `.claude/settings.json` (reminds an interactive session
   once when it changed code but not the doc that describes it) and the
