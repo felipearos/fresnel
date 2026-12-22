@@ -728,9 +728,10 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     await titled(backlog);
     // From here on every move is in the app: no page load sets the title anew.
     const pages = target.locator('[data-slot="sidebar"]');
-    await pages.locator(`a[href^="/p/${project}/loops/"]`).first().click();
-    const loop = decodeURIComponent(new URL(target.url()).pathname.split("/")[4] ?? "");
+    const link = pages.locator(`a[href^="/p/${project}/loops/"]`).first();
+    const loop = decodeURIComponent((await link.getAttribute("href"))?.split("/")[4] ?? "");
     expect(loop).not.toBe("");
+    await link.click();
     await titled(`${loop} · ${project} · Ralph dashboard`);
     await pages.locator(`a[href="/p/${project}/usage"]`).first().click();
     await titled(`Usage · ${project} · Ralph dashboard`);

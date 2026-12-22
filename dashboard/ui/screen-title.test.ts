@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Screen } from "./route-tree";
 import { documentTitle, INTAKE_NOT_FOUND_TITLE, screenTitle } from "./screen-title";
+import { PROJECT_SECTIONS } from "./settings-sections";
 
 const UI_DIR = fileURLToPath(new URL(".", import.meta.url));
 
@@ -50,6 +51,16 @@ describe("screen titles", () => {
 
   it("tells two projects' same page apart", () => {
     expect(documentTitle({ page: "backlog" }, "acme")).not.toBe(documentTitle({ page: "backlog" }, "example"));
+  });
+
+  it("gives no two screens of a project the same title, its settings sections included", () => {
+    const sections = PROJECT_SECTIONS.map(({ id }) => documentTitle({ page: "settings", section: id }, "acme"));
+    const others = Object.values(TITLES)
+      .filter(({ screen }) => screen.page !== "settings")
+      .map(({ tab }) => tab);
+    const all = [...others, ...sections];
+    expect(all.filter((title, index) => all.indexOf(title) !== index)).toEqual([]);
+    expect(sections).toContain("Agents settings · acme · Ralph dashboard");
   });
 
   it("leaves the project out while none is known", () => {

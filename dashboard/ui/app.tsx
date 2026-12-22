@@ -143,7 +143,7 @@ import { isPlainClick, usePreloadHref } from "./in-app-link";
 import { CARD_LINK, LinkCard } from "./link-card";
 import { committedPath, screenOf, type Screen } from "./route-tree";
 import { setScreenProject } from "./screen-project";
-import { documentTitle, INTAKE_NOT_FOUND_TITLE, PAGE_TITLES, screenTitle } from "./screen-title";
+import { documentTitle, INTAKE_NOT_FOUND_TITLE, PAGE_TITLES, screenTitle, SETTINGS_TITLE } from "./screen-title";
 import { ModelUpdatesPanel } from "./model-updates";
 import { ProjectSleepBanner, ProjectSleepsContext, ProjectSleepToggle, type ProjectSleeps } from "./project-sleep";
 import { sleepState } from "./project-sleep-model";
@@ -495,10 +495,10 @@ type Page = (typeof PAGES)[number]["id"];
  * operator reads every day. It opens on the project's own settings; the
  * Settings sidebar reaches the Factory's from there.
  */
-const SETTINGS_PAGE = { title: "Settings", path: "/settings/general", icon: SettingsIcon } as const;
+const SETTINGS_PAGE = { title: SETTINGS_TITLE, path: "/settings/general", icon: SettingsIcon } as const;
 
 /** The Factory's settings (#134): one per machine, so the unscoped `/settings/<section>`, not a page of a project. */
-const HOST_SETTINGS_TITLE = "Settings";
+const HOST_SETTINGS_TITLE = SETTINGS_TITLE;
 
 /** Whether the screen is a Settings page, Factory or project: the sidebar turns into the Settings one there. */
 const isSettingsScreen = (screen: Screen): screen is Extract<Screen, { page: "settings" | "host-settings" }> =>
@@ -2428,7 +2428,7 @@ function SettingsCrumb({ screen, project }: { screen: Extract<Screen, { page: "s
   const section = factory ? factorySection(screen.section).title : projectSection(screen.section).title;
   return (
     <h1 className="flex min-w-0 items-center gap-1.5 truncate text-sm">
-      <span className="text-muted-foreground">Settings</span>
+      <span className="text-muted-foreground">{SETTINGS_TITLE}</span>
       <span className="text-muted-foreground/60">/</span>
       <span className="text-muted-foreground">{factory ? "Factory" : project}</span>
       <span className="text-muted-foreground/60">/</span>

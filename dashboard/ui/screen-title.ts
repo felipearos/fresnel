@@ -1,8 +1,8 @@
 /**
  * What each screen is called: in the chrome's header (`screenTitle`) and in
- * the browser tab (`documentTitle`). Both read one list, so a tab never names
- * a page differently from the page itself, and several open tabs can be told
- * apart (#618). `App` is the only place that writes `document.title`.
+ * the browser tab (`documentTitle`), from one list, so several open tabs can be
+ * told apart (#618). A Settings tab leads with its section, and the landing,
+ * which has no header, is named here for the tab alone. `App` is the only place that writes `document.title`.
  *
  * Pure, no React: the titles are tested in node, where app.tsx does not load.
  */
@@ -23,6 +23,9 @@ export const PAGE_TITLES: Record<"agents" | OverviewPageId, string> = {
   labels: "Labels",
 };
 
+/** The Settings pages of both scopes, in the sidebar, the crumb and the bare shell. */
+export const SETTINGS_TITLE = "Settings";
+
 /** The intake surface speaks to the channel's reporters, in Spanish; its headings use the same strings. */
 export const INTAKE_TITLE = "Intake de reportes";
 export const INTAKE_NOT_FOUND_TITLE = "Página no encontrada";
@@ -40,7 +43,7 @@ export function screenTitle(screen: Screen): string {
       return "All projects";
     case "settings":
     case "host-settings":
-      return "Settings";
+      return SETTINGS_TITLE;
     case "landing":
       return "Open a project";
     case "intake":
@@ -72,10 +75,16 @@ export function documentTitle(screen: Screen, project: string | null): string {
     case "host-settings":
       return joined(factorySection(screen.section).title, "Factory settings");
     case "settings":
-      return joined(projectSection(screen.section).title, project);
+      return joined(projectSectionTitle(screen.section), project);
     default:
       return joined(screenTitle(screen), project);
   }
+}
+
+/** A section named like a page (Agents) says it is the settings one, or the two tabs would read the same. */
+function projectSectionTitle(id: string): string {
+  const { title } = projectSection(id);
+  return Object.values(PAGE_TITLES).includes(title) ? `${title} settings` : title;
 }
 
 const joined = (...parts: (string | null)[]): string => [...parts, DASHBOARD].filter((part) => part !== null).join(" · ");
