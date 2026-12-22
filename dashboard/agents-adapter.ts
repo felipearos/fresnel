@@ -36,6 +36,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { ADAPTER_ENV, COMMAND_SURFACE, configCheckout, defaultBunPath, isRecord, narrowRoster, narrowSnapshot } from "./adapter";
+import { readCheck } from "./check-reading";
 import { REVIEWER_MODES, REVIEWER_PULL_STATES, SENTINEL_ISSUE_STATES, SENTINEL_MODES, VERIFIER_MODES } from "./contracts";
 import type {
   ConfigChanges,
@@ -1015,32 +1016,16 @@ export function parseWorktreeList(result: ExecResult): Read<WorktreeEntry[]> {
   return { ok: true, value: entries };
 }
 
-const FAILED_CONCLUSIONS = new Set(["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
-
 /**
- * `statusCheckRollup` as one word. A check run carries `status` and, once
- * done, `conclusion`; a commit status carries `state`. Any failure wins over
- * anything still running, which wins over success: a red check is the
- * answer whatever else is pending. A rollup that is not a list reads `none`.
+ * `statusCheckRollup` as one word, each check read by `readCheck`. Any failure
+ * wins over anything still running, which wins over success: a red check is
+ * the answer whatever else is pending. A rollup that is not a list reads `none`.
  */
 export function rollUpChecks(rollup: unknown): PrChecksState {
   if (!Array.isArray(rollup) || rollup.length === 0) return "none";
-  let pending = false;
-  for (const entry of rollup as unknown[]) {
-    if (!isRecord(entry)) continue;
-    const { status, conclusion, state } = entry;
-    if (typeof state === "string") {
-      if (state === "FAILURE" || state === "ERROR") return "failing";
-      if (state !== "SUCCESS") pending = true;
-      continue;
-    }
-    if (status !== "COMPLETED") {
-      pending = true;
-      continue;
-    }
-    if (typeof conclusion === "string" && FAILED_CONCLUSIONS.has(conclusion)) return "failing";
-  }
-  return pending ? "pending" : "passing";
+  const readings = (rollup as unknown[]).filter(isRecord).map(readCheck);
+  if (readings.includes("fail")) return "failing";
+  return readings.includes("pending") ? "pending" : "passing";
 }
 
 const PR_STATES: Record<string, RosterPrState> = { OPEN: "open", MERGED: "merged", CLOSED: "closed" };
