@@ -9,8 +9,9 @@
  * number, or the REST path that names it; `gh api` is pinned to `GET`.
  *
  * Never thrown: the view is the one read that must answer (`gh pr view`); the
- * timeline and the review comments degrade to a named problem, so a rate
- * limit on one costs that section, not the tab. Each number is read at most
+ * timeline and the review comments each degrade to null and a reason of their
+ * own, so a rate limit on one costs that section, not the tab, and an unread
+ * part never passes for an empty one. Each number is read at most
  * every `ttlMs`, and never twice at once, however many tabs show it
  * (`keyedCache`).
  */
@@ -84,7 +85,8 @@ export const reviewCommentsPath = (number: number): string => `repos/{owner}/{re
 export interface PullDetailAdapter {
   /** The PR, or a problem when `gh pr view` could not read it. */
   view(number: number): Promise<PullDetailView | { problem: string }>;
-  diff(number: number): Promise<PullDiffView>;
+  /** The patch, or a problem when `gh pr diff` could not read it. */
+  diff(number: number): Promise<PullDiffView | { problem: string }>;
 }
 
 /* ---------------------------------------------------------------- narrowing */
@@ -288,10 +290,10 @@ export function timelineOf(pages: unknown): PullEventView[] {
   return out.sort(byTime);
 }
 
-/** `gh pr view --json …` narrowed, with the timeline and threads read beside it. */
+/** `gh pr view --json …` narrowed, with the timeline and threads read beside it (null when unread). */
 export function narrowPullDetail(
   value: unknown,
-  extra: { timeline: PullEventView[]; threads: PullThreadView[]; problems: string[]; readAt: string },
+  extra: Pick<PullDetailView, "timeline" | "threads" | "problems" | "readAt">,
 ): PullDetailView | null {
   const raw = record(value);
   if (raw === null || typeof raw.number !== "number") return null;
@@ -394,6 +396,17 @@ const parsed = (result: ExecResult): unknown => {
 };
 
 /**
+ * One `gh api --paginate --slurp` part, narrowed, or null and why. Exit 0
+ * without a JSON array is unread too: narrowed, it would pass for an empty list.
+ */
+function readPart<T>(result: ExecResult, what: string, narrow: (pages: unknown[]) => T[]): { items: T[] | null; problem: string | null } {
+  if (result.status !== 0) return { items: null, problem: firstLine(result, what) };
+  const pages = parsed(result);
+  if (!Array.isArray(pages)) return { items: null, problem: `${what} answered something other than a JSON array` };
+  return { items: narrow(pages), problem: null };
+}
+
+/**
  * Answers keyed by number, each read at most every `ttlMs`: callers that
  * arrive while a read is out share it, the answer is stamped when it lands,
  * and an answer `keep` refuses (a failure) is not kept, so the next caller
@@ -448,7 +461,7 @@ export function createPullDetailAdapter(options: {
 
   const views = keyedCache((number: number) => readView(number), { ttlMs, now, keep: (answer) => "number" in answer });
   // Patches are big: only the few last opened are held.
-  const diffs = keyedCache((number: number) => readDiff(number), { ttlMs, now, keep: (answer) => answer.problem === null, limit: 8 });
+  const diffs = keyedCache((number: number) => readDiff(number), { ttlMs, now, keep: (answer) => !("problem" in answer), limit: 8 });
 
   const readView = async (number: number): Promise<PullDetailView | { problem: string }> => {
     const { view, timeline, reviewComments } = PULL_DETAIL_SURFACE;
@@ -458,31 +471,31 @@ export function createPullDetailAdapter(options: {
       run(reviewComments.command, [...reviewComments.args, reviewCommentsPath(number)]),
     ]);
     if (viewResult.status !== 0) return { problem: firstLine(viewResult, "gh pr view") };
-    const problems: string[] = [];
-    let events: PullEventView[] = [];
-    if (timelineResult.status === 0 && parsed(timelineResult) !== undefined) events = timelineOf(parsed(timelineResult));
-    else problems.push(`The timeline could not be read: ${firstLine(timelineResult, "gh api timeline")}`);
-    let threads: PullThreadView[] = [];
-    if (commentsResult.status === 0 && parsed(commentsResult) !== undefined) threads = threadsOf(parsed(commentsResult));
-    else problems.push(`The review comments could not be read: ${firstLine(commentsResult, "gh api comments")}`);
-    const detail = narrowPullDetail(parsed(viewResult), { timeline: events, threads, problems, readAt: new Date(now()).toISOString() });
+    const events = readPart(timelineResult, "gh api timeline", timelineOf);
+    const threads = readPart(commentsResult, "gh api comments", threadsOf);
+    const detail = narrowPullDetail(parsed(viewResult), {
+      timeline: events.items,
+      threads: threads.items,
+      problems: { timeline: events.problem, threads: threads.problem },
+      readAt: new Date(now()).toISOString(),
+    });
     return detail ?? { problem: "gh pr view answered something other than a pull request" };
   };
 
-  const readDiff = async (number: number): Promise<PullDiffView> => {
+  const readDiff = async (number: number): Promise<PullDiffView | { problem: string }> => {
     const { diff } = PULL_DETAIL_SURFACE;
     const result = await run(diff.command, [...diff.args, String(number)]);
     if (result.status !== 0) {
       // Past the executor's buffer the patch never reaches the cut below; say so, not the node error.
-      if (/maxBuffer/i.test(result.stderr)) return { number, diff: "", truncated: true, problem: null };
-      return { number, diff: "", truncated: false, problem: firstLine(result, "gh pr diff") };
+      if (/maxBuffer/i.test(result.stderr)) return { number, diff: "", truncated: true };
+      return { problem: firstLine(result, "gh pr diff") };
     }
-    if (result.stdout.length <= PULL_DIFF_LIMIT) return { number, diff: result.stdout, truncated: false, problem: null };
+    if (result.stdout.length <= PULL_DIFF_LIMIT) return { number, diff: result.stdout, truncated: false };
     // Cut at the last file that fits whole, so no file is drawn half-read as if complete.
     const head = result.stdout.slice(0, PULL_DIFF_LIMIT);
     const lastFile = head.lastIndexOf("\ndiff --git ");
     // A first file too big to fit leaves nothing whole to draw; the tab says so and links out.
-    return { number, diff: lastFile > 0 ? head.slice(0, lastFile + 1) : "", truncated: true, problem: null };
+    return { number, diff: lastFile > 0 ? head.slice(0, lastFile + 1) : "", truncated: true };
   };
 
   return { view: views, diff: diffs };

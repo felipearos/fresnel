@@ -1707,8 +1707,14 @@ them, and refuses the writes.
   `gh pr diff --color never`, and `gh api --method GET --paginate --slurp`
   for the issue timeline and the review comments, each with the PR number
   appended, run in the project's checkout. Reads of one number in flight are
-  shared and an answer is reused for 3s; the open tab re-reads every 30s. A failed timeline or comments read
-  costs that part only, named on the Summary.
+  shared and an answer is reused for 3s; the open tab re-reads every 30s. A failed timeline or review comments read
+  costs that part only, and the part says so with the reason in its own place:
+  the Timeline tab, and for the review comments the Summary's Comments section
+  and the Code tab, which still draws the patch. The Timeline tab and the
+  Comments section then show no count. A PR or a patch `gh` could not read at
+  all is a 502, so the page keeps the last good one. The header draws a status
+  badge only from what was read; when no title was, it shows the number, as
+  the ticket tab's does.
   One function, `check-reading.ts`, reads
   each check for the backlog's PR state, the roster and setup banners, the
   setup counts and this tab, so they cannot disagree about one. Its rules are
@@ -2794,7 +2800,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   failed refresh keeps their last data on screen; none polls on its own.
   The notification, history and usage panels also draw a line above that data
   (`ui/read-note.tsx`, worded by `ui/read-note-model.ts`) with the reason and
-  the last good read's time; when a new filter or page of the overview's
+  the last good read's time, and so do the side panel's PR tab (above its
+  tabs), its patch and the ticket tab; when a new filter or page of the overview's
   notifications fails, it says that instead, over the last answer.
   The factory floor reads every project's overview as `floorRead` (15 s,
   through `useDashboards`, one Query-layer entry per project), on the same

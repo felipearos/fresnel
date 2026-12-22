@@ -101,7 +101,7 @@ describe("the PR tab's adapter", () => {
       labels: [{ name: "bug", color: "d73a4a", description: null }],
       assignees: [{ login: "felipe", bot: false }],
       closes: [7],
-      problems: [],
+      problems: { timeline: null, threads: null },
       readAt: "2026-12-01T12:00:00.000Z",
     });
     expect(view.reviewers).toEqual([
@@ -120,14 +120,48 @@ describe("the PR tab's adapter", () => {
     expect(view.commits).toEqual([{ oid: "abcdef1234", headline: "do it", body: "", authors: ["felipe"], at: "2026-12-01T09:00:00Z" }]);
   });
 
-  it("keeps the tab when the timeline or the review comments fail, naming what is missing", async () => {
+  describe("the parts read by their own call", () => {
     const failed: ExecResult = { status: 1, stdout: "", stderr: "HTTP 403: rate limit\nmore" };
-    const adapter = createPullDetailAdapter({ root: "/repo", exec: fakeGh({ timeline: failed, comments: failed }).exec, env: {} });
-    const view = await adapter.view(7);
-    if (!("number" in view)) throw new Error(view.problem);
-    expect(view.timeline).toEqual([]);
-    expect(view.threads).toEqual([]);
-    expect(view.problems).toEqual(["The timeline could not be read: HTTP 403: rate limit", "The review comments could not be read: HTTP 403: rate limit"]);
+    const answered = (stdout: string): ExecResult => ({ status: 0, stdout, stderr: "" });
+    const read = async (answers: Parameters<typeof fakeGh>[0]) => {
+      const view = await createPullDetailAdapter({ root: "/repo", exec: fakeGh(answers).exec, env: {} }).view(7);
+      if (!("number" in view)) throw new Error(view.problem);
+      return view;
+    };
+
+    it("leaves only the timeline unread when only its call fails", async () => {
+      const view = await read({ timeline: failed });
+      expect(view.timeline).toBeNull();
+      expect(view.threads).toHaveLength(2);
+      expect(view.problems).toEqual({ timeline: "HTTP 403: rate limit", threads: null });
+    });
+
+    it("leaves only the threads unread when only the review comments fail", async () => {
+      const view = await read({ comments: failed });
+      expect(view.timeline).toHaveLength(4);
+      expect(view.threads).toBeNull();
+      expect(view.problems).toEqual({ timeline: null, threads: "HTTP 403: rate limit" });
+    });
+
+    it("keeps the tab when both fail, each with its own reason", async () => {
+      const view = await read({ timeline: failed, comments: { status: 4, stdout: "", stderr: "" } });
+      expect(view).toMatchObject({ title: "A change", timeline: null, threads: null });
+      expect(view.problems).toEqual({ timeline: "HTTP 403: rate limit", threads: "gh api comments exited 4" });
+    });
+
+    it("reads an answer that is not a JSON array as unread, though gh exited 0", async () => {
+      const view = await read({ timeline: answered("<html>"), comments: answered('{"message":"Not Found"}') });
+      expect(view).toMatchObject({ timeline: null, threads: null });
+      expect(view.problems).toEqual({
+        timeline: "gh api timeline answered something other than a JSON array",
+        threads: "gh api comments answered something other than a JSON array",
+      });
+    });
+
+    it("answers a truly empty part as an empty list with no reason", async () => {
+      const view = await read({ timeline: answered("[]"), comments: answered("[[]]") });
+      expect(view).toMatchObject({ timeline: [], threads: [], problems: { timeline: null, threads: null } });
+    });
   });
 
   it("answers a problem when gh pr view fails, and asks again next time", async () => {
@@ -156,16 +190,15 @@ describe("the PR tab's adapter", () => {
     const big = first + "diff --git a/b b/b\n+" + "y".repeat(4 * 1024 * 1024) + "\n";
     const adapter = createPullDetailAdapter({ root: "/repo", exec: fakeGh({ diff: { status: 0, stdout: big, stderr: "" } }).exec, env: {} });
     const diff = await adapter.diff(7);
-    expect(diff.truncated).toBe(true);
-    expect(diff.diff).toBe(first);
+    expect(diff).toEqual({ number: 7, diff: first, truncated: true });
   });
 
   it("answers a patch too big for the executor, or with no whole file under the cut, as truncated and empty", async () => {
     const overflow = createPullDetailAdapter({ root: "/repo", exec: fakeGh({ diff: { status: null, stdout: "", stderr: "stdout maxBuffer length exceeded" } }).exec, env: {} });
-    expect(await overflow.diff(7)).toEqual({ number: 7, diff: "", truncated: true, problem: null });
+    expect(await overflow.diff(7)).toEqual({ number: 7, diff: "", truncated: true });
     const one = "diff --git a/a b/a\n+" + "x".repeat(4 * 1024 * 1024) + "\n";
     const single = createPullDetailAdapter({ root: "/repo", exec: fakeGh({ diff: { status: 0, stdout: one, stderr: "" } }).exec, env: {} });
-    expect(await single.diff(7)).toEqual({ number: 7, diff: "", truncated: true, problem: null });
+    expect(await single.diff(7)).toEqual({ number: 7, diff: "", truncated: true });
   });
 
   it("shares a read in flight, stamps it when it lands, and keeps no failed diff", async () => {
@@ -181,7 +214,7 @@ describe("the PR tab's adapter", () => {
     const both = Promise.all([adapter.diff(7), adapter.diff(7)]);
     await vi.waitFor(() => expect(release).not.toBeNull());
     release!();
-    expect((await both).map((diff) => diff.problem)).toEqual(["boom", "boom"]);
+    expect(await both).toEqual([{ problem: "boom" }, { problem: "boom" }]);
     expect(diffs).toBe(1);
     release = null;
     const again = adapter.diff(7);

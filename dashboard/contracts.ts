@@ -1153,14 +1153,18 @@ export interface PullDetailView {
   files: PullFileView[];
   /** Top-level comments and review summaries, oldest first. */
   comments: PullCommentView[];
-  /** Inline review comments grouped into their threads, oldest first. */
-  threads: PullThreadView[];
-  /** Everything that happened to it, oldest first. */
-  timeline: PullEventView[];
+  /** Inline review comments grouped into their threads, oldest first; null when they could not be read. */
+  threads: PullThreadView[] | null;
+  /** Everything that happened to it, oldest first; null when it could not be read. */
+  timeline: PullEventView[] | null;
   /** The tickets it closes. */
   closes: number[];
-  /** A part that could not be read (the timeline, the review comments): the rest still shows. */
-  problems: string[];
+  /**
+   * Why each part read by its own call is null, the cause alone (the page words
+   * the rest); null for a part that was read. Kept per part so that each
+   * section can say it is unread instead of looking empty.
+   */
+  problems: { timeline: string | null; threads: string | null };
   readAt: string;
 }
 
@@ -1272,13 +1276,16 @@ export interface PullEventView {
   ref: string | null;
 }
 
-/** The PR's patch, for the Code tab: read only when that tab is opened. */
+/**
+ * The PR's patch, for the Code tab: read only when that tab is opened. One gh
+ * could not read is a refusal, never this with nothing in it, so that the page
+ * keeps the last good patch.
+ */
 export interface PullDiffView {
   number: number;
   /** A unified diff; past `PULL_DIFF_LIMIT` characters it ends at the last file that fits whole. */
   diff: string;
   truncated: boolean;
-  problem: string | null;
 }
 
 /**

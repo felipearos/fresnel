@@ -78,8 +78,10 @@ import {
   checksLine,
   displayLogin,
   foldsAt,
+  headerTitle,
   labelStyle,
   parseDiff,
+  pullHeaderStatus,
   pullNumbersOf,
   splitPath,
   tallyChecks,
@@ -89,6 +91,7 @@ import {
   type DiffFileStatus,
   visibleText,
 } from "./pull-detail-model";
+import { ReadNote } from "./read-note";
 import type { PanelTab, TicketRow } from "./side-panel-model";
 import { shortAge, TICKET_GROUP_WORD } from "./side-panel-model";
 import { CHECK_LOOK, DetailHeader, Diffstat, GROUP_ICON, Quiet, REVIEW_LOOK, Sep, ticketNote, TrackerIcon, useNow } from "./side-panel";
@@ -273,6 +276,21 @@ function MetaRow({ icon: Icon, label, children }: { icon: LucideIcon; label: str
 
 const None = ({ children = "None" }: { children?: ReactNode }) => <span className="text-muted-foreground">{children}</span>;
 
+/**
+ * Stands where a part of the PR that has its own read would be, when that
+ * read failed: an empty list there would pass for a PR with nothing in it.
+ */
+function PartUnread({ what, reason }: { what: string; reason: string | null }) {
+  return (
+    <div className="flex gap-2 rounded-lg border border-status-warn/40 bg-status-warn/10 px-3 py-2 text-xs">
+      <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-status-warn" aria-hidden />
+      <p className="min-w-0 break-words">
+        {what} could not be read{reason !== null && `: ${reason}`}
+      </p>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------- tab */
 
 export function PullDetailPanel({
@@ -315,7 +333,11 @@ export function PullDetailPanel({
           </Button>
         </Tip>
       </DetailHeader>
-      <PullHeader detail={detail} row={row} />
+      <PullHeader number={number} detail={detail} row={row} pending={busy} />
+      {/* Above the tabs, so old data does not pass for current on any of them. */}
+      <div className="shrink-0 px-4 pb-3 empty:hidden">
+        <ReadNote read={read} />
+      </div>
       {read.state === "error" && detail === null ? (
         <Unread status={read.status} message={read.message} href={href} />
       ) : (
@@ -326,7 +348,12 @@ export function PullDetailPanel({
             </TabsTrigger>
             <TabsTrigger value="timeline" className="flex-none px-0 text-xs">
               Timeline
-              {detail && <Count value={detail.timeline.length} />}
+              {detail &&
+                (detail.timeline === null ? (
+                  <CircleAlert className="size-3 text-status-warn" role="img" aria-label="could not be read" />
+                ) : (
+                  <Count value={detail.timeline.length} />
+                ))}
             </TabsTrigger>
             <TabsTrigger value="code" className="flex-none px-0 text-xs">
               Code
@@ -340,7 +367,7 @@ export function PullDetailPanel({
             {detail === null ? <BodySkeleton /> : <Timeline detail={detail} />}
           </TabsContent>
           <TabsContent value="code" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-            <Code project={project} number={number} threads={detail?.threads ?? []} active={tab === "code"} />
+            <Code project={project} number={number} threads={detail === null ? NO_THREADS : detail.threads} threadsProblem={detail?.problems.threads ?? null} active={tab === "code"} />
           </TabsContent>
         </Tabs>
       )}
@@ -388,12 +415,11 @@ function BodySkeleton() {
   );
 }
 
-function PullHeader({ detail, row }: { detail: PullDetailView | null; row: PullRowView | null }) {
+function PullHeader({ number, detail, row, pending }: { number: number; detail: PullDetailView | null; row: PullRowView | null; pending: boolean }) {
   const now = useNow();
-  const title = detail?.title ?? row?.title ?? null;
-  const draft = detail?.draft ?? row?.draft ?? false;
-  const status = detail?.status === "merged" ? "merged" : detail?.status === "closed" ? "closed" : draft ? "draft" : "open";
-  const look = STATUS_LOOK[status];
+  const title = headerTitle(detail?.title || row?.title || null, pending, `#${number}`);
+  const status = pullHeaderStatus(detail, row);
+  const look = status === null ? null : STATUS_LOOK[status];
   const head = detail?.head ?? row?.head ?? null;
   const size = detail ?? row;
   const updated = detail?.updatedAt ?? row?.updatedAt ?? null;
@@ -401,10 +427,12 @@ function PullHeader({ detail, row }: { detail: PullDetailView | null; row: PullR
     <div className="shrink-0 space-y-2.5 px-4 pt-1 pb-3">
       {title === null ? <Skeleton className="h-5 w-3/4 rounded-md" /> : <h2 className="text-base leading-snug font-semibold">{title}</h2>}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
-        <Badge variant="outline" className={cn("gap-1 rounded-full", look.className)}>
-          <look.icon className="size-3" aria-hidden />
-          {look.word}
-        </Badge>
+        {look && (
+          <Badge variant="outline" className={cn("gap-1 rounded-full", look.className)}>
+            <look.icon className="size-3" aria-hidden />
+            {look.word}
+          </Badge>
+        )}
         {detail?.author ? <Who actor={detail.author} /> : row?.author ? <span className="font-medium text-foreground">{row.author}</span> : null}
         {updated && (
           <>
@@ -438,19 +466,10 @@ function Summary({ detail, linked, open }: { detail: PullDetailView; linked: boo
   const check = CHECK_LOOK[detail.state];
   const review = detail.review ? REVIEW_LOOK[detail.review] : null;
   const merge = detail.status === "open" && detail.mergeState ? MERGE_WORD[detail.mergeState] : undefined;
-  const conversation = detail.comments.length + detail.threads.length;
+  // Null while the review comments are unread: the comments alone would undercount.
+  const conversation = detail.threads === null ? null : detail.comments.length + detail.threads.length;
   return (
     <>
-      {detail.problems.length > 0 && (
-        <div className="mx-4 mt-3 flex gap-2 rounded-lg border border-status-warn/40 bg-status-warn/10 px-3 py-2 text-xs">
-          <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-status-warn" aria-hidden />
-          <div className="space-y-0.5">
-            {detail.problems.map((problem) => (
-              <p key={problem}>{problem}</p>
-            ))}
-          </div>
-        </div>
-      )}
       <div className="space-y-0.5 px-4 py-3">
         <MetaRow icon={check.icon} label="Checks">
           <span className={cn("inline-flex items-center gap-1.5", check.tone)}>
@@ -526,15 +545,16 @@ function Summary({ detail, linked, open }: { detail: PullDetailView; linked: boo
       <SectionBlock title="Checks" count={detail.checks.length}>
         <ChecksList checks={detail.checks} />
       </SectionBlock>
-      <SectionBlock title="Comments" count={conversation}>
+      <SectionBlock title="Comments" count={conversation ?? undefined}>
         {conversation === 0 ? (
           <p className="text-xs text-muted-foreground">No comments yet.</p>
         ) : (
           <div className="space-y-3">
+            {detail.threads === null && <PartUnread what="The review comments" reason={detail.problems.threads} />}
             {detail.comments.map((comment) => (
               <CommentCard key={`c:${comment.id}`} comment={comment} />
             ))}
-            {detail.threads.map((thread) => (
+            {detail.threads?.map((thread) => (
               <ThreadCard key={`t:${thread.id}`} thread={thread} showPath />
             ))}
           </div>
@@ -694,7 +714,14 @@ function timelineItems(events: readonly PullEventView[]): TimelineItem[] {
 
 function Timeline({ detail }: { detail: PullDetailView }) {
   const now = useNow();
-  const items = useMemo(() => timelineItems(detail.timeline), [detail.timeline]);
+  const items = useMemo(() => timelineItems(detail.timeline ?? []), [detail.timeline]);
+  if (detail.timeline === null) {
+    return (
+      <div className="p-4">
+        <PartUnread what="The timeline" reason={detail.problems.timeline} />
+      </div>
+    );
+  }
   if (items.length === 0) return <Quiet>Nothing has happened yet.</Quiet>;
   return (
     <ol className="relative px-4 py-4">
@@ -871,7 +898,23 @@ function EventItem({ event, now }: { event: PullEventView; now: number }) {
 /** Files with more changed lines than this start folded. */
 const OPEN_LINES = 400;
 
-function Code({ project, number, threads, active }: { project: string; number: number; threads: readonly PullThreadView[]; active: boolean }) {
+/** One shared list, so a render without threads does not place them again on every file. */
+const NO_THREADS: readonly PullThreadView[] = [];
+
+function Code({
+  project,
+  number,
+  threads,
+  threadsProblem,
+  active,
+}: {
+  project: string;
+  number: number;
+  /** Null when they could not be read; empty while the PR itself is still loading, which is no failure to report. */
+  threads: readonly PullThreadView[] | null;
+  threadsProblem: string | null;
+  active: boolean;
+}) {
   const { read, refresh } = usePullDiff(project, number, active);
   const patch = read.state === "loading" ? null : read.data;
   const files = useMemo(() => (patch ? parseDiff(patch.diff) : null), [patch]);
@@ -880,13 +923,24 @@ function Code({ project, number, threads, active }: { project: string; number: n
     return <Quiet>{read.status === 403 ? "The patch is read on the machine's own dashboard." : `The patch could not be read: ${read.message}`}</Quiet>;
   }
   if (files === null) return <BodySkeleton />;
-  if (patch?.problem) return <Quiet>The patch could not be read: {patch.problem}</Quiet>;
-  if (files.length === 0 && patch?.truncated) return <Quiet>The patch is too large to show here. Open the PR's files on GitHub.</Quiet>;
-  if (files.length === 0) return <Quiet>No changes.</Quiet>;
+  const unreadThreads = threads === null && <PartUnread what="The review comments" reason={threadsProblem} />;
+  if (files.length === 0) {
+    return (
+      <>
+        <div className="space-y-3 px-3 pt-3 empty:hidden">
+          <ReadNote read={read} />
+          {unreadThreads}
+        </div>
+        <Quiet>{patch?.truncated ? "The patch is too large to show here. Open the PR's files on GitHub." : "No changes."}</Quiet>
+      </>
+    );
+  }
   const isFolded = (file: DiffFile) => folded[file.path] ?? (file.binary || file.additions + file.deletions > OPEN_LINES);
   const allOpen = files.every((file) => !isFolded(file));
   return (
     <div className="min-w-0 space-y-3 p-3">
+      <ReadNote read={read} />
+      {unreadThreads}
       <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
         <span>
           {files.length} file{files.length === 1 ? "" : "s"}
@@ -909,7 +963,7 @@ function Code({ project, number, threads, active }: { project: string; number: n
         <FileBlock
           key={file.path}
           file={file}
-          threads={threads}
+          threads={threads ?? NO_THREADS}
           folded={isFolded(file)}
           toggle={() => setFolded((current) => ({ ...current, [file.path]: !isFolded(file) }))}
         />
@@ -1059,10 +1113,10 @@ export function TicketDetailPanel({
   const now = useNow();
   const detail = read.state === "loading" ? null : read.data;
   const busy = read.state === "loading";
-  // Skeletons only while the first read is out; a failed one says so above and leaves these empty.
+  // Skeletons only while the first read is out; after a failed one the title is the number and the rest says it was not read.
   const pending = read.state === "loading";
   const href = detail?.url ?? issueHref(repoUrl, number);
-  const title = detail?.title ?? row?.title ?? null;
+  const title = headerTitle(detail?.title || row?.title || null, pending, issueRef(number));
 
   const linked = useMemo(() => {
     const byNumber = new Map<number, TicketPull>();
@@ -1134,6 +1188,9 @@ export function TicketDetailPanel({
               <span className="truncate">{row.spec.title}</span>
             </button>
           )}
+        </div>
+        <div className="px-4 pb-3 empty:hidden">
+          <ReadNote read={read} />
         </div>
         {read.state === "error" && detail === null && row === null ? (
           <Unread status={read.status} message={read.message} href={href} />

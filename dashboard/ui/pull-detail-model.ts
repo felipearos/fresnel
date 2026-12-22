@@ -1,10 +1,38 @@
 /**
  * The PR tab's model: the unified diff cut into files, hunks and numbered
  * lines for the Code tab, review threads matched to the line they sit on, the
- * checks summed up, and a label's colour made readable. Pure: the component
- * (`pull-detail.tsx`) reads the PR and its patch and hands them here.
+ * checks summed up, a label's colour made readable, and what a header may say
+ * before or without its read. Pure: the component (`pull-detail.tsx`) reads
+ * the PR and its patch and hands them here.
  */
-import type { PullCheckView, PullThreadView } from "../contracts";
+import type { PullCheckView, PullDetailView, PullRowView, PullThreadView } from "../contracts";
+
+/* ----------------------------------------------------------------- headers */
+
+export type PullHeaderStatus = "open" | "draft" | "merged" | "closed";
+
+/**
+ * The status the PR header's badge names. The full read wins over the row,
+ * which may be older; the row is in the open list, so on its own it says open
+ * or draft. Null with neither: nothing was read, so no badge may claim "Open".
+ */
+export function pullHeaderStatus(detail: Pick<PullDetailView, "status" | "draft"> | null, row: Pick<PullRowView, "draft"> | null): PullHeaderStatus | null {
+  if (detail !== null && detail.status !== "open") return detail.status;
+  const open = detail ?? row;
+  if (open === null) return null;
+  return open.draft ? "draft" : "open";
+}
+
+/**
+ * A PR's or ticket's header title. Null means draw the skeleton, only while
+ * the first read is out (`pending`): once it settled without a title, `ref`
+ * (the number as its tracker spells it) stands in, since a skeleton would
+ * promise a title that is not coming.
+ */
+export function headerTitle(title: string | null, pending: boolean, ref: string): string | null {
+  // `||`: the adapters answer "" for a title they could not find, and that would draw an empty header.
+  return title || (pending ? null : ref);
+}
 
 /* -------------------------------------------------------------------- diff */
 
