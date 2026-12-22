@@ -11,8 +11,6 @@
 import type { ReadStore } from "./query-reads";
 import { createReopenBackoff } from "./reopen-backoff";
 
-export { REOPEN_FIRST_MS, REOPEN_MAX_MS } from "./reopen-backoff";
-
 export type LiveStatus = "connecting" | "live" | "fallback";
 
 /** The slice of `EventSource` the binding uses, so tests hand it a fake. */

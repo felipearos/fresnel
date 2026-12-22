@@ -8,8 +8,8 @@
  */
 
 /** The first wait before re-opening, doubled per failure. */
-export const REOPEN_FIRST_MS = 5_000;
-export const REOPEN_MAX_MS = 60_000;
+const REOPEN_FIRST_MS = 5_000;
+const REOPEN_MAX_MS = 60_000;
 
 /** The backoff's timer; real by default, injected by tests. */
 export interface ReopenTimer {
