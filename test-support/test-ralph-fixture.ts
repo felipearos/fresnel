@@ -886,6 +886,9 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '      [ -n "$done_file" ] && : > "$done_file"',
     '      exit 0',
     '    fi',
+    // What ended the turn is read for real, from the signals the real renderer
+    // wrote: the stop line quotes it.
+    `    if [ "$2" = "turn-error" ]; then shift; exec ${JSON.stringify(REAL_BUN)} "\${RALPH_HOME}/runners/runner-failure.ts" "$@"; fi`,
     '    [ "$2" = "status" ] && printf \'%s\\n\' "${FAKE_FAILURE_LINE:-runner failures: none recorded for this run}"',
     '    exit ${FAKE_OBSERVE_STATUS:-0} ;;',
     // `ci/await-pr-check.test.ts` pins the judge; here FAKE_AWAIT_PR_CHECK is a

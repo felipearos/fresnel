@@ -62,6 +62,7 @@ import {
   runAllowed,
   secretValuesFrom,
   summarise,
+  turnError,
   pushArgsForObservation,
   worthRecording,
 } from './runner-failure';
@@ -207,6 +208,17 @@ describe('classifying a permission denial', () => {
 });
 
 describe('classifying an authentication or API failure', () => {
+  it("knows Claude Code's own words for a login that no longer works", () => {
+    for (const text of [
+      'Failed to authenticate: OAuth token revoked. Log in again.',
+      'Session expired. Please run /login to sign in again.',
+      'Failed to authenticate. API Error: 401 {"type":"error"}',
+      'API Error: 401 {"type":"error"}',
+    ]) {
+      expect(classify({ exitCode: 1, text }, config, bare).kind, text).toBe('authentication');
+    }
+  });
+
   it('separates a missing credential from a provider refusing the call', () => {
     expect(
       classify({ exitCode: 2, text: 'codex: not logged in (run: codex login)' }, config, bare).kind,
@@ -223,6 +235,7 @@ describe('classifying an authentication or API failure', () => {
     for (const text of [
       'rate limit rejected: five_hour',
       "You've hit your session limit · resets 10:30pm (America/Santiago)",
+      "You've hit your 5-hour limit · resets 3:50pm (America/Santiago)",
       'claude -p: usage limit reached',
     ]) {
       expect(classify({ exitCode: 1, text }, config, bare).kind, text).toBe('usage-limit');
@@ -1053,6 +1066,120 @@ describe('the record', () => {
     );
     expect(observation.kind).toBe('runner-error');
     expect(worthRecording(observation)).toBe(true);
+  });
+});
+
+describe('what ended a turn', () => {
+  const LOGIN = 'Failed to authenticate: this login reached its time limit. Run `claude auth login` to sign in again';
+  const signalFile = (root: string, name: string, ...rows: object[]): string => {
+    const path = join(root, '.ralph', 'logs', name);
+    writeFileSync(path, rows.map((row) => `${JSON.stringify({ source: 'runner', ...row })}\n`).join(''));
+    return path;
+  };
+  const observed = (root: string, exitCode: number, signalsPath: string) =>
+    buildObservation(
+      { stage: 'orchestrator', exitCode, signalsPath },
+      { RALPH_LOOP_NAME: 'ralph' },
+      { root, home: root, leasePath: join(root, 'absent.json') },
+    );
+
+  it('records an expired login as authentication, with what the runner said', () => {
+    const root = scratchRoot();
+    const path = signalFile(root, 'signals.jsonl', { kind: 'authentication', evidence: LOGIN, ending: true });
+    const observation = observed(root, 1, path);
+    expect(observation.kind).toBe('authentication');
+    expect(observation.signals).toMatchObject([{ evidence: LOGIN, ending: true }]);
+  });
+
+  it('keeps an error nobody can name as runner-error, on a clean exit too', () => {
+    const root = scratchRoot();
+    const path = signalFile(root, 'signals.jsonl', { kind: 'runner-error', evidence: 'the flux capacitor is empty', ending: true });
+    for (const exitCode of [0, 1]) {
+      const observation = observed(root, exitCode, path);
+      expect(observation.kind).toBe('runner-error');
+      expect(observation.signals[0]?.evidence).toBe('the flux capacitor is empty');
+    }
+    expect(observed(root, 0, path).summary).not.toContain('non-zero');
+  });
+
+  it('lets a better kind, and a tool channel, keep the verdict they had', () => {
+    const error = { kind: 'runner-error', evidence: 'odd', visibility: 'post-hoc' } as const;
+    const denial = { kind: 'permission-denied', evidence: 'edit: denied', visibility: 'post-hoc' } as const;
+    expect(classify({ exitCode: 0, liveSignals: [error, denial] }, config, bare).kind).toBe('permission-denied');
+    expect(classify({ exitCode: 0, liveSignals: [{ ...error, source: 'tool' }] }, config, bare).kind).toBe('none');
+  });
+
+  it('records what ended the turn over a denial it had worked around, and quotes it first', () => {
+    const root = scratchRoot();
+    const path = signalFile(
+      root,
+      'signals.jsonl',
+      { kind: 'permission-denied', evidence: 'permission denied: Bash' },
+      { kind: 'authentication', evidence: LOGIN, ending: true },
+    );
+    const observation = observed(root, 1, path);
+    expect(observation.kind).toBe('authentication');
+    expect(observation.signals.map((signal) => signal.kind)).toEqual(['authentication', 'permission-denied']);
+    expect(pushArgsForObservation(observation)).toContain('credential-expiry');
+  });
+
+  it('keeps a usage limit the kind when the text that ended the turn has no name', () => {
+    const root = scratchRoot();
+    const path = signalFile(
+      root,
+      'signals.jsonl',
+      { kind: 'usage-limit', evidence: 'rate limit rejected: five_hour' },
+      { kind: 'runner-error', evidence: 'come back later', ending: true },
+    );
+    expect(observed(root, 1, path).kind).toBe('usage-limit');
+  });
+
+  it('keeps the evidence of an ending that reads like benign chatter', () => {
+    const root = scratchRoot();
+    const evidence = 'failed to refresh available models: timed out';
+    const path = signalFile(root, 'signals.jsonl', { kind: 'runner-error', evidence, ending: true });
+    for (const exitCode of [0, 1]) {
+      expect(observed(root, exitCode, path)).toMatchObject({ kind: 'runner-error', signals: [{ evidence }] });
+    }
+  });
+
+  it('answers with the last ending signal, and never with a denial', () => {
+    const root = scratchRoot();
+    const denied = signalFile(root, 'denied.jsonl', { kind: 'permission-denied', evidence: 'permission denied: Bash' });
+    const ended = signalFile(
+      root,
+      'ended.jsonl',
+      { kind: 'runner-error', evidence: 'first', ending: true },
+      { kind: 'authentication', evidence: 'Bearer abcdefghijklmnop\nrefused', ending: true },
+      { kind: 'permission-denied', evidence: 'permission denied: Bash' },
+    );
+    expect(turnError(denied, config, bare)).toBeNull();
+    expect(turnError(join(root, 'absent.jsonl'), config, bare)).toBeNull();
+    expect(turnError(ended, config, bare)).toBe('authentication: [redacted:bearer] refused');
+  });
+
+  it('names the kind alone when there is nothing to redact by', () => {
+    const root = scratchRoot();
+    const path = signalFile(root, 'signals.jsonl', { kind: 'authentication', evidence: LOGIN, ending: true });
+    writeFileSync(join(root, 'runners/runner-signals.json'), '{ not json');
+    expect(turnError(path, loadSignalConfig(root), (text) => text)).toBe('authentication');
+  });
+
+  it('prints it from the command line, and nothing with exit 0 when there is none', () => {
+    const root = scratchRoot();
+    const ended = signalFile(root, 'ended.jsonl', { kind: 'authentication', evidence: LOGIN, ending: true });
+    const torn = join(root, '.ralph', 'logs', 'torn.jsonl');
+    writeFileSync(torn, 'null\n{"at":"2026\n');
+    const run = (...args: string[]) =>
+      spawnSync(
+        'bun',
+        [join(__dirname, 'runner-failure.ts'), 'turn-error', ...args],
+        { encoding: 'utf8', env: { ...process.env, RALPH_PROJECT: root } },
+      );
+    expect(run('--signals', ended)).toMatchObject({ status: 0, stdout: `authentication: ${LOGIN}\n` });
+    for (const args of [[], ['--signals', torn], ['--signals', join(root, 'absent.jsonl')]]) {
+      expect(run(...args)).toMatchObject({ status: 0, stdout: '' });
+    }
   });
 });
 
