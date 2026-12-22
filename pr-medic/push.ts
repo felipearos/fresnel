@@ -21,7 +21,8 @@
  *       fork, a branch outside `prMedic.branches` or under a roster loop's
  *       prefix, or its head is no longer `<sha>` — or this loop is not a medic.
  *       A loop's branch is the medic's only as an ADOPTION: its owner is
- *       unattended and the PR carries `<medic>-wip` (#425);
+ *       unattended, or it handed the PR to the merge queue and the sweep asked
+ *       for a medic (`merge-rescue`), and the PR carries `<medic>-wip` (#425);
  *   10  the diff guard (`ci-doctor/verify.ts`) refused what the medic wrote: a
  *       weakened test or a CI-configuration edit;
  *   5   a commit the medic wrote does not carry `Pr-Medic: <loop>`, or the new
@@ -50,6 +51,7 @@ import {
   type DiffGuardConfig,
 } from "../executor-guard/diff-guard";
 import { classifyRateLimit, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
+import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL } from "../frontier/pull-requests";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, type RosterEntry } from "../loop/project-config";
 import type { Role } from "../roles/roles";
@@ -138,7 +140,9 @@ export function ownerOf(branch: string, roster: readonly RosterEntry[]): string 
  * The one way past both is an adoption (#425): the owner is unattended and
  * the gate labelled the pull request `<loop>-wip`. An unattended set that
  * could not be read refuses — being wrong there force-pushes a live loop's
- * branch.
+ * branch. A pull request its loop handed to the merge queue is adopted the
+ * same way whether that loop is up or not: `merge-rescue` is the sweep saying
+ * the loop has left it.
  */
 export function eligibilityProblems(
   pr: PullRequestView,
@@ -182,10 +186,13 @@ function adoptionProblem(
   adoption: { loop: string; unattended: Unattended | null } | undefined,
 ): string | null {
   if (adoption === undefined) return null;
+  const labels = (pr.labels ?? []).map((label) => label.name);
+  const wip = `${adoption.loop}-wip`;
+  // Both labels: the sweep takes both off, in one write, when the owner gets it back.
+  if ([MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL, wip].every((label) => labels.includes(label))) return "";
   if (adoption.unattended === null) return "the unattended loops could not be read, so an adoption cannot be confirmed";
   if (!adoption.unattended.has(owner)) return `not an adoption: the ${owner} loop is back`;
-  const wip = `${adoption.loop}-wip`;
-  if (!(pr.labels ?? []).some((label) => label.name === wip)) return `not an adoption: it carries no ${wip}`;
+  if (!labels.includes(wip)) return `not an adoption: it carries no ${wip}`;
   return "";
 }
 
