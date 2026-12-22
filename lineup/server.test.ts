@@ -47,9 +47,9 @@ interface RunningServer {
   stop: () => void;
 }
 
-function startServer(env: Record<string, string | undefined>): Promise<RunningServer> {
+function startServer(env: Record<string, string | undefined>, args: string[] = []): Promise<RunningServer> {
   return new Promise((resolve, reject) => {
-    const child = spawn(bunPath(), [SERVER], {
+    const child = spawn(bunPath(), [SERVER, ...args], {
       cwd: REPO_ROOT,
       env: { ...process.env, ...env },
       stdio: ["ignore", "pipe", "pipe"],
@@ -78,10 +78,12 @@ function startServer(env: Record<string, string | undefined>): Promise<RunningSe
   });
 }
 
+/** `loggd` by default: the pre-project fixtures are migrated under that id. */
 const serverFor = (roots: string | string[], env: Record<string, string> = {}) =>
   startServer({
     RALPH_LINEUP_PORT: "0",
     RALPH_LINEUP_ROOTS: Array.isArray(roots) ? roots.join(",") : roots,
+    RALPH_LINEUP_PROJECT: "loggd",
     PATH: process.env.PATH,
     ...env,
   });
@@ -331,6 +333,97 @@ describe("the lineup editor over HTTP", () => {
     const server = await serverFor(root);
     try {
       expect(new URL(server.base).hostname).toBe("127.0.0.1");
+    } finally {
+      server.stop();
+    }
+  });
+});
+
+describe("the project the server is told to edit", () => {
+  const twoProjects = (): string =>
+    rootWith(JSON.stringify(config({ "acme-web": { remo: block() }, "acme-api": { remo: block() } }), null, 2) + "\n");
+
+  it("does not start with no project named, and says how to name one", async () => {
+    const root = twoProjects();
+    const path = join(root, "models", "models.json");
+    const before = readFileSync(path, "utf8");
+    const child = spawn(bunPath(), [SERVER], {
+      cwd: REPO_ROOT,
+      env: { ...process.env, RALPH_LINEUP_PORT: "0", RALPH_LINEUP_ROOTS: root, RALPH_LINEUP_PROJECT: undefined },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    children.push(child);
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString();
+      // It started after all: end it, so the assertions fail rather than the timeout.
+      if (stdout.includes("listening on")) child.kill("SIGKILL");
+    });
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+    expect(stdout).not.toContain("listening on");
+    expect(code).toBeGreaterThan(0);
+    expect(stderr).toContain(`bun ${SERVER} <project>`);
+    expect(stderr).toContain("RALPH_LINEUP_PROJECT");
+    expect(stderr).toContain("acme-api, acme-web");
+    expect(readFileSync(path, "utf8")).toBe(before);
+  });
+
+  it("reads, previews and saves only the project its argument names", async () => {
+    const root = twoProjects();
+    const path = join(root, "models", "models.json");
+    const before = readFileSync(path, "utf8");
+    const server = await startServer(
+      // The argument wins over the variable.
+      { RALPH_LINEUP_PORT: "0", RALPH_LINEUP_ROOTS: root, RALPH_LINEUP_PROJECT: "acme-api" },
+      ["acme-web"],
+    );
+    try {
+      const read = (await (await fetch(`${server.base}/api/lineup?loop=remo`)).json()) as { project: string; config: JsonObject };
+      expect(read.project).toBe("acme-web");
+      expect(read.config).not.toHaveProperty("acme-api");
+
+      const candidate = structuredClone(read.config);
+      ((candidate.remo as JsonObject).executor as JsonObject).model = "claude-haiku-4-5";
+      const previewed = await post(server.base, "/api/lineup/preview", { loop: "remo", config: candidate });
+      expect(await previewed.json()).toMatchObject({
+        project: "acme-web",
+        valid: true,
+        resolved: { stages: { executor: { model: "claude-haiku-4-5" } } },
+      });
+      expect(readFileSync(path, "utf8")).toBe(before);
+
+      const saved = await post(server.base, "/api/lineup/save", { loop: "remo", config: candidate });
+      expect(saved.status).toBe(200);
+      const expected = JSON.parse(before) as Record<string, { remo: { executor: JsonObject } }>;
+      expected["acme-web"]!.remo.executor.model = "claude-haiku-4-5";
+      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(expected);
+    } finally {
+      server.stop();
+    }
+  });
+});
+
+describe("a page left open while the server is restarted for another project", () => {
+  it("still saves under the project it shows", async () => {
+    const root = rootWith(JSON.stringify(config({ "acme-web": { remo: block() } }), null, 2) + "\n");
+    const path = join(root, "models", "models.json");
+    const server = await serverFor(root, { RALPH_LINEUP_PROJECT: "acme-api" });
+    try {
+      const client = createLineupClient(fetch, server.base);
+      const read = await client.read({ project: "acme-web", loop: "remo" });
+      expect(read.project).toBe("acme-web");
+      const edited = await client.edit({
+        project: "acme-web",
+        loop: "remo",
+        config: read.config,
+        edit: { kind: "stage", stage: "executor", change: { model: "claude-haiku-4-5" } },
+      });
+      expect((await client.save({ project: "acme-web", loop: "remo", config: edited.config })).valid).toBe(true);
+      const saved = JSON.parse(readFileSync(path, "utf8")) as Record<string, { remo: { executor: JsonObject } }>;
+      expect(saved["acme-web"]!.remo.executor.model).toBe("claude-haiku-4-5");
+      expect(saved).not.toHaveProperty("acme-api");
     } finally {
       server.stop();
     }
