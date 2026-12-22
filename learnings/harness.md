@@ -5,6 +5,14 @@ how learnings are split.
 
 ## Open: fix these
 
+### The merge queue's 30-minute timeout is shorter than its own test job may take (2026-12-22)
+<!-- learning: merge-queue-timeout-shorter-than-test-job -->
+- **Seen:** PR #756 (#645, rafa), dequeued 2026-12-22 15:04Z with `CHECKS_TIMEOUT`. Queue build 2185 had no failed job. The agent's log shows its test job started at 14:48:09Z, when build 2145 released the only `software-factory/test` slot, 13 minutes after the build was created (14:34:46Z). It was still running 16 minutes later, on a host at load 50 to 57.
+- **Workaround:** on a `CHECKS_TIMEOUT` dequeue with no failed job, do not push or rebase. Read when the test job started with `journalctl --user -u software-factory-buildkite-agent.service -o cat | grep 'Starting job'`. While the host is loaded or another build holds the slot, end RETRY_LATER; once it is quiet, post `@mergifyio requeue` once.
+- **Fix:** https://github.com/felipearos/fresnel/issues/788
+- **Change:** raise `checks_timeout` in `.mergify.yml` from 30 min to at least 80 min, so it covers one full test job ahead in the concurrency group plus the queue build's own (`timeout_in_minutes: 40` each in `.buildkite/pipeline.yml`).
+- **Verify:** a test that reads both files and fails when `checks_timeout` is less than twice the test step's `timeout_in_minutes`; it is red with today's 30 min and green after the change.
+
 ### Journal pushes to main keep restarting the merge queue's test (2026-12-22)
 <!-- learning: merge-queue-reset-by-journal-pushes -->
 - **Seen:** PR #681, green and queued since 06:28Z on 2026-12-22, was still unmerged at 08:31Z after two 3600 s merge waits. Nothing was red: each direct push to `main` (journals, learnings) closed the queue draft and opened a new one, up to draft #727. PR #696 records the same for #648.
