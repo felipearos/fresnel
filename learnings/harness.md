@@ -5,6 +5,12 @@ how learnings are split.
 
 ## Open: fix these
 
+### Journal pushes to main keep restarting the merge queue's test (2026-12-22)
+<!-- learning: merge-queue-reset-by-journal-pushes -->
+- **Seen:** PR #681, green and queued since 06:28Z on 2026-12-22, was still unmerged at 08:31Z after two 3600 s merge waits. Nothing was red: each direct push to `main` (journals, learnings) closed the queue draft and opened a new one, up to draft #727. PR #696 records the same for #648.
+- **Workaround:** do not enqueue again while the PR carries `queued`, and do not push to its branch. Hand the merge wait back; when the waits run out, hand off with the claim kept.
+- **Fix:** PR #696 (`reset_on_external_merge: never`), open and not queued as of 2026-12-22 08:33Z.
+
 ### A host lease pauses CI under a merge-queue build and Mergify times it out (2026-12-22)
 <!-- learning: host-lease-pause-expires-merge-queue-build -->
 - **Seen:** loggd PR #5460 (#5269, rico), dequeued 2026-12-22 03:55Z with `CHECKS_TIMEOUT`. Its queue build 7379 had no failed job. `docker logs buildkite-agent` shows no job started on any of the three agents between 03:14:18Z and 04:06:47Z, and remo's supervisor log shows its host lease for #5290 waiting with "the loggd agents are paused and idle", then "resumed 3 Buildkite agent(s)". Mergify's 60-minute `checks_timeout` kept counting through the pause.
