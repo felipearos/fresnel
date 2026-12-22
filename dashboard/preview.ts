@@ -2333,7 +2333,9 @@ if (import.meta.main) {
     });
   }
 
-  const realLineup = createLineupAdapter({ cliDir: RALPH_HOME, roots: [RALPH_HOME] });
+  // The preview's own project, which models.json holds no block for: every loop
+  // shows the file's `default`, and no real project's lineup is on the page.
+  const realLineup = createLineupAdapter({ cliDir: RALPH_HOME, roots: [RALPH_HOME], project: PREVIEW_PROJECT.id });
   const lineup = createLineupHandler({
     adapter: {
       roots: realLineup.roots,

@@ -297,7 +297,12 @@ bun ~/ralph/loop/project-sleep.ts wake`}</Code>
                 Which runner and model each stage uses is set in <C>models/models.json</C>: Claude Code or Codex
                 for any stage, OpenCode for the executor. Edit it by hand or with the lineup editor:
               </P>
-              <Code>{`bun ~/ralph/lineup/server.ts`}</Code>
+              <Code>{`bun ~/ralph/lineup/server.ts <project>   # http://127.0.0.1:8796`}</Code>
+              <P>
+                <C>{"<project>"}</C> is your project's id, as the dashboard shows it in the address of the
+                project's page (<C>{"/p/<project>"}</C>). Unless you set <C>RALPH_PROJECT_ID</C>, it is usually
+                the directory name of the main checkout, in lowercase. Leave it out and the editor doesn't start; it prints the ids it knows.
+              </P>
             </Section>
 
             <Section id="services" step={10}>
