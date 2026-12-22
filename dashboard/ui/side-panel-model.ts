@@ -70,6 +70,19 @@ export function closeTab(state: PanelState, index: number): PanelState {
   return { ...state, tabs, active };
 }
 
+/** Where focus goes once `closeTab` has run: the shown tab, or the launcher when none is left. */
+export const focusAfterClose = (state: PanelState): number | "launcher" => state.active ?? "launcher";
+
+/** The tab a key moves to from `index`: the arrows wrap around, Home and End jump; null for any other key. */
+export function tabKeyTarget(key: string, index: number, count: number): number | null {
+  if (count === 0) return null;
+  if (key === "ArrowLeft") return (index - 1 + count) % count;
+  if (key === "ArrowRight") return (index + 1) % count;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}
+
 /** Parse what `localStorage` kept, falling back to the initial state on anything unexpected. */
 export function restorePanel(saved: string | null): PanelState {
   if (saved === null) return INITIAL_PANEL;

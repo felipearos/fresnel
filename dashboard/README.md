@@ -1640,7 +1640,8 @@ them, and refuses the writes.
   amber for slow and red for stuck (`ticketVerdict`). A click on a chip
   or card opens the drawer: the side panel's ticket and PR views, and a
   Pipeline tab with the trail and the ticket's label edits in words
-  (`labelSteps`: `<loop>-wip` on is a claim, `<loop>-blocked` on a block). `view` carries `ready` (one staffing group per
+  (`labelSteps`: `<loop>-wip` on is a claim, `<loop>-blocked` on a block);
+  Left and Right (wrapping), Home and End move between its tabs. `view` carries `ready` (one staffing group per
   entry, with its spec and the ticket it offers), `occupied`, `specs`,
   `inFlight` (with the claiming `loop` when a `-wip` label names one),
   `blocked` (with `blockers`, and `foreignBlockers`, each `{ reference,
@@ -1682,7 +1683,10 @@ them, and refuses the writes.
   project page's **side panel** (`ui/side-panel.tsx`, toggled from the header
   or with `]`; `/` searches the list shown, Escape goes back from a ticket or
   PR to its list) lists the tracker's open tickets and these PRs, each opening
-  as its own tab; it sits in a shadcn `Resizable` split that opens at 480px,
+  as its own tab. On the tabs, Left and Right move (wrapping), Home and End
+  jump to the first and last, and Delete or Backspace closes the tab; a tab's
+  close button shows on the active tab, on hover or focus, and always on a
+  touch screen. The panel sits in a shadcn `Resizable` split that opens at 480px,
   keeps between 360px and 600px, and leaves the page at least 420px.
   The panel and its toggle appear only on the pages that draw tickets or PRs
   (`PANEL_PAGES` in `ui/side-panel-model.ts`: the agents, a loop's page, the
