@@ -159,6 +159,14 @@ describe("what a failure is", () => {
     }
   });
 
+  it("is gone, neither a hiccup nor a denial, for the thread of a deleted message (#772)", async () => {
+    expect(await failureOf(client(fakeSlack(CHANNEL)).replies(CHANNEL, "1000.000100"))).toEqual({
+      kind: "gone",
+      code: "thread_not_found",
+      why: "Slack conversations.replies found no such thread: thread_not_found",
+    });
+  });
+
   it("is a denial, with a remedy, for each code no wait can fix", async () => {
     const cases: [string, string][] = [
       ["invalid_auth", "store a valid bot token"],

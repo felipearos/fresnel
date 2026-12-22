@@ -4,7 +4,7 @@
  * injected `fetch`, so every test runs against a fake and never the network.
  *
  * Every call ends in a value or a `SlackError` whose `failure` says which of
- * three things went wrong, because each one is handled differently and none of
+ * four things went wrong, because each one is handled differently and none of
  * them may hang or halt a loop left running overnight:
  *
  * - `transient` — a 5xx, a timeout, a network error, or an error code Slack
@@ -15,6 +15,9 @@
  * - `denied` — the token is invalid or revoked, it lacks a scope, or the bot is
  *   not in the channel. No amount of waiting fixes these, so the gate stops the
  *   loop with the remedy and a notification instead of retrying forever.
+ * - `gone` — the one message the call was about was deleted (`THREAD_GONE`).
+ *   Waiting never brings it back and no operator can fix it, so whoever wanted
+ *   to reply there drops the reply. Anywhere else it backs off like a hiccup.
  *
  * The token is `RALPH_CLERK_SLACK_TOKEN`, a bot token (`xoxb-…`) of a Slack app
  * made for the clerk. It is a `gate` secret (`roles/roles.ts`): the supervisor hands
@@ -97,7 +100,9 @@ export type SlackFailure =
   /** `code` is Slack's own error code when it answered with one, so a caller can tell a known `ok: false` apart. */
   | { kind: "transient"; why: string; code?: string }
   | { kind: "rate-limited"; why: string; retryAfterSeconds: number }
-  | { kind: "denied"; code: string; why: string; remedy: string };
+  | { kind: "denied"; code: string; why: string; remedy: string }
+  /** The thread the call was aimed at no longer exists (`THREAD_GONE`). */
+  | { kind: "gone"; code: string; why: string };
 
 export class SlackError extends Error {
   constructor(readonly failure: SlackFailure) {
@@ -142,6 +147,14 @@ export const CANVAS_GONE: ReadonlySet<string> = new Set([
   "file_not_found",
   "file_deleted",
 ]);
+
+/**
+ * What a thread call answers when the message the thread hangs from was
+ * deleted. Not a denial: the token and the channel are fine, only one message
+ * is gone. Not transient either: it never comes back, so a caller that retried
+ * it would hold everything behind it for ever (#772).
+ */
+export const THREAD_GONE: ReadonlySet<string> = new Set(["thread_not_found"]);
 
 /** What a 429's `Retry-After` asks for, in whole seconds; a minute when it says nothing usable. */
 export function retryAfterSeconds(header: string | null): number {
@@ -316,6 +329,7 @@ export function slackClient(token: string, fetcher: Fetch = fetch, channelForRem
         const wait = retryAfterSeconds(response.headers.get("retry-after"));
         throw new SlackError({ kind: "rate-limited", why: `Slack ${method} is rate limited for ${wait}s`, retryAfterSeconds: wait });
       }
+      if (THREAD_GONE.has(code)) throw new SlackError({ kind: "gone", code, why: `Slack ${method} found no such thread: ${code}` });
       throw new SlackError({ kind: "transient", why: `Slack ${method} failed: ${code}`, code });
     }
     return { body, headers: response.headers };

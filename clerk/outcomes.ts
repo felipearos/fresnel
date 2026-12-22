@@ -36,15 +36,17 @@
  * the scan is handed, so shadow and quiet post nothing. The reply is queued in the store with the close, and
  * the thread is read for it before every post, so a kill between the post and
  * the save, or a rerun, posts it once; a Slack failure is a note, and the
- * reply is tried again on the next poll.
+ * reply is tried again on the next poll. A report whose message was deleted
+ * has no thread to be told in, so its reply is dropped.
  */
 import { clerkJira, type ClerkRules } from "../loop/project-config";
-import { MOVED_LABEL, INTAKE_LABEL, isPlaceholderKey } from "./apply";
+import { MOVED_LABEL, INTAKE_LABEL, isPlaceholderKey, ThreadGone } from "./apply";
 import type { ThreadReplies } from "./apply";
 import { ownsTicket, reportsByKey } from "./confirm";
 import { JiraError, jqlString, type JiraClient, type JiraIssue } from "./jira";
 import { pullsNaming, type PullRef, type PullsRead } from "./pulls";
 import { DEFAULT_WONT_DO, type ClosedEvent, type MetricsEvent } from "./metrics";
+import { SlackError } from "./slack";
 import { withClerkStore, type OutcomesRecord, type PendingReply, type WatchedTicket } from "./store";
 
 /** How many closed intake tickets one poll reads, most recently updated first. */
@@ -278,9 +280,12 @@ async function scan(deps: OutcomesDeps, notes: string[]): Promise<void> {
 /**
  * Post the queued "resuelto" replies, the oldest first, each once its work is
  * merged (`mergedAt`). The thread is read before each post, so one a kill
- * left posted and still queued is only dropped. A Slack failure stops the
- * round with a note: the rest are tried again on the next poll, until
- * `REPLY_KEEP_DAYS` after the merge gives up on them. A reply no merged PR
+ * left posted and still queued is only dropped. One whose report's message was
+ * deleted is dropped with a note: it can never be posted. Any other failure is
+ * a note and keeps its reply queued for the next poll, until `REPLY_KEEP_DAYS`
+ * after the merge gives up on it. A rate limit or a denial also ends the
+ * round, because every reply after it would meet the same answer; anything
+ * else may be that one thread's trouble, so the rest still go out. A reply no merged PR
  * names waits, and is given up on after `MERGE_WAIT_DAYS`. One queued at a
  * ready status waits for no PR.
  */
@@ -319,9 +324,13 @@ async function postReplies(deps: OutcomesDeps, threads: ThreadReplies, notes: st
         notes.push(`${key}: told report ${entry.report} in its thread that it is resolved`);
       }
     } catch (error) {
-      const why = error instanceof Error ? error.message : String(error);
-      notes.push(`${key}: the resolved reply in report ${entry.report}'s thread could not be posted: ${why}; tried again at the next poll`);
-      return;
+      if (!(error instanceof ThreadGone)) {
+        const why = error instanceof Error ? error.message : String(error);
+        notes.push(`${key}: the resolved reply in report ${entry.report}'s thread could not be posted: ${why}; tried again at the next poll`);
+        if (error instanceof SlackError && (error.failure.kind === "rate-limited" || error.failure.kind === "denied")) return;
+        continue;
+      }
+      notes.push(`${key}: report ${entry.report}'s message was deleted, so its resolved reply is dropped`);
     }
     await done(key);
   }
