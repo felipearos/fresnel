@@ -121,6 +121,26 @@ describe('pausing', () => {
   });
 });
 
+describe('asking whether any agent still takes jobs (#660)', () => {
+  const takingJobs = (agents: FakeAgent[]) => buildkiteFence(config, fakeBuildkite(agents).fetcher).takingJobs();
+
+  it('is yes while one connected agent on the queues is not paused', async () => {
+    expect(await takingJobs([agent('a1', 'acme', { paused: true }), agent('a2', 'acme-migrate')])).toBe(true);
+  });
+
+  it('is no when all of them are paused, or the only others are another queue\'s or gone', async () => {
+    expect(await takingJobs([agent('a1', 'acme', { paused: true }), agent('a2', 'acme', { paused: true })])).toBe(false);
+    expect(await takingJobs([agent('o1', 'other-project')])).toBe(false);
+    expect(await takingJobs([agent('a1', 'acme', { connection_state: 'disconnected' })])).toBe(false);
+  });
+
+  it('is yes, never a throw, when Buildkite refuses or is unreachable', async () => {
+    const refused: Fetcher = async () => new Response('{"message":"Unauthorized"}', { status: 401 });
+    expect(await buildkiteFence(config, refused).takingJobs()).toBe(true);
+    expect(await buildkiteFence(config, async () => { throw new Error('ECONNREFUSED'); }).takingJobs()).toBe(true);
+  });
+});
+
 describe('reading the paused agents', () => {
   it('is busy while any of them still runs a job, idle once none does', async () => {
     const agents = [agent('a1', 'acme', { job: { id: 'j1', state: 'running', name: 'quality' } }), agent('a2', 'acme')];

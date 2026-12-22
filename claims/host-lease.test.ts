@@ -30,6 +30,7 @@ import {
   promote,
   prune,
   readCi,
+  readMergeQueue,
   CI_READ_GH_CALLS,
   readStore,
   releaseLease,
@@ -259,10 +260,11 @@ describe('the supervisor\'s wait', () => {
     // checks never go idle here; only the fence can drain the host.
     const mergeQueue: CiRead[] = [{ busy: true, detail: 'pending: #4108 buildkite/acme, main buildkite/acme' }];
     const inTurn = { ...emptyStore(), turns: { 'remo-run': { loop: 'remo', pid: 7, host: 'box', since: 'x' } } };
-    const fakeFence = (opts: { busyReads?: number; pause?: FenceHold | string } = {}) => {
+    const fakeFence = (opts: { busyReads?: number; pause?: FenceHold | string; takingJobs?: boolean } = {}) => {
       let busyLeft = opts.busyReads ?? 2;
       const calls: string[] = [];
       const fence: Fence = {
+        takingJobs: async () => opts.takingJobs ?? true,
         pause: async (note, minutes) => { calls.push(`pause ${minutes}m ${note}`); return opts.pause ?? { agents: ['a1', 'a2'], paused: ['a1'] }; },
         busy: async (agents) => { calls.push(`busy ${agents.join(',')}`); return busyLeft-- > 0 ? { busy: true, detail: 'acme-a1 running quality' } : { busy: false, detail: 'paused and idle' }; },
         resume: async (agents) => { calls.push(`resume ${agents.join(',')}`); return []; },
@@ -347,6 +349,63 @@ describe('the supervisor\'s wait', () => {
       expect(calls).toEqual(['pause 210m host lease: testo for #1604']);
       expect(lines).toContain('could not pause the CI agents (Buildkite 401 on listing agents); draining on the checks instead');
     });
+
+    describe('and an unfinished merge-queue build (#660)', () => {
+      const unfinished: CiRead = { busy: true, detail: 'merge-queue build #821 is unfinished (buildkite/acme)' };
+      const waiting = 'draining: merge-queue build #821 is unfinished (buildkite/acme); the CI agents are paused once it ends';
+
+      it('lets the build finish before it pauses the agents, and says so', async () => {
+        const path = storePath();
+        const { fence, calls } = fakeFence({ busyReads: 0 });
+        let polls = 0;
+        const d = deps(path, {
+          reads: mergeQueue, fence,
+          mergeQueue: () => (polls++ < 3 ? unfinished : { busy: false, detail: 'clear' }),
+          log: (line) => { if (line.includes('merge-queue')) calls.push(line); },
+        });
+        expect((await acquire(request(), 1604, d)).outcome).toBe('granted');
+        expect(calls).toEqual([
+          waiting, waiting, waiting,
+          'pause 210m host lease: testo for #1604',
+          'busy a1,a2', 'busy a1,a2',
+        ]);
+        expect(readStore(path).holder?.fenceUntil).toBe(new Date(T0 + 3 * 60_000 + 210 * 60_000).toISOString());
+      });
+
+      it('pauses on the first pass when only ordinary pull requests are building', async () => {
+        const path = storePath();
+        const { fence, calls } = fakeFence();
+        const prs = JSON.stringify([{ number: 820, headRefName: 'testo/820', statusCheckRollup: [{ context: 'buildkite/acme', state: 'PENDING' }] }]);
+        const d = deps(path, { reads: mergeQueue, fence, mergeQueue: () => readMergeQueue('acme/web', ['buildkite/acme'], () => ({ ok: true, out: prs })) });
+        expect((await acquire(request(), 1604, d)).outcome).toBe('granted');
+        expect(calls[0]).toBe('pause 210m host lease: testo for #1604');
+        expect(readStore(path).holder?.fenceUntil).toBe(new Date(T0 + 210 * 60_000).toISOString());
+      });
+
+      it('times out inside the same drain deadline, with nothing paused, when the build never ends', async () => {
+        const path = storePath();
+        const { fence, calls } = fakeFence();
+        const d = deps(path, { reads: mergeQueue, fence, mergeQueue: () => unfinished });
+        expect((await acquire(request(), 1604, d)).outcome).toBe('drain-timeout');
+        expect((d.now() - T0) / 1000).toBe(policy.drainSeconds);
+        expect(calls).toEqual([]);
+        expect(readStore(path).holder).toBeNull();
+      });
+
+      it('does not wait for a build that cannot run, every agent being paused already', async () => {
+        const path = storePath();
+        const { fence, calls } = fakeFence({ takingJobs: false, busyReads: 0, pause: { agents: ['a1', 'a2'], paused: [] } });
+        const d = deps(path, { reads: mergeQueue, fence, mergeQueue: () => unfinished });
+        expect((await acquire(request(), 1604, d)).outcome).toBe('granted');
+        expect(calls).toEqual(['pause 210m host lease: testo for #1604', 'busy a1,a2', 'busy a1,a2']);
+      });
+
+      it('is not read without a fence', async () => {
+        const read = vi.fn(() => unfinished);
+        expect((await acquire(request(), 1604, deps(storePath(), { mergeQueue: read }))).outcome).toBe('granted');
+        expect(read).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe('behind another loop\'s long turn (#650)', () => {
@@ -426,6 +485,7 @@ describe('the supervisor\'s wait', () => {
       const path = storePath();
       const calls: string[] = [];
       const fence: Fence = {
+        takingJobs: async () => true,
         pause: async () => { calls.push('pause'); return { agents: ['a1'], paused: ['a1'] }; },
         busy: async () => ({ busy: calls.length === 1, detail: 'acme-a1 running quality' }),
         resume: async (agents) => { calls.push(`resume ${agents.join(',')}`); return []; },
@@ -488,6 +548,7 @@ describe('a device lease (#651)', () => {
     writeFileSync(path, JSON.stringify({ ...emptyStore(), turns: { 'remo-run': { loop: 'remo', pid: 7, host: 'box', since: 'x' } } }));
     const calls: string[] = [];
     const fence: Fence = {
+      takingJobs: async () => true,
       pause: async () => { calls.push('pause'); return { agents: ['a1'], paused: ['a1'] }; },
       busy: async () => { calls.push('busy'); return { busy: false, detail: 'idle' }; },
       resume: async () => { calls.push('resume'); return []; },
@@ -758,6 +819,51 @@ describe('reading CI', () => {
     readCi('o/r', 'main', [], (args) => (calls.push(args), answer(args)));
     expect(calls).toHaveLength(3);
     expect(CI_READ_GH_CALLS).toBe(3);
+  });
+});
+
+describe('reading the merge queue (#660)', () => {
+  const queued = (statusCheckRollup: unknown, number = 821) => ({ number, headRefName: 'mergify/merge-queue/0a1b2c', statusCheckRollup });
+  const status = (state: string, context = 'buildkite/acme') => ({ __typename: 'StatusContext', context, state });
+  const read = (prs: unknown, required = ['buildkite/acme']) =>
+    readMergeQueue('acme/web', required, () => ({ ok: true, out: typeof prs === 'string' ? prs : JSON.stringify(prs) }));
+  const clear = { busy: false, detail: 'no merge-queue build is unfinished' };
+  const unfinished = { busy: true, detail: 'merge-queue build #821 is unfinished (buildkite/acme)' };
+  const unreadable = { busy: true, detail: 'unreadable pull request list' };
+  const passed = (length: number) => Array.from({ length }, (_, i) => ({ name: `job ${i}`, status: 'COMPLETED', conclusion: 'SUCCESS' }));
+
+  it.each<[string, unknown, CiRead]>([
+    ['pending', [queued([status('PENDING')])], unfinished],
+    ['unreported', [queued([])], unfinished],
+    ['unreported beside a check that is not required', [queued([status('SUCCESS', 'Vercel')])], unfinished],
+    ['green', [queued([status('SUCCESS')])], clear],
+    ['green beside a pending check that is not required', [queued([status('SUCCESS'), status('PENDING', 'Vercel')])], clear],
+    ['failed', [queued([status('FAILURE')])], clear],
+    ['failed and running again', [queued([status('FAILURE'), status('PENDING')])], unfinished],
+    ['no pull request', [], clear],
+    ['an ordinary pull request pending', [{ number: 820, headRefName: 'testo/820', statusCheckRollup: [status('PENDING')] }], clear],
+    ['an ordinary pull request with a partial list', [{ number: 820, headRefName: 'testo/820', statusCheckRollup: passed(100) }], clear],
+    ['two builds', [queued([status('PENDING')]), queued([], 822)], { busy: true, detail: `${unfinished.detail}, merge-queue build #822 is unfinished (buildkite/acme)` }],
+    ['not JSON', 'not json', unreadable],
+    ['another shape', { message: 'moved' }, unreadable],
+    ['an empty entry', [null], unreadable],
+    ['an entry without its branch', [{ number: 821, statusCheckRollup: [] }], unreadable],
+    ['checks of another shape', [queued({})], unreadable],
+    ['partial', [queued([status('SUCCESS'), ...passed(99)])], { busy: true, detail: "GitHub may have shown only part of #821's checks" }],
+  ])('%s', (_name, prs, expected) => {
+    expect(read(prs)).toEqual(expected);
+  });
+
+  it('judges every check when none is configured as required', () => {
+    expect(read([queued([])], [])).toEqual({ busy: true, detail: 'merge-queue build #821 is unfinished (no check has reported yet)' });
+    expect(read([queued([status('SUCCESS'), status('PENDING', 'Vercel')])], [])).toEqual({ busy: true, detail: 'merge-queue build #821 is unfinished (Vercel)' });
+    expect(read([queued([status('SUCCESS')])], [])).toEqual(clear);
+  });
+
+  it('costs one gh call, and is busy when it fails', () => {
+    const calls: string[][] = [];
+    expect(readMergeQueue('acme/web', [], (args) => (calls.push(args), { ok: false, out: '' }))).toEqual({ busy: true, detail: 'could not list open pull requests' });
+    expect(calls).toEqual([['pr', 'list', '--repo', 'acme/web', '--state', 'open', '--limit', '200', '--json', 'number,headRefName,statusCheckRollup']]);
   });
 });
 

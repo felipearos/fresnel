@@ -3170,14 +3170,24 @@ With that and `RALPH_HOST_LEASE_BUILDKITE_TOKEN` in the secrets scope (see
 "The third token: the host lease's agent pause" below), a lease that starts
 draining first waits until no other loop is inside a turn, with the agents
 still taking jobs, since it cannot be granted before that and an earlier pause
-only leaves CI idle (#649). It then pauses every connected agent tagged
+only leaves CI idle (#649). Next it waits while a merge-queue build is
+unfinished (#660). Paused agents cannot start that build's remaining jobs, but
+Mergify's `checks_timeout` keeps counting, and the pull request would leave the
+queue though nothing failed. The lease reads this from GitHub: an open pull
+request on a `mergify/merge-queue/` branch with a required check that is
+pending or has not reported. An answer from GitHub that cannot be read counts
+as an unfinished build. Builds of ordinary pull requests are not waited for.
+There is also no wait when every agent is already paused, because the build
+could not run anyway. A queue that never empties ends in a drain timeout with
+nothing paused. The lease then pauses every connected agent tagged
 `queue=<one of queues>` (`claims/buildkite-fence.ts`), and waits for those
 agents to finish their running jobs, read twice in a row, instead of waiting
 for the checks: new builds queue up in Buildkite with their checks pending, and
 they run once the agents resume. A job an agent picked up just before the last
-turn ended is waited for too. `RALPH_HOST_LEASE_DRAIN_SECONDS` covers both
-waits together, `RALPH_HOST_LEASE_TURN_DRAIN_SECONDS` ends the first one
-sooner, and a drain that ends during it has paused nothing.
+turn ended is waited for too. `RALPH_HOST_LEASE_DRAIN_SECONDS` covers all
+three waits together (turns, merge queue, running jobs), and
+`RALPH_HOST_LEASE_TURN_DRAIN_SECONDS` ends the first one sooner. A drain that
+ends during either of the first two has paused nothing.
 `release`, a drain timeout or an error resumes only the
 agents this lease paused; an agent someone else had paused stays paused.
 A lease cleared as lapsed (a grant that ran out before its turn ended, or a
