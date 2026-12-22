@@ -14,7 +14,8 @@
  *   - a PROMPT — an agent (`claude -p` under the executor's rails, or `codex
  *     exec`) run in a fresh detached worktree of the project's default branch.
  *     The worktree is removed afterwards when the agent left it clean, and
- *     kept when it holds work (or the automation says to keep it).
+ *     kept when it holds work, when git could not say whether it does, or
+ *     when the automation says to keep it.
  *
  * Nothing here runs inside a loop or holds one: an automation's failure is a
  * failed run on the Runs page, never a stuck loop (house rule 1). A loop
@@ -25,6 +26,11 @@
  *   $XDG_STATE_HOME/ralph/automations/state.json   per-automation cursor and counter, last tick
  *   $XDG_STATE_HOME/ralph/automations/runs/<id>.json, <id>.log   one run each
  *   $XDG_DATA_HOME/ralph/automations/<project>/<run>             a prompt run's worktree
+ *
+ * The definitions are the operator's work, so an edit writes back what it could
+ * not read: a record that does not validate stays in its place and is named by
+ * `list` and `tick`, and a file that cannot be read as a whole refuses every
+ * edit until someone repairs it.
  *
  * What fires them is a systemd user timer (`install-timer`) that runs `tick`
  * every minute, so automations fire with the dashboard closed. `tick` decides
@@ -354,9 +360,14 @@ export function parseSpec(
   };
 }
 
-/** A stored definition, narrowed; a record nobody can read is dropped, not fatal. */
-function narrowStored(value: unknown): Automation | null {
-  if (!isRecord(value) || typeof value.id !== "string") return null;
+/**
+ * A stored definition, narrowed, or why it did not validate. The reason is
+ * kept because the record is: an edit writes it back untouched, and `list` and
+ * the tick name it, so a person can repair it.
+ */
+function narrowStored(value: unknown): Automation | string {
+  if (!isRecord(value)) return "it is not an object";
+  if (typeof value.id !== "string") return "it has no id";
   try {
     const spec = parseSpec({ ...value }, [typeof value.project === "string" ? value.project : ""]);
     return {
@@ -365,21 +376,124 @@ function narrowStored(value: unknown): Automation | null {
       createdAt: typeof value.createdAt === "string" ? value.createdAt : new Date(0).toISOString(),
       updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : new Date(0).toISOString(),
     };
-  } catch {
-    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
 }
 
 /* ------------------------------------------------------------------ store */
 
-export function readAutomations(paths: Paths): Automation[] {
-  const raw = readJson(paths.config);
-  const list = isRecord(raw) && Array.isArray(raw.automations) ? raw.automations : [];
-  return list.map(narrowStored).filter((entry): entry is Automation => entry !== null);
+export interface UnreadRecord {
+  id: string | null;
+  name: string | null;
+  reason: string;
 }
 
-function writeAutomations(paths: Paths, automations: Automation[]): void {
-  writeJson(paths.config, { version: 1, automations });
+/** What the definitions file holds that this code could not read. */
+export interface Unread {
+  file: string;
+  /** Why nothing in the file could be read, or null when only `records` could not. */
+  problem: string | null;
+  records: UnreadRecord[];
+}
+
+interface Definitions {
+  /** The file's top-level object, so a write keeps the keys it does not know. */
+  top: Record<string, unknown>;
+  /** Every entry as stored, in order: what a write puts back. */
+  raw: unknown[];
+  /** The automations that validated, each with its index in `raw`. */
+  readable: { at: number; automation: Automation }[];
+  unread: Unread;
+}
+
+const DEFINITIONS_VERSION = 1;
+
+/**
+ * The one reader of the definitions file. It never throws: the tick must go on
+ * reaping and stamping whatever the file holds, so the callers that write ask
+ * `readForEdit` instead, which refuses on a file problem.
+ */
+export function readDefinitions(paths: Paths): Definitions {
+  const file = paths.config;
+  const nothing = (problem: string | null): Definitions => ({
+    top: {},
+    raw: [],
+    readable: [],
+    unread: { file, problem, records: [] },
+  });
+  let body: string;
+  try {
+    body = readFileSync(file, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // No file is a host with no automations yet; any other failure may hide some.
+    return nothing(code === "ENOENT" ? null : `it cannot be read (${code ?? String(error)})`);
+  }
+  let top: unknown;
+  try {
+    top = JSON.parse(body);
+  } catch {
+    return nothing("it is not JSON");
+  }
+  if (isRecord(top) && typeof top.version === "number" && top.version > DEFINITIONS_VERSION) {
+    return nothing(`a newer release wrote it (version ${top.version}; this one reads ${DEFINITIONS_VERSION})`);
+  }
+  if (!isRecord(top) || !Array.isArray(top.automations)) return nothing("it has no 'automations' list");
+  const definitions: Definitions = { ...nothing(null), top, raw: top.automations };
+  for (const [at, value] of definitions.raw.entries()) {
+    const automation = narrowStored(value);
+    if (typeof automation !== "string") {
+      definitions.readable.push({ at, automation });
+      continue;
+    }
+    const field = (name: string): string | null =>
+      isRecord(value) && typeof value[name] === "string" ? value[name] : null;
+    definitions.unread.records.push({ id: field("id"), name: field("name"), reason: automation });
+  }
+  return definitions;
+}
+
+/** The definitions for a caller about to write or run: a file nobody can read is refused, never replaced. */
+function readForEdit(paths: Paths): Definitions {
+  const definitions = readDefinitions(paths);
+  const { file, problem } = definitions.unread;
+  if (problem !== null) refuse(`cannot use ${file}: ${problem}; nothing was changed`);
+  return definitions;
+}
+
+/** The readable automation called `id`; an unread one is refused with its reason, since it does exist. */
+function findReadable(definitions: Definitions, id: string): Definitions["readable"][number] {
+  const found = definitions.readable.find(({ automation }) => automation.id === id);
+  if (found !== undefined) return found;
+  const unread = definitions.unread.records.find((record) => record.id === id);
+  return refuse(
+    unread === undefined
+      ? `no automation is called '${id}'`
+      : `automation '${id}' in ${definitions.unread.file} cannot be read: ${unread.reason}`,
+  );
+}
+
+function writeDefinitions(paths: Paths, { top }: Definitions, entries: unknown[]): void {
+  writeJson(paths.config, { version: DEFINITIONS_VERSION, ...top, automations: entries });
+}
+
+/** `raw` with the entry at `at` changed; the fields of it this code does not know are kept. */
+function withEntry(raw: unknown[], at: number, changes: Partial<Automation>): unknown[] {
+  return raw.map((entry, index) => (index === at ? { ...(entry as Record<string, unknown>), ...changes } : entry));
+}
+
+/** What could not be read, one line each: the text `list` and the tick print the same. */
+export function unreadLines({ file, problem, records }: Unread): string[] {
+  // A hand-edited name may hold a newline; one record is one line.
+  const flat = (value: string) => value.replace(/\s+/g, " ").trim();
+  return [
+    ...(problem === null ? [] : [`cannot use ${file}: ${problem}`]),
+    ...records.map(
+      ({ id, name, reason }) =>
+        `unread  ${flat(id ?? "") || "(no id)"}  ${flat(name ?? "") || "(no name)"}  ${flat(reason)} (kept in ${file})`,
+    ),
+  ];
 }
 
 export function readState(paths: Paths): State {
@@ -466,11 +580,11 @@ function timerActive(): boolean {
 }
 
 export function listView(paths: Paths, now = new Date(), timer: () => boolean = timerActive) {
-  const automations = readAutomations(paths);
+  const { readable, unread } = readDefinitions(paths);
   const state = readState(paths);
   const runs = readRuns(paths);
   return {
-    automations: automations.map((automation) => ({
+    automations: readable.map(({ automation }) => ({
       ...automation,
       nextRunAt: nextRunAt(automation, state.automations[automation.id], now),
       lastRun: (() => {
@@ -484,6 +598,7 @@ export function listView(paths: Paths, now = new Date(), timer: () => boolean = 
       lastTickAt: state.lastTickAt,
       installCommand: `bun ${join(RALPH_HOME, "automations", "automations.ts")} install-timer`,
     },
+    unread,
   };
 }
 
@@ -508,19 +623,24 @@ function slugFor(name: string, taken: ReadonlySet<string>): string {
 }
 
 export function save(paths: Paths, input: unknown, now = new Date()): Automation {
-  const known = readProjects(paths).map((project) => project.id);
-  const spec = parseSpec(input, known);
   return withLock(paths, () => {
-    const automations = readAutomations(paths);
+    // Before the spec: while the file cannot be used, that is the reason to give.
+    const definitions = readForEdit(paths);
+    const { raw, readable, unread } = definitions;
+    const known = readProjects(paths).map((project) => project.id);
+    const spec = parseSpec(input, known);
     const stamp = now.toISOString();
     if (spec.id === null) {
+      // An unread record still owns its id: once repaired it must not find a
+      // second automation under it.
+      const ids = [...readable.map(({ automation }) => automation.id), ...unread.records.map((record) => record.id)];
       const created: Automation = {
         ...spec,
-        id: slugFor(spec.name, new Set(automations.map((automation) => automation.id))),
+        id: slugFor(spec.name, new Set(ids.filter((id) => id !== null))),
         createdAt: stamp,
         updatedAt: stamp,
       };
-      writeAutomations(paths, [...automations, created]);
+      writeDefinitions(paths, definitions, [...raw, created]);
       // A new automation's schedule starts now: the slot that fell due a minute
       // ago is not a missed run of something that did not exist yet.
       const state = readState(paths);
@@ -530,12 +650,9 @@ export function save(paths: Paths, input: unknown, now = new Date()): Automation
       writeJson(paths.state, state);
       return created;
     }
-    const at = automations.findIndex((automation) => automation.id === spec.id);
-    if (at === -1) refuse(`no automation is called '${spec.id}'`);
-    const previous = automations[at]!;
+    const { at, automation: previous } = findReadable(definitions, spec.id);
     const updated: Automation = { ...spec, id: previous.id, createdAt: previous.createdAt, updatedAt: stamp };
-    automations[at] = updated;
-    writeAutomations(paths, automations);
+    writeDefinitions(paths, definitions, withEntry(raw, at, updated));
     const resumed = !previous.enabled && updated.enabled;
     if (resumed || previous.schedule !== updated.schedule || previous.timezone !== updated.timezone) {
       // A changed schedule, or a resumed one, starts from the edit, for the
@@ -550,12 +667,12 @@ export function save(paths: Paths, input: unknown, now = new Date()): Automation
 
 export function setEnabled(paths: Paths, id: string, enabled: boolean, now = new Date()): Automation {
   return withLock(paths, () => {
-    const automations = readAutomations(paths);
-    const automation = automations.find((entry) => entry.id === id) ?? refuse(`no automation is called '${id}'`);
+    const definitions = readForEdit(paths);
+    const { at, automation } = findReadable(definitions, id);
     if (automation.enabled !== enabled) {
       automation.enabled = enabled;
       automation.updatedAt = now.toISOString();
-      writeAutomations(paths, automations);
+      writeDefinitions(paths, definitions, withEntry(definitions.raw, at, { enabled, updatedAt: automation.updatedAt }));
       if (enabled) {
         // Resuming starts from now: the slots it slept through while paused
         // were the operator's choice, not missed runs.
@@ -570,11 +687,14 @@ export function setEnabled(paths: Paths, id: string, enabled: boolean, now = new
 
 export function remove(paths: Paths, id: string): void {
   withLock(paths, () => {
-    const automations = readAutomations(paths);
-    if (!automations.some((entry) => entry.id === id)) refuse(`no automation is called '${id}'`);
-    writeAutomations(
+    const definitions = readForEdit(paths);
+    findReadable(definitions, id);
+    // By position, not by id: an unread record may carry the same id, and it stays.
+    const gone = new Set(definitions.readable.filter(({ automation }) => automation.id === id).map(({ at }) => at));
+    writeDefinitions(
       paths,
-      automations.filter((entry) => entry.id !== id),
+      definitions,
+      definitions.raw.filter((_, at) => !gone.has(at)),
     );
     // Its runs stay: they are history, and the Runs page names them by the
     // name each run carries.
@@ -626,17 +746,20 @@ export interface TickOutcome {
   started: Run[];
   missed: Run[];
   reaped: Run[];
+  unread: Unread;
 }
 
 /**
  * Decide what is due at `now`, record it, and return the runs to start. Pure
  * apart from the store: the caller spawns. Runs whose `exec` died without
  * finishing are recorded as failed first, so a crash never leaves a run
- * "running" for ever.
+ * "running" for ever. Definitions that cannot be read start nothing and are
+ * reported in `unread`; the reaping and the tick's stamp go on without them.
  */
 export function tick(paths: Paths, now = new Date(), alive: (pid: number) => boolean = processAlive): TickOutcome {
   return withLock(paths, () => {
-    const outcome: TickOutcome = { started: [], missed: [], reaped: [] };
+    const { readable, unread } = readDefinitions(paths);
+    const outcome: TickOutcome = { started: [], missed: [], reaped: [], unread };
     for (const run of readRuns(paths)) {
       if (run.status !== "running") continue;
       const startedAt = Date.parse(run.startedAt ?? run.scheduledFor);
@@ -661,7 +784,7 @@ export function tick(paths: Paths, now = new Date(), alive: (pid: number) => boo
         .map((run) => run.automationId),
     );
     const state = readState(paths);
-    for (const automation of readAutomations(paths)) {
+    for (const { automation } of readable) {
       if (!automation.enabled) continue;
       const entry = (state.automations[automation.id] ??= { lastSlot: now.toISOString(), runs: 0 });
       const floor = now.getTime() - LOOKBACK_MS;
@@ -725,8 +848,7 @@ function pruneRuns(paths: Paths): void {
 /** Record a manual run of `id`, enabled or not; the caller spawns it. */
 export function runNow(paths: Paths, id: string, now = new Date()): Run {
   return withLock(paths, () => {
-    const automation =
-      readAutomations(paths).find((entry) => entry.id === id) ?? refuse(`no automation is called '${id}'`);
+    const { automation } = findReadable(readForEdit(paths), id);
     const state = readState(paths);
     const run = newRun(paths, state, automation, "manual", now, "running", "", now);
     writeRun(paths, run);
@@ -804,6 +926,38 @@ const lastLine = (output: string): string => {
   const line = lines.at(-1) ?? "";
   return line.length > 200 ? `${line.slice(0, 197)}...` : line;
 };
+
+export type WorktreeState = { kind: "clean" } | { kind: "work" } | { kind: "unknown"; reason: string };
+
+/**
+ * Whether a prompt run's worktree may be removed, from what git answered: the
+ * commit it started at, its status and its head now. A command that failed or
+ * was killed prints nothing, which reads like a clean tree, so only three good
+ * answers make one; anything less is unknown, and the caller keeps the work.
+ */
+export function worktreeState(
+  start: ReturnType<typeof sh>,
+  status: ReturnType<typeof sh>,
+  head: ReturnType<typeof sh>,
+): WorktreeState {
+  const problemOf = (command: string, result: ReturnType<typeof sh>, printsCommit: boolean): string | null => {
+    if (result.timedOut) return `${command} timed out`;
+    if (result.status !== 0) {
+      const why = lastLine(result.stderr);
+      return `${command} ${result.status === null ? "did not finish" : `exited ${result.status}`}${why === "" ? "" : `: ${why}`}`;
+    }
+    return printsCommit && result.stdout.trim() === "" ? `${command} printed no commit` : null;
+  };
+  const startProblem = problemOf("git rev-parse HEAD (before the run)", start, true);
+  const statusProblem = problemOf("git status --porcelain", status, false);
+  const headProblem = problemOf("git rev-parse HEAD (after the run)", head, true);
+  const dirty = statusProblem === null && status.stdout.trim() !== "";
+  const moved = startProblem === null && headProblem === null && head.stdout.trim() !== start.stdout.trim();
+  // Work one command did see is work, whatever the others failed to say.
+  if (dirty || moved) return { kind: "work" };
+  const problems = [startProblem, statusProblem, headProblem].filter((problem) => problem !== null);
+  return problems.length === 0 ? { kind: "clean" } : { kind: "unknown", reason: problems.join("; ") };
+}
 
 /** The loops of a project: its worktrees that hold a loop record, by the name each record carries. */
 export function loopsOf(root: string): { name: string; path: string }[] {
@@ -932,8 +1086,8 @@ function promptStep(
     log.line(`${project.id}: ${why}`);
     return { ok: false, summary: `${project.id}: ${why}`, workspace: null };
   }
-  const startCommit = sh("git", ["rev-parse", "HEAD"], { cwd: dir, timeoutMs: 10_000 }).stdout.trim();
-  log.line(`${project.id}: worktree ${dir} at ${start} (${startCommit.slice(0, 8)}); running ${action.runner}`);
+  const startHead = sh("git", ["rev-parse", "HEAD"], { cwd: dir, timeoutMs: 10_000 });
+  log.line(`${project.id}: worktree ${dir} at ${start} (${startHead.stdout.trim().slice(0, 8) || "commit unread"}); running ${action.runner}`);
   const { command, args } = runnerArgv(action.runner);
   const result = sh(command, args, {
     cwd: dir,
@@ -951,10 +1105,13 @@ function promptStep(
       : lastLine(result.stderr) || `${action.runner} exited ${String(result.status)}`;
   log.line(`${project.id}: ${action.runner} exited ${String(result.status)}`);
 
-  const dirty = sh("git", ["status", "--porcelain"], { cwd: dir, timeoutMs: 15_000 }).stdout.trim() !== "";
-  const moved = sh("git", ["rev-parse", "HEAD"], { cwd: dir, timeoutMs: 10_000 }).stdout.trim() !== startCommit;
+  const state = worktreeState(
+    startHead,
+    sh("git", ["status", "--porcelain"], { cwd: dir, timeoutMs: 15_000 }),
+    sh("git", ["rev-parse", "HEAD"], { cwd: dir, timeoutMs: 10_000 }),
+  );
   let removed = false;
-  if (!action.keepWorkspace && !dirty && !moved) {
+  if (!action.keepWorkspace && state.kind === "clean") {
     const gone = sh("git", ["-C", project.path, "worktree", "remove", "--force", dir], {
       cwd: project.path,
       timeoutMs: 60_000,
@@ -962,7 +1119,13 @@ function promptStep(
     removed = gone.status === 0;
     log.line(`${project.id}: ${removed ? "removed the clean worktree" : `could not remove the worktree: ${lastLine(gone.stderr)}`}`);
   } else {
-    log.line(`${project.id}: kept the worktree${dirty || moved ? " (it holds work)" : ""}`);
+    const because =
+      state.kind === "work"
+        ? " (it holds work)"
+        : state.kind === "unknown"
+          ? ` (could not tell whether it holds work: ${state.reason})`
+          : "";
+    log.line(`${project.id}: kept the worktree${because}`);
   }
   return {
     ok,
@@ -1129,6 +1292,7 @@ function main(argv: string[]): number {
             `${automation.enabled ? "on " : "off"}  ${automation.id}  ${automation.schedule}  ${automation.project ?? "all projects"}  next ${automation.nextRunAt ?? "-"}`,
           );
         }
+        for (const line of unreadLines(view.unread)) console.log(line);
         if (!view.timer.active) console.log(`the timer is not active: ${view.timer.installCommand}`);
       }
       return 0;
@@ -1169,6 +1333,7 @@ function main(argv: string[]): number {
       for (const run of [...outcome.started, ...outcome.missed, ...outcome.reaped]) {
         console.log(`${run.status === "running" ? "started" : run.status} ${run.id}`);
       }
+      for (const line of unreadLines(outcome.unread)) console.log(line);
       return 0;
     }
     case "exec": {

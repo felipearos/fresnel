@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -10,18 +10,21 @@ import {
   pathsFor,
   readRun,
   readState,
+  Refusal,
   remove,
   runNow,
   save,
   setEnabled,
   tick,
   timerUnits,
+  worktreeState,
   type Paths,
 } from "./automations";
+import { RALPH_HOME } from "../loop/paths";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { scratchDir } from "../test-support/test-scratch";
 
-subprocessSuite("git and bash, for loop discovery, prechecks and prompt worktrees");
+subprocessSuite("git, bash and the automations CLI, for loop discovery, prechecks, prompt worktrees and refusals");
 
 let paths: Paths;
 let root: string;
@@ -106,6 +109,184 @@ describe("save", () => {
     remove(paths, created.id);
     expect(listView(paths, new Date(), () => false).automations).toEqual([]);
     expect(readRun(paths, run.id)?.automationName).toBe("Weekday loop start");
+  });
+});
+
+/** The real CLI, on the scratch HOME alone: the host's own store and timer are out of its reach. */
+function cli(args: string[], input = "") {
+  return spawnSync("bun", [join(RALPH_HOME, "automations", "automations.ts"), ...args], {
+    encoding: "utf8",
+    input,
+    env: {
+      PATH: savedPath,
+      HOME: root,
+      XDG_CONFIG_HOME: join(root, "config"),
+      XDG_STATE_HOME: join(root, "state"),
+      XDG_DATA_HOME: join(root, "data"),
+    } as unknown as NodeJS.ProcessEnv,
+  });
+}
+
+describe("definitions it cannot read", () => {
+  const stored = (id: string, extra: Record<string, unknown> = {}) => ({
+    ...spec({ name: id }),
+    id,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    ...extra,
+  });
+  const first = stored("first", { colour: "teal" });
+  const broken = stored("broken", { name: "Broken grace", graceMinutes: 999_999, colour: "red" });
+  const last = stored("last");
+  const REASON = "graceMinutes must be a whole number of minutes up to a week";
+
+  function store(value: unknown): void {
+    writeFileSync(paths.config, typeof value === "string" ? value : JSON.stringify(value));
+  }
+  const entries = (): Record<string, unknown>[] => JSON.parse(readFileSync(paths.config, "utf8")).automations;
+
+  beforeEach(() => {
+    project();
+    store({ version: 1, note: "by hand", automations: [first, broken, last] });
+  });
+
+  it.each<[string, () => unknown, string[]]>([
+    ["a create", () => save(paths, spec({ name: "New one" })), ["first", "broken", "last", "new-one"]],
+    ["an update", () => save(paths, spec({ id: "last", name: "Renamed" })), ["first", "broken", "last"]],
+    ["a disable", () => setEnabled(paths, "last", false), ["first", "broken", "last"]],
+    ["a remove", () => remove(paths, "last"), ["first", "broken"]],
+  ])("%s leaves every other record as it was, in its place", (_what, edit, ids) => {
+    edit();
+    const after = entries();
+    expect(after.map((entry) => entry.id)).toEqual(ids);
+    expect(after[0]).toEqual(first);
+    expect(after[1]).toEqual(broken);
+    expect(JSON.parse(readFileSync(paths.config, "utf8")).note).toBe("by hand");
+  });
+
+  it("an enable leaves the unread record, and the edited one's unknown fields, as they were", () => {
+    store({ version: 1, automations: [{ ...first, enabled: false }, broken, last] });
+    setEnabled(paths, "first", true, new Date("2026-12-02T00:00:00Z"));
+    expect(entries()).toEqual([{ ...first, updatedAt: "2026-12-02T00:00:00.000Z" }, broken, last]);
+  });
+
+  it("refuses an edit or a run of an unread record with its reason", () => {
+    const before = readFileSync(paths.config, "utf8");
+    for (const edit of [
+      () => save(paths, spec({ id: "broken" })),
+      () => setEnabled(paths, "broken", false),
+      () => remove(paths, "broken"),
+      () => runNow(paths, "broken"),
+    ]) {
+      expect(edit).toThrow(Refusal);
+      expect(edit).toThrow(REASON);
+    }
+    expect(readFileSync(paths.config, "utf8")).toBe(before);
+  });
+
+  it("edits the readable record when an unread one has the same id, and keeps the unread one", () => {
+    const twin = { ...broken, id: "last" };
+    store({ version: 1, automations: [twin, last] });
+    setEnabled(paths, "last", false);
+    expect(entries()[0]).toEqual(twin);
+    expect(entries()[1]!.enabled).toBe(false);
+    remove(paths, "last");
+    expect(entries()).toEqual([twin]);
+  });
+
+  it("never gives a new automation an unread record's id", () => {
+    expect(save(paths, spec({ name: "Broken" })).id).toBe("broken-2");
+  });
+
+  it("names each unread record and its reason in list and tick", () => {
+    store({ version: 1, automations: [broken, 7, { name: "Nameless id" }] });
+    const records = [
+      { id: "broken", name: "Broken grace", reason: REASON },
+      { id: null, name: null, reason: "it is not an object" },
+      { id: null, name: "Nameless id", reason: "it has no id" },
+    ];
+    const json = cli(["list", "--json"]);
+    expect(JSON.parse(json.stdout).unread).toEqual({ file: paths.config, problem: null, records });
+    expect(tick(paths).unread).toEqual({ file: paths.config, problem: null, records });
+    for (const verb of ["list", "tick"]) {
+      const { status, stdout } = cli([verb]);
+      expect(status).toBe(0);
+      const lines = stdout.split("\n").filter((line) => line.startsWith("unread"));
+      expect(lines).toHaveLength(3);
+      expect(lines[0]).toContain("broken  Broken grace");
+      expect(lines[0]).toContain(REASON);
+    }
+  });
+
+  it.each<[string, string, RegExp]>([
+    ["is not JSON", "{ not json", /not JSON/],
+    ["has no automations list", '{"version":1}', /no 'automations' list/],
+    ["a newer release wrote", JSON.stringify({ version: 2, automations: [first] }), /newer release/],
+  ])("refuses every edit of a file that %s, and writes nothing", (_what, body, problem) => {
+    store(body);
+    for (const edit of [
+      () => save(paths, spec()),
+      () => save(paths, spec({ id: "last" })),
+      () => setEnabled(paths, "last", true),
+      () => setEnabled(paths, "last", false),
+      () => remove(paths, "last"),
+      () => runNow(paths, "last"),
+    ]) {
+      expect(edit).toThrow(Refusal);
+      expect(edit).toThrow(paths.config);
+      expect(edit).toThrow(problem);
+    }
+    expect(readFileSync(paths.config, "utf8")).toBe(body);
+    expect(existsSync(paths.state)).toBe(false);
+    expect(readdirSync(join(root, "config", "ralph")).sort()).toEqual(["automations.json", "projects.json"]);
+  });
+
+  it("refuses a file that exists but cannot be read", () => {
+    rmSync(paths.config);
+    mkdirSync(paths.config);
+    expect(() => save(paths, spec())).toThrow(/cannot be read \(EISDIR\)/);
+  });
+
+  it("exits 2 naming the file for each edit verb of the CLI", () => {
+    store("{ not json");
+    for (const [args, input] of [
+      [["save", "--json"], JSON.stringify(spec())],
+      [["enable", "--id", "last"], ""],
+      [["disable", "--id", "last"], ""],
+      [["remove", "--id", "last"], ""],
+      [["run", "--id", "last"], ""],
+    ] as [string[], string][]) {
+      const result = cli(args, input);
+      expect(result.status, args[0]).toBe(2);
+      expect(result.stderr).toContain(paths.config);
+    }
+    for (const verb of ["list", "tick"]) {
+      const result = cli([verb]);
+      expect(result.status, verb).toBe(0);
+      expect(result.stdout).toContain(`cannot use ${paths.config}: it is not JSON`);
+    }
+    expect(readFileSync(paths.config, "utf8")).toBe("{ not json");
+  });
+
+  it("ticks on over a file it cannot read: nothing starts, dead runs are reaped, cursors stay", () => {
+    const run = runNow(paths, "last", new Date("2026-12-07T08:00:00Z"));
+    tick(paths, new Date("2026-12-07T08:00:10Z"), () => true);
+    const cursors = readState(paths).automations;
+    expect(Object.keys(cursors).sort()).toEqual(["first", "last"]);
+    store("{ not json");
+    const outcome = tick(paths, new Date("2026-12-07T08:31:00Z"), () => false);
+    expect([...outcome.started, ...outcome.missed]).toEqual([]);
+    expect(outcome.reaped.map((entry) => entry.id)).toEqual([run.id]);
+    expect(outcome.unread).toEqual({ file: paths.config, problem: "it is not JSON", records: [] });
+    expect(readState(paths)).toEqual({ version: 1, lastTickAt: "2026-12-07T08:31:00.000Z", automations: cursors });
+    expect(readFileSync(paths.config, "utf8")).toBe("{ not json");
+  });
+
+  it("reads a missing file as no automations, and saves into it", () => {
+    rmSync(paths.config);
+    expect(listView(paths, new Date(), () => false).unread).toEqual({ file: paths.config, problem: null, records: [] });
+    save(paths, spec());
+    expect(entries()).toHaveLength(1);
   });
 });
 
@@ -281,6 +462,58 @@ describe("exec: prompts", () => {
     expect(run?.summary).toBe("acme-app: out of budget");
     expect(run?.workspaces[0]!.removed).toBe(false);
     expect(existsSync(join(run!.workspaces[0]!.path, "NOTES.md"))).toBe(true);
+    expect(readFileSync(run!.logPath, "utf8")).toContain("kept the worktree (it holds work)");
+  });
+
+  it("keeps a worktree the agent committed in, though its tree is clean", () => {
+    project();
+    fakeClaude(
+      "echo draft > NOTES.md; git add . && git -c user.email=t@example.org -c user.name=t commit --quiet -m work && echo ok",
+    );
+    const run = exec(paths, runNow(paths, save(paths, promptSpec()).id).id);
+    expect(run?.status).toBe("done");
+    expect(run?.workspaces[0]!.removed).toBe(false);
+    expect(git(run!.workspaces[0]!.path, "log", "-1", "--format=%s")).toBe("work");
+  });
+
+  it("keeps a worktree whose status git could not report, and logs why", () => {
+    project();
+    fakeClaude("echo draft > NOTES.md; echo ok");
+    const real = execFileSync("bash", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    const fake = join(root, "bin", "git");
+    writeFileSync(
+      fake,
+      `#!/usr/bin/env bash\nif [ "$1" = status ]; then echo "fatal: index is corrupt" >&2; exit 128; fi\nexec "${real}" "$@"\n`,
+    );
+    chmodSync(fake, 0o755);
+    const run = exec(paths, runNow(paths, save(paths, promptSpec()).id).id);
+    expect(run?.workspaces[0]!.removed).toBe(false);
+    expect(existsSync(join(run!.workspaces[0]!.path, "NOTES.md"))).toBe(true);
+    expect(readFileSync(run!.logPath, "utf8")).toContain("git status --porcelain exited 128: fatal: index is corrupt");
+  });
+});
+
+describe("worktreeState", () => {
+  const said = (stdout: string) => ({ status: 0, stdout, stderr: "", timedOut: false });
+  const timedOut = { status: null, stdout: "", stderr: "", timedOut: true };
+  const failed = { status: 128, stdout: "", stderr: "hint\nfatal: bad\n", timedOut: false };
+
+  it("is clean only when all three commands answered and show nothing", () => {
+    expect(worktreeState(said("abc\n"), said(""), said("abc\n"))).toEqual({ kind: "clean" });
+    const unknown = (reason: string) => ({ kind: "unknown", reason });
+    expect(worktreeState(said("abc"), timedOut, said("abc"))).toEqual(unknown("git status --porcelain timed out"));
+    expect(worktreeState(failed, said(""), said("abc"))).toEqual(
+      unknown("git rev-parse HEAD (before the run) exited 128: fatal: bad"),
+    );
+    expect(worktreeState(said(""), said(""), said(""))).toMatchObject({
+      kind: "unknown",
+      reason: expect.stringContaining("printed no commit"),
+    });
+  });
+
+  it("holds work when one command shows it, even if another failed", () => {
+    expect(worktreeState(failed, said("?? NOTES.md\n"), timedOut)).toEqual({ kind: "work" });
+    expect(worktreeState(said("abc"), timedOut, said("def"))).toEqual({ kind: "work" });
   });
 });
 
