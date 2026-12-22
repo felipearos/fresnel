@@ -28,6 +28,7 @@ const UI_DIR = join(import.meta.dirname, "ui");
 
 const LINKS = new Set(["a", "Link", "RouterLink", "InAppLink", "NavLink", "PageNavLink"]);
 const CONTROLS = new Set([...LINKS, "button", "Button", "TalkButton", "Talk"]);
+const LIVE_ROLES = new Set(["alert", "log", "status"]);
 const LOOP_CARDS = new Set(["AgentCard", "LoopCard", "SidebarLoop"]);
 
 const HINT = "use LinkCard from ui/link-card.tsx, which keeps the controls beside the link";
@@ -74,14 +75,14 @@ const nested = (source: ts.SourceFile, inner: Set<string>, outer: (element: ts.J
     .filter((element) => inner.has(tag(element)) && isUnder(element, outer))
     .map((element) => `${source.fileName}:${source.getLineAndCharacterOfPosition(element.getStart(source)).line + 1}`);
 
-/** Whether an element announces its changes: any `aria-live`, or the literal role `status`. */
+/** Whether an element announces its changes: any `aria-live`, or a literal role that implies it. */
 const isLiveRegion = (element: ts.JsxOpeningLikeElement): boolean =>
   element.attributes.properties.some((attribute) => {
     if (!ts.isJsxAttribute(attribute)) return false;
     const name = attribute.name.getText();
     if (name === "aria-live") return true;
     const value = attribute.initializer && ts.isJsxExpression(attribute.initializer) ? attribute.initializer.expression : attribute.initializer;
-    return name === "role" && value !== undefined && ts.isStringLiteralLike(value) && value.text === "status";
+    return name === "role" && value !== undefined && ts.isStringLiteralLike(value) && LIVE_ROLES.has(value.text);
   });
 
 const controlsInLinks = (source: ts.SourceFile): string[] => nested(source, CONTROLS, (element) => LINKS.has(tag(element)));
@@ -114,9 +115,12 @@ describe("card link guard fixtures: the check fires", () => {
     expect(report(`const V = () => <a><Box action={<TalkButton />} /></a>;`)).toHaveLength(1);
   });
 
+  it.each([...LIVE_ROLES])("reports a loop card under the role %s", (role) => {
+    expect(reportLive(`const V = () => <div role="${role}"><LoopCard /></div>;`)).toHaveLength(1);
+  });
+
   it("reports a loop card in a live region", () => {
     expect(reportLive(`const V = () => (\n  <div aria-live="polite">\n    {loops.map((loop) => <AgentCard key={loop} />)}\n  </div>\n);`)).toEqual(["fixture.tsx:3"]);
-    expect(reportLive(`const V = () => <div role="status"><LoopCard /></div>;`)).toHaveLength(1);
     expect(reportLive(`const V = () => <div role={"status"}><SidebarLoop /></div>;`)).toHaveLength(1);
   });
 });

@@ -257,7 +257,7 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
     // By role and exact name: the link used to be named by the whole card's text.
     expect(await card.getByRole("link", { name: "remo", exact: true }).count()).toBe(1);
     expect(await page.locator("a :is(a, button)").count()).toBe(0);
-    expect(await page.locator('[aria-live] a[href*="/loops/"], [role="status"] a[href*="/loops/"]').count()).toBe(0);
+    expect(await page.locator(':is([aria-live], [role="status"], [role="alert"], [role="log"]) a[href*="/loops/"]').count()).toBe(0);
     await page.context().close();
   });
 
@@ -273,6 +273,13 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
     // The bottom-right corner holds no text: only the stretched link is there.
     const box = (await card.boundingBox())!;
     await card.click({ position: { x: box.width - 6, y: box.height - 6 } });
+    await opened();
+
+    // The face is raised too: its lift on hover and its click both work.
+    const face = card.locator('[data-slot="blobatar"]').first();
+    await face.hover();
+    expect(await face.evaluate((node) => node.matches(":hover"))).toBe(true);
+    await face.click();
     await opened();
 
     // A hint sits above the link, so it opens on hover, and its click still opens the loop.
