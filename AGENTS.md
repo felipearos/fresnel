@@ -108,7 +108,8 @@ folder by what it does; tests sit beside their sources.
   `required-checks-env.test.ts` that no other module reads the startup list of required checks, #608), `pr-wait.ts`, `merge-wait.ts`,
   `ci-queue.ts`, `ci-cancelled.ts` (a cancelled build is not a red one), `base-red.ts`,
   and this repository's own CI helpers: `test-scope.ts`, `green-run.sh` (whether
-  a run already passed the full suite on this tree) and `typecheck.sh`.
+  a run already passed the full suite on this tree) and `typecheck.sh`; `merge-queue-timeout.test.ts`
+  pins that `.mergify.yml`'s `checks_timeout` covers two test jobs in a row (#788).
 - `review/` — the review stages' helpers: `local-review.ts`,
   `review-threads.ts`, `findings.ts`, `issue-spec.ts`, `ui-shots.ts`.
 - `runners/` — what runs a model: `delegate.sh`, `codex-executor.sh`,
