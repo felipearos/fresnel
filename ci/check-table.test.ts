@@ -7,8 +7,8 @@
  * harness disagree on whether one commit is red. A module that needs the
  * answer reads the checks through `readPullRequest` or `readCommitChecks`.
  *
- * What gives a copy away is an array holding GitHub's `failure` beside another
- * failed conclusion. Buildkite's job states are spelled `failed` and
+ * What gives a copy away is an array, or an object's keys, holding GitHub's
+ * `failure` beside another failed conclusion. Buildkite's job states are spelled `failed` and
  * `canceled`, so a list of those is not one.
  */
 import { readdirSync, readFileSync } from "node:fs";
@@ -43,16 +43,19 @@ function sourceModules(dir = ROOT): string[] {
   });
 }
 
-/** The line of every array literal in a source that lists failed check conclusions. */
+/** The line of every array or object literal in a source that lists failed check conclusions. */
 function failureTables(source: string): number[] {
   // Parsing every source is slow on a loaded host, and few of them say the word.
   if (!/failure/i.test(source)) return [];
   const file = ts.createSourceFile("source.ts", source, ts.ScriptTarget.Latest);
   const lines: number[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isArrayLiteralExpression(node)) {
-      const held = node.elements.flatMap((element) =>
-        ts.isStringLiteralLike(element) ? [element.text.toLowerCase()] : [],
+    if (ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node)) {
+      const names: readonly (ts.Node | undefined)[] = ts.isArrayLiteralExpression(node)
+        ? node.elements
+        : node.properties.map((property) => property.name);
+      const held = names.flatMap((name) =>
+        name !== undefined && (ts.isStringLiteralLike(name) || ts.isIdentifier(name)) ? [name.text.toLowerCase()] : [],
       );
       if (held.includes("failure") && held.some((name) => OTHER_FAILURES.includes(name))) {
         lines.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1);
@@ -90,6 +93,7 @@ describe("the table of failed check conclusions (#607)", () => {
     ["single quotes", "const RED = ['stale', 'failure'];", [1]],
     ["several lines", '// Red.\nconst RED = new Set([\n  "failure", // it ran\n  // nobody approved it\n  "action_required",\n]);', [2]],
     ["no variable", 'if (["failure", "startup_failure"].includes(state)) stop();', [1]],
+    ["an object's keys", 'const STATE = { failure: "fail", "timed_out": "fail" };', [1]],
     ["two tables", 'const A = ["failure", "stale"];\nconst B = ["CANCELLED", "FAILURE"];', [1, 2]],
   ])("flags a table in %s", (_what, source, lines) => {
     expect(failureTables(source)).toEqual(lines);

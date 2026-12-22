@@ -4201,8 +4201,11 @@ its own policy. The backoff and the park sweep take a check as passed only when
 every report of that name passed: one that is failing, running, skipped or
 missing, or a page that leaves checks out, clears nothing. The host lease counts
 only checks that have reported, and takes a read that failed or was incomplete
-as a busy host. `ci/check-table.test.ts` refuses a second list of failed
-conclusions anywhere else in the harness.
+as a busy host; an open PR with 100 or more checks is such a read, because
+`gh pr list` shows no more than 100. `ci/check-table.test.ts` refuses a second
+list of failed check conclusions in another harness module
+(`ci/gh-actions-log.ts` lists failed jobs, and the dashboard keeps its own copy
+under its own test).
 
 The supervisor's CI wait reads Buildkite with the same token. A cancelled build
 reaches GitHub as a failed status, so before a check counts as `red` the module
