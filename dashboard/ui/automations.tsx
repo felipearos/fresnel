@@ -12,7 +12,7 @@
  * page is open. Local only, like the routes. Every decision is in
  * `automations-model.ts`; this file only draws.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CalendarClock,
   CircleAlert,
@@ -94,6 +94,7 @@ import {
   type SchedulePreset,
   type ScopeFilter,
 } from "./automations-model";
+import { copyText } from "./copy-text";
 import { Quiet } from "./label";
 import { SkeletonTable } from "./loading";
 import { LOCAL_ONLY } from "./remote-model";
@@ -232,7 +233,14 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
 }
 
 function TimerBanner({ command }: { command: string }) {
-  const [copied, setCopied] = useState(false);
+  // null: nothing to say; false: the copy failed.
+  const [copied, setCopied] = useState<boolean | null>(null);
+  // "Copied" stays; a failure fades, so a second failed click says so again.
+  useEffect(() => {
+    if (copied !== false) return;
+    const timer = setTimeout(() => setCopied(null), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-md border border-status-warn/40 bg-status-warn/5 px-3 py-2 text-sm">
       <CircleAlert className="size-4 shrink-0 text-status-warn" />
@@ -242,15 +250,10 @@ function TimerBanner({ command }: { command: string }) {
         size="sm"
         variant="ghost"
         className="h-7"
-        onClick={() => {
-          navigator.clipboard?.writeText(command).then(
-            () => setCopied(true),
-            () => setCopied(false),
-          );
-        }}
+        onClick={() => void copyText(command).then(setCopied)}
       >
         <Copy className="size-3.5" />
-        {copied ? "Copied" : "Copy"}
+        {copied === null ? "Copy" : copied ? "Copied" : "Copy failed"}
       </Button>
     </div>
   );

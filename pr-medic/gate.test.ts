@@ -373,7 +373,8 @@ describe("assess — a PR its loop handed to the merge queue (merge-rescue)", ()
   it("takes a rescue only while the project hands off and this medic was started with it", () => {
     const fixture = JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "loggd", ".ralph", "config.json"), "utf8")) as object;
     const config = parseProjectConfig(JSON.stringify({ ...fixture, mergeHandoff: {} }));
-    const off = parseProjectConfig(JSON.stringify(fixture));
+    // Loggd hands off itself: JSON.stringify drops the undefined block.
+    const off = parseProjectConfig(JSON.stringify({ ...fixture, mergeHandoff: undefined }));
     expect(rulesFrom(config, "medi", { RALPH_MERGE_HANDOFF_MAX: "2" }).rescues).toBe(true);
     for (const env of [{ RALPH_MERGE_HANDOFF_MAX: "" }, {}]) expect(rulesFrom(config, "medi", env).rescues).toBe(false);
     expect(rulesFrom(off, "medi", { RALPH_MERGE_HANDOFF_MAX: "2" }).rescues).toBe(false);

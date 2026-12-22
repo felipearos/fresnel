@@ -462,6 +462,10 @@ clock (`ui/chile-time.ts`). Relative times ("3 min ago") have no zone.
 `ui/time-format-guard.test.ts` fails on any other `toLocale*String` or
 `Intl.DateTimeFormat` in the UI; format numbers with `Intl.NumberFormat`.
 
+The dashboard's own copy buttons go through `copyText()` (`ui/copy-text.ts`),
+which says whether the text was copied and never throws;
+`ui/copy-text.test.ts` fails on any other use of `navigator.clipboard` in the UI.
+
 ## The intake page
 
 `/p/:project/intake` is the clerk's intake page (felipearos/ralph#459). It
