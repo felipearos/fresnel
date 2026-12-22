@@ -218,12 +218,12 @@ describe("the setup form's extra reads", () => {
   it("counts a PR's checks by outcome, a running one as pending, and refuses what does not read", () => {
     const rollup = {
       statusCheckRollup: [
-        { conclusion: "SUCCESS" },
-        { conclusion: "SKIPPED" },
-        { status: "QUEUED", conclusion: "" },
-        { state: "PENDING" },
-        { conclusion: "TIMED_OUT" },
-        { state: "ERROR" },
+        { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" },
+        { __typename: "CheckRun", name: "e2e", status: "COMPLETED", conclusion: "SKIPPED" },
+        { __typename: "CheckRun", name: "lint", status: "QUEUED", conclusion: "" },
+        { __typename: "StatusContext", context: "buildkite/widget", state: "PENDING" },
+        { __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "TIMED_OUT" },
+        { __typename: "StatusContext", context: "deploy", state: "ERROR" },
       ],
     };
     expect(parsePrChecks(JSON.stringify(rollup))).toEqual({ total: 6, passed: 2, failed: 2, pending: 2 });
