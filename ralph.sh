@@ -2515,10 +2515,13 @@ role_invariant() {
     why="${why:+${why}; }left HEAD at ${head:0:12} rather than ${RALPH_BASE_REF}"
   if [ -z "$why" ]; then
     # A plain switch, never the reset and clean below: should the status read
-    # above have missed something, `git switch` refuses instead of destroying
-    # it. A refusal is not worth a word either, since the next iteration
-    # detaches at the base itself.
-    [ -n "$behind" ] && { git switch --detach "$base" >/dev/null 2>&1 || true; }
+    # above have missed an edit, `git switch` keeps it or refuses, and never
+    # discards it. A refusal is no violation, and the next iteration's check
+    # tries again; it gets a line in the log, because most of these roles never
+    # move the checkout themselves and would go on reading old code.
+    if [ -n "$behind" ] && ! git switch --detach "$base" >/dev/null 2>&1; then
+      say "${LOOP_DISPLAY}: could not move the checkout forward to ${RALPH_BASE_REF}; it stays at ${head:0:12} until the next iteration ends."
+    fi
     return 0
   fi
 

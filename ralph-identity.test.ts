@@ -1467,15 +1467,17 @@ describe('loop identity', () => {
     expect(after.event).toBe(false);
     expect(after.push).toBe(false);
     expect(after.run.stdout).not.toContain('restored the checkout');
+    expect(after.run.stdout).not.toContain('could not move the checkout');
   });
 
-  it('carries on in silence when that move does not take', () => {
+  it('says so, and reports no violation, when that move does not take', () => {
     const repo = inRealRepo('');
     const after = repo.supervise({ FAKE_SWITCH_FAILS: '1' });
 
     expect(after.run.status).toBe(0);
     expect(after.base).not.toBe(repo.start);
     expect(after.head).toBe(repo.start);
+    expect(after.run.stdout).toContain(`could not move the checkout forward to origin/main; it stays at ${repo.start.slice(0, 12)}`);
     expect(after.patches).toEqual([]);
     expect(after.event).toBe(false);
     expect(after.push).toBe(false);
