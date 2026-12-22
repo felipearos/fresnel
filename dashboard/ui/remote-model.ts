@@ -6,7 +6,7 @@
  * read a command; nothing here touches the DOM. None of it runs on the local
  * dashboard, whose page has no `ralph-remote` flag (`isRemote` in `api.ts`).
  */
-import type { BridgeStatusView, RelayAccepted, RelayedCommandView } from "../contracts";
+import { schemaMismatch, type BridgeStatusView, type RelayAccepted, type RelayedCommandView } from "../contracts";
 
 /** What a local-only affordance says on the remote page. */
 export const LOCAL_ONLY = "Local dashboard only";
@@ -62,18 +62,11 @@ export function bridgeBanner(
   }
 
   const { bridge, app } = view.schema;
-  if (bridge !== app) {
-    lines.push({
-      tone: "warn",
-      text:
-        bridge < app
-          ? `The machine runs an older ralph (schema ${bridge}, app ${app}); deploy ~/ralph`
-          : `The machine runs a newer ralph (schema ${bridge}, app ${app}); redeploy the remote dashboard`,
-    });
-  }
+  const mismatch = schemaMismatch(bridge, app);
+  if (mismatch !== null) lines.push({ tone: "warn", text: mismatch.charAt(0).toUpperCase() + mismatch.slice(1) });
   if (view.wake === "poll-only") lines.push({ tone: "warn", text: "Commands may take up to 30 s" });
   // Disabled for a reason none of the lines above gives: the kill switch.
-  if (view.controls === "disabled" && view.local === "ok" && bridge === app) {
+  if (view.controls === "disabled" && view.local === "ok" && mismatch === null) {
     lines.push({ tone: "warn", text: `Controls off: ${view.why ?? "remote control is disabled"}` });
   }
   return lines;
