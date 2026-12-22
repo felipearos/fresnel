@@ -212,6 +212,7 @@ describe.concurrent('runners/opencode-run.sh', () => {
     const h = harness(test);
     const pidFile = join(h.dir, 'relay-child.pid');
     const childHarness = join(h.binDir, 'relay-child');
+    // `exec`, so the pid the relay reaps is the sleep itself and none is orphaned.
     writeFileSync(
       childHarness,
       `#!/usr/bin/env bash
