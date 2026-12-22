@@ -7,7 +7,7 @@
  * what they say an agent is doing.
  */
 import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPullRequest, RotateCcw, Tag } from "lucide-react";
-import { createContext, type CSSProperties, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useId, useState } from "react";
 
 import type { DashboardLoop, FrontierRead, LoopRole, Phase, PullState } from "../contracts";
 import { Badge } from "@/components/ui/badge";
@@ -72,7 +72,7 @@ import { Loading, SkeletonRows, SkeletonStats } from "./loading";
 import { projectHue } from "./project-rail-model";
 import { ProjectSleepButton } from "./project-sleep";
 import { expressionFor } from "./shell-parts";
-import { type PanelTab, ticketRows } from "./side-panel-model";
+import { type PanelTab, tabKeyTarget, ticketRows } from "./side-panel-model";
 import { Tip, TipCard, TipSection } from "./tip";
 import { toast } from "./toast";
 import { useTicketDetail, useTimeFormat } from "./use-reads";
@@ -1538,7 +1538,7 @@ function DrawerRow({ label, children }: { label: string; children: ReactNode }) 
 
 type DrawerView = PanelTab | { kind: "trail" };
 
-const DRAWER_TAB = "h-7 rounded-md px-2.5 text-xs text-muted-foreground hover:text-foreground data-[on=true]:bg-muted data-[on=true]:text-foreground";
+const DRAWER_TAB = "h-7 rounded-md px-2.5 text-xs text-muted-foreground hover:text-foreground data-[on=true]:bg-muted data-[on=true]:text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
 /**
  * One ticket in full. The Ticket tab is the side panel's ticket view (labels,
@@ -1560,11 +1560,43 @@ function ChipDrawer({
   repoUrl: string | null;
 }) {
   const [view, setView] = useState<DrawerView>({ kind: "ticket", number: chip.number });
+  const base = useId();
+  const panelId = `${base}-panel`;
   const linked = trackerKind() === "github";
   const tickets = frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null) : null;
   // The panel's lists are not in the drawer: its back arrow returns to the ticket.
   const open = (tab: PanelTab) => setView(tab.kind === "tickets" || tab.kind === "pulls" ? { kind: "ticket", number: chip.number } : tab);
   const ticketNumber = view.kind === "ticket" ? view.number : chip.number;
+  const showTicket = () => setView({ kind: "ticket", number: chip.number });
+  const showTrail = () => setView({ kind: "trail" });
+  const shown = view.kind === "pull" ? "pull" : view.kind === "trail" ? "trail" : "ticket";
+  const kinds = shown === "pull" ? (["ticket", "pull", "trail"] as const) : (["ticket", "trail"] as const);
+  const onTabKey = (event: ReactKeyboardEvent) => {
+    // Alt+Left is the browser's Back, and the like.
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const from = kinds.findIndex((kind) => kind === shown);
+    const target = tabKeyTarget(event.key, from, kinds.length);
+    if (target === null) return;
+    event.preventDefault();
+    // Selecting Ticket again would drop a linked ticket's number.
+    if (target === from) return;
+    const kind = kinds[target];
+    // Before the switch: leaving the PR tab removes it, and focus with it.
+    document.getElementById(`${base}-${kind}`)?.focus();
+    if (kind === "ticket") showTicket();
+    else showTrail();
+  };
+  const tabProps = (kind: (typeof kinds)[number]) => ({
+    type: "button" as const,
+    role: "tab",
+    id: `${base}-${kind}`,
+    "aria-selected": kind === shown,
+    "aria-controls": kind === shown ? panelId : undefined,
+    tabIndex: kind === shown ? 0 : -1,
+    "data-on": kind === shown,
+    className: DRAWER_TAB,
+    onKeyDown: onTabKey,
+  });
   let body: ReactNode;
   if (view.kind === "trail") body = <PipelineFacts chip={chip} column={column} project={project} />;
   else if (view.kind === "pull")
@@ -1598,21 +1630,19 @@ function ChipDrawer({
         <SheetTitle className="sr-only">{chip.title}</SheetTitle>
         <SheetDescription className="sr-only">The ticket in full, its pull requests and its trail through the pipeline.</SheetDescription>
         <ProjectName id={project} quiet compact />
-        <div role="tablist" className="ml-2 flex items-center gap-1">
-          <button type="button" role="tab" data-on={view.kind === "ticket"} className={DRAWER_TAB} onClick={() => setView({ kind: "ticket", number: chip.number })}>
+        <div role="tablist" aria-label="Ticket views" className="ml-2 flex items-center gap-1">
+          <button {...tabProps("ticket")} onClick={showTicket}>
             Ticket #{ticketNumber}
           </button>
-          {view.kind === "pull" && (
-            <button type="button" role="tab" data-on className={DRAWER_TAB}>
-              PR #{view.number}
-            </button>
-          )}
-          <button type="button" role="tab" data-on={view.kind === "trail"} className={DRAWER_TAB} onClick={() => setView({ kind: "trail" })}>
+          {view.kind === "pull" && <button {...tabProps("pull")}>PR #{view.number}</button>}
+          <button {...tabProps("trail")} onClick={showTrail}>
             Pipeline
           </button>
         </div>
       </SheetHeader>
-      <div className="flex min-h-0 flex-1 flex-col">{body}</div>
+      <div role="tabpanel" id={panelId} aria-labelledby={`${base}-${shown}`} className="flex min-h-0 flex-1 flex-col">
+        {body}
+      </div>
     </>
   );
 }

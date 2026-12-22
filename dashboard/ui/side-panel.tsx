@@ -7,7 +7,7 @@
  * It only looks: everything here comes from the frontier read the Backlog page
  * already polls (`useFrontier`), and every action is a link out.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   ArrowLeft,
   Ban,
@@ -45,12 +45,14 @@ import { Loading } from "./loading";
 import type { Read } from "./query-reads";
 import {
   closeTab,
+  focusAfterClose,
   matches,
   openTab,
   pullGroups,
   PULL_GROUP_WORD,
   restorePanel,
   shortAge,
+  tabKeyTarget,
   TICKET_GROUP_WORD,
   TICKET_GROUPS,
   ticketRows,
@@ -234,8 +236,26 @@ export function SidePanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [tab, open]);
 
+  const base = useId();
+  const panelId = `${base}-panel`;
+  const tabId = (each: PanelTab) => `${base}-${each.kind}${"number" in each ? `-${each.number}` : ""}`;
+  const tablist = useRef<HTMLDivElement>(null);
+  const launcherFirst = useRef<HTMLButtonElement>(null);
+  /** Whether the tab just closed held focus, which the browser drops with it. */
+  const closedFocused = useRef(false);
+
+  // Focus follows the shown tab only when it was on the tabs already: never out of a field, nor on mount.
+  useEffect(() => {
+    const lost = closedFocused.current;
+    closedFocused.current = false;
+    if (!lost && !tablist.current?.contains(document.activeElement)) return;
+    const target = focusAfterClose({ open: true, tabs: state.tabs, active: state.active });
+    if (target === "launcher") launcherFirst.current?.focus();
+    else tablist.current?.querySelectorAll<HTMLElement>('[role="tab"]')[target]?.focus();
+  }, [state.tabs, state.active]);
+
   let body: ReactNode;
-  if (tab === null) body = <Launcher open={open} />;
+  if (tab === null) body = <Launcher open={open} first={launcherFirst} />;
   // A PR tab reads its PR on its own: a failed or slow project read costs it only the list row.
   else if (tab.kind === "pull") {
     body = (
@@ -271,17 +291,28 @@ export function SidePanel({
   return (
     <aside aria-label="Side panel" className="flex h-full min-w-0 flex-col bg-background">
       <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
-        <div role="tablist" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+        <div ref={tablist} role="tablist" aria-label="Open tabs" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
           {state.tabs.map((each, index) => (
             <PanelTabButton
               key={`${each.kind}:${"number" in each ? each.number : ""}`}
+              id={tabId(each)}
+              panelId={panelId}
               tab={each}
               active={index === state.active}
               dot={each.kind === "pulls" && failing}
               pulls={pulls}
               tickets={tickets}
               onSelect={() => setState((current) => ({ ...current, active: index }))}
-              onClose={() => setState((current) => closeTab(current, index))}
+              onMove={(key) => {
+                const target = tabKeyTarget(key, index, state.tabs.length);
+                if (target === null) return false;
+                setState((current) => ({ ...current, active: target }));
+                return true;
+              }}
+              onClose={(wrapper) => {
+                closedFocused.current = wrapper?.contains(document.activeElement) ?? false;
+                setState((current) => closeTab(current, index));
+              }}
             />
           ))}
         </div>
@@ -316,7 +347,10 @@ export function SidePanel({
           </Button>
         </Tip>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div
+        className="flex min-h-0 flex-1 flex-col"
+        {...(tab !== null && { role: "tabpanel", id: panelId, "aria-labelledby": tabId(tab) })}
+      >
         {body}
       </div>
     </aside>
@@ -335,21 +369,29 @@ export function Kbd({ children }: { children: ReactNode }) {
 }
 
 function PanelTabButton({
+  id,
+  panelId,
   tab,
   active,
   dot,
   pulls,
   tickets,
   onSelect,
+  onMove,
   onClose,
 }: {
+  id: string;
+  panelId: string;
   tab: PanelTab;
   active: boolean;
   dot: boolean;
   pulls: PullRowView[] | null;
   tickets: TicketRow[] | null;
   onSelect: () => void;
-  onClose: () => void;
+  /** Move to the tab `key` names; false when it names none. */
+  onMove: (key: string) => boolean;
+  /** Close it; `wrapper` is the tab's element, to tell whether it holds focus. */
+  onClose: (wrapper: HTMLElement | null) => void;
 }) {
   let icon: ReactNode;
   let title: string;
@@ -371,57 +413,73 @@ function PanelTabButton({
   }
   return (
     <div
-      role="tab"
-      aria-selected={active}
-      tabIndex={0}
-      title={title}
-      onClick={onSelect}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onSelect();
-        }
-        if (event.key === "Delete" || event.key === "Backspace") {
-          event.preventDefault();
-          onClose();
-        }
+      role="presentation"
+      className="group/tab relative max-w-40 shrink-0"
+      // A middle press would focus the tab, out of the field the operator types in, before the click closes it.
+      onMouseDown={(event) => {
+        if (event.button === 1) event.preventDefault();
       }}
       onAuxClick={(event) => {
-        if (event.button === 1) onClose();
+        if (event.button === 1) onClose(event.currentTarget);
       }}
-      className={cn(
-        "group/tab flex h-7 max-w-40 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-transparent pr-2 pl-1 text-xs font-medium transition-colors outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
-        active
-          ? "border-border bg-background text-foreground shadow-xs dark:border-input dark:bg-input/30"
-          : "text-muted-foreground hover:bg-muted hover:text-foreground",
-      )}
     >
-      <span className="grid size-4 shrink-0 place-items-center">
-        <span className="grid place-items-center group-hover/tab:hidden">{icon}</span>
-        <button
-          type="button"
-          aria-label={`Close ${title}`}
-          className="hidden size-4 place-items-center rounded-sm text-muted-foreground transition-colors group-hover/tab:grid hover:bg-muted-foreground/15 hover:text-foreground"
-          onClick={(event) => {
-            event.stopPropagation();
-            onClose();
-          }}
-        >
-          <X className="size-3" />
-        </button>
-      </span>
-      <span className={cn("truncate", tab.kind === "ticket" || tab.kind === "pull" ? "font-mono" : "")}>{title}</span>
-      {dot && <span className="size-1.5 shrink-0 rounded-full bg-status-bad" aria-label="a PR is failing" />}
+      <button
+        type="button"
+        role="tab"
+        id={id}
+        aria-selected={active}
+        // One panel shows whichever tab is active, so only that tab controls it.
+        aria-controls={active ? panelId : undefined}
+        aria-keyshortcuts="Delete"
+        tabIndex={active ? 0 : -1}
+        title={title}
+        onClick={onSelect}
+        onKeyDown={(event) => {
+          // Alt+Left is the browser's Back, and the like.
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          // Backspace too: it is the key a Mac labels delete.
+          if (event.key === "Delete" || event.key === "Backspace") {
+            event.preventDefault();
+            // Focus moves to the next tab, so a held key would close them all.
+            if (!event.repeat) onClose(event.currentTarget.parentElement);
+          } else if (onMove(event.key)) event.preventDefault();
+        }}
+        className={cn(
+          "flex h-7 w-full max-w-40 cursor-pointer items-center gap-1 rounded-md border border-transparent pr-6 pl-1 text-xs font-medium transition-colors outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
+          active
+            ? "border-border bg-background text-foreground shadow-xs dark:border-input dark:bg-input/30"
+            : "text-muted-foreground group-hover/tab:bg-muted group-hover/tab:text-foreground",
+        )}
+      >
+        {/* Always drawn: a ticket and a PR on GitHub are both `#n`, and only the icon tells them apart. */}
+        <span className="grid size-4 shrink-0 place-items-center">{icon}</span>
+        <span className={cn("truncate", tab.kind === "ticket" || tab.kind === "pull" ? "font-mono" : "")}>{title}</span>
+        {dot && <span className="size-1.5 shrink-0 rounded-full bg-status-bad" aria-label="a PR is failing" />}
+      </button>
+      <button
+        type="button"
+        aria-label={`Close ${title}`}
+        tabIndex={active ? 0 : -1}
+        className={cn(
+          "absolute top-1/2 right-1 grid size-4 -translate-y-1/2 place-items-center rounded-sm text-muted-foreground transition-[color,background-color,opacity] outline-none hover:bg-muted-foreground/15 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+          // Faded, not removed, so it can still take focus.
+          !active &&
+            "pointer-events-none opacity-0 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100 group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+        )}
+        onClick={(event) => onClose(event.currentTarget.parentElement)}
+      >
+        <X className="size-3" />
+      </button>
     </div>
   );
 }
 
-function Launcher({ open }: { open: (tab: PanelTab) => void }) {
+function Launcher({ open, first }: { open: (tab: PanelTab) => void; first: Ref<HTMLButtonElement> }) {
   return (
     <div className="grid flex-1 place-items-center p-6">
       <div className="w-full max-w-60">
         <p className="mb-2 px-2.5 text-sm text-muted-foreground">Open a list</p>
-        <button type="button" onClick={() => open({ kind: "tickets" })} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
+        <button ref={first} type="button" onClick={() => open({ kind: "tickets" })} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
           <TrackerIcon className="size-3.5 text-muted-foreground" />
           {TRACKER_WORD[trackerKind()]}
         </button>
