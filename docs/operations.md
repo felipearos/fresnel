@@ -1337,6 +1337,20 @@ What is live:
   re-hands nor skips a report; the first poll of a store starts the cursor at
   "now", so nothing posted before the clerk started is filed.
 
+  **A store that cannot be used.** A store that is there but cannot be read (a
+  permission, an I/O error) is left as it is: the poll waits and tries again,
+  and the third failed poll in a row raises an alert. Restore access to the
+  file and the clerk goes on from the same cursor. A store that is not JSON or
+  is of another version is copied, byte for byte, to
+  `<loop>.json.unreadable-<time>` beside it before the clerk starts over at
+  "now", and one alert names the copy. If that copy cannot be made, nothing is
+  written and the poll waits, as above. After the alert, stop the loop, move
+  the cursor back to the last poll before it with
+  `bun ~/ralph/clerk/cursor.ts --since <the last poll's time>` in the loop's
+  worktree, and start the loop: the reports posted in between are read again.
+  Nothing is restored from the copy; it is there to be looked at, and can be
+  deleted afterwards.
+
   **Moving the cursor.** `bun ~/ralph/clerk/cursor.ts` (in the loop's
   worktree) prints it; `--now` moves it to now; `--since 2026-10-01` (or
   `--since 2026-10-01T09:30`, read in America/Santiago, or with a `Z`/`±HH:MM`

@@ -55,7 +55,7 @@
 import { spawnSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { writeInboxCommand } from "../loop/control-inbox";
 import { finishGate, gateMain, outcomeLine, realWorld, runGate, runnerWaitingLine, type GateDefinition, type GateWorld, type PollAnswer, type PollContext } from "../loop/gate-runner";
@@ -80,7 +80,7 @@ import { JIRA_TOKEN_ENV, JiraError, adfText, jiraClient, jqlString, parseJiraTok
 import { unclassified, validatePlan, type BatchReport, type Candidate, type Decision } from "./plan";
 import { advanceCursor, groupReports, permalink, settled, type Me, type Report } from "./reports";
 import { SLACK_TOKEN_ENV, SlackError, compareTs, msTs, slackClient, slackReader, type AuthIdentity, type SlackClient, type SlackFailure, type SlackMessage } from "./slack";
-import { clerkStorePath, markProcessed, recordDetermination, withClerkStore, type Batch, type ClerkStore, type Reopened } from "./store";
+import { clerkStorePath, markProcessed, recordDetermination, withClerkStore, type Batch, type ClerkStore, type Reopened, type SetAside } from "./store";
 import { WATCH_DAYS, watchThreads } from "./threads";
 import { clerkKpiStatePath, sendDueReport, type KpiDeps } from "./kpi";
 import { pullsCachePath, readPulls, type PullsRead } from "./pulls";
@@ -226,11 +226,15 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
     // The first poll of a store starts the clerk at "now": nothing posted
     // before it is filed. Recorded before Slack is asked anything, so a first
     // poll that fails still starts from the moment the clerk was started.
-    const started = await withClerkStore(deps.storePath, rules.channel, (store, problem) => {
-      if (store.cursor !== "") return null;
+    const { started, setAside } = await withClerkStore(deps.storePath, rules.channel, (store, problem) => {
+      const pending = store.setAside ?? null;
+      if (store.cursor !== "") return { started: null, setAside: pending };
       store.cursor = msTs(deps.now());
-      return `${problem === null ? "" : `${problem}; `}starting at ${store.cursor}: nothing posted before it is filed`;
+      return { started: `${problem === null ? "" : `${problem}; `}starting at ${store.cursor}: nothing posted before it is filed`, setAside: pending };
     });
+    // Whatever the cursor says: an operator who ran `clerk/cursor.ts` first
+    // had the store replaced by it, and has still to be told.
+    if (setAside !== null) await tellSetAside(deps, setAside);
     if (started !== null) return { verdict: { work: false, why: started }, cached: noCache() };
 
     const identity = await deps.slack.authTest();
@@ -338,6 +342,31 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
   }
 }
 
+/**
+ * Tell the operator, once, that an unusable store was replaced (#773). The
+ * alert goes before the field is cleared: a crash between the two repeats an
+ * alert, which the push dedupes on its occurrence, where the other order would
+ * lose it. One that throws is kept for the next poll and never fails this one.
+ */
+async function tellSetAside(deps: PollDeps, setAside: SetAside): Promise<void> {
+  try {
+    deps.alert({
+      occurrence: `clerk-store-set-aside:${basename(setAside.copy)}`,
+      subject: "The clerk's store could not be used, and the clerk started over",
+      body:
+        `${setAside.problem}. The file as it was is kept as ${setAside.copy}. ` +
+        "Reports posted since the last poll before this are not filed until they are read again: " +
+        "in the loop's worktree, run `bun \"$RALPH_HOME/clerk/cursor.ts\" --since <the last poll's time>`.",
+    });
+  } catch {
+    return;
+  }
+  await withClerkStore(deps.storePath, deps.rules.channel, (store) => {
+    // Only the one that was told: another may have been set aside since.
+    if (store.setAside?.copy === setAside.copy) delete store.setAside;
+  });
+}
+
 /** The code-context steps' view of a poll; null with the feature off. */
 function codeContextIo(deps: PollDeps, slack: SlackClient, scopes: readonly string[]): CodeContextIo | null {
   if (deps.rules.codeContext == null || deps.codeContext == null) return null;
@@ -399,7 +428,7 @@ function sweepBoard(rules: ClerkRules, jira: JiraClient): SweepBoard {
  */
 async function failedPoll(deps: PollDeps, cached: Cached, error: unknown): Promise<Polled> {
   if (!((error instanceof SlackError || error instanceof JiraError) && error.failure.kind === "denied")) {
-    await countFailure(deps, (error as Error).message);
+    await countFailure(deps, cached, (error as Error).message);
   }
   return caught(deps, cached, error);
 }
@@ -610,22 +639,31 @@ export const FAILURES_BEFORE_ALERT = 3;
 
 /**
  * Count one failed poll in the store, so a restarted gate keeps the count, and
- * raise the alert on the third in a row. Best-effort throughout: a count or an
- * alert that cannot be written must never replace the failure being reported.
+ * raise the alert on the third in a row. When the store itself is what fails,
+ * the count cannot be kept there, and this process's own streak stands in for
+ * it (#773): otherwise a store nobody can read would fail every poll unheard.
+ * Best-effort throughout: a count or an alert that cannot be written must never
+ * replace the failure being reported.
  */
-async function countFailure(deps: PollDeps, why: string): Promise<void> {
+async function countFailure(deps: PollDeps, cached: Cached, why: string): Promise<void> {
+  let failure: { count: number; batch: string | null };
   try {
-    const failure = await withClerkStore(deps.storePath, deps.rules.channel, (store) => {
+    failure = await withClerkStore(deps.storePath, deps.rules.channel, (store) => {
       store.failures = (store.failures ?? 0) + 1;
       return { count: store.failures, batch: store.batch?.id ?? null };
     });
-    if (failure.count === FAILURES_BEFORE_ALERT) {
-      deps.alert({
-        occurrence: `clerk-failing:${failure.batch ?? "poll"}`,
-        subject: `The clerk failed ${FAILURES_BEFORE_ALERT} polls in a row`,
-        body: `${why}${failure.batch === null ? "" : `. ${failure.batch} is kept and retried on every poll`}.`,
-      });
-    }
+  } catch {
+    failure = { count: cached.transientStreak + 1, batch: null };
+  }
+  if (failure.count !== FAILURES_BEFORE_ALERT) return;
+  // Apart from the count, so an alert that throws is not taken for a count
+  // that could not be kept, and raised again.
+  try {
+    deps.alert({
+      occurrence: `clerk-failing:${failure.batch ?? "poll"}`,
+      subject: `The clerk failed ${FAILURES_BEFORE_ALERT} polls in a row`,
+      body: `${why}${failure.batch === null ? "" : `. ${failure.batch} is kept and retried on every poll`}.`,
+    });
   } catch {}
 }
 
