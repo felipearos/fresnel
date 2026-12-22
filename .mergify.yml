@@ -25,5 +25,6 @@ queue_rules:
     merge_method: squash
     batch_size: 5
     batch_max_wait_time: 30 s
-    # Longer than the job's own 30 min limit: a runner can take a while to start.
+    # A batch takes about 5 min, and its longest job may take 20; the rest is for
+    # the wait for runners when the loops have many pull requests building.
     checks_timeout: 45 min

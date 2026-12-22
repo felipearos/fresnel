@@ -24,11 +24,14 @@ and commit messages refer to the private repository this public one replaced on
 | Render a prompt | `bun models/models.ts --render-prompt prompts/prompt.md` | run from a project worktree |
 
 CI is GitHub Actions (`.github/workflows/ci.yml`, required check `test`):
-typecheck, lint and test on a GitHub-hosted runner, through
-`.buildkite/test.sh`. A branch runs only the tests its change can reach
+on GitHub-hosted runners, through `.buildkite/test.sh`: a `plan` job, then
+typecheck with lint and the suite in four shards of about equal time
+(`test-support/test-shards.ts`), all at once; `test` is the last job and passes
+only when every other did. A branch runs only the tests its change can reach
 (`ci/test-scope.ts`: `vitest related` plus tests that name a changed file,
 or everything when a script, prompt or config changes); `main` and the merge
-queue run the full suite, so `main` runs it once more after each merge. The
+queue run the full suite, and `main` skips a tree the queue has just passed
+(`ci/green-run.sh`). The
 loops still run the `test` gate on their own host, so the suite must pass on a
 loaded machine. The Buildkite pipeline
 (`.buildkite/pipeline.yml`, agent in `ops/buildkite`) is the fallback.
@@ -98,7 +101,8 @@ folder by what it does; tests sit beside their sources.
   reading and verdict, which the CI wait, the backoff, the park probe and the host lease ask,
   #604, #607; `check-table.test.ts` pins that no second table is added), `pr-wait.ts`, `merge-wait.ts`,
   `ci-queue.ts`, `ci-cancelled.ts` (a cancelled build is not a red one), `base-red.ts`,
-  and this repository's own CI helpers: `test-scope.ts` and `typecheck.sh`.
+  and this repository's own CI helpers: `test-scope.ts`, `green-run.sh` (whether
+  a run already passed the full suite on this tree) and `typecheck.sh`.
 - `review/` — the review stages' helpers: `local-review.ts`,
   `review-threads.ts`, `findings.ts`, `issue-spec.ts`, `ui-shots.ts`.
 - `runners/` — what runs a model: `delegate.sh`, `codex-executor.sh`,
@@ -170,7 +174,8 @@ folder by what it does; tests sit beside their sources.
   says how to build and deploy it).
   `lineup/` is the lineup editor for `models/models.json`.
 - `test-support/` — the suite's shared setup: `test-timeouts.ts`
-  (`subprocessSuite`), `test-workers.ts`, the temp-dir and logs guards,
+  (`subprocessSuite`), `test-workers.ts`, `test-shards.ts` (which files each
+  CI shard runs), the temp-dir and logs guards,
   `test-ralph-fixture.ts` (the scratch worktree the `ralph-*.test.ts` suites
   drive `ralph.sh` against), `fake-gate-bin.ts` (fake `gh`, `bun` and `git`
   a frontier gate polls through in the gate contract suites);

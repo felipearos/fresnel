@@ -164,8 +164,13 @@ function testStepFixture(failing = "") {
   );
   chmodSync(join(bin, "bun"), 0o755);
   copyFileSync(TEST_STEP, join(fx.repo, ".buildkite", "test.sh"));
-  const step = (branch: string) => {
+  // On GitHub Actions this suite itself runs inside one part of the work: its
+  // variables must not reach the script under test.
+  const whole = { FRESNEL_CI_PART: "", FRESNEL_CI_SHARD: "" };
+  const step = (branch: string, part: NodeJS.ProcessEnv = {}) => {
     const out = fx.run(["bash", ".buildkite/test.sh"], {
+      ...whole,
+      ...part,
       PATH: `${bin}:${process.env.PATH}`,
       BUILDKITE_BRANCH: branch,
       FRESNEL_CI_LOCK: join(fx.repo, "..", "suite.lock"),
@@ -180,6 +185,7 @@ function testStepFixture(failing = "") {
   const redRebuild = () => {
     writeFileSync(join(bin, "bun"), readFileSync(join(bin, "bun"), "utf8").replace('[ "$*" = "" ]', '[ "$*" = "run test" ]'));
     return fx.run(["bash", ".buildkite/test.sh"], {
+      ...whole,
       PATH: `${bin}:${process.env.PATH}`,
       BUILDKITE_BRANCH: "main",
       BUILDKITE_REBUILT_FROM_BUILD_ID: "0191-abc",
@@ -217,6 +223,33 @@ describe(".buildkite/test.sh and the trees it has passed", () => {
     expect(isGreen()).toBe(false);
     // And so the next build of it runs everything again.
     expect(step("main").ran).toContain("run test");
+  });
+});
+
+describe(".buildkite/test.sh split over GitHub Actions' jobs", () => {
+  it("runs typecheck and lint alone, or one shard of the suite alone, and marks nothing", () => {
+    const { step, isGreen } = testStepFixture();
+    const check = step("main", { FRESNEL_CI_PART: "check" });
+    expect(check.status).toBe(0);
+    expect(check.ran).toEqual(["install --frozen-lockfile", "run typecheck", "run lint"]);
+
+    const suite = step("main", { FRESNEL_CI_PART: "suite", FRESNEL_CI_SHARD: "2/4" });
+    expect(suite.status).toBe(0);
+    expect(suite.ran).toEqual(["install --frozen-lockfile", "run test --shard=2/4"]);
+    expect(isGreen()).toBe(false);
+  });
+
+  it("fails the job of the part that failed", () => {
+    expect(testStepFixture("run lint").step("main", { FRESNEL_CI_PART: "check" }).status).not.toBe(0);
+    const shard = { FRESNEL_CI_PART: "suite", FRESNEL_CI_SHARD: "1/4" };
+    expect(testStepFixture("run test --shard=1/4").step("main", shard).status).not.toBe(0);
+  });
+
+  it("refuses a part it does not know, instead of passing with nothing run", () => {
+    const { step } = testStepFixture();
+    const out = step("main", { FRESNEL_CI_PART: "tests" });
+    expect(out.status).toBe(2);
+    expect(out.ran).toEqual([]);
   });
 });
 

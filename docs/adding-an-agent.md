@@ -8,7 +8,7 @@ until the first start.
 The examples use Loggd's values: repo `felipearos/loggd`, base branch `main`,
 main checkout `/home/faros/loggd`, loop worktrees under
 `/home/faros/.local/share/ralph/workspaces/loggd/<name>-loop`, harness checkout at
-`/home/faros/Projects/Personal/ralph` (`RALPH_HOME`; `~/ralph`, the path the
+`/home/faros/Projects/Personal/fresnel` (`RALPH_HOME`; `~/ralph`, the path the
 commands below use, is a symlink to it since the checkout moved there on
 2026-11-17). Replace
 `testo` with the new name throughout.

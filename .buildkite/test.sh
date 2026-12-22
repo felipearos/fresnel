@@ -6,7 +6,19 @@
 # main and the merge queue run the full suite, decided here and not by the
 # selector, so a change to the selector cannot narrow the gate that tests it.
 # Any other branch runs what ci/test-scope.ts says its change can reach.
+#
+# On GitHub Actions the work is split over jobs, each its own call of this
+# script (Buildkite and a run by hand set neither, and do it all here):
+#   FRESNEL_CI_PART   `check` for typecheck and lint, `suite` for the tests
+#   FRESNEL_CI_SHARD  `<n>/<count>`: which part of the tests
+#                     (test-support/test-shards.ts). The scope is worked out
+#                     in every shard, from the same two commits.
 set -euo pipefail
+
+part="${FRESNEL_CI_PART:-all}"
+case "$part" in all | check | suite) ;; *) echo "FRESNEL_CI_PART is '$part', not check or suite" >&2; exit 2 ;; esac
+shard=()
+if [ -n "${FRESNEL_CI_SHARD:-}" ]; then shard=("--shard=$FRESNEL_CI_SHARD"); fi
 
 # One suite at a time on this host, whatever Buildkite dispatches. The step's
 # concurrency group should already ensure it, but with two agents Buildkite
@@ -35,14 +47,19 @@ trap 'status=$?; [ "$status" -eq 0 ] || .buildkite/green-tree.sh forget 9>&- 2>/
 
 # Typecheck, lint and every test passed: the next build of this tree skips.
 # A mark that cannot be written costs that build a run, not this one its result.
+# A part of the work proves nothing about the tree, so it leaves no mark.
 full_suite() {
-  bun run test 9>&-
+  bun run test ${shard[@]+"${shard[@]}"} 9>&-
+  if [ "$part" != all ] || [ "${#shard[@]}" -gt 0 ]; then return 0; fi
   .buildkite/green-tree.sh mark 9>&- || echo "could not record this tree as green; the next build of it runs" >&2
 }
 
 bun install --frozen-lockfile 9>&-
-bun run typecheck 9>&-
-bun run lint 9>&-
+if [ "$part" != suite ]; then
+  bun run typecheck 9>&-
+  bun run lint 9>&-
+fi
+if [ "$part" = check ]; then exit 0; fi
 
 case "${BUILDKITE_BRANCH:-}" in
   main | mergify/merge-queue/*)
@@ -64,7 +81,12 @@ if [ "${scope[0]}" = "full" ]; then
 elif [ "${scope[0]}" = "affected" ] && [ "${#scope[@]}" -gt 1 ]; then
   echo "--- affected tests since ${base:0:8}: $(( ${#scope[@]} - 1 )) paths, then what imports them"
   printf '  %s\n' "${scope[@]:1}"
-  bun x vitest related --run "${scope[@]:1}" 9>&-
+  if [ "${#shard[@]}" -gt 0 ]; then
+    # A small change can leave a shard with no test of its own.
+    bun x vitest related --run "${shard[@]}" --passWithNoTests "${scope[@]:1}" 9>&-
+  else
+    bun x vitest related --run "${scope[@]:1}" 9>&-
+  fi
 else
   echo "ci/test-scope.ts printed no scope: $out" >&2
   exit 1

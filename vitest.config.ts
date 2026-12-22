@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 
+import { ShardSequencer } from './test-support/test-shards';
 import { hostTestWorkers } from './test-support/test-workers';
 
 export default defineConfig({
@@ -24,5 +25,8 @@ export default defineConfig({
     // here: suites that spawn processes raise their own, with a reason
     // (test-timeouts.ts).
     maxWorkers: hostTestWorkers(),
+    // CI runs the suite in `--shard`s; this evens them out by how long the
+    // files take. Without `--shard` it is Vitest's own order.
+    sequence: { sequencer: ShardSequencer },
   },
 });

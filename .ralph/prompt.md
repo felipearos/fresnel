@@ -49,7 +49,7 @@ of these, and say which in the comment:
 - the operator's accounts or secrets: Vercel, Supabase, Doppler, Slack, Jira,
   a GitHub App, or a Buildkite token;
 - host state outside the repository: systemd user units, the harness deploy
-  (`~/Projects/Personal/ralph`, formerly `~/ralph`), its `jav.json`, the
+  (`~/Projects/Personal/fresnel`, formerly `~/ralph`), its `jav.json`, the
   self-hosted runner, or restarting live loops;
 - an edit to another project's files, including `fixtures/loggd/.ralph`, which
   mirrors loggd's `origin/main` and is refreshed with `bun fixtures/sync-fixtures.ts`
