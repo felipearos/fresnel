@@ -179,9 +179,12 @@ export function nextSlot(fields: CronFields, timezone: string, after: Date): Dat
   while (at <= end) {
     const clock = wallClock(at, timezone);
     if (!dayMatches(fields, clock)) {
-      // To the next local midnight; a DST day may be 23 or 25 hours, and the
-      // walk re-reads the clock after the jump, so landing early is harmless.
-      at += ((23 - clock.hour) * 60 + (60 - clock.minute)) * MINUTE;
+      // Towards the next local midnight, never past it: landing early is
+      // harmless, landing late loses the slots before it. The clocks may still
+      // go forward today, by an hour or (Antarctica/Troll) two, so jump all but
+      // the last two hours and take those one at a time, reading the clock again.
+      const toMidnight = (23 - clock.hour) * 60 + (60 - clock.minute);
+      at += Math.max(toMidnight - 120, 60 - clock.minute) * MINUTE;
       continue;
     }
     if (!fields.hours.has(clock.hour)) {

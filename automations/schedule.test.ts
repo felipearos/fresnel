@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { cronProblem, isTimezone, latestSlotBetween, nextSlot, parseCron } from "./schedule";
 
@@ -78,6 +78,73 @@ describe("DST", () => {
     expect(first?.toISOString()).toBe("2026-11-01T05:30:00.000Z");
     const second = nextSlot(fields, "America/New_York", first!);
     expect(second?.toISOString()).toBe("2026-11-02T06:30:00.000Z");
+  });
+
+  it.each([
+    ["30 0 * * 1-5", "America/New_York", "2027-03-12T12:00:00Z", "2027-03-15T04:30:00.000Z"],
+    ["0 0 * * 1", "Europe/Madrid", "2027-03-23T12:00:00Z", "2027-03-28T22:00:00.000Z"],
+    ["0 0 1 * *", "Europe/Madrid", "2024-03-02T12:00:00Z", "2024-03-31T22:00:00.000Z"],
+    // Nuuk goes from 23:00 straight to 00:00, so its short day ends an hour early.
+    ["0 0 * * 0", "America/Nuuk", "2027-03-26T12:00:00Z", "2027-03-28T01:00:00.000Z"],
+    // Troll goes forward two hours at once, a 22-hour day.
+    ["0 0 * * 1", "Antarctica/Troll", "2027-03-26T12:00:00Z", "2027-03-28T22:00:00.000Z"],
+  ])("keeps the first hour after a short day: %s in %s", (expression, timezone, after, expected) => {
+    expect(nextSlot(parseCron(expression), timezone, new Date(after))?.toISOString()).toBe(expected);
+  });
+
+  it("counts every local midnight of a week that springs forward once", () => {
+    // Madrid loses an hour on Sunday 2027-03-28; midnights of the 25th to the 31st.
+    const { slot, total } = latestSlotBetween(
+      parseCron("0 0 * * *"),
+      "Europe/Madrid",
+      new Date("2027-03-24T12:00:00Z"),
+      new Date("2027-03-31T12:00:00Z"),
+    );
+    expect(total).toBe(7);
+    expect(slot?.toISOString()).toBe("2027-03-30T22:00:00.000Z");
+  });
+
+  it("counts the midnight after a spring-forward day for a schedule that skips days", () => {
+    const { slot, total } = latestSlotBetween(
+      parseCron("0 0 * * 1"),
+      "Europe/Madrid",
+      new Date("2027-03-24T12:00:00Z"),
+      new Date("2027-03-31T12:00:00Z"),
+    );
+    expect(total).toBe(1);
+    expect(slot?.toISOString()).toBe("2027-03-28T22:00:00.000Z");
+  });
+
+  it.each([
+    // Santiago springs forward at midnight: Sunday 2026-09-06 has no 00:00 to run at.
+    ["0 0 * * *", TZ, "2026-09-05T12:00:00Z", "2026-09-07T03:00:00.000Z"],
+    ["30 0 * * 0", TZ, "2026-09-05T12:00:00Z", "2026-09-13T03:30:00.000Z"],
+    ["0 0 * * 1", TZ, "2026-09-05T12:00:00Z", "2026-09-07T03:00:00.000Z"],
+    // It falls back at midnight too: Saturday 2026-04-04 reads 23:00 twice.
+    ["0 0 * * 0", TZ, "2026-04-03T12:00:00Z", "2026-04-05T04:00:00.000Z"],
+    ["30 23 * * 6", TZ, "2026-04-03T12:00:00Z", "2026-04-05T02:30:00.000Z"],
+    ["30 23 * * 6", TZ, "2026-04-05T02:30:00Z", "2026-04-12T03:30:00.000Z"],
+    // New York's 25-hour Sunday, 2026-11-01.
+    ["0 0 * * 1", "America/New_York", "2026-10-31T12:00:00Z", "2026-11-02T05:00:00.000Z"],
+    ["30 0 * * 1-5", "America/New_York", "2026-10-30T12:00:00Z", "2026-11-02T05:30:00.000Z"],
+  ])("handles a change at midnight and a 25-hour day: %s in %s after %s", (expression, timezone, after, expected) => {
+    expect(nextSlot(parseCron(expression), timezone, new Date(after))?.toISOString()).toBe(expected);
+  });
+
+  it("answers a yearly schedule and one that never fires in a few thousand clock reads", () => {
+    const reads = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+    try {
+      const from = new Date("2026-03-01T00:00:00Z");
+      expect(nextSlot(parseCron("0 0 1 1 *"), "America/New_York", from)?.toISOString()).toBe("2027-01-01T05:00:00.000Z");
+      expect(reads.mock.calls.length).toBeGreaterThan(0);
+      expect(reads.mock.calls.length).toBeLessThan(1500);
+      reads.mockClear();
+      expect(nextSlot(parseCron("0 0 30 2 *"), "America/New_York", from)).toBeNull();
+      // Three reads a day over the four-year horizon, with room to spare.
+      expect(reads.mock.calls.length).toBeLessThan(5000);
+    } finally {
+      reads.mockRestore();
+    }
   });
 
   it("reads */1 in a day field as unrestricted, not as either-day", () => {
