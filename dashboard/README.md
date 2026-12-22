@@ -3040,6 +3040,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `.kind === "Aborted"` check (or `case "Aborted":`), on hand-written
   empty-answer wording in a string, template or JSX text, and on any use of
   `EMPTY_ANSWER`, each proven by a fixture.
+- `card-link-guard.test.ts` — pins that no control sits inside a link (#617):
+  it fails on any `ui/**/*.tsx` link with a button or another link among its
+  descendants, and on a loop card inside a live region of `ui/app.tsx`. Use
+  `LinkCard` from `ui/link-card.tsx`, which keeps the controls beside the
+  link. A control drawn by another component inside the link is not seen.
 - `field-error-guard.test.ts` — pins that a field marked invalid says why
   (#644): it fails on any `ui/**/*.tsx` element with `aria-invalid` and no
   `aria-describedby`. Give the error (or the hint it replaces) an id and name

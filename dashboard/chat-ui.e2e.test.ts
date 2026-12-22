@@ -18,7 +18,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 
 import { findChromium } from "./e2e-chromium";
 import { bunPath } from "./fixtures";
@@ -68,6 +68,10 @@ async function openPage(width: number, height: number, path = "/"): Promise<Page
   return page;
 }
 
+/** A loop's card on the Agents page: the card is not a link, it holds one. */
+const loopCard = (page: Page, loop: string): Locator =>
+  page.locator("main [data-link-card]", { has: page.locator(`a[href$="/loops/${loop}"]`) });
+
 async function shot(page: Page, name: string): Promise<void> {
   if (SHOTS === null) return;
   mkdirSync(SHOTS, { recursive: true });
@@ -87,12 +91,12 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
 
   it("is usable at 375 px: Talk on the halted card, a turn and its reply, nothing wider than the screen", async () => {
     const page = await openPage(375, 812);
-    const talk = page.locator('a[href$="/loops/remo"] [data-talk]');
+    const talk = loopCard(page, "remo").locator("[data-talk]");
     await talk.waitFor();
     await talk.click();
     const panel = page.locator("[data-chat-panel]");
     await panel.waitFor();
-    // The card's link did not navigate: the click stayed on the button.
+    // The card did not navigate: the click stayed on the button.
     expect(new URL(page.url()).pathname).not.toContain("/loops/");
     await expect.poll(() => panel.locator("[data-chat-source]").innerText()).toMatch(/^Remembers its last run · Oct 7, 10:50 UTC/);
     // Before the first message: what it will carry, and a question to send with one press.
@@ -116,9 +120,28 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
     await page.context().close();
   });
 
+  // Before the tests that set remo running again: only a halted card offers the chat.
+  it("opens the chat from a card with the keyboard, and the loop's menu with a right click, without navigating", async () => {
+    const page = await openPage(1440, 900, "/p/preview/");
+    const card = loopCard(page, "remo");
+    await card.locator("[data-talk]").focus();
+    await page.keyboard.press("Enter");
+    await page.locator("[data-chat-panel]").waitFor();
+    // The sheet hears Escape once it has taken the focus.
+    await page.locator("[data-chat-panel]:focus-within").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator("[data-chat-panel]").waitFor({ state: "detached" });
+
+    const box = (await card.boundingBox())!;
+    await card.click({ button: "right", position: { x: box.width - 6, y: box.height - 6 } });
+    await page.getByRole("menu", { name: "remo actions" }).waitFor();
+    expect(new URL(page.url()).pathname).toBe("/p/preview/");
+    await page.context().close();
+  });
+
   it("drafts, edits and confirms a handback from a halted loop's card, and shows every step", async () => {
     const page = await openPage(1440, 900);
-    await page.locator('a[href$="/loops/remo"] [data-talk]').click();
+    await loopCard(page, "remo").locator("[data-talk]").click();
     const panel = page.locator("[data-chat-panel]");
     await panel.getByLabel("Message").fill("why are you blocked?");
     await panel.getByRole("button", { name: "Send" }).click();
@@ -224,6 +247,71 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
     await page.waitForURL(/\/p\/preview\/loops\/rafa$/);
     await expect.poll(() => page.locator("h1").first().innerText()).toBe("rafa");
     expect(await page.evaluate(() => (window as unknown as { __marker?: string }).__marker)).toBe("kept");
+    await page.context().close();
+  });
+
+  it("names a loop card's link after the loop, with no control in it and no live region around it", async () => {
+    const page = await openPage(1440, 900, "/p/preview/");
+    const card = loopCard(page, "remo");
+    await card.waitFor();
+    // By role and exact name: the link used to be named by the whole card's text.
+    expect(await card.getByRole("link", { name: "remo", exact: true }).count()).toBe(1);
+    expect(await page.locator("a :is(a, button)").count()).toBe(0);
+    expect(await page.locator('[aria-live] a[href*="/loops/"], [role="status"] a[href*="/loops/"]').count()).toBe(0);
+    await page.context().close();
+  });
+
+  it("opens the loop from the card's empty space, from a hover hint on it and with Enter, and lights the card's ring", async () => {
+    const page = await openPage(1440, 900, "/p/preview/");
+    const card = loopCard(page, "remo");
+    const opened = async (): Promise<void> => {
+      await page.waitForURL(/\/p\/preview\/loops\/remo$/);
+      await page.goBack();
+      await card.waitFor();
+    };
+    await card.waitFor();
+    // The bottom-right corner holds no text: only the stretched link is there.
+    const box = (await card.boundingBox())!;
+    await card.click({ position: { x: box.width - 6, y: box.height - 6 } });
+    await opened();
+
+    // A hint sits above the link, so it opens on hover, and its click still opens the loop.
+    const hint = card.locator('[data-slot="tooltip-trigger"]').first();
+    await hint.hover();
+    await page.getByRole("tooltip").first().waitFor();
+    await hint.click();
+    await opened();
+
+    const link = card.getByRole("link", { name: "remo", exact: true });
+    // The tab stop before the link is the card's actions menu.
+    await page.locator("main").getByLabel("remo actions").focus();
+    await page.keyboard.press("Tab");
+    expect(await link.evaluate((node) => node === document.activeElement)).toBe(true);
+    expect(await card.evaluate((node) => getComputedStyle(node).boxShadow)).toContain("3px");
+    await page.keyboard.press("Enter");
+    await opened();
+    await page.context().close();
+  });
+
+  it("opens a new tab on a modified or middle click anywhere on the card, and leaves the page where it is", async () => {
+    const page = await openPage(1440, 900, "/p/preview/");
+    const card = loopCard(page, "remo");
+    await card.waitFor();
+    const box = (await card.boundingBox())!;
+    const corner = { x: box.width - 6, y: box.height - 6 };
+    const hint = card.locator('[data-slot="tooltip-trigger"]').first();
+    for (const press of [
+      () => card.click({ position: corner, modifiers: ["ControlOrMeta"] }),
+      () => card.click({ position: corner, button: "middle" }),
+      () => hint.click({ modifiers: ["ControlOrMeta"] }),
+      () => hint.click({ button: "middle" }),
+    ]) {
+      const [tab] = await Promise.all([page.context().waitForEvent("page"), press()]);
+      await tab.waitForURL(/\/loops\/remo$/);
+      await tab.close();
+    }
+    expect(new URL(page.url()).pathname).toBe("/p/preview/");
+    expect(page.context().pages()).toHaveLength(1);
     await page.context().close();
   });
 
