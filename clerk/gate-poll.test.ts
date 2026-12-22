@@ -7,9 +7,9 @@
  * I/O is the real Slack, so `runOnce` — exactly what `--once` prints and exits
  * with — is called with the fake wired in instead.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { CLERK_DEFAULTS, type ClerkRules } from "../loop/project-config";
@@ -507,5 +507,149 @@ describe("candidates from the Jira intake board (felipearos/ralph#447)", () => {
     const held = await intakeRig({ ...INTAKE, mode: "live" });
     expect((await poll(held.deps(12), noCache())).verdict.work).toBe(true);
     expect(held.stops).toEqual([]);
+  });
+});
+
+describe("a store that cannot be used (#773)", () => {
+  type Alert = Parameters<PollDeps["alert"]>[0];
+  /** `r`'s deps, with every alert kept. */
+  const alerting = (r: Rig) => {
+    const alerts: Alert[] = [];
+    return { alerts, deps: (minutes: number, storePath = r.storePath): PollDeps => ({ ...r.deps(minutes), storePath, alert: (alert) => void alerts.push(alert) }) };
+  };
+  const copiesOf = (storePath: string): string[] => readdirSync(dirname(storePath)).filter((name) => name.includes(".unusable-"));
+
+  // Root reads a file whatever its mode.
+  it.skipIf(process.getuid?.() === 0)("waits while a healthy store cannot be read, then goes on from the same cursor", async () => {
+    const r = await rig();
+    const { alerts, deps } = alerting(r);
+    r.slack.post({ ts: after(T0, 1), user: "U0ANA", text: "uno" });
+    expect((await poll(deps(12), noCache())).verdict.work).toBe(true);
+    const [id] = await applyBatch(r);
+    await poll(deps(13), noCache());
+    const before = readFileSync(r.storePath);
+    const { cursor } = readClerkStore(r.storePath, CHANNEL).store;
+    expect(cursor).toBe(id);
+    r.slack.post({ ts: after(T0, 14), user: "U0BETO", text: "dos" });
+    chmodSync(r.storePath, 0o000);
+    try {
+      const { lines, code } = await runOnce(deps(30));
+      expect(code).toBe(1);
+      expect(lines.at(-1)).toContain("nothing to do");
+      const polled = await poll(deps(30), noCache());
+      expect(polled.verdict.why).toContain("cannot be read");
+      expect(polled.verdict.waitSeconds).toBeGreaterThan(0);
+    } finally {
+      chmodSync(r.storePath, 0o644);
+    }
+    expect(readFileSync(r.storePath)).toEqual(before);
+    expect(copiesOf(r.storePath)).toEqual([]);
+    expect(readClerkStore(r.storePath, CHANNEL).store.cursor).toBe(cursor);
+    // The report posted meanwhile is handed over, and the processed one is not.
+    expect((await poll(deps(31), noCache())).verdict.work).toBe(true);
+    expect(batchOf(r)!.reports.map((report) => report.author)).toEqual(["U0BETO"]);
+    expect(alerts).toEqual([]);
+  });
+
+  it.each([
+    ["is truncated", (whole: string) => whole.slice(0, whole.length / 2), "is not JSON"],
+    ["is of another version", (whole: string) => JSON.stringify({ ...JSON.parse(whole), version: 2 }), "is of another version"],
+  ])("keeps a store that %s, starts over at now and says so once", async (_name, spoil, why) => {
+    const r = await rig();
+    const { alerts, deps } = alerting(r);
+    const spoiled = spoil(readFileSync(r.storePath, "utf8"));
+    writeFileSync(r.storePath, spoiled);
+    const first = await poll(deps(30), noCache());
+    expect(first.verdict.work).toBe(false);
+    expect(first.verdict.why).toContain(why);
+    expect(first.verdict.why).toContain(`starting at ${msTs(at(30))}`);
+    for (const minute of [31, 32, 33]) await poll(deps(minute), noCache());
+    const copies = copiesOf(r.storePath);
+    expect(copies).toHaveLength(1);
+    expect(readFileSync(join(dirname(r.storePath), copies[0]!), "utf8")).toBe(spoiled);
+    const { store } = readClerkStore(r.storePath, CHANNEL);
+    expect(store.cursor).toBe(msTs(at(30)));
+    expect(store.setAside).toBeUndefined();
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.occurrence).toContain(copies[0]!);
+    expect(alerts[0]!.body).toContain(copies[0]!);
+    expect(alerts[0]!.body).toContain(why);
+    // The old store's own cursor: a report still settling at the last poll is older than that poll.
+    expect(alerts[0]!.body).toContain(`--since ${new Date(at(0)).toISOString()}`);
+  });
+
+  it("waits, with the store as it was, when the copy cannot be made", async () => {
+    const r = await rig();
+    const { alerts, deps } = alerting(r);
+    // Room in a 255-byte name for `.lock` and `.<pid>.tmp`, and not for the copy's suffix.
+    const storePath = join(dirname(r.storePath), `${"c".repeat(230)}.json`);
+    writeFileSync(storePath, "{");
+    const polled = await poll(deps(30, storePath), noCache());
+    expect(polled.verdict.work).toBe(false);
+    expect(polled.verdict.why).toContain("ENAMETOOLONG");
+    expect(polled.verdict.waitSeconds).toBeGreaterThan(0);
+    expect(readFileSync(storePath, "utf8")).toBe("{");
+    expect(readdirSync(dirname(storePath)).sort()).toEqual([basename(storePath), basename(r.storePath)].sort());
+    expect(alerts).toEqual([]);
+  });
+
+  it("starts without an alert when there is no store yet", async () => {
+    const r = await rig();
+    const { alerts, deps } = alerting(r);
+    rmSync(r.storePath);
+    expect((await poll(deps(30), noCache())).verdict.why).toBe(`starting at ${msTs(at(30))}: nothing posted before it is filed`);
+    await poll(deps(31), noCache());
+    expect(alerts).toEqual([]);
+    expect(copiesOf(r.storePath)).toEqual([]);
+  });
+
+  it.each([["is sent", false], ["throws", true]])("raises the failing alert from the third poll of an unreadable store, as one occurrence, when the alert %s", async (_name, throws) => {
+    const r = await rig();
+    const { alerts, deps } = alerting(r);
+    // A directory in its place: unreadable for root too.
+    rmSync(r.storePath);
+    mkdirSync(r.storePath);
+    const raised: number[] = [];
+    let cached: Cached = noCache();
+    for (let index = 1; index <= 5; index++) {
+      const { alert, ...rest } = deps(30 + index);
+      const polled = await poll({ ...rest, alert: (sent) => { alert(sent); raised.push(index); if (throws) throw new Error("no feed"); } }, cached);
+      expect(polled.verdict.waitSeconds).toBe(backoffSeconds(300, index));
+      cached = polled.cached;
+    }
+    expect(raised).toEqual([3, 4, 5]);
+    // Not `clerk-failing:poll`: an outage alerted earlier in the run would dedupe it away.
+    expect(new Set(alerts.map((alert) => alert.occurrence))).toEqual(new Set(["clerk-failing:store"]));
+    expect(alerts[0]).toMatchObject({ subject: "The clerk failed 3 polls in a row" });
+    expect(alerts[0]!.body).toContain("cannot be read");
+  });
+
+  it("raises the failing alert once when the store is fine and the alert itself throws", async () => {
+    const r = await rig();
+    let raised = 0;
+    let cached: Cached = noCache();
+    for (let index = 0; index < 5; index++) {
+      r.slack.fail("auth.test", { status: 503 });
+      cached = (await poll({ ...r.deps(5), alert: () => { raised += 1; throw new Error("no feed"); } }, cached)).cached;
+    }
+    expect(raised).toBe(1);
+  });
+
+  it("still tells the operator who moved the cursor before the first poll", async () => {
+    const r = await rig();
+    const { alerts, deps } = alerting(r);
+    writeFileSync(r.storePath, "{");
+    // What `clerk/cursor.ts --since` does: the store is replaced under its hands.
+    await withClerkStore(r.storePath, CHANNEL, (store) => {
+      store.cursor = T0;
+    });
+    r.slack.post({ ts: after(T0, 1), user: "U0ANA", text: "uno" });
+    // An alert that throws fails nothing, and is raised again on the next poll.
+    expect((await poll({ ...deps(20), alert: () => { throw new Error("no feed"); } }, noCache())).verdict.work).toBe(true);
+    for (const minute of [21, 22, 23]) await poll(deps(minute), noCache());
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.body).toContain(copiesOf(r.storePath)[0]!);
+    // The store was cut before its cursor, so the alert asks for a time instead of guessing one.
+    expect(alerts[0]!.body).toContain("--since <date or date-time>");
   });
 });

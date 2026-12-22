@@ -11,11 +11,15 @@
  * restart from re-reading the channel's whole history, and the processed map
  * is what keeps a report from being handed over twice. A lost store is still
  * not a duplicate ticket — before every create the apply asks Jira for the
- * report's permalink — but it is a re-read, so an unreadable file is reported
- * rather than silently replaced: the gate starts from "now" and says so.
+ * report's permalink — but it is a re-read, so no store is ever replaced
+ * without a trace (#773). One that cannot be read (a permission, an I/O error)
+ * is left alone and the read throws: it may be whole, and the next poll tries
+ * again. One that was read but is not a store (not JSON, or of another
+ * version) is copied beside itself first; then the clerk starts from "now",
+ * and `setAside` keeps what the operator has still to be told.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { emptyShadow, type Progress, type ShadowRecord } from "./apply";
@@ -173,6 +177,22 @@ export interface ClerkStore {
    * the feature off.
    */
   codeContext?: CodeContextQueue;
+  /**
+   * The unusable store this one replaced, until the gate has told the operator
+   * (#773). Kept here rather than told on the spot, because whichever process
+   * opens the store first replaces it, and only the gate can raise an alert.
+   */
+  setAside?: SetAside;
+}
+
+export interface SetAside {
+  /** Where the unusable store was copied to, byte for byte. */
+  copy: string;
+  /** Why it could not be used. */
+  problem: string;
+  /** Where the unusable store had read to, when its text still says: reports from there on may be unfiled. */
+  cursor?: string;
+  at: string;
 }
 
 export interface CodeContextQueue {
@@ -370,7 +390,12 @@ export function clerkStorePath(loop: string, cwd = process.cwd()): string {
   return common ? join(common, clerkStoreRelativePath(loop)) : join(resolve(cwd), ".ralph-clerk", `${loop}.json`);
 }
 
-export type StoreRead = { store: ClerkStore; problem: string | null };
+export interface StoreRead {
+  store: ClerkStore;
+  problem: string | null;
+  /** The file was read but is no store of this version: writing over it would lose what it holds. */
+  unusable?: { raw: string };
+}
 
 /**
  * What a store written for another channel hands on to `channel`'s.
@@ -407,29 +432,35 @@ function movedChannel(previous: Partial<ClerkStore>, channel: string): ClerkStor
     ...(previous.confirmed === undefined ? {} : { confirmed: previous.confirmed }),
     ...(previous.outcomes === undefined ? {} : { outcomes: withoutReplies(previous.outcomes) }),
     ...(previous.attachments === undefined ? {} : { attachments: previous.attachments }),
+    // About the file, not the channel: the operator has still to be told.
+    ...(previous.setAside === undefined ? {} : { setAside: previous.setAside }),
     // Keyed by ticket, like the attachments: a channel move changes no ticket.
     ...(previous.codeContext === undefined ? {} : { codeContext: previous.codeContext }),
   };
 }
 
 /**
- * The store for `channel`. A missing file is a first start. An unreadable one
- * starts over from an empty store, and one written for another channel starts
- * that channel's reading over (`movedChannel`); both say why — the gate prints
- * it, because starting over moves the cursor to "now" unless an operator has
- * set it (`clerk/cursor.ts --since`).
+ * The store for `channel`, read without the lock and without writing anything.
+ * Only a missing file is a first start. Any other read error is thrown: the
+ * store may be whole behind it, and an empty one in its place would be written
+ * over it. A file that is not JSON or is of another version answers an empty
+ * store, marked `unusable`, and one written for another channel starts that
+ * channel's reading over (`movedChannel`); both say why — the gate prints it,
+ * because starting over moves the cursor to "now" unless an operator has set
+ * it (`clerk/cursor.ts --since`).
  */
 export function readClerkStore(path: string, channel: string): StoreRead {
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
-  } catch {
-    return { store: emptyStore(channel), problem: null };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { store: emptyStore(channel), problem: null };
+    throw new Error(`the clerk store ${path} cannot be read: ${(error as Error).message}`);
   }
   try {
     const value = JSON.parse(raw) as Partial<ClerkStore>;
     if (value?.version !== CLERK_STORE_VERSION) {
-      return { store: emptyStore(channel), problem: `the clerk store ${path} is of another version; starting over` };
+      return { store: emptyStore(channel), problem: `the clerk store ${path} is of another version; starting over`, unusable: { raw } };
     }
     if (value.channel !== channel) {
       return {
@@ -439,7 +470,7 @@ export function readClerkStore(path: string, channel: string): StoreRead {
     }
     return { store: { ...emptyStore(channel), ...value } as ClerkStore, problem: null };
   } catch {
-    return { store: emptyStore(channel), problem: `the clerk store ${path} is not JSON; starting over` };
+    return { store: emptyStore(channel), problem: `the clerk store ${path} is not JSON; starting over`, unusable: { raw } };
   }
 }
 
@@ -450,6 +481,47 @@ function writeClerkStore(path: string, store: ClerkStore): void {
   renameSync(temp, path);
 }
 
+/**
+ * The cursor an unusable store's text still holds, or null. Read off the text,
+ * because a store cut short is not JSON; the cursor is one of its first keys,
+ * so it is usually there. Only a whole Slack ts counts.
+ */
+const cursorIn = (raw: string): string | null => /"cursor"\s*:\s*"(\d{10}\.\d{6})"/.exec(raw)?.[1] ?? null;
+
+/**
+ * Copy an unusable store beside itself, then put an empty one in its place.
+ * Called under the lock. A copy and not a rename, because a process killed
+ * between the two steps must not leave a missing file, which the next read
+ * would take for a first start and say nothing about.
+ */
+function setStoreAside(path: string, store: ClerkStore, problem: string, raw: string): SetAside {
+  const at = new Date().toISOString();
+  const copy = `${path}.unusable-${at.replace(/[:.]/g, "-")}`;
+  const removeCopy = (): void => {
+    try {
+      unlinkSync(copy);
+    } catch {}
+  };
+  try {
+    copyFileSync(path, copy, constants.COPYFILE_EXCL);
+  } catch (error) {
+    // Half a copy is no copy. One that was already there is somebody else's.
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") removeCopy();
+    throw new Error(`${problem}, but it could not be copied to ${copy}, so it is left as it is: ${(error as Error).message}`);
+  }
+  const cursor = cursorIn(raw);
+  const setAside: SetAside = { copy, problem, at, ...(cursor === null ? {} : { cursor }) };
+  try {
+    writeClerkStore(path, { ...store, setAside });
+  } catch (error) {
+    // The unusable store is still in place and the next poll copies it again:
+    // without this, a full disk would gain a copy per poll.
+    removeCopy();
+    throw error;
+  }
+  return setAside;
+}
+
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /**
@@ -457,6 +529,10 @@ const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
  * gate and the read CLI both open it, so a write is never half-seen. No network
  * inside the critical section; a lock older than 30s belongs to a process that
  * died holding it and is broken.
+ *
+ * A store that cannot be read throws out of here with nothing written. One that
+ * is unusable is set aside before `critical` runs, so nothing `critical` does,
+ * a throw included, can cost the operator the original.
  */
 export async function withClerkStore<T>(path: string, channel: string, critical: (store: ClerkStore, problem: string | null) => T): Promise<T> {
   const lock = `${path}.lock`;
@@ -476,7 +552,13 @@ export async function withClerkStore<T>(path: string, channel: string, critical:
       continue;
     }
     try {
-      const { store, problem } = readClerkStore(path, channel);
+      const read = readClerkStore(path, channel);
+      const { store } = read;
+      let { problem } = read;
+      if (read.unusable && problem !== null) {
+        store.setAside = setStoreAside(path, store, problem, read.unusable.raw);
+        problem = `${problem}; the file as it was is kept as ${store.setAside.copy}`;
+      }
       const result = critical(store, problem);
       writeClerkStore(path, store);
       return result;
