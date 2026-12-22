@@ -1271,6 +1271,8 @@ const gateEnv = (over: Record<string, string>): NodeJS.ProcessEnv => ({
   PATH: `${fakeBinDir}:${process.env.PATH ?? ''}`,
   FAKE_FRONTIER_JSON: JSON.stringify(pick()),
   FAKE_PR_JSON: '[]',
+  // Empty is off, whatever loggd's config or the loop running the suite says.
+  RALPH_MERGE_HANDOFF_MAX: '',
   ...over,
 });
 

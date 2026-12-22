@@ -76,6 +76,7 @@
     "quietMinutes": 15,
     "maxPushes": 3
   },
+  "mergeHandoff": { "maxOpen": 2 },
   "loops": [
     "ralph",
     "rafa",
