@@ -108,6 +108,7 @@ import {
   type RetryBudget,
 } from "./github-rate-limit";
 import { branchClaimMaxAgeMs, readBranchClaims, type BranchClaim } from "./branch-claims";
+import { escapeKey, readReferences, type DroppedReference, type ProjectIdentity } from "./relations";
 import { CommandError, run } from "../tracker/command";
 import {
   OPEN_ISSUE_CENSUS_LIMIT,
@@ -622,51 +623,6 @@ export function issueRefsUnderHeading(
 }
 
 /**
- * A reference written under a ticket's `## Blocked by` or `## Parent` that the
- * frontier does not count as an edge: another repository's `owner/repo#n`, or
- * another tracker's key. Kept rather than only said on stderr because a
- * dropped blocker makes a ticket look unblocked, and whoever reads the report
- * (the dashboard) never sees the supervisor's stderr.
- */
-export interface DroppedReference {
-  /** The section it sat under: "Blocked by" or "Parent". */
-  heading: string;
-  /** The reference as written, e.g. "example-org/other#15" or "OPS-12". */
-  reference: string;
-  /** Why it is not an edge, in one plain sentence. */
-  reason: string;
-}
-
-/**
- * A line that says "None" and means it: the word alone or closed off by
- * punctuation, behind a list marker or in emphasis. `None of these: #12` is a
- * sentence about #12, so a plain word after it does not count.
- */
-const OPENING_NONE =
-  /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(\*{1,3}|_{1,3}|)none\1?\s*(?:$|[.,;:(\u2013\u2014-])/i;
-const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])(?:\s|$)/;
-
-/**
- * A `## Blocked by` section without the paragraph that opens it with "None":
- * "None. If #4748 merges first, check the status read" names a ticket and
- * declares no blocker, and reading it as an edge gated loggd#5117 on #4748.
- *
- * The exemption stops at the paragraph (a blank line or the next list item)
- * because a later blocker is still real: appending to a section that says
- * `None` (`applySection`, triage/body.ts) writes `None`, a blank line and the
- * new text, and that ticket must stay gated.
- */
-function withoutOpeningNone(section: string): string {
-  const lines = section.split("\n");
-  const start = lines.findIndex((line) => line.trim() !== "");
-  if (start === -1 || !OPENING_NONE.test(lines[start]!)) return section;
-  const end = lines.findIndex(
-    (line, index) => index > start && (line.trim() === "" || LIST_ITEM.test(line)),
-  );
-  return end === -1 ? "" : lines.slice(end).join("\n");
-}
-
-/**
  * `issueRefsUnderHeading`, plus the references in the section it dropped.
  * The stderr warning stays once per reference per process, but `dropped` is
  * this body's own: every call returns every drop in the section, so a caller
@@ -677,33 +633,13 @@ export function readRefsUnderHeading(
   heading: string,
   options: { prefix?: boolean } = {},
 ): { refs: number[]; dropped: DroppedReference[]; foreign: ForeignRef[] } {
-  const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const tail = options.prefix === true ? ".*" : "\\s*";
-  const section = body.split(new RegExp(`^##\\s+${escaped}${tail}$`, "im"))[1];
-  if (!section) return { refs: [], dropped: [], foreign: [] };
-  const wholeSection = section.split(/^##\s+/m)[0] ?? "";
-  const untilNextHeading =
-    heading === "Blocked by" ? withoutOpeningNone(wholeSection) : wholeSection;
-  const dropped: DroppedReference[] = [];
-  const drop = (reference: string, reason: string): void => {
-    if (dropped.some((d) => d.reference === reference)) return;
-    dropped.push({ heading, reference, reason });
-  };
-  // Only a blocker in another repository is read (#577); a `## Parent` or a
-  // plan fence there is still no edge, and is dropped as before.
-  const foreign: ForeignRef[] = [];
-  const collect =
-    heading === "Blocked by"
-      ? (ref: ForeignRef): void => {
-          if (!foreign.some((f) => foreignRefKey(f) === foreignRefKey(ref))) foreign.push(ref);
-        }
-      : null;
-  const refs =
+  const identity: ProjectIdentity =
     referenceKey === null
-      ? githubRefs(untilNextHeading, drop, collect)
-      : [...untilNextHeading.matchAll(keyedPattern(referenceKey))].map((match) => Number(match[1]));
-  warnForeignKeys(untilNextHeading, drop);
-  return { refs: [...new Set(refs)], dropped, foreign };
+      ? { kind: "github", repository: ownRepository }
+      : { kind: "keyed", key: referenceKey };
+  const reading = readReferences(body, heading, identity, options);
+  warnDropped(reading.dropped, identity);
+  return reading;
 }
 
 /**
@@ -723,11 +659,6 @@ export function useReferenceKey(key: string | null): void {
   referenceKey = key;
 }
 
-const escapeKey = (key: string): string => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function keyedPattern(key: string): RegExp {
-  return new RegExp(`\\b${escapeKey(key)}-(\\d+)\\b`, "g");
-}
-
 /**
  * The GitHub repository this project's issues live in (`owner/name`), or null
  * when the process has not read the project's config. Set beside the reference
@@ -739,66 +670,20 @@ export function useOwnRepository(repo: string | null): void {
 }
 
 /**
- * GitHub references in one section: a bare `#n`, or `owner/name#n` naming
- * this project's own repository. A slug naming another repository is that
- * repository's issue, and binding its number to ours invents an edge — moved
- * tickets cite the private archive's numbers, which run far past this
- * repository's, so each would one day gate on (or count as progress from) an
- * unrelated local issue. Such a reference is dropped and said once on stderr,
- * like another tracker's key. With no own repository known the slug is not
- * judged, which is what this parser always did (house rule 1).
- */
-const GITHUB_REF = /(?:\b([\w.-]+\/[\w.-]+))?#(\d+)/g;
-/** A full GitHub issue URL, read like `owner/name#n` (#577). */
-const GITHUB_ISSUE_URL = /\bhttps?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)\b/gi;
-function githubRefs(
-  section: string,
-  drop: (reference: string, reason: string) => void,
-  /** Where a foreign reference goes when the section reads them (`## Blocked by`); null drops it. */
-  collectForeign: ((ref: ForeignRef) => void) | null = null,
-): number[] {
-  const refs: number[] = [];
-  // A URL is read only where foreign blockers are (`## Blocked by`); under
-  // `## Parent` and the plan fences it is ignored, as it always was. It names
-  // its repository, so with no own repository known it cannot be judged.
-  if (ownRepository !== null && collectForeign !== null) {
-    for (const [, slug, number] of section.matchAll(GITHUB_ISSUE_URL)) {
-      if (slug!.toLowerCase() === ownRepository) refs.push(Number(number));
-      else collectForeign({ repo: slug!, number: Number(number) });
-    }
-  }
-  for (const [ref, slug, number] of section.matchAll(GITHUB_REF)) {
-    if (slug !== undefined && ownRepository !== null && slug.toLowerCase() !== ownRepository) {
-      if (collectForeign !== null) {
-        collectForeign({ repo: slug, number: Number(number) });
-        continue;
-      }
-      drop(ref, `not an issue of ${ownRepository}`);
-      if (!warnedForeign.has(ref)) {
-        warnedForeign.add(ref);
-        console.error(`next-tasks: ignoring ${ref}: it is not an issue of ${ownRepository}, so it is no edge here`);
-      }
-      continue;
-    }
-    refs.push(Number(number));
-  }
-  return refs;
-}
-
-/**
- * Another key's reference names a ticket this project cannot see, and its
- * number would collide with one of ours, so it is ignored. Said once per
- * reference, on stderr, because a silently dropped blocker promotes a ticket.
+ * Says each dropped reference once per process, on stderr, because a silently
+ * dropped blocker promotes a ticket. The memory lives here, not in
+ * `relations.ts`, which holds no state.
  */
 const warnedForeign = new Set<string>();
-function warnForeignKeys(section: string, drop: (reference: string, reason: string) => void): void {
-  if (referenceKey === null) return;
-  for (const [ref, key] of section.matchAll(/\b([A-Z][A-Z0-9_]+)-\d+\b/g)) {
-    if (key === referenceKey) continue;
-    drop(ref, `not a ticket of ${referenceKey}`);
-    if (warnedForeign.has(ref)) continue;
-    warnedForeign.add(ref);
-    console.error(`next-tasks: ignoring ${ref}: it is not a ${referenceKey} ticket, so this project cannot read it`);
+function warnDropped(dropped: readonly DroppedReference[], identity: ProjectIdentity): void {
+  for (const { reference } of dropped) {
+    if (warnedForeign.has(reference)) continue;
+    warnedForeign.add(reference);
+    console.error(
+      identity.kind === "keyed"
+        ? `next-tasks: ignoring ${reference}: it is not a ${identity.key} ticket, so this project cannot read it`
+        : `next-tasks: ignoring ${reference}: it is not an issue of ${identity.repository?.toLowerCase()}, so it is no edge here`,
+    );
   }
 }
 
