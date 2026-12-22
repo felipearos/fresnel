@@ -16,7 +16,7 @@ import { SECRETS_RUNNERS } from "../loop/project-config";
 import { ROLES } from "../roles/roles";
 import { AGENT_PROMPTS } from "./site/src/docs-prompts";
 
-// Spelled from the root: `ci/test-scope.ts` selects a test by the files it names.
+// Named in code, so `ci/test-scope.ts` runs this test when the page changes.
 const PAGE = "dashboard/site/src/docs.tsx";
 const EXAMPLE = "examples/.ralph/config.json";
 

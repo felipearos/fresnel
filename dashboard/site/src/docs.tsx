@@ -277,7 +277,7 @@ bun ~/ralph/loop/project-sleep.ts wake`}</Code>
                   ["verifier", "Follows merged pull requests into production and checks each against its ticket."],
                   [
                     "reviewer",
-                    "Reviews each open pull request with a panel of models and posts one summary comment, filing each P1 as a ticket. It only advises.",
+                    "Reviews each open pull request with a panel of models and posts their merged findings as one summary comment, filing each P1 as a ticket. It only advises.",
                   ],
                   ["clerk", "Files reports from a Slack channel as tracker issues for a person to confirm."],
                 ]}

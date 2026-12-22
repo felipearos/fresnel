@@ -1100,7 +1100,8 @@ export function validateProjectConfig(raw: unknown): string[] {
     } else {
       const runner = secrets.runner;
       if (!(SECRETS_RUNNERS as readonly unknown[]).includes(runner)) {
-        problems.push("'secrets.runner' must be 'doppler', 'dotenv', '1password' or 'none'");
+        const names = SECRETS_RUNNERS.map((name) => `'${name}'`);
+        problems.push(`'secrets.runner' must be ${names.slice(0, -1).join(", ")} or ${names.at(-1)}`);
       }
       const allowed =
         runner === "none"

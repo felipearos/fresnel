@@ -40,7 +40,7 @@ The name becomes the label prefix (`testo-wip`), the branch prefix
 ## 2. Pick its role
 
 A loop's role is `coder`, `triager`, `ci-doctor`, `pr-medic`, `clerk`,
-`verifier` or `sentinel`, and it decides most of what the remaining steps do: which labels
+`verifier`, `sentinel` or `reviewer`, and it decides most of what the remaining steps do: which labels
 you create, how many stages its lineup block names, whether it gets a Jav route
 at all, and which preflight checks have to pass. Pick it before the roster PR, because changing it later is
 another reviewed PR and another round of labels.
@@ -54,6 +54,7 @@ another reviewed PR and another round of labels.
 | `clerk` | reports arrive in a Slack channel and somebody files them in Jira by hand. It needs `RALPH_CLERK_SLACK_TOKEN` and `RALPH_CLERK_JIRA_TOKEN`; starts in `shadow`, and goes live by a reviewed `clerk.mode` edit plus `bun ~/ralph/clerk/cursor.ts --now` (docs/operations.md, "The clerk") |
 | `verifier` | merged changes reach production and nobody checks that they worked there or broke nothing. It needs a `verifier` block in `.ralph/config.json`, `RALPH_VERIFIER_SENTRY_TOKEN` (and `RALPH_VERIFIER_VERCEL_TOKEN` for a Vercel deploy source, `RALPH_VERIFIER_NETLIFY_TOKEN` for a Netlify one) and a production test account; starts in `observe`, and moves to `report` and then `act` by reviewed `verifier.mode` edits ([A verifier's prerequisites](#a-verifiers-prerequisites); docs/operations.md, "The verifier") |
 | `sentinel` | production errors sit in Sentry or PostHog until somebody opens it, and nobody turns them into tickets. It needs a `sentinel` block in `.ralph/config.json` and `RALPH_SENTINEL_SENTRY_TOKEN` (`RALPH_SENTINEL_POSTHOG_TOKEN` for PostHog); starts in `observe`, and moves to `file` by a reviewed `sentinel.mode` edit ([A sentinel's prerequisites](#a-sentinels-prerequisites); docs/operations.md, "The sentinel") |
+| `reviewer` | open pull requests should get a second read from a panel of models: it posts their merged findings as one summary comment, files each P1 as a ticket, and never blocks a merge. Its `reviewer` block in `.ralph/config.json` is optional; starts in `observe`, which posts nothing, and moves to `comment` by a reviewed `reviewer.mode` edit (docs/operations.md, "The reviewer") |
 
 [Roles](operations.md#roles) describes what each one does and never does. Two
 consequences worth knowing before you commit to one:
