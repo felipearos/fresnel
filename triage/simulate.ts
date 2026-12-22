@@ -318,6 +318,7 @@ export function stepwiseRefusals(
   const refusals: string[] = [];
   const initial = frontierOf(census);
   const start = "error" in initial ? null : initial.frontier;
+  const known = new Set([...census.raw, ...census.closed].map((issue) => issue.number));
   // Through the LAST write, not up to it: a plan whose children never name the
   // parent leaves the original offerable at the end too, and that final state
   // is one the endpoint checks — which ask about specs and trees — do not see.
@@ -338,8 +339,17 @@ export function stepwiseRefusals(
       // A child is incomplete while its tree is collapsed. `collapsedTrees`,
       // not `ungroupedTrees`: a tree whose only ungrouped child is out of every
       // loop's reach offers its siblings by design, and refusing on it would
-      // refuse every split plan in the backlog.
-      if (partial.frontier.collapsedTrees.has(ready.parent ?? ready.number)) {
+      // refuse every split plan in the backlog. For the same reason a tree that
+      // was collapsed before the plan is skipped, unless the plan splits it or
+      // adds to it. The added child need not be the one on offer: a collapsed
+      // tree offers one ticket, and an older sibling can be ahead of it.
+      const tree = ready.parent ?? ready.number;
+      const ungrouped = partial.frontier.collapsedTrees.get(tree);
+      const plansOwn =
+        !start?.collapsedTrees.has(tree) ||
+        tree === plan.unit ||
+        [ready.number, ...(ungrouped ?? [])].some((number) => !known.has(number));
+      if (ungrouped !== undefined && plansOwn) {
         refusals.push(
           `after ${taken} of ${steps.length} writes the frontier would offer #${ready.number}, whose tree is not yet annotated`,
         );
