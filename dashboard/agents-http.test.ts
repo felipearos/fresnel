@@ -1196,7 +1196,10 @@ describe("a new agent's card actions", () => {
         state: "OPEN",
         headRefName: "ralph-roster/add-nova",
         mergeable: "MERGEABLE",
-        statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }, { state: "SUCCESS" }],
+        statusCheckRollup: [
+          { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" },
+          { __typename: "StatusContext", context: "buildkite/acme", state: "SUCCESS" },
+        ],
       },
     ]);
     const view = (await (await get(m, "/api/p/proj/agents")).json()) as AgentsView;

@@ -212,10 +212,10 @@ describe("the narrowers", () => {
   });
 
   it("reads both check shapes and ignores what is not one", () => {
-    expect(checkOf({ name: "x", status: "IN_PROGRESS" })?.result).toBe("pending");
-    expect(checkOf({ name: "x", status: "COMPLETED", conclusion: "SKIPPED" })?.result).toBe("skipped");
-    expect(checkOf({ context: "y", state: "PENDING" })?.result).toBe("pending");
-    expect(checkOf({ context: "y", state: "SUCCESS" })?.result).toBe("pass");
+    expect(checkOf({ __typename: "CheckRun", name: "x", status: "IN_PROGRESS", conclusion: "" })?.result).toBe("pending");
+    expect(checkOf({ __typename: "CheckRun", name: "x", status: "COMPLETED", conclusion: "SKIPPED" })?.result).toBe("skipped");
+    expect(checkOf({ __typename: "StatusContext", context: "y", state: "PENDING" })?.result).toBe("pending");
+    expect(checkOf({ __typename: "StatusContext", context: "y", state: "SUCCESS" })?.result).toBe("pass");
     expect(checkOf({})).toBeNull();
     expect(checkOf("nope")).toBeNull();
   });

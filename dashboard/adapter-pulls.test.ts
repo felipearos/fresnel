@@ -30,9 +30,21 @@ describe("a PR's standing from its checks", () => {
     expect(pullState([run("Mergify Merge Queue", "IN_PROGRESS"), commit("buildkite/loggd", "SUCCESS")])).toBe("queued");
   });
 
-  it("is failing on any red check, even in the queue; a cancelled one is not red", () => {
+  it("stays queued beside neutral, skipped and passed checks", () => {
+    expect(
+      pullState([
+        run("Rule: queue (queue)", "COMPLETED", "NEUTRAL"),
+        run("e2e", "COMPLETED", "SKIPPED"),
+        run("Summary", "COMPLETED", "SUCCESS"),
+        run("Mergify Merge Queue", "IN_PROGRESS"),
+        commit("buildkite/loggd", "SUCCESS"),
+      ]),
+    ).toBe("queued");
+  });
+
+  it("is failing on any red check, even in the queue; a cancelled one is red", () => {
     expect(pullState([run("Mergify Merge Queue", "IN_PROGRESS"), commit("buildkite/loggd", "FAILURE")])).toBe("failing");
-    expect(pullState([run("Supabase Preview", "COMPLETED", "CANCELLED"), commit("Vercel", "SUCCESS")])).toBe("green");
+    expect(pullState([run("Supabase Preview", "COMPLETED", "CANCELLED"), commit("Vercel", "SUCCESS")])).toBe("failing");
   });
 
   it("is open, not green, when no check has reported", () => {
