@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { buildTickets } from "../frontier/next-tasks";
+import type { ProjectIdentity } from "../frontier/relations";
 import { createFakeTracker } from "../tracker/fake";
 import type { TrackerClosedIssue, TrackerIssue } from "../tracker/types";
 import { HOLD_LABEL, planSplitSpecs, SPEC_DRAINED_LABEL, splitParentOf, splitSpecPass, subIssueReadsFor } from "./split-specs";
+
+// Every case passes its identity and sets no module state: each is the first
+// poll of a fresh process, where nothing has said which project is ours (#611).
+const OURS: ProjectIdentity = { kind: "github", repository: "acme/widgets" };
 
 const child = (parent: number, slug = "x"): string => `<!-- ralph:triage-op id=create-${parent}-${slug} -->\n\nDo the thing.`;
 
@@ -52,13 +58,14 @@ describe("planSplitSpecs", () => {
   const spec = (number: number, labels: string[] = ["spec"]): TrackerIssue => openIssue(number, { labels });
 
   it("closes a spec whose recorded children are all closed", () => {
-    const plan = planSplitSpecs({ open: [spec(10)], closed: [closedIssue(12, child(10)), closedIssue(11, child(10))], drainedClosed: new Set() });
+    const plan = planSplitSpecs({ identity: OURS, open: [spec(10)], closed: [closedIssue(12, child(10)), closedIssue(11, child(10))], drainedClosed: new Set() });
     expect(plan.close).toEqual([{ number: 10, children: [11, 12] }]);
     expect(plan.reopen).toEqual([]);
   });
 
   it("keeps a spec with one open child", () => {
     const plan = planSplitSpecs({
+      identity: OURS,
       open: [spec(10), openIssue(12, { body: child(10) })],
       closed: [closedIssue(11, child(10))],
       drainedClosed: new Set(),
@@ -69,6 +76,7 @@ describe("planSplitSpecs", () => {
   it("never closes a spec with no children at all", () => {
     // No split marker, no closed issue naming it under ## Parent, no sub-issues.
     const plan = planSplitSpecs({
+      identity: OURS,
       open: [spec(10)],
       closed: [closedIssue(11, "## Parent\n\n#99"), closedIssue(12, "Just a ticket.")],
       drainedClosed: new Set(),
@@ -79,6 +87,7 @@ describe("planSplitSpecs", () => {
 
   it("closes a spec whose only children are closed issues naming it under ## Parent", () => {
     const plan = planSplitSpecs({
+      identity: OURS,
       open: [spec(10)],
       closed: [closedIssue(11, "## Parent\n\n#10"), closedIssue(12, "## Parent\n\n#10\n")],
       drainedClosed: new Set(),
@@ -88,6 +97,7 @@ describe("planSplitSpecs", () => {
 
   it("closes a spec whose only children are closed native sub-issues, and lists them for the re-check", () => {
     const plan = planSplitSpecs({
+      identity: OURS,
       open: [spec(10)],
       closed: [],
       drainedClosed: new Set(),
@@ -98,6 +108,7 @@ describe("planSplitSpecs", () => {
 
   it("counts a child once when it is a sub-issue, a ## Parent child and a split child at once", () => {
     const plan = planSplitSpecs({
+      identity: OURS,
       open: [spec(10)],
       closed: [closedIssue(11, `${child(10)}\n\n## Parent\n\n#10`)],
       drainedClosed: new Set(),
@@ -108,6 +119,7 @@ describe("planSplitSpecs", () => {
 
   it("keeps a spec with an open native sub-issue", () => {
     const plan = planSplitSpecs({
+      identity: OURS,
       open: [spec(10)],
       closed: [closedIssue(11, "## Parent\n\n#10")],
       drainedClosed: new Set(),
@@ -118,6 +130,7 @@ describe("planSplitSpecs", () => {
 
   it("keeps a spec with an open ## Parent child", () => {
     const plan = planSplitSpecs({
+      identity: OURS,
       open: [spec(10), openIssue(12, { body: "## Parent\n\n#10" })],
       closed: [closedIssue(11, "## Parent\n\n#10")],
       drainedClosed: new Set(),
@@ -127,6 +140,7 @@ describe("planSplitSpecs", () => {
 
   it("neither closes nor reopens a spec whose sub-issues could not be read", () => {
     const plan = planSplitSpecs({
+      identity: OURS,
       open: [spec(10), openIssue(22, { body: "## Parent\n\n#20" })],
       closed: [closedIssue(11, child(10)), closedIssue(20, "")],
       drainedClosed: new Set([20]),
@@ -142,6 +156,7 @@ describe("planSplitSpecs", () => {
   it("leaves a held spec, a claimed spec, a blocked spec and a non-spec alone", () => {
     const closed = [20, 30, 40, 50, 60].map((parent) => closedIssue(parent + 1, child(parent)));
     const plan = planSplitSpecs({
+      identity: OURS,
       open: [
         spec(20, ["spec", HOLD_LABEL]),
         spec(30, ["spec", "rosa-wip"]),
@@ -157,17 +172,18 @@ describe("planSplitSpecs", () => {
 
   it("keeps a spec an open issue names under ## Parent, beside its closed split children", () => {
     const handAdded = openIssue(13, { body: "## Parent\n\n#10\n\nA slice a person added." });
-    const plan = planSplitSpecs({ open: [spec(10), handAdded], closed: [closedIssue(11, child(10))], drainedClosed: new Set() });
+    const plan = planSplitSpecs({ identity: OURS, open: [spec(10), handAdded], closed: [closedIssue(11, child(10))], drainedClosed: new Set() });
     expect(plan.close).toEqual([]);
   });
 
   it("leaves alone an open spec a person reopened with spec-drained still on", () => {
-    const plan = planSplitSpecs({ open: [spec(10, ["spec", SPEC_DRAINED_LABEL])], closed: [closedIssue(11, child(10))], drainedClosed: new Set() });
+    const plan = planSplitSpecs({ identity: OURS, open: [spec(10, ["spec", SPEC_DRAINED_LABEL])], closed: [closedIssue(11, child(10))], drainedClosed: new Set() });
     expect(plan.close).toEqual([]);
   });
 
   it("reopens a drained spec when a ## Parent child is open", () => {
     const plan = planSplitSpecs({
+      identity: OURS,
       open: [openIssue(12, { body: "## Parent\n\n#10" })],
       closed: [closedIssue(10, ""), closedIssue(11, "## Parent\n\n#10")],
       drainedClosed: new Set([10]),
@@ -177,6 +193,7 @@ describe("planSplitSpecs", () => {
 
   it("reopens a drained spec when a native sub-issue is open", () => {
     const plan = planSplitSpecs({
+      identity: OURS,
       open: [],
       closed: [closedIssue(10, "")],
       drainedClosed: new Set([10]),
@@ -187,6 +204,7 @@ describe("planSplitSpecs", () => {
 
   it("reopens a drained spec when a child is open", () => {
     const plan = planSplitSpecs({
+      identity: OURS,
       open: [openIssue(12, { body: child(10) })],
       closed: [closedIssue(10, ""), closedIssue(11, child(10))],
       drainedClosed: new Set([10]),
@@ -214,7 +232,7 @@ describe("splitSpecPass", () => {
   it("closes a drained spec as completed with a comment and the spec-drained label", async () => {
     const tracker = seeded();
     const lines: string[] = [];
-    await splitSpecPass({ tracker, log: (line) => lines.push(line) });
+    await splitSpecPass({ tracker, identity: OURS, log: (line) => lines.push(line) });
 
     const closed = await tracker.issue(10);
     expect(closed.state).toBe("closed");
@@ -236,9 +254,9 @@ describe("splitSpecPass", () => {
     tracker.done = async () => {
       throw new Error("close refused");
     };
-    await splitSpecPass({ tracker, log: () => {} });
+    await splitSpecPass({ tracker, identity: OURS, log: () => {} });
     tracker.done = done;
-    await splitSpecPass({ tracker, log: () => {} });
+    await splitSpecPass({ tracker, identity: OURS, log: () => {} });
 
     const spec = await tracker.issue(10);
     expect(spec.state).toBe("closed");
@@ -249,7 +267,7 @@ describe("splitSpecPass", () => {
     const tracker = seeded();
     tracker.ensureLabels = async (labels) => ({ created: [], missing: [...labels] });
     const lines: string[] = [];
-    await splitSpecPass({ tracker, log: (line) => lines.push(line) });
+    await splitSpecPass({ tracker, identity: OURS, log: (line) => lines.push(line) });
     expect((await tracker.issue(10)).state).toBe("open");
     expect(lines.some((line) => line.includes("could not create label"))).toBe(true);
   });
@@ -258,7 +276,7 @@ describe("splitSpecPass", () => {
     const tracker = seeded();
     const live = tracker.live.bind(tracker);
     tracker.live = async (number) => (number === 10 ? { ...(await live(number)), assignees: ["acme-dev"] } : live(number));
-    await splitSpecPass({ tracker, log: () => {} });
+    await splitSpecPass({ tracker, identity: OURS, log: () => {} });
     expect((await tracker.issue(10)).state).toBe("open");
   });
 
@@ -268,7 +286,7 @@ describe("splitSpecPass", () => {
       throw new Error("the full read must not run");
     };
     const census = await seeded().closedIssues();
-    await splitSpecPass({ tracker, log: () => {}, closedIssues: async () => census });
+    await splitSpecPass({ tracker, identity: OURS, log: () => {}, closedIssues: async () => census });
     expect((await tracker.issue(10)).state).toBe("closed");
   });
 
@@ -278,7 +296,7 @@ describe("splitSpecPass", () => {
     // The census saw #11 closed; the re-read right before writing sees it open.
     tracker.live = async (number) => (number === 11 ? { ...(await live(number)), state: "open" } : live(number));
     const lines: string[] = [];
-    await splitSpecPass({ tracker, log: (line) => lines.push(line) });
+    await splitSpecPass({ tracker, identity: OURS, log: (line) => lines.push(line) });
 
     expect((await tracker.issue(10)).state).toBe("open");
     expect(tracker.writes.filter((write) => / 10\b/.test(write))).toEqual([]);
@@ -295,7 +313,7 @@ describe("splitSpecPass", () => {
       ],
     });
     const lines: string[] = [];
-    await splitSpecPass({ tracker, log: (line) => lines.push(line) });
+    await splitSpecPass({ tracker, identity: OURS, log: (line) => lines.push(line) });
 
     const spec = await tracker.issue(10);
     expect(spec.state).toBe("open");
@@ -322,12 +340,12 @@ describe("splitSpecPass", () => {
     tracker.removeLabels = async () => {
       throw new Error("502");
     };
-    await splitSpecPass({ tracker, log: () => {} });
+    await splitSpecPass({ tracker, identity: OURS, log: () => {} });
     expect((await tracker.issue(10)).state).toBe("open");
     expect((await tracker.issue(10)).labels).toContain(SPEC_DRAINED_LABEL);
 
     tracker.removeLabels = removeLabels;
-    await splitSpecPass({ tracker, log: () => {} });
+    await splitSpecPass({ tracker, identity: OURS, log: () => {} });
     const spec = await tracker.issue(10);
     expect(spec.labels).not.toContain(SPEC_DRAINED_LABEL);
     expect(spec.comments.filter((comment) => comment.body.includes("<!-- ralph:split-spec reopened -->"))).toHaveLength(1);
@@ -341,7 +359,7 @@ describe("splitSpecPass", () => {
     const tracker = seeded();
     tracker.failNext("closedIssues", new Error("boom"));
     const lines: string[] = [];
-    await expect(splitSpecPass({ tracker, log: (line) => lines.push(line) })).resolves.toBeUndefined();
+    await expect(splitSpecPass({ tracker, identity: OURS, log: (line) => lines.push(line) })).resolves.toBeUndefined();
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^split-specs: .*boom/);
     expect(tracker.writes).toEqual([]);
@@ -359,7 +377,7 @@ describe("splitSpecPass", () => {
     });
     tracker.failNext("comment", new Error("write refused"));
     const lines: string[] = [];
-    await splitSpecPass({ tracker, log: (line) => lines.push(line) });
+    await splitSpecPass({ tracker, identity: OURS, log: (line) => lines.push(line) });
 
     expect((await tracker.issue(10)).state).toBe("open");
     expect((await tracker.issue(40)).state).toBe("closed");
@@ -370,6 +388,7 @@ describe("splitSpecPass", () => {
 describe("subIssueReadsFor", () => {
   it("asks only about the open specs that could close and the drained ones that could reopen", () => {
     const reads = subIssueReadsFor({
+      identity: OURS,
       open: [
         openIssue(10, { labels: ["spec"] }),
         openIssue(20, { labels: ["spec", HOLD_LABEL] }),
@@ -401,7 +420,7 @@ describe("splitSpecPass with native sub-issues", () => {
       lives.push(number);
       return live(number);
     };
-    await splitSpecPass({ tracker, log: () => {} });
+    await splitSpecPass({ tracker, identity: OURS, log: () => {} });
     const spec = await tracker.issue(10);
     expect(spec.state).toBe("closed");
     expect(spec.labels).toContain(SPEC_DRAINED_LABEL);
@@ -416,7 +435,7 @@ describe("splitSpecPass with native sub-issues", () => {
         { number: 11 },
       ],
     });
-    await splitSpecPass({ tracker, log: () => {} });
+    await splitSpecPass({ tracker, identity: OURS, log: () => {} });
     const spec = await tracker.issue(10);
     expect(spec.state).toBe("open");
     expect(spec.labels).not.toContain(SPEC_DRAINED_LABEL);
@@ -432,7 +451,7 @@ describe("splitSpecPass with native sub-issues", () => {
     });
     tracker.subIssues = async (numbers) => new Map(numbers.map((number) => [number, null]));
     const lines: string[] = [];
-    await splitSpecPass({ tracker, log: (line) => lines.push(line) });
+    await splitSpecPass({ tracker, identity: OURS, log: (line) => lines.push(line) });
     expect((await tracker.issue(10)).state).toBe("open");
     expect(lines).toContain("split-specs: sub-issues unknown for #10; left as they are this pass");
   });
@@ -449,9 +468,84 @@ describe("splitSpecPass with native sub-issues", () => {
     });
     tracker.failNext("subIssues", new Error("sub-issues unreadable"));
     const lines: string[] = [];
-    await expect(splitSpecPass({ tracker, log: (line) => lines.push(line) })).resolves.toBeUndefined();
+    await expect(splitSpecPass({ tracker, identity: OURS, log: (line) => lines.push(line) })).resolves.toBeUndefined();
     expect((await tracker.issue(10)).state).toBe("open");
     expect((await tracker.issue(20)).state).toBe("closed");
     expect(lines.join("\n")).toMatch(/sub-issue read failed.*sub-issues unreadable/);
+  });
+});
+
+describe("splitSpecPass reads parents the way the frontier does (#611)", () => {
+  const KEYED: ProjectIdentity = { kind: "keyed", key: "ACME" };
+  const stateOf = async (tracker: ReturnType<typeof createFakeTracker>, number: number) => (await tracker.issue(number)).state;
+
+  it.each([
+    ["other/repo#12", "open"],
+    ["acme/widgets#12", "closed"],
+  ])("with a closed child of %s, leaves spec #12 %s", async (parent, state) => {
+    const tracker = createFakeTracker({
+      labels: ["spec"],
+      issues: [
+        { number: 12, labels: ["spec"] },
+        { number: 13, state: "closed", body: `## Parent\n\n${parent}\n` },
+      ],
+    });
+    await splitSpecPass({ tracker, identity: OURS, log: () => {} });
+    expect(await stateOf(tracker, 12)).toBe(state);
+  });
+
+  it.each([
+    ["closed", "closed"],
+    ["open", "open"],
+  ] as const)("on a keyed tracker, with the last child %s, leaves the spec %s", async (last, state) => {
+    const tracker = createFakeTracker({
+      kind: "linear",
+      key: "ACME",
+      labels: ["spec"],
+      issues: [
+        { number: 10, labels: ["spec"] },
+        { number: 11, state: "closed", body: "## Parent\n\nACME-10\n" },
+        { number: 12, state: last, body: "## Parent\n\nACME-10\n" },
+      ],
+    });
+    await splitSpecPass({ tracker, identity: KEYED, log: () => {} });
+    expect(await stateOf(tracker, 10)).toBe(state);
+  });
+
+  it("takes the ## Parent text over the tracker's link, as the frontier does", async () => {
+    const tracker = createFakeTracker({
+      kind: "linear",
+      key: "ACME",
+      labels: ["spec"],
+      issues: [
+        { number: 10, labels: ["spec"] },
+        { number: 11, state: "closed", body: "## Parent\n\nACME-10\n" },
+        { number: 20, labels: ["spec"] },
+        { number: 21, state: "closed", body: "## Parent\n\nACME-20\n" },
+        { number: 30, body: "## Parent\n\nACME-10\n", parent: 20 },
+      ],
+    });
+    // Read before the pass, which closes spec 20.
+    const raw = (await tracker.openIssues()).map(({ number, title, body, parent }) => ({ number, title, body, parent, labels: [] }));
+    expect(buildTickets(KEYED, raw, raw.map(() => [])).get(30)?.parent).toBe(10);
+
+    await splitSpecPass({ tracker, identity: KEYED, log: () => {} });
+    expect(await stateOf(tracker, 10)).toBe("open");
+    expect(await stateOf(tracker, 20)).toBe("closed");
+  });
+
+  it("keeps a spec open on an open child's link alone", async () => {
+    const tracker = createFakeTracker({
+      kind: "linear",
+      key: "ACME",
+      labels: ["spec"],
+      issues: [
+        { number: 10, labels: ["spec"] },
+        { number: 11, state: "closed", body: "## Parent\n\nACME-10\n" },
+        { number: 12, parent: 10 },
+      ],
+    });
+    await splitSpecPass({ tracker, identity: KEYED, log: () => {} });
+    expect(await stateOf(tracker, 10)).toBe("open");
   });
 });

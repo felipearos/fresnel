@@ -34,6 +34,7 @@ import { commonStatePath } from "../claims/claim-lease";
 import { jiraClient, parseJiraToken, type JiraClient } from "../clerk/jira";
 import { writeInboxCommand } from "../loop/control-inbox";
 import { runFrontierGate } from "../frontier/frontier-gate";
+import { identityOf } from "../frontier/relations";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, triageRules, type ProjectConfig, type TriageJira } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
@@ -331,7 +332,7 @@ function wireSplitSpecs(root: string, config: ProjectConfig, env: NodeJS.Process
                 closedCensus: fileClosedCensusStore(closedCensusPath(root)),
               }).closedIssues()
           : undefined;
-      await splitSpecPass({ tracker, log, ...(closedIssues === undefined ? {} : { closedIssues }) });
+      await splitSpecPass({ tracker, identity: identityOf(config), log, ...(closedIssues === undefined ? {} : { closedIssues }) });
     },
     log,
   };
