@@ -65,6 +65,7 @@ export const ALWAYS_RUN = [
   "dashboard/read-only.test.ts",
   "dashboard/ui/screen-title.test.ts",
   "plugins/plugin-boundary.test.ts",
+  "test-support/subprocess-suite-guard.test.ts",
   "test-support/test-mkdtemp.test.ts",
   "test-support/test-ralph-env.test.ts",
   "test-support/test-timeouts.test.ts",

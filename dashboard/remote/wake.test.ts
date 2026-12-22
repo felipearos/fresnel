@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { subprocessSuite } from "../../test-support/test-timeouts";
 import {
   backoffDelay,
   BACKOFF_MAX_MS,
@@ -28,6 +29,8 @@ import {
   type WakeStatus,
   type WakeTransport,
 } from "./wake";
+
+subprocessSuite("sends the live test's wake-up from a bun child");
 
 const PUBLISHABLE = "sb_publishable_test";
 const ID = "0b9d3c1e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";

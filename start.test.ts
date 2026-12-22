@@ -226,25 +226,29 @@ describe("the daily Ralph starter", () => {
 
   it("waits for delayed PID publication without waiting for the supervisor", () => {
     const work = scratchStarter();
-    const started = Date.now();
+    // Longer than a busy host takes over `start.sh`, and inside the suite's
+    // budget, so a `start.sh` that waits it out fails below and not by timeout.
     const run = start(work.root, {
       FAKE_NOHUP_DELAY: "0.5",
       FAKE_SUPERVISOR_WRITE_DELAY: "0.75",
-      FAKE_SUPERVISOR_SLEEP: "2",
+      FAKE_SUPERVISOR_SLEEP: "20",
     });
 
     expect(run.status).toBe(0);
-    expect(Date.now() - started).toBeLessThan(1_500);
-    expect(publishedPid(work.root)).toBeGreaterThan(0);
+    const pid = publishedPid(work.root);
+    expect(pid).toBeGreaterThan(0);
+    // Still running, so `start.sh` did not wait for it; no elapsed time says so (#774).
+    expect(() => process.kill(pid, 0)).not.toThrow();
   });
 
   it("bounds startup and launches nothing when the wrapper never becomes ready", () => {
     const work = scratchStarter();
     const started = Date.now();
-    const run = start(work.root, { FAKE_NOHUP_DELAY: "3" });
+    // Healthy is about 2 s; waiting the wrapper out is 20 s (#774).
+    const run = start(work.root, { FAKE_NOHUP_DELAY: "20" });
 
     expect(run.status).toBe(1);
-    expect(Date.now() - started).toBeLessThan(2_800);
+    expect(Date.now() - started).toBeLessThan(15_000);
     expect(run.stderr).toContain("did not publish a PID");
     expect(readFileSync(work.argvFile, "utf8")).toBe("");
   });

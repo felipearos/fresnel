@@ -18,6 +18,10 @@ import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { subprocessSuite } from "../test-support/test-timeouts";
+
+subprocessSuite("lists the core's sources with git");
+
 const ROOT = dirname(__dirname);
 
 const coreSources = (): string[] =>
