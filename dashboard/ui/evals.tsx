@@ -8,7 +8,8 @@
  * The read is a relayed snapshot and Start and Stop are relayed commands, so
  * the remote page does all of it; a trial's patch is the project's code, so
  * it opens on the local page, and on the remote page only for a project that
- * set `relayEvalPatches`. Every decision is in `evals-model.ts`.
+ * set `relayEvalPatches`. Every decision is in `evals-model.ts`
+ * and `evals-screen-model.ts`.
  */
 import { ChevronRight, CircleAlert, Flag } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -77,10 +78,12 @@ import { QualityCostChart } from "./evals-plot";
 import { EvalInboxScreen } from "./evals-inbox";
 import { EvalProposalsScreen } from "./evals-proposals";
 import { Field, RunFormCard } from "./evals-run-form";
+import { evalsScreen } from "./evals-screen-model";
 import { AddCaseCard, EvalSetScreen, writeNotice } from "./evals-set";
 import { EvalSuggestionsScreen } from "./evals-suggestions";
 import { Quiet } from "./label";
 import { SkeletonCard, SkeletonCards, SkeletonFields } from "./loading";
+import { ReadNote } from "./read-note";
 import { evalPatchUrl } from "./reads";
 import { screenProject } from "./screen-project";
 import { useEvalInbox, useEvalProposals, useEvalSet, useEvals, useTimeFormat } from "./use-reads";
@@ -721,43 +724,40 @@ function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: strin
   const setView: EvalSetView | null = setRead.state === "loading"
     ? null
     : setRead.data ?? { version: null, details: false, cases: [], noiseFloor: NO_NOISE_FLOOR, calibrationSuggestions: [], problem: setRead.state === "error" ? setRead.message : null };
-  const loading = read.state === "loading";
-  const view = loading ? null : read.data;
+  const screen = evalsScreen(read, (view) => view.runs.length);
   return (
     <div className="space-y-4">
-      {view?.problem && (
+      {screen.stale && <ReadNote read={read} />}
+      {screen.show === "problem" && (
         <Alert className="bg-transparent">
           <CircleAlert className="text-status-warn" />
           <AlertTitle>The project's eval runs could not be read</AlertTitle>
-          <AlertDescription><p className="font-mono text-xs break-all">{view.problem}</p></AlertDescription>
+          <AlertDescription><p className="font-mono text-xs break-all">{screen.problem}</p></AlertDescription>
         </Alert>
       )}
-      {read.state === "error" && view === null && <Quiet>{read.message}</Quiet>}
+      {screen.show === "failed" && <Quiet>{screen.message}</Quiet>}
       {/* The form seeds its defaults from the first read and is keyed on it, so
           drawing it before then would redraw it under anyone typing: a
           placeholder holds its place until the read answers. */}
-      {loading ? (
+      {screen.show === "loading" ? (
         <RunsPlaceholder />
       ) : (
-        <RunFormCard key={view === null ? "empty" : "read"} view={view} setView={setView} project={project} onStarted={refresh} onOpenRun={onOpenRun} />
+        <RunFormCard key={screen.view === null ? "empty" : "read"} view={screen.view} setView={setView} project={project} onStarted={refresh} onOpenRun={onOpenRun} />
       )}
-      {loading ? null : (view?.runs ?? []).length === 0 ? (
-        <Quiet>No eval run yet. Name a merged PR above and Start, or build a test set first.</Quiet>
-      ) : (
-        view!.runs.map((run) => (
-          <RunCard
-            key={run.dir}
-            run={run}
-            project={project}
-            relayPatches={view!.relayPatches}
-            setRows={setView !== null && setView.problem === null ? setView.cases : null}
-            onChanged={refresh}
-            onSetChanged={refreshSet}
-            onOpenTab={onOpenTab}
-            highlighted={highlight === run.id}
-          />
-        ))
-      )}
+      {screen.show === "empty" && <Quiet>No eval run yet. Name a merged PR above and Start, or build a test set first.</Quiet>}
+      {screen.view?.runs.map((run) => (
+        <RunCard
+          key={run.dir}
+          run={run}
+          project={project}
+          relayPatches={screen.view.relayPatches}
+          setRows={setView !== null && setView.problem === null ? setView.cases : null}
+          onChanged={refresh}
+          onSetChanged={refreshSet}
+          onOpenTab={onOpenTab}
+          highlighted={highlight === run.id}
+        />
+      ))}
     </div>
   );
 }

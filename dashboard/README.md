@@ -2803,6 +2803,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   the last good read's time, and so do the side panel's PR tab (above its
   tabs), its patch and the ticket tab; when a new filter or page of the overview's
   notifications fails, it says that instead, over the last answer.
+  The five Evals screens (Runs, Test set, Suggestions, Inbox, Proposals) draw
+  the same line, and `ui/evals-screen-model.ts` decides what each shows: a
+  first read that failed, or a view that came back with a `problem`, shows its
+  reason, and the "nothing yet" sentence is only for an answer with no rows
+  and no part it lists as unread.
   The factory floor reads every project's overview as `floorRead` (15 s,
   through `useDashboards`, one Query-layer entry per project), on the same
   URL as `useDashboard`, so the current project costs one request per tick
