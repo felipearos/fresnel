@@ -340,9 +340,9 @@ function talkLabel(status: TalkState, idle: string): ReactNode {
 }
 
 /**
- * The Talk button. It stops the click where it is pressed: on a loop card it
- * sits inside the card's link, which would otherwise navigate away. `label`
- * is what it says before a chat exists; after, it says how the chat stands.
+ * The Talk button. `label` is what it says before a chat exists; after, it
+ * says how the chat stands. It never goes inside a link: a card that opens a
+ * page is a `LinkCard`, which keeps its controls beside its link (#617).
  */
 export function TalkButton({ onClick, label, status = "none", className }: { onClick: () => void; label: string; status?: TalkState; className?: string }) {
   return (
@@ -352,11 +352,7 @@ export function TalkButton({ onClick, label, status = "none", className }: { onC
       className={cn("h-auto max-w-full whitespace-normal", status === "unread" && "border-status-info/60 text-status-info", className)}
       data-talk=""
       data-talk-state={status}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onClick();
-      }}
+      onClick={onClick}
     >
       <MessageSquare /> {talkLabel(status, label)}
     </Button>

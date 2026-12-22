@@ -140,6 +140,7 @@ import { SettingsNav } from "./settings-nav";
 import { useSectionChanges } from "./settings-changes";
 import { factorySection, projectSection } from "./settings-sections";
 import { isPlainClick, usePreloadHref } from "./in-app-link";
+import { CARD_LINK, LinkCard } from "./link-card";
 import { committedPath, screenOf, type Screen } from "./route-tree";
 import { setScreenProject } from "./screen-project";
 import { ModelUpdatesPanel } from "./model-updates";
@@ -697,8 +698,8 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
   // (felipearos/ralph#160); `cardLead` owns that choice, since this file is a
   // `.tsx` no test compiles.
   const headline = [cardLead(entry), entry.branch].filter(Boolean);
-  // The chat's sheet sits beside the card's link, not in it: a portal's
-  // clicks still bubble through the React tree, and would navigate away.
+  // The chat's sheet sits beside the card, not in it: a portal's clicks and
+  // focus still bubble through the React tree, and are not the card's.
   const chatWith = useTalk(entry.loop, null);
   // Once a chat exists the card keeps offering it, even after Stop & fix or a
   // resume made the loop live again and `talkOnCard` no longer would.
@@ -708,27 +709,27 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
 
   return (
     <>
-    <RouterLink
-      to="/p/$project/loops/$name"
-      params={{ project, name: entry.loop }}
-      onClick={scrollTopOnPlainClick}
-      className="group block h-full rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-    >
+    <LinkCard href={pagePath(project, `/loops/${encodeURIComponent(entry.loop)}`)} className="h-full">
       <div
         className={cn(
           "h-full rounded-xl border border-border bg-card transition-colors group-hover:border-foreground/30",
           !entry.present && "opacity-70",
         )}
       >
-        <Card className="relative z-10 h-full gap-5 border-0 bg-transparent py-5 shadow-none">
-          <CardHeader className="grid-cols-[auto_1fr_auto] px-5">
+        <Card className="h-full gap-5 border-0 bg-transparent py-5 shadow-none">
+          {/* Not a query container here: one can be a containing block, and the name's link would stretch over the header alone. */}
+          <CardHeader className="grid-cols-[auto_1fr_auto] px-5 [container-type:normal]!">
             <Blobatar
               name={entry.loop}
               className="row-span-2 size-16 self-center"
               blobatar={{ animate: "always", expression: expressionFor(entry) }}
               blobatarRef={gazeRef}
             />
-            <CardTitle className="text-lg tracking-tight">{entry.loop}</CardTitle>
+            <CardTitle className="text-lg tracking-tight">
+              <RouterLink {...CARD_LINK} to="/p/$project/loops/$name" params={{ project, name: entry.loop }} onClick={scrollTopOnPlainClick}>
+                {entry.loop}
+              </RouterLink>
+            </CardTitle>
             <CardDescription className="truncate font-mono text-xs">
               {headline.length > 0 ? headline.join(" · ") : <Absent>no issue or branch</Absent>}
             </CardDescription>
@@ -828,7 +829,7 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
           {/* No worktree path footer: it read the same on every card; the loop page's Identity shows it. */}
         </Card>
       </div>
-    </RouterLink>
+    </LinkCard>
     {(offerTalk || chatWith.open) && (
       <ChatSheet chat={chatWith.chat} loop={entry.loop} live={entry.supervisor === "alive"} open={chatWith.open} onOpenChange={chatWith.setOpen} />
     )}
@@ -1057,7 +1058,7 @@ function Overview({
           {problem === null && (
             <>
               <Separator />
-              <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3" aria-live="polite">
+              <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {data
                   ? data.loops.map((entry) => <AgentCard key={entry.loop} entry={entry} navigate={navigate} onSent={refresh} />)
                   : [0, 1, 2].map((index) => <LoadingCard key={index} />)}

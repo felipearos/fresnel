@@ -2771,6 +2771,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   with the right-click menu; `PanelOpenerContext` is provided by the project shell.
 - `ui/in-app-link.tsx` — an anchor the router follows in place, for the
   floor's links, whose hrefs are strings its models build.
+- `ui/link-card.tsx` — a card that opens a page wherever it is clicked and may
+  still hold buttons and links (#617). It is a `LinkCard` around one link on
+  the card's name, which spreads `CARD_LINK`; nothing between the two may be a
+  containing block (`relative`, a container query), or the link stretches over
+  that instead of the card.
 - `ui/screen-project.ts` — the project on screen, which `api()`, `page()`, the
   reads and `send()` scope to. `DashboardApp` (in `ui/app.tsx`) records it as
   it renders, so during a navigation, when the address bar has already moved,
@@ -2793,7 +2798,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   shape with a `QueryClient` as its cache, so a project's snapshot stays
   cached for 60 seconds after its last reader leaves. Hovering or focusing
   any in-app link preloads the page it opens (#739): router links through
-  `defaultPreload: "intent"`, and the plain anchors (`InAppLink`, the shell's
+  `defaultPreload: "intent"`, and a `LinkCard` and the plain anchors (`InAppLink`, the shell's
   `Link`, the rail's project tiles, their page menus and All projects, the
   usage page's loop links) through `usePreloadHref`, both running the target
   route's loader, which reads the page's data through the Query layer; its
@@ -3063,6 +3068,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `.kind === "Aborted"` check (or `case "Aborted":`), on hand-written
   empty-answer wording in a string, template or JSX text, and on any use of
   `EMPTY_ANSWER`, each proven by a fixture.
+- `card-link-guard.test.ts` — pins that no control sits inside a link (#617):
+  it fails on any `ui/**/*.tsx` link with a button or another link among its
+  descendants, and on a loop card inside a live region (`aria-live`, or the
+  role `alert`, `log` or `status`) of `ui/app.tsx`. Use
+  `LinkCard` from `ui/link-card.tsx`, which keeps the controls beside the
+  link. A control drawn by another component inside the link is not seen.
 - `field-error-guard.test.ts` — pins that a field marked invalid says why
   (#644): it fails on any `ui/**/*.tsx` element with `aria-invalid` and no
   `aria-describedby`. Give the error (or the hint it replaces) an id and name
