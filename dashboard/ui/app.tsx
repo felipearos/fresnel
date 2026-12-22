@@ -112,6 +112,7 @@ import { snapshotStamp } from "./remote-model";
 import { ReviewerPanel } from "./reviewer-panel";
 import type { LiveStatus } from "./live-stream";
 import type { Read } from "./query-reads";
+import { ReadNote } from "./read-note";
 import { POLL_MS } from "./reads";
 import { fullListView, recentRows, recentTotal } from "./full-lists-model";
 import {
@@ -992,9 +993,16 @@ function AgentCard({ entry, navigate, onSent }: { entry: DashboardLoop; navigate
 function UsagePage({ repoUrls, navigate }: { repoUrls: Record<string, string | null>; navigate: (path: string) => void }) {
   const { read: usage, refresh } = useUsage();
   if (usage.state === "loading") return <UsageLoading />;
-  // A failed refresh keeps showing the last report it read.
+  // A failed refresh keeps showing the last report it read, under a line saying so.
   const report = usage.data;
-  if (report !== null) return <UsageOverview report={report} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />;
+  if (report !== null) {
+    return (
+      <div className="space-y-3">
+        <ReadNote read={usage} />
+        <UsageOverview report={report} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />
+      </div>
+    );
+  }
   if (usage.state !== "error") return null;
   return (
     <Alert variant="destructive" className="bg-transparent">
@@ -2711,7 +2719,9 @@ export function LabelsOverviewPage(): React.ReactNode {
 export function LoopPage(): React.ReactNode {
   const { project, feed, refresh, navigate } = useProjectPage();
   const { name } = useParams({ from: "/p/$project/loops/$name" });
-  return <LoopDetail project={project} name={name} dashboard={feed} onSent={refresh} navigate={navigate} />;
+  // Keyed by loop: a command or answer pending on one loop must never carry over to another's page.
+  // `ProjectApp` is keyed by project, so a loop of the same name in another project starts fresh too.
+  return <LoopDetail key={name} project={project} name={name} dashboard={feed} onSent={refresh} navigate={navigate} />;
 }
 
 /** `/p/$project/settings/$section`: one route for every section, so the draft survives moving between them. */

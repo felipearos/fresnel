@@ -88,6 +88,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `requiredChecks`, `gates` | the project's merge checks and local gate commands. The CI wait (`ci/pr-wait.ts`) reads `requiredChecks` from `.ralph/config.json` at `origin/<baseBranch>` on every wait, not from the list exported at startup, so a change to it no longer needs a loop restart (#372). `origin/<baseBranch>` is as fresh as the iteration's own fetch. A config there that cannot be read or parsed leaves the startup list in force, with one `pr-wait:` line on stderr saying why; a base list that differs from the startup one is used, with one line naming both; an explicit `--required` still wins |
 | `merge` | optional; `loop` (default) or `human`. With `human` the loop never merges: a green PR with no open thread is handed to a person (`tracker/tracker.ts handoff`: claim off, `ready-for-agent` off, `<loop>-done` on ticket and PR, the ticket moved to `tracker.states.review` when named), and the orchestrator is denied `gh pr merge`. A person takes `<loop>-done` off the PR to hand it back |
 | `mergeMethod` | optional; how a PR the loop merges lands (#51). `mergify`: the loop comments `@mergifyio queue` (`@mergifyio requeue` to re-queue) and the wait reads Mergify's `queued` label. `github-queue`: GitHub's native merge queue, entered with `gh pr merge <pr>` and read from the PR's `isInMergeQueue`. `direct`: no queue; the loop runs `gh pr merge <pr> --squash` once the required checks are green and the wait returns once it has merged. Absent: today's path, the enqueue and re-queue commands from the prompt fragment's `ENQUEUE`/`REQUEUE` sections and the wait on Mergify's label. A project that declares a method drops those two fragment sections, or the prompt carries the command twice. Exported as `RALPH_MERGE_METHOD` |
+| `mergeHandoff` | optional; `{ "maxOpen": 2 }`. A coder hands a green, enqueued PR over and claims its next ticket instead of waiting for the merge; see [Handing a PR to the merge queue](#handing-a-pr-to-the-merge-queue). `maxOpen` is the most unmerged handed-over PRs one loop may have, a whole number, 2 when left out; at the bound the loop waits for the merge as before. `0` hands over nothing new while the sweep still looks after what is out, so a project drains before it removes the block. Refused beside `merge: "human"` and `mergeMethod: "direct"`, which have no queue. Absent: off, and nothing changes. Exported as `RALPH_MERGE_HANDOFF_MAX` (empty when off) |
 | `hostLease` | optional; `{ "buildkite": { "org", "queues" } }`. The Buildkite organization and agent queue tags a host lease pauses while it drains and holds, so CI the loops did not start (a merge queue) cannot keep the host busy (#90; see the host lease under "Commands" below). Needs `RALPH_HOST_LEASE_BUILDKITE_TOKEN`; without the block or the token the lease drains on the checks |
 | `configChanges` | optional; `commit` (default) or `pr`. How the dashboard's Sentinel and Verifier sheets save a rules edit: `commit` pushes the validated config straight onto `baseBranch` as a fast-forward (and opens a config PR instead when that push is refused — a protected branch, a race, the network); `pr` always opens a config PR. Roster and Settings edits are PRs either way |
 | `relayEvalPatches` | optional; `false` (default) or `true`. Off: a trial's patch is read on the host only — the bridge pushes no patch and the remote Evals tab offers no Patch link. On: the bridge pushes the newest trials' patches (each cut at 256 KiB, 768 KiB in all; older trials beyond that open only locally) through the scrubber to the hosted store, and the remote page opens them. Turning it off withdraws them only when the bridge next reads the key (minutes while the bridge runs); it does not purge the store. The same flag decides whether the Test set's snapshot carries each case's curation `reason` and `notes` (#856); off, the remote Test set shows titles, tags and grader kinds only. For a project whose code may leave the host |
@@ -1154,6 +1155,14 @@ none of them. A project can reuse its `CI_DOCTOR_JOB_COMMANDS`,
 `CI_DOCTOR_HOST_FENCE` and `CI_DOCTOR_GATES` bodies; loggd's are its own pull
 request (felipearos/ralph#249), mirrored here by `bun fixtures/sync-fixtures.ts` once on
 its `main`.
+
+On a project with `mergeHandoff` the medic is also who a handed-over PR goes to
+when the merge queue gives it back: the gate adopts a loop's PR labelled
+`merge-rescue` whether that loop is up or not, with the same lease, claim and
+push cap. Its reason may end in `dequeued` (green, but the queue would not merge
+it), and `done`, `blocked` and `drop` take `merge-rescue` off with the claim, so
+the sweep enqueues the green head; `done` refuses a head the queue already gave
+back. See [Handing a PR to the merge queue](#handing-a-pr-to-the-merge-queue).
 
 The gate takes an open, **ready** PR whose head branch a `prMedic.branches`
 glob matches and no roster loop's `<loop>/` prefix does, when a required check
@@ -3668,7 +3677,10 @@ The tool is the one place the rules live:
   partly annotated, or if a container reaches READY NOW — and the same question
   is asked of every INTERMEDIATE state of the ordered writes, so a plan that
   would offer a half-written child between two `gh` calls is refused before the
-  first one.
+  first one. That step-by-step check ignores a tree that was already collapsed
+  before the plan, so one unannotated spec does not refuse every split. It still
+  refuses when that tree is the unit's own, when the ticket offered is one the
+  plan creates, or when the plan gives the tree another ungrouped child.
 - **Order.** Children are created without `ready-for-agent`, the parent is
   demoted, structure and difficulty land, then the children are promoted, then
   the comment, then any close. Within the structure step, dropped native edges
@@ -4668,6 +4680,77 @@ which polls the PR and exits 0 only on `MERGED`. Its other exits — dequeued,
 closed, timeout, unreadable — are findings to act on or hand off, never a
 merge. Being behind the base branch is no longer a reason to rebase; the queue
 builds the combination itself, and a rebase is reserved for a real conflict.
+
+### Handing a PR to the merge queue
+
+Off unless the project sets `mergeHandoff`. Without it a coder waits for the
+merge (`AWAIT_PR <pr> merge`) before it takes its next ticket. With it, the
+session enqueues the green PR and runs:
+
+```bash
+bun "$RALPH_HOME/claims/merge-handoff.ts" handoff <pr> --issue <n> [--retire <slug>:project|harness]...
+```
+
+Exit 0 means the PR is handed over: the ticket stays open with `<loop>-done`
+and neither `<loop>-wip` nor `ready-for-agent`, so no loop can claim it and
+what it blocks stays blocked; the lease is dropped; the PR carries
+`merge-handoff`. The session posts its token footer, detaches, journals and
+ends `DONE`. Any other exit (3 refused, 75 throttled, 1 a failed read or
+write) means it is not handed over, and the session waits for the merge as it
+always did. It refuses a PR that is not green, conflicts, is a draft, carries
+`hold` or another loop's `-wip`, has an open review thread or came back from an
+earlier hand-off, and a loop already at `maxOpen`.
+
+The `merge-handoff` label goes on last, and a write GitHub answers with an error
+may still have landed, so on a failure the labels are read again: on it, the PR
+is handed over (0); not on it, it is not (1). When they cannot be read the label
+is taken off (1). When that fails too the command exits 0, since letting go
+leaves one owner either way: with the label the sweep has the PR, and without
+it the loop's gate offers the PR before new work and it is handed over again.
+
+From there `merge-handoff.ts sweep` has it. Every supervisor runs it before it
+asks its gate, and the coder's and the pr-medic's gates run it while they wait,
+at most once per `RALPH_MERGE_HANDOFF_SWEEP_SECONDS` (120) for the whole clone.
+It never starts a model, and a sweep that fails is one log line.
+
+| The PR | Whose it is | What happens |
+| --- | --- | --- |
+| is in the queue | the queue's | nothing; past 3 hours a person is told once |
+| merged | the sweep's | `tracker.ts done`, the learnings named with `--retire` retired, `<loop>-done` on the PR, the `pr-merged` push |
+| is red, conflicting, or out of the queue 10 minutes after it was enqueued | a running pr-medic's | the sweep adds `merge-rescue`, and the medic's gate adopts it although its loop is up. After the medic's `done` the sweep enqueues the new head, once per head |
+| is out of the queue because Mergify's own checks timed out (`CHECKS_TIMEOUT` in its status comment) | the sweep's | `@mergifyio requeue` on the unchanged head, once per head; the next time it is the medic's, as above |
+| is in that state and no medic is rostered or running, none took it within an hour, or it was rescued twice already | its own loop's | the hand-off is undone: labels off, `ready-for-agent` back on the ticket, and the loop's gate offers the PR before new work, as it does any PR of its own. If that loop is not running, a person is told |
+| has open review threads, or checks still running after 3 hours | its own loop's | the same |
+| is held by a medic that stopped | its own loop's | the same, once that medic's lease has lapsed. If the lease store cannot be read, a person is told once and it waits |
+| was closed without merging | a person's | the ticket goes `<loop>-blocked` with a `blocked:` comment, and a push, once per closing |
+| is a draft, or a medic marked it `<medic>-blocked` | a person's | told once; readying it, or taking the label off, puts it back in the sweep |
+| carries `hold` | a person's | nothing until the label comes off |
+
+Only one of them ever pushes: the owner's gate skips a `merge-handoff` PR, the
+medic pushes only while the PR carries `merge-handoff`, `merge-rescue` and its
+own `-wip`, and the sweep gives a PR back under the lock medics claim with. A PR
+that came back is not handed over again.
+
+What it does not see: medics and loops are looked for on this host and in this
+clone, so a medic elsewhere counts as not running. While no loop of the project
+runs, nothing sweeps: the queue still merges and `Closes #<n>` still closes the
+ticket, and the next loop to start finishes the labels.
+
+**Turning it on.** Merge the config change, then restart the pr-medic and each
+coder once, between iterations. A supervisor reads the setting at start, from the
+checkout it has fast-forwarded to, so the log must say `fast-forwarded it` or the
+worktree must already have the change. One that starts on an unfinished claim or
+uncommitted work stays on its old checkout and keeps the old setting: restart it
+again once that ticket is done. A coder not yet restarted waits for its merges as
+before, and a medic not yet restarted takes no rescues.
+
+**Turning it off.** Set `maxOpen` to `0`, merge that and restart the same way,
+wait until no open PR carries `merge-handoff`, then remove the block and restart
+once more. Removing it at once is safe too,
+if the pr-medic is restarted before the coders, so it adopts nothing new:
+the label stops meaning anything, and each loop shepherds its own PRs again. The
+tickets of PRs that merge after that keep `<loop>-done` from the hand-off; on a
+tracker that does not close from the PR, close them by hand.
 
 ### No external review gate
 

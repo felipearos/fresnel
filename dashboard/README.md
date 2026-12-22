@@ -2737,7 +2737,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   agree. `trailingSlash: "preserve"` keeps `/p/x` and `/p/x/` as typed. The
   pages are injected so `route-tree.test.ts` builds the real tree in node;
   `router.tsx` passes the real ones and registers the router's type. The
-  project chrome is keyed by project id, so a switch rebuilds the screen.
+  project chrome is keyed by project id, so a switch rebuilds the screen, and
+  the loop page's body by loop name, so no pending command, answer or log line
+  of one loop shows on another's page (`ui/loop-page-key.test.ts` pins it).
 - `ui/panel-link.tsx` — a ticket or PR number that opens in the side panel,
   with the right-click menu; `PanelOpenerContext` is provided by the project shell.
 - `ui/in-app-link.tsx` — an anchor the router follows in place, for the
@@ -2786,6 +2788,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   so the Query layer is the only one. The notification and history panels,
   the intake page, the agents page and the labels page read through these named reads too, so a
   failed refresh keeps their last data on screen; none polls on its own.
+  The notification, history and usage panels also draw a line above that data
+  (`ui/read-note.tsx`, worded by `ui/read-note-model.ts`) with the reason and
+  the last good read's time; when a new filter or page of the overview's
+  notifications fails, it says that instead, over the last answer.
   The factory floor reads every project's overview as `floorRead` (15 s,
   through `useDashboards`, one Query-layer entry per project), on the same
   URL as `useDashboard`, so the current project costs one request per tick

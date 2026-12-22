@@ -16,9 +16,10 @@ bun run site:build   # static build into dashboard/site/dist/ (ignored)
   `src/docs.tsx`). `src/chrome.tsx` is the nav and footer they share. The
   guide restates `README.md` and `docs/operations.md`: a change to the install
   steps, the example config or a command it shows updates `src/docs.tsx` too,
-  and the step's "Copy for agent" prompt in `src/docs-prompts.ts`. "Copy page"
-  is the guide as Markdown, read off the rendered page by
-  `src/docs-markdown.ts`.
+  and the step's "Copy for agent" prompt in `src/docs-prompts.ts`.
+  `dashboard/site-guide.test.ts` fails when the guide misses a role or a
+  secrets runner, or shows another example config. "Copy page" is the guide
+  as Markdown, read off the rendered page by `src/docs-markdown.ts`.
 - `src/app.tsx` holds the page's sections; `src/vignettes.tsx` the small
   animated scenes under the crew and pipeline; `src/numbers.tsx` the charts,
   drawn from `docs/images/data.json` so they match the README's cards.
