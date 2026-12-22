@@ -16,7 +16,9 @@ import {
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { ESCAPED_VALUES, SECRET_SAMPLES } from "../test-support/secret-samples";
 import { subprocessSuite } from "../test-support/test-timeouts";
+import { loadSignalConfig } from "./runner-failure";
 
 subprocessSuite("runs stream-render.py under python3");
 
@@ -74,7 +76,7 @@ interface Rendered {
 }
 
 function render(
-  lines: string[],
+  lines: string[] | Buffer,
   options: { renderer?: string; env?: Record<string, string> } = {},
 ): Rendered {
   const dir = mkdtempSync(join(tmpdir(), "loggd-stream-render-"));
@@ -96,7 +98,7 @@ function render(
     {
       cwd: ROOT,
       encoding: "utf8",
-      input: `${lines.join("\n")}\n`,
+      input: Buffer.isBuffer(lines) ? lines : `${lines.join("\n")}\n`,
       // The renderer writes a codex orchestrator log under `RALPH_LOG_DIR`,
       // defaulting to `.ralph/logs` relative to the cwd (stream-render.py:180).
       // With the cwd above that is this checkout, and a live loop's own folder
@@ -381,5 +383,112 @@ describe("the orchestrator stream renderer", () => {
     expect(out.stdout).toContain("rate limit: rejected — overage");
     expect(out.events).toContain('"status":"allowed_warning"');
     expect(out.signals).toBe("");
+  });
+});
+
+describe("redaction keeps every event valid JSON", () => {
+  const FINAL = "Finished safely.\n<ralph>DONE</ralph>\n";
+  const toolResult = (content: unknown): string =>
+    user([{ type: "tool_result", tool_use_id: "toolu_1", content }]);
+  const parsed = (out: Rendered): Record<string, unknown>[] =>
+    out.events.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+  const contentOf = (event: Record<string, unknown> | undefined): unknown =>
+    (event as { message: { content: { content: unknown }[] } }).message.content[0]?.content;
+
+  it("has a sample for every secret pattern", () => {
+    const labels = loadSignalConfig().secretPatterns.patterns.map((entry) => entry.label);
+    expect(Object.keys(SECRET_SAMPLES).sort()).toEqual([...labels].sort());
+  });
+
+  it("redacts each secret pattern at the end of a string", () => {
+    const samples = Object.entries(SECRET_SAMPLES);
+    const out = render([
+      ...samples.flatMap(([, secret]) => [toolResult(`value=${secret}`), toolResult(`first line\n${secret}`)]),
+      result({ permission_denials: [] }),
+    ]);
+
+    expect(out.status).toBe(0);
+    expect(out.final).toBe(FINAL);
+    const events = parsed(out);
+    expect(events).toHaveLength(samples.length * 2 + 1);
+    for (const [index, [label, secret]] of samples.entries()) {
+      expect(contentOf(events[index * 2]), label).toBe(`value=[redacted:${label}]`);
+      expect(contentOf(events[index * 2 + 1]), label).toBe(`first line\n[redacted:${label}]`);
+      expect(`${out.events}${out.stdout}`, label).not.toContain(secret);
+    }
+  });
+
+  it("redacts an environment value that JSON has to escape", () => {
+    for (const secret of ESCAPED_VALUES) {
+      const out = render(
+        [toolResult(`value=${secret}`), toolResult(JSON.stringify({ nested: secret })), result({ permission_denials: [] })],
+        { env: { STREAM_RENDER_TEST_SECRET: secret } },
+      );
+      expect(out.status, secret).toBe(0);
+      expect(out.final, secret).toBe(FINAL);
+      const events = parsed(out);
+      expect(contentOf(events[0])).toBe("value=[redacted:env:STREAM_RENDER_TEST_SECRET]");
+      expect(contentOf(events[1])).toBe('{"nested":"[redacted:env:STREAM_RENDER_TEST_SECRET]"}');
+    }
+  });
+
+  it("redacts keys and numbers as well as string values", () => {
+    const out = render(
+      [
+        JSON.stringify({ type: "system", subtype: "init", [SECRET_SAMPLES["github-token"]!]: 1, pin: 1234567890 }),
+        result({ permission_denials: [] }),
+      ],
+      { env: { STREAM_RENDER_TEST_SECRET: "34567890" } },
+    );
+    expect(out.status).toBe(0);
+    expect(parsed(out)[0]).toMatchObject({
+      "[redacted:github-token]": 1,
+      pin: "12[redacted:env:STREAM_RENDER_TEST_SECRET]",
+    });
+  });
+
+  it("replaces an event it cannot redact with a placeholder and renders the next", () => {
+    // A credential that is itself a JSON object, passed on as structure: no
+    // single string holds it, so nothing smaller than the event can go.
+    const secret = '{"client":"acme-client","pin":"acme-pin"}';
+    const deep = `{"type":"user","message":${'{"a":'.repeat(200_000)}"acme-deep"${"}".repeat(200_000)}}`;
+    const out = render(
+      [
+        assistant([{ type: "tool_use", id: "toolu_1", name: "Write", input: JSON.parse(secret) }]),
+        deep,
+        toolResult("still here"),
+        result({ permission_denials: [] }),
+      ],
+      { env: { STREAM_RENDER_TEST_SECRET: secret } },
+    );
+
+    expect(out.status).toBe(0);
+    expect(out.final).toBe(FINAL);
+    expect(out.signals).toBe("");
+    const events = parsed(out);
+    expect(events).toHaveLength(4);
+    for (const event of events.slice(0, 2)) expect(event).toMatchObject({ type: "invalid", raw: "[redacted:event]" });
+    expect(contentOf(events[2])).toBe("still here");
+    expect(`${out.events}${out.stdout}${out.stderr}`).not.toContain("acme-");
+  });
+
+  it("renders on past an event with an unexpected shape or a lone surrogate", () => {
+    const out = render([
+      '{"type":"assistant","message":{"content":7}}',
+      '{"type":"assistant","message":{"content":[{"type":"text","text":"half \\ud800 pair"}]}}',
+      result({ permission_denials: [] }),
+    ]);
+    expect(out.status).toBe(0);
+    expect(out.final).toBe(FINAL);
+    expect(out.stdout).toContain("half ? pair");
+    expect(parsed(out)).toHaveLength(3);
+  });
+
+  it("renders on past a byte that is not UTF-8", () => {
+    const bad = Buffer.from([0x68, 0x69, 0xff, 0x0a]);
+    const out = render(Buffer.concat([bad, Buffer.from(`${result({ permission_denials: [] })}\n`)]));
+    expect(out.status).toBe(0);
+    expect(out.final).toBe(FINAL);
+    expect(parsed(out)[0]).toMatchObject({ type: "invalid", raw: "hi?" });
   });
 });

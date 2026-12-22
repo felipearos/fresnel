@@ -81,7 +81,7 @@ import sys
 import time
 from pathlib import Path
 
-from timeline import TimelineWriter, iteration_number, received_now
+from timeline import DROPPED_EVENT, TimelineWriter, iteration_number, received_now, redact_event
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "runners/runner-signals.json"
 DELEGATED_STAGES = frozenset(("executor", "mapper", "review.standards", "review.spec", "review.correctness"))
@@ -499,6 +499,88 @@ def render_claude(ev: dict, totals: dict, state: dict, out: Sink) -> None:
             state["text"] = True
 
 
+def render_opencode(ev: dict, totals: dict, state: dict, out: Sink) -> None:
+    """One opencode `--format json` event."""
+    part = ev.get("part") or {}
+    kind = ev.get("type")
+    state["session"] = ev.get("sessionID") or state["session"]
+
+    if kind == "tool_use":
+        # One event per state transition, and the two things worth reading
+        # arrive on DIFFERENT transitions of the same call: the announcement
+        # on the first, and the refusal — if the rails refuse it — on a
+        # later one. So the dedup is per (call, thing said) rather than per
+        # call, which is what the single `seen` set used to be. Dropping
+        # every repeat of a callID is why a denied tool used to leave no
+        # trace at all: its error state is always a repeat.
+        call = part.get("callID") or part.get("id") or ""
+        tool_state = part.get("state") or {}
+        if call not in state["seen"]:
+            state["seen"].add(call)
+            state["text"] = False
+            h = hint(tool_state, out.redact)
+            out.say(f"  → {part.get('tool', 'tool')}{': ' + h if h else ''}")
+        # A tool the rails refused fails HERE, and only here: opencode
+        # reports the denial as the tool call's own error state, the run
+        # keeps going, and the stage can still exit 0 having quietly done
+        # none of what it was asked. Without this the one failure the loop
+        # most needs to see is in neither the log nor the record.
+        if tool_state.get("status") == "error" and call not in state["errored"]:
+            state["errored"].add(call)
+            state["text"] = False
+            # `error` is the message opencode itself threw — the refusal,
+            # when the rails refused — so it is the runner channel. The
+            # `output` fallback is what the tool printed, and is read the
+            # way every other tool output is: for a refusal only.
+            tool = part.get("tool", "tool")
+            if tool_state.get("error"):
+                out.error(f"{tool}: {tool_state.get('error')}".rstrip())
+            else:
+                detail = tool_state.get("output") or tool_state.get("message") or ""
+                out.tool_error(f"{tool}: {detail}".rstrip())
+
+    elif kind == "text":
+        text = (part.get("text") or "").rstrip()
+        if text:
+            state["text"] = True
+            out.say(text)
+
+    elif kind == "error":
+        # opencode's own failure channel, like codex's `error` event: a
+        # refusal before any tool runs — "Unexpected server error", an
+        # expired key — arrives as a top-level event and nowhere else.
+        # Unrendered, it left an empty log and no signal.
+        state["text"] = False
+        err = ev.get("error")
+        message = None
+        status = None
+        if isinstance(err, dict):
+            data = err.get("data")
+            if isinstance(data, dict):
+                message = data.get("message")
+                status = data.get("statusCode")
+            message = message or err.get("message") or err.get("name")
+        elif err:
+            message = err
+        message = " ".join(str(message or ev.get("message") or "error").split())
+        # A provider's 401 or 429 wording carries no keyword of its own
+        # ("invalid x-api-key"); opencode keeps the code beside it, so it is
+        # put on the line for the status patterns to read. Only the code:
+        # the provider's response body stays out of the log.
+        if isinstance(status, int) and str(status) not in message:
+            message = f"{message} (status {status})"
+        out.error(f"opencode: {message}")
+
+    elif kind == "step_finish":
+        state["steps"] += 1
+        tok = part.get("tokens") or {}
+        cache = tok.get("cache") or {}
+        totals["input"] += int(tok.get("input") or 0)
+        totals["output"] += int(tok.get("output") or 0)
+        totals["cache_read"] += int(cache.get("read") or 0)
+        totals["cache_write"] += int(cache.get("write") or 0)
+
+
 def main() -> int:
     out_path = Path(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1] else None
     model = sys.argv[2] if len(sys.argv) > 2 else "unknown"
@@ -552,13 +634,20 @@ def main() -> int:
     )
 
     totals = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
-    steps = 0
-    session = ""
-    seen: set[str] = set()
-    errored: set[str] = set()
-    said_text = False
-    codex_state = {"steps": 0, "session": "", "text": False}
-    claude_state = {"steps": 0, "session": "", "text": False, "calls": {}, "errored": set(), "raised": set()}
+    state: dict = {"steps": 0, "session": "", "text": False}
+    if fmt == "codex":
+        render_event = render_codex
+    elif fmt == "claude":
+        render_event = render_claude
+        state.update(calls={}, errored=set(), raised=set())
+    else:
+        render_event = render_opencode
+        state.update(seen=set(), errored=set())
+
+    # A byte that is not UTF-8 must not end the stream. It is kept as it came, so
+    # an environment value holding one still matches, and replaced when printed.
+    sys.stdin.reconfigure(errors="surrogateescape")
+    sys.stdout.reconfigure(errors="replace")
 
     for raw in sys.stdin:
         raw = raw.strip()
@@ -566,6 +655,11 @@ def main() -> int:
             continue
         try:
             ev = json.loads(raw)
+            if not isinstance(ev, dict):
+                raw = json.dumps(redact_event(ev, out.redact), ensure_ascii=False)
+                raise ValueError("a bare JSON value, not an event")
+        except RecursionError:
+            ev = dict(DROPPED_EVENT)
         except ValueError:
             # Not an event: both harnesses write plain diagnostics to the same
             # stream. Pass it through rather than swallowing an error message —
@@ -574,110 +668,28 @@ def main() -> int:
             # printed. Nothing a model wrote reaches this branch: assistant
             # prose comes through as an event.
             if timeline is not None:
-                timeline.append({"type": "invalid", "raw": out.redact(raw)}, received_now())
+                timeline.append(
+                    redact_event({"type": "invalid", "raw": out.redact(raw)}, out.redact), received_now()
+                )
             out.error(raw, prefix="")
             continue
 
+        redacted_event = redact_event(ev, out.redact)
         if timeline is not None:
-            serialized = json.dumps(ev, ensure_ascii=False, separators=(",", ":"))
-            redacted_event = json.loads(out.redact(serialized))
             timeline.append(redacted_event, received_now())
-
-        if fmt == "codex":
-            render_codex(ev, totals, codex_state, out)
-            continue
-        if fmt == "claude":
-            render_claude(ev, totals, claude_state, out)
+        if redacted_event == DROPPED_EVENT:
+            out.say("  ! an event was dropped: it could not be redacted")
             continue
 
-        part = ev.get("part") or {}
-        kind = ev.get("type")
-        session = ev.get("sessionID") or session
+        try:
+            render_event(ev, totals, state, out)
+        except OSError:
+            raise
+        except Exception as error:  # noqa: BLE001 - one odd event must not end the stream
+            # The type only: the message can quote the event.
+            out.say(f"  ! an event could not be rendered ({type(error).__name__})")
 
-        if kind == "tool_use":
-            # One event per state transition, and the two things worth reading
-            # arrive on DIFFERENT transitions of the same call: the announcement
-            # on the first, and the refusal — if the rails refuse it — on a
-            # later one. So the dedup is per (call, thing said) rather than per
-            # call, which is what the single `seen` set used to be. Dropping
-            # every repeat of a callID is why a denied tool used to leave no
-            # trace at all: its error state is always a repeat.
-            call = part.get("callID") or part.get("id") or ""
-            tool_state = part.get("state") or {}
-            if call not in seen:
-                seen.add(call)
-                said_text = False
-                h = hint(tool_state, out.redact)
-                out.say(f"  → {part.get('tool', 'tool')}{': ' + h if h else ''}")
-            # A tool the rails refused fails HERE, and only here: opencode
-            # reports the denial as the tool call's own error state, the run
-            # keeps going, and the stage can still exit 0 having quietly done
-            # none of what it was asked. Without this the one failure the loop
-            # most needs to see is in neither the log nor the record.
-            if tool_state.get("status") == "error" and call not in errored:
-                errored.add(call)
-                said_text = False
-                # `error` is the message opencode itself threw — the refusal,
-                # when the rails refused — so it is the runner channel. The
-                # `output` fallback is what the tool printed, and is read the
-                # way every other tool output is: for a refusal only.
-                tool = part.get("tool", "tool")
-                if tool_state.get("error"):
-                    out.error(f"{tool}: {tool_state.get('error')}".rstrip())
-                else:
-                    detail = tool_state.get("output") or tool_state.get("message") or ""
-                    out.tool_error(f"{tool}: {detail}".rstrip())
-
-        elif kind == "text":
-            text = (part.get("text") or "").rstrip()
-            if text:
-                said_text = True
-                out.say(text)
-
-        elif kind == "error":
-            # opencode's own failure channel, like codex's `error` event: a
-            # refusal before any tool runs — "Unexpected server error", an
-            # expired key — arrives as a top-level event and nowhere else.
-            # Unrendered, it left an empty log and no signal.
-            said_text = False
-            err = ev.get("error")
-            message = None
-            status = None
-            if isinstance(err, dict):
-                data = err.get("data")
-                if isinstance(data, dict):
-                    message = data.get("message")
-                    status = data.get("statusCode")
-                message = message or err.get("message") or err.get("name")
-            elif err:
-                message = err
-            message = " ".join(str(message or ev.get("message") or "error").split())
-            # A provider's 401 or 429 wording carries no keyword of its own
-            # ("invalid x-api-key"); opencode keeps the code beside it, so it is
-            # put on the line for the status patterns to read. Only the code:
-            # the provider's response body stays out of the log.
-            if isinstance(status, int) and str(status) not in message:
-                message = f"{message} (status {status})"
-            out.error(f"opencode: {message}")
-
-        elif kind == "step_finish":
-            steps += 1
-            tok = part.get("tokens") or {}
-            cache = tok.get("cache") or {}
-            totals["input"] += int(tok.get("input") or 0)
-            totals["output"] += int(tok.get("output") or 0)
-            totals["cache_read"] += int(cache.get("read") or 0)
-            totals["cache_write"] += int(cache.get("write") or 0)
-
-    if fmt == "codex":
-        steps = codex_state["steps"]
-        session = codex_state["session"]
-        said_text = codex_state["text"]
-    elif fmt == "claude":
-        steps = claude_state["steps"]
-        session = claude_state["session"]
-        said_text = claude_state["text"]
-        model = claude_state.get("model") or model
+    model = state.get("model") or model
 
     # THE USAGE FILE IS SOURCED BY A SHELL, so everything written into it is
     # code. `runners/delegate.sh` and `loop/inspect.sh` both run `. "$usage"` — under the
@@ -702,9 +714,9 @@ def main() -> int:
             f"DELEGATE_OUTPUT={int(totals['output'])}\n"
             f"DELEGATE_CACHE_READ={int(totals['cache_read'])}\n"
             f"DELEGATE_CACHE_WRITE={int(totals['cache_write'])}\n"
-            f"DELEGATE_STEPS={int(steps)}\n"
-            f"DELEGATE_TEXT={1 if said_text else 0}\n"
-            f"DELEGATE_SESSION={shell_safe(session)}\n"
+            f"DELEGATE_STEPS={int(state['steps'])}\n"
+            f"DELEGATE_TEXT={1 if state['text'] else 0}\n"
+            f"DELEGATE_SESSION={shell_safe(state['session'])}\n"
         )
     return 0
 

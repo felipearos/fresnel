@@ -65,6 +65,7 @@ import {
   pushArgsForObservation,
   worthRecording,
 } from './runner-failure';
+import { ESCAPED_VALUES, SECRET_SAMPLES } from '../test-support/secret-samples';
 import { subprocessSuite } from '../test-support/test-timeouts';
 
 // The scratch projects this file registers with the fixtures; nothing drains
@@ -777,6 +778,63 @@ describe('redaction', () => {
     expect(redact('token ghp_0123456789abcdefghijABCDEF', {}, config)).toContain(
       '[redacted:github-token]',
     );
+  });
+});
+
+describe('the redact filter over a JSON stream', () => {
+  const filter = (lines: string[], env: Record<string, string> = {}): string[] => {
+    const out = spawnSync('bun', [join(__dirname, 'runner-failure.ts'), 'redact'], {
+      input: `${lines.join('\n')}\n`,
+      encoding: 'utf8',
+      env: { NODE_ENV: 'test', PATH: process.env.PATH ?? '', ...env },
+    });
+    expect(out.status).toBe(0);
+    expect(out.stderr).toBe('');
+    return out.stdout.replace(/\n$/, '').split('\n');
+  };
+
+  it('leaves every line parseable whichever secret ends a string', () => {
+    const samples = Object.entries(SECRET_SAMPLES);
+    const lines = filter(samples.flatMap(([, secret]) => [
+      JSON.stringify({ text: `value=${secret}`, last: true }),
+      JSON.stringify({ text: `first line\n${secret}`, last: true }),
+    ]));
+    expect(lines).toHaveLength(samples.length * 2);
+    for (const [index, [label]] of samples.entries()) {
+      expect(JSON.parse(lines[index * 2]!), label).toEqual({ text: `value=[redacted:${label}]`, last: true });
+      expect(JSON.parse(lines[index * 2 + 1]!), label).toEqual({ text: `first line\n[redacted:${label}]`, last: true });
+    }
+  });
+
+  it('leaves a line parseable when the value struck has to be escaped or is a number', () => {
+    for (const secret of ESCAPED_VALUES) {
+      const [line] = filter([JSON.stringify({ text: `value=${secret}` })], { MY_SECRET_TOKEN: secret });
+      expect(JSON.parse(line!)).toEqual({ text: 'value=[redacted:env:MY_SECRET_TOKEN]' });
+    }
+    const [line] = filter(['{"pin":1234567890}'], { MY_SECRET_TOKEN: '34567890' });
+    expect(JSON.parse(line!)).toEqual({ pin: '12[redacted:env:MY_SECRET_TOKEN]' });
+  });
+
+  it('replaces a line it cannot redact piece by piece, and keeps the rest of the stream', () => {
+    const secret = '{"client":"acme-client","pin":"acme-pin"}';
+    const lines = filter([`{"input":${secret}}`, '{"text":"next"}'], { MY_SECRET_TOKEN: secret });
+    expect(lines).toEqual(['{"type":"invalid","raw":"[redacted:event]"}', '{"text":"next"}']);
+  });
+
+  it('passes a line with nothing to strike through byte for byte', () => {
+    const lines = ['{ "id": 12345678901234567890, "n": 1.0, "s": "caf\\u00e9 \\/ [redacted:jwt]" }', 'plain text', '{not json'];
+    expect(filter(lines)).toEqual(lines);
+  });
+
+  it('keeps an event that quotes a marker when a variable holds a word of it', () => {
+    const [line] = filter(['{"text":"saw [redacted:jwt]\\nand more"}'], { MY_SECRET_TOKEN: 'redacted' });
+    expect(JSON.parse(line!)).toEqual({ text: 'saw [[redacted:env:MY_SECRET_TOKEN]:jwt]\nand more' });
+  });
+
+  it('still strikes a multi-line value printed as plain lines', () => {
+    const secret = 'first-line-123456\nsecond-line-123456\nend';
+    expect(filter(['before', ...secret.split('\n'), 'after'], { MY_SECRET_TOKEN: secret }))
+      .toEqual(['before', '[redacted:env:MY_SECRET_TOKEN]', 'after']);
   });
 });
 
