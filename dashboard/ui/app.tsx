@@ -115,7 +115,7 @@ import type { LiveStatus } from "./live-stream";
 import type { Read } from "./query-reads";
 import { ReadNote } from "./read-note";
 import { POLL_MS } from "./reads";
-import { fullListView, recentRows, recentTotal } from "./full-lists-model";
+import { dataOf, fullListView, recentRows, recentTotal } from "./full-lists-model";
 import { loopPageView, overviewView, rowRead, type OverviewProblem } from "./overview-view-model";
 import {
   useBridgeStatus,
@@ -1028,7 +1028,7 @@ function Overview({
   refreshSetup: () => void;
   navigate: (path: string) => void;
 }) {
-  const view = overviewView(feed, setupStamp(setup.state === "loading" ? null : setup.data));
+  const view = overviewView(feed, setupStamp(dataOf(setup)));
   const data = view.kind === "data" ? view.data : null;
   const problem =
     view.kind === "error" || view.kind === "not-ready" ? <ReadProblem title="The loops could not be read" problem={view} /> : null;
@@ -1113,7 +1113,7 @@ function BacklogOverview({
   return <Backlog frontier={view.data} repoUrls={repoUrls} nowMs={new Date(data.generatedAt).getTime()} loops={data.loops} />;
 }
 
-/** A full-list read that failed before it ever answered (#67), drawn as `UsagePage` draws one. */
+/** A read that failed before it ever answered (#67, #614), drawn as `UsagePage` draws one. */
 function FullListError({ title, message }: { title: string; message: string }) {
   return (
     <Alert variant="destructive" className="bg-transparent">
@@ -2470,7 +2470,7 @@ function ProjectApp({
   const tracker: TrackerState = feed.state !== "loading" && feed.data != null ? "known" : feed.state === "error" ? "failed" : "loading";
   if (feed.state !== "loading" && feed.data != null) setTrackerLinks(feed.data.tracker);
   const { read: setup, refresh: refreshSetup } = useProjectSetup(project);
-  const stamp = setupStamp(setup.state === "loading" ? null : setup.data);
+  const stamp = setupStamp(dataOf(setup));
   // Every other project, read locally for the switcher. The server reads each
   // at most every 30 seconds however often this asks; while the stream is
   // live it is refreshed when another project's hub reports a change (`_/health`).
@@ -2753,7 +2753,7 @@ export function LabelsOverviewPage(): React.ReactNode {
 export function LoopPage(): React.ReactNode {
   const { project, feed, setup, refresh, navigate } = useProjectPage();
   const { name } = useParams({ from: "/p/$project/loops/$name" });
-  const stamp = setupStamp(setup.state === "loading" ? null : setup.data);
+  const stamp = setupStamp(dataOf(setup));
   // Keyed by loop: a command or answer pending on one loop must never carry over to another's page.
   // `ProjectApp` is keyed by project, so a loop of the same name in another project starts fresh too.
   return <LoopDetail key={name} project={project} name={name} dashboard={feed} setup={stamp} onSent={refresh} navigate={navigate} />;
