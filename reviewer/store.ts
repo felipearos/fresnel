@@ -1,7 +1,9 @@
 /**
  * The reviewer's pull request store (loggd#3618): one record per open pull
  * request the gate has seen, with the head commit it is at, whether that head
- * was reviewed, the review drafted for it and what was posted.
+ * was reviewed, the review drafted for it and what was posted. A record
+ * outlives its pull request while a review of it is unpublished, or while the
+ * open list is too long to show that it closed (#642).
  *
  * It lives in git's common directory, beside the sentinel's issue store, so
  * every worktree of the project shares one. It is NOT a cache: a head
@@ -219,15 +221,26 @@ export function recordSighting(store: ReviewerStore, sighting: PullSighting, now
   return existing;
 }
 
-/** Drop the records and leases of pull requests no longer open. */
+/** Forget one pull request: its record and its lease. */
+export function dropPull(store: ReviewerStore, key: string): void {
+  delete store.pulls[key];
+  delete store.leases[key];
+}
+
+/**
+ * Drop the records and leases of pull requests no longer open, except those
+ * whose review is still to come (#642). Pull requests merge without waiting
+ * for the reviewer, so one often merges while its panel runs: a `drafted`
+ * record is kept for the gate to publish or refuse, and so is one another
+ * live holder is still reviewing. Call it after {@link reclaimEnded}, which
+ * turns a review whose session is over into `drafted`, `seen` or `failed`.
+ */
 export function pruneClosed(store: ReviewerStore, open: ReadonlySet<number>): number[] {
   const dropped: number[] = [];
-  for (const key of Object.keys(store.pulls)) {
-    const number = store.pulls[key]!.number;
-    if (open.has(number)) continue;
-    delete store.pulls[key];
-    delete store.leases[key];
-    dropped.push(number);
+  for (const [key, record] of Object.entries(store.pulls)) {
+    if (open.has(record.number) || record.state === "drafted" || record.state === "reviewing") continue;
+    dropPull(store, key);
+    dropped.push(record.number);
   }
   return dropped;
 }
@@ -300,6 +313,21 @@ export function recordFailure(store: ReviewerStore, key: string, now: Date): Pul
   else if (record.state === "reviewing") record.state = record.attempts >= MAX_ATTEMPTS ? "failed" : "seen";
   record.updatedAt = now.toISOString();
   return record;
+}
+
+/**
+ * Take back every head whose session ended holding it: its lease lapsed, or
+ * it is `holder`'s own — a gate runs only between its loop's iterations, so
+ * its own lease on a head still `reviewing` is a session that is over.
+ * {@link recordFailure} decides what each becomes, so one broken head cannot
+ * eat every poll.
+ */
+export function reclaimEnded(store: ReviewerStore, holder: Holder, now: Date): void {
+  for (const [key, record] of Object.entries(store.pulls)) {
+    if (record.state !== "reviewing" || !pullFree(store.leases, key, holder, now.getTime())) continue;
+    recordFailure(store, key, now);
+    delete store.leases[key];
+  }
 }
 
 export function recordPosted(store: ReviewerStore, key: string, posted: PostedReview, keys: readonly string[], mode: ReviewerMode): PullRecord {
