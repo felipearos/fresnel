@@ -3,13 +3,14 @@
  * command through `command-model.ts` with the window's fetch, the page's
  * project and whether this is the remote page; `useCommandAvailability` is
  * its lock; `useCommand` is the lock plus one send's pending and queued
- * state; `CommandNotice` is what a failed one says; `LocalOnlyNote` is the
- * line beside an affordance whose route the remote page cannot serve.
+ * state; `CommandNotice` is what a failed one says; `AnswerLine` announces an
+ * answer; `LocalOnlyNote` is the line beside an affordance whose route the
+ * remote page cannot serve.
  *
  * The rules all live in the pure model, so a view never decides by itself
  * whether a route relays, stays local or is addressed at the top level.
  */
-import { useCallback, useContext, useState } from "react";
+import { useCallback, useContext, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 import { isRemote } from "./api";
@@ -97,6 +98,23 @@ export function useCommand(route: CommandPath): Command {
     [route],
   );
   return { disabled, why, pending, queued, send: run };
+}
+
+/**
+ * A command's answer in a line, announced to a screen reader: it appears away
+ * from the focus, which stays on the button. Never put it inside another
+ * status region or an Alert, which would announce it twice. A div, since a
+ * refusal's problems are a list.
+ *
+ * `answer` is the value the line is drawn from, a new one per answer. The line
+ * is remounted when it changes, because a second answer with the same words
+ * changes nothing on the page and would not be announced. A caller that clears
+ * its line before it sends does not need it.
+ */
+export function AnswerLine({ children, className, answer }: { children: ReactNode; className?: string; answer?: unknown }) {
+  const [held, setHeld] = useState({ answer, turn: 0 });
+  if (held.answer !== answer) setHeld({ answer, turn: held.turn + 1 });
+  return <div key={held.turn} role="status" className={className}>{children}</div>;
 }
 
 /** A failed command's text and its problems; the caller's own notice box frames it. */

@@ -20,7 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { ModelUpdateAnswer, ModelUpdateResult } from "../../lineup/contracts";
-import { CommandNotice, useCommand } from "./command";
+import { AnswerLine, CommandNotice, useCommand } from "./command";
 import type { CommandError } from "./command-model";
 import { answerBody, answerMessage, menuAnswers, stageChange, updatePanel, type UpdateCard } from "./model-updates-model";
 import { useModelUpdates, useTimeFormat } from "./use-reads";
@@ -289,10 +289,10 @@ function AskingRow({
 
 function OutcomeLine({ outcome }: { outcome: Outcome | undefined }) {
   if (outcome === undefined) return null;
-  if (outcome.kind === "done") return <p className="mt-1 basis-full text-xs text-status-good">{outcome.text}</p>;
+  if (outcome.kind === "done") return <AnswerLine answer={outcome} className="mt-1 basis-full text-xs text-status-good">{outcome.text}</AnswerLine>;
   return (
-    <div className="mt-1 basis-full text-xs text-destructive">
+    <AnswerLine answer={outcome} className="mt-1 basis-full text-xs text-destructive">
       <CommandNotice error={outcome.error} />
-    </div>
+    </AnswerLine>
   );
 }

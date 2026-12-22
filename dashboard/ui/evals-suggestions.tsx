@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import type { EvalSuggestionView } from "../contracts";
+import { AnswerLine } from "./command";
 import { missingLine, suggestionAddForm, suggestionLabel } from "./evals-model";
 import { evalsScreen } from "./evals-screen-model";
 import { AddCaseCard } from "./evals-set";
@@ -69,6 +70,7 @@ function SuggestionRow({ suggestion, onChanged, onAdded }: { suggestion: EvalSug
             initial={suggestionAddForm(suggestion)}
             title="Add this PR as a case"
             done="Added. It shows in the Test set and leaves these suggestions."
+            doneSaidAbove
           />
         )}
       </CardContent>
@@ -96,7 +98,7 @@ export function EvalSuggestionsScreen() {
       )}
       {screen.show === "failed" && <Quiet>{screen.message}</Quiet>}
       {screen.show === "loading" && <SkeletonCards count={3} className="md:grid-cols-1 xl:grid-cols-1" />}
-      {added !== null && <p className="text-xs text-status-good">{added}</p>}
+      {added !== null && <AnswerLine className="text-xs text-status-good">{added}</AnswerLine>}
       {missing !== null && <p className="text-xs text-status-warn">{missing}</p>}
       {screen.show === "pending" && <Quiet>Reading the merged PRs and the tracker; the suggestions appear on the next refresh.</Quiet>}
       {screen.show === "empty" && (

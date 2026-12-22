@@ -27,7 +27,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { EVAL_AXES, type EvalCaseView, type EvalRepeatView, type EvalRunView, type EvalSetRowView, type EvalSetView, type EvalSetWriteResult, type EvalImproveResult, type EvalStopResult } from "../contracts";
 import { isRemote } from "./api";
-import { CommandNotice, useCommand } from "./command";
+import { AnswerLine, CommandNotice, useCommand } from "./command";
 import {
   accuracyAxisLines,
   attentionCount,
@@ -150,9 +150,10 @@ function DisagreeAction({ entry, caseId, onSetChanged }: { entry: EvalCaseView; 
   if (form === null) {
     return (
       <div className="space-y-1">
+        {/* A plain p: the add form already announced it. */}
         {added !== null && <p className="text-xs text-status-good">{added}</p>}
         <Button size="sm" variant="outline" onClick={() => { setNotice(null); setAdded(null); setForm(calibrationDefaults(entry)); }}>I disagree</Button>
-        {notice !== null && <div className="text-xs">{notice}</div>}
+        {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
       </div>
     );
   }
@@ -186,7 +187,7 @@ function DisagreeAction({ entry, caseId, onSetChanged }: { entry: EvalCaseView; 
       <Field label="Why">
         <Textarea rows={2} value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} />
       </Field>
-      {notice !== null && <div className="text-xs">{notice}</div>}
+      {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
       <div className="flex items-center gap-2">
         <DisabledTip why={calibrate.why ?? (built !== null && !built.ok ? built.why : undefined)} disabled={built === null || !built.ok || calibrate.disabled || calibrate.pending}>
           <Button size="sm" disabled={built === null || !built.ok || calibrate.disabled || calibrate.pending} onClick={() => void submit()}>
@@ -404,7 +405,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
               )}
             </div>
           )}
-          {notice !== null && <div className="text-xs">{notice}</div>}
+          {notice !== null && <AnswerLine answer={notice} className="text-xs">{notice}</AnswerLine>}
         </CardHeader>
         <CollapsibleContent>
           <CardContent className="space-y-4 px-5">
@@ -631,7 +632,7 @@ function ProposeImprovement({ run, onSet, onOpenTab }: { run: string; onSet: boo
         </DisabledTip>
         {!onSet && <span className="text-xs text-muted-foreground">Needs a test-set run: start one with these arms from New run, Source Test set.</span>}
       </div>
-      {notice !== null && <div className="text-xs">{notice}</div>}
+      {notice !== null && <AnswerLine answer={notice} className="text-xs">{notice}</AnswerLine>}
     </div>
   );
 }

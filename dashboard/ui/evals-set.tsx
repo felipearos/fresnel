@@ -31,7 +31,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type { EvalCalibrationSuggestionView, EvalProposalRowView, EvalSetRowView, EvalSetView, EvalSetWriteResult, EvalsView, EvalStartResult } from "../contracts";
 import { isRemote } from "./api";
-import { CommandNotice, useCommand } from "./command";
+import { AnswerLine, CommandNotice, useCommand } from "./command";
 import {
   buildCaseAdd,
   buildCaseCheck,
@@ -91,7 +91,7 @@ export function writeNotice(result: Awaited<ReturnType<ReturnType<typeof useComm
  * `initial` (its repo, PR and a drafted reason) and its own `title` and `done`
  * text, so a case is added one way from either screen.
  */
-export function AddCaseCard({ view, onChanged, onAdded, initial, title = "Add a case", done = "Added. It shows in the set below." }: {
+export function AddCaseCard({ view, onChanged, onAdded, initial, title = "Add a case", done = "Added. It shows in the set below.", doneSaidAbove = false }: {
   view: EvalSetView | null;
   onChanged: () => void;
   /** Called with the new case's id once the add is committed, before the refresh. */
@@ -99,21 +99,28 @@ export function AddCaseCard({ view, onChanged, onAdded, initial, title = "Add a 
   initial?: Partial<CaseAddForm>;
   title?: string;
   done?: string;
+  /** The screen announces the add itself from `onAdded`: the card then draws `done` without announcing it again. */
+  doneSaidAbove?: boolean;
 }) {
   const add = useCommand("/api/evals/set/add");
   const [form, setForm] = useState<CaseAddForm>(() => ({ repo: defaultCaseRepo(view), prs: "", reason: "", tags: "", notes: "", ...initial }));
   const [notice, setNotice] = useState<React.ReactNode>(null);
+  // The add is committed and the screen says so: `done` is drawn, not announced.
+  const [quietDone, setQuietDone] = useState(false);
   const set = (patch: Partial<CaseAddForm>) => setForm({ ...form, ...patch });
   const built = buildCaseAdd(form);
 
   const submit = async (): Promise<void> => {
     setNotice(null);
+    setQuietDone(false);
     if (!built.ok) return;
     const result = await add.send<EvalSetWriteResult>(built.body);
     // A queued remote add answers null: nothing is committed yet, so no id to report.
-    if (result.ok && result.value !== null && result.value.ok) onAdded?.(result.value.id);
+    const caseId = result.ok && result.value !== null && result.value.ok ? result.value.id : null;
+    if (caseId !== null) onAdded?.(caseId);
     onChanged();
-    setNotice(writeNotice(result, "Not added", done));
+    if (doneSaidAbove && caseId !== null) setQuietDone(true);
+    else setNotice(writeNotice(result, "Not added", done));
     if (result.ok && (result.value === null || result.value.ok)) setForm({ ...form, prs: "", reason: "", tags: "", notes: "" });
   };
 
@@ -144,7 +151,8 @@ export function AddCaseCard({ view, onChanged, onAdded, initial, title = "Add a 
           <Textarea value={form.notes} onChange={(event) => set({ notes: event.target.value })} rows={2} />
         </Field>
         {!built.ok && (form.prs.trim() !== "" || form.reason.trim() !== "") && <p className="text-xs text-status-warn">{built.why}</p>}
-        {notice !== null && <div className="text-xs">{notice}</div>}
+        {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
+        {quietDone && <div className="text-xs"><span className="text-status-good">{done}</span></div>}
         <div className="flex items-center gap-3">
           <DisabledTip why={add.why} disabled={!built.ok || add.disabled || add.pending}>
             <Button size="sm" disabled={!built.ok || add.disabled || add.pending} onClick={() => void submit()}>
@@ -208,7 +216,7 @@ function NoiseFloorSection({ view, evals, onStarted, onOpenRun }: { view: EvalSe
         </Field>
         <p className="text-xs text-muted-foreground">{cost.text}</p>
         {!built.ok && <p className="text-xs text-status-warn">{built.why}</p>}
-        {notice !== null && <div className="text-xs">{notice}</div>}
+        {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
         <div className="flex items-center gap-3">
           <DisabledTip why={start.why ?? (built.ok ? undefined : built.why)} disabled={!built.ok || start.disabled || start.pending}>
             <Button size="sm" disabled={!built.ok || start.disabled || start.pending} onClick={() => void submit()}>
@@ -285,7 +293,7 @@ function EditCaseFields({ current, notesKnown, onClose, onChanged }: {
         <Textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} rows={3} />
       </Field>
       {!baselineNotesKnown && <Quiet>Notes stay on the host for this project: a blank field leaves them as they are, and text typed here replaces them.</Quiet>}
-      {notice !== null && <div className="text-xs">{notice}</div>}
+      {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
       <div className="flex items-center gap-3">
         <DisabledTip why={edit.why ?? (built.ok ? undefined : "Nothing changed")} disabled={!built.ok || edit.disabled || edit.pending}>
           <Button size="sm" disabled={!built.ok || edit.disabled || edit.pending} onClick={() => void submit()}>
@@ -334,7 +342,7 @@ function CheckCaseForm({ row, onClose, onChanged }: { row: EvalSetRowView; onClo
       />
       <Quiet>Accepted only if it fails on the case's base and passes on its reference. Running it takes a few minutes.</Quiet>
       {!built.ok && form.value.trim() !== "" && <p className="text-xs text-status-warn">{built.why}</p>}
-      {notice !== null && <div className="text-xs">{notice}</div>}
+      {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
       <div className="flex items-center gap-3">
         <DisabledTip why={check.why ?? (built.ok ? undefined : built.why)} disabled={!built.ok || check.disabled || check.pending}>
           <Button size="sm" disabled={!built.ok || check.disabled || check.pending} onClick={() => void submit()}>
@@ -505,7 +513,7 @@ function CaseRow({ row, details, onChanged }: { row: EvalSetRowView; details: bo
               )}
             </span>
           )}
-          {notice !== null && <div className="mt-1 text-xs">{notice}</div>}
+          {notice !== null && <AnswerLine className="mt-1 text-xs">{notice}</AnswerLine>}
         </TableCell>
       </TableRow>
       {open === "edit" && (
@@ -560,7 +568,7 @@ function SuggestedRow({ row, onChanged }: { row: EvalProposalRowView; onChanged:
         )}
       </div>
       {confirm === null && <Quiet>This project does not relay eval details, so its content is not here to confirm; add it with the form above.</Quiet>}
-      {notice !== null && <div>{notice}</div>}
+      {notice !== null && <AnswerLine>{notice}</AnswerLine>}
     </li>
   );
 }
