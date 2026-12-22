@@ -6432,6 +6432,36 @@ Persistent=true
 WantedBy=timers.target
 ```
 
+### The loggd fixture mirror
+
+```bash
+bun ~/ralph/fixtures/mirror-check.ts install-timer   # once, on the host that has ~/loggd
+bun ~/ralph/fixtures/mirror-check.ts                 # compare now
+bun fixtures/sync-fixtures.ts                        # the fix, from a Fresnel worktree
+```
+
+`fixtures/loggd/.ralph` is a copy of loggd's `.ralph/`, and many suites read it
+as input. No test compares it with loggd: a merge there would turn every build
+here red, whatever its diff (#775). `fixtures/mirror-check.ts` compares them
+once a day instead, from the `ralph-mirror-check.timer` systemd user timer
+(08:00). It fetches both repositories and compares their `origin/main`, so a
+harness checkout that lags `main` does not matter. It runs on the host because
+loggd is private and GitHub Actions cannot read it.
+
+- **Drift** opens one `ready-for-human` ticket in this repository, or updates
+  the open one, with the files that differ and the command to run. The same
+  drift the next day writes nothing. It never opens a pull request.
+- **A side it could not read** (no checkout, a failed fetch, an empty tree) is
+  an error, not "no drift": it exits 1, touches no ticket, and the unit retries
+  every 20 minutes, four tries in all. After that the unit shows as failed;
+  `journalctl --user -u ralph-mirror-check` has the reason.
+
+`fixtures/sync-fixtures.ts` fetches the loggd checkout and rewrites the mirror
+from its `origin/main`. Open a pull request with the result, and fix in it any
+suite that relied on the old configuration. Both commands read `~/loggd`, or the
+checkout `RALPH_MIRROR_SOURCE` names; the installed timer does not carry that
+variable. `uninstall-timer` removes the timer.
+
 ## Known gaps
 
 The frontier cannot prove every prompt-level condition, including every open-PR

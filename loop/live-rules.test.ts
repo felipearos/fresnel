@@ -20,7 +20,7 @@ subprocessSuite("runs git against temporary bare origins and their clones");
 
 const FIXTURE = join(dirname(__dirname), "fixtures", "loggd", ".ralph");
 // Pinned to observe whatever loggd's live mode is: the fixture mirrors loggd
-// (fixture-mirror.test.ts), and these tests are about a change FROM observe.
+// (fixtures/mirror-check.ts), and these tests are about a change FROM observe.
 const FIXTURE_CONFIG = JSON.parse(readFileSync(join(FIXTURE, "config.json"), "utf8")) as Record<string, unknown> & {
   sentinel: Record<string, unknown>;
 };
