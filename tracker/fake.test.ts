@@ -104,7 +104,7 @@ describe("fake tracker", () => {
     tracker.failNext("openIssues", throttle);
     await expect(tracker.openIssues()).rejects.toBe(throttle);
     expect(tracker.classifyFailure(throttle)).toEqual({ kind: "quota", retryAfterSeconds: 30 });
-    expect(await tracker.openIssues()).toHaveLength(1);
+    expect((await tracker.openIssues()).issues).toHaveLength(1);
   });
 
   it("needs a key when keyed", () => {

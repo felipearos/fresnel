@@ -1091,7 +1091,7 @@ async function probeOpenIssues(): Promise<OpenIssue[] | null> {
     try {
       // Labels and assignees too (#810): `closableParent` skips a parent some
       // loop holds, so the gate never reports closure work the frontier refuses.
-      return (await tracker.openIssues()).map(({ number, body, parent, labels, assignees }) => ({
+      return (await tracker.openIssues()).issues.map(({ number, body, parent, labels, assignees }) => ({
         number,
         body,
         parent,

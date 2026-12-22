@@ -68,6 +68,9 @@ folder by what it does; tests sit beside their sources.
   `--take-one` claim lock and `<loop>-wip` labels fence loops from each other.
   The coder's gate is one poll (`coderPoll`) on the gate runner, which the
   triager's gate (`triage/gate.ts`) wraps with its hand-off pass (#323).
+  `census.ts` is the backlog as one value, made by the GitHub and the keyed
+  reader alike, with every fact on its issue; the loops, the plan apply and the
+  simulation get a frontier only by asking `frontierOf` of one (#612).
   `relations.ts` is the one rule for a ticket's parent, children and blockers
   (`## Parent` text wins over the tracker's own link); it takes the project's
   identity as an argument and holds no state (#611).
@@ -171,6 +174,8 @@ folder by what it does; tests sit beside their sources.
   `test-ralph-fixture.ts` (the scratch worktree the `ralph-*.test.ts` suites
   drive `ralph.sh` against), `fake-gate-bin.ts` (fake `gh`, `bun` and `git`
   a frontier gate polls through in the gate contract suites);
+  `census.ts` (a census out of one list of issues, for the frontier and triage
+  suites);
   `fake-gh/` is the fake `gh`, `fixtures/` the mirrored project fixtures.
 - `tools/` — `docs-sync.ts` keeps the docs in step with the code: the Claude
   Code Stop hook in `.claude/settings.json` (reminds an interactive session

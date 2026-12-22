@@ -27,14 +27,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { RATE_LIMITED_EXIT, classifyRateLimit } from "../frontier/github-rate-limit";
-import {
-  buildTickets,
-  readFrontierInputs,
-  useOwnRepository,
-  type RawIssue,
-  type Ticket,
-} from "../frontier/next-tasks";
-import { parsePlanFences } from "../frontier/next-tasks";
+import type { CensusIssue } from "../frontier/census";
+import { frontierOf, parsePlanFences, readGithubCensus, useOwnRepository } from "../frontier/next-tasks";
 import { planLocation } from "../frontier/plan";
 import { identityOf } from "../frontier/relations";
 import type { JavRoster } from "../models/jav";
@@ -201,9 +195,9 @@ const javLabelsOf = (roster: JavRoster): string[] => {
   return "why" in jav ? [] : jav.labels;
 };
 
-const stateFromCensus = (raw: readonly RawIssue[]): Map<number, IssueState> =>
+const stateFromCensus = (open: readonly CensusIssue[]): Map<number, IssueState> =>
   new Map(
-    raw.map((issue) => [
+    open.map((issue) => [
       issue.number,
       { body: issue.body, labels: new Set(issue.labels.map((label) => label.name)) },
     ]),
@@ -260,7 +254,7 @@ async function main(argv: string[]): Promise<number> {
   // frontier learns its own repository. Its foreign and REST blocker reads and
   // the plan's fences still take the repository from there: without it another
   // repository's `owner/repo#n` would bind to the local issue of that number
-  // (#22). The simulation's graph does not; it reads `census.identity`.
+  // (#22). The simulation's graph does not; it reads the census's `identity`.
   useOwnRepository(config.repo);
   // Names for the plan's own checks, which compare and list them; the roster
   // with its roles for Jav, whose route targets are the routable loops.
@@ -269,17 +263,9 @@ async function main(argv: string[]): Promise<number> {
   const planText = run("git", ["show", `origin/${baseBranch}:${config.plan}`]);
   const fences = parsePlanFences(planText.ok ? planText.stdout : "");
 
-  const census = { ...(await readFrontierInputs()), identity: identityOf(config) };
-  const tickets: Map<number, Ticket> = buildTickets(
-    census.identity,
-    census.raw,
-    census.natives,
-    new Set(census.closed.map((issue) => issue.number)),
-    census.openPrs,
-    new Map(),
-    // The frontier's own reading of a cut census, so a plan is judged on the graph the loops see.
-    { openCensusCut: census.openCensusCut, foreignNatives: census.foreignNatives, foreignStates: census.foreignStates },
-  );
+  const census = await readGithubCensus(identityOf(config));
+  // Asked the way the loops ask, so a plan is judged on the graph they see.
+  const { tickets } = frontierOf(census);
 
   // Read once, so the cap, the simulation and the apply all derive the same
   // native edges (#567).
@@ -327,7 +313,7 @@ async function main(argv: string[]): Promise<number> {
     io,
     ledger: ledgerPath(plan.unit),
     spacingMs: writeSpacingMs(),
-    state: stateFromCensus(census.raw),
+    state: stateFromCensus(census.open),
   });
   const created = Object.fromEntries(applied.created);
 

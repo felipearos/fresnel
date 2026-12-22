@@ -11,7 +11,6 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { cleanupFixtures, scratchProject } from '../dashboard/fixtures';
 import { provenance } from '../frontier/pull-requests';
 import {
-  buildTickets,
   claimObstruction,
   classify,
   currentLoop,
@@ -25,6 +24,7 @@ import {
 } from '../frontier/next-tasks';
 import { routableLoops, reservedLabels, validateJav } from '../models/jav';
 import { loopsWithRole } from '../models/roster';
+import { ticketsOf } from '../test-support/census';
 
 // The scratch projects this file registers with the fixtures; nothing drains
 // them unless the suite says so (#271).
@@ -94,7 +94,7 @@ describe('a roster that mixes roles', () => {
 
   it("leaves an issue a role loop claimed out of the coders' ready set", () => {
     const raw = [issue(1, ['ready-for-agent']), issue(2, ['ready-for-agent', 'tria-wip']), issue(3, ['ready-for-agent', 'doc-wip'])];
-    const frontier = classify(buildTickets({ kind: 'github', repository: null }, raw, raw.map(() => [])), [], {});
+    const frontier = classify(ticketsOf(raw), [], {});
     expect(frontier.readyTasks.map((ticket) => ticket.number)).toEqual([1]);
     expect(frontier.inFlight.map((ticket) => ticket.number).sort()).toEqual([2, 3]);
   });

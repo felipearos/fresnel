@@ -131,7 +131,7 @@ describe("local tracker", () => {
   it("reads a missing file as empty, and refuses a corrupt one by path", async () => {
     const dir = scratchDir();
     const missing = createLocalTracker({ file: join(dir, "none.json"), key: "LOC" });
-    expect(await missing.openIssues()).toEqual([]);
+    expect(await missing.openIssues()).toEqual({ issues: [], cut: false });
     expect(existsSync(join(dir, "none.json"))).toBe(false);
 
     const corrupt = join(dir, "corrupt.json");

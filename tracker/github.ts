@@ -33,6 +33,7 @@ import {
   type TrackerClosedIssue,
   type TrackerCreatedIssue,
   type TrackerIssue,
+  type TrackerOpenIssues,
   type TrackerIssueDetail,
   type TrackerIssueSummary,
   type TrackerLiveIssue,
@@ -108,7 +109,7 @@ const COMMENT_TAIL = 20;
  * issues, and the blockers come from the same snapshot as the issues.
  *
  * Ordered newest first, like `gh issue list`. A ticket with more blockers than
- * one page carries is left out of `natives`, and `readFrontierInputs` reads it
+ * one page carries is left out of `natives`, and `readGithubCensus` reads it
  * the old way rather than trusting a truncated list.
  *
  * `truncated` says the read stopped at `OPEN_ISSUE_CENSUS_LIMIT` with open
@@ -640,17 +641,17 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
 
     foreignIssueStates: (refs) => readForeignIssueStates(read, refs),
 
-    async openIssues(): Promise<TrackerIssue[]> {
+    async openIssues(): Promise<TrackerOpenIssues> {
       // `blockers` holds local numbers only: a blocker in another repository
       // is left out rather than misread as ours (#577). The frontier reads
       // those through `readOpenIssuesWithBlockers`'s `foreignNatives` itself.
-      const { raw, natives } = await readOpenIssuesWithBlockers({ gh: read }, pinned ? repo : undefined);
+      const { raw, natives, truncated } = await readOpenIssuesWithBlockers({ gh: read }, pinned ? repo : undefined);
       // A ticket with more blockers than one census page carries is read the
       // old way rather than trusted truncated. They are rare, so one at a time.
       for (const issue of raw) {
         if (!natives.has(issue.number)) natives.set(issue.number, await restBlockers(issue.number));
       }
-      return raw.map((issue) => ({
+      const issues = raw.map((issue): TrackerIssue => ({
         number: issue.number,
         title: issue.title,
         body: issue.body,
@@ -661,6 +662,7 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
         blockers: natives.get(issue.number)!,
         comments: issue.comments ?? [],
       }));
+      return { issues, cut: truncated };
     },
 
     closedIssues: () => {

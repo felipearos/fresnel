@@ -33,6 +33,7 @@ import {
   type TrackerClosedIssue,
   type TrackerCreatedIssue,
   type TrackerIssue,
+  type TrackerOpenIssues,
   type TrackerIssueDetail,
   type TrackerIssueSummary,
   type TrackerLiveIssue,
@@ -187,8 +188,8 @@ export function createJiraTracker(options: JiraTrackerOptions): Tracker {
     return `${clauses.join(" AND ")} ORDER BY created DESC`;
   };
 
-  /** Every issue a JQL query matches, up to `limit`, newest first. */
-  const search = async (query: string, fields: string[], limit: number): Promise<JiraIssue[]> => {
+  /** Every issue a JQL query matches, up to `limit`, newest first, and whether more were left unread. */
+  const searchAll = async (query: string, fields: string[], limit: number): Promise<{ found: JiraIssue[]; cut: boolean }> => {
     const found: JiraIssue[] = [];
     let nextPageToken: string | undefined;
     while (found.length < limit) {
@@ -199,11 +200,13 @@ export function createJiraTracker(options: JiraTrackerOptions): Tracker {
         ...(nextPageToken === undefined ? {} : { nextPageToken }),
       });
       found.push(...page.issues);
-      if (page.isLast !== false || page.nextPageToken === undefined) break;
+      if (page.isLast !== false || page.nextPageToken === undefined) return { found: found.slice(0, limit), cut: found.length > limit };
       nextPageToken = page.nextPageToken;
     }
-    return found.slice(0, limit);
+    return { found: found.slice(0, limit), cut: true };
   };
+  const search = async (query: string, fields: string[], limit: number): Promise<JiraIssue[]> =>
+    (await searchAll(query, fields, limit)).found;
 
   const issuePath = (number: number): string => `/rest/api/3/issue/${encodeURIComponent(ref(number))}`;
   const fieldsOf = async (number: number, fields: string[]): Promise<JiraFields> =>
@@ -301,9 +304,9 @@ export function createJiraTracker(options: JiraTrackerOptions): Tracker {
     ref,
     url: (number) => `${base}/browse/${ref(number)}`,
 
-    async openIssues(): Promise<TrackerIssue[]> {
-      const issues = stillOpen(await search(jql(false), CENSUS_FIELDS, OPEN_CENSUS_LIMIT));
-      return issues.flatMap((issue) => {
+    async openIssues(): Promise<TrackerOpenIssues> {
+      const { found, cut } = await searchAll(jql(false), CENSUS_FIELDS, OPEN_CENSUS_LIMIT);
+      const issues = stillOpen(found).flatMap((issue): TrackerIssue[] => {
         const number = numberOf(issue.key);
         if (number === null) return [];
         const { fields } = issue;
@@ -321,6 +324,7 @@ export function createJiraTracker(options: JiraTrackerOptions): Tracker {
           },
         ];
       });
+      return { issues, cut };
     },
 
     async closedIssues(): Promise<TrackerClosedIssue[]> {

@@ -130,7 +130,8 @@ export function trackerContract(name: string, setup: ContractSetup): void {
     });
 
     it("lists the open issues, newest first, with labels, assignees, author, blockers and the comment tail", async () => {
-      const open = await (await fresh()).openIssues();
+      const { issues: open, cut } = await (await fresh()).openIssues();
+      expect(cut).toBe(false);
       expect(open.map((issue) => issue.number)).toEqual([5, 3, 2, 1]);
       const second = open.find((issue) => issue.number === 2)!;
       expect(second.title).toBe("First slice");
@@ -341,7 +342,7 @@ export function trackerContract(name: string, setup: ContractSetup): void {
       expect(created.warning).toBeNull();
       const issue = await tracker.issue(created.number);
       expect(issue).toMatchObject({ title: "A new report", body: "Reported in Slack.", state: "open", labels: ["ready-for-agent"] });
-      expect((await tracker.openIssues()).map((open) => open.number)).toContain(created.number);
+      expect((await tracker.openIssues()).issues.map((open) => open.number)).toContain(created.number);
       if (setup.movesStates) {
         expect(created.movedTo).toBe(setup.openState);
         expect(issue.status).toBe(setup.openState);
@@ -379,7 +380,7 @@ export function trackerContract(name: string, setup: ContractSetup): void {
       expectClosedSince(issue.closedAt, since);
       expect(issue.closedAs).toBe(setup.cancelsAs);
       expect(issue.labels).toEqual(["ready-for-agent"]);
-      expect((await tracker.openIssues()).map((open) => open.number)).not.toContain(2);
+      expect((await tracker.openIssues()).issues.map((open) => open.number)).not.toContain(2);
       expect((await tracker.closedIssues()).map((closed) => closed.number)).toContain(2);
       if (setup.movesStates) {
         expect(transition.movedTo).not.toBeNull();
@@ -399,7 +400,7 @@ export function trackerContract(name: string, setup: ContractSetup): void {
       expect(issue.closedAt).toBeNull();
       expect(issue.closedAs).toBeNull();
       expect(issue.labels).toEqual(["ralph-done"]);
-      expect((await tracker.openIssues()).map((open) => open.number)).toContain(4);
+      expect((await tracker.openIssues()).issues.map((open) => open.number)).toContain(4);
       expect((await tracker.closedIssues()).map((closed) => closed.number)).not.toContain(4);
       if (setup.movesStates) {
         expect(transition.movedTo).not.toBeNull();

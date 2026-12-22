@@ -7,6 +7,7 @@ import { join, dirname } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { cleanupFixtures, scratchProject } from "../dashboard/fixtures";
+import { fixtureGitEnv } from "../test-support/test-git-env";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { EXIT, allowedLabelsFor, frontierVerdict, parseFlags, release, writeSpacingMs } from "./triage-apply";
 import type { ApplyIo, GhResult } from "./apply";
@@ -67,6 +68,13 @@ interface Run {
 
 const WRITE = /^(issue (edit|comment|create|close)|api --method)/;
 
+const git = (root: string, ...args: string[]): string =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+    cwd: root,
+    encoding: "utf8",
+    env: fixtureGitEnv(),
+  }).trim();
+
 function runCli(
   plan: unknown,
   args: string[] = [],
@@ -76,6 +84,8 @@ function runCli(
     /** What `gh issue view --json comments` answers; the rescue cap reads it. */
     comments?: { body: string; createdAt: string }[];
     env?: Record<string, string>;
+    /** Arranges the scratch project's checkout before the run. */
+    arrange?: (root: string) => void;
     /** The project's `tracker` block; GitHub issues when absent. */
     tracker?: unknown;
   } = {},
@@ -87,6 +97,12 @@ function runCli(
     const config = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
     writeFileSync(configPath, JSON.stringify({ ...config, tracker: world.tracker }));
   }
+  // A checkout with its base branch, as every real project has: the census
+  // reads the live loop branches out of it (#612).
+  git(root, "init", "--quiet");
+  git(root, "commit", "--quiet", "--allow-empty", "-m", "base");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  world.arrange?.(root);
   const planPath = join(dir, "triage-plan-12.json");
   writeFileSync(planPath, typeof plan === "string" ? plan : JSON.stringify(plan));
   if (world.census !== undefined) writeFileSync(join(dir, "census.json"), JSON.stringify(world.census));
@@ -650,6 +666,21 @@ describe("the CLI derives the native blocker edges (#567)", () => {
     expect(result.stderr).toContain("puts spec #12");
     expect(result.status).toBe(EXIT.refused);
     expect(writesOf(result)).toEqual([]);
+  });
+
+  it("judges the plan on a graph that knows the live loop branches (#612)", () => {
+    const nodes = [node(12, "Work.\n", ["spec", "ready-for-agent"])];
+    const unspec = planOf({ op: "remove-label", opId: "r1", issue: 12, label: "spec" });
+    expect(runCli(unspec, ["--dry-run"], world(nodes)).stderr).toContain("puts spec #12");
+
+    // Claimed by a branch, the ticket is not on offer, as no loop would be offered it.
+    const arrange = (root: string): void => {
+      const work = git(root, "commit-tree", "origin/main^{tree}", "-p", "origin/main", "-m", "work");
+      git(root, "update-ref", "refs/heads/ralph/12-work", work);
+    };
+    const held = runCli(unspec, ["--dry-run"], { ...world(nodes), arrange });
+    expect(held.stderr).toBe("");
+    expect(held.status).toBe(EXIT.ok);
   });
 
   it("counts a derived edge in the dry run and against the cap, refusing with zero writes", () => {
