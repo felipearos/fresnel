@@ -29,7 +29,9 @@ jobs:
     # GitHub-hosted: the repository is public, so the minutes are free, and a
     # pull request from a fork must never run on the host of the live loops
     # (the self-hosted runner there serves only the private archive).
-    runs-on: ubuntu-latest
+    # A fixed release: `ubuntu-latest` moved to 26.04, for which the pinned
+    # playwright-core has no Chromium.
+    runs-on: ubuntu-24.04
     # The full suite has taken up to 20 min on a slow runner.
     timeout-minutes: 30
     # Actions are pinned to a commit, not a tag: a green run is what lets a

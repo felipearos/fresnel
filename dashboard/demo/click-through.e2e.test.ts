@@ -27,7 +27,7 @@
  * as this file did.
  *
  * The browser is Playwright's chromium, found by `e2e-chromium.ts`; with none
- * on the host the suite is skipped, except on Buildkite: there this suite is
+ * on the host the suite is skipped, except on CI: there this suite is
  * the demo's gate, so a CI host without a browser fails rather than passing
  * with no page visited.
  */
