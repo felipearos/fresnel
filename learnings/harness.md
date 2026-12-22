@@ -5,6 +5,14 @@ how learnings are split.
 
 ## Open: fix these
 
+### A host lease pauses CI under a merge-queue build and Mergify times it out (2026-12-22)
+<!-- learning: host-lease-pause-expires-merge-queue-build -->
+- **Seen:** loggd PR #5460 (#5269, rico), dequeued 2026-12-22 03:55Z with `CHECKS_TIMEOUT`. Its queue build 7379 had no failed job. `docker logs buildkite-agent` shows no job started on any of the three agents between 03:14:18Z and 04:06:47Z, and remo's supervisor log shows its host lease for #5290 waiting with "the loggd agents are paused and idle", then "resumed 3 Buildkite agent(s)". Mergify's 60-minute `checks_timeout` kept counting through the pause.
+- **Workaround:** on a `CHECKS_TIMEOUT` dequeue with no failed job, look for a gap with no "Starting job" in `docker logs --since 90m buildkite-agent` and for "resumed N Buildkite agent(s)" in the other loops' supervisor logs. The diff is not at fault: do not push or rebase. Once the backlog the pause built up has drained and no lease is held, post `@mergifyio requeue` once.
+- **Fix:** https://github.com/felipearos/fresnel/issues/660
+- **Change:** before `claims/host-lease.ts` pauses the Buildkite agents, wait while a merge-queue build (branch `mergify/merge-queue/*`) of that project is unfinished, within the lease's existing wait budget, and say so in the draining line.
+- **Verify:** a host-lease test with one unfinished `mergify/merge-queue/*` build: no agent is paused until that build finishes, then the pause and the grant go ahead; with only pull-request builds pending, behaviour is unchanged.
+
 ### The executor refuses to start: /tmp/claude-1000 is owned by root (2026-12-20)
 <!-- learning: executor-tmpdir-root-owned -->
 - **Seen:** remo #4755, 2026-12-20 22:17Z: delegate.sh exit 1, "Temp directory /tmp/claude-1000 is owned by uid 0, expected 1000". On 2026-12-21 ralph #5258 ran delegate.sh twice with exit 0 while /tmp/claude-1000 was still root-owned.
