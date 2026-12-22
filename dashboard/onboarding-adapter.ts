@@ -34,6 +34,7 @@
 import { join, resolve } from "node:path";
 
 import { defaultBunPath, isRecord } from "./adapter";
+import { readCheck } from "./check-reading";
 import { GITHUB_REPO, type Env, type GithubRepoView, type SetupPrChecks, type SetupRecap } from "./contracts";
 import { guarded, type ExecResult, type Executor, type Invocation } from "./control-adapter";
 
@@ -550,9 +551,9 @@ export function envFilesIn(names: readonly string[]): string[] {
 }
 
 /**
- * Count `gh pr view --json statusCheckRollup`: a check run by its conclusion
- * (or as pending while it has none), a commit status by its state. Null when
- * the answer does not read.
+ * Count `gh pr view --json statusCheckRollup`, each check read by `readCheck`;
+ * a neutral or skipped one counts as passed, since it holds nothing up. Null
+ * when the answer does not read.
  */
 export function parsePrChecks(stdout: string): SetupPrChecks | null {
   let value: unknown;
@@ -565,11 +566,11 @@ export function parsePrChecks(stdout: string): SetupPrChecks | null {
   const counts: SetupPrChecks = { total: 0, passed: 0, failed: 0, pending: 0 };
   for (const entry of value.statusCheckRollup) {
     if (!isRecord(entry)) continue;
-    const outcome = String(entry.conclusion ?? entry.state ?? "").toUpperCase();
+    const reading = readCheck(entry);
     counts.total += 1;
-    if (["SUCCESS", "NEUTRAL", "SKIPPED"].includes(outcome)) counts.passed += 1;
-    else if (["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(outcome)) counts.failed += 1;
-    else counts.pending += 1;
+    if (reading === "fail") counts.failed += 1;
+    else if (reading === "pending") counts.pending += 1;
+    else counts.passed += 1;
   }
   return counts;
 }

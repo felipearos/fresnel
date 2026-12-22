@@ -15,6 +15,7 @@
  * (`keyedCache`).
  */
 import { pullState } from "./adapter";
+import { readCheck } from "./check-reading";
 import type {
   Env,
   PullActorView,
@@ -130,28 +131,16 @@ function labelOf(value: unknown): PullLabelView | null {
   return { name, color: text(raw.color), description: text(raw.description) };
 }
 
-const RED = new Set(["FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "CANCELLED"]);
-
-/** One entry of `statusCheckRollup`: a check run (status + conclusion) or a commit status (state). */
+/** One entry of `statusCheckRollup`, its result read by `readCheck`; one without a name has nothing to show. */
 export function checkOf(value: unknown): PullCheckView | null {
   const raw = record(value);
   if (raw === null) return null;
   const name = text(raw.name) ?? text(raw.context);
   if (name === null) return null;
-  let result: PullCheckResult;
-  if (raw.state !== undefined) {
-    const state = String(raw.state);
-    result = state === "SUCCESS" ? "pass" : state === "PENDING" || state === "EXPECTED" ? "pending" : RED.has(state) ? "fail" : "neutral";
-  } else if (raw.status !== "COMPLETED") {
-    result = "pending";
-  } else {
-    const conclusion = String(raw.conclusion ?? "");
-    result = conclusion === "SUCCESS" ? "pass" : conclusion === "SKIPPED" ? "skipped" : RED.has(conclusion) ? "fail" : "neutral";
-  }
   return {
     name,
     workflow: text(raw.workflowName),
-    result,
+    result: readCheck(raw),
     url: text(raw.detailsUrl) ?? text(raw.targetUrl),
     startedAt: time(raw.startedAt),
     completedAt: time(raw.completedAt),
