@@ -1383,7 +1383,10 @@ What is live:
   `missing_scope`, `not_in_channel`, `channel_not_found` and the like — stops
   the loop: the gate prints the remedy, raises a `credential-expiry` or
   `permission-denial` notification, and writes a `stop` command to the loop's
-  own inbox, which the supervisor applies at its checkpoint.
+  own inbox, which the supervisor applies at its checkpoint. A report whose
+  message was deleted (`thread_not_found`) is neither: its ticket stays as
+  filed, its thread reply is dropped, and the batch goes on, with the deletion
+  named in the journal line.
 
 - **The daily KPI DM** (felipearos/ralph#453, [`clerk/kpi.ts`](../clerk/kpi.ts)).
   With a `clerk.kpiReport` block, the gate's poll DMs a short Spanish report
@@ -1859,7 +1862,9 @@ chain against fakes.
    a rejection and a ticket filed by hand get none; shadow and quiet post none. The reply is queued in the clerk's store with
    the close and the thread is read for it before each post, so a rerun or a
    kill posts it once; a Slack failure is a note and a retry at the next poll,
-   for up to 7 days after the merge.
+   for up to 7 days after the merge. The other replies still go out, except
+   after a rate limit or a denial, and the reply to a report whose message was
+   deleted is dropped with a note.
 6. **Moves merged work** (`clerk/merged.ts`), quiet and live, when
    `clerk.jira.mergedStatus` names a status ("Mergeado" on OAI): a worked
    intake ticket (any status but the confirmation's four) that a merged PR in
@@ -2004,7 +2009,9 @@ person on the board is the review.
    a rejection and a ticket filed by hand get none; shadow and quiet post none. The reply is queued in the clerk's store with
    the close and the thread is read for it before each post, so a rerun or a
    kill posts it once; a Slack failure is a note and a retry at the next poll,
-   for up to 7 days after the merge.
+   for up to 7 days after the merge. The other replies still go out, except
+   after a rate limit or a denial, and the reply to a report whose message was
+   deleted is dropped with a note.
 6. **Moves merged work** (`clerk/merged.ts`), quiet and live, when
    `clerk.jira.mergedStatus` names a status ("Mergeado" on OAI): a worked
    intake ticket (any status but the confirmation's four) that a merged PR in
