@@ -22,6 +22,8 @@ import { dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { Build, Fetcher } from "../ci/bk-log";
+import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
 import { throttleWaitSeconds } from "../ci-doctor/wait-policy";
 import type { Ran } from "../ci-doctor/gh";
 import { retryHead, retryPath, type HeadRetryResult, type RetryDeps } from "../ci-doctor/retry";
@@ -261,6 +263,7 @@ describe("assess — each exclusion", () => {
   it("spells the reason the supervisor exports", () => {
     expect(reasonOf(["buildkite/loggd", "Vercel"], false)).toBe("red: buildkite/loggd, Vercel");
     expect(reasonOf([], true)).toBe("conflicting");
+    expect(reasonOf([], false, ["build 1", "build 2"])).toBe("cancelled: build 1, build 2");
   });
 });
 
@@ -1001,6 +1004,213 @@ describe("a PR red only on a known flake (AC 2)", () => {
     expect(verdict).toMatchObject({ work: false });
     expect(verdict.why).toContain("Buildkite could not be read");
     expect(github.labels(2197)).toEqual([]);
+  });
+});
+
+describe("a cancelled build is not a red one (#605)", () => {
+  const url = (build: number): string => `https://buildkite.com/loggd/loggd/builds/${build}`;
+  const status = (context: string, state: string, build: number) => ({ __typename: "StatusContext", context, state, targetUrl: url(build) });
+  const failure = (build: number) => [status("buildkite/loggd", "FAILURE", build)];
+
+  /** One build of commit `commit`, with one job a state. */
+  const build = (number: number, state: string, jobs: string[], commit = "c1"): Build => ({
+    number,
+    state,
+    commit,
+    web_url: url(number),
+    jobs: jobs.map((job, index) => ({ id: `${number}-${index}`, type: "script", name: `job ${index}`, state: job })),
+  });
+  const CANCELLED = build(5953, "canceled", ["passed", "canceled"]);
+  const REPLACEMENT = build(5954, "running", ["running"]);
+  const FAILED_FIRST = build(5953, "canceled", ["failed", "canceled"]);
+
+  /** The real probe over a Buildkite holding `builds`, logging the build each read asks for. */
+  function buildkite(builds: Build[], env: NodeJS.ProcessEnv = { RALPH_BUILDKITE_READ_TOKEN: "bkua_test" }) {
+    const reads: string[] = [];
+    const fetcher: Fetcher = async (asked) => {
+      const one = /\/builds\/(\d+)\?/.exec(asked)?.[1];
+      const commit = new URL(asked).searchParams.get("commit");
+      reads.push(one ?? `commit ${commit}`);
+      const body = one === undefined ? builds.filter((entry) => entry.commit === commit) : builds.find((entry) => entry.number === Number(one));
+      return new Response(JSON.stringify(body ?? { message: "Not Found" }), { status: body === undefined ? 404 : 200 });
+    };
+    return { reads, cancelled: buildkiteCancelProbe(env, fetcher) };
+  }
+
+  /** `known` that must not be reached: a cancelled build is no flake to look up. */
+  const neverKnown = async (): Promise<KnownVerdict> => {
+    throw new Error("known-red was asked");
+  };
+  const edits = (github: ReturnType<typeof hub>): string[] => github.calls.filter((call) => call.startsWith("pr edit"));
+
+  it("waits while another build replaces the cancelled one, and claims nothing", async () => {
+    const github = hub([pr({ statusCheckRollup: failure(5953) })]);
+    const { cancelled, reads } = buildkite([CANCELLED, REPLACEMENT]);
+    const { verdict } = await poll(wire(github.gh, { cancelled, known: neverKnown }), noCache());
+    expect(verdict.work).toBe(false);
+    expect(verdict.why).toContain("#2197 buildkite/loggd still running");
+    expect(edits(github)).toEqual([]);
+    expect(reads).toEqual(["5953", "commit c1"]);
+  });
+
+  it("walks on to the next case past a build still running", async () => {
+    const github = hub([pr({ statusCheckRollup: failure(5953) }), pr({ number: 2198 })]);
+    const { cancelled } = buildkite([CANCELLED, REPLACEMENT]);
+    expect((await poll(wire(github.gh, { cancelled }), noCache())).verdict).toMatchObject({ work: true, pr: 2198, reason: "red: buildkite/loggd" });
+    expect(github.labels(2197)).toEqual([]);
+  });
+
+  it("claims a cancelled build nothing replaces, by its number and without a known-red lookup", async () => {
+    const github = hub([pr({ statusCheckRollup: failure(5953) })]);
+    const { cancelled } = buildkite([CANCELLED]);
+    const { verdict } = await poll(wire(github.gh, { cancelled, known: neverKnown }), noCache());
+    expect(verdict).toMatchObject({ work: true, pr: 2197, reason: "cancelled: build 5953" });
+    expect(verdict.why).toBe("operator PR #2197 on felipearosr/thing — cancelled: build 5953");
+    expect(github.labels(2197)).toEqual(["medi-wip"]);
+  });
+
+  it("names each cancelled build once, however many checks it carries", async () => {
+    const rollup = [status("a", "FAILURE", 1), status("b", "FAILURE", 1), status("c", "FAILURE", 2)];
+    const github = hub([pr({ statusCheckRollup: rollup })]);
+    const { cancelled } = buildkite([build(1, "canceled", ["canceled"]), build(2, "canceled", ["canceled"])]);
+    const { verdict } = await poll(wire(github.gh, { cancelled, rules: { ...RULES, requiredChecks: [] } }), noCache());
+    expect(verdict.reason).toBe("cancelled: build 1, build 2");
+  });
+
+  it.each([
+    ["a job that failed before the cancel", () => buildkite([FAILED_FIRST, REPLACEMENT]).cancelled],
+    ["no token", () => buildkite([CANCELLED], {}).cancelled],
+    ["an unreadable answer", () => buildkite([]).cancelled],
+    ["no probe at all", () => undefined],
+  ])("stays red on %s", async (_, probe) => {
+    const github = hub([pr({ statusCheckRollup: failure(5953) })]);
+    const { verdict } = await poll(wire(github.gh, { cancelled: probe() }), noCache());
+    expect(verdict).toMatchObject({ work: true, reason: "red: buildkite/loggd" });
+  });
+
+  it("stays red on a check with no link", async () => {
+    const { cancelled, reads } = buildkite([CANCELLED]);
+    expect((await poll(wire(hub([pr()]).gh, { cancelled }), noCache())).verdict.reason).toBe("red: buildkite/loggd");
+    expect(reads).toEqual([]);
+  });
+
+  it("tells it apart beside another required check that is still pending", async () => {
+    const rules = { ...RULES, requiredChecks: ["buildkite/loggd", "Vercel"] };
+    const one = pr({ statusCheckRollup: [...failure(5953), { __typename: "StatusContext", context: "Vercel", state: "PENDING", targetUrl: null }] });
+    const replaced = await poll(wire(hub([one]).gh, { rules, cancelled: buildkite([CANCELLED, REPLACEMENT]).cancelled }), noCache());
+    expect(replaced.verdict.work).toBe(false);
+    expect(replaced.verdict.why).toContain("#2197 buildkite/loggd, Vercel still running");
+    const alone = await poll(wire(hub([one]).gh, { rules, cancelled: buildkite([CANCELLED]).cancelled }), noCache());
+    expect(alone.verdict).toMatchObject({ work: true, reason: "cancelled: build 5953" });
+  });
+
+  it("asks Buildkite nothing about a PR it would not hand over as red", async () => {
+    const rollup = { statusCheckRollup: failure(5953) };
+    const young = new Date(T0 - 60_000).toISOString();
+    const { cancelled, reads } = buildkite([CANCELLED]);
+    const skipped = [
+      pr({ number: 1, statusCheckRollup: GREEN }),
+      pr({ number: 2, statusCheckRollup: PENDING }),
+      pr({ number: 3, ...rollup, isDraft: true }),
+      pr({ number: 4, ...rollup, commits: [{ ...operator, oid: HEAD, committedDate: young }] }),
+      pr({ number: 5, ...rollup, labels: [{ name: "medi-blocked" }] }),
+      pr({ number: 6, ...rollup, headRefName: "rafa/12-x" }),
+    ];
+    expect((await poll(wire(hub(skipped).gh, { cancelled }), noCache())).verdict.work).toBe(false);
+    const dirty = pr({ number: 7, ...rollup, mergeStateStatus: "DIRTY" });
+    expect((await poll(wire(hub([...skipped, dirty]).gh, { cancelled }), noCache())).verdict).toMatchObject({
+      pr: 7,
+      reason: "conflicting; red: buildkite/loggd",
+    });
+    // A hand-back happens whatever CI says.
+    const back = pr({ number: 8, ...rollup, headRefName: "rafa/12-x", labels: [{ name: "medi-wip" }] });
+    expect((await poll(wire(hub([back]).gh, { cancelled, unattended: () => unattended() }), noCache())).verdict.reason).toBe("handback: rafa is back");
+    // A head already known red on a flake is the doctor's.
+    const settled: Cached = {
+      prs: null,
+      known: { [`2197@${HEAD}`]: { kind: "known", target: { pr: 2197, sha: HEAD, branch: "felipearosr/thing", build: 5953, jobs: ["j"] }, why: "a flake" } },
+    };
+    expect((await poll(wire(hub([pr(rollup)]).gh, { cancelled }), settled)).verdict.work).toBe(false);
+    expect(reads).toEqual([]);
+  });
+
+  it("asks nothing about the cases behind the one it hands over", async () => {
+    const { cancelled, reads } = buildkite([CANCELLED, build(6000, "canceled", ["canceled"], "c2")]);
+    const github = hub([pr({ statusCheckRollup: failure(5953) }), pr({ number: 2198, statusCheckRollup: failure(6000) })]);
+    expect((await poll(wire(github.gh, { cancelled }), noCache())).verdict.pr).toBe(2197);
+    expect(reads).toEqual(["5953", "commit c1"]);
+  });
+
+  it.each([
+    ["replaced", [CANCELLED, REPLACEMENT], null],
+    ["not replaced", [CANCELLED], "adopted from rafa; cancelled: build 5953"],
+    ["failed first", [FAILED_FIRST], "adopted from rafa; red: buildkite/loggd"],
+  ] as const)("reads an adopted PR it already holds the same way: %s", async (_, builds, reason) => {
+    const github = hub([pr({ headRefName: "rafa/12-x", labels: [{ name: "medi-wip" }], statusCheckRollup: failure(5953) })]);
+    const { cancelled } = buildkite([...builds]);
+    const { verdict } = await poll(wire(github.gh, { cancelled, unattended: () => unattended("rafa") }), noCache());
+    if (reason === null) {
+      expect(verdict.work).toBe(false);
+      expect(verdict.why).toContain("#2197 this loop's claim; buildkite/loggd still running");
+    } else {
+      expect(verdict).toMatchObject({ work: true, resumed: true, reason });
+    }
+    expect(edits(github)).toEqual([]);
+  });
+
+  describe("orphans", () => {
+    const orphans = (): OperatorPr[] => [
+      pr({ number: 3001, headRefName: "rafa/12-x", statusCheckRollup: failure(5953) }),
+      pr({ number: 3002, headRefName: "ralph/14-y", statusCheckRollup: failure(6000) }),
+    ];
+    const adoption = (identity: { run: string; loop: string; pid: number } | null) => {
+      const dir = scratch();
+      return { leasePath: join(dir, "ralph-claim-leases.json"), identity, worktree: dir, pidAlive: () => false };
+    };
+    const IDENTITY = { run: "run-medi", loop: "medi", pid: 424_242 };
+    const BUILDS = [CANCELLED, REPLACEMENT, build(6000, "canceled", ["canceled"], "c2")];
+
+    it("adopts the next one past an orphan that is still running", async () => {
+      const github = hub(orphans());
+      const { cancelled, reads } = buildkite(BUILDS);
+      const deps = wire(github.gh, { cancelled, unattended: () => unattended("rafa", "ralph"), adoption: adoption(IDENTITY) });
+      const { verdict } = await poll(deps, noCache());
+      expect(verdict).toMatchObject({ work: true, pr: 3002, reason: "adopted from ralph; cancelled: build 6000" });
+      expect(github.labels(3001)).toEqual([]);
+      expect(Object.keys(readLeaseStore(deps.adoption!.leasePath).leases)).toEqual(["14"]);
+      expect(reads).toEqual(["5953", "commit c1", "6000", "commit c2"]);
+    });
+
+    it("tells the owner of a rescue the settled reason", async () => {
+      const labels = [{ name: "merge-handoff" }, { name: "merge-rescue" }];
+      const github = hub([{ ...orphans()[0]!, labels }]);
+      const { cancelled } = buildkite([CANCELLED]);
+      await poll(wire(github.gh, { cancelled, adoption: adoption(IDENTITY) }), noCache());
+      expect(github.comments(3001)[0]!.body).toContain("cancelled: build 5953");
+    });
+
+    it("asks nothing about an orphan it could not adopt", async () => {
+      const { cancelled, reads } = buildkite(BUILDS);
+      const base = { cancelled, unattended: () => unattended("rafa", "ralph") };
+      await poll(wire(hub(orphans()).gh, { ...base, adoption: adoption(null) }), noCache());
+
+      const holding = wire(hub([...orphans(), pr({ number: 3000, headRefName: "rafa/9-z", labels: [{ name: "medi-wip" }], statusCheckRollup: PENDING })]).gh, {
+        ...base,
+        adoption: adoption(IDENTITY),
+      });
+      await withStore(holding.storePath, (open) => {
+        open.medicAdoptions = { medi: { pr: 3000, head: HEAD, issue: 9 } };
+      });
+      await poll(holding, noCache());
+
+      const leased = adoption(IDENTITY);
+      const store: LeaseStore = { version: 1, leases: {} };
+      claimLease(store, { issue: 12, run: "run-rafa", loop: "rafa", pid: 7, host: "elsewhere", worktree: "/tmp/rafa", branch: "rafa/12-x", nowMs: T0 });
+      writeLeaseStore(leased.leasePath, store);
+      const blocked = await poll(wire(hub([orphans()[0]!]).gh, { ...base, adoption: leased }), noCache());
+      expect(blocked.verdict.why).toContain("rafa's lease on #12 is still");
+      expect(reads).toEqual([]);
+    });
   });
 });
 

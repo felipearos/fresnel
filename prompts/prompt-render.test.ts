@@ -1729,6 +1729,21 @@ describe("the pr-medic's prompt", () => {
     }
   });
 
+  it('starts a new build for a case that was only cancelled, and diagnoses nothing (#605)', () => {
+    expect(flat(medic())).toContain('`cancelled: build <n>` when the build was stopped before any job failed');
+    const orient = flat(section(medic(), '0. Orient'));
+    for (const line of [
+      '- **cancelled** — nothing failed, so there is nothing to diagnose, reproduce or hand to the doctor: skip §1 to §4.',
+      'git commit --allow-empty \\ -m "Start a new build: build <n> was cancelled" --trailer "Pr-Medic: $RALPH_LOOP_NAME"',
+      'go straight to `finish`',
+      'and still red or cancelled',
+    ]) {
+      expect(orient, `rendered medic prompt lost: ${line}`).toContain(line);
+    }
+    // The cap is read first: a cancelled head past it gets no further push.
+    expect(orient.indexOf('**pushes at the cap**')).toBeLessThan(orient.indexOf('- **cancelled**'));
+  });
+
   it('pins the three branches: rebase when stale, fix the diff, hand a flake to the doctor', () => {
     const out = medic();
     const act = flat(section(out, '2. Act'));

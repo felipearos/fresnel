@@ -15,6 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { Build } from "../ci/bk-log";
+import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
 import { RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { adoptionMarker } from "./adoption";
 import {
@@ -31,6 +33,7 @@ import {
   type CaseView,
   type Ran,
 } from "./case";
+import { assess, settledChecks, type Rules } from "./gate";
 
 const LOOP = "medi";
 const HEAD = "a".repeat(40);
@@ -117,13 +120,103 @@ describe("the reading", () => {
 });
 
 describe("status", () => {
-  it("writes nothing", () => {
+  it("writes nothing", async () => {
     const gh = fake(view({ statusCheckRollup: RED }));
-    const verdict = run(gh.deps, PROJECT, { verb: "status", pr: 2197, loop: LOOP });
+    const verdict = await run(gh.deps, PROJECT, { verb: "status", pr: 2197, loop: LOOP });
     expect(verdict.exit).toBe(0);
     expect(verdict.lines[0]).toBe("pr-medic/case: #2197 is red — felipearosr/thing onto main");
     expect(gh.writes()).toEqual([]);
-    expect(JSON.parse(run(gh.deps, PROJECT, { verb: "status", pr: 2197, loop: LOOP, json: true }).lines[0]!).standing).toBe("red");
+    expect(JSON.parse((await run(gh.deps, PROJECT, { verb: "status", pr: 2197, loop: LOOP, json: true })).lines[0]!).standing).toBe("red");
+  });
+});
+
+describe("a cancelled build (#605)", () => {
+  const url = (build: number): string => `https://buildkite.com/loggd/loggd/builds/${build}`;
+  const rollup = [{ __typename: "StatusContext", context: "buildkite/loggd", state: "FAILURE", targetUrl: url(5953) }];
+  const build = (number: number, state: string, jobs: string[]): Build => ({
+    number,
+    state,
+    commit: "c1",
+    web_url: url(number),
+    jobs: jobs.map((job, index) => ({ id: `${number}-${index}`, type: "script", name: `job ${index}`, state: job })),
+  });
+  const CANCELLED = build(5953, "canceled", ["passed", "canceled"]);
+  const REPLACEMENT = build(5954, "running", ["running"]);
+
+  /** The real probe over a Buildkite holding `builds`, counting its reads. */
+  function buildkite(...builds: Build[]) {
+    const reads: string[] = [];
+    const cancelled = buildkiteCancelProbe({ RALPH_BUILDKITE_READ_TOKEN: "bkua_test" }, async (asked) => {
+      reads.push(asked);
+      const one = /\/builds\/(\d+)\?/.exec(asked);
+      const body = one === null ? builds : builds.find((entry) => entry.number === Number(one[1]));
+      return new Response(JSON.stringify(body ?? {}), { status: body === undefined ? 404 : 200 });
+    });
+    return { cancelled, reads };
+  }
+
+  const RULES: Rules = {
+    loop: LOOP,
+    loops: PROJECT.loops,
+    medics: PROJECT.medics,
+    branches: ["felipearosr/*"],
+    quietMinutes: 15,
+    maxPushes: PROJECT.maxPushes,
+    requiredChecks: PROJECT.requiredChecks,
+    rescues: true,
+  };
+  const away = new Map([["rafa", { loop: "rafa", stopKind: "failed" as const, downSince: "2026-10-07T11:00:00.000Z" }]]);
+
+  const STATES: [name: string, over: Partial<CaseView>, builds: Build[], standing: string, gate: string][] = [
+    ["green", { statusCheckRollup: GREEN }, [], "green", "green"],
+    ["pending", { statusCheckRollup: PENDING }, [], "pending", "this loop's claim; buildkite/loggd still running"],
+    ["cancelled, replaced", { statusCheckRollup: rollup }, [CANCELLED, REPLACEMENT], "pending", "this loop's claim; buildkite/loggd still running"],
+    ["cancelled, not replaced", { statusCheckRollup: rollup }, [CANCELLED], "cancelled", "cancelled: build 5953"],
+    ["failed, then cancelled", { statusCheckRollup: rollup }, [build(5953, "canceled", ["failed", "canceled"])], "red", "red: buildkite/loggd"],
+    ["unreadable", { statusCheckRollup: rollup }, [], "red", "red: buildkite/loggd"],
+    ["conflicting", { statusCheckRollup: rollup, mergeStateStatus: "DIRTY" }, [CANCELLED], "conflicting", "conflicting; red: buildkite/loggd"],
+  ];
+  const BRANCHES = ["felipearosr/thing", "rafa/12-x"];
+
+  it.each(STATES.flatMap((state) => BRANCHES.map((branch) => [state[0], branch, state] as const)))(
+    "%s on %s: the gate and status agree",
+    async (_, headRefName, [, over, builds, standing, gate]) => {
+      const pr = view({ ...over, headRefName });
+      const { cancelled } = buildkite(...builds);
+      const status = await run({ ...fake(pr).deps, cancelled }, PROJECT, { verb: "status", pr: 2197, loop: LOOP, json: true });
+      expect(JSON.parse(status.lines[0]!).standing).toBe(standing);
+
+      const judged = assess(pr, RULES, Date.now(), away, await settledChecks(pr, RULES.requiredChecks, cancelled));
+      const adopted = judged.kind === "case" && headRefName.startsWith("rafa/") ? "adopted from rafa; " : "";
+      expect(judged.kind === "case" ? judged.reason : judged.why).toBe(`${adopted}${gate}`);
+    },
+  );
+
+  it("prints a cancelled line only when there is one", async () => {
+    const lines = async (statusCheckRollup: unknown[]): Promise<string[]> => {
+      const deps = { ...fake(view({ statusCheckRollup })).deps, cancelled: buildkite(CANCELLED).cancelled };
+      return (await run(deps, PROJECT, { verb: "status", pr: 2197, loop: LOOP })).lines;
+    };
+    expect(await lines(rollup)).toContain("  cancelled: build 5953");
+    expect((await lines(GREEN)).join("\n")).not.toContain("cancelled");
+  });
+
+  it("refuses done, naming the build, and writes nothing", async () => {
+    const gh = fake(view({ statusCheckRollup: rollup }));
+    const deps = { ...gh.deps, cancelled: buildkite(CANCELLED).cancelled };
+    const verdict = await run(deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment: "green" });
+    expect(verdict.exit).toBe(REFUSED_EXIT);
+    expect(verdict.lines.join("\n")).toContain("build 5953");
+    expect(gh.writes()).toEqual([]);
+  });
+
+  it("asks Buildkite nothing for a verb that does not read the checks", async () => {
+    const { cancelled, reads } = buildkite(CANCELLED);
+    for (const verb of ["blocked", "handoff", "drop"] as const) {
+      const deps = { ...fake(view({ statusCheckRollup: rollup })).deps, cancelled };
+      expect((await run(deps, PROJECT, { verb, pr: 2197, loop: LOOP, comment: "blocked: x" })).exit).toBe(0);
+    }
+    expect(reads).toEqual([]);
   });
 });
 
@@ -134,10 +227,10 @@ describe("a pull request its loop handed to the merge queue (merge-rescue)", () 
     run(gh.deps, PROJECT, { verb, pr: 2197, loop: LOOP, ...(verb === "drop" ? {} : { comment: "blocked: x" }) });
   const enqueued = (head: string) => [{ body: `handed over\n\n<!-- merge-handoff:enqueued ${head} -->` }];
 
-  it("goes back to the hand-off sweep in the same write that ends the claim", () => {
+  it("goes back to the hand-off sweep in the same write that ends the claim", async () => {
     for (const verb of ["done", "blocked", "drop"] as const) {
       const gh = rescue({ comments: enqueued("b".repeat(40)) });
-      expect(end(gh, verb).exit).toBe(0);
+      expect((await end(gh, verb)).exit).toBe(0);
       const edit = gh.writes().find((call) => call[1] === "edit")!;
       expect(edit.join(" ")).toContain(`--remove-label ${LOOP}-wip --remove-label merge-rescue`);
       expect(edit).not.toContain("merge-handoff");
@@ -145,29 +238,29 @@ describe("a pull request its loop handed to the merge queue (merge-rescue)", () 
     }
   });
 
-  it("keeps the label for the doctor's red, so what the doctor does not clear goes back to its loop", () => {
+  it("keeps the label for the doctor's red, so what the doctor does not clear goes back to its loop", async () => {
     const gh = rescue({ statusCheckRollup: RED });
-    expect(end(gh, "handoff").exit).toBe(0);
+    expect((await end(gh, "handoff")).exit).toBe(0);
     expect(gh.writes().flat()).not.toContain("merge-rescue");
   });
 
-  it("refuses done on the head the queue gave back, unless the queue has it again", () => {
+  it("refuses done on the head the queue gave back, unless the queue has it again", async () => {
     const gh = rescue({ comments: enqueued(HEAD) });
-    const refused = end(gh, "done");
+    const refused = await end(gh, "done");
     expect(refused.exit).toBe(REFUSED_EXIT);
     expect(refused.lines.join()).toContain("the merge queue already gave");
     expect(gh.writes()).toEqual([]);
     const back = rescue({ comments: enqueued(HEAD), labels: [`${LOOP}-wip`, "merge-handoff", "merge-rescue", "queued"].map((name) => ({ name })) });
-    expect(end(back, "done").exit).toBe(0);
+    expect((await end(back, "done")).exit).toBe(0);
   });
 });
 
 describe("done — the green handover", () => {
   const comment = "green, ready for you to merge — buildkite/loggd passed.";
 
-  it("comments, then swaps -wip for -done", () => {
+  it("comments, then swaps -wip for -done", async () => {
     const gh = fake(view());
-    const verdict = run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment });
+    const verdict = await run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment });
     expect(verdict.exit).toBe(0);
     expect(gh.writes()).toEqual([
       ["pr", "comment", "2197", "--repo", "felipearos/loggd", "--body", `${comment}\n\n${marker("done", LOOP, HEAD)}\n`],
@@ -182,88 +275,88 @@ describe("done — the green handover", () => {
     ["a draft", { isDraft: true }, "draft"],
     ["a closed pull request", { state: "CLOSED" }, "closed"],
     ["no claim of this loop's", { labels: [{ name: "mede-wip" }] }, `no ${LOOP}-wip`],
-  ] as const)("refuses %s, and writes nothing", (_, over, why) => {
+  ] as const)("refuses %s, and writes nothing", async (_, over, why) => {
     const gh = fake(view(over as Partial<CaseView>));
-    const verdict = run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment });
+    const verdict = await run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment });
     expect(verdict.exit).toBe(REFUSED_EXIT);
     expect(verdict.lines.join("\n")).toContain(why);
     expect(gh.writes()).toEqual([]);
   });
 
-  it("is safe to run twice: no second comment, no second label write", () => {
+  it("is safe to run twice: no second comment, no second label write", async () => {
     const after = view({
       labels: [{ name: `${LOOP}-done` }],
       comments: [{ body: `${comment}\n\n${marker("done", LOOP, HEAD)}` }],
     });
     const gh = fake(after);
-    expect(run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment }).exit).toBe(0);
+    expect((await run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment })).exit).toBe(0);
     expect(gh.writes()).toEqual([]);
   });
 
-  it("finishes a swap an earlier run left half done, without saying it twice", () => {
+  it("finishes a swap an earlier run left half done, without saying it twice", async () => {
     const half = view({ comments: [{ body: `${comment}\n\n${marker("done", LOOP, HEAD)}` }] });
     const gh = fake(half);
-    expect(run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment }).exit).toBe(0);
+    expect((await run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment })).exit).toBe(0);
     expect(gh.writes().map((call) => call[1])).toEqual(["edit"]);
   });
 });
 
 describe("blocked — the stuck path", () => {
-  it("needs a first line the dashboard can read", () => {
+  it("needs a first line the dashboard can read", async () => {
     const gh = fake(view({ statusCheckRollup: RED }));
-    const refused = run(gh.deps, PROJECT, { verb: "blocked", pr: 2197, loop: LOOP, comment: "stuck on it" });
+    const refused = await run(gh.deps, PROJECT, { verb: "blocked", pr: 2197, loop: LOOP, comment: "stuck on it" });
     expect(refused.exit).toBe(REFUSED_EXIT);
     expect(refused.lines.join("\n")).toContain("`blocked:`");
     expect(gh.writes()).toEqual([]);
   });
 
-  it("comments the diagnosis, then swaps -wip for -blocked", () => {
+  it("comments the diagnosis, then swaps -wip for -blocked", async () => {
     const gh = fake(view({ statusCheckRollup: RED }));
     const comment = "blocked: 3 medic pushes and buildkite/loggd still red";
-    expect(run(gh.deps, PROJECT, { verb: "blocked", pr: 2197, loop: LOOP, comment }).exit).toBe(0);
+    expect((await run(gh.deps, PROJECT, { verb: "blocked", pr: 2197, loop: LOOP, comment })).exit).toBe(0);
     expect(gh.writes()).toEqual([
       ["pr", "comment", "2197", "--repo", "felipearos/loggd", "--body", `${comment}\n\n${marker("blocked", LOOP, HEAD)}\n`],
       ["pr", "edit", "2197", "--repo", "felipearos/loggd", "--add-label", `${LOOP}-blocked`, "--remove-label", `${LOOP}-wip`],
     ]);
   });
 
-  it("says nothing on a draft", () => {
+  it("says nothing on a draft", async () => {
     const gh = fake(view({ isDraft: true, statusCheckRollup: RED }));
-    expect(run(gh.deps, PROJECT, { verb: "blocked", pr: 2197, loop: LOOP, comment: "blocked: x" }).exit).toBe(REFUSED_EXIT);
+    expect((await run(gh.deps, PROJECT, { verb: "blocked", pr: 2197, loop: LOOP, comment: "blocked: x" })).exit).toBe(REFUSED_EXIT);
     expect(gh.writes()).toEqual([]);
   });
 });
 
 describe("handoff — the doctor's red", () => {
-  it("comments which case it is and drops -wip, labelling nothing", () => {
+  it("comments which case it is and drops -wip, labelling nothing", async () => {
     const gh = fake(view({ statusCheckRollup: RED }));
     const comment = "flake:e2e/onboarding.spec.ts is the ci-doctor's — not this branch's diff";
-    expect(run(gh.deps, PROJECT, { verb: "handoff", pr: 2197, loop: LOOP, comment }).exit).toBe(0);
+    expect((await run(gh.deps, PROJECT, { verb: "handoff", pr: 2197, loop: LOOP, comment })).exit).toBe(0);
     expect(gh.writes()).toEqual([
       ["pr", "comment", "2197", "--repo", "felipearos/loggd", "--body", `${comment}\n\n${marker("handoff", LOOP, HEAD)}\n`],
       ["pr", "edit", "2197", "--repo", "felipearos/loggd", "--remove-label", `${LOOP}-wip`],
     ]);
   });
 
-  it("does not say it twice for one head, even with the claim already gone", () => {
+  it("does not say it twice for one head, even with the claim already gone", async () => {
     const gh = fake(view({ labels: [], statusCheckRollup: RED, comments: [{ body: marker("handoff", LOOP, HEAD) }] }));
-    expect(run(gh.deps, PROJECT, { verb: "handoff", pr: 2197, loop: LOOP, comment: "again" }).exit).toBe(0);
+    expect((await run(gh.deps, PROJECT, { verb: "handoff", pr: 2197, loop: LOOP, comment: "again" })).exit).toBe(0);
     expect(gh.writes()).toEqual([]);
   });
 });
 
 describe("drop — the operator has it", () => {
-  it("removes this loop's -wip and nothing else, whatever the pull request's state", () => {
+  it("removes this loop's -wip and nothing else, whatever the pull request's state", async () => {
     for (const over of [{ state: "MERGED" }, { isDraft: true }, {}]) {
       const gh = fake(view({ ...over, labels: [{ name: `${LOOP}-wip` }, { name: "mede-blocked" }] }));
-      expect(run(gh.deps, PROJECT, { verb: "drop", pr: 2197, loop: LOOP }).exit).toBe(0);
+      expect((await run(gh.deps, PROJECT, { verb: "drop", pr: 2197, loop: LOOP })).exit).toBe(0);
       expect(gh.writes()).toEqual([["pr", "edit", "2197", "--repo", "felipearos/loggd", "--remove-label", `${LOOP}-wip`]]);
     }
   });
 
-  it("writes nothing when there is no claim to drop", () => {
+  it("writes nothing when there is no claim to drop", async () => {
     const gh = fake(view({ labels: [] }));
-    expect(run(gh.deps, PROJECT, { verb: "drop", pr: 2197, loop: LOOP }).exit).toBe(0);
+    expect((await run(gh.deps, PROJECT, { verb: "drop", pr: 2197, loop: LOOP })).exit).toBe(0);
     expect(gh.writes()).toEqual([]);
   });
 });
@@ -276,28 +369,28 @@ describe("an adopted pull request — every ending releases the ticket's lease",
     ["blocked", view({ headRefName: ADOPTED, statusCheckRollup: RED }), "blocked: still red"],
     ["handoff", view({ headRefName: ADOPTED, statusCheckRollup: RED }), "flake:x is the ci-doctor's"],
     ["drop", view({ headRefName: ADOPTED, state: "CLOSED" }), undefined],
-  ] as const)("%s releases #12 after its label write, and an operator's branch releases nothing", (verb, pr, comment) => {
+  ] as const)("%s releases #12 after its label write, and an operator's branch releases nothing", async (verb, pr, comment) => {
     const adopted = fake(pr);
-    const verdict = run(adopted.deps, PROJECT, { verb, pr: 2197, loop: LOOP, comment });
+    const verdict = await run(adopted.deps, PROJECT, { verb, pr: 2197, loop: LOOP, comment });
     expect(verdict.exit).toBe(0);
     expect(adopted.released).toEqual([12]);
     expect(verdict.lines.join("\n")).toContain("lease on #12 released");
 
     const operator = fake({ ...pr, headRefName: "felipearosr/thing" });
-    expect(run(operator.deps, PROJECT, { verb, pr: 2197, loop: LOOP, comment }).exit).toBe(0);
+    expect((await run(operator.deps, PROJECT, { verb, pr: 2197, loop: LOOP, comment })).exit).toBe(0);
     expect(operator.released).toEqual([]);
   });
 
-  it("drop with nothing to drop still releases the lease", () => {
+  it("drop with nothing to drop still releases the lease", async () => {
     const gh = fake(view({ headRefName: ADOPTED, labels: [] }));
-    expect(run(gh.deps, PROJECT, { verb: "drop", pr: 2197, loop: LOOP }).exit).toBe(0);
+    expect((await run(gh.deps, PROJECT, { verb: "drop", pr: 2197, loop: LOOP })).exit).toBe(0);
     expect(gh.writes()).toEqual([]);
     expect(gh.released).toEqual([12]);
   });
 
-  it("does not release when the label write fails", () => {
+  it("does not release when the label write fails", async () => {
     const gh = fake(view({ headRefName: ADOPTED }), { edit: { status: 1, stdout: "", stderr: "HTTP 403: API rate limit exceeded" } });
-    expect(run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment: "green" }).exit).toBe(RATE_LIMITED_EXIT);
+    expect((await run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment: "green" })).exit).toBe(RATE_LIMITED_EXIT);
     expect(gh.released).toEqual([]);
   });
 
@@ -308,9 +401,9 @@ describe("an adopted pull request — every ending releases the ticket's lease",
 });
 
 describe("handback — the owner is back", () => {
-  it("says so once, drops -wip, labels nothing and releases the ticket", () => {
+  it("says so once, drops -wip, labels nothing and releases the ticket", async () => {
     const gh = fake(view({ headRefName: "rafa/12-x", statusCheckRollup: RED }));
-    const verdict = run(gh.deps, PROJECT, { verb: "handback", pr: 2197, loop: LOOP });
+    const verdict = await run(gh.deps, PROJECT, { verb: "handback", pr: 2197, loop: LOOP });
     expect(verdict.exit).toBe(0);
     const writes = gh.writes();
     expect(writes).toHaveLength(2);
@@ -321,9 +414,9 @@ describe("handback — the owner is back", () => {
     expect(gh.released).toEqual([12]);
   });
 
-  it("posts no second comment at the same head", () => {
+  it("posts no second comment at the same head", async () => {
     const gh = fake(view({ headRefName: "rafa/12-x", labels: [], comments: [{ body: marker("handback", LOOP, HEAD) }] }));
-    expect(run(gh.deps, PROJECT, { verb: "handback", pr: 2197, loop: LOOP }).exit).toBe(0);
+    expect((await run(gh.deps, PROJECT, { verb: "handback", pr: 2197, loop: LOOP })).exit).toBe(0);
     expect(gh.writes()).toEqual([]);
   });
 
@@ -332,9 +425,9 @@ describe("handback — the owner is back", () => {
     ["a pull request without -wip", { headRefName: "rafa/12-x", labels: [] }, `no ${LOOP}-wip`],
     ["a draft", { headRefName: "rafa/12-x", isDraft: true }, "draft"],
     ["a closed pull request", { headRefName: "rafa/12-x", state: "CLOSED" }, "drop the claim instead"],
-  ] as const)("refuses %s, and writes and releases nothing", (_, over, why) => {
+  ] as const)("refuses %s, and writes and releases nothing", async (_, over, why) => {
     const gh = fake(view(over as Partial<CaseView>));
-    const verdict = run(gh.deps, PROJECT, { verb: "handback", pr: 2197, loop: LOOP });
+    const verdict = await run(gh.deps, PROJECT, { verb: "handback", pr: 2197, loop: LOOP });
     expect(verdict.exit).toBe(REFUSED_EXIT);
     expect(verdict.lines.join("\n")).toContain(why);
     expect(gh.writes()).toEqual([]);
@@ -343,28 +436,28 @@ describe("handback — the owner is back", () => {
 });
 
 describe("the edges", () => {
-  it("refuses a loop that is not a medic before asking GitHub anything", () => {
+  it("refuses a loop that is not a medic before asking GitHub anything", async () => {
     const gh = fake(view());
-    const verdict = run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: "ralph", comment: "x" });
+    const verdict = await run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: "ralph", comment: "x" });
     expect(verdict.exit).toBe(REFUSED_EXIT);
     expect(gh.calls).toEqual([]);
   });
 
-  it("reports a throttled GitHub as 75, and a write it throttled too", () => {
+  it("reports a throttled GitHub as 75, and a write it throttled too", async () => {
     const throttled: Ran = { status: 1, stdout: "", stderr: "HTTP 403: API rate limit exceeded for user" };
     const readOnly: CaseDeps = { gh: () => throttled, read: () => "", releaseLease: () => false };
-    expect(run(readOnly, PROJECT, { verb: "status", pr: 2197, loop: LOOP }).exit).toBe(RATE_LIMITED_EXIT);
+    expect((await run(readOnly, PROJECT, { verb: "status", pr: 2197, loop: LOOP })).exit).toBe(RATE_LIMITED_EXIT);
     const gh = fake(view(), { edit: throttled });
-    expect(run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment: "green" }).exit).toBe(RATE_LIMITED_EXIT);
+    expect((await run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment: "green" })).exit).toBe(RATE_LIMITED_EXIT);
   });
 
-  it("throws on a gh it could not ask at all", () => {
+  it("throws on a gh it could not ask at all", async () => {
     const broken: CaseDeps = {
       gh: () => ({ status: 1, stdout: "", stderr: "no such pull request" }),
       read: () => "",
       releaseLease: () => false,
     };
-    expect(() => run(broken, PROJECT, { verb: "status", pr: 2197, loop: LOOP })).toThrow(/no such pull request/);
+    await expect(run(broken, PROJECT, { verb: "status", pr: 2197, loop: LOOP })).rejects.toThrow(/no such pull request/);
   });
 
   it("parses only the four shapes it documents", () => {
@@ -412,22 +505,22 @@ describe("the command", () => {
     return root;
   };
 
-  it("reads the project's config and the loop from the environment", () => {
+  it("reads the project's config and the loop from the environment", async () => {
     const root = project();
     const gh = fake(view());
     const deps: CaseDeps = { ...gh.deps, read: () => "green, ready for you to merge" };
     const env = { RALPH_PROJECT: root, RALPH_LOOP_NAME: LOOP };
-    expect(main(["done", "2197", "--comment-file", "c.md"], env, root, deps)).toBe(0);
+    expect(await main(["done", "2197", "--comment-file", "c.md"], env, root, deps)).toBe(0);
     expect(gh.calls[0]).toEqual(["pr", "view", "2197", "--repo", "felipearos/loggd", "--json", expect.any(String)]);
     expect(gh.writes()).toHaveLength(2);
   });
 
-  it("refuses an empty comment file and bad usage as 64", () => {
+  it("refuses an empty comment file and bad usage as 64", async () => {
     const root = project();
     const gh = fake(view());
     const env = { RALPH_PROJECT: root, RALPH_LOOP_NAME: LOOP };
-    expect(main(["done", "2197", "--comment-file", "c.md"], env, root, gh.deps)).toBe(USAGE_EXIT);
-    expect(main(["done", "2197"], env, root, gh.deps)).toBe(USAGE_EXIT);
+    expect(await main(["done", "2197", "--comment-file", "c.md"], env, root, gh.deps)).toBe(USAGE_EXIT);
+    expect(await main(["done", "2197"], env, root, gh.deps)).toBe(USAGE_EXIT);
     expect(gh.writes()).toEqual([]);
   });
 });
