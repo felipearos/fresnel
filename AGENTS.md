@@ -28,7 +28,7 @@ typecheck, lint and test on a GitHub-hosted runner, through
 `.buildkite/test.sh`. A branch runs only the tests its change can reach
 (`ci/test-scope.ts`: `vitest related` plus tests that name a changed file,
 or everything when a script, prompt or config changes); `main` and the merge
-queue run the full suite. The loops still run the `test` gate on their own
+queue run the full suite, so `main` runs it once more after each merge. The loops still run the `test` gate on their own
 host, so the suite must pass on a loaded machine. The Buildkite pipeline
 (`.buildkite/pipeline.yml`, agent in `ops/buildkite`) is the fallback.
 

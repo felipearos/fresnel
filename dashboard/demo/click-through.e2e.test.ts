@@ -344,10 +344,10 @@ async function sheetProblems(session: Session, name: string): Promise<string[]> 
   return problems;
 }
 
-describe.runIf(CHROMIUM === null && (process.env.BUILDKITE ?? "") !== "")("the demo gate on CI", () => {
+describe.runIf(CHROMIUM === null && [process.env.GITHUB_ACTIONS, process.env.BUILDKITE].some((value) => (value ?? "") !== ""))("the demo gate on CI", () => {
   it("has a chromium to click through with", () => {
     expect.fail(
-      "no chromium on this Buildkite host, so the demo click-through would be skipped: " +
+      "no chromium on this CI host, so the demo click-through would be skipped: " +
         "install one with `bun x playwright-core install chromium` or point RALPH_TEST_E2E_CHROMIUM at one",
     );
   });

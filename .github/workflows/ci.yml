@@ -3,13 +3,12 @@ name: CI
 # Required check `test`. Runs on GitHub's machines, not on the host of the live
 # loops, which the suite was starving. The merge queue's batches are pull
 # requests from `mergify/merge-queue/*` branches, so `pull_request` covers them.
-# It has no path filter: a required check that never starts blocks its merge.
+# No path filter: a required check that never starts blocks its merge, and the
+# loops read main's newest commit for its checks (loop/backoff.ts).
 on:
   pull_request:
   push:
     branches: [main]
-    # The loops push these to main all day, and no test reads them.
-    paths-ignore: ["journal/**", "learnings/**"]
   workflow_dispatch:
 
 permissions:
@@ -31,7 +30,8 @@ jobs:
     # pull request from a fork must never run on the host of the live loops
     # (the self-hosted runner there serves only the private archive).
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The full suite has taken up to 20 min on a slow runner.
+    timeout-minutes: 30
     # Actions are pinned to a commit, not a tag: a green run is what lets a
     # loop merge unattended, so what runs here must not change when a tag
     # moves upstream. The comment names the release; bump both together.
@@ -43,7 +43,25 @@ jobs:
           # test.sh needs the merge base with main to choose the affected tests.
           fetch-depth: 0
 
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      # The loops push their journal and learnings to main all day, and no test
+      # reads them (as in .buildkite/upload.sh): such a push passes at once. A
+      # push whose old tip is unknown runs everything.
+      - name: Look for anything to test
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          run=true
+          if [ "$EVENT" = push ] && changed=$(git diff --name-only "$BEFORE" HEAD 2>/dev/null) \
+            && ! grep -qvE '^(journal|learnings)/' <<<"$changed"; then
+            run=false
+            echo "journal/learnings-only push to main: nothing to test"
+          fi
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+
+      - if: steps.scope.outputs.run == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.x
 
@@ -51,15 +69,24 @@ jobs:
       # exercise that sandbox for real. Ubuntu's runners ship without it and
       # restrict the unprivileged user namespaces `bwrap --unshare-user` needs.
       - name: Install bubblewrap
+        if: steps.scope.outputs.run == 'true'
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
+      # Without a browser the dashboard's browser suites skip themselves.
+      - name: Install Chromium
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          bun install --frozen-lockfile
+          bun x playwright-core install --with-deps chromium
+
       # Affected tests on a branch, everything on main and the merge queue. The
       # script takes the branch from Buildkite's variable; a branch name is
       # untrusted text, so it is passed as a variable and never pasted in here.
       - name: Typecheck, lint and test
+        if: steps.scope.outputs.run == 'true'
         env:
           BUILDKITE_BRANCH: ${{ github.head_ref || github.ref_name }}
         run: .buildkite/test.sh
