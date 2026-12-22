@@ -347,6 +347,64 @@ describe("the query reads", () => {
     expect(store.get("/api/b")).toMatchObject({ state: "ready", snapshotAt: null });
   });
 
+  describe("an answer the machine can no longer refresh (#622)", () => {
+    const PUSHED = "2026-11-03T09:00:00.000Z";
+    const unread = (body: unknown, headers: Record<string, string> = { "x-ralph-snapshot-at": PUSHED }) =>
+      json(body, { headers: { ...headers, "x-ralph-snapshot-problem": "HTTP 500" } });
+    const kept = { state: "error", message: "the machine could not read it: HTTP 500", status: null, data: { n: 1 }, answered: true };
+
+    it("is an error that keeps the body, from its push time, and polls on", async () => {
+      const { clock, net, store } = setup();
+      store.subscribe("/api/a", 1_000, () => {});
+      net.call(0).answer(unread({ n: 1 }));
+      await flush();
+      expect(store.get("/api/a")).toEqual({ ...kept, at: new Date(PUSHED) });
+      expect(clock.pending()).toEqual([1_000]);
+      clock.advance(1_000);
+      expect(net.calls).toHaveLength(2);
+    });
+
+    it("carries no time when the answer has no push time", async () => {
+      const { net, store } = setup();
+      store.subscribe("/api/a", null, () => {});
+      net.call(0).answer(unread({ n: 1 }, {}));
+      await flush();
+      expect(store.get("/api/a")).toEqual(kept);
+      expect(store.get("/api/a")).not.toHaveProperty("at");
+    });
+
+    it("comes after a ready read and goes with the first answer without the header", async () => {
+      const { clock, net, store } = setup();
+      const good = () => json({ n: 1 }, { headers: { "x-ralph-snapshot-at": PUSHED } });
+      store.subscribe("/api/a", 1_000, () => {});
+      net.call(0).answer(good());
+      await flush();
+      expect(store.get("/api/a")).toMatchObject({ state: "ready" });
+
+      clock.advance(1_000);
+      net.call(1).answer(unread({ n: 1 }));
+      await flush();
+      expect(store.get("/api/a")).toEqual({ ...kept, at: new Date(PUSHED) });
+
+      clock.advance(1_000);
+      net.call(2).answer(good());
+      await flush();
+      expect(store.get("/api/a")).toEqual({ state: "ready", data: { n: 1 }, at: new Date(START + 2_000), snapshotAt: new Date(PUSHED) });
+    });
+
+    it("keeps the push time when a later poll truly fails", async () => {
+      const { clock, net, store } = setup();
+      store.subscribe("/api/a", 1_000, () => {});
+      net.call(0).answer(unread({ n: 1 }));
+      await flush();
+      clock.advance(1_000);
+      net.call(1).answer(json({ message: "store down" }, { status: 503 }));
+      await flush();
+      expect(store.get("/api/a")).toEqual({ ...kept, message: "store down", status: 503, at: new Date(PUSHED) });
+      expect(clock.pending()).toEqual([1_000]);
+    });
+  });
+
   it("reads a one-shot URL once, and again only on refresh", async () => {
     const { clock, net, store } = setup();
     store.subscribe("/api/a", null, () => {});

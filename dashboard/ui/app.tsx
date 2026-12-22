@@ -641,6 +641,8 @@ function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: Set
         <>
           <Dot tone="bad" />
           <span className="text-status-bad">Unavailable: {feed.message}</span>
+          {/* A sibling, so the reason's own text stays as it is; the page below still draws this data. */}
+          {feed.data !== null && feed.at !== undefined && <span> · data from {tf.dayTime(feed.at)}</span>}
         </>
       ) : stamp !== null && quiet ? (
         <Tip

@@ -394,6 +394,63 @@ describe("snapshot routes", () => {
     expect(await big.json()).toMatchObject({ error: "SnapshotTooLarge" });
   });
 
+  describe("a key the machine can no longer read (#622)", () => {
+    const setProblem = (project: string, problem: string | null) =>
+      store.owner("update ralph.snapshot set problem = $2, version = version + 1 where project = $1", [project, problem]);
+
+    it("serves the kept body with the reason, plain and derived, until the problem clears", async () => {
+      const body = await pushJson("unread", "dashboard", { loops: [], ownership: { claims: [] }, frontier: null });
+      const { get } = remote();
+      const ask = async () => {
+        const plain = await get("/api/p/unread/dashboard");
+        const derived = await get("/api/p/unread/ownership");
+        expect([plain.status, derived.status]).toEqual([200, 200]);
+        expect(plain.headers.get("content-encoding")).toBe("gzip");
+        expect(new Uint8Array(await plain.arrayBuffer())).toEqual(body);
+        expect(await derived.json()).toEqual({ claims: [] });
+        for (const response of [plain, derived]) expect(response.headers.get("x-ralph-snapshot-at")).toBe(PUSHED_AT);
+        return [plain, derived].map((response) => response.headers.get("x-ralph-snapshot-problem"));
+      };
+      expect(await ask()).toEqual([null, null]);
+      await setProblem("unread", "HTTP 500");
+      expect(await ask()).toEqual(["HTTP 500", "HTTP 500"]);
+      await setProblem("unread", null);
+      expect(await ask()).toEqual([null, null]);
+    });
+
+    it("takes the problem from the row even when the cached body is reused", async () => {
+      await pushJson("unread-cached", "usage", {});
+      const { get } = remote();
+      const problem = async () => (await get("/api/p/unread-cached/usage")).headers.get("x-ralph-snapshot-problem");
+      expect(await problem()).toBeNull();
+      // The version stays, so the instance answers from its cache.
+      await store.owner("update ralph.snapshot set problem = 'not JSON' where project = 'unread-cached'");
+      expect(await problem()).toBe("not JSON");
+      await store.owner("update ralph.snapshot set problem = null where project = 'unread-cached'");
+      expect(await problem()).toBeNull();
+    });
+
+    it("is a 503 with the reason when no body was ever pushed", async () => {
+      await store.owner("insert into ralph.snapshot (project, key, version, pushed_at, problem) values ('unread-bare', 'usage', 1, null, 'no answer')");
+      const response = await remote().get("/api/p/unread-bare/usage");
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({
+        error: "SnapshotUnavailable",
+        message: "the machine could not read 'usage': no answer",
+      });
+    });
+
+    it("still answers when the reason holds what a header cannot", async () => {
+      await pushJson("unread-odd", "dashboard", { loops: [], ownership: { claims: [] }, frontier: null });
+      await setProblem("unread-odd", "línea\n→ two");
+      for (const path of ["/api/p/unread-odd/dashboard", "/api/p/unread-odd/ownership"]) {
+        const response = await remote().get(path);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("x-ralph-snapshot-problem")).toBe("l?nea?? two");
+      }
+    });
+  });
+
   it("refuses the dashboard an older bridge pushed, and serves a current bridge's", async () => {
     const body = await pushJson("acme-widgets", "dashboard", { loops: [], ownership: { claims: [] }, frontier: null });
     await bridge({ leaseSeconds: 45, schema: SNAPSHOT_SCHEMA - 1 });

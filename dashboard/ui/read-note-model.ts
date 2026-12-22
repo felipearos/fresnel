@@ -17,7 +17,9 @@ export function readNote(read: Read<unknown>, time: (at: Date) => string, last: 
   if (read.data === null) {
     return last === null ? null : `This filter or page could not be loaded: ${read.message}. Showing the last answer.`;
   }
-  // When the page read it, not a remote snapshot's push time: the bridge pushes
-  // only what changed, so a quiet feed's push may be days older than a good read.
+  // When the page last read it well, not a remote snapshot's push time: the
+  // bridge pushes only what changed, so a quiet feed's push may be days older
+  // than a good read. Except when the machine itself can no longer read it
+  // (#622): the page's reads prove nothing then, and `at` is the push time.
   return `Stale${read.at === undefined ? "" : ` since ${time(read.at)}`}; the latest read failed: ${read.message}`;
 }

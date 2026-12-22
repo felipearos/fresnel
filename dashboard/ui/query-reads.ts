@@ -32,7 +32,7 @@
  */
 import { QueryClient, QueryObserver, type Query, type QueryCacheNotifyEvent } from "@tanstack/query-core";
 
-import { snapshotAtOf, STALE_AFTER_MS } from "./remote-model";
+import { snapshotAtOf, snapshotProblemOf, STALE_AFTER_MS } from "./remote-model";
 
 /** How long a URL nobody reads keeps its data: as long as the page would still call it fresh. */
 export const KEEP_ALIVE_MS = STALE_AFTER_MS;
@@ -46,6 +46,11 @@ export type Read<T> =
   // `at`: when that last good answer was read, so a panel still drawing its
   // data can say how old it is. Absent when nothing was ever read, and
   // optional because derived errors are built without it.
+  // An answer whose snapshot the machine can no longer read (#622) is an
+  // error too, `status: null`, though the request itself went well: its data
+  // is the last body the machine pushed. That data was already old when the
+  // page read it, so `at` is then the push time (absent when the answer
+  // carried none), and stays so if a later poll truly fails.
   | { state: "error"; message: string; status: number | null; data: T | null; answered?: boolean; at?: Date };
 
 export interface ReadClock {
@@ -133,6 +138,8 @@ export interface QueryReads extends ReadStore {
 interface Snapshot {
   data: unknown;
   snapshotAt: Date | null;
+  /** Why the machine can no longer read what `data` came from (#622); null when `data` is its current answer. */
+  problem: string | null;
   at: number;
 }
 
@@ -144,6 +151,12 @@ class ReadError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+/** When the data an `error` keeps is from: the page's read, unless the machine already could not refresh it by then. */
+function keptSince(snapshot: Snapshot): { at?: Date } {
+  if (snapshot.problem === null) return { at: new Date(snapshot.at) };
+  return snapshot.snapshotAt === null ? {} : { at: snapshot.snapshotAt };
 }
 
 interface Subscriber {
@@ -372,6 +385,18 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
       case "success": {
         const snapshot = query.state.data;
         if (snapshot === undefined) return;
+        if (snapshot.problem !== null) {
+          // Still a success to Query: the body is worth caching and the poll goes on as normal.
+          settle(url, entry, {
+            state: "error",
+            message: `the machine could not read it: ${snapshot.problem}`,
+            status: null,
+            data: snapshot.data,
+            answered: true,
+            ...keptSince(snapshot),
+          });
+          return;
+        }
         settle(url, entry, { state: "ready", data: snapshot.data, at: new Date(snapshot.at), snapshotAt: snapshot.snapshotAt });
         return;
       }
@@ -384,7 +409,7 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
           status: error instanceof ReadError ? error.status : null,
           data: last === undefined ? null : last.data,
           answered: last !== undefined,
-          ...(last === undefined ? {} : { at: new Date(last.at) }),
+          ...(last === undefined ? {} : keptSince(last)),
         });
         return;
       }
@@ -445,7 +470,12 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
     } catch (error) {
       throw new ReadError(error instanceof Error ? error.message : String(error), null);
     }
-    return { data, snapshotAt: snapshotAtOf(response.headers), at: deps.clock.now() };
+    return {
+      data,
+      snapshotAt: snapshotAtOf(response.headers),
+      problem: snapshotProblemOf(response.headers),
+      at: deps.clock.now(),
+    };
   }
 
   /**

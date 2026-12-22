@@ -126,6 +126,10 @@ key sooner than twice its last read time. The timers stay the fallback: a
 stream that is refused or drops only makes the bridge slower, and it reopens
 with backoff. Idle projects are never streamed.
 
+When three reads of a key in a row fail, the bridge marks the key with the
+reason (`HTTP 500`, `not JSON`, `no answer`). The hosted page keeps the key's
+last data and says it is old and why. The next good read clears the mark.
+
 The unit files name the checkout as `@RALPH_HOME@`; the installer fills it in.
 
 **Install.** From the deployed checkout (here `~/ralph`):
@@ -164,6 +168,9 @@ journalctl --user -u ralph-bridge -f
 ```bash
 systemctl --user restart ralph-dashboard ralph-bridge
 ```
+
+If the pull also changes the hosted web app, deploy that first: see "Deploying
+the web app" below.
 
 ## Remote dashboard
 
@@ -221,7 +228,13 @@ vercel deploy --prod --yes --scope felipearosrs-projects
 cd - && git worktree remove --force /tmp/ralph-deploy
 ```
 
-The bridge deploys with the harness checkout: restart it after a pull
+Deploy the web app before you restart the bridge. A web app from before #622
+answers 503 for a key the bridge marked as unreadable, where the new one serves
+the kept data. Restart the bridge first, and such panels go blank until the web
+app is deployed.
+
+The bridge deploys with the harness checkout: after a pull, and after the web
+app is deployed, restart it
 (`systemctl --user restart ralph-dashboard ralph-bridge`).
 
 **Kill switch.** Set `RALPH_BRIDGE_CONTROLS=off` in Doppler `software-factory/bridge` and
@@ -2724,9 +2737,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   from the live dashboard unnoticed.
 - `ui/remote.tsx`, `ui/remote-model.ts` — what only the remote page shows
   (spec #165 §8): the bridge banner under the header, polled from
-  `/api/bridge`; "Updated" from `x-ralph-snapshot-at`, stale past 60 s; the
-  loop controls and Mark read off while the bridge says so, with its `why` on
-  hover; a `202 { relay }` answer followed through `/api/commands/:id` to the
+  `/api/bridge`; "Updated" from `x-ralph-snapshot-at`, stale past 60 s;
+  "Unavailable" with the time its data is from when `x-ralph-snapshot-problem`
+  says the machine can no longer read the key; the loop controls and Mark read
+  off while the bridge says so, with its `why` on hover; a `202 { relay }` answer followed through `/api/commands/:id` to the
   machine's own answer (only by `ui/command.tsx`, for a route the route
   table marks relayed). `isRemote()` (`ui/api.ts`) is false on the local
   shell, so none of it renders or runs there. The "Local dashboard only" note
@@ -2804,8 +2818,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   failed refresh keeps their last data on screen; none polls on its own.
   The notification, history and usage panels also draw a line above that data
   (`ui/read-note.tsx`, worded by `ui/read-note-model.ts`) with the reason and
-  the last good read's time, and so do the side panel's PR tab (above its
-  tabs), its patch and the ticket tab; when a new filter or page of the overview's
+  the last good read's time (the push time when the answer carries
+  `x-ralph-snapshot-problem`: the machine can no longer read it), and so do
+  the side panel's PR tab (above its tabs), its patch and the ticket tab; when
+  a new filter or page of the overview's
   notifications fails, it says that instead, over the last answer.
   The five Evals screens (Runs, Test set, Suggestions, Inbox, Proposals) draw
   the same line, and `ui/evals-screen-model.ts` decides what each shows: a
