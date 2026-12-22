@@ -144,6 +144,11 @@ function fakes(options: { omit?: string[] } = {}): Fakes {
     '  [ -n "${FAKE_GH_AUTH_HANG:-}" ] && { while :; do :; done; }',
     "  exit 0",
     "fi",
+    'if [ "$1 $2" = "api graphql" ]; then',
+    '  [ -n "${FAKE_GH_API_ERROR:-}" ] && { printf \'%s\\n\' "$FAKE_GH_API_ERROR" >&2; exit 1; }',
+    '  [ -n "${FAKE_GH_API_HANG:-}" ] && { while :; do :; done; }',
+    "  exit 0",
+    "fi",
     'if [ "$1 $2" = "label list" ]; then',
     '  [ -n "${FAKE_GH_NOISE:-}" ] && printf \'%s\\n\' "$FAKE_GH_NOISE" >&2',
     '  [ -n "${FAKE_GH_LABEL_ERROR:-}" ] && { printf \'%s\\n\' "$FAKE_GH_LABEL_ERROR" >&2; exit 1; }',
@@ -185,6 +190,18 @@ function fakes(options: { omit?: string[] } = {}): Fakes {
     calls: () => readFileSync(callsFile, "utf8").split("\n").filter(Boolean),
   };
 }
+
+/** What `gh auth status` prints for a revoked token AND for a GitHub it cannot reach (gh 2.99). */
+const TOKEN_INVALID = [
+  "github.com",
+  "  X Failed to log in to github.com account acme-bot (/home/acme/.config/gh/hosts.yml)",
+  "  - Active account: true",
+  "  - The token in /home/acme/.config/gh/hosts.yml is invalid.",
+  "  - To re-authenticate, run: gh auth refresh -h github.com",
+].join("\n");
+
+/** The request that tells those two apart. */
+const LOGIN_REQUEST = "gh api graphql --silent -f query={rateLimit{remaining}}";
 
 /** A repository whose labels this token may read but not create. */
 const CREATE_REFUSED = { FAKE_GH_LABEL_CREATE_ERROR: "HTTP 403: Resource not accessible by integration" };
@@ -318,7 +335,17 @@ describe("telling a denial from an outage", () => {
   it.each([
     "error connecting to api.github.com",
     "dial tcp: lookup api.github.com: no such host (EAI_AGAIN)",
+    // Go's own wording, as `gh api` prints it, with nothing else to match on.
+    "dial tcp: lookup api.github.com: no such host",
+    "dial tcp: lookup api.github.com on 127.0.0.53:53: server misbehaving",
+    // No HTTP answer at all: the request's own prefix says so, not the cause.
+    'Post "https://api.github.com/graphql": dial tcp 192.0.2.1:443: connect: no route to host',
+    'Get "https://api.github.com/repos/acme/app/labels": EOF',
+    'Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: certificate has expired or is not yet valid',
     "HTTP 503: Service Unavailable",
+    "gh: HTTP 500",
+    "gh: HTTP 429",
+    "Too Many Requests",
     "You have exceeded a secondary rate limit. Please wait a few minutes",
     "connection refused",
   ])("reads %s as unavailable", (output) => {
@@ -329,6 +356,7 @@ describe("telling a denial from an outage", () => {
     "You are not logged into any GitHub hosts. To log in, run: gh auth login",
     "Doppler Error: you must specify a project",
     "HTTP 401: Bad credentials",
+    "HTTP 404: Not Found (https://api.github.com/graphql)",
   ])("reads %s as denied", (output) => {
     expect(classifyFailure(output)).toBe("denied");
   });
@@ -482,13 +510,19 @@ describe("the preflight end to end", () => {
     // config so no project's repo is spelled here (house rule 5).
     const actionsProbe = `gh api repos/${LOGGD_CONFIG.repo}/actions/runs?per_page=1`.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
     const reads = new RegExp(
-      `^(gh auth status|gh label list --limit \\d+ --json name|${actionsProbe}|doppler secrets --only-names --json -p loggd-web -c dev|git rev-parse( --verify --quiet origin\\/main| --git-dir))$`,
+      `^(gh auth status|gh api graphql --silent -f query=\\{rateLimit\\{remaining\\}\\}|gh label list --limit \\d+ --json name|${actionsProbe}|doppler secrets --only-names --json -p loggd-web -c dev|git rev-parse( --verify --quiet origin\\/main| --git-dir))$`,
     );
 
     const ready = fakes();
     runPreflight(ready);
     for (const call of ready.calls()) expect(call).toMatch(reads);
     expect(ready.calls().length).toBeGreaterThan(0);
+
+    // An ambiguous `auth status` is the one case that asks the API as well.
+    const ambiguous = fakes();
+    runPreflight(ambiguous, { FAKE_GH_AUTH_ERROR: TOKEN_INVALID });
+    for (const call of ambiguous.calls()) expect(call).toMatch(reads);
+    expect(ambiguous.calls()).toContain(LOGIN_REQUEST);
 
     const creating = fakes();
     runPreflight(creating, { RALPH_LOOP_NAME: "rafa", FAKE_GH_LABELS: JSON.stringify(requiredLabels("rafa").map((name) => ({ name }))) });
@@ -557,16 +591,68 @@ describe("the preflight end to end", () => {
     expect(fake.calls().filter((call) => call.startsWith("gh label create")).map((call) => call.split(" ")[3])).toEqual(["migration-applied"]);
   });
 
-  it("refuses an unauthenticated GitHub CLI", () => {
-    const run = runPreflight(fakes(), {
+  it("refuses an unauthenticated GitHub CLI, without asking the network", () => {
+    const fake = fakes();
+    const run = runPreflight(fake, {
       FAKE_GH_AUTH_ERROR: "You are not logged into any GitHub hosts. To log in, run: gh auth login",
+      FAKE_GH_API_ERROR: "connect: connection refused",
     });
+    expect(fake.calls()).not.toContain(LOGIN_REQUEST);
 
     expect(run.status).toBe(1);
     expect(run.verdict).toBe("denied");
     expect((check(run, "github-credentials")!.outcome as { remedy: string }).remedy).toBe(
       "gh auth login",
     );
+  });
+
+  it.each([
+    'Post "https://api.github.com/graphql": dial tcp 192.0.2.1:443: connect: connection refused',
+    'Post "https://api.github.com/graphql": dial tcp 192.0.2.1:443: connect: no route to host',
+    'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com on 127.0.0.53:53: server misbehaving',
+    "gh: HTTP 502",
+    "gh: API rate limit exceeded for user ID 1. (HTTP 403)",
+  ])("waits when the token reads as invalid only because the API answers %s", (error) => {
+    // #632: right after a boot, `gh auth status` calls a good token invalid.
+    const run = runPreflight(fakes(), { FAKE_GH_AUTH_ERROR: TOKEN_INVALID, FAKE_GH_API_ERROR: error });
+
+    expect(run.status).toBe(2);
+    expect(run.verdict).toBe("unavailable");
+    expect(check(run, "github-credentials")!.outcome.status).toBe("unavailable");
+  });
+
+  it("refuses a token the API itself refuses", () => {
+    const run = runPreflight(fakes(), { FAKE_GH_AUTH_ERROR: TOKEN_INVALID, FAKE_GH_API_ERROR: "gh: Bad credentials (HTTP 401)" });
+
+    expect(run.status).toBe(1);
+    expect(check(run, "github-credentials")!.outcome).toMatchObject({ status: "denied", remedy: "gh auth login" });
+  });
+
+  it("refuses an account whose token cannot be read, though GitHub words that as a rate limit", () => {
+    // `gh` then sends no token, and this is what GitHub answers an anonymous query.
+    const run = runPreflight(fakes(), {
+      FAKE_GH_AUTH_ERROR: TOKEN_INVALID,
+      FAKE_GH_API_ERROR:
+        "gh: API rate limit exceeded for 192.0.2.7. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.) (HTTP 403)",
+    });
+
+    expect(run.status).toBe(1);
+    expect(check(run, "github-credentials")!.outcome).toMatchObject({ status: "denied", remedy: "gh auth login" });
+  });
+
+  it("starts when the API accepts the login that auth status called invalid", () => {
+    const run = runPreflight(fakes(), { FAKE_GH_AUTH_ERROR: TOKEN_INVALID });
+
+    expect(run.status).toBe(0);
+    expect(check(run, "github-credentials")!.outcome.status).toBe("ok");
+  });
+
+  it("makes no extra request when auth status succeeds", () => {
+    const fake = fakes();
+    runPreflight(fake);
+
+    expect(fake.calls()).toContain("gh auth status");
+    expect(fake.calls()).not.toContain(LOGIN_REQUEST);
   });
 
   it("waits, rather than refusing, when GitHub cannot be reached", () => {
@@ -726,10 +812,13 @@ describe("the preflight end to end", () => {
     expect(check(run, "loop-labels")!.outcome.status).toBe("denied");
   });
 
-  it("is bounded, so a probe that hangs cannot look like a running loop", () => {
+  it.each([
+    ["auth status", { FAKE_GH_AUTH_HANG: "1" }],
+    ["the login request", { FAKE_GH_AUTH_ERROR: TOKEN_INVALID, FAKE_GH_API_HANG: "1" }],
+  ])("is bounded, so a hang in %s cannot look like a running loop", (_probe, hang) => {
     const started = Date.now();
     const run = runPreflight(fakes(), {
-      FAKE_GH_AUTH_HANG: "1",
+      ...hang,
       RALPH_PREFLIGHT_TIMEOUT_MS: "1500",
     });
 
