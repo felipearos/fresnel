@@ -1,4 +1,4 @@
-import { Activity, Bot, Check, CircleCheck, GitPullRequest, HeartPulse, Inbox, Radar, ScanSearch, Stethoscope, Tag } from "lucide-react";
+import { Activity, Bot, Check, CircleCheck, GitPullRequest, HeartPulse, Inbox, MessagesSquare, Radar, ScanSearch, Stethoscope, Tag } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SpecRow, SplitHead, type Spec } from "./specs";
 
@@ -274,6 +274,20 @@ const AGENT_SPECS: Spec[] = [
       ["deploy.source", "Vercel, GitHub deployments or Netlify"],
       ["Labels", "following, verified, unexercised, inconclusive, needs-human"],
       ["Never", "Write code"],
+    ],
+  },
+  {
+    name: "Reviewer",
+    icon: MessagesSquare,
+    description: "Reviews each open pull request with a panel of models and posts their merged findings as one comment. It only advises.",
+    preview: { title: "PR #420 Export orders as CSV", meta: ["1 P1", "2 P3"], body: "Two models found the same missing permission check: one finding, signed by both." },
+    previewLabel: "A pull request, reviewed",
+    properties: [
+      ["reviewers", "The panel in models.json: up to six, each a runner and a model"],
+      ["mode", "observe by default, which posts nothing; comment posts"],
+      ["P1", "In comment mode, each one is also filed as a needs-triage ticket"],
+      ["maxPerDay", "At most 40 reviews a day by default"],
+      ["Never", "Fail a check or request changes"],
     ],
   },
 ];
