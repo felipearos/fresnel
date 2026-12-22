@@ -18,8 +18,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { EvalInboxRowView, EvalInboxWriteResult, EvalsView } from "../contracts";
 import { CommandNotice, useCommand } from "./command";
 import { inboxCost } from "./evals-model";
+import { evalsScreen } from "./evals-screen-model";
 import { Quiet } from "./label";
 import { SkeletonTable } from "./loading";
+import { ReadNote } from "./read-note";
 import { useEvalInbox, useEvals, useTimeFormat } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
 
@@ -129,27 +131,26 @@ const INBOX_COLUMNS = ["Runs", "Why", "Recommended by", "Expected usage"] as con
 export function EvalInboxScreen({ onOpenRun }: { onOpenRun: (id: string) => void }) {
   const { read, refresh } = useEvalInbox();
   const { read: evalsRead, refresh: refreshEvals } = useEvals();
-  const loading = read.state === "loading";
-  // `null` while the first read is out too: the intro draws at once, a table placeholder holds the rows.
-  const view = loading ? null : read.data;
+  const screen = evalsScreen(read, (view) => view.entries.length);
   // The usage estimate needs the runs' medians; before they are in, a row says it has none.
   const history = evalsRead.state === "loading" ? null : evalsRead.data?.history ?? null;
   // A started entry leaves the inbox and appears in Runs, so both are read again.
   const changed = () => { refresh(); refreshEvals(); };
-  const entries = view?.entries ?? [];
+  const entries = screen.view?.entries ?? [];
   return (
     <div className="space-y-4">
       <p className="text-xs text-muted-foreground">Runs recommended by an agent or a person, waiting for you to start or dismiss them.</p>
-      {view?.problem && (
+      {screen.stale && <ReadNote read={read} />}
+      {screen.show === "problem" && (
         <Alert className="bg-transparent">
           <CircleAlert className="text-status-warn" />
           <AlertTitle>The inbox could not be read</AlertTitle>
-          <AlertDescription><p className="font-mono text-xs break-all">{view.problem}</p></AlertDescription>
+          <AlertDescription><p className="font-mono text-xs break-all">{screen.problem}</p></AlertDescription>
         </Alert>
       )}
-      {read.state === "error" && view === null && <Quiet>{read.message}</Quiet>}
-      {loading && <SkeletonTable columns={INBOX_COLUMNS} rows={3} className="rounded-none border-0" />}
-      {view !== null && view.problem === null && entries.length === 0 && (
+      {screen.show === "failed" && <Quiet>{screen.message}</Quiet>}
+      {screen.show === "loading" && <SkeletonTable columns={INBOX_COLUMNS} rows={3} className="rounded-none border-0" />}
+      {screen.show === "empty" && (
         <Quiet>Nothing waiting. Agents and the Run screen's Add to inbox put runs here; nothing here starts by itself.</Quiet>
       )}
       {entries.length > 0 && (

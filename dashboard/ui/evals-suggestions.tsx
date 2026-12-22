@@ -6,7 +6,8 @@
  *
  * The suggestions are a relayed snapshot and the add is the relayed set-add
  * command, so the remote page does all of it. The order is the server's: the
- * page never re-sorts. Every decision is in `evals-model.ts`.
+ * page never re-sorts. Every decision is in `evals-model.ts`
+ * and `evals-screen-model.ts`.
  */
 import { CircleAlert } from "lucide-react";
 import { useState } from "react";
@@ -17,9 +18,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import type { EvalSuggestionView } from "../contracts";
 import { missingLine, suggestionAddForm, suggestionLabel } from "./evals-model";
+import { evalsScreen } from "./evals-screen-model";
 import { AddCaseCard } from "./evals-set";
 import { Quiet } from "./label";
 import { SkeletonCards } from "./loading";
+import { ReadNote } from "./read-note";
 import { useEvalSuggestions, useTimeFormat } from "./use-reads";
 import { Tip } from "./tip";
 
@@ -76,31 +79,31 @@ function SuggestionRow({ suggestion, onChanged, onAdded }: { suggestion: EvalSug
 export function EvalSuggestionsScreen() {
   const { read, refresh } = useEvalSuggestions();
   const [added, setAdded] = useState<string | null>(null);
-  const loading = read.state === "loading";
-  // `null` while the first read is out too: the intro draws at once, card placeholders hold the suggestions.
-  const view = loading ? null : read.data;
-  const missing = view === null ? null : missingLine(view.missing);
+  const screen = evalsScreen(read, (view) => view.suggestions.length, (view) => view.missing.length);
+  const missing = screen.view === null ? null : missingLine(screen.view.missing);
   return (
     <div className="space-y-4">
       <p className="text-xs text-muted-foreground">
         Merged PRs the loops struggled with, most telling first. Add the ones worth replaying to the test set.
       </p>
-      {view?.problem && (
+      {screen.stale && <ReadNote read={read} />}
+      {screen.show === "problem" && (
         <Alert className="bg-transparent">
           <CircleAlert className="text-status-warn" />
           <AlertTitle>The suggestions could not be read</AlertTitle>
-          <AlertDescription><p className="font-mono text-xs break-all">{view.problem}</p></AlertDescription>
+          <AlertDescription><p className="font-mono text-xs break-all">{screen.problem}</p></AlertDescription>
         </Alert>
       )}
-      {read.state === "error" && view === null && <Quiet>{read.message}</Quiet>}
-      {loading && <SkeletonCards count={3} className="md:grid-cols-1 xl:grid-cols-1" />}
+      {screen.show === "failed" && <Quiet>{screen.message}</Quiet>}
+      {screen.show === "loading" && <SkeletonCards count={3} className="md:grid-cols-1 xl:grid-cols-1" />}
       {added !== null && <p className="text-xs text-status-good">{added}</p>}
       {missing !== null && <p className="text-xs text-status-warn">{missing}</p>}
-      {view?.pending === true && <Quiet>Reading the merged PRs and the tracker; the suggestions appear on the next refresh.</Quiet>}
-      {view !== null && view.problem === null && view.pending !== true && view.suggestions.length === 0 && (
+      {screen.show === "pending" && <Quiet>Reading the merged PRs and the tracker; the suggestions appear on the next refresh.</Quiet>}
+      {screen.show === "empty" && (
         <Quiet>No merged PR shows the loops struggling, or every one that does is already in the set.</Quiet>
       )}
-      {(view?.suggestions ?? []).map((suggestion) => (
+      {/* Beside a problem too: the first failed refresh on the machine keeps its last good list. */}
+      {screen.view?.suggestions.map((suggestion) => (
         <SuggestionRow key={`${suggestion.repo}#${suggestion.pr}`} suggestion={suggestion} onChanged={refresh} onAdded={setAdded} />
       ))}
     </div>

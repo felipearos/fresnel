@@ -11,7 +11,8 @@
  * commands, so the remote page does all of it. A case's reason and notes stay
  * on the host unless the project relays details: the local page reads them
  * for the edit form from the local-only case route, and the remote page of a
- * summary-only project edits notes blind. Every decision is in `evals-model.ts`.
+ * summary-only project edits notes blind. Every decision is in `evals-model.ts`
+ * and `evals-screen-model.ts`.
  */
 import { ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, Ellipsis, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -62,8 +63,10 @@ import {
   setupChecklist,
   type SetupStep,
 } from "./evals-model";
+import { evalsScreen } from "./evals-screen-model";
 import { Quiet } from "./label";
 import { SkeletonFields, SkeletonTable } from "./loading";
+import { ReadNote } from "./read-note";
 import { screenProject } from "./screen-project";
 import { useEvalProposals, useEvalSet, useEvalSetCase, useEvals, useTimeFormat } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
@@ -660,22 +663,22 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
   const project = screenProject();
   const [ready, setReady] = useState(() => loadReady(project));
   const hideChecklist = (): void => { saveReady(project); setReady(true); };
-  const loaded = read.state === "loading" ? null : read.data;
-  // The runs tell a first A/B from a noise-floor measurement; null until they are read.
-  const runs = evalsRead.state === "loading" ? null : evalsRead.data?.runs ?? null;
-  // A set that reaches ready is remembered, so the checklist stays gone (see SetupChecklist).
-  useEffect(() => {
-    if (!ready && loaded != null && loaded.problem === null && setupChecklist(loaded, runs) === null) {
-      saveReady(project);
-      setReady(true);
-    }
-  }, [ready, loaded, runs, project]);
-  const loading = read.state === "loading";
+  const screen = evalsScreen(read, (set) => set.cases.length);
   // `null` while the first read is out too: the header's buttons and the
   // table's headings draw at once, placeholders hold the version, the noise
   // floor and the rows. The buttons stay off until then: both sheets' forms
   // are keyed on the read, so one opened early would reset under the typing.
-  const view = loading ? null : read.data;
+  const { view } = screen;
+  const loading = screen.show === "loading";
+  // The runs tell a first A/B from a noise-floor measurement; null until they are read.
+  const runs = evalsRead.state === "loading" ? null : evalsRead.data?.runs ?? null;
+  // A set that reaches ready is remembered, so the checklist stays gone (see SetupChecklist).
+  useEffect(() => {
+    if (!ready && view !== null && view.problem === null && setupChecklist(view, runs) === null) {
+      saveReady(project);
+      setReady(true);
+    }
+  }, [ready, view, runs, project]);
   // The arm count and panel come from the evals view; before it is in, the card opens on 3 and the default panel.
   const evals = evalsRead.state === "loading" ? null : evalsRead.data;
   const proposals = proposalsRead.state === "loading" ? [] : proposalsRead.data?.proposals ?? [];
@@ -683,6 +686,8 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
   const attention = attentionCount(view, proposals);
   const steps = ready || view === null || view.problem !== null ? null : setupChecklist(view, runs);
   const noiseState = view?.noiseFloor?.state ?? "missing";
+  // A set with a problem has no version, count or noise floor anybody read.
+  const answered = screen.show === "empty" || screen.show === "rows" ? screen.view : null;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -692,14 +697,14 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
             <Skeleton className="h-6 w-36 rounded-md" />
           </>
         )}
-        {view !== null && (
+        {answered !== null && (
           <p className="text-sm">
-            <span className="font-medium">{setVersionLabel(view)}</span>
-            <span className="text-muted-foreground"> · {view.cases.length} case{view.cases.length === 1 ? "" : "s"}</span>
+            <span className="font-medium">{setVersionLabel(answered)}</span>
+            <span className="text-muted-foreground"> · {answered.cases.length} case{answered.cases.length === 1 ? "" : "s"}</span>
           </p>
         )}
-        {view !== null && (
-          <Tip content={noiseStatusLabel(view.noiseFloor, false, tf.date)}>
+        {answered !== null && (
+          <Tip content={noiseStatusLabel(answered.noiseFloor, false, tf.date)}>
             <button
               type="button"
               className={cn("rounded-md border px-2 py-0.5 text-xs hover:bg-muted", noiseState === "fresh" ? "text-muted-foreground" : "text-status-warn")}
@@ -713,14 +718,15 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
         {(loading || view !== null) && <Button size="sm" variant="outline" disabled={loading} onClick={() => setSheet("noise")}>Measure noise floor</Button>}
         <Button size="sm" disabled={loading} onClick={() => setSheet("add")}><Plus /> Add case</Button>
       </div>
-      {view?.problem && (
+      {screen.stale && <ReadNote read={read} />}
+      {screen.show === "problem" && (
         <Alert className="bg-transparent">
           <CircleAlert className="text-status-warn" />
           <AlertTitle>The project's test set could not be read</AlertTitle>
-          <AlertDescription><p className="font-mono text-xs break-all">{view.problem}</p></AlertDescription>
+          <AlertDescription><p className="font-mono text-xs break-all">{screen.problem}</p></AlertDescription>
         </Alert>
       )}
-      {read.state === "error" && view === null && <Quiet>{read.message}</Quiet>}
+      {screen.show === "failed" && <Quiet>{screen.message}</Quiet>}
       {steps !== null && <SetupChecklist steps={steps} onAdd={() => setSheet("add")} onMeasure={() => setSheet("noise")} onHide={hideChecklist} />}
       {attention > 0 && (
         <Collapsible open={attentionOpen} onOpenChange={setAttentionOpen} className="rounded-md border border-status-warn/40 px-4 py-2">
@@ -744,21 +750,21 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
           </CollapsibleContent>
         </Collapsible>
       )}
-      {loading ? (
-        <SkeletonTable columns={CASE_COLUMNS} rows={5} className="rounded-none border-0" />
-      ) : (view?.cases ?? []).length === 0 ? (
+      {loading && <SkeletonTable columns={CASE_COLUMNS} rows={5} className="rounded-none border-0" />}
+      {screen.show === "empty" && (
         <Quiet>No case in the set yet. Add case takes merged PRs; Suggestions lists the ones the loops struggled with.</Quiet>
-      ) : (
+      )}
+      {screen.show === "rows" && (
         <Table>
           <TableHeader>
             <TableRow>
               {CASE_COLUMNS.map((column) => <TableHead key={column}>{column}</TableHead>)}
-              {view!.details && <TableHead>Reason · notes</TableHead>}
+              {screen.view.details && <TableHead>Reason · notes</TableHead>}
               <TableHead />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {view!.cases.map((row) => <CaseRow key={row.id} row={row} details={view!.details} onChanged={refresh} />)}
+            {screen.view.cases.map((row) => <CaseRow key={row.id} row={row} details={screen.view.details} onChanged={refresh} />)}
           </TableBody>
         </Table>
       )}
