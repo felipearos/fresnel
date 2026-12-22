@@ -417,7 +417,7 @@ function BodySkeleton() {
 
 function PullHeader({ number, detail, row, pending }: { number: number; detail: PullDetailView | null; row: PullRowView | null; pending: boolean }) {
   const now = useNow();
-  const title = headerTitle(detail?.title ?? row?.title ?? null, pending, `#${number}`);
+  const title = headerTitle(detail?.title || row?.title || null, pending, `#${number}`);
   const status = pullHeaderStatus(detail, row);
   const look = status === null ? null : STATUS_LOOK[status];
   const head = detail?.head ?? row?.head ?? null;
@@ -1113,10 +1113,10 @@ export function TicketDetailPanel({
   const now = useNow();
   const detail = read.state === "loading" ? null : read.data;
   const busy = read.state === "loading";
-  // Skeletons only while the first read is out; a failed one says so above and leaves these empty.
+  // Skeletons only while the first read is out; after a failed one the title is the number and the rest says it was not read.
   const pending = read.state === "loading";
   const href = detail?.url ?? issueHref(repoUrl, number);
-  const title = headerTitle(detail?.title ?? row?.title ?? null, pending, issueRef(number));
+  const title = headerTitle(detail?.title || row?.title || null, pending, issueRef(number));
 
   const linked = useMemo(() => {
     const byNumber = new Map<number, TicketPull>();

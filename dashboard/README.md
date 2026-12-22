@@ -1707,8 +1707,10 @@ them, and refuses the writes.
   costs that part only, and the part says so with the reason in its own place:
   the Timeline tab, and for the review comments the Summary's Comments section
   and the Code tab, which still draws the patch. The Timeline tab and the
-  Comments section then show no count. The header
-  draws a status badge only from what was read, and the number when no title was.
+  Comments section then show no count. A PR or a patch `gh` could not read at
+  all is a 502, so the page keeps the last good one. The header draws a status
+  badge only from what was read; when no title was, it shows the number, as
+  the ticket tab's does.
   One function, `check-reading.ts`, reads
   each check for the backlog's PR state, the roster and setup banners, the
   setup counts and this tab, so they cannot disagree about one. Its rules are

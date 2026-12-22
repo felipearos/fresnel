@@ -3,8 +3,8 @@
  * `number` from the query (a 400 refusal unless it is a PR number), then
  * answers the adapter's PR or patch; a PR or patch gh could not read is a 502
  * refusal carrying its problem, since the page's Query layer keeps the last
- * good answer over a refusal but would replace it with a 200. The dispatcher owns the path and the 405. Without an
- * adapter neither row is served.
+ * good answer over a refusal but would replace it with a 200. The dispatcher
+ * owns the path and the 405. Without an adapter neither row is served.
  */
 import type { PullDetailView } from "./contracts";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
