@@ -276,10 +276,10 @@ In a Linear or Jira body only `<KEY>-n` is a ticket reference (`## Parent`,
 reference with another key is ignored with a warning. The tracker's native
 parent and "blocks" relations count as `## Parent` and `## Blocked by`. When
 the `## Parent` text and the native parent disagree, the text wins; the native
-one counts only when the text names no ticket of this project. That rule is
-written once, in [frontier/relations.ts](../frontier/relations.ts), which is
-told which repository or key is the project's own; the frontier and the
-triager's spec-closing pass both read parents through it (#611).
+one counts only when the text names no ticket of this project. The frontier's
+graph and the triager's spec-closing pass read that rule from
+[frontier/relations.ts](../frontier/relations.ts), which is told which
+repository or key is the project's own (#611).
 
 **Claims.** A claim adds `<loop>-wip` and moves the ticket to the claimed state;
 finishing moves it to the done state, removes every `-wip` and adds
@@ -3581,8 +3581,9 @@ before the stamp, in its `create-<spec>-` op id); an issue whose parent is the
 spec by the frontier's own rule (#611: the `## Parent` text, or, for an open
 issue on Linear and Jira whose text names no ticket of the project, the
 tracker's parent link; a closed one counts only by its text, and another
-repository's `owner/repo#n` never counts); or one of the spec's native sub-issues, read through the tracker (GitHub only today, in
-two batched GraphQL reads). Specs written with `/to-spec` and split with
+repository's `owner/repo#n` never counts); or one of the spec's native
+sub-issues, read through the tracker (GitHub only today, in two batched
+GraphQL reads). Specs written with `/to-spec` and split with
 `/to-tickets` have only the last two. The spec closes as completed, with a
 comment listing the children and the `spec-drained` label. A spec carrying
 `hold` (a label only this pass reads), a `-wip` or `-blocked` label or an

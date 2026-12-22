@@ -88,9 +88,8 @@ export function readReferences(
   identity: ProjectIdentity,
   options: { prefix?: boolean } = {},
 ): { refs: number[]; dropped: DroppedReference[]; foreign: ForeignRef[] } {
-  const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const tail = options.prefix === true ? ".*" : "\\s*";
-  const section = body.split(new RegExp(`^##\\s+${escaped}${tail}$`, "im"))[1];
+  const section = body.split(new RegExp(`^##\\s+${escapeKey(heading)}${tail}$`, "im"))[1];
   if (!section) return { refs: [], dropped: [], foreign: [] };
   const wholeSection = section.split(/^##\s+/m)[0] ?? "";
   const untilNextHeading =
@@ -213,7 +212,8 @@ export function relationsOf(issue: RelatedIssue, identity: ProjectIdentity): Tic
 /**
  * Children by parent over a list, each in input order and named once. An issue
  * naming itself is not its own child: it would read as a spec that waits on
- * itself.
+ * itself. What was dropped is not returned: the frontier reads the same bodies
+ * and reports it (`relationsOf`).
  */
 export function childrenByParent(
   issues: readonly RelatedIssue[],

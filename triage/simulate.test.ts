@@ -329,6 +329,7 @@ describe("stepwiseRefusals — the frontier after every single write", () => {
 
   /** Standalone #500 beside spec #600, whose one child has no staffing group. */
   const besideCollapsed = (childLabels = ["ready-for-agent"], unitLabels = ["ready-for-agent"]): Census => ({
+    identity: PROJECT,
     raw: [
       issue(500, "A ticket too big for one agent.\n", unitLabels),
       issue(600, "A spec.\n", ["spec"]),
