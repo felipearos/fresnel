@@ -1073,7 +1073,8 @@ export function retryDep(
   return wired === undefined ? undefined : ({ afford }) => retryOnce({ ...wired, afford });
 }
 
-function deps(root: string, loop: string): PollDeps {
+/** Exported for `ci/required-checks.test.ts`, which pins that `retry` follows the base branch. */
+export function deps(root: string, loop: string): PollDeps {
   const wiring = retryWiring(root, process.env);
   return {
     gh: ghRunner,

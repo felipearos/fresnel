@@ -55,8 +55,11 @@ export function projectCi(root: string, env: NodeJS.ProcessEnv): { required: str
  * (felipearos/ralph#246), whose one retry per head commit is the same write
  * under the same fences and must not be wired a second way.
  *
- * It captures the required checks, so a gate that polls for days asks
- * `retryWiring` instead.
+ * It captures the required checks, so the doctor's gate, which polls for days,
+ * asks `retryWiring` instead. The medic's gate keeps this one on purpose: its
+ * retry goes to a build that `pr-medic/known-red.ts` found through the pipeline
+ * read at the same moment. A retry wired later could send that build's job to
+ * another CI, and spend the head's one retry on it.
  */
 export function retryDepsFrom(
   root: string,
@@ -118,7 +121,7 @@ export function retryDepsFrom(
 }
 
 /**
- * `retryDepsFrom` for a gate, asked once per poll. The gate's process lives for
+ * `retryDepsFrom` for the doctor's gate, asked once per poll. The gate's process lives for
  * days, so a list captured when it started goes stale when the base branch
  * changes its required checks, and with it the provider and the pipeline (#608).
  * The same object comes back while the list is unchanged, because it memoises

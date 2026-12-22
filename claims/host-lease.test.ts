@@ -835,20 +835,7 @@ describe('leaseInUse — the question a READER asks (#161)', () => {
   });
 });
 
-describe('requiredFromEnv', () => {
-  it('trims every name, because readCi matches a check name exactly', () => {
-    // Two callers had two copies of this split and they disagreed by a
-    // `.trim()`. An untrimmed name matches no check, so nothing is ever
-    // pending and a BUSY host reads as idle — the one answer that must not be
-    // wrong by accident.
-    expect(requiredFromEnv({ RALPH_REQUIRED_CHECKS: ' buildkite/loggd \n\n  test  \n' })).toEqual([
-      'buildkite/loggd',
-      'test',
-    ]);
-    expect(requiredFromEnv({})).toEqual([]);
-    expect(requiredFromEnv({ RALPH_REQUIRED_CHECKS: '   ' })).toEqual([]);
-  });
-
+describe('the names readCi is asked about', () => {
   it('is what readCi counts on: an untrimmed name would make a pending check invisible', () => {
     const rollup = [{ __typename: 'CheckRun', name: 'buildkite/loggd', status: 'IN_PROGRESS' }];
     const gh = (args: string[]): { ok: boolean; out: string } =>

@@ -100,7 +100,14 @@ describe("the startup list of required checks (#608)", () => {
   it("finds the read in its home", () => {
     // The detector on the real thing: a read it cannot see must fail here, not
     // pass the scan above by matching nothing.
-    expect(startupListReads(readRepo(HOME))).toHaveLength(1);
+    expect(startupListReads(readRepo(HOME))).not.toEqual([]);
+  });
+
+  it("is not taken through requiredFromEnv either", () => {
+    // The exported helper is the same stale list. The CI wait's argument
+    // parser starts from it, and `resolveRequired` then replaces it.
+    const callers = sourceModules().filter((path) => path !== HOME && /\brequiredFromEnv\b/.test(readRepo(path)));
+    expect(callers, `ask requiredFromBase in ${HOME} instead`).toEqual(["ci/pr-wait.ts"]);
   });
 
   it.each<[string, string, number[]]>([

@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
- * Every reader of the project's required checks takes them from the base
- * branch as it is now, not from the list the loop started with (#608). Each
+ * The readers #608 names take the project's required checks from the base
+ * branch as it is now, not from the list the loop started with. Each
  * reader is driven through its own entry point, so a reader that goes back to
  * the startup list fails here.
  *
@@ -13,7 +13,7 @@ import { delimiter, join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { fakeActions } from "../ci-doctor/actions-fake";
-import { scanOnce } from "../ci-doctor/gate";
+import { deps as doctorDeps, scanOnce } from "../ci-doctor/gate";
 import { projectCi, retryDepsFrom, retryWiring } from "../ci-doctor/retry-wiring";
 import { main as scanMain } from "../ci-doctor/scan";
 import { main as leaseMain } from "../claims/host-lease";
@@ -274,6 +274,17 @@ describe("requiredFromBase (#608)", () => {
     expect(projectCi(root, env).required).toEqual([]);
   });
 
+  it("says so when a loop that started with no required checks finds some at the base", () => {
+    const errors = linesOf("error");
+    pointAt("grown", "main");
+    expect(requiredFromBase(envWith({ base: "grown", startup: "" }), root, "ci-log")).toEqual(["test"]);
+    expect(errors).toEqual(["ci-log: requiredChecks at origin/grown is [test]; the loop started with []; using the base's list"]);
+    // A run by hand started with no list at all, so nothing changed under it.
+    pointAt("by-hand", "main");
+    expect(requiredFromBase(envWith({ base: "by-hand" }), root, "ci-log")).toEqual(["test"]);
+    expect(errors).toHaveLength(1);
+  });
+
   it("says a failure once, and again when it comes back after a good read", () => {
     const errors = linesOf("error");
     const read = (): string[] => requiredFromBase(envWith({ base: "flapping", startup: "test" }), root, "ci-log");
@@ -316,5 +327,17 @@ describe("retryWiring (#608)", () => {
     } finally {
       git("update-ref", "refs/remotes/origin/main", main);
     }
+  });
+
+  it("is asked again by the doctor's gate on each poll", () => {
+    linesOf("error");
+    pointAt("polled", "pipeline");
+    for (const name of ["RALPH_BUILDKITE_READ_TOKEN", "RALPH_BUILDKITE_RETRY_TOKEN", "RALPH_BUILDKITE_PIPELINE"]) vi.stubEnv(name, undefined);
+    for (const [name, value] of Object.entries(envWith({ base: "polled", startup: "buildkite/acme-base" }))) vi.stubEnv(name, value);
+    const gate = doctorDeps(root, "acme");
+    // No Buildkite token, so there is a retry only once the base names an Actions check.
+    expect(gate.retry).toBeUndefined();
+    pointAt("polled", "main");
+    expect(gate.retry).toBeTypeOf("function");
   });
 });

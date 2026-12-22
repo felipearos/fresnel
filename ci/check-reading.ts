@@ -519,7 +519,9 @@ export function requiredFromBase(env: NodeJS.ProcessEnv, root: string, reader: s
     return required;
   }
   const fromEnv = requiredFromEnv(env);
-  if (fromEnv.length > 0 && !sameNames(fromBase, fromEnv)) {
+  // A loop that started with no required checks has an empty list to differ
+  // from; a run by hand has none, so nothing changed under it.
+  if (env.RALPH_REQUIRED_CHECKS !== undefined && !sameNames(fromBase, fromEnv)) {
     say(
       `requiredChecks at ${ref} is [${fromBase.join(", ")}]; ` +
         `the loop started with [${fromEnv.join(", ")}]; using the base's list`,

@@ -834,8 +834,7 @@ export function projectRepo(env: NodeJS.ProcessEnv): string | null {
 }
 
 /** The project's required checks, through the resolver the CI wait uses (`ci/check-reading.ts`). */
-export const projectChecks = (env: NodeJS.ProcessEnv, reader = "ci-log"): string[] =>
-  requiredFromBase(env, projectRoot(process.cwd(), env), reader);
+export const projectChecks = (env: NodeJS.ProcessEnv): string[] => requiredFromBase(env, projectRoot(process.cwd(), env), "ci-log");
 
 function prBuildUrl(pr: string, env: NodeJS.ProcessEnv, pipeline: string | null): string {
   const args = ["pr", "view", pr, "--json", "statusCheckRollup"];
