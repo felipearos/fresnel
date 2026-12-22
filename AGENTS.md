@@ -23,16 +23,14 @@ and commit messages refer to the private repository this public one replaced on
 | Landing page | `bun run site:dev` / `bun run site:build` | `dashboard/site/README.md` |
 | Render a prompt | `bun models/models.ts --render-prompt prompts/prompt.md` | run from a project worktree |
 
-CI is Buildkite (`.buildkite/pipeline.yml`, required check
-`buildkite/software-factory`): typecheck, lint and test on a local agent
-(`ops/buildkite`) on the host of the live loops, so the suite must pass on a
-loaded machine. A branch build runs only the tests its change can reach
+CI is GitHub Actions (`.github/workflows/ci.yml`, required check `test`):
+typecheck, lint and test on a GitHub-hosted runner, through
+`.buildkite/test.sh`. A branch runs only the tests its change can reach
 (`ci/test-scope.ts`: `vitest related` plus tests that name a changed file,
 or everything when a script, prompt or config changes); `main` and the merge
-queue run the full suite. A tree that already passed the full suite on that
-host is not tested again (`.buildkite/green-tree.sh`): the push to `main`
-after a merge skips, since the merge queue has just tested its tree.
-`.github/workflows/ci.yml` runs the full suite, by hand only.
+queue run the full suite. The loops still run the `test` gate on their own
+host, so the suite must pass on a loaded machine. The Buildkite pipeline
+(`.buildkite/pipeline.yml`, agent in `ops/buildkite`) is the fallback.
 
 ## Where things live
 

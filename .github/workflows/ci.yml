@@ -1,9 +1,15 @@
 name: CI
 
-# Manual-only fallback. Automated CI runs on Buildkite, on the host of the
-# live loops (.buildkite/pipeline.yml, agent in ops/buildkite); its commands
-# mirror the steps below. Run this by hand when that host is down.
+# Required check `test`. Runs on GitHub's machines, not on the host of the live
+# loops, which the suite was starving. The merge queue's batches are pull
+# requests from `mergify/merge-queue/*` branches, so `pull_request` covers them.
+# It has no path filter: a required check that never starts blocks its merge.
 on:
+  pull_request:
+  push:
+    branches: [main]
+    # The loops push these to main all day, and no test reads them.
+    paths-ignore: ["journal/**", "learnings/**"]
   workflow_dispatch:
 
 permissions:
@@ -34,6 +40,8 @@ jobs:
         with:
           # Nothing in this job pushes; keep the token out of .git/config.
           persist-credentials: false
+          # test.sh needs the merge base with main to choose the affected tests.
+          fetch-depth: 0
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -48,14 +56,10 @@ jobs:
           sudo apt-get install -yq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Typecheck
-        run: bun run typecheck
-
-      - name: Lint
-        run: bun run lint
-
-      - name: Test
-        run: bun run test
+      # Affected tests on a branch, everything on main and the merge queue. The
+      # script takes the branch from Buildkite's variable; a branch name is
+      # untrusted text, so it is passed as a variable and never pasted in here.
+      - name: Typecheck, lint and test
+        env:
+          BUILDKITE_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: .buildkite/test.sh
