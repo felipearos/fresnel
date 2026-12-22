@@ -78,7 +78,7 @@ import { backoffDelay, startWake, type CommandWake, type WakeOptions, type WakeS
 /** How long a heartbeat's lease lasts: three missed beats and the bridge is offline. */
 export const LEASE_SECONDS = 45;
 
-/** How many reads of a key fail in a row before its row says so: one or two are a blip, such as a dashboard restart. */
+/** How many reads of a key fail in a row before its row says so: one or two are a blip. */
 const UNREADABLE_READS = 3;
 
 /** What the bridge reports about the local side. */
@@ -647,8 +647,16 @@ export function createBridge(options: BridgeOptions): Bridge {
     setLocal("ok");
     for (const entry of result.snapshots) {
       const row = rowKey(entry.project, entry.key);
-      if (!isSnapshot(entry) && entry.problem === "unreadable") failedReads.set(row, (failedReads.get(row) ?? 0) + 1);
-      else failedReads.delete(row);
+      if (isSnapshot(entry) || entry.problem !== "unreadable") {
+        failedReads.delete(row);
+        continue;
+      }
+      const failed = (failedReads.get(row) ?? 0) + 1;
+      failedReads.set(row, failed);
+      // The next failure marks the key. Ask for the project list first: hot keys
+      // are read far more often than it, and with the whole dashboard down they
+      // would be marked one by one before anything said `dashboard-down`.
+      if (failed === UNREADABLE_READS - 1) reads.delete(rowKey(null, "_/projects"));
     }
     for (const entry of result.snapshots.filter(isSnapshot)) {
       if (entry.key === "_/projects") projects = projectsOf(json(entry));

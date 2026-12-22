@@ -405,16 +405,19 @@ export function createRemoteHandler({
       if (older !== null) return failure(503, "SnapshotSchema", older);
     }
     const version = head.version === null ? null : String(head.version);
+    let problem = head.problem;
     let entry = version === null ? undefined : cache.get(cacheKey);
     if (entry === undefined || entry.version !== version) {
-      const [row] = await sql<{ body: Uint8Array | null; version: string | number | null; pushed_at: unknown }>(
-        `select body, version, pushed_at from ${SNAPSHOT_TABLE} where project = $1::text and key = $2::text`,
+      const [row] = await sql<{ body: Uint8Array | null; version: string | number | null; pushed_at: unknown; problem: string | null }>(
+        `select body, version, pushed_at, problem from ${SNAPSHOT_TABLE} where project = $1::text and key = $2::text`,
         [project, key],
       );
+      // This row's own, so a mark written or cleared since `head` stays with its body.
+      if (row !== undefined) problem = row.problem;
       if (row === undefined || row.body === null) {
-        return head.problem === null
+        return problem === null
           ? failure(503, "NoSnapshot", `the machine has not pushed '${key}' yet`)
-          : failure(503, "SnapshotUnavailable", `the machine could not read '${key}': ${head.problem}`);
+          : failure(503, "SnapshotUnavailable", `the machine could not read '${key}': ${problem}`);
       }
       entry = { version: row.version === null ? "" : String(row.version), body: new Uint8Array(row.body), pushedAt: iso(row.pushed_at) };
       if (row.version !== null) cache.set(cacheKey, entry);
@@ -424,7 +427,7 @@ export function createRemoteHandler({
       body: hit.body,
       pushedAt: hit.pushedAt,
       // From the row just read, never the cache: it comes and goes beside the same body.
-      problem: head.problem,
+      problem,
       parse: () => (hit.parsed ??= JSON.parse(gunzipSync(hit.body).toString("utf8")) as unknown),
     };
   };

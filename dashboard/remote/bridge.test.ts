@@ -963,6 +963,18 @@ describe("a key that can no longer be read (#622)", () => {
     expect(r.logs.join("\n")).not.toContain(SECRET);
   });
 
+  it("reports a dashboard that went down under a hot project as down, and marks no key", async () => {
+    const r = await rig();
+    r.bridge.markHot("fixture", "viewer");
+    // Past the last `_/projects` read, so its next one is far off.
+    await r.run(SECOND);
+    r.m.local.down = "refused";
+    await r.run(20 * SECOND);
+    expect(r.bridge.state().local).toBe("dashboard-down");
+    expect((await r.rows()).filter((row) => row.problem !== null)).toEqual([]);
+    expect(marked(r)).toEqual([]);
+  });
+
   it("records a read problem over too-large, and too-large over a read problem", async () => {
     const r = await rig();
     // Random, so gzip leaves it over the 1 MB limit.

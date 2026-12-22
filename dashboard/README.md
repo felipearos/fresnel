@@ -163,14 +163,13 @@ journalctl --user -u ralph-dashboard -f
 journalctl --user -u ralph-bridge -f
 ```
 
-**Deploy.** Deploying the harness checkout gains one step. After pulling it:
+**Deploy.** Deploying the harness checkout gains one step. If the pull
+also changes the hosted web app, deploy that first (see "Deploying the web app"
+below). Then:
 
 ```bash
 systemctl --user restart ralph-dashboard ralph-bridge
 ```
-
-If the pull also changes the hosted web app, deploy that first: see "Deploying
-the web app" below.
 
 ## Remote dashboard
 
@@ -2740,8 +2739,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `/api/bridge`; "Updated" from `x-ralph-snapshot-at`, stale past 60 s;
   "Unavailable" with the time its data is from when `x-ralph-snapshot-problem`
   says the machine can no longer read the key; the loop controls and Mark read
-  off while the bridge says so, with its `why` on hover; a `202 { relay }` answer followed through `/api/commands/:id` to the
-  machine's own answer (only by `ui/command.tsx`, for a route the route
+  off while the bridge says so, with its `why` on hover; a `202 { relay }`
+  answer followed through `/api/commands/:id` to the machine's own answer (only by `ui/command.tsx`, for a route the route
   table marks relayed). `isRemote()` (`ui/api.ts`) is false on the local
   shell, so none of it renders or runs there. The "Local dashboard only" note
   is `ui/command.tsx`'s `LocalOnlyNote`, below.
@@ -2816,7 +2815,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   so the Query layer is the only one. The notification and history panels,
   the intake page, the agents page and the labels page read through these named reads too, so a
   failed refresh keeps their last data on screen; none polls on its own.
-  The notification, history and usage panels also draw a line above that data
+  The notification, history and usage panels, and the loop page for its
+  controls, also draw a line above that data
   (`ui/read-note.tsx`, worded by `ui/read-note-model.ts`) with the reason and
   the last good read's time (the push time when the answer carries
   `x-ralph-snapshot-problem`: the machine can no longer read it), and so do
@@ -3096,8 +3096,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   Agents page's summary counts too. The right half stays in `ui/app.tsx`: the
   stamp (locally a fresh read says **Live**, **Polling** in amber off the
   stream, or **Connecting…** before it opens, with the time in its tooltip; a
-  stale or failed read, and the remote page, spell out "Updated <time>", with
-  "· polling" beside it off the stream), the
+  stale read, and the remote page, spell out "Updated <time>", with
+  "· polling" beside it off the stream; a failed read says "Unavailable" and
+  why, with the time of the data it keeps), the
   sleep moon, the Agents menu and the side panel toggle.
 - `ui/agents-menu.tsx`, `ui/agents-menu-model.ts` — the header's **Agents**
   icon button (sliders, labelled `Agents: …`), in place of separate Verifier,

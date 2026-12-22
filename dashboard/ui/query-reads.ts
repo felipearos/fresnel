@@ -50,8 +50,8 @@ export type Read<T> =
   // error too, `status: null`, though the request itself went well: its data
   // is the last body the machine pushed. That data was already old when the
   // page read it, so `at` is then the push time (absent when the answer
-  // carried none), and stays so if a later poll truly fails.
-  | { state: "error"; message: string; status: number | null; data: T | null; answered?: boolean; at?: Date };
+  // carried none) and `pushed` says so; both stay if a later poll truly fails.
+  | { state: "error"; message: string; status: number | null; data: T | null; answered?: boolean; at?: Date; pushed?: true };
 
 export interface ReadClock {
   now(): number;
@@ -154,9 +154,9 @@ class ReadError extends Error {
 }
 
 /** When the data an `error` keeps is from: the page's read, unless the machine already could not refresh it by then. */
-function keptSince(snapshot: Snapshot): { at?: Date } {
+function keptSince(snapshot: Snapshot): { at?: Date; pushed?: true } {
   if (snapshot.problem === null) return { at: new Date(snapshot.at) };
-  return snapshot.snapshotAt === null ? {} : { at: snapshot.snapshotAt };
+  return snapshot.snapshotAt === null ? {} : { at: snapshot.snapshotAt, pushed: true };
 }
 
 interface Subscriber {

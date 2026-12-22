@@ -358,7 +358,7 @@ describe("the query reads", () => {
       store.subscribe("/api/a", 1_000, () => {});
       net.call(0).answer(unread({ n: 1 }));
       await flush();
-      expect(store.get("/api/a")).toEqual({ ...kept, at: new Date(PUSHED) });
+      expect(store.get("/api/a")).toEqual({ ...kept, at: new Date(PUSHED), pushed: true });
       expect(clock.pending()).toEqual([1_000]);
       clock.advance(1_000);
       expect(net.calls).toHaveLength(2);
@@ -384,7 +384,7 @@ describe("the query reads", () => {
       clock.advance(1_000);
       net.call(1).answer(unread({ n: 1 }));
       await flush();
-      expect(store.get("/api/a")).toEqual({ ...kept, at: new Date(PUSHED) });
+      expect(store.get("/api/a")).toEqual({ ...kept, at: new Date(PUSHED), pushed: true });
 
       clock.advance(1_000);
       net.call(2).answer(good());
@@ -400,7 +400,7 @@ describe("the query reads", () => {
       clock.advance(1_000);
       net.call(1).answer(json({ message: "store down" }, { status: 503 }));
       await flush();
-      expect(store.get("/api/a")).toEqual({ ...kept, message: "store down", status: 503, at: new Date(PUSHED) });
+      expect(store.get("/api/a")).toEqual({ ...kept, message: "store down", status: 503, at: new Date(PUSHED), pushed: true });
       expect(clock.pending()).toEqual([1_000]);
     });
   });

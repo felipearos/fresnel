@@ -20,6 +20,8 @@ export function readNote(read: Read<unknown>, time: (at: Date) => string, last: 
   // When the page last read it well, not a remote snapshot's push time: the
   // bridge pushes only what changed, so a quiet feed's push may be days older
   // than a good read. Except when the machine itself can no longer read it
-  // (#622): the page's reads prove nothing then, and `at` is the push time.
-  return `Stale${read.at === undefined ? "" : ` since ${time(read.at)}`}; the latest read failed: ${read.message}`;
+  // (#622): the page's reads prove nothing then, and `at` is the push time. It
+  // is when the data last changed, not when it went stale, so it is not "since".
+  const age = read.at === undefined ? "Stale" : read.pushed ? `Data from ${time(read.at)}` : `Stale since ${time(read.at)}`;
+  return `${age}; the latest read failed: ${read.message}`;
 }
