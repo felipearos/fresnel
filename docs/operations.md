@@ -2576,6 +2576,18 @@ rule that waits on resolved threads (Mergify's, on loggd) is not held by it,
 while human and other bots' threads still gate. A new push starts a new head;
 findings already posted on the pull request are never posted again.
 
+**A pull request that merged first.** Nothing waits for the review, so a pull
+request often merges while its panel runs. Its review is still published, on
+the gate's next poll and by the project's mode, P1 tickets included, when it
+merged at the head the panel read (#642). When it was closed without merging,
+or merged at another head, the review is dropped and the gate's log says
+which. A state GitHub does not answer keeps the review for the next poll,
+three failed attempts at most, as for a failed post. A pull request that
+closes with no review finished or running is forgotten, and none is handed to
+a session once it has left the open list. That list stops at 100 pull
+requests: a full one proves nothing about those missing from it, so their
+records stay.
+
 **P1 follow-up tickets.** Before posting, the gate files each fresh `P1` as one
 ticket in the project's tracker (through the `Tracker` interface, so GitHub,
 Linear or Jira), labelled `needs-triage` so the triager routes it. The ticket

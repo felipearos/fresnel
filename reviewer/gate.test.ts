@@ -11,7 +11,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -24,6 +24,7 @@ import {
   answerOf,
   caseText,
   DISABLED_WHY,
+  LIST_LIMIT,
   parseCase,
   poll,
   skipReason,
@@ -65,6 +66,8 @@ interface GhState {
   /** The bodies of the reviews on the pull request; a POST adds its own. */
   reviews: string[];
   failPost?: boolean;
+  /** What `gh pr view` answers; unset, the gate must not ask. */
+  view?: object | Error;
 }
 
 /** A `gh` that answers from a table and records every call. It knows no `/files`: the gate must not need them. */
@@ -73,6 +76,10 @@ function fakeGh(state: GhState) {
   const gh: Gh = async (args, input) => {
     calls.push({ args, input });
     if (args[0] === "pr" && args[1] === "list") return JSON.stringify(state.pulls);
+    if (args[0] === "pr" && args[1] === "view" && state.view !== undefined) {
+      if (state.view instanceof Error) throw state.view;
+      return JSON.stringify(state.view);
+    }
     if (args[0] === "api" && args.includes("-X")) {
       if (state.failPost) throw new Error("gh api failed: HTTP 422");
       state.reviews.push((JSON.parse(input ?? "{}") as { body?: string }).body ?? "");
@@ -448,6 +455,139 @@ describe("publishing", () => {
     expect((await h.poll()).work).toBe(false);
     expect(h.record()).toMatchObject({ state: "drafted", postFailures: 1 });
     expect(h.lines.at(-1)).toMatch(/could not publish the review of #7: gh api failed: HTTP 422/);
+  });
+});
+
+describe("a pull request that left the open list (#642)", () => {
+  const p1 = (): Finding => finding({ severity: "P1", line: 12, title: "Charges the card twice" });
+  const views = (h: ReturnType<typeof harness>) => h.calls.filter((call) => call.args[0] === "pr" && call.args[1] === "view");
+  /** Off the open list, and in this state when asked for by number. */
+  const leaves = (h: ReturnType<typeof harness>, state: string, head = SHA): void => {
+    h.state.pulls = [];
+    h.state.view = { ...pull({ headRefOid: head }), state };
+  };
+  /** A list at the limit that does not carry #7. */
+  const fullList = (): ListedPull[] => Array.from({ length: LIST_LIMIT }, (_, index) => pull({ number: 100 + index, isDraft: true }));
+
+  it("publishes the review of the head that merged on the next poll, files its P1 once, then forgets it unread", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [p1(), finding()], "comment");
+    leaves(h, "MERGED");
+    await h.poll();
+    expect(posts(h)).toHaveLength(1);
+    expect(JSON.parse(posts(h)[0]!.input!)).toMatchObject({ commit_id: SHA, event: "COMMENT" });
+    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.record()!.state).toBe("posted");
+    const before = h.calls.length;
+    await h.poll();
+    expect(h.record()).toBeUndefined();
+    // The list and nothing else.
+    expect(h.calls.length).toBe(before + 1);
+    expect(posts(h)).toHaveLength(1);
+    expect(h.tracker!.issues.size).toBe(1);
+  });
+
+  it("publishes the automatic draft of a session that ended, on the first poll after it", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await h.poll();
+    h.setNow(at(6));
+    expect((await h.poll()).work).toBe(true);
+    await withStore(h.storePath, (store) => { recordDraft(store, "7", draftOf([finding()]), "comment", at(7), { final: false }); });
+    leaves(h, "MERGED");
+    expect((await h.poll()).work).toBe(false);
+    expect(posts(h)).toHaveLength(1);
+  });
+
+  it("keeps the record while another reviewer's session still holds it, and publishes what that session drafts", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await h.poll();
+    h.setNow(at(6));
+    await h.poll();
+    const live = { run: "other", loop: "rev2", pid: process.pid, host: hostname(), expiresAt: at(60).toISOString() };
+    await withStore(h.storePath, (store) => { store.leases["7"] = live; });
+    leaves(h, "MERGED");
+    await h.poll();
+    expect(h.record()!.state).toBe("reviewing");
+    expect(views(h)).toEqual([]);
+    await withStore(h.storePath, (store) => { recordDraft(store, "7", draftOf([finding()]), "comment", at(7)); });
+    await h.poll();
+    expect(posts(h)).toHaveLength(1);
+  });
+
+  it("observe mode records and logs what it would have posted, and writes nothing", async () => {
+    const h = harness();
+    await reviewed(h, [p1()]);
+    leaves(h, "MERGED");
+    await h.poll();
+    expect(posts(h)).toEqual([]);
+    expect(h.tracker!.writes).toEqual([]);
+    expect(h.record()!.state).toBe("observed");
+    expect(h.lines).toEqual([`#7 @ ${SHA.slice(0, 7)}: observe mode — would post one review of 1 finding and file 1 P1 ticket`]);
+  });
+
+  it.each([
+    ["closed unmerged", "CLOSED", SHA, "it was closed without merging"],
+    ["merged at a newer head", "MERGED", SHA2, `it merged at another head, ${SHA2.slice(0, 7)}`],
+  ])("drops the review of one %s, and says why", async (_, state, head, why) => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [p1()], "comment");
+    leaves(h, state, head);
+    await h.poll();
+    expect(posts(h)).toEqual([]);
+    expect(h.tracker!.writes).toEqual([]);
+    expect(h.record()).toBeUndefined();
+    expect(h.lines).toEqual([`#7 @ ${SHA.slice(0, 7)}: dropped its review of 1 finding — ${why}`]);
+  });
+
+  it("drops one with no finished review without reading it, and hands nothing over", async () => {
+    const h = harness();
+    await h.poll();
+    h.setNow(at(6));
+    expect((await h.poll()).work).toBe(true);
+    h.state.pulls = [];
+    const before = h.calls.length;
+    expect((await h.poll()).work).toBe(false);
+    expect(h.record()).toBeUndefined();
+    expect(h.calls.length).toBe(before + 1);
+  });
+
+  it("keeps the review for the next poll when the state cannot be read, up to the limit on failed posts", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [finding()], "comment");
+    h.state.pulls = [];
+    h.state.view = new Error("gh: HTTP 502");
+    await h.poll();
+    expect(h.record()).toMatchObject({ state: "drafted", postFailures: 1 });
+    expect(h.lines.at(-1)).toBe("could not publish the review of #7: gh: HTTP 502");
+    h.state.view = { state: "MERGED" };
+    await h.poll();
+    expect(h.record()).toMatchObject({ state: "drafted", postFailures: 2 });
+    await h.poll();
+    expect(h.record()!.state).toBe("failed");
+    await h.poll();
+    expect(h.record()).toBeUndefined();
+    expect(posts(h)).toEqual([]);
+  });
+
+  it("keeps a record missing from a full list, but never hands it over", async () => {
+    const h = harness();
+    await h.poll();
+    h.state.pulls = fullList();
+    h.setNow(at(6));
+    expect(await h.poll()).toEqual({ work: false, why: `no pull request head is waiting for a review (${LIST_LIMIT} open)` });
+    expect(h.record()).toMatchObject({ state: "seen", head: SHA });
+    expect(views(h)).toEqual([]);
+  });
+
+  it("starts over on the new head of one missing from a full list that is still open and moved", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [finding()], "comment");
+    leaves(h, "OPEN", SHA2);
+    h.state.pulls = fullList();
+    await h.poll();
+    expect(posts(h)).toEqual([]);
+    expect(h.record()).toMatchObject({ state: "seen", head: SHA2, draft: null });
+    expect(h.lines.at(-1)).toContain(`it moved to ${SHA2.slice(0, 7)}`);
   });
 });
 

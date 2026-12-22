@@ -22,7 +22,10 @@
  *      P1–P3 and signed by the reviewers that made it, skipping what an
  *      earlier head's review already posted, and files each fresh P1 as one
  *      follow-up ticket through the tracker first (#347); in `observe` mode
- *      it posts and files nothing and records what it would have;
+ *      it posts and files nothing and records what it would have. A pull
+ *      request that merged at the reviewed head while its panel ran is
+ *      published the same way; one closed, or merged at another head, has its
+ *      review dropped with a log line (#642);
  *   3. hands over the head that has waited longest, once it has stopped
  *      moving for `settleMinutes`, under the day's cap of reviews.
  *
@@ -61,11 +64,11 @@ import {
   type Signer,
 } from "./findings";
 import {
+  dropPull,
   MAX_ATTEMPTS,
-  pullFree,
   pruneClosed,
   readStore,
-  recordFailure,
+  reclaimEnded,
   recordHandover,
   recordPostFailure,
   recordPosted,
@@ -143,6 +146,11 @@ export function parseCase(text: string): { number: number; head: string } | null
   return match === null ? null : { number: Number(match[1]), head: match[2]! };
 }
 
+/** What the gate reads of a pull request, from the list and one at a time. */
+const PULL_FIELDS = "number,title,author,headRefOid,headRefName,baseRefName,isDraft,files";
+
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
 /** A pull request as `gh pr list --json` returns it. */
 export interface ListedPull {
   number: number;
@@ -211,7 +219,7 @@ async function pollOnce(deps: PollDeps): Promise<Verdict> {
   try {
     const out = await deps.gh([
       "pr", "list", "-R", deps.repo, "--state", "open", "--limit", String(LIST_LIMIT),
-      "--json", "number,title,author,headRefOid,headRefName,baseRefName,isDraft,files",
+      "--json", PULL_FIELDS,
     ]);
     pulls = JSON.parse(out) as ListedPull[];
     if (!Array.isArray(pulls)) throw new Error("not a list");
@@ -220,16 +228,22 @@ async function pollOnce(deps: PollDeps): Promise<Verdict> {
   }
 
   const now = deps.now();
+  const listed = new Set(pulls.map((pull) => pull.number));
   await withStore(deps.storePath, (store) => {
     for (const pull of pulls) {
-      if (!/^[0-9a-f]{40}$/.test(pull.headRefOid ?? "")) continue;
+      if (!FULL_SHA.test(pull.headRefOid ?? "")) continue;
       recordSighting(store, sightingOf(pull, deps.rules), now);
     }
-    pruneClosed(store, new Set(pulls.map((pull) => pull.number)));
+    // Before the prune: a session that ended leaving only its automatic draft
+    // has a review to publish, and the prune keeps a record by its state.
+    reclaimEnded(store, deps.holder, now);
+    // A full list may be cut short, so a pull request missing from it has not
+    // been shown to be closed.
+    if (pulls.length < LIST_LIMIT) pruneClosed(store, listed);
   });
 
-  const published = await publishDrafts(deps);
-  const handed = await handOver(deps);
+  const published = await publishDrafts(deps, listed);
+  const handed = await handOver(deps, listed);
   if (handed.work || published === 0) return handed;
   return { work: false, why: `${handed.why}; published ${published} review${published === 1 ? "" : "s"}` };
 }
@@ -237,29 +251,20 @@ async function pollOnce(deps: PollDeps): Promise<Verdict> {
 /**
  * Take the head that has waited longest. The read, the checks and the write
  * all run inside `withStore`: checking outside the lock is the race that
- * would hand one head to two panels.
+ * would hand one head to two panels. Only a pull request this poll `listed`
+ * is known to be open, so no other is handed over.
  */
-async function handOver(deps: PollDeps): Promise<Verdict> {
+async function handOver(deps: PollDeps, listed: ReadonlySet<number>): Promise<Verdict> {
   const now = deps.now();
   const nowMs = now.getTime();
   const settleMs = deps.rules.settleMinutes * 60_000;
   return withStore(deps.storePath, (store): Verdict => {
-    // A session that ended holding a head without drafting it: its lease
-    // lapsed, or it is this loop's own — the gate runs only between this
-    // loop's iterations, so its own lease on a head still `reviewing` is a
-    // session that is over. Another attempt, or `failed` past the cap, so one
-    // broken head cannot eat every poll.
-    for (const [key, record] of Object.entries(store.pulls)) {
-      if (record.state !== "reviewing" || !pullFree(store.leases, key, deps.holder, nowMs)) continue;
-      recordFailure(store, key, now);
-      delete store.leases[key];
-    }
-    const due = Object.entries(store.pulls)
+    const open = Object.entries(store.pulls).filter(([, record]) => listed.has(record.number));
+    const due = open
       .filter(([, record]) => record.state === "seen" && record.attempts < MAX_ATTEMPTS)
       .sort(([, a], [, b]) => Date.parse(a.headSeenAt) - Date.parse(b.headSeenAt) || a.number - b.number);
     if (due.length === 0) {
-      const open = Object.keys(store.pulls).length;
-      return { work: false, why: `no pull request head is waiting for a review (${open} open)` };
+      return { work: false, why: `no pull request head is waiting for a review (${open.length} open)` };
     }
     const settledDue = due.filter(([, record]) => nowMs - Date.parse(record.headSeenAt) >= settleMs);
     if (settledDue.length === 0) {
@@ -297,11 +302,32 @@ const jsonLines = <T>(out: string): T[] =>
   out.split("\n").filter((line) => line.trim() !== "").map((line) => JSON.parse(line) as T);
 
 /**
+ * A drafted pull request the open list did not carry (#642): null when its
+ * review is still of the code that merged (or is open), so it is published,
+ * else why it is not. An answer that cannot be read throws, and the caller
+ * counts it as a failed post and keeps the record.
+ */
+async function unpublishable(deps: PollDeps, record: PullRecord): Promise<{ why: string; openPull: ListedPull | null } | null> {
+  const out = await deps.gh(["pr", "view", String(record.number), "-R", deps.repo, "--json", `state,${PULL_FIELDS}`]);
+  const pull = JSON.parse(out) as ListedPull & { state?: string };
+  if (!FULL_SHA.test(pull.headRefOid ?? "")) throw new Error("gh pr view named no head");
+  const moved = pull.headRefOid !== record.head;
+  const head = pull.headRefOid.slice(0, 7);
+  switch (pull.state) {
+    case "CLOSED": return { why: "it was closed without merging", openPull: null };
+    case "MERGED": return moved ? { why: `it merged at another head, ${head}`, openPull: null } : null;
+    case "OPEN": return moved ? { why: `it moved to ${head}`, openPull: pull } : null;
+    default: throw new Error(`gh pr view answered an unknown state: ${JSON.stringify(pull.state)}`);
+  }
+}
+
+/**
  * Publish every drafted review, up to the poll's limit. `comment` mode posts
  * it; `observe` mode records what it would have posted, after the same reads,
- * so switching the mode later changes only the one write.
+ * so switching the mode later changes only the one write. A pull request not
+ * in `listed` has its state read first; see {@link unpublishable}.
  */
-async function publishDrafts(deps: PollDeps): Promise<number> {
+async function publishDrafts(deps: PollDeps, listed: ReadonlySet<number>): Promise<number> {
   const log = deps.log ?? ((line: string) => console.log(`${PREFIX}: ${line}`));
   const drafted = Object.values(readStore(deps.storePath).pulls)
     .filter((record) => record.state === "drafted" && record.draft !== null && record.draft.head === record.head)
@@ -310,6 +336,18 @@ async function publishDrafts(deps: PollDeps): Promise<number> {
   for (const record of drafted) {
     const key = String(record.number);
     try {
+      const refusal = listed.has(record.number) ? null : await unpublishable(deps, record);
+      if (refusal !== null) {
+        await withStore(deps.storePath, (store) => {
+          const current = store.pulls[key];
+          if (current === undefined || current.head !== record.head || current.state !== "drafted") return;
+          // Still open, only missing from a full list: a sighting like any other.
+          if (refusal.openPull !== null) recordSighting(store, sightingOf(refusal.openPull, deps.rules), deps.now());
+          else dropPull(store, key);
+        });
+        log(`#${record.number} @ ${record.head.slice(0, 7)}: dropped its review of ${plural(record.draft!.findings.length, "finding")} — ${refusal.why}`);
+        continue;
+      }
       const outcome = await publishOne(deps, record);
       await withStore(deps.storePath, (store) => {
         const current = store.pulls[key];
