@@ -183,7 +183,7 @@ const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export const DEFAULT_TEST_GLOBS: readonly string[] = ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "e2e/**"];
 export const DEFAULT_TEST_COMMAND = "npx vitest run {file}";
-export const DEFAULT_JUDGE_MODEL = "claude-opus-5-5";
+export const DEFAULT_JUDGE_MODEL = "claude-opus-5-6";
 
 function onlyKeys(value: Record<string, unknown>, allowed: readonly string[], prefix: string): void {
   for (const key of Object.keys(value)) if (!allowed.includes(key)) fail(`unknown key ${prefix}${key}`);

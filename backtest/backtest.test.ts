@@ -367,7 +367,7 @@ describe("parseBacktest", () => {
       scoring: {
         testGlobs: ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "e2e/**"],
         testCommand: "npx vitest run {file}", setup: null, review: true,
-        judge: { model: "claude-opus-5-5", seed: null, defaultPanel: true },
+        judge: { model: "claude-opus-5-6", seed: null, defaultPanel: true },
       },
     });
   });
@@ -375,7 +375,7 @@ describe("parseBacktest", () => {
     expect(parseBacktest({ ...base, scoring: { testCommand: "bun x vitest run {file}", setup: "bun install", review: false } }).scoring).toEqual({
       testGlobs: ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "e2e/**"],
       testCommand: "bun x vitest run {file}", setup: "bun install", review: false,
-      judge: { model: "claude-opus-5-5", seed: null, defaultPanel: true },
+      judge: { model: "claude-opus-5-6", seed: null, defaultPanel: true },
     });
     expect(parseBacktest({ ...base, scoring: { testGlobs: ["test/**/*.ts"] } }).scoring.testGlobs).toEqual(["test/**/*.ts"]);
   });
@@ -383,7 +383,7 @@ describe("parseBacktest", () => {
     expect(parseBacktest({ ...base, scoring: { judge: false } }).scoring.judge).toBeNull();
     expect(parseBacktest({ ...base, scoring: { judge: { model: "claude-sonnet-5-5", seed: "fixed" } } }).scoring.judge)
       .toEqual({ model: "claude-sonnet-5-5", seed: "fixed" });
-    expect(parseBacktest({ ...base, scoring: { judge: {} } }).scoring.judge).toEqual({ model: "claude-opus-5-5", seed: null, defaultPanel: true });
+    expect(parseBacktest({ ...base, scoring: { judge: {} } }).scoring.judge).toEqual({ model: "claude-opus-5-6", seed: null, defaultPanel: true });
   });
   it("takes the judge's contested rule only when given, absent read as inversion (#818)", () => {
     expect(parseBacktest(base).scoring.judge).not.toHaveProperty("contested");
@@ -406,14 +406,14 @@ describe("parseBacktest", () => {
     expect(configArms(parseBacktest({ ...base, lineup: null }))).toEqual([{ name: "b", lineup: "live", overlay: null }]);
   });
   it("takes a judge panel of Claude and Codex judges, each named by its model unless the config names it (#801)", () => {
-    const judge = parseBacktest({ ...base, scoring: { judge: { panel: [{ runner: "claude", model: "claude-opus-5-5" }, { runner: "codex", model: "gpt-6-luna", name: "gpt" }] } } }).scoring.judge!;
+    const judge = parseBacktest({ ...base, scoring: { judge: { panel: [{ runner: "claude", model: "claude-opus-5-6" }, { runner: "codex", model: "gpt-6-luna", name: "gpt" }] } } }).scoring.judge!;
     expect(judgeSpecs(judge)).toEqual([
-      { name: "claude-opus-5-5", runner: "claude", model: "claude-opus-5-5" },
+      { name: "claude-opus-5-6", runner: "claude", model: "claude-opus-5-6" },
       { name: "gpt", runner: "codex", model: "gpt-6-luna" },
     ]);
     // No panel and no model: the default panel of #817, injected so the repo's models.json does not matter.
     expect(judgeSpecs(parseBacktest(base).scoring.judge!, "gpt-x")).toEqual([
-      { name: "opus", runner: "claude", model: "claude-opus-5-5" },
+      { name: "opus", runner: "claude", model: "claude-opus-5-6" },
       { name: "gpt", runner: "codex", model: "gpt-x" },
     ]);
   });
@@ -422,7 +422,7 @@ describe("parseBacktest", () => {
     expect(judgeSpecs(judge)).toEqual([{ name: "kimi", runner: "opencode", model: "moonshotai/kimi-k2" }]);
   });
   it("judges with Opus and the Codex model when a config names no judge model or panel, and one judge on a named model (#817)", () => {
-    const opusAndGpt = [{ name: "opus", runner: "claude", model: "claude-opus-5-5" }, { name: "gpt", runner: "codex", model: "gpt-x" }];
+    const opusAndGpt = [{ name: "opus", runner: "claude", model: "claude-opus-5-6" }, { name: "gpt", runner: "codex", model: "gpt-x" }];
     for (const judge of [undefined, {}, { seed: "s" }]) {
       const parsed = parseBacktest({ ...base, scoring: judge === undefined ? {} : { judge } }).scoring.judge!;
       expect(judgeSpecs(parsed, "gpt-x")).toEqual(opusAndGpt);
@@ -436,16 +436,16 @@ describe("parseBacktest", () => {
     expect(defaultPanelNote(null, null)).toBeNull();
     // No Codex model: Opus alone, and a note that says why.
     const fallback = parseBacktest(base).scoring.judge!;
-    expect(judgeSpecs(fallback, null)).toEqual([{ name: "opus", runner: "claude", model: "claude-opus-5-5" }]);
+    expect(judgeSpecs(fallback, null)).toEqual([{ name: "opus", runner: "claude", model: "claude-opus-5-6" }]);
     expect(defaultPanelNote(fallback, null)).toMatch(/Opus alone .*no Codex model/);
   });
   it("reads the first codex model from models.json, and null, never a throw, when there is none (#817)", () => {
     const dir = mkdtempSync(join(tmpdir(), "codex-judge-"));
     try {
       const path = join(dir, "models.json");
-      writeFileSync(path, JSON.stringify({ stages: { coder: { runner: "claude", model: "claude-opus-5-5" }, review: { runner: "codex", model: "gpt-x" }, other: { runner: "codex", model: "gpt-y" } } }));
+      writeFileSync(path, JSON.stringify({ stages: { coder: { runner: "claude", model: "claude-opus-5-6" }, review: { runner: "codex", model: "gpt-x" }, other: { runner: "codex", model: "gpt-y" } } }));
       expect(codexJudgeModel(path)).toBe("gpt-x");
-      writeFileSync(path, JSON.stringify({ stages: { coder: { runner: "claude", model: "claude-opus-5-5" } } }));
+      writeFileSync(path, JSON.stringify({ stages: { coder: { runner: "claude", model: "claude-opus-5-6" } } }));
       expect(codexJudgeModel(path)).toBeNull();
       expect(codexJudgeModel(join(dir, "missing.json"))).toBeNull();
       writeFileSync(path, "{ not json");
@@ -583,10 +583,10 @@ describe("parseBacktest", () => {
     const blocks = [...section.matchAll(/```json\n([\s\S]*?)```/g)].map((match) => match[1]!);
     expect(blocks).toHaveLength(2);
     const config = parseBacktest(JSON.parse(blocks[0]!));
-    expect(config.scoring.judge).toEqual({ model: "claude-opus-5-5", seed: null });
+    expect(config.scoring.judge).toEqual({ model: "claude-opus-5-6", seed: null });
     // The second is the scoring block alone, a fragment of the first.
     const scored = parseBacktest({ ...JSON.parse(blocks[0]!), ...JSON.parse(`{${blocks[1]!}}`) });
-    expect(scored.scoring).toMatchObject({ testCommand: "npx vitest run {file}", setup: "npm ci", judge: { model: "claude-opus-5-5", seed: "march" } });
+    expect(scored.scoring).toMatchObject({ testCommand: "npx vitest run {file}", setup: "npm ci", judge: { model: "claude-opus-5-6", seed: "march" } });
   });
 });
 

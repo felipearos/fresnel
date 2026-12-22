@@ -155,7 +155,7 @@ const stateRows = (runDir: string): string[] =>
 
 describe("panelNotes", () => {
   it("adds the Opus-alone note once, and a rescore with a Codex model drops a batch's stale one (#817)", () => {
-    const scoring = { ...config().scoring, judge: { model: "claude-opus-5-5", seed: null, defaultPanel: true as const } };
+    const scoring = { ...config().scoring, judge: { model: "claude-opus-5-6", seed: null, defaultPanel: true as const } };
     const defaulted = config({ scoring });
     expect(panelNotes(["kept"], defaulted, null)).toEqual(["kept", OPUS_ALONE_NOTE]);
     expect(panelNotes(["kept", OPUS_ALONE_NOTE], defaulted, null)).toEqual(["kept", OPUS_ALONE_NOTE]);
@@ -240,14 +240,14 @@ describe("runBacktest", () => {
       { name: "short", lineup: "live", overlay: "/srv/overlays/short" },
     ];
     const resolution = (arm: ArmSpec, built: number): ArmResolution => ({
-      stages: [{ stage: "coder", runner: "claude", model: arm.lineup === "live" ? "claude-opus-5-5" : "claude-sonnet-5-5", effort: built === 0 ? "high" : "low" }],
+      stages: [{ stage: "coder", runner: "claude", model: arm.lineup === "live" ? "claude-opus-5-6" : "claude-sonnet-5-5", effort: built === 0 ? "high" : "low" }],
       overlayHash: arm.overlay ? "3f2a" : null,
     });
     const built: Record<string, number> = {};
     const stub = stubDeps(runDir);
     const startTrial = stub.deps.startTrial;
-    const panel = [{ name: "opus", runner: "claude" as const, model: "claude-opus-5-5" }, { name: "gpt", runner: "codex" as const, model: "gpt-5.5" }];
-    const scoring = { ...config().scoring, judge: { model: "claude-opus-5-5", seed: "s-1", panel } };
+    const panel = [{ name: "opus", runner: "claude" as const, model: "claude-opus-5-6" }, { name: "gpt", runner: "codex" as const, model: "gpt-5.5" }];
+    const scoring = { ...config().scoring, judge: { model: "claude-opus-5-6", seed: "s-1", panel } };
     const report = await runBacktest({ ...sample(["OA-1", "OA-2"]), arms }, config({ lineup: null, arms, scoring }), {
       ...stub.deps,
       // A later build reporting another effort must not replace the first one's record.
@@ -259,28 +259,28 @@ describe("runBacktest", () => {
     });
     const expected = {
       arms: {
-        opus: { stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-5", effort: "high" }], overlayHash: null },
+        opus: { stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-6", effort: "high" }], overlayHash: null },
         sonnet: { stages: [{ stage: "coder", runner: "claude", model: "claude-sonnet-5-5", effort: "high" }], overlayHash: null },
-        short: { stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-5", effort: "high" }], overlayHash: "3f2a" },
+        short: { stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-6", effort: "high" }], overlayHash: "3f2a" },
       },
-      panel: [{ name: "opus", runner: "claude", model: "claude-opus-5-5" }, { name: "gpt", runner: "codex", model: "gpt-5.5" }],
+      panel: [{ name: "opus", runner: "claude", model: "claude-opus-5-6" }, { name: "gpt", runner: "codex", model: "gpt-5.5" }],
       seed: "s-1",
     };
     expect(report.resolved).toEqual(expected);
     expect(JSON.parse(readFileSync(join(runDir, "report.json"), "utf8")).resolved).toEqual(expected);
     const md = readFileSync(join(runDir, "report.md"), "utf8");
-    expect(md).toContain("Arm opus: coder claude claude-opus-5-5 (high).");
+    expect(md).toContain("Arm opus: coder claude claude-opus-5-6 (high).");
     expect(md).toContain("Arm sonnet: coder claude claude-sonnet-5-5 (high).");
-    expect(md).toContain("Arm short: coder claude claude-opus-5-5 (high). Overlay sha256 3f2a.");
-    expect(md).toContain("Panel: opus (claude claude-opus-5-5), gpt (codex gpt-5.5). Seed s-1.");
+    expect(md).toContain("Arm short: coder claude claude-opus-5-6 (high). Overlay sha256 3f2a.");
+    expect(md).toContain("Panel: opus (claude claude-opus-5-6), gpt (codex gpt-5.5). Seed s-1.");
   });
 
   it("keeps the first resolution on a resume, and seeds a default panel by the run id (#816)", async () => {
     const { runDir } = runDirIn();
-    const scoring = { ...config().scoring, judge: { model: "claude-opus-5-5", seed: null } };
+    const scoring = { ...config().scoring, judge: { model: "claude-opus-5-6", seed: null } };
     const first = stubDeps(runDir, [{}, {}, {}, { onStart: () => { throw new Error("clone failed"); } }]);
     const startFirst = first.deps.startTrial;
-    const was: ArmResolution = { stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-5", effort: null }], overlayHash: null };
+    const was: ArmResolution = { stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-6", effort: null }], overlayHash: null };
     await runBacktest(sample(), config({ scoring }), { ...first.deps, startTrial: async (t, arm) => ({ ...(await startFirst(t, arm)), ...(arm.arm === "b" ? { resolved: was } : {}) }) });
     const state = JSON.parse(readFileSync(join(runDir, "state.json"), "utf8")) as { id: string; resolved: Record<string, ArmResolution> };
     expect(state.resolved).toEqual({ b: was });
@@ -290,18 +290,18 @@ describe("runBacktest", () => {
     const now: ArmResolution = { stages: [{ stage: "coder", runner: "codex", model: "gpt-5.5", effort: "high" }], overlayHash: null };
     const report = await runBacktest(sample(), config({ scoring }), { ...rerun.deps, startTrial: async (t, arm) => ({ ...(await startRerun(t, arm)), resolved: now }) });
     expect(rerun.started).toEqual(["OA-2/b"]);
-    expect(report.resolved).toEqual({ arms: { b: was }, panel: [{ name: "claude-opus-5-5", runner: "claude", model: "claude-opus-5-5" }], seed: state.id });
+    expect(report.resolved).toEqual({ arms: { b: was }, panel: [{ name: "claude-opus-5-6", runner: "claude", model: "claude-opus-5-6" }], seed: state.id });
   });
 
   it("judges a config that names no judge with Opus and the Codex model, and notes Opus alone when there is none (#817)", async () => {
-    const scoring = { ...config().scoring, judge: { model: "claude-opus-5-5", seed: null, defaultPanel: true as const } };
+    const scoring = { ...config().scoring, judge: { model: "claude-opus-5-6", seed: null, defaultPanel: true as const } };
     const both = await runBacktest(sample(), config({ scoring }), { ...stubDeps(runDirIn().runDir).deps, codexModel: "gpt-x" });
-    expect(both.resolved?.panel).toEqual([{ name: "opus", runner: "claude", model: "claude-opus-5-5" }, { name: "gpt", runner: "codex", model: "gpt-x" }]);
+    expect(both.resolved?.panel).toEqual([{ name: "opus", runner: "claude", model: "claude-opus-5-6" }, { name: "gpt", runner: "codex", model: "gpt-x" }]);
     expect(both.notes.some((note) => note.includes("Opus alone"))).toBe(false);
 
     const { runDir } = runDirIn();
     const alone = await runBacktest(sample(), config({ scoring }), { ...stubDeps(runDir).deps, codexModel: null });
-    expect(alone.resolved?.panel).toEqual([{ name: "opus", runner: "claude", model: "claude-opus-5-5" }]);
+    expect(alone.resolved?.panel).toEqual([{ name: "opus", runner: "claude", model: "claude-opus-5-6" }]);
     expect(alone.notes.filter((note) => note.includes("Opus alone"))).toHaveLength(1);
     expect(readFileSync(join(runDir, "report.md"), "utf8")).toContain("Opus alone");
   });
@@ -411,8 +411,8 @@ describe("runBacktest", () => {
 
   it("waits on Codex's window when a judge runs on Codex, and keeps the six-hour bound (#822)", async () => {
     const { runDir } = runDirIn();
-    const panel = [{ name: "opus", runner: "claude" as const, model: "claude-opus-5-5" }, { name: "gpt", runner: "codex" as const, model: "gpt-x" }];
-    const scoring = { ...config().scoring, judge: { model: "claude-opus-5-5", seed: null, panel } };
+    const panel = [{ name: "opus", runner: "claude" as const, model: "claude-opus-5-6" }, { name: "gpt", runner: "codex" as const, model: "gpt-x" }];
+    const scoring = { ...config().scoring, judge: { model: "claude-opus-5-6", seed: null, panel } };
     const stuck = { usedPercent: 100, window: "Session", resetsAt: null };
     const stub = stubDeps(runDir, [], { usage: (runner) => (runner === "codex" ? stuck : null) });
     await runBacktest(sample(["OA-1"], null), config({ lineup: null, scoring }), stub.deps);

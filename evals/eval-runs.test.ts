@@ -153,7 +153,7 @@ describe("runSummary", () => {
   it("takes each arm's resolved models, the seed and the recorded panel from a report that has them (#816)", () => {
     const dir = fixtureRun(scratchDir("eval-runs-"));
     const report = JSON.parse(readFileSync(join(dir, "report.json"), "utf8")) as BacktestReport;
-    const opus = { stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-5", effort: "high" }], overlayHash: null };
+    const opus = { stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-6", effort: "high" }], overlayHash: null };
     const short = { stages: [{ stage: "coder", runner: "codex", model: "gpt-5.5", effort: null }], overlayHash: "3f2a1b9c0d" };
     writeFileSync(join(dir, "report.json"), JSON.stringify({
       ...report,
@@ -199,7 +199,7 @@ describe("listRuns", () => {
     expect(view.version).toBe(1);
     expect(view.runs.map((run) => run.dir)).toEqual(["eval-abc"]);
     expect(view.lineups).toEqual(["sonnet-coder"]);
-    expect(view.defaults.panel[0]).toEqual({ name: "opus", runner: "claude", model: "claude-opus-5-5" });
+    expect(view.defaults.panel[0]).toEqual({ name: "opus", runner: "claude", model: "claude-opus-5-6" });
     expect(view.defaults.judgeRunners).toEqual(["claude", "opencode", "codex"]);
     expect(view.defaults).toMatchObject({ trialMinutes: 90, repeats: 2, noiseFloorArms: 3 });
     expect(view.history).toEqual({ trialSeconds: 600, trialTokens: 150, trials: 3 });

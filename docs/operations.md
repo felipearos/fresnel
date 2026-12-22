@@ -4062,8 +4062,11 @@ project.
 It is a deny list: new secrets otherwise pass through. Review it when adding
 secrets. The secrets CLI stays authenticated on the host, so a claude
 orchestrator is denied it and its store by `runners/claude-orchestrator-settings.json`
-(a tripwire; the executor has the same in `runners/claude-executor-settings.json`), and
-every role's prompt states the rule — the only fence a codex orchestrator has,
+(a tripwire; the executor has the same in `runners/claude-executor-settings.json`).
+That file also denies listing the whole environment (`env`, `printenv`,
+`export -p`, `/proc/*/environ`), which printed tokens into transcripts; the
+executor needs no such rule, since `delegate.sh` clears its environment. Every
+role's prompt states both rules — the only fence a codex orchestrator has,
 since no settings file can be handed to one. Refusing `refuseFiles` (Loggd:
 `.env.local`) prevents an accidental local override; do not work around it by
 fabricating env files.
@@ -5529,8 +5532,8 @@ A plan with a `source` replays the PRs it names: the A/B on one PR.
   "sources": { "felipearos/loggd": "/abs/path/to/loggd" },
   "scoring": {
     "setup": "bun install --frozen-lockfile",
-    "judge": { "panel": [{ "runner": "claude", "model": "claude-opus-5-5" }, { "runner": "codex", "model": "gpt-6-luna", "name": "gpt" }] },
-    "analyst": { "model": "claude-opus-5-5" }
+    "judge": { "panel": [{ "runner": "claude", "model": "claude-opus-5-6" }, { "runner": "codex", "model": "gpt-6-luna", "name": "gpt" }] },
+    "analyst": { "model": "claude-opus-5-6" }
   }
 }
 ```
@@ -5607,7 +5610,7 @@ existing configs and the nightly unit keep working.
 `codex`; the Run screen lists them) and a `model`, with a `name` when two
 share a model. A config that names
 neither a panel nor `scoring.judge.model` (no `judge` block, or one with only a
-`seed`) is judged by the default panel: `opus` (Claude, `claude-opus-5-5`) and
+`seed`) is judged by the default panel: `opus` (Claude, `claude-opus-5-6`) and
 `gpt` (Codex, the first `codex` model the harness's `models.json` names) — the
 panel the Run screen shows. When `models.json` names no Codex model, Opus judges
 alone and the report's notes say why. A `model` without a panel keeps one
@@ -5658,7 +5661,7 @@ judge) points the script at another binary; the tests use it for a stub. A runne
 refused when the config is parsed, never at judging time.
 
 The **analyst** runs once after the panel (`scoring.analyst`, on by default on
-`claude-opus-5-5`; `false` turns it off). Unlike the judges it is told which
+`claude-opus-5-6`; `false` turns it off). Unlike the judges it is told which
 arm ran which lineup and prompt overlay, with the overlay's prompt text, each
 case's metrics and every verdict. It returns improvements, each tagged with
 the **knob** it changes (`prompt`, `lineup`, `model`, `gate`, `review`), its
@@ -5693,7 +5696,7 @@ bun "$RALPH_HOME/evals/experiments.ts" backtest backtest.json --rescore [--run-d
   "caps": { "trialMinutes": 90, "batchMinutes": 720 },
   "rates": { "inputPerMTok": 15, "outputPerMTok": 75 },
   "sources": { "example-org/acme-backoffice": "/abs/path/to/acme-backoffice" },
-  "scoring": { "review": true, "judge": { "model": "claude-opus-5-5" } }
+  "scoring": { "review": true, "judge": { "model": "claude-opus-5-6" } }
 }
 ```
 
@@ -5863,7 +5866,7 @@ without running a trial: it needs the dir's `state.json` and `report.json`.
 The optional `scoring` block sets how arms are scored:
 
 ```json
-"scoring": { "testGlobs": ["**/*.test.ts"], "testCommand": "npx vitest run {file}", "setup": "npm ci", "review": true, "judge": { "model": "claude-opus-5-5", "seed": "march" } }
+"scoring": { "testGlobs": ["**/*.test.ts"], "testCommand": "npx vitest run {file}", "setup": "npm ci", "review": true, "judge": { "model": "claude-opus-5-6", "seed": "march" } }
 ```
 
 - `testGlobs` picks the held-out files from the human PRs' changes; the
@@ -5884,7 +5887,7 @@ The optional `scoring` block sets how arms are scored:
   one Claude judge on that model. `seed` fixes the shuffle and defaults to the
   run's id. `false` turns the judge off. `panel` lists Claude and Codex judges
   scored on axes (see "The judge panel and the analyst" above).
-- `analyst` (default on, model `claude-opus-5-5`) runs the analyst after the
+- `analyst` (default on, model `claude-opus-5-6`) runs the analyst after the
   panel; `false` turns it off.
 
 With `model` and no panel, the judge makes one Claude call per ticket. That

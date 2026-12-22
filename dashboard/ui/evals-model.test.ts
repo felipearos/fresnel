@@ -24,7 +24,7 @@ describe("buildPlan", () => {
     expect(buildPlan(form({
       ticket: "OA-12",
       arms: [{ name: "live", lineup: "live", overlay: "" }, { name: "short", lineup: "live", overlay: " /srv/overlays/short " }],
-      judges: [{ name: "", runner: "claude", model: "claude-opus-5-5" }, { name: "gpt", runner: "codex", model: "gpt-6-luna" }],
+      judges: [{ name: "", runner: "claude", model: "claude-opus-5-6" }, { name: "gpt", runner: "codex", model: "gpt-6-luna" }],
     }))).toEqual({
       ok: true,
       plan: {
@@ -32,7 +32,7 @@ describe("buildPlan", () => {
         arms: [{ name: "live", lineup: "live" }, { name: "short", lineup: "live", overlay: "/srv/overlays/short" }],
         repeats: 2,
         caps: { trialMinutes: 90 },
-        scoring: { judge: { panel: [{ runner: "claude", model: "claude-opus-5-5" }, { runner: "codex", model: "gpt-6-luna", name: "gpt" }] } },
+        scoring: { judge: { panel: [{ runner: "claude", model: "claude-opus-5-6" }, { runner: "codex", model: "gpt-6-luna", name: "gpt" }] } },
       },
     });
   });
@@ -59,7 +59,7 @@ describe("buildPlan", () => {
     arms: [{ name: "live", lineup: "live" }, { name: "candidate", lineup: "live" }],
     repeats: 2,
     caps: { trialMinutes: 90 },
-    scoring: { judge: { panel: [{ runner: "claude", model: "claude-opus-5-5", name: "opus" }] } },
+    scoring: { judge: { panel: [{ runner: "claude", model: "claude-opus-5-6", name: "opus" }] } },
   };
 
   it("sends a clerk plan with no source key, its since as the day's UTC start (#827)", () => {
@@ -213,17 +213,17 @@ describe("labels", () => {
   it("labels an arm's resolved models and the run's panel and seed (#816)", () => {
     expect(modelsLabel({
       stages: [
-        { stage: "coder", runner: "claude", model: "claude-opus-5-5", effort: "high" },
+        { stage: "coder", runner: "claude", model: "claude-opus-5-6", effort: "high" },
         { stage: "executor", runner: "codex", model: "gpt-5.5", effort: null },
       ],
       overlayHash: "3f2a1b9c0d4e5f60",
-    })).toBe("coder claude-opus-5-5 (high) · executor codex gpt-5.5 · overlay 3f2a1b9c");
+    })).toBe("coder claude-opus-5-6 (high) · executor codex gpt-5.5 · overlay 3f2a1b9c");
     expect(modelsLabel({ stages: [], overlayHash: null })).toBeNull();
     expect(modelsLabel(undefined)).toBeNull();
 
-    const panel = [{ name: "opus", runner: "claude", model: "claude-opus-5-5" }, { name: "gpt", runner: "codex", model: "gpt-5.5" }];
-    expect(runConfigLabel({ panel, resolved: { arms: {}, seed: "s-1" } })).toBe("Panel opus (claude-opus-5-5), gpt (codex gpt-5.5) · seed s-1");
-    expect(runConfigLabel({ panel, resolved: null })).toBe("Panel opus (claude-opus-5-5), gpt (codex gpt-5.5)");
+    const panel = [{ name: "opus", runner: "claude", model: "claude-opus-5-6" }, { name: "gpt", runner: "codex", model: "gpt-5.5" }];
+    expect(runConfigLabel({ panel, resolved: { arms: {}, seed: "s-1" } })).toBe("Panel opus (claude-opus-5-6), gpt (codex gpt-5.5) · seed s-1");
+    expect(runConfigLabel({ panel, resolved: null })).toBe("Panel opus (claude-opus-5-6), gpt (codex gpt-5.5)");
     expect(runConfigLabel({ panel: [], resolved: { arms: {}, seed: null } })).toBeNull();
     expect(runConfigLabel({ panel: [], resolved: null })).toBeNull();
   });
@@ -620,7 +620,7 @@ describe("the noise floor (#859)", () => {
         arms: [{ name: "live-1", lineup: "live" }, { name: "live-2", lineup: "live" }, { name: "live-3", lineup: "live" }],
         repeats: 0,
         caps: { trialMinutes: 90 },
-        scoring: { judge: { panel: [{ runner: "claude", model: "claude-opus-5-5", name: "opus" }] } },
+        scoring: { judge: { panel: [{ runner: "claude", model: "claude-opus-5-6", name: "opus" }] } },
         noiseFloor: { measuredAt: "2026-11-19T10:00:00Z" },
       },
     });
@@ -875,20 +875,20 @@ describe("armProblems and judgeProblems", () => {
   it("asks every judge for a model and a name no other judge has", () => {
     expect(judgeProblems([
       { name: "", runner: "claude", model: "" },
-      { name: "", runner: "claude", model: "claude-opus-5-5" },
-      { name: "", runner: "codex", model: "claude-opus-5-5" },
-    ])).toEqual([{ model: "Name a model" }, {}, { name: "Another judge is named claude-opus-5-5; name this one" }]);
+      { name: "", runner: "claude", model: "claude-opus-5-6" },
+      { name: "", runner: "codex", model: "claude-opus-5-6" },
+    ])).toEqual([{ model: "Name a model" }, {}, { name: "Another judge is named claude-opus-5-6; name this one" }]);
   });
 
   it("asks an OpenCode judge for a provider/model id (#8)", () => {
     expect(judgeProblems([
-      { name: "a", runner: "opencode", model: "claude-opus-5-5" },
+      { name: "a", runner: "opencode", model: "claude-opus-5-6" },
       { name: "b", runner: "opencode", model: "moonshotai/kimi-k2" },
     ])).toEqual([{ model: "OpenCode names a model provider/model" }, {}]);
   });
 
   it("marks a judge on a family this harness cannot judge on, once its runners are known (#8)", () => {
-    const judges = [{ name: "oc", runner: "opencode", model: "openai/gpt-5.5" }, { name: "c", runner: "claude", model: "claude-opus-5-5" }];
+    const judges = [{ name: "oc", runner: "opencode", model: "openai/gpt-5.5" }, { name: "c", runner: "claude", model: "claude-opus-5-6" }];
     expect(judgeProblems(judges, ["claude", "codex"])).toEqual([{ runner: "This harness cannot judge on it; pick another" }, {}]);
     expect(judgeProblems(judges, ["claude", "opencode", "codex"])).toEqual([{}, {}]);
     expect(judgeProblems(judges)).toEqual([{}, {}]);
@@ -916,9 +916,9 @@ describe("knownOverlays and knownJudgeModels", () => {
   const view = {
     runs: [
       { id: "r-2", arms: [{ name: "live", lineup: "live", overlay: null }, { name: "short", lineup: "live", overlay: "/o/short-coder" }], panel: [{ name: "gpt", runner: "codex", model: "gpt-6-luna" }] },
-      { id: "r-1", arms: [{ name: "b", lineup: "live", overlay: "/o/short-coder" }, { name: "c", lineup: "live", overlay: "/o/terse" }], panel: [{ name: "opus", runner: "claude", model: "claude-opus-5-5" }] },
+      { id: "r-1", arms: [{ name: "b", lineup: "live", overlay: "/o/short-coder" }, { name: "c", lineup: "live", overlay: "/o/terse" }], panel: [{ name: "opus", runner: "claude", model: "claude-opus-5-6" }] },
     ],
-    defaults: { panel: [{ name: "opus", runner: "claude", model: "claude-opus-5-5" }] },
+    defaults: { panel: [{ name: "opus", runner: "claude", model: "claude-opus-5-6" }] },
   } as unknown as EvalsView;
 
   it("lists each overlay once, newest run first, with the run that last used it", () => {
@@ -930,7 +930,7 @@ describe("knownOverlays and knownJudgeModels", () => {
   });
 
   it("offers the default panel's models first, then every model a past panel used", () => {
-    expect(knownJudgeModels(view)).toEqual(["claude-opus-5-5", "gpt-6-luna"]);
+    expect(knownJudgeModels(view)).toEqual(["claude-opus-5-6", "gpt-6-luna"]);
   });
 });
 

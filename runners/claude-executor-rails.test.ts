@@ -537,7 +537,7 @@ describe("claude orchestrator rails", () => {
   // Both holes were proved by deleting `Bash(doppler:*)` and
   // `Read(~/.doppler/**)` from both files and watching the whole suite stay
   // green. So pin the set itself, the way the stash block above pins its own.
-  it("denies the secrets CLIs, their stores, the 1Password exporter, the tracker credential, the Slack token, the connector store, the secret reader and the screenshot account, and nothing else", () => {
+  it("denies the secrets CLIs, their stores, the 1Password exporter, the tracker credential, the Slack token, the connector store, the secret reader, environment listings and the screenshot account, and nothing else", () => {
     expect(harness).toEqual([
       "Bash(doppler *)",
       "Bash(doppler:*)",
@@ -580,6 +580,25 @@ describe("claude orchestrator rails", () => {
       // only ralph.sh runs it, never a session (#160).
       "Bash(bun *secrets/read.ts*)",
       "Bash(* bun *secrets/read.ts*)",
+      // The whole environment, secrets included: `env | grep RALPH_` kept
+      // printing the Buildkite read token into transcripts. Exact on purpose:
+      // `env NAME=x cmd` and `printenv NAME` still run.
+      "Bash(env)",
+      "Bash(env -0)",
+      "Bash(env -0 *)",
+      "Bash(printenv)",
+      "Bash(printenv -0)",
+      "Bash(printenv --null)",
+      "Bash(set)",
+      "Bash(export)",
+      "Bash(export -p)",
+      "Bash(declare -x)",
+      "Bash(declare -p)",
+      "Bash(declare -px)",
+      "Bash(declare -xp)",
+      "Bash(typeset -x)",
+      "Bash(typeset -p)",
+      "Bash(*/proc/*/environ*)",
       // The screenshot test account: only ui-shots.ts reads it.
       "Bash(* ~/.config/ralph/screenshots/*)",
       "Read(~/.config/ralph/screenshots/**)",
@@ -608,6 +627,14 @@ describe("claude orchestrator rails", () => {
     "cat ~/.config/op/config",
     'bun "$RALPH_HOME/secrets/onepassword.ts" export Loops acme',
     '"$RALPH_HOME/secrets/onepassword-run.sh" env',
+    "env",
+    "env | grep ^RALPH_ | cut -c1-200",
+    "git status -sb | head; env | sort",
+    "printenv | grep RALPH_",
+    "export -p | grep RALPH_",
+    "declare -px",
+    "set | grep RALPH_",
+    "tr '\\0' '\\n' < /proc/self/environ",
     ...OP_INDIRECT,
   ])("denies `%s`", (command) => {
     expect(denyingRules(command, harnessRules)).not.toEqual([]);
@@ -633,6 +660,13 @@ describe("claude orchestrator rails", () => {
     "git diff origin/main -- secrets/onepassword.ts",
     "bun loop/loop-state.ts --json",
     "bun ralph-stop.ts",
+    // Environment uses that do not list the whole environment.
+    "env -u FOO bun run test",
+    "env NAME=x bun run test",
+    "printenv RALPH_LOOP_NAME",
+    "compgen -e | grep RALPH_",
+    "set -euo pipefail",
+    "export FOO=1",
     "git log --oneline -5 -- loop/",
     ...OP_NEIGHBOURS,
   ])("allows `%s`", (command) => {

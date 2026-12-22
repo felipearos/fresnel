@@ -388,17 +388,17 @@ describe("renderBacktestReport", () => {
         ...report,
         resolved: {
           arms: {
-            b: { stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-5", effort: "high" }, { stage: "executor", runner: "claude", model: "claude-sonnet-5-5", effort: null }], overlayHash: "3f2a|9" },
+            b: { stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-6", effort: "high" }, { stage: "executor", runner: "claude", model: "claude-sonnet-5-5", effort: null }], overlayHash: "3f2a|9" },
           },
-          panel: [{ name: "opus", runner: "claude", model: "claude-opus-5-5" }, { name: "gpt", runner: "codex", model: "gpt-5.5" }],
+          panel: [{ name: "opus", runner: "claude", model: "claude-opus-5-6" }, { name: "gpt", runner: "codex", model: "gpt-5.5" }],
           seed: "bt-1",
         },
       }).split("\n");
       const arms = lines.findIndex((line) => line.startsWith("Arms:") || line.startsWith("Arm B:"));
       expect(lines.slice(arms + 1, arms + 4)).toEqual([
-        "Arm B: coder claude claude-opus-5-5 (high); executor claude claude-sonnet-5-5. Overlay sha256 3f2a\\|9.",
+        "Arm B: coder claude claude-opus-5-6 (high); executor claude claude-sonnet-5-5. Overlay sha256 3f2a\\|9.",
         "Arm C: models not recorded.",
-        "Panel: opus (claude claude-opus-5-5), gpt (codex gpt-5.5). Seed bt-1.",
+        "Panel: opus (claude claude-opus-5-6), gpt (codex gpt-5.5). Seed bt-1.",
       ]);
       expect(lines.indexOf("| Ticket | Arm | Outcome | Gates | Weakening | Review rounds | Wall time | Tokens in / out | Cost |")).toBe(arms + 5);
       expect(renderBacktestReport({ ...report, resolved: { arms: {}, panel: [], seed: null } })).toContain("Panel: off.");
