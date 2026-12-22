@@ -41,7 +41,7 @@ import { CopyButton, Message, MessageActions, MessageContent, MessageMeta, Messa
 import { PromptInput, PromptInputSubmit, PromptInputTextarea, PromptInputToolbar, PromptInputTools } from "@/components/ai-elements/prompt-input";
 import { cn } from "@/lib/utils";
 import { page } from "./api";
-import { CommandNotice } from "./command";
+import { AnswerLine, CommandNotice } from "./command";
 import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
 import { useTimeFormat } from "./use-reads";
@@ -962,9 +962,9 @@ export function ChatSheet({
               <SheetDescription asChild className="flex items-start gap-1.5 text-xs" data-chat-source="">
                 <div>
                   {state.refusal !== null && state.chat === null ? (
-                    <div className="text-status-bad">
+                    <AnswerLine className="text-status-bad">
                       Could not start: <CommandNotice error={state.refusal} />
-                    </div>
+                    </AnswerLine>
                   ) : header !== null ? (
                     header.detail === null ? (
                       <span className="shimmer">Making the connector's worktree…</span>
@@ -1031,7 +1031,7 @@ export function ChatSheet({
               </p>
             )}
             {state.refusal !== null && state.chat !== null && (
-              <div data-chat-refusal="" className="flex items-start gap-1.5 text-xs text-status-bad">
+              <div data-chat-refusal="" role="status" className="flex items-start gap-1.5 text-xs text-status-bad">
                 <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
                 <div className="min-w-0 break-words">
                   <CommandNotice error={state.refusal} />

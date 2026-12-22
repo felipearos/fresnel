@@ -33,7 +33,7 @@ import {
   unreadMarks,
   type Tone,
 } from "./feed-model";
-import { CommandNotice, useCommand, type Command } from "./command";
+import { AnswerLine, CommandNotice, useCommand, type Command } from "./command";
 import type { CommandError } from "./command-model";
 import { readAnswer, settleResult } from "./form-draft-session";
 import { RELAY_QUEUED } from "./remote-model";
@@ -128,8 +128,7 @@ function MarkReadButton({ marks, onDone }: { marks: { loop: string; through: str
   return (
     <div className="flex items-center gap-2">
       {error !== null && (
-        // A div, not a span: a refusal's problems are a list.
-        <div className="text-xs text-status-bad">{typeof error === "string" ? error : <CommandNotice error={error} />}</div>
+        <AnswerLine className="text-xs text-status-bad">{typeof error === "string" ? error : <CommandNotice error={error} />}</AnswerLine>
       )}
       {queued && <span className="text-xs text-muted-foreground">{RELAY_QUEUED}…</span>}
       <DisabledTip why={command.why} disabled={busy || command.disabled}>

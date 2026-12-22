@@ -22,7 +22,7 @@ import {
   type RepairLabels,
   type Tone,
 } from "./doctor-model";
-import { CommandNotice, send, useCommandAvailability } from "./command";
+import { AnswerLine, CommandNotice, send, useCommandAvailability } from "./command";
 import type { CommandError } from "./command-model";
 import { readAnswer, settleResult } from "./form-draft-session";
 import { Tip } from "./tip";
@@ -130,9 +130,9 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
   return (
     <div className="space-y-4">
       {error !== null && (
-        <div className="rounded-md border border-status-bad/40 px-3 py-2 text-xs text-status-bad">
+        <AnswerLine className="rounded-md border border-status-bad/40 px-3 py-2 text-xs text-status-bad">
           Fix: <CommandNotice error={error} />
-        </div>
+        </AnswerLine>
       )}
       {view?.problem != null && (
         <p className="rounded-md border border-status-warn/40 px-3 py-2 text-xs text-status-warn">

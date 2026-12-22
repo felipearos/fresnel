@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import type { EvalOpenPrResult, EvalProposalRowView } from "../contracts";
-import { CommandNotice, useCommand } from "./command";
+import { AnswerLine, CommandNotice, useCommand } from "./command";
 import { isTestSetProposal, proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, type EvalsTab, type ProposalTone } from "./evals-model";
 import { evalsScreen } from "./evals-screen-model";
 import { Quiet } from "./label";
@@ -81,7 +81,7 @@ function OpenPr({ proposal }: { proposal: string }) {
           </Button>
         </Tip>
       </DisabledTip>
-      {notice !== null && <div className="text-xs">{notice}</div>}
+      {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
     </div>
   );
 }

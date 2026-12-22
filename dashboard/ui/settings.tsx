@@ -85,7 +85,7 @@ import { Answer, Confirming, RemoveProject, saidOf, type Said } from "./agents";
 import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
 import { isRemote } from "./api";
-import { CommandNotice, useCommand, useCommandAvailability } from "./command";
+import { AnswerLine, CommandNotice, useCommand, useCommandAvailability } from "./command";
 import { noticeText, type CommandError, type CommandPath } from "./command-model";
 import { ConnectorsPage } from "./connectors";
 import { useFormDraft } from "./form-draft";
@@ -997,10 +997,9 @@ function GatesBand({
           </div>
         )}
         {refusal !== null && (
-          // A div, not a span: the refusal's problems are a list.
-          <div className={cn("text-xs", TONE_TEXT.bad)}>
+          <AnswerLine className={cn("text-xs", TONE_TEXT.bad)}>
             Not started: <CommandNotice error={refusal} />
-          </div>
+          </AnswerLine>
         )}
         {problem !== null && <p className="text-xs text-muted-foreground">{problem}</p>}
       </div>
@@ -1744,12 +1743,11 @@ function WorktreesFolder({ project, view, reload }: { project: string; view: Pro
           )}
         </>
       )}
-      {save.kind === "done" && <p className={cn("text-xs", TONE_TEXT[save.notice.tone])}>{save.notice.text}</p>}
+      {save.kind === "done" && <AnswerLine className={cn("text-xs", TONE_TEXT[save.notice.tone])}>{save.notice.text}</AnswerLine>}
       {save.kind === "refused" && (
-        // A div, not a p: the refusal's problems are a list.
-        <div className={cn("text-xs", TONE_TEXT.bad)}>
+        <AnswerLine className={cn("text-xs", TONE_TEXT.bad)}>
           Not saved: <CommandNotice error={save.error} />
-        </div>
+        </AnswerLine>
       )}
     </div>
   );

@@ -59,7 +59,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { isRemote } from "./api";
 import { ChipInput } from "./chip-input";
-import { useCommand } from "./command";
+import { AnswerLine, useCommand } from "./command";
 import { noticeText } from "./command-model";
 import {
   ALL_PROJECTS_LABEL,
@@ -156,7 +156,7 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
       {view !== null && !view.timer.active && <TimerBanner command={view.timer.installCommand} />}
       {view !== null && view.problem !== null && <p className="text-sm text-status-bad">{view.problem}</p>}
       {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); this is the list from the read before it.</p>}
-      {said !== null && <p className={cn("text-sm", said.ok ? "text-muted-foreground" : "text-status-bad")}>{said.text}</p>}
+      {said !== null && <AnswerLine className={cn("text-sm", said.ok ? "text-muted-foreground" : "text-status-bad")}>{said.text}</AnswerLine>}
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
         <div className="flex flex-wrap items-center gap-2">
