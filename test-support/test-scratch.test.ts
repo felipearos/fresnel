@@ -57,6 +57,28 @@ describe("scratchDir", () => {
   it("removed both of them", () => {
     expect(seen.slice(1).every((dir) => !existsSync(dir))).toBe(true);
   });
+
+  describe.concurrent("side by side, each with its own context's hook", () => {
+    let made = (): void => {};
+    let ended = (): void => {};
+    const firstMadeIts = new Promise<void>((resolve) => (made = resolve));
+    const secondEnded = new Promise<void>((resolve) => (ended = resolve));
+
+    it("keeps a directory when a test that started later ends", async ({ onTestFinished }) => {
+      // By now the other test has started, and the global hook means that one.
+      await new Promise((resolve) => setImmediate(resolve));
+      const dir = scratchDir("ralph-scratch-beside-", onTestFinished);
+      made();
+      await secondEnded;
+      expect(existsSync(dir)).toBe(true);
+    });
+
+    it("is the test that started later", async ({ onTestFinished }) => {
+      // Registered first, so it runs after any removal hooked on this test.
+      onTestFinished(() => ended());
+      await firstMadeIts;
+    });
+  });
 });
 
 describe("fileScratchDir", () => {
