@@ -121,7 +121,8 @@ git checkout --detach "origin/$RALPH_BASE_BRANCH"
 
 That detach is always safe for this role and it is what the supervisor checks
 after you: if the worktree is dirty or `HEAD` is not detached at
-`origin/$RALPH_BASE_BRANCH` when your iteration ends, it saves the diff, restores
+`origin/$RALPH_BASE_BRANCH` (or at an older commit of it, when the base moved
+while you worked) when your iteration ends, it saves the diff, restores
 the checkout and pushes a `role-invariant` notification. Uncommitted changes in
 your worktree are a fault of yours, not a handoff.
 

@@ -4680,7 +4680,10 @@ what a given role answers, and `--export <role>` the shell `ralph.sh` evals):
   all, and the project's env check is skipped with it.
 - **An invariant** on the worktree the role must leave behind. The triager's is
   `clean-detached`: nothing uncommitted, HEAD detached at the base branch. A
-  violation saves the diff against the base ref to
+  base that moved during the iteration is not a violation: every worktree shares
+  the remote-tracking ref, so another loop's fetch moves it, and a clean,
+  detached HEAD that is an ancestor of the base is moved forward quietly, with
+  no patch and no notification. A violation saves the diff against the base ref to
   `.ralph/logs/<role>-violation-<ts>-<pid>.patch` (so a commit the role should
   never have made is in it too), detaches before resetting so a branch it
   wrongly created is abandoned rather than rewritten, pushes a `role-invariant`

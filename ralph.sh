@@ -2481,6 +2481,15 @@ fi
 # worktree is a prompt bug, and the next loop to read this checkout would
 # inherit it.
 #
+# "At the base branch" means at the base or at an older one. The remote-tracking
+# ref is shared by every worktree of the clone, so another loop's fetch moves it
+# while this role is still working, and a role that did nothing wrong ends its
+# iteration behind it. Comparing for equality made about 150 such false reports
+# for one real violation (#628), which is how the real one goes unread. An
+# ancestor of the base holds nothing of the role's own, so HEAD is moved forward
+# without a word. An ancestry that cannot be read proves nothing, and counts as
+# the violation it always was.
+#
 # Repaired rather than fatal, and in this order: the diff is saved first, so
 # the restore can never be the thing that loses it; then the checkout is put
 # back; then a `role-invariant` notification says a role broke its own fence,
@@ -2488,7 +2497,7 @@ fi
 # would leave the stray edit exactly where it does the damage.
 role_invariant() {
   [ "$RALPH_ROLE_INVARIANT" = "clean-detached" ] || return 0
-  local dirty head base attached why patch pushed
+  local dirty head base attached behind why patch pushed
   dirty="$(git status --porcelain 2>/dev/null)"
   head="$(git rev-parse HEAD 2>/dev/null || true)"
   base="$(git rev-parse "$RALPH_BASE_REF" 2>/dev/null || true)"
@@ -2496,12 +2505,25 @@ role_invariant() {
   # read of the checkout's branch in this script uses, and it prints nothing
   # when HEAD is detached, which is the state this invariant wants.
   attached="$(git branch --show-current 2>/dev/null || true)"
+  behind=""
+  [ -n "$head" ] && [ -n "$base" ] && [ "$head" != "$base" ] &&
+    git merge-base --is-ancestor "$head" "$base" >/dev/null 2>&1 && behind=1
   why=""
   [ -n "$dirty" ] && why="left the worktree dirty"
   [ -n "$attached" ] && why="${why:+${why}; }left the checkout on ${attached}"
-  [ -z "$attached" ] && [ -n "$base" ] && [ "$head" != "$base" ] &&
+  [ -z "$attached" ] && [ -n "$base" ] && [ "$head" != "$base" ] && [ -z "$behind" ] &&
     why="${why:+${why}; }left HEAD at ${head:0:12} rather than ${RALPH_BASE_REF}"
-  [ -n "$why" ] || return 0
+  if [ -z "$why" ]; then
+    # A plain switch, never the reset and clean below: should the status read
+    # above have missed an edit, `git switch` keeps it or refuses, and never
+    # discards it. A refusal is no violation, and the next iteration's check
+    # tries again; it gets a line in the log, because most of these roles never
+    # move the checkout themselves and would go on reading old code.
+    if [ -n "$behind" ] && ! git switch --detach "$base" >/dev/null 2>&1; then
+      say "${LOOP_DISPLAY}: could not move the checkout forward to ${RALPH_BASE_REF}; it stays at ${head:0:12} until the next iteration ends."
+    fi
+    return 0
+  fi
 
   # The pid is in the name because the timestamp is whole seconds: two
   # violations inside one second would otherwise overwrite each other.
