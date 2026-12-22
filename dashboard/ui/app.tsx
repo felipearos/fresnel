@@ -143,6 +143,7 @@ import { isPlainClick, usePreloadHref } from "./in-app-link";
 import { CARD_LINK, LinkCard } from "./link-card";
 import { committedPath, screenOf, type Screen } from "./route-tree";
 import { setScreenProject } from "./screen-project";
+import { documentTitle, INTAKE_NOT_FOUND_TITLE, PAGE_TITLES, screenTitle } from "./screen-title";
 import { ModelUpdatesPanel } from "./model-updates";
 import { ProjectSleepBanner, ProjectSleepsContext, ProjectSleepToggle, type ProjectSleeps } from "./project-sleep";
 import { sleepState } from "./project-sleep-model";
@@ -474,16 +475,16 @@ function When({ iso, nowMs }: { iso: string; nowMs: number }) {
  * typed against: a page the route tree does not have fails the typecheck.
  */
 const PAGES = [
-  { id: "agents", title: "Agents", path: "/", to: "/p/$project/", icon: Bot },
-  { id: "notifications", title: "Notifications", path: "/notifications", to: "/p/$project/notifications", icon: Bell },
-  { id: "usage", title: "Usage", path: "/usage", to: "/p/$project/usage", icon: ChartColumn },
-  { id: "backlog", title: "Backlog", path: "/backlog", to: "/p/$project/backlog", icon: ListTodo },
-  { id: "ci", title: "CI health", path: "/ci", to: "/p/$project/ci", icon: HeartPulse },
-  { id: "learnings", title: "Learnings", path: "/learnings", to: "/p/$project/learnings", icon: Lightbulb },
-  { id: "evals", title: "Evals", path: "/evals", to: "/p/$project/evals", icon: FlaskConical },
-  { id: "ownership", title: "Ownership", path: "/ownership", to: "/p/$project/ownership", icon: UserRound },
-  { id: "reconciliation", title: "Reconciliation", path: "/reconciliation", to: "/p/$project/reconciliation", icon: Wrench },
-  { id: "labels", title: "Labels", path: "/labels", to: "/p/$project/labels", icon: Tag },
+  { id: "agents", title: PAGE_TITLES.agents, path: "/", to: "/p/$project/", icon: Bot },
+  { id: "notifications", title: PAGE_TITLES.notifications, path: "/notifications", to: "/p/$project/notifications", icon: Bell },
+  { id: "usage", title: PAGE_TITLES.usage, path: "/usage", to: "/p/$project/usage", icon: ChartColumn },
+  { id: "backlog", title: PAGE_TITLES.backlog, path: "/backlog", to: "/p/$project/backlog", icon: ListTodo },
+  { id: "ci", title: PAGE_TITLES.ci, path: "/ci", to: "/p/$project/ci", icon: HeartPulse },
+  { id: "learnings", title: PAGE_TITLES.learnings, path: "/learnings", to: "/p/$project/learnings", icon: Lightbulb },
+  { id: "evals", title: PAGE_TITLES.evals, path: "/evals", to: "/p/$project/evals", icon: FlaskConical },
+  { id: "ownership", title: PAGE_TITLES.ownership, path: "/ownership", to: "/p/$project/ownership", icon: UserRound },
+  { id: "reconciliation", title: PAGE_TITLES.reconciliation, path: "/reconciliation", to: "/p/$project/reconciliation", icon: Wrench },
+  { id: "labels", title: PAGE_TITLES.labels, path: "/labels", to: "/p/$project/labels", icon: Tag },
 ] as const;
 
 type Page = (typeof PAGES)[number]["id"];
@@ -1503,13 +1504,6 @@ function LoopDetail({
   const loopTasks = usageData?.tasks.filter((task) => task.loop === name) ?? [];
   const lastCommand = controlStatus?.commands[0] ?? null;
 
-  useEffect(() => {
-    document.title = `${name} · Ralph dashboard`;
-    return () => {
-      document.title = "Ralph dashboard";
-    };
-  }, [name]);
-
   const back = (
     <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" asChild>
       <Link to="/" navigate={navigate}>
@@ -2241,15 +2235,6 @@ function loopWorkTooltip(entry: DashboardLoop): string | null {
   return entry.issueTitle ? `${label} ${entry.issueTitle}` : label;
 }
 
-/** The header's title for a screen the project chrome draws (never the landing or intake, which draw no chrome). */
-function titleOf(screen: Screen): string {
-  if (screen.page === "loop") return screen.name;
-  if (screen.page === "states") return "States";
-  if (screen.page === "factory") return "All projects";
-  if (screen.page === "settings" || screen.page === "host-settings") return SETTINGS_PAGE.title;
-  return PAGES.find((page) => page.id === screen.page)?.title ?? "Agents";
-}
-
 const LAST_PROJECT_KEY = "ralph.dashboard.lastProject";
 
 /** The project used last, remembered in this browser; storage may be unavailable. */
@@ -2277,6 +2262,12 @@ function rememberProject(project: string): void {
  */
 export function App() {
   const { screen, project } = useScreen();
+  // The one place the browser title is set (#618). No cleanup: every screen
+  // has a title, so the next one replaces this.
+  const title = screen.page !== "intake" && isIntakeSurface() ? INTAKE_NOT_FOUND_TITLE : documentTitle(screen, project);
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
   // The intake page stands alone: no chrome, no project reads, and it records
   // no screen project, since nothing of the dashboard's acts under it.
   if (screen.page === "intake") return <Outlet />;
@@ -2576,12 +2567,12 @@ function ProjectApp({
               {/* The floor's sidebar is the rail alone, which collapsing would not change. */}
               {screen.page !== "factory" && <SidebarTrigger className="-ml-1" />}
               {screen.page === "factory" ? (
-                <h1 className="truncate text-sm font-medium">{titleOf(screen)}</h1>
+                <h1 className="truncate text-sm font-medium">{screenTitle(screen)}</h1>
               ) : settingsMode ? (
                 <SettingsCrumb screen={screen} project={project} />
               ) : (
                 <>
-                  <ProjectCrumb project={project} title={titleOf(screen)} rail={rail} go={go} />
+                  <ProjectCrumb project={project} title={screenTitle(screen)} rail={rail} go={go} />
                   <HealthPills loops={roster?.loops ?? null} onOpen={() => navigate("/")} />
                 </>
               )}

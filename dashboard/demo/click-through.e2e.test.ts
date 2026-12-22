@@ -719,6 +719,33 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     await expect.poll(() => fewer.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
   });
 
+  it("gives each page its own browser title, through links, back and forward (#618)", async () => {
+    const target = shared!.page;
+    const [project, other] = DEMO_PROJECT_IDS;
+    const titled = (title: string) => expect.poll(() => target.title(), { timeout: RENDER_TIMEOUT_MS }).toBe(title);
+    const backlog = `Backlog · ${project} · Ralph dashboard`;
+    await target.goto(`${origin}/p/${project}/backlog`);
+    await titled(backlog);
+    // From here on every move is in the app: no page load sets the title anew.
+    const pages = target.locator('[data-slot="sidebar"]');
+    await pages.locator(`a[href^="/p/${project}/loops/"]`).first().click();
+    const loop = decodeURIComponent(new URL(target.url()).pathname.split("/")[4] ?? "");
+    expect(loop).not.toBe("");
+    await titled(`${loop} · ${project} · Ralph dashboard`);
+    await pages.locator(`a[href="/p/${project}/usage"]`).first().click();
+    await titled(`Usage · ${project} · Ralph dashboard`);
+    await target.goBack();
+    await titled(`${loop} · ${project} · Ralph dashboard`);
+    await target.goBack();
+    await titled(backlog);
+    await target.goForward();
+    await titled(`${loop} · ${project} · Ralph dashboard`);
+    await target.getByRole("navigation", { name: "Projects" }).getByRole("link", { name: "All projects" }).click();
+    await titled("All projects · Ralph dashboard");
+    await target.goto(`${origin}/p/${other}/backlog`);
+    await titled(`Backlog · ${other} · Ralph dashboard`);
+  });
+
   it("resets the demo to a fresh world", async () => {
     const target = shared!.page;
     await target.goto(`${origin}/p/${DEMO_PROJECT_IDS[0]}/`);
