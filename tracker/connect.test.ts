@@ -82,18 +82,16 @@ describe("testing a tracker connection", () => {
   });
 
   it.each([
-    { kind: "linear" as const, stall: "no answer" as const, says: "Linear request was not answered within 1 seconds" },
-    { kind: "linear" as const, stall: "half a body" as const, says: "Linear request was not answered within 1 seconds" },
-    { kind: "jira" as const, stall: "no answer" as const, says: "Jira GET /rest/api/3/myself was not answered within 1 seconds" },
-    { kind: "jira" as const, stall: "half a body" as const, says: "Jira GET /rest/api/3/myself was not answered within 1 seconds" },
+    { kind: "linear" as const, stall: "no answer" as const, says: "Linear request was not answered within 30 seconds" },
+    { kind: "linear" as const, stall: "half a body" as const, says: "Linear request was not answered within 30 seconds" },
+    { kind: "jira" as const, stall: "no answer" as const, says: "Jira GET /rest/api/3/myself was not answered within 30 seconds" },
+    { kind: "jira" as const, stall: "half a body" as const, says: "Jira GET /rest/api/3/myself was not answered within 30 seconds" },
   ])("reports a $kind tracker that sends $stall as unreachable (#652)", async ({ kind, stall, says }) => {
     const server = await stallingServer(stall);
     try {
-      // The connect calls only speak https to the tracker; the origin is all this changes.
-      const local = ((url: string, init: RequestInit) => fetch(url.replace(/^https:\/\/[^/]+/, server.origin), init)) as unknown as typeof fetch;
       const request = kind === "linear" ? { kind, apiKey: "tok_secret" } : { kind, site: "example.atlassian.net", email: "a@b.c", apiToken: "tok_secret" };
       // The whole report, so nothing of the credential can be in it.
-      expect(await testConnection(request, local, 1_000)).toEqual({ ok: false, reason: "unreachable", message: `the tracker could not be reached: ${says}` });
+      expect(await testConnection(request, server.fetch)).toEqual({ ok: false, reason: "unreachable", message: `the tracker could not be reached: ${says}` });
       await server.dropped;
       expect(server.requests).toHaveLength(1);
     } finally {

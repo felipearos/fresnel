@@ -390,9 +390,9 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
         created.push(label);
       } catch (error) {
         // A throttle, a refused key, an outage (HTTP 5xx), a timeout (status 0)
-        // or a dropped connection says nothing about the label: reporting it as missing
-        // would turn a retryable failure into a permanent one. Only an answer
-        // Linear gave about the request itself is a refusal of the label.
+        // or a dropped connection says nothing about the label: reporting it as
+        // missing would turn a retryable failure into a permanent one. Only an
+        // answer Linear gave about the request itself is a refusal of the label.
         if (error instanceof TrackerUnavailableError || classifyLinearFailure(error) !== null) throw error;
         if (!(error instanceof LinearError) || error.status === 0 || error.status >= 500) throw error;
         missing.push(label);

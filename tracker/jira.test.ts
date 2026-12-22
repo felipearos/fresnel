@@ -368,13 +368,11 @@ describe("jira tracker", () => {
   it.each(["no answer", "half a body"] as const)("gives up on a request that gets %s, once and without the credential (#652)", async (stall) => {
     const server = await stallingServer(stall);
     try {
-      // The adapter only speaks https to its site; the origin is all this changes.
-      const local = ((url: string, init: RequestInit) => fetch(url.replace(`https://${SITE}`, server.origin), init)) as unknown as typeof fetch;
-      const tracker = jira(local, { email: "felipe@acme.test", apiToken: "jira_token_test", timeoutMs: 1_000 });
+      const tracker = jira(server.fetch, { email: "felipe@acme.test", apiToken: "jira_token_test", timeoutMs: 5_000 });
       // A read, because a read is what a throttle would retry.
       const error = await tracker.workflowStates!().catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(JiraError);
-      expect(error).toMatchObject({ message: "Jira GET /rest/api/3/project/OA/statuses was not answered within 1 seconds", status: 0 });
+      expect(error).toMatchObject({ message: "Jira GET /rest/api/3/project/OA/statuses was not answered within 5 seconds", status: 0 });
       expect(classifyJiraFailure(error)).toBeNull();
       for (const secret of ["felipe@acme.test", "jira_token_test", Buffer.from("felipe@acme.test:jira_token_test").toString("base64")]) {
         expect(String(error)).not.toContain(secret);

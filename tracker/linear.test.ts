@@ -579,11 +579,11 @@ describe("linear tracker", () => {
   it.each(["no answer", "half a body"] as const)("gives up on a request that gets %s, once and without the key (#652)", async (stall) => {
     const server = await stallingServer(stall);
     try {
-      const linear = createLinearTracker({ team: "AND", workspace: "acme", scopeLabel: null, states: { claimed: "In Progress", done: "Done" }, apiKey: "lin_api_test", endpoint: `${server.origin}/graphql`, timeoutMs: 1_000 });
+      const linear = createLinearTracker({ team: "AND", workspace: "acme", scopeLabel: null, states: { claimed: "In Progress", done: "Done" }, apiKey: "lin_api_test", fetch: server.fetch });
       // A read, because a read is what a throttle would retry.
       const error = await linear.openIssues().catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(LinearError);
-      expect(error).toMatchObject({ message: "Linear request was not answered within 1 seconds", status: 0, code: "TIMEOUT" });
+      expect(error).toMatchObject({ message: "Linear request was not answered within 30 seconds", status: 0, code: "TIMEOUT" });
       expect(classifyLinearFailure(error)).toBeNull();
       expect(String(error)).not.toContain("lin_api_test");
       await server.dropped;
@@ -600,7 +600,7 @@ describe("linear tracker", () => {
         ? new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)))
         : emulated.fetch(url, init)) as unknown as typeof fetch;
     const linear = createLinearTracker({ team: "AND", workspace: "acme", scopeLabel: null, states: { claimed: "In Progress", done: "Done" }, apiKey: "lin_api_test", fetch: stalling, timeoutMs: 250 });
-    await expect(linear.ensureLabels(["acme-new"])).rejects.toMatchObject({ name: "LinearError", code: "TIMEOUT" });
+    await expect(linear.ensureLabels(["acme-new"])).rejects.toMatchObject({ message: "Linear request was not answered within 0.25 seconds", code: "TIMEOUT" });
   });
 });
 

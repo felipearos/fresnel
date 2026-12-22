@@ -79,10 +79,9 @@ async function connectLinear(request: Extract<ConnectRequest, { kind: "linear" }
     named: teams(filter: { key: { eq: $team } }) @include(if: $named) { nodes { states { nodes { name } } } }
     issueLabels(first: 250, filter: { or: [{ team: { key: { eq: $team } } }, { team: { null: true } }] }) @include(if: $named) { nodes { name } }
   }`;
-  let response: Response;
-  let body: unknown;
+  let answered: { status: number; body: unknown };
   try {
-    ({ response, body } = await withRequestTimeout(
+    answered = await withRequestTimeout(
       async (signal) => {
         const response = await doFetch(LINEAR_ENDPOINT, {
           method: "POST",
@@ -90,20 +89,20 @@ async function connectLinear(request: Extract<ConnectRequest, { kind: "linear" }
           body: JSON.stringify({ query: query.replace(/\s+/g, " "), variables: { team: request.team ?? "", named: request.team !== undefined } }),
           signal,
         });
-        const body: unknown = await response.json().catch((error: unknown) => {
+        const body = await response.json().catch((error: unknown) => {
           // A body that is not JSON is reported by its status below; one that never ended is not an answer.
           if (signal.aborted) throw error;
           return {};
         });
-        return { response, body };
+        return { status: response.status, body };
       },
       (limitSeconds) => new Error(`Linear request was not answered within ${limitSeconds} seconds`),
       timeoutMs,
-    ));
+    );
   } catch (error) {
     return unreachable(error);
   }
-  const answer = body as {
+  const answer = answered.body as {
     data?: {
       viewer: { displayName: string; organization: { urlKey: string } };
       teams: { nodes: ConnectOption[] };
@@ -112,11 +111,11 @@ async function connectLinear(request: Extract<ConnectRequest, { kind: "linear" }
     };
     errors?: { message: string; extensions?: { code?: string } }[];
   };
-  if (response.status === 401 || answer.errors?.[0]?.extensions?.code === "AUTHENTICATION_ERROR") {
+  if (answered.status === 401 || answer.errors?.[0]?.extensions?.code === "AUTHENTICATION_ERROR") {
     return { ok: false, reason: "refused", message: "Linear refused the API key" };
   }
   if (answer.data === undefined || answer.errors !== undefined) {
-    return { ok: false, reason: "unreachable", message: `Linear answered HTTP ${response.status}: ${answer.errors?.map((e) => e.message).join("; ") ?? "no data"}` };
+    return { ok: false, reason: "unreachable", message: `Linear answered HTTP ${answered.status}: ${answer.errors?.map((e) => e.message).join("; ") ?? "no data"}` };
   }
   const { data } = answer;
   const report: ConnectReport = {
