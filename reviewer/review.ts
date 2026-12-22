@@ -247,7 +247,7 @@ function attempt(options: {
       if (settled) return;
       settled = true;
       clearTimeout(leash);
-      // A spent usage window, remembered for an hour like the executor's
+      // A spent usage window, remembered until it resets like the executor's
       // (`runners/runner-limit.ts`), so the next pull request skips this
       // reviewer instead of rediscovering it.
       if (code !== 0) {
