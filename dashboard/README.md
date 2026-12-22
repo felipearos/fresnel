@@ -2724,7 +2724,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   agree. `trailingSlash: "preserve"` keeps `/p/x` and `/p/x/` as typed. The
   pages are injected so `route-tree.test.ts` builds the real tree in node;
   `router.tsx` passes the real ones and registers the router's type. The
-  project chrome is keyed by project id, so a switch rebuilds the screen.
+  project chrome is keyed by project id, so a switch rebuilds the screen, and
+  the loop page's body by loop name, so no pending command, answer or log line
+  of one loop shows on another's page (`ui/loop-page-key.test.ts` pins it).
 - `ui/panel-link.tsx` — a ticket or PR number that opens in the side panel,
   with the right-click menu; `PanelOpenerContext` is provided by the project shell.
 - `ui/in-app-link.tsx` — an anchor the router follows in place, for the
