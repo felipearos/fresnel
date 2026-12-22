@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { FormSection } from "./form-section";
-import { LocalOnlyNote, useCommand } from "./command";
+import { AnswerLine, LocalOnlyNote, useCommand } from "./command";
 import { plainNotice } from "./command-model";
 import { useFormDraft } from "./form-draft";
 import { browserTimeZone, hostTimeZoneFields, isKnownTimeZone, sameZone, timeZoneOptions, wantedZone, zoneClock, type TimeZoneForm } from "./host-settings-model";
@@ -152,9 +152,9 @@ function TimeZoneSection() {
                 </Button>
               </DisabledTip>
               {outcome?.kind === "notice" && (
-                <span className={cn("text-xs", outcome.notice.tone !== "bad" ? "text-muted-foreground" : TONE_TEXT.bad)}>{outcome.notice.text}</span>
+                <AnswerLine className={cn("text-xs", outcome.notice.tone !== "bad" ? "text-muted-foreground" : TONE_TEXT.bad)}>{outcome.notice.text}</AnswerLine>
               )}
-              {outcome?.kind === "refused" && <span className={cn("text-xs", TONE_TEXT.bad)}>{plainNotice(outcome.error)}</span>}
+              {outcome?.kind === "refused" && <AnswerLine className={cn("text-xs", TONE_TEXT.bad)}>{plainNotice(outcome.error)}</AnswerLine>}
             </div>
             {/* The model's problems, in its words; held back while the field is empty, which Save already refuses. */}
             {pick !== "" && state.problems.length > 0 && <p id={problemId} className={cn("text-xs", TONE_TEXT.warn)}>{state.problems.join(" ")}</p>}

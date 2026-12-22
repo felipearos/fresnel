@@ -16,7 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { EvalInboxRowView, EvalInboxWriteResult, EvalsView } from "../contracts";
-import { CommandNotice, useCommand } from "./command";
+import { AnswerLine, CommandNotice, useCommand } from "./command";
 import { inboxCost } from "./evals-model";
 import { evalsScreen } from "./evals-screen-model";
 import { Quiet } from "./label";
@@ -119,7 +119,7 @@ function InboxRow({ row, history, onChanged, onOpenRun }: { row: EvalInboxRowVie
           <StartAction row={row} onChanged={onChanged} onNotice={setNotice} onOpenRun={onOpenRun} />
           <DismissAction row={row} onChanged={onChanged} onNotice={setNotice} />
         </div>
-        {notice !== null && <div className="mt-1 text-right text-xs">{notice}</div>}
+        {notice !== null && <AnswerLine className="mt-1 text-right text-xs">{notice}</AnswerLine>}
       </TableCell>
     </TableRow>
   );

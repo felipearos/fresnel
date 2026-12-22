@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { EvalInboxWriteResult, EvalSetView, EvalsView, EvalStartResult } from "../contracts";
-import { CommandNotice, useCommand } from "./command";
+import { AnswerLine, CommandNotice, useCommand } from "./command";
 import {
   armProblems,
   buildPlan,
@@ -272,7 +272,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
       <Card className="gap-2 py-3 shadow-none">
         <CardContent className="flex flex-wrap items-center gap-3 px-5">
           <Button size="sm" variant="outline" onClick={() => setOpen(true)}><Plus /> New run</Button>
-          {notice !== null && <div className="text-xs">{notice}</div>}
+          {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
         </CardContent>
       </Card>
     );
@@ -466,7 +466,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
             <p className="text-[11px] text-muted-foreground">Trials wait for the live loops' host lease and a Claude window under the usage guard; the range runs to every repeat.</p>
           </div>
         </Tip>
-        {notice !== null && <div className="text-xs">{notice}</div>}
+        {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
         <div className="flex flex-wrap items-center gap-3">
           <DisabledTip why={start.why ?? blocker} disabled={!ready || start.disabled || start.pending}>
             <Button size="sm" disabled={!ready || start.disabled || start.pending} onClick={() => void submit()}>

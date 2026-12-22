@@ -22,8 +22,8 @@ import {
   type RepairLabels,
   type Tone,
 } from "./doctor-model";
-import { CommandNotice, send, useCommandAvailability } from "./command";
-import type { CommandError } from "./command-model";
+import { AnswerLine, CommandNotice, send, useCommandAvailability } from "./command";
+import { noticeText, type CommandError } from "./command-model";
 import { readAnswer, settleResult } from "./form-draft-session";
 import { Tip } from "./tip";
 
@@ -48,6 +48,8 @@ interface Request {
   confirm?: boolean;
 }
 
+const FAILED_BOX = "rounded-md border border-status-bad/40 px-3 py-2 text-xs text-status-bad";
+
 /**
  * Fix: one panel per enabled plugin that has a doctor, naming which of its
  * checks failed and offering the repair that fits each. Absent entirely when
@@ -67,7 +69,8 @@ interface Request {
 export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonly string[] | null }) {
   const [view, setView] = useState<DoctorView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<CommandError | null>(null);
+  // `unasked`: from the diagnosis the page runs by itself, which answers no press.
+  const [failed, setFailed] = useState<{ error: CommandError; unasked: boolean } | null>(null);
   // Which plugin the newest steps belong to: a diagnosis carries none.
   const [stepsOf, setStepsOf] = useState<string | null>(null);
   const labels = useRef<RepairLabels>(new Map());
@@ -75,9 +78,9 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
   const presence = doctorPresence(plugins, !disabled);
 
   const ask = useCallback(
-    async (request: Request, key: string) => {
+    async (request: Request, key: string, unasked = false) => {
       setBusy(key);
-      setError(null);
+      setFailed(null);
       try {
         const result = await send<DoctorView>("/api/doctor", { loop, ...request });
         // A server without the doctor mounted (the preview's) has no panel to show.
@@ -88,7 +91,7 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
         const settled = settleResult(result, readAnswer<DoctorView>);
         if (settled === null) return null;
         if (!settled.ok) {
-          setError(settled.error);
+          setFailed({ error: settled.error, unasked });
           return null;
         }
         const body = settled.answer;
@@ -110,12 +113,12 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
     if (disabled || asked.current === loop) return;
     asked.current = loop;
     setView(null);
-    void ask({ action: "diagnose" }, "diagnose");
+    void ask({ action: "diagnose" }, "diagnose", true);
   }, [loop, ask, disabled]);
 
   if (presence.kind === "hidden") return null;
   if (presence.kind === "remote") return <RemoteFix plugins={presence.plugins} />;
-  if (view === null && error === null) {
+  if (view === null && failed === null) {
     // Only while the first diagnosis is in flight: a server without the doctor
     // (404/405) answers with nothing to show, and the line must go with it.
     return presence.placeholder === null || busy !== "diagnose" ? null : (
@@ -129,11 +132,13 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
 
   return (
     <div className="space-y-4">
-      {error !== null && (
-        <div className="rounded-md border border-status-bad/40 px-3 py-2 text-xs text-status-bad">
-          Fix: <CommandNotice error={error} />
-        </div>
-      )}
+      {failed !== null && (failed.unasked ? (
+        <div className={FAILED_BOX}>Fix: {noticeText(failed.error)}</div>
+      ) : (
+        <AnswerLine className={FAILED_BOX}>
+          Fix: <CommandNotice error={failed.error} />
+        </AnswerLine>
+      ))}
       {view?.problem != null && (
         <p className="rounded-md border border-status-warn/40 px-3 py-2 text-xs text-status-warn">
           The plugin doctor could not be read: {view.problem}
