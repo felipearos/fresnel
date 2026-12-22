@@ -10,7 +10,10 @@ import { basename, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { fileScratchDir, scratchDir } from "./test-scratch";
+import { subprocessSuite } from "./test-timeouts";
 import { RUN_ROOT_PREFIX, removeScratchDir } from "./test-tmp";
+
+subprocessSuite("runs a bash child that writes into a scratch directory");
 
 const seen: string[] = [];
 

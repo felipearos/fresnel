@@ -9,7 +9,10 @@ import { STOP_SIGILS } from "../loop/phase";
 import { ROLES, SIGILS, roleDescriptor } from "./roles";
 import { parseProjectConfig, shellQuote } from "../loop/project-config";
 import { secretValuesFrom } from "../runners/runner-failure";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { exportLines, roleBehaviour, secretsFor } from "./role-behaviour";
+
+subprocessSuite("runs the role-behaviour CLI under bun, and its export lines under bash");
 
 const HARNESS = dirname(__dirname);
 

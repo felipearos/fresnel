@@ -32,8 +32,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { diffGuardProblems, resolveConfig, revertSignature } from "../executor-guard/diff-guard";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 import { probeRevert, scratchBranch, type Git } from "./revert";
+
+subprocessSuite("runs real git reverts in a scratch repository");
 
 const dirs: string[] = [];
 afterEach(() => {

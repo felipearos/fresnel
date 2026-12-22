@@ -25,6 +25,9 @@ const REPO_ROOT = join(__dirname, "..");
 
 subprocessSuite("runs chat turns through real child processes");
 
+/** Near the 25 s a poll left hanging takes, far from the instant a woken one does: a busy host fits between (#774). */
+const HUNG_POLL_MS = 20_000;
+
 const scratch: string[] = [];
 const sessions: ChatSessions[] = [];
 
@@ -714,7 +717,7 @@ describe("nothing accumulates unwatched", () => {
     // Woken at once and told the chat is gone — a 404 on the route — rather
     // than left hanging for the full 25 seconds first.
     await expect(hanging).rejects.toThrow(/no chat/);
-    expect(Date.now() - began).toBeLessThan(1_000);
+    expect(Date.now() - began).toBeLessThan(HUNG_POLL_MS);
     expect(() => chats.view(stale.id)).toThrow(/no chat/);
     expect(chats.view(fresh.id).status).toBe("idle");
   });
@@ -728,7 +731,7 @@ describe("nothing accumulates unwatched", () => {
     // A 25-second timer per disconnected client is what this prevents.
     const began = Date.now();
     await chats.waitSince(started.id, 0, 25_000, aborted);
-    expect(Date.now() - began).toBeLessThan(1_000);
+    expect(Date.now() - began).toBeLessThan(HUNG_POLL_MS);
   });
 });
 
