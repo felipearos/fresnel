@@ -43,7 +43,10 @@
  *   - the host gets a gap of RALPH_HOST_LEASE_SPACING_SECONDS between one
  *     lease ending and the next starting, so leases cannot run back to back;
  *   - FIFO order: the first request queued is the first served. Nobody races
- *     for it by retrying, because a refused request is not a queue place.
+ *     for it by retrying, because a refused request is not a queue place;
+ *   - a drain waits RALPH_HOST_LEASE_TURN_DRAIN_SECONDS for the other loops'
+ *     turns. Past it the request yields (#650): the held loops go, and it goes
+ *     to the back of the queue for one spacing before it drains again.
  *
  * Every wait is bounded (queue, drain, grant), and a holder whose supervisor
  * died is cleared on the next read, so a crash never wedges the other loops.
@@ -99,6 +102,8 @@ export interface Waiter extends Party {
   ticket: number;
   command: string;
   queuedAt: string;
+  /** Set on a request whose drain yielded (#650): it is not promoted before this. */
+  notBefore?: string;
 }
 
 export interface Holder extends Waiter {
@@ -165,6 +170,8 @@ export const emptyStore = (): HostLeaseStore => ({
 export interface Policy {
   grantSeconds: number;
   drainSeconds: number;
+  /** The part of `drainSeconds` a drain may spend on other loops' turns before it yields (#650). */
+  turnDrainSeconds: number;
   queueSeconds: number;
   perTicket: number;
   asksPerTicket: number;
@@ -179,6 +186,7 @@ export interface Policy {
 const KNOBS: Array<[keyof Policy, string, number]> = [
   ["grantSeconds", "RALPH_HOST_LEASE_SECONDS", 3600],
   ["drainSeconds", "RALPH_HOST_LEASE_DRAIN_SECONDS", 5400],
+  ["turnDrainSeconds", "RALPH_HOST_LEASE_TURN_DRAIN_SECONDS", 1200],
   ["queueSeconds", "RALPH_HOST_LEASE_QUEUE_SECONDS", 10800],
   ["perTicket", "RALPH_HOST_LEASE_PER_TICKET", 2],
   ["asksPerTicket", "RALPH_HOST_LEASE_ASKS_PER_TICKET", 3],
@@ -198,7 +206,7 @@ export function parsePolicy(env: Record<string, string | undefined>): Policy {
     policy[key] = value;
   }
   // A zero here would switch a limit off rather than tighten it.
-  for (const key of ["perTicket", "asksPerTicket", "queueMax", "pollSeconds", "idleReads", "grantSeconds", "drainSeconds", "queueSeconds"] as const) {
+  for (const key of ["perTicket", "asksPerTicket", "queueMax", "pollSeconds", "idleReads", "grantSeconds", "drainSeconds", "turnDrainSeconds", "queueSeconds"] as const) {
     if (policy[key] === 0) throw new Error(`${KNOBS.find(([k]) => k === key)![1]} must be positive`);
   }
   return policy;
@@ -360,20 +368,40 @@ export function admit(
 }
 
 /**
- * Promote the head of the queue to a draining holder, if it is `run` and the
- * host is free and past its spacing. Returns true when `run` now holds it.
+ * Promote the first request in the queue that may drain to a draining holder,
+ * if it is `run` and the host is free and past its spacing. One that yielded is
+ * passed over until its wait is up, so it blocks nobody behind it (#650).
+ * Returns true when `run` now holds the host.
  */
 export function promote(store: HostLeaseStore, run: string, policy: Policy, now: number): boolean {
   if (store.holder !== null) return store.holder.run === run;
-  const head = store.queue[0];
-  if (head?.run !== run) return false;
+  const next = store.queue.find((waiter) => waiter.notBefore === undefined || Date.parse(waiter.notBefore) <= now);
+  if (next?.run !== run) return false;
   if (since(store.lastReleasedAt, now) < policy.spacingSeconds) return false;
-  store.queue.shift();
+  store.queue = store.queue.filter((waiter) => waiter !== next);
+  const { notBefore: _served, ...waiter } = next;
   store.holder = {
-    ...head, state: "draining", since: iso(now),
+    ...waiter, state: "draining", since: iso(now),
     drainDeadline: iso(now + policy.drainSeconds * 1000), expiresAt: null,
   };
   return true;
+}
+
+/**
+ * Put the draining holder `run` back in the queue, to drain again after
+ * `spacingSeconds` (#650). It keeps its `queuedAt` and costs the ticket no ask.
+ * `lastReleasedAt` stays as it was: no lease was granted, so there is none to
+ * space the next request from. Returns when it may drain again, or null when
+ * `run` is not draining.
+ */
+export function yieldDrain(store: HostLeaseStore, run: string, policy: Policy, now: number): string | null {
+  const holder = store.holder;
+  if (holder?.run !== run || holder.state !== "draining") return null;
+  const { loop, pid, host, ticket, command, queuedAt } = holder;
+  const notBefore = iso(now + policy.spacingSeconds * 1000);
+  store.holder = null;
+  store.queue.push({ run, loop, pid, host, ticket, command, queuedAt, notBefore });
+  return notBefore;
 }
 
 /** Other supervisors still inside a model turn. */
@@ -668,7 +696,12 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
       const view = await withStore(path, (store) => {
         prune(store, now, deps.alive).forEach((line) => log(`cleared ${line}`));
         const holds = promote(store, party.run, policy, now);
-        return { holds, holder: store.holder, others: othersInTurn(store, party.run), place: store.queue.findIndex((w) => w.run === party.run) };
+        const place = store.queue.findIndex((w) => w.run === party.run);
+        const notBefore = store.queue[place]?.notBefore;
+        return {
+          holds, holder: store.holder, others: othersInTurn(store, party.run), place,
+          retryAt: notBefore !== undefined && Date.parse(notBefore) > now ? notBefore : null,
+        };
       });
       if (!view.holds) {
         if (view.place < 0) {
@@ -679,13 +712,39 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
         }
         if ((now - queuedAt) / 1000 >= policy.queueSeconds) {
           await withStore(path, (store) => releaseRun(store, party.run, deps.now()));
-          return result("queue-timeout", `waited ${policy.queueSeconds}s in the queue behind ${view.holder ? `${view.holder.loop} (#${view.holder.ticket})` : "the spacing between leases"}`);
+          const behind = view.holder ? `${view.holder.loop} (#${view.holder.ticket})`
+            : view.retryAt ? "another loop's long turn" : "the spacing between leases";
+          return result("queue-timeout", `waited ${policy.queueSeconds}s in the queue behind ${behind}`);
         }
-        log(`place ${view.place + 1} in the queue${view.holder ? `; ${view.holder.loop} holds the host for #${view.holder.ticket}` : "; the host is spacing leases"}`);
+        log(`place ${view.place + 1} in the queue${view.holder ? `; ${view.holder.loop} holds the host for #${view.holder.ticket}`
+          : view.retryAt ? `; it yielded to a long turn and drains again after ${view.retryAt}` : "; the host is spacing leases"}`);
         await deps.sleep(policy.pollSeconds * 1000);
         continue;
       }
       drainingSince ??= now;
+      const turns = view.others.map((turn) => turn.loop).join(", ");
+      // Its own, shorter deadline (#650): most turns end within minutes, so one
+      // that outlasts this is unusual and nothing says how much longer it runs.
+      // Read before the whole drain's, so a poll that wakes past both yields.
+      if (view.others.length > 0 && (now - drainingSince) / 1000 >= policy.turnDrainSeconds) {
+        const retryAt = await withStore(path, (store) => yieldDrain(store, party.run, policy, deps.now()));
+        await unfence();
+        if (retryAt === null) return result("refused", "the lease was cleared while it drained");
+        // Read here too: with no spacing the next pass drains again at once,
+        // and would never reach the queue's own check above.
+        if ((now - queuedAt) / 1000 >= policy.queueSeconds) {
+          await withStore(path, (store) => releaseRun(store, party.run, deps.now()));
+          return result("queue-timeout", `waited ${policy.queueSeconds}s in the queue behind another loop's long turn (${turns})`);
+        }
+        fenced = deps.fence ? null : false;
+        drainingSince = null;
+        idleStreak = 0;
+        log(`yielded: ${turns} still inside a turn after ${policy.turnDrainSeconds}s; the other loops are released, and this request drains again after ${retryAt}`);
+        // A whole poll even when the spacing is 0, so the held loops get their
+        // turn before this request can hold them again.
+        await deps.sleep(policy.pollSeconds * 1000);
+        continue;
+      }
       if ((now - drainingSince) / 1000 >= policy.drainSeconds) {
         await withStore(path, (store) => releaseRun(store, party.run, deps.now()));
         await unfence();
@@ -693,7 +752,7 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
       }
       if (view.others.length > 0) {
         idleStreak = 0;
-        log(`draining: ${view.others.map((turn) => turn.loop).join(", ")} still inside a turn; they start no new one`);
+        log(`draining: ${turns} still inside a turn; they start no new one`);
         await deps.sleep(policy.pollSeconds * 1000);
         continue;
       }
