@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { copyText } from "@/copy-text";
 import { cn } from "@/lib/utils";
+import { toast } from "@/toast";
 import { CheckIcon, CopyIcon, XIcon } from "lucide-react";
 import type { ComponentProps, HTMLAttributes } from "react";
 import { memo, useEffect, useState } from "react";
@@ -85,8 +86,13 @@ export function CopyButton({ text, label = "Copy", className }: { text: string; 
       aria-label={said}
       title={said}
       className={cn("size-6 text-muted-foreground hover:text-foreground", className)}
-      // A page served over plain http on a LAN name has no clipboard; the button then says the copy failed.
-      onClick={() => void copyText(text).then(setCopied)}
+      onClick={() =>
+        void copyText(text).then((ok) => {
+          setCopied(ok);
+          // An icon alone does not say what went wrong, and a title shows only on hover.
+          if (!ok) toast({ tone: "error", title: "Copy failed", key: "message-copy" });
+        })
+      }
     >
       {copied === null ? (
         <CopyIcon className="size-3.5" />

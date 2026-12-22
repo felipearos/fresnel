@@ -12,7 +12,7 @@
  * page is open. Local only, like the routes. Every decision is in
  * `automations-model.ts`; this file only draws.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CalendarClock,
   CircleAlert,
@@ -235,6 +235,12 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
 function TimerBanner({ command }: { command: string }) {
   // null: nothing to say; false: the copy failed.
   const [copied, setCopied] = useState<boolean | null>(null);
+  // "Copied" stays; a failure fades, so a second failed click says so again.
+  useEffect(() => {
+    if (copied !== false) return;
+    const timer = setTimeout(() => setCopied(null), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-md border border-status-warn/40 bg-status-warn/5 px-3 py-2 text-sm">
       <CircleAlert className="size-4 shrink-0 text-status-warn" />
