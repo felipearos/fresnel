@@ -14,7 +14,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { report } from "./clerk-metrics";
 import { CLERK_DEFAULTS, type ClerkRules } from "../loop/project-config";
 import { readOnly } from "./confirm";
-import { INTAKE_WORKFLOW, SITE, fakeJira, fakeSlack, type FakeIssue, type FakeJira, type FakeSlack, APP_LABELS } from "./fakes";
+import { INTAKE_WORKFLOW, SITE, fakeJira, fakeSlack, type FakeFailure, type FakeIssue, type FakeJira, type FakeSlack, APP_LABELS } from "./fakes";
 import { jiraClient } from "./jira";
 import { liveThreads } from "./live";
 import { appendEvent, readEvents, type ClosedEvent, type MetricsEvent } from "./metrics";
@@ -404,6 +404,85 @@ describe("the resolved reply in the report's thread", () => {
     expect(r.replies()).toEqual([{ thread: AGENT_REPORT, text: resolvedReply("OAI-7") }]);
     expect(r.store().outcomes?.replies).toEqual({});
   });
+
+  describe("with three replies owed", () => {
+    const THIRD_REPORT = "1760961780.000000";
+    const KEYS = ["OAI-7", "OAI-9", "OAI-11"];
+    const told = (key: string, thread: string): string => `${key}: told report ${thread} in its thread that it is resolved`;
+
+    /** OAI-7's is the oldest, so it is tried first. */
+    async function owed() {
+      const r = await withSlack({});
+      r.slack.post({ ts: THIRD_REPORT, user: "U0ANA", text: "El calendario no carga" });
+      await withClerkStore(r.storePath, CHANNEL, (store) => {
+        store.outcomes = {
+          recorded: {},
+          watched: {},
+          replies: {
+            "OAI-7": { report: AGENT_REPORT, since: ago(3) },
+            "OAI-9": { report: PERSON_REPORT, since: ago(2) },
+            "OAI-11": { report: THIRD_REPORT, since: ago(1) },
+          },
+        };
+      });
+      return { ...r, queued: () => Object.keys(r.store().outcomes?.replies ?? {}) };
+    }
+
+    it("drops the one whose report was deleted, posts the others in the same scan, and never tries it again (#772)", async () => {
+      const r = await owed();
+      r.slack.remove(AGENT_REPORT);
+      expect(await scanOutcomes(r.live())).toEqual([
+        `OAI-7: report ${AGENT_REPORT}'s message was deleted, so its resolved reply is dropped`,
+        told("OAI-9", PERSON_REPORT),
+        told("OAI-11", THIRD_REPORT),
+      ]);
+      expect(r.replies()).toEqual([
+        { thread: PERSON_REPORT, text: resolvedReply("OAI-9") },
+        { thread: THIRD_REPORT, text: resolvedReply("OAI-11") },
+      ]);
+      expect(r.queued()).toEqual([]);
+
+      const calls = r.slack.calls.length;
+      expect(await scanOutcomes(r.live())).toEqual([]);
+      expect(r.slack.calls).toHaveLength(calls);
+    });
+
+    // Both of a reply's calls: the read of its thread, and the post.
+    const METHODS = ["conversations.replies", "chat.postMessage"];
+
+    it.each(METHODS)("keeps one that fails with a 503 on %s queued, and still posts the others", async (method) => {
+      const r = await owed();
+      r.slack.fail(method, { status: 503 });
+      const notes = await scanOutcomes(r.live());
+      expect(notes).toHaveLength(3);
+      expect(notes[0]).toMatch(/^OAI-7: .* could not be posted: .*; tried again at the next poll$/);
+      expect(notes.slice(1)).toEqual([told("OAI-9", PERSON_REPORT), told("OAI-11", THIRD_REPORT)]);
+      expect(r.queued()).toEqual(["OAI-7"]);
+
+      expect(await scanOutcomes(r.live())).toEqual([told("OAI-7", AGENT_REPORT)]);
+      expect(r.queued()).toEqual([]);
+    });
+
+    const ENDS_ROUND: [string, FakeFailure][] = [
+      ["a rate limit", { status: 429, retryAfter: "30" }],
+      ["a denial", { error: "not_in_channel" }],
+    ];
+    it.each(ENDS_ROUND.flatMap(([name, failure]) => METHODS.map((method) => [name, method, failure] as const)))(
+      "tries nothing else after %s on %s, and keeps all three queued",
+      async (_, method, failure) => {
+        const r = await owed();
+        r.slack.fail(method, failure);
+        const notes = await scanOutcomes(r.live());
+        expect(notes).toHaveLength(1);
+        expect(notes[0]).toMatch(/^OAI-7: .* could not be posted: /);
+        // The failed call is the last one made, and all were for the first report.
+        expect(r.slack.calls.at(-1)!.method).toBe(method);
+        expect(r.slack.calls.map((call) => call.params.ts ?? call.params.thread_ts)).toEqual(method === "chat.postMessage" ? [AGENT_REPORT, AGENT_REPORT] : [AGENT_REPORT]);
+        expect(r.queued()).toEqual(KEYS);
+      },
+    );
+  });
+
   describe("waits for the work to be merged", () => {
     const pull = (over: Partial<PullRef> = {}): PullRef => ({
       repo: "example-org/acme-pwa",
