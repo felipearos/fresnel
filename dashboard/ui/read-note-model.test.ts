@@ -26,6 +26,11 @@ describe("readNote", () => {
     expect(readNote(failed({ data: { n: 1 }, at: AT }), time)).toBe("Stale since 12:00; the latest read failed: adapter down");
   });
 
+  it("says so when the machine, not the page, can no longer read the data (#622)", () => {
+    const unread = failed({ data: { n: 1 }, at: AT, pushed: true, status: null, answered: true, message: "the machine could not read it: HTTP 500" });
+    expect(readNote(unread, time)).toBe("Data from 12:00; the latest read failed: the machine could not read it: HTTP 500");
+  });
+
   it("leaves the time out when the error does not carry one", () => {
     expect(readNote(failed({ data: { n: 1 } }), time)).toBe("Stale; the latest read failed: adapter down");
   });

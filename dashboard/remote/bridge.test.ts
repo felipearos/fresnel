@@ -9,6 +9,7 @@
  * reads and when, which rows it writes, and what its heartbeat reports.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -111,6 +112,8 @@ function machine(over: { evalsExec?: Executor } = {}) {
     needs: [] as ProjectHealthView["needs"],
     cost: 1.5,
     down: null as "refused" | "5xx" | null,
+    /** Local path → what answers it instead of the handler; a factory that throws is a fetch that failed. */
+    fail: new Map<string, () => Response>(),
     calls: [] as { at: number; path: string }[],
     /** Runs as each local read reaches the server, before it answers. */
     onCall: null as ((path: string) => void) | null,
@@ -165,6 +168,8 @@ function machine(over: { evalsExec?: Executor } = {}) {
     local.onCall?.(`${parsed.pathname}${parsed.search}`);
     if (local.down === "refused") throw new TypeError("Unable to connect. Is the computer able to access the url?");
     if (local.down === "5xx") return new Response("upstream gone", { status: 502 });
+    const failure = local.fail.get(`${parsed.pathname}${parsed.search}`);
+    if (failure) return failure();
     const response = await handler(new Request(url));
     const held = local.hold?.(`${parsed.pathname}${parsed.search}`);
     if (held) await held;
@@ -543,6 +548,29 @@ describe("a heartbeat beside a slow read (#621)", () => {
     expect(await usage(r)).toEqual({ version: 1, cost: 99 });
   });
 
+  it("writes a key again when an older epoch's write landed after the lease was regained", async () => {
+    const r = await rig();
+    await r.run(0);
+    r.m.local.cost = 99;
+    r.bridge.markHot("fixture", "viewer");
+    const write = holdOne(r.link, SQL.push);
+    const tick = r.bridge.tick();
+    await write.reached;
+    await r.store.lease(600, "bridge-b");
+    await pass(r, 20);
+    await r.store.lease(-1, "bridge-b");
+    await pass(r, 15);
+    expect(r.bridge.state().leased).toBe(true);
+
+    // Back to the body the store held when it was loaded, before the held write lands.
+    r.m.local.cost = 1.5;
+    write.free();
+    await tick;
+    expect((await usage(r)).cost).toBe(99);
+    await pass(r, 1);
+    expect(await usage(r)).toEqual({ version: 3, cost: 1.5 });
+  });
+
   it("backs its beats off while the store is down during the read, then pushes everything afresh", async () => {
     const { r, answer } = await reading();
     r.link.down = true;
@@ -778,6 +806,188 @@ describe("snapshots", () => {
     expect(r.logs.filter((line) => line.includes("rejected fixture usage"))).toHaveLength(1);
     expect(r.link.queries.filter((query) => query.text === SQL.push).length).toBe(attempts);
     expect(r.bridge.state().connected).toBe(true);
+  });
+});
+
+describe("a key that can no longer be read (#622)", () => {
+  const USAGE = "/api/p/fixture/usage";
+  const SECRET = "sk-leak-622-marker";
+  const broken = (): Response => new Response(`Error: ${SECRET}`, { status: 500 });
+
+  interface StoredUsage {
+    body: string | null;
+    hash: string | null;
+    version: number;
+    pushed_at: string | null;
+    problem: string | null;
+  }
+  const usageRow = async (r: Rig): Promise<StoredUsage | undefined> => {
+    const [row] = await r.store.owner<StoredUsage>(
+      "select encode(body, 'hex') as body, hash, version::int as version, pushed_at::text as pushed_at, problem from ralph.snapshot where key = 'usage'",
+    );
+    return row;
+  };
+  const marked = (r: Rig): string[] => r.logs.filter((line) => line.startsWith("cannot read"));
+  /** `usage` pushed, then failing on three hot reads: at once, after 15 s and after 30 s. */
+  async function unreadable() {
+    const r = await rig();
+    await r.run(0);
+    const before = (await usageRow(r))!;
+    r.m.local.fail.set(USAGE, broken);
+    r.bridge.markHot("fixture", "viewer");
+    await r.run(30 * SECOND);
+    return { r, before };
+  }
+  /** A second bridge over the same store and dashboard, as a restart leaves it. */
+  const restarted = (r: Rig, logs: string[]): Bridge =>
+    createBridge({
+      store: { query: (text, params) => r.store.as("ralph_bridge", text, params) },
+      local: { base: "http://127.0.0.1:8791", fetch: r.m.fetchLocal, home: r.m.f.root, redact: identity },
+      now: () => clock.t,
+      instance: "bridge-restarted",
+      log: (line) => logs.push(line),
+      stream: fakeStreams().open,
+    });
+
+  it("records the problem once after three failed reads, keeps the body, and leaks nothing of the answer", async () => {
+    const { r, before } = await unreadable();
+    const after = { ...before, version: before.version + 1, problem: "HTTP 500" };
+    expect(await usageRow(r)).toEqual(after);
+    expect(marked(r)).toHaveLength(1);
+    expect(marked(r)[0]).toContain("fixture usage: HTTP 500");
+
+    // Further failures, even with another status, write nothing; other keys go on.
+    r.m.local.fail.set(USAGE, () => new Response(SECRET, { status: 404 }));
+    const notifications = (await r.versions())["fixture notifications"]!;
+    r.m.notify("n-1");
+    const reads = r.callsSince(0).filter((path) => path === USAGE).length;
+    await r.run(MINUTE);
+    expect(r.callsSince(0).filter((path) => path === USAGE).length).toBeGreaterThanOrEqual(reads + 3);
+    expect(await usageRow(r)).toEqual(after);
+    expect(marked(r)).toHaveLength(1);
+    expect((await r.versions())["fixture notifications"]).toBe(notifications + 1);
+
+    const all = await r.store.owner<{ body: Uint8Array | null }>("select * from ralph.snapshot");
+    for (const { body, ...columns } of all) {
+      expect(JSON.stringify(columns)).not.toContain(SECRET);
+      if (body) expect(gunzipSync(Buffer.from(body)).toString("utf8")).not.toContain(SECRET);
+    }
+    expect(JSON.stringify(await r.bridgeRow())).not.toContain(SECRET);
+    expect(r.logs.join("\n")).not.toContain(SECRET);
+  });
+
+  it("writes nothing for two failures, a good read, then two more", async () => {
+    const r = await rig();
+    await r.run(0);
+    const before = await usageRow(r);
+    const reads = (): number => r.m.local.calls.filter((call) => call.path === USAGE).length;
+    r.bridge.markHot("fixture", "viewer");
+    const start = reads();
+    r.m.local.fail.set(USAGE, broken);
+    await r.run(20 * SECOND);
+    expect(reads() - start).toBe(2);
+    r.m.local.fail.clear();
+    await r.run(15 * SECOND);
+    expect(reads() - start).toBe(3);
+    r.m.local.fail.set(USAGE, broken);
+    await r.run(30 * SECOND);
+    expect(reads() - start).toBe(5);
+    expect(await usageRow(r)).toEqual(before);
+    expect(marked(r)).toEqual([]);
+  });
+
+  it("clears the problem on the first good read, with the body unchanged", async () => {
+    const { r, before } = await unreadable();
+    r.m.local.fail.clear();
+    await r.run(15 * SECOND);
+    expect(await usageRow(r)).toMatchObject({ hash: before.hash, version: before.version + 2, problem: null });
+    // And only once.
+    await r.run(30 * SECOND);
+    expect((await usageRow(r))!.version).toBe(before.version + 2);
+  });
+
+  it("after a restart, does not record the problem again, and clears it on the first good read", async () => {
+    const { r, before } = await unreadable();
+    await r.bridge.release();
+    const logs: string[] = [];
+    const next = restarted(r, logs);
+    next.markHot("fixture", "viewer");
+    const run = async (seconds: number): Promise<void> => {
+      for (let i = 0; i < seconds; i++) {
+        await next.tick();
+        clock.t += SECOND;
+      }
+    };
+    await run(50);
+    expect(await usageRow(r)).toMatchObject({ version: before.version + 1, problem: "HTTP 500" });
+    expect(logs.filter((line) => line.startsWith("cannot read"))).toEqual([]);
+
+    r.m.local.fail.clear();
+    await run(16);
+    expect(await usageRow(r)).toMatchObject({ hash: before.hash, version: before.version + 2, problem: null });
+    await next.release();
+  });
+
+  it("clears a problem another bridge wrote while this one had no lease", async () => {
+    const r = await rig();
+    await r.run(0);
+    const before = await r.versions();
+    await r.store.lease(600, "bridge-b");
+    await r.run(20 * SECOND);
+    expect(r.bridge.state()).toMatchObject({ connected: true, leased: false });
+    await r.store.owner("update ralph.snapshot set problem = 'HTTP 500', version = version + 1 where key = 'usage'");
+    await r.store.lease(-1, "bridge-b");
+    await r.run(20 * SECOND);
+    expect(r.bridge.state().leased).toBe(true);
+    expect((await usageRow(r))!.problem).toBeNull();
+    expect(await r.versions()).toEqual({ ...before, "fixture usage": before["fixture usage"]! + 2 });
+  });
+
+  it.each([
+    ["HTTP 500", broken],
+    ["not JSON", () => new Response(`<html>${SECRET}</html>`, { status: 200 })],
+    [
+      "no answer",
+      () => {
+        throw new TypeError(`fetch failed: ${SECRET}`);
+      },
+    ],
+  ] as [string, () => Response][])("gives a key that was never pushed a row with no body and the problem '%s'", async (problem, answer) => {
+    const r = await rig();
+    r.m.local.fail.set(USAGE, answer);
+    r.bridge.markHot("fixture", "viewer");
+    await r.run(29 * SECOND);
+    expect(await usageRow(r)).toBeUndefined();
+    await r.run(SECOND);
+    expect(await usageRow(r)).toEqual({ body: null, hash: null, version: 1, pushed_at: null, problem });
+    expect(r.logs.join("\n")).not.toContain(SECRET);
+  });
+
+  it("reports a dashboard that went down under a hot project as down, and marks no key", async () => {
+    const r = await rig();
+    r.bridge.markHot("fixture", "viewer");
+    // Past the last `_/projects` read, so its next one is far off.
+    await r.run(SECOND);
+    r.m.local.down = "refused";
+    await r.run(20 * SECOND);
+    expect(r.bridge.state().local).toBe("dashboard-down");
+    expect((await r.rows()).filter((row) => row.problem !== null)).toEqual([]);
+    expect(marked(r)).toEqual([]);
+  });
+
+  it("records a read problem over too-large, and too-large over a read problem", async () => {
+    const r = await rig();
+    // Random, so gzip leaves it over the 1 MB limit.
+    r.m.local.cost = randomBytes(1536 * 1024).toString("base64") as never;
+    r.bridge.markHot("fixture", "viewer");
+    await r.run(15 * SECOND);
+    expect(await usageRow(r)).toMatchObject({ body: null, version: 1, problem: "too-large" });
+    r.m.local.fail.set(USAGE, broken);
+    await r.run(45 * SECOND);
+    expect(await usageRow(r)).toMatchObject({ body: null, version: 2, problem: "HTTP 500" });
+    r.m.local.fail.clear();
+    await r.run(15 * SECOND);
+    expect(await usageRow(r)).toMatchObject({ body: null, version: 3, problem: "too-large" });
   });
 });
 

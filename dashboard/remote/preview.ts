@@ -84,7 +84,7 @@ let version = 0;
  */
 const pinned = new Set<string>();
 
-/** Store what was collected, as the bridge's push would. */
+/** Store what was collected, as the bridge's push would; a failed read is marked at once and drops the body, where the bridge waits for three and keeps it. */
 async function push(collected: readonly Collected[]): Promise<void> {
   for (const entry of collected) {
     const project = entry.project ?? GLOBAL_SNAPSHOT_PROJECT;

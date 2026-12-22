@@ -68,7 +68,15 @@ export function bindLoopControl(
   function derive(source: Read<ControlsView>): Read<ControlView> {
     if (source.state === "loading") return LOADING;
     if (source.state === "error") {
-      return { state: "error", message: source.message, status: source.status, data: rowOf(source.data, loop) };
+      return {
+        state: "error",
+        message: source.message,
+        status: source.status,
+        data: rowOf(source.data, loop),
+        // How old the kept row is, for the loop page's stale line.
+        ...(source.at === undefined ? {} : { at: source.at }),
+        ...(source.pushed === undefined ? {} : { pushed: source.pushed }),
+      };
     }
     const row = rowOf(source.data, loop);
     // The per-loop route answers the same for a loop the project lacks.

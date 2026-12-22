@@ -91,6 +91,14 @@ export function snapshotAtOf(headers: Headers): Date | null {
   return Number.isNaN(at.getTime()) ? null : at;
 }
 
+/** The function's name for it is in `remote/handler.ts`, which the page does not import. */
+const SNAPSHOT_PROBLEM_HEADER = "x-ralph-snapshot-problem";
+
+/** Why the machine can no longer read what this response answers with its last body (#622); null when it can, and locally. */
+export function snapshotProblemOf(headers: Headers): string | null {
+  return headers.get(SNAPSHOT_PROBLEM_HEADER);
+}
+
 /**
  * What "Updated" names: the snapshot's push time when the response said one,
  * else the fetch time. Only a snapshot can be stale; a local read is current.

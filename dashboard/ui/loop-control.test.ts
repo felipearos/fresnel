@@ -189,7 +189,30 @@ describe("the batched loop control read (#615)", () => {
     clock.advance(POLL_MS);
     net.answerAll(() => json({ error: "boom" }, 500));
     await flush();
-    expect(binding.getSnapshot()).toEqual({ state: "error", message: "boom", status: 500, data: view("ralph") });
+    expect(binding.getSnapshot()).toEqual({ state: "error", message: "boom", status: 500, data: view("ralph"), at: expect.any(Date) });
+  });
+
+  it("keeps the row, its push time and the batching when the machine can no longer read the controls (#622)", async () => {
+    const { net, fallback, bind } = setup();
+    const binding = bind("ralph");
+    binding.subscribe(() => {});
+    const pushed = "2026-11-03T09:00:00.000Z";
+    net.answerAll(() => {
+      const response = json({ loops: { ralph: view("ralph") } });
+      response.headers.set("x-ralph-snapshot-at", pushed);
+      response.headers.set("x-ralph-snapshot-problem", "HTTP 500");
+      return response;
+    });
+    await flush();
+    expect(binding.getSnapshot()).toEqual({
+      state: "error",
+      message: "the machine could not read it: HTTP 500",
+      status: null,
+      data: view("ralph"),
+      at: new Date(pushed),
+      pushed: true,
+    });
+    expect(fallback.missing(BATCHED)).toBe(false);
   });
 
   it("hands back the same snapshot object while nothing changed", async () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { schemaMismatch, type BridgeStatusView, type RelayedCommandView } from "../contracts";
 import { bridgeView } from "../remote/handler";
-import { bridgeBanner, controlLock, relayAnswer, settleRelay, snapshotAtOf, snapshotStamp } from "./remote-model";
+import { bridgeBanner, controlLock, relayAnswer, settleRelay, snapshotAtOf, snapshotProblemOf, snapshotStamp } from "./remote-model";
 
 const NOW = Date.parse("2026-10-09T21:05:00.000Z");
 /** Wall-clock time, pinned so the sentences do not depend on the host's locale. */
@@ -123,6 +123,11 @@ describe("the snapshot stamp", () => {
     expect(snapshotAtOf(new Headers({ "x-ralph-snapshot-at": "2026-10-09T21:04:00.000Z" }))).toEqual(new Date("2026-10-09T21:04:00.000Z"));
     expect(snapshotAtOf(new Headers())).toBeNull();
     expect(snapshotAtOf(new Headers({ "x-ralph-snapshot-at": "soon" }))).toBeNull();
+  });
+
+  it("reads why the machine cannot read the key from its own header", () => {
+    expect(snapshotProblemOf(new Headers({ "x-ralph-snapshot-problem": "HTTP 500" }))).toBe("HTTP 500");
+    expect(snapshotProblemOf(new Headers({ "x-ralph-snapshot-at": "2026-10-09T21:04:00.000Z" }))).toBeNull();
   });
 
   it("is the fetch time locally, never stale", () => {

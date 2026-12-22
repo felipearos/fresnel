@@ -620,7 +620,8 @@ type Feed<T> = Read<T>;
  * stream, **Polling** (amber) off it, **Connecting…** before it opens, with the
  * update time in the tooltip. On the remote dashboard "Updated" is when the
  * machine pushed the snapshot, not when the page fetched it, and a snapshot
- * over a minute old says so.
+ * over a minute old says so. A failed read that keeps its data also says when
+ * that data is from.
  */
 function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: SetupStamp | null; live: LiveStatus }) {
   const stamp = feed.state === "ready" ? snapshotStamp(feed.at, feed.snapshotAt ?? null, Date.now()) : null;
@@ -642,6 +643,8 @@ function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: Set
         <>
           <Dot tone="bad" />
           <span className="text-status-bad">Unavailable: {feed.message}</span>
+          {/* A sibling, so the reason's own text stays as it is; the page below still draws this data. */}
+          {feed.data !== null && feed.at !== undefined && <span> · data from {tf.dayTime(feed.at)}</span>}
         </>
       ) : stamp !== null && quiet ? (
         <Tip
@@ -973,7 +976,7 @@ function AgentCard({ entry, navigate, onSent }: { entry: DashboardLoop; navigate
     onSent();
   }, [refreshControl, onSent]);
   return (
-    <Controls entry={entry} status={control.read.state === "ready" ? control.read.data : null} onSent={refresh} contextMenu navigate={navigate}>
+    <Controls entry={entry} status={control.read.state === "loading" ? null : control.read.data} onSent={refresh} contextMenu navigate={navigate}>
       <LoopCard entry={entry} />
     </Controls>
   );
@@ -1036,7 +1039,7 @@ function Overview({
 
   switch (page) {
     case "agents":
-      if (setup.state === "ready" && setup.data.status !== "ready") {
+      if (setup.state !== "loading" && setup.data !== null && setup.data.status !== "ready") {
         return <SetupPanel setup={setup.data} onSubmitted={refreshSetup} />;
       }
       return (
@@ -1553,6 +1556,8 @@ function LoopDetail({
           <header>
             <LoopHeader entry={entry} status={controlStatus} onSent={refresh} />
           </header>
+          {/* The header's buttons and the control record still draw the last control read. */}
+          <ReadNote read={control} />
 
           {/* Create checkout lives in this alert, not in the Worktree section
               below, because every section under it is gated on `present`. */}
@@ -2034,11 +2039,11 @@ function SidebarLoop({
     onSent();
   }, [refreshControl, onSent]);
   // The one state the sidebar animates: a live loop held for an approval wants you.
-  const hold = control.read.state === "ready" ? control.read.data.hold : null;
+  const hold = control.read.state === "loading" ? null : (control.read.data?.hold ?? null);
   const awaiting = entry.supervisor === "alive" && hold?.kind === "approval";
   return (
     <SidebarMenuItem>
-      <Controls entry={entry} status={control.read.state === "ready" ? control.read.data : null} onSent={refresh} contextMenu navigate={navigate}>
+      <Controls entry={entry} status={control.read.state === "loading" ? null : control.read.data} onSent={refresh} contextMenu navigate={navigate}>
         <SidebarMenuButton
           asChild
           isActive={active}
@@ -2050,7 +2055,7 @@ function SidebarLoop({
             navigate={navigate}
           >
             {/* The same face the loop's card wears, still here; its status is the dot at the row's end. */}
-            <Blobatar name={entry.loop} className="size-5 shrink-0" blobatar={{ expression: expressionFor(entry, control.read.state === "ready" ? control.read.data : null) }} />
+            <Blobatar name={entry.loop} className="size-5 shrink-0" blobatar={{ expression: expressionFor(entry, control.read.state === "loading" ? null : control.read.data) }} />
             <span className="shrink-0">{entry.loop}</span>
             {loopWorkLabel(entry) && (
               <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
