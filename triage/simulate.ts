@@ -170,8 +170,8 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
   }
 
   // A closed issue stops being an open blocker of everything that named it, the
-  // same transition the next real read would show.
-  // Foreign blockers are left alone: the plan writes to this repository only.
+  // same transition the next real read would show. Foreign blockers are left
+  // alone: the plan writes to this repository only.
   const open = [...byNumber.values()].filter((issue) => !removed.has(issue.number));
   for (const issue of open) {
     issue.blockers = issue.blockers.map((ref) => (removed.has(ref.number) ? { ...ref, state: "closed" } : ref));

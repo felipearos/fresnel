@@ -85,7 +85,6 @@ import { FIXTURE_CONFIG, runSupervisor, scratchWorktree } from "./test-support/t
 import { fixtureGitEnv } from "./test-support/test-git-env";
 import {
   claimByNumber,
-  classify,
   frontierOf,
   readKeyedCensus,
   readLiveIssue,
@@ -2239,8 +2238,7 @@ describe("a loop that stopped itself on a transient fault is retried end to end"
 const pickAndClaim = async (tracker: FakeTracker, expected: number, key = "AND"): Promise<number> => {
   useFrontierTracker(tracker, key, async () => []);
   const inputs = await readKeyedCensus({ kind: "keyed", key }, tracker, { gh: async () => "[]", claims: NO_HOST_CLAIMS });
-  const tickets = frontierOf(inputs).tickets;
-  const [pick] = takeOneCandidates(classify(tickets, [], {}));
+  const [pick] = takeOneCandidates(frontierOf(inputs).frontier);
   expect(pick?.number).toBe(expected);
   const claim = await claimByNumber(pick!.number, "ralph-wip", {
     readLive: readLiveIssue,
@@ -2317,8 +2315,8 @@ describe("a coder iteration on a Linear project", () => {
     expect(tracker.issues.get(n)).toMatchObject({ state: "closed", status: "Done", labels: ["ready-for-agent", "ralph-done"] });
     // Its dependent is free now: the next census offers it.
     const next = await readKeyedCensus({ kind: "keyed", key: "AND" }, tracker, { gh: async () => "[]", claims: NO_HOST_CLAIMS });
-    const after = frontierOf(next).tickets;
-    expect(takeOneCandidates(classify(after, [], {})).map((ticket) => ticket.number)).toEqual([185]);
+    const after = frontierOf(next).frontier;
+    expect(takeOneCandidates(after).map((ticket) => ticket.number)).toEqual([185]);
   });
 
   it("parks a stuck ticket blocked, with the reason on it, and keeps its state for a human", async () => {
@@ -2375,8 +2373,7 @@ describe("a coder iteration on a Linear project", () => {
     // Withheld: the triager's buckets over this census, with and without the store.
     const census = async () => {
       const inputs = await readKeyedCensus({ kind: "keyed", key: "AND" }, tracker, { gh: async () => "[]", claims: NO_HOST_CLAIMS });
-      const tickets = frontierOf(inputs).tickets;
-      return { tickets, frontier: classify(tickets, [], {}) };
+      return frontierOf(inputs);
     };
     const rescue = async (parked: boolean): Promise<number[]> => {
       const { tickets, frontier } = await census();
@@ -2491,7 +2488,7 @@ describe("a coder whose pull request waits on something it cannot change", () =>
       const heads = [{ number: pr.number, headRefName: pr.headRefName ?? "", body: pr.body ?? "" }];
       useFrontierTracker(tracker, "AND", async () => heads);
       const inputs = await readKeyedCensus({ kind: "keyed", key: "AND" }, tracker, { gh: async () => JSON.stringify(heads), claims: NO_HOST_CLAIMS });
-      return classify(frontierOf(inputs).tickets, [], {});
+      return frontierOf(inputs).frontier;
     };
     /** What the coder's gate tells the loop to do next. */
     const gate = async () => {
@@ -2677,8 +2674,8 @@ describe("a Slack report through the intake board, from filing to a valuable out
     const waiting = coderTracker(key);
     useFrontierTracker(waiting, "OAI", async () => []);
     const census = await readKeyedCensus({ kind: "keyed", key: "OAI" }, waiting, { gh: async () => "[]", claims: NO_HOST_CLAIMS });
-    const unconfirmed = frontierOf(census).tickets;
-    expect(takeOneCandidates(classify(unconfirmed, [], {}))).toEqual([]);
+    const unconfirmed = frontierOf(census).frontier;
+    expect(takeOneCandidates(unconfirmed)).toEqual([]);
 
     // 3. A person confirms it on the board; the gate's next poll makes it ready.
     Object.assign(ticketOf(key), { status: "Confirmado", statusCategory: "indeterminate" });

@@ -260,7 +260,7 @@ export async function splitSpecPass({ tracker, identity, log, closedIssues }: Sp
   try {
     const { issues: open, cut: openCut } = await tracker.openIssues();
     if (openCut) {
-      log(`split-specs: closing no spec this pass: the open-issue read stopped at ${open.length} issues, so a child it did not reach may still be open`);
+      log(`split-specs: closing no spec this pass: the open-issue read hit its bound after ${open.length} issues, so a child it did not reach may still be open`);
     }
     // The closed census: the one closed read, and the costly one.
     const closed = await (closedIssues ?? (() => tracker.closedIssues()))();

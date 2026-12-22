@@ -523,7 +523,7 @@ describe("splitSpecPass over an open read cut at its bound (#612)", () => {
     expect(tracker.writes).toEqual([]);
     expect(asked).toEqual([]);
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^split-specs: closing no spec this pass: the open-issue read stopped at 2 issues/);
+    expect(lines[0]).toMatch(/^split-specs: closing no spec this pass: the open-issue read hit its bound after 2 issues/);
   });
 
   it("closes the same specs when the read is whole", async () => {

@@ -121,4 +121,13 @@ describe("the readers put this host's claims on their issues", () => {
     expect(frontierOf(await read(2, NO_HOST_CLAIMS)).tickets.get(3)!.openBlockers).toEqual([1]);
     expect((await read()).openCut).toBe(false);
   });
+
+  it("does not take an open pull request for the keyed ticket that shares its number", () => {
+    const census = censusOf([{ number: 900, labels: READY, body: "## Blocked by\n\n- AND-180\n" }], {
+      identity: { kind: "keyed", key: "AND" },
+      openPrs: [{ number: 180, closingIssuesReferences: [] }],
+      openCut: true,
+    });
+    expect(frontierOf(census).tickets.get(900)!.openBlockers).toEqual([180]);
+  });
 });

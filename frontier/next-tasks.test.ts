@@ -39,7 +39,7 @@ import { DEFAULT_JAV, routeByDifficulty, type JavConfig } from '../models/jav';
 import { cleanupFixtures, scratchProject, writeProjectConfig } from '../dashboard/fixtures';
 
 import {
-  frontierOf as frontierOfCensus,
+  frontierOf,
   readGithubCensus,
   readOpenIssuesWithBlockers,
   buildDependents,
@@ -461,7 +461,7 @@ describe('cross-repository blockers (#577)', () => {
       error.mockRestore();
     }
   };
-  const frontierOf = (tickets: ReturnType<typeof ticketsOf>) => classify(tickets, [], {});
+  const classifyOnly = (tickets: ReturnType<typeof ticketsOf>) => classify(tickets, [], {});
 
   it('holds a ticket blocked by an open foreign issue: not ready, not in flight, in the Blocked rows', () => {
     withOwn(() => {
@@ -475,7 +475,7 @@ describe('cross-repository blockers (#577)', () => {
         identity: WIDGETS,
         foreignStates: new Map([['example-org/other#12', { state: 'open' as const }]]),
       });
-      const frontier = frontierOf(tickets);
+      const frontier = classifyOnly(tickets);
       expect(tickets.get(1)!.openBlockers).toEqual([]);
       expect(frontier.readyTasks.map((t) => t.number)).toEqual([12]);
       // What `--take-one` picks from: the foreign-blocked tickets are not there.
@@ -504,7 +504,7 @@ describe('cross-repository blockers (#577)', () => {
       expect(tickets.get(2)!.foreignBlockers).toEqual([{ reference: 'example-org/other#12', state: 'closed' }]);
       // An issue URL of this repository is a local edge, like `#4`.
       expect(tickets.get(3)!.openBlockers).toEqual([4]);
-      expect(frontierOf(tickets).readyTasks.map((t) => t.number).sort()).toEqual([1, 2]);
+      expect(classifyOnly(tickets).readyTasks.map((t) => t.number).sort()).toEqual([1, 2]);
     });
   });
 
@@ -526,7 +526,7 @@ describe('cross-repository blockers (#577)', () => {
         expect(tickets.get(n)!.openBlockers).toEqual([]);
         expect(tickets.get(n)!.foreignBlockers).toEqual([{ reference: 'example-org/other#12', state: 'open' }]);
       }
-      expect(frontierOf(tickets).readyTasks.map((t) => t.number)).toEqual([12]);
+      expect(classifyOnly(tickets).readyTasks.map((t) => t.number)).toEqual([12]);
     });
   });
 
@@ -573,7 +573,7 @@ describe('cross-repository blockers (#577)', () => {
       expect(tickets.get(3)!.foreignBlockers).toEqual([
         { reference: 'example-org/unasked#3', state: 'unreadable', reason: 'read failed' },
       ]);
-      const frontier = frontierOf(tickets);
+      const frontier = classifyOnly(tickets);
       expect(frontier.readyTasks.map((t) => t.number)).toEqual([4]);
       expect(frontier.blocked.map((t) => t.number).sort()).toEqual([1, 2, 3]);
     });
@@ -694,7 +694,7 @@ describe('a malformed ticket', () => {
   ];
 
   it('is held out alone: the rest of the backlog stays offerable', () => {
-    const { frontier } = frontierOf(tree());
+    const { frontier } = classifyOnly(tree());
     expect(frontier.malformed.map((t) => t.number)).toEqual([101]);
     const offered = frontier.readyTasks.map((t) => t.number);
     expect(offered).not.toContain(101);
@@ -706,7 +706,7 @@ describe('a malformed ticket', () => {
   });
 
   it('is named in both views and in the JSON report, so someone fixes it', () => {
-    const { tickets, frontier } = frontierOf(tree());
+    const { tickets, frontier } = classifyOnly(tree());
     const line = '⚠ malformed: #101 — ## Staffing group must contain one lowercase kebab-case name; got "Web UI"';
     expect(stripAnsi(render(tickets, frontier))).toContain(line);
     expect(stripAnsi(renderTree(tickets, frontier, buildTree(tickets, frontier, [])))).toContain(line);
@@ -1960,7 +1960,7 @@ const live = (assignees: string[], labels: string[] = []): LiveIssue => ({
 const readyUnits = (tickets: Ticket[]): FrontierUnit[] =>
   tickets.map((ticket) => ({ bucket: 'ready' as const, tickets: [ticket] }));
 
-const frontierOf = (raw: RawIssue[], closedChildParents: number[] = []) => {
+const classifyOnly = (raw: RawIssue[], closedChildParents: number[] = []) => {
   const tickets = ticketsOf(raw);
   return { tickets, frontier: classify(tickets, closedChildParents, {}) };
 };
@@ -2252,7 +2252,7 @@ describe('loop identity', () => {
 
 describe('takeOneCandidates', () => {
   it('offers the ticket the frontier prints first, ahead of a lower-numbered tree', () => {
-    const { tickets, frontier } = frontierOf(twoTrees());
+    const { tickets, frontier } = classifyOnly(twoTrees());
     const printed = readySection(stripAnsi(render(tickets, frontier)));
     const candidates = takeOneCandidates(frontier).map((t) => t.number);
 
@@ -2262,20 +2262,20 @@ describe('takeOneCandidates', () => {
   });
 
   it('never offers two tickets from one tree', () => {
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const trees = takeOneCandidates(frontier).map((t) => treeOf(t));
     expect(new Set(trees).size).toBe(trees.length);
     expect(takeOneCandidates(frontier).map((t) => t.number)).not.toContain(11);
   });
 
   it('withholds caller-excluded tickets from the atomic claim candidates', () => {
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
 
     expect(takeOneCandidates(frontier, new Set([20])).map((ticket) => ticket.number)).toEqual([10]);
   });
 
   it('offers nothing when the frontier is empty', () => {
-    const { frontier } = frontierOf([issue(1, 'held', '', ['ready-for-agent', 'ralph-wip'])]);
+    const { frontier } = classifyOnly([issue(1, 'held', '', ['ready-for-agent', 'ralph-wip'])]);
     expect(takeOneCandidates(frontier)).toEqual([]);
   });
 
@@ -2426,7 +2426,7 @@ describe('priority:urgent', () => {
       issue(12, 'waits on 11', `## Parent\n\n#1\n\n${blockedBy(11)}`),
       issue(13, 'waits on 12', `## Parent\n\n#1\n\n${blockedBy(12)}`),
     ];
-    const { frontier } = frontierOf(raw);
+    const { frontier } = classifyOnly(raw);
 
     expect(takeOneCandidates(frontier).map((t) => t.number)).toEqual([10]);
     expect(frontier.occupiedByTicket.get(11)?.number).toBe(10);
@@ -2488,7 +2488,7 @@ describe('priority:urgent', () => {
       issue(40, 'the urgent one', '', [...URGENT, 'jav-3']),
       issue(10, 'mine', '', ['ready-for-agent', 'jav-2']),
     ];
-    const { tickets, frontier } = frontierOf(raw);
+    const { tickets, frontier } = classifyOnly(raw);
     const offeredTo = (route: string[] | null): number[] =>
       roleUnits('coder', tickets, frontier, { route, javLabels: () => ['jav-2', 'jav-3'] }).flatMap((unit) =>
         unit.tickets.map((t) => t.number),
@@ -2509,7 +2509,7 @@ describe('priority:urgent', () => {
       issue(11, 'in flight', '## Parent\n\n#1\n', ['ready-for-agent', 'ralph-wip']),
       issue(20, 'another tree', '## Parent\n\n#2\n'),
     ];
-    const { frontier } = frontierOf(raw);
+    const { frontier } = classifyOnly(raw);
 
     expect(takeOneCandidates(frontier).map((t) => t.number)).toEqual([20]);
     expect(frontier.occupiedByTicket.get(10)?.number).toBe(11);
@@ -2537,7 +2537,7 @@ describe('priority:urgent', () => {
 
   it('carries urgency through the hand-over into the take-one JSON', async () => {
     const raw = [issue(40, 'the urgent one', '', URGENT), issue(10, 'free', '')];
-    const { frontier } = frontierOf(raw);
+    const { frontier } = classifyOnly(raw);
     const outcome = await takeOne(readyUnits(takeOneCandidates(frontier)), fakeHub().io);
 
     expect(outcome.ticket).toMatchObject({ number: 40, urgent: true });
@@ -2567,7 +2567,7 @@ describe('priority:urgent', () => {
 
 describe('takeOne', () => {
   it('hands back the first free candidate and claims exactly it', async () => {
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const hub = fakeHub();
 
     const outcome = await takeOne(readyUnits(takeOneCandidates(frontier)), hub.io);
@@ -2579,7 +2579,7 @@ describe('takeOne', () => {
   });
 
   it('offers the next tree when the live re-read shows the first was taken', async () => {
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     // The snapshot said #20 was free; between the read and the write it was not.
     const hub = fakeHub({ 20: { labels: ['ralph-wip'] } });
 
@@ -2595,7 +2595,7 @@ describe('takeOne', () => {
     // the other window: a PR opened between the census and the write. The
     // reason has to name the PR, because a supervisor polling this mode reads
     // "held by a PR" and "nothing ready" as different answers.
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const hub = fakeHub({ 20: { prs: [742] } }, [742]);
 
     const outcome = await takeOne(readyUnits(takeOneCandidates(frontier)), hub.io);
@@ -2608,7 +2608,7 @@ describe('takeOne', () => {
   it('fails the walk on a throttled re-read instead of recording every candidate as held', async () => {
     // Recorded as an obstruction, a throttle would read "every frontier
     // candidate is held" — a definite answer — for what is a GitHub wait.
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const hub = fakeHub();
     const reads: number[] = [];
     const io = {
@@ -2628,7 +2628,7 @@ describe('takeOne', () => {
     // The mirror of the test above, and the regression that keeps the fence
     // from being "any PR": a closed-unmerged PR is nobody's claim, and the
     // linked-PR field cannot tell the two apart on its own.
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const hub = fakeHub({ 20: { prs: [742] } }, []);
 
     const outcome = await takeOne(readyUnits(takeOneCandidates(frontier)), hub.io);
@@ -2639,7 +2639,7 @@ describe('takeOne', () => {
   });
 
   it('returns an empty result rather than throwing when every candidate is obstructed', async () => {
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const hub = fakeHub({ 20: { labels: ['ralph-wip'] }, 10: { assignees: ['felipearosr'] } });
 
     const outcome = await takeOne(readyUnits(takeOneCandidates(frontier)), hub.io);
@@ -2659,7 +2659,7 @@ describe('takeOne', () => {
   });
 
   it('moves to the next tree when a claim fails rather than losing the frontier', async () => {
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const hub = fakeHub();
     const io = {
       readLive: hub.io.readLive,
@@ -2677,7 +2677,7 @@ describe('takeOne', () => {
   });
 
   it('stops at the first claim: later candidates are never even read', async () => {
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const hub = fakeHub();
 
     await takeOne(readyUnits(takeOneCandidates(frontier)), hub.io);
@@ -2689,7 +2689,7 @@ describe('takeOne', () => {
     // The supervisor polls this constantly. It must learn which ticket it
     // would get without taking it, and `claimed` is what stops it believing
     // the poll was the claim.
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const hub = fakeHub();
 
     const outcome = await takeOne(readyUnits(takeOneCandidates(frontier)), hub.io, { dryRun: true });
@@ -2700,7 +2700,7 @@ describe('takeOne', () => {
   });
 
   it('still re-reads live state on a dry run, so a poll never names a held ticket', async () => {
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const hub = fakeHub({ 20: { labels: ['ralph-wip'] } });
 
     const outcome = await takeOne(readyUnits(takeOneCandidates(frontier)), hub.io, { dryRun: true });
@@ -2716,7 +2716,7 @@ describe('takeOne', () => {
   });
 
   it('claims with the loop label and never with an assignee', async () => {
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const hub = fakeHub();
 
     await takeOne(readyUnits(takeOneCandidates(frontier)), hub.io);
@@ -2778,7 +2778,7 @@ describe('takeOne against the lease store (#328)', () => {
   };
 
   /** One candidate, because a dry run that obstructs one moves on to the next. */
-  const oneCandidate = () => frontierOf([issue(20, 'the only slice', '## Parent\n\n#2\n')]);
+  const oneCandidate = () => classifyOnly([issue(20, 'the only slice', '## Parent\n\n#2\n')]);
 
   const withLease = (
     hub: ReturnType<typeof fakeHub>,
@@ -3129,7 +3129,7 @@ describe('recoverOwnClaim (#275)', () => {
   const remoTakes = (hub: ReturnType<typeof fakeHub>, path: string) => {
     const leases = claimLeaseIo({ path, identity: remo, clock: at(LATER) });
     return takeOne(
-      readyUnits(takeOneCandidates(frontierOf([issue(20, 'the only slice', '## Parent\n\n#2\n')]).frontier)),
+      readyUnits(takeOneCandidates(classifyOnly([issue(20, 'the only slice', '## Parent\n\n#2\n')]).frontier)),
       {
         ...hub.io,
         ...leases,
@@ -3244,7 +3244,7 @@ describe('a second caller against the same frontier', () => {
     const raw = twoTrees();
     const hub = fakeHub();
 
-    const first = await takeOne(readyUnits(takeOneCandidates(frontierOf(raw).frontier)), hub.io);
+    const first = await takeOne(readyUnits(takeOneCandidates(classifyOnly(raw).frontier)), hub.io);
 
     // The second caller recomputes the frontier from live issue state, which
     // now carries the first caller's claim.
@@ -3253,7 +3253,7 @@ describe('a second caller against the same frontier', () => {
         ? { ...i, labels: [...i.labels, { name: 'ralph-wip' }] }
         : i,
     );
-    const second = await takeOne(readyUnits(takeOneCandidates(frontierOf(afterFirst).frontier)), hub.io);
+    const second = await takeOne(readyUnits(takeOneCandidates(classifyOnly(afterFirst).frontier)), hub.io);
 
     expect(first.ticket?.number).toBe(20);
     expect(second.ticket?.number).not.toBe(first.ticket?.number);
@@ -3269,7 +3269,7 @@ describe('a second caller against the same frontier', () => {
     );
     const hub = fakeHub({ 20: { labels: ['rafa-wip'] } });
 
-    const outcome = await takeOne(readyUnits(takeOneCandidates(frontierOf(raw).frontier)), hub.io);
+    const outcome = await takeOne(readyUnits(takeOneCandidates(classifyOnly(raw).frontier)), hub.io);
 
     expect(outcome.ticket?.number).toBe(10);
     expect(hub.writes).toEqual([10]);
@@ -3283,13 +3283,13 @@ describe('a second caller against the same frontier', () => {
     ];
     const hub = fakeHub();
 
-    const first = await takeOne(readyUnits(takeOneCandidates(frontierOf(raw).frontier)), hub.io);
+    const first = await takeOne(readyUnits(takeOneCandidates(classifyOnly(raw).frontier)), hub.io);
     const afterFirst = raw.map((i) =>
       i.number === first.ticket?.number
         ? { ...i, labels: [...i.labels, { name: 'ralph-wip' }] }
         : i,
     );
-    const second = await takeOne(readyUnits(takeOneCandidates(frontierOf(afterFirst).frontier)), hub.io);
+    const second = await takeOne(readyUnits(takeOneCandidates(classifyOnly(afterFirst).frontier)), hub.io);
 
     expect(first.ticket?.number).toBe(10);
     expect(second.ticket).toBeNull();
@@ -3318,7 +3318,7 @@ describe('two callers that overlap', () => {
     // If it ever goes red, `takeOne` has become internally safe and this test
     // should be REWRITTEN rather than repaired: re-derive whether the lock is
     // still load-bearing, and delete it if it is not.
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const hub = fakeHub();
 
     const [a, b] = await Promise.all([
@@ -3336,7 +3336,7 @@ describe('two callers that overlap', () => {
     // either has claimed — which is what two supervisors polling one frontier
     // on one interval produce. The lock has to make that safe, not a
     // conveniently re-read frontier.
-    const { frontier } = frontierOf(twoTrees());
+    const { frontier } = classifyOnly(twoTrees());
     const hub = fakeHub();
     const candidates = readyUnits(takeOneCandidates(frontier));
 
@@ -3360,7 +3360,7 @@ describe('two callers that overlap', () => {
       issue(10, 'tree A slice', '## Parent\n\n#1\n'),
       issue(11, 'tree A sibling', '## Parent\n\n#1\n'),
     ];
-    const { frontier } = frontierOf(raw);
+    const { frontier } = classifyOnly(raw);
     const hub = fakeHub();
     const candidates = readyUnits(takeOneCandidates(frontier));
 
@@ -4292,7 +4292,7 @@ describe('readGithubCensus', () => {
           { state: 'unreadable', reason: 'read failed' },
           { state: 'unreadable', reason: 'read failed' },
         ]);
-        expect(frontierOfCensus(census).frontier.readyTasks).toEqual([]);
+        expect(frontierOf(census).frontier.readyTasks).toEqual([]);
       });
     });
   });
@@ -4368,7 +4368,7 @@ describe('readGithubCensus', () => {
     // Four calls for ten tickets, and no per-ticket dependency read at all.
     expect(commands).toHaveLength(4);
     expect(nativeCalls).toEqual([]);
-    const { frontier } = frontierOfCensus(census);
+    const { frontier } = frontierOf(census);
     expect(frontier.readyTasks.map((ticket) => ticket.number)).toContain(1);
     expect(frontier.blocked.map((ticket) => ticket.number)).toContain(2);
     expect(frontier.inFlight.map((ticket) => ticket.number)).toContain(4);
@@ -5217,7 +5217,7 @@ describe('triagerUnits', () => {
   ];
 
   it('offers the spec parent for staffing ahead of an unrouted ready ticket', () => {
-    const { tickets, frontier } = frontierOf([...tree, issue(1, 'ready, unlabelled', '')]);
+    const { tickets, frontier } = classifyOnly([...tree, issue(1, 'ready, unlabelled', '')]);
     // One in flight, two held behind it for want of a staffing group.
     expect(frontier.occluded.map((t) => t.number)).toEqual([12, 13]);
     expect(untriagedTickets(frontier, JAV).map((t) => t.number)).toEqual([1, 12, 13]);
@@ -5229,7 +5229,7 @@ describe('triagerUnits', () => {
   });
 
   it('falls through to routing once every child carries a staffing group', () => {
-    const { tickets, frontier } = frontierOf([
+    const { tickets, frontier } = classifyOnly([
       issue(10, 'the spec', '', ['spec']),
       issue(11, 'held child', `## Parent\n\n#10\n\n## Staffing group\n\napi\n`, ['ready-for-agent', 'ralph-wip']),
       child(12, 10, 'api'),
@@ -5242,7 +5242,7 @@ describe('triagerUnits', () => {
 
   it('batches routing to RALPH_TRIAGE_ROUTE_BATCH, oldest first', () => {
     const raw = Array.from({ length: 12 }, (_, n) => issue(n + 1, `ticket ${n + 1}`, ''));
-    const { tickets, frontier } = frontierOf(raw);
+    const { tickets, frontier } = classifyOnly(raw);
     const units = triagerUnits(tickets, frontier, { javLabels: JAV, owner: 'felipearosr', batch: 5 });
     expect(units.map((u) => u.tickets.map((t) => t.number))).toEqual([
       [1, 2, 3, 4, 5],
@@ -5252,12 +5252,12 @@ describe('triagerUnits', () => {
   });
 
   it('routes nothing while the project configures no Jav labels', () => {
-    const { tickets, frontier } = frontierOf([issue(1, 'ready, unlabelled', '')]);
+    const { tickets, frontier } = classifyOnly([issue(1, 'ready, unlabelled', '')]);
     expect(triagerUnits(tickets, frontier, { javLabels: [], owner: 'felipearosr' })).toEqual([]);
   });
 
   it('takes an issue with no state label, or one asking for triage, into intake', () => {
-    const { tickets, frontier } = frontierOf([
+    const { tickets, frontier } = classifyOnly([
       issue(1, 'ready and routed', '', ['ready-for-agent', 'difficulty:easy']),
       issue(2, 'asked for triage', '', ['ready-for-agent', 'difficulty:easy', 'needs-triage']),
       issue(3, 'nobody looked at it', '', []),
@@ -5274,7 +5274,7 @@ describe('triagerUnits', () => {
     const criteria = `## Acceptance criteria\n\n${'- [ ] a thing\n'.repeat(9)}`;
     const eight = `## Acceptance criteria\n\n${'- [ ] a thing\n'.repeat(8)}`;
     const surfaces = '## What to build\n\nA web page, a mobile screen and the API behind it.\n';
-    const { tickets, frontier } = frontierOf([
+    const { tickets, frontier } = classifyOnly([
       issue(1, 'nine criteria', criteria, ['ready-for-agent', 'difficulty:easy']),
       issue(2, 'eight criteria', eight, ['ready-for-agent', 'difficulty:easy']),
       issue(3, 'three surfaces', surfaces, ['ready-for-agent', 'difficulty:easy']),
@@ -5291,7 +5291,7 @@ describe('triagerUnits', () => {
       { body: `Triaged.\n\n${formatTriageMarker({ attempt, outcome, body: triageBodyHash(body) })}` },
     ];
     const only = (raw: RawIssue[], options: Parameters<typeof triagerUnits>[2] = {}) => {
-      const { tickets, frontier } = frontierOf(raw);
+      const { tickets, frontier } = classifyOnly(raw);
       return triagerUnits(tickets, frontier, { javLabels: JAV, owner: 'felipearosr', ...options }).flatMap((u) =>
         u.tickets.map((t) => t.number),
       );
@@ -5374,7 +5374,7 @@ describe('triageBuckets', () => {
   const NOW = new Date('2026-06-01T00:00:00Z');
   const CODERS = ['ralph', 'rafa'];
   const sizes = (raw: RawIssue[], options: Parameters<typeof triageBuckets>[2] = {}) => {
-    const { tickets, frontier } = frontierOf(raw);
+    const { tickets, frontier } = classifyOnly(raw);
     const buckets = triageBuckets(tickets, frontier, {
       javLabels: JAV,
       owner: 'felipearosr',
@@ -5459,7 +5459,7 @@ describe('triageBuckets', () => {
   it('agrees with the intake on the bucket the intake picks', () => {
     // Same fixture, same predicates: staffing leads, and `triagerUnits` offers
     // exactly what this bucket holds and nothing from the other three.
-    const { tickets, frontier } = frontierOf(everything());
+    const { tickets, frontier } = classifyOnly(everything());
     const options = { javLabels: JAV, owner: 'felipearosr' };
     const units = triagerUnits(tickets, frontier, options);
     expect(units.map((u) => u.bucket)).toEqual(['staffing']);
@@ -5485,7 +5485,7 @@ describe('triageBuckets', () => {
   });
 
   it('is read-only over the frontier it is given', () => {
-    const { tickets, frontier } = frontierOf(everything());
+    const { tickets, frontier } = classifyOnly(everything());
     const before = {
       ready: frontier.readyTasks.map((t) => t.number),
       occluded: frontier.occluded.map((t) => t.number),
@@ -5496,7 +5496,7 @@ describe('triageBuckets', () => {
   });
 
   it('reports a count for every bucket the intake has', () => {
-    const { tickets, frontier } = frontierOf(everything());
+    const { tickets, frontier } = classifyOnly(everything());
     const report = frontierReport(tickets, frontier, [], new Map(), JAV);
     expect(Object.keys(report.triage).sort()).toEqual([...TRIAGE_BUCKETS].sort());
     expect(report.triage).toEqual({ staffing: 1, routing: 1, intake: 1, oversize: 1, rescue: 1 });
@@ -5509,7 +5509,7 @@ describe('triageBuckets', () => {
       issue(1, 'ready, unrouted', '', ['ready-for-agent']),
       issue(2, 'unrouted, but a stranger opened it', '', ['ready-for-agent'], [], { author: 'someone-else' }),
     ];
-    const { tickets, frontier } = frontierOf(raw);
+    const { tickets, frontier } = classifyOnly(raw);
     const report = frontierReport(tickets, frontier, [], new Map(), JAV);
     expect(report.untriaged.map((t) => t.number)).toEqual([1, 2]);
     expect(report.triage.routing).toBe(1);
@@ -5539,7 +5539,7 @@ describe('triageBuckets — rescue', () => {
   });
 
   const rescueOf = (raw: RawIssue[], now = NOW): number[] => {
-    const { tickets, frontier } = frontierOf(raw);
+    const { tickets, frontier } = classifyOnly(raw);
     return triageBuckets(tickets, frontier, {
       javLabels: JAV,
       owner: 'felipearosr',
@@ -5620,7 +5620,7 @@ describe('triageBuckets — rescue', () => {
     // The whole point: `takeOne`'s live re-read sees the `rafa-blocked` the
     // bucket selected FOR, and must not obstruct on it.
     const raw = blocked([ordinary]);
-    const { tickets, frontier } = frontierOf(raw);
+    const { tickets, frontier } = classifyOnly(raw);
     const units = triagerUnits(tickets, frontier, {
       javLabels: JAV,
       owner: 'felipearosr',
@@ -5647,7 +5647,7 @@ describe('triageBuckets — rescue', () => {
   });
 
   it('is the LAST bucket the intake hands over', () => {
-    const { tickets, frontier } = frontierOf([
+    const { tickets, frontier } = classifyOnly([
       ...blocked([ordinary]),
       issue(2, 'nobody looked at it', '', []),
     ]);
@@ -5656,7 +5656,7 @@ describe('triageBuckets — rescue', () => {
     // of a person, so an iteration's wait costs it nothing.
     expect(triagerUnits(tickets, frontier, options).map((unit) => unit.bucket)).toEqual(['intake']);
 
-    const alone = frontierOf(blocked([ordinary]));
+    const alone = classifyOnly(blocked([ordinary]));
     expect(triagerUnits(alone.tickets, alone.frontier, options)).toEqual([
       { bucket: 'rescue', tickets: [expect.objectContaining({ number: 4 })] },
     ]);
@@ -5678,7 +5678,7 @@ describe('triageBuckets — rescue', () => {
     ...overrides,
   });
   const rescueParked = (park: ListedPark | null): number[] => {
-    const { tickets, frontier } = frontierOf(blocked([ordinary]));
+    const { tickets, frontier } = classifyOnly(blocked([ordinary]));
     return triageBuckets(tickets, frontier, {
       javLabels: JAV,
       owner: 'felipearosr',
@@ -5700,7 +5700,7 @@ describe('triageBuckets — rescue', () => {
   });
 
   it('reports the park on the stuck ticket and drops it from the rescue count', () => {
-    const { tickets, frontier } = frontierOf([
+    const { tickets, frontier } = classifyOnly([
       ...blocked([ordinary]),
       issue(5, 'stuck, never parked', BODY, ['ready-for-agent', 'ralph-blocked'], [], { comments: [ordinary] }),
     ]);

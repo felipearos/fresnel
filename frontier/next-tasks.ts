@@ -862,7 +862,9 @@ function buildTickets(census: Census): Map<number, Ticket> {
   // can be past the cut; a newer unseen ref, or an open PR's number, is still
   // the typo or PR the three states below describe, and gates nothing.
   const oldestSeen = open.length === 0 ? Number.POSITIVE_INFINITY : Math.min(...openNumbers);
-  const openPrNumbers = new Set(openPrs.map((pr) => pr.number));
+  // Only GitHub numbers issues and pull requests in one sequence: on a keyed
+  // tracker PR #180 says nothing about AND-180.
+  const openPrNumbers = new Set(identity.kind === "github" ? openPrs.map((pr) => pr.number) : []);
   const pastTheCut = (number: number): boolean =>
     census.openCut && number < oldestSeen && !openPrNumbers.has(number);
 
@@ -4671,9 +4673,9 @@ const hostClaims: HostClaims = {
 };
 
 /**
- * A GitHub project's census. Independent reads go together. The open issues arrive with their
- * blockers (`readOpenIssuesWithBlockers`); only a ticket whose blocker list
- * did not fit one page is read per ticket.
+ * A GitHub project's census. Independent reads go together. The open issues
+ * arrive with their blockers (`readOpenIssuesWithBlockers`); only a ticket
+ * whose blocker list did not fit one page is read per ticket.
  */
 export async function readGithubCensus(
   identity: ProjectIdentity,
@@ -4737,7 +4739,7 @@ export async function readGithubCensus(
   );
 
   const issuesWithBlockers = openIssues.then(async ({ raw, natives, foreignNatives, truncated }) => {
-    const [read, foreignStates] = await Promise.all([
+    const [issues, foreignStates] = await Promise.all([
       pooled(raw, API_CONCURRENCY, async (issue) => ({
         issue,
         blockers: natives.get(issue.number) ?? (await io.nativeBlockers(issue.number)),
@@ -4745,11 +4747,11 @@ export async function readGithubCensus(
       })),
       readForeignBlockerStates(github, raw),
     ]);
-    return { read, foreignStates, truncated };
+    return { issues, foreignStates, truncated };
   });
   // Attach handlers to every branch immediately, including dependencies. A
   // failed census must not leave a later API rejection unhandled.
-  const [{ read: issues, foreignStates, truncated }, closed, openPrs] = await Promise.all([
+  const [{ issues, foreignStates, truncated }, closed, openPrs] = await Promise.all([
     issuesWithBlockers,
     closedIssues,
     pullRequests,
@@ -4957,10 +4959,15 @@ async function main(): Promise<void> {
   }
   // stderr, like the PR warning: `--take-one` stdout stays one JSON line.
   if (census.openCut) {
-    const raise = census.identity.kind === "github" ? "OPEN_ISSUE_CENSUS_LIMIT" : "OPEN_CENSUS_LIMIT in the tracker's adapter";
+    // A keyed adapter drops rows after its bound (Jira's search index lags), so
+    // the count it read is not the bound itself.
+    const [hit, raise] =
+      census.identity.kind === "github"
+        ? [`${census.open.length}-issue bound`, "OPEN_ISSUE_CENSUS_LIMIT"]
+        : [`bound after ${census.open.length} issues`, "OPEN_CENSUS_LIMIT in tracker/linear.ts or tracker/jira.ts"];
     console.error(
       yellow(
-        `warning: the open-issue census hit its ${census.open.length}-issue bound. ` +
+        `warning: the open-issue census hit its ${hit}. ` +
           `A blocker older than it is treated as open. Raise ${raise}.`,
       ),
     );
