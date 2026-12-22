@@ -171,6 +171,20 @@ describe("runner-limit reset time", () => {
     expect(mark(sentence("try again at 11:32 PM."), clock, "2026-12-23T02:20:00Z")).toBe(after(clock, MARK_MINUTES));
   });
 
+  it.each([
+    ["a minute ago", "2026-12-23T02:33:10Z"],
+    ["ten minutes ago", "2026-12-23T02:42:00Z"],
+  ])("does not take a time that passed %s for tomorrow's", (_label, clock) => {
+    expect(mark(sentence("try again at 11:32 PM."), clock)).toBe(after(clock, MARK_MINUTES));
+  });
+
+  it("marks for an hour when only one model's limit is spent", () => {
+    const clock = "2026-11-28T15:00:00Z";
+    const evidence =
+      "codex: You\u2019ve hit your usage limit for acme-model. Switch to another model now, or try again at Dec 22nd, 2026 11:32 PM.";
+    expect(mark(evidence, clock)).toBe(after(clock, MARK_MINUTES));
+  });
+
   it("counts a late mark from when the runner spoke, over midnight too", () => {
     // Said 11:50 PM, marked 12:10 AM: 12:30 AM is still ahead.
     expect(mark(sentence("try again at 12:30 AM."), "2026-12-23T03:10:00Z", "2026-12-23T02:50:00Z")).toBe(

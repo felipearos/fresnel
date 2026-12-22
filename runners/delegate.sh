@@ -491,9 +491,11 @@ git --no-pager diff --stat HEAD
 # may have printed a mere warning ("close to your usage limit"),
 # and that must not shut its account out.
 # Bookkeeping only — it never changes the exit code, so its stderr goes through
-# (unlike the preflight's quiet `check`).
+# (unlike the preflight's quiet `check`). Without TZ: the runner was started
+# without it too (the allowlist above), so it printed the reset in the system's
+# zone, and that is the zone to read it in.
 mark_limit() {
-  limit_until="$(bun "${RALPH_HOME}/runners/runner-limit.ts" mark --runner "$RUNNER" --account "$LIMIT_ACCOUNT" --signals "$signals")" || true
+  limit_until="$(env -u TZ bun "${RALPH_HOME}/runners/runner-limit.ts" mark --runner "$RUNNER" --account "$LIMIT_ACCOUNT" --signals "$signals")" || true
   if [ -n "${limit_until:-}" ]; then
     echo "delegate: ${RUNNER} hit its usage limit; delegations degrade (exit 2) until ${limit_until}." >&2
   fi

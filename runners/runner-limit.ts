@@ -41,6 +41,12 @@ import { dirname, join } from "node:path";
 export const MARK_MINUTES = 60;
 /** Past the named reset: the runner drops the seconds, and clocks differ. */
 export const RESET_MARGIN_MINUTES = 2;
+/**
+ * A bare clock time this recently past when the runner said it is the reset
+ * that just happened, not tomorrow's: a clock a little fast, or a refusal
+ * printed as the minute turned, must not cost the account a day.
+ */
+export const JUST_PASSED_MINUTES = 10;
 /** The longest mark: a misread date must not shut an account out for a year. */
 export const MARK_MAX_DAYS = 31;
 export const EVIDENCE_MAX = 300;
@@ -116,6 +122,13 @@ const MONTHS = [
 const RESET_PATTERN =
   /\btry\s+again\s+at\s+(?:([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th),\s*(\d{4})\s+)?(\d{1,2}):(\d{2})\s*([ap])m(?:\.?\s*$|\.\s)/i;
 
+/**
+ * "You've hit your usage limit for <model>. Switch to another model now, or try
+ * again at ...": only that model is spent. The mark is per account, so holding
+ * it until the reset would shut out the models that still work.
+ */
+const ONE_MODEL_PATTERN = /\busage\s+limit\s+for\s/i;
+
 /** The start of the clock minute, the precision the runner prints. */
 function minuteOf(date: Date): number {
   return Math.floor(date.getTime() / 60_000) * 60_000;
@@ -136,12 +149,13 @@ function nextClockTime(hour: number, minute: number, from: Date): Date {
 
 /**
  * The reset time a usage-limit refusal names, or null when it names none we can
- * read or one that is already past. `saidAt` is the signal's ISO timestamp: a
+ * read, one that is already past, or one of a single model. `saidAt` is the signal's ISO timestamp: a
  * time with no date counts from there, because a killed run can be marked many
  * minutes after the refusal, and a time that passed meanwhile is not tomorrow's.
  * Times are read in the host's timezone, the one the runner prints them in.
  */
 export function readResetTime(evidence: string, saidAt: string | undefined, now: Date): Date | null {
+  if (ONE_MODEL_PATTERN.test(evidence)) return null;
   const match = RESET_PATTERN.exec(evidence);
   if (!match) return null;
   const [, monthName, dayText, yearText, hourText, minuteText, half] = match;
@@ -161,7 +175,8 @@ export function readResetTime(evidence: string, saidAt: string | undefined, now:
     if (reset.getMonth() !== month || reset.getDate() !== day) return null;
   } else {
     const saidMs = Date.parse(saidAt ?? "");
-    reset = nextClockTime(hour, minute, saidMs <= now.getTime() ? new Date(saidMs) : now);
+    const said = saidMs <= now.getTime() ? saidMs : now.getTime();
+    reset = nextClockTime(hour, minute, new Date(said - JUST_PASSED_MINUTES * 60_000));
   }
   return reset.getTime() >= minuteOf(now) ? reset : null;
 }
@@ -225,7 +240,9 @@ export function markLimit(
   if (!existsSync(signalsPath)) return null;
   const signal = findRunnerUsageLimit(readFileSync(signalsPath, "utf8").split("\n"));
   if (signal === null) return null;
-  // The whole evidence, not the stored slice, which could cut the time off.
+  // The evidence as signalled, not the slice stored below, which could cut the
+  // time off. The renderer has its own cap (`evidenceMaxChars`); a time lost to
+  // that one falls back to the hour.
   const reset = readResetTime(signal.evidence, signal.at, now);
   const untilMs = reset
     ? Math.min(reset.getTime() + RESET_MARGIN_MINUTES * 60_000, now.getTime() + MARK_MAX_DAYS * 24 * 60 * 60_000)

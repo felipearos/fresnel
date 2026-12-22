@@ -2505,8 +2505,8 @@ fails on an axis: a timeout, a spent usage window, or a report with no
 findings block. Each axis has 14 minutes; with a fallback the first model gets
 10 of them, so a model that loops without reporting still leaves the fallback
 time to answer. A usage limit is remembered per runner account, as for the
-executor, so a spent Go window skips the whole `opencode` reviewer for the
-next hour.
+executor, so a spent Go window skips the whole `opencode` reviewer until the
+reset time the runner names, or for an hour when it names none.
 
 `name` signs the reviewer's comments, with the model that answered. `runner` and `model` (and each `fallback` entry) follow the
 lineup's id rules (`provider/model` through OpenCode, bare ids through Claude
@@ -4463,7 +4463,8 @@ The mark lasts until the reset time the runner's error names, plus two minutes,
 and never more than 31 days. It reads the two forms Codex prints, in the host's
 timezone: `try again at Dec 22nd, 2026 11:32 PM` and, on the last day,
 `try again at 11:32 PM`. An error that names no time, a time already past or one
-in another form gives a mark of 60 minutes. To retry early, for example after
+in another form gives a mark of 60 minutes, and so does a limit on one model
+(`usage limit for <model>`), since the account's other models still work. To retry early, for example after
 buying more usage, delete the marks file; that clears every mark on the host.
 
 Each round runs under a time budget ([executor-budget.ts](../runners/executor-budget.ts)):
