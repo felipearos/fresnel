@@ -559,8 +559,8 @@ export function triageKeyed(): TriageKeyed | null {
 
 /**
  * Tests only: the tracker the frontier uses, where a keyed tracker's live
- * re-read finds open PRs, and the scope label
- * `triageKeyed` reports for a keyed one. Null puts all back.
+ * re-read finds open PRs, and the scope label `triageKeyed` reports for a keyed
+ * one. Null puts all back.
  */
 export function useFrontierTracker(
   tracker: Tracker | null,
@@ -4630,7 +4630,12 @@ export async function readGithubCensus(
     closedCensus?: ClosedCensusStore;
     /** Required: a reader that left it out would offer a ticket another loop holds. */
     claims: HostClaims;
-  } = { gh: readGh, nativeBlockers: (number) => nativeBlockers(number, identity), closedCensus: fileClosedCensusStore(closedCensusPath()), claims: hostClaims },
+  } = {
+    gh: readGh,
+    nativeBlockers: (ticket) => nativeBlockers(ticket, identity),
+    closedCensus: fileClosedCensusStore(closedCensusPath()),
+    claims: hostClaims,
+  },
 ): Promise<Census> {
   const read = async <T>(args: string[]): Promise<T> => JSON.parse(await io.gh(args)) as T;
   const openIssues = readOpenIssuesWithBlockers(io);

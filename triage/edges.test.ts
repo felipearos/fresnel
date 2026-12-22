@@ -59,6 +59,13 @@ describe("deriveEdges on a created issue", () => {
     }
   });
 
+  it("links nothing for another repository's issue that shares a local number", () => {
+    expect(edges(plan(child(blockedBy("- example-org/other#12\n- acme/widgets#13"))), facts(""))).toEqual({
+      links: ["child-a<-13"],
+      removals: [],
+    });
+  });
+
   it("reads `None. If #12 merges first` as no blocker", () => {
     expect(edges(plan(child(blockedBy("None. If #12 merges first, check it."))), facts(""))).toEqual({
       links: [],

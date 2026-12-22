@@ -1,7 +1,7 @@
 /**
- * Where a project's plan lives, and whose tickets it names. Not a gate: the coder's gate and triage both
- * resolve it, so it sits beside the frontier's other non-gate modules rather
- * than in `frontier-gate.ts` (#314).
+ * Where a project's plan lives, and whose tickets it names. Not a gate:
+ * the coder's gate and triage both resolve it, so it sits beside the frontier's
+ * other non-gate modules rather than in `frontier-gate.ts` (#314).
  */
 
 import { projectRoot } from "../loop/paths";

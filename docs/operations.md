@@ -536,7 +536,8 @@ descriptors so a role added later is covered. What gates and other modules
 share lives in a module that is not a gate: `loop/gate-runner.ts` (the wait),
 `frontier/pull-requests.ts` (the provenance
 pattern, adoption and the shepherdable pull request), `frontier/plan.ts`
-(where the plan lives; its fences are parsed in `frontier/next-tasks.ts`),
+(where the plan lives and whose tickets it names; its fences are parsed in
+`frontier/next-tasks.ts`),
 `tracker/command.ts` (the one bounded `gh` the verifier's, the sentinel's and
 the reviewer's gates run), `ci-doctor/gh.ts` (the doctor's `gh` runner),
 `ci-doctor/wait-policy.ts` (the jittered interval and the throttle wait) and

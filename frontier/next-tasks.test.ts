@@ -4134,6 +4134,17 @@ describe('tree', () => {
     expect(out).toContain('READY NOW — #11');
   });
 
+  it("draws a closed issue under the parent the census's identity reads (#613)", () => {
+    const tickets = ticketsOf([issue(10, 'spec', '', ['spec'])]);
+    const frontier = classify(tickets, [], {});
+    const closed = [
+      { number: 8, title: 'elsewhere', body: '## Parent\n\nexample-org/other#10\n' },
+      { number: 9, title: 'ours', body: '## Parent\n\nacme/widgets#10\n' },
+    ];
+    const group = buildTree(tickets, frontier, closedOf(closed, WIDGETS)).find((g) => g.spec?.number === 10)!;
+    expect(group.roots.map((node) => node.number)).toEqual([9]);
+  });
+
   it('collapses a finished tree to one line instead of dropping it', () => {
     // Nothing may vanish, but eleven ticks per finished spec buried the live
     // work under a page of them.
@@ -4921,6 +4932,22 @@ describe('reclaiming an expired lease', () => {
       expect(closableParent([50], [{ ...free, labels: ['spec', 'ralph-blocked'] }], UNNAMED)).toBeNull();
       // An unrelated label holds nothing, and absent fields read as free.
       expect(closableParent([50], [{ ...free, labels: ['spec'] }], UNNAMED)).toBe(50);
+    });
+
+    it('closableParent reads a child by the identity it is given (#613)', () => {
+      const parent = { number: 50, body: '' };
+      const under = (reference: string) => ({ number: 51, body: `## Parent\n\n${reference}\n` });
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const keyed: ProjectIdentity = { kind: 'keyed', key: 'ACME' };
+        expect(closableParent([50], [parent, under('ACME-50')], keyed)).toBeNull();
+        // In a keyed body `#50` is a pull request, not the parent.
+        expect(closableParent([50], [parent, under('PR #50')], keyed)).toBe(50);
+        expect(closableParent([50], [parent, under('acme/widgets#50')], WIDGETS)).toBeNull();
+        expect(closableParent([50], [parent, under('example-org/closable#50')], WIDGETS)).toBe(50);
+      } finally {
+        error.mockRestore();
+      }
     });
 
     /** A plan whose closure list names #50, read from the working tree (the fake git refuses `show`). */
