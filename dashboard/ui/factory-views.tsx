@@ -30,6 +30,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { duration } from "./backlog-model";
+import { copyText } from "./copy-text";
 import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead, SHIPPED_WINDOW_MS } from "./factory-model";
 import {
   age,
@@ -886,11 +887,7 @@ const MENU_ITEM = "py-1.5 text-[13px]";
 function copy(text: string, what: string) {
   const done = (ok: boolean) =>
     toast(ok ? { tone: "success", title: `Copied ${what}`, key: "chip-copy" } : { tone: "error", title: `Could not copy ${what}`, key: "chip-copy" });
-  if (navigator.clipboard === undefined) return done(false);
-  navigator.clipboard.writeText(text).then(
-    () => done(true),
-    () => done(false),
-  );
+  void copyText(text).then(done);
 }
 
 const openOut = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
