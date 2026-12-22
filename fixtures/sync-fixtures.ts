@@ -1,21 +1,21 @@
 #!/usr/bin/env bun
 /**
  * Refresh `fixtures/loggd/.ralph` from a loggd checkout's `origin/main`, the
- * one-command fix `fixtures/fixture-mirror.test.ts` names when the mirror has drifted.
+ * one-command fix the daily `fixtures/mirror-check.ts` names when the mirror has drifted.
  *
- *   bun sync-fixtures.ts                       # ~/loggd
- *   RALPH_MIRROR_SOURCE=/path/to/loggd bun sync-fixtures.ts
+ *   bun fixtures/sync-fixtures.ts                       # ~/loggd
+ *   RALPH_MIRROR_SOURCE=/path/to/loggd bun fixtures/sync-fixtures.ts
  *
- * Writes upstream bytes verbatim, creates missing files, deletes fixture files
- * that `origin/main` no longer has, and prints each change. Does not fetch:
- * run `git fetch origin` in the checkout first if its `origin/main` is stale.
+ * Fetches the checkout's `origin/main` first, then writes upstream bytes
+ * verbatim, creates missing files, deletes fixture files that `origin/main` no
+ * longer has, and prints each change. Exits 1 and writes nothing when the
+ * fetch or a read fails.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
-import { findMirrorSource, listUpstream, showUpstream } from "./fixture-mirror";
-
-const FIXTURE = join(dirname(import.meta.dirname), "fixtures", "loggd", ".ralph");
+import { RALPH_HOME } from "../loop/paths";
+import { FIXTURE_DIR, MIRROR_DIR, MIRROR_REF, fetchMain, findMirrorSource, git, readTree } from "./fixture-mirror";
 
 function walk(dir: string, root = dir): string[] {
   if (!existsSync(dir)) return [];
@@ -25,36 +25,56 @@ function walk(dir: string, root = dir): string[] {
   });
 }
 
-const source = findMirrorSource();
-if (!source.path) {
-  console.error(source.reason);
-  process.exit(1);
-}
-const upstream = listUpstream(source.path);
-if (upstream.status !== 0 || upstream.files.length === 0) {
-  console.error(upstream.stderr.trim() || "origin/main has no .ralph/ files");
-  process.exit(1);
+/** Make `target` the `.ralph/` of `loggd`'s `origin/main`; the exit status. */
+export function syncFixtures(loggd: string, target: string): number {
+  const stale = fetchMain(loggd);
+  if (stale !== null) {
+    console.error(stale);
+    return 1;
+  }
+  const upstream = readTree(loggd, MIRROR_DIR);
+  if (upstream.files === null) {
+    console.error(upstream.reason);
+    return 1;
+  }
+  // Every read before the first write: a read that fails halfway must not
+  // leave a mirror that is neither the old one nor the new one.
+  const contents = new Map<string, Buffer>();
+  for (const [file, blob] of upstream.files) {
+    const shown = git(loggd, "cat-file", "blob", blob);
+    if (shown.status !== 0) {
+      console.error(`could not read ${MIRROR_DIR}/${file}: ${shown.stderr}`);
+      return 1;
+    }
+    contents.set(file, shown.stdout);
+  }
+
+  let changed = 0;
+  for (const [file, bytes] of contents) {
+    const path = join(target, file);
+    const current = existsSync(path) ? readFileSync(path) : undefined;
+    if (current?.equals(bytes)) continue;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, bytes);
+    console.log(`${current === undefined ? "created" : "updated"} ${relative(process.cwd(), path)}`);
+    changed += 1;
+  }
+  for (const file of walk(target)) {
+    if (contents.has(file)) continue;
+    rmSync(join(target, file));
+    console.log(`removed ${relative(process.cwd(), join(target, file))}`);
+    changed += 1;
+  }
+  const from = `${loggd} (${MIRROR_REF})`;
+  console.log(changed === 0 ? `fixture already matches ${from}` : `${changed} file(s) synced from ${from}`);
+  return 0;
 }
 
-let changed = 0;
-for (const file of upstream.files) {
-  const shown = showUpstream(source.path, file);
-  if (shown.status !== 0) {
-    console.error(`could not read .ralph/${file}: ${shown.stderr.trim()}`);
+if (import.meta.main) {
+  const source = findMirrorSource();
+  if (source.path === undefined) {
+    console.error(source.reason);
     process.exit(1);
   }
-  const target = join(FIXTURE, file);
-  const current = existsSync(target) ? readFileSync(target, "utf8") : undefined;
-  if (current === shown.stdout) continue;
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, shown.stdout);
-  console.log(`${current === undefined ? "created" : "updated"} ${relative(process.cwd(), target)}`);
-  changed += 1;
+  process.exit(syncFixtures(source.path, join(RALPH_HOME, FIXTURE_DIR)));
 }
-for (const file of walk(FIXTURE)) {
-  if (upstream.files.includes(file)) continue;
-  rmSync(join(FIXTURE, file));
-  console.log(`removed ${relative(process.cwd(), join(FIXTURE, file))}`);
-  changed += 1;
-}
-console.log(changed === 0 ? `fixture already matches ${source.reason}` : `${changed} file(s) synced from ${source.reason}`);

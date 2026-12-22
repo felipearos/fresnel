@@ -2149,7 +2149,7 @@ describe("the verifier's prompt", () => {
   // Rendered against loggd's fixture with a verifier rostered and its block
   // set (felipearos/ralph#561). The VERIFIER section is appended to the temp
   // copy rather than committed to `fixtures/loggd/.ralph/prompt.md`: that file
-  // mirrors loggd's `origin/main` (`fixtures/fixture-mirror.test.ts`), which carries no
+  // mirrors loggd's `origin/main` (`fixtures/mirror-check.ts`), which carries no
   // verifier guidance yet.
   const GUIDANCE = [
     '<!-- ralph:section VERIFIER -->',
