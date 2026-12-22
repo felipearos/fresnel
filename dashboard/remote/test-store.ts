@@ -1,7 +1,8 @@
 /**
  * The remote store in a test: PGlite (Postgres compiled to wasm) with the
  * Supabase pieces the store leans on, then `schema.sql` and `roles.sql`
- * applied exactly as the owner runs them.
+ * applied exactly as the owner runs them. That happens once per process; each
+ * store is then its own database, loaded from a dump of the result.
  *
  * The Supabase shim is the smallest stand-in that keeps the store's own SQL
  * unchanged:
@@ -293,8 +294,8 @@ function serveClient(db: PGlite, socket: Socket): void {
   socket.on("error", () => {});
 }
 
-/** Boot a fresh store: the shim, then `schema.sql`, `roles.sql` and `intake.sql`. */
-export async function createTestStore(options: { bridgeUid?: string } = {}): Promise<TestStore> {
+/** A database with the shim, then `schema.sql`, `roles.sql` and `intake.sql` run on it. */
+async function buildDatabase(bridgeUid: string): Promise<PGlite> {
   const db = await PGlite.create();
   await db.exec(SUPABASE_SHIM);
   await db.exec(sqlFile("./schema.sql"));
@@ -302,11 +303,57 @@ export async function createTestStore(options: { bridgeUid?: string } = {}): Pro
     withPsqlVariables(sqlFile("./roles.sql"), {
       web_password: "test-web",
       bridge_password: "test-bridge",
-      bridge_uid: options.bridgeUid ?? TEST_BRIDGE_UID,
+      bridge_uid: bridgeUid,
     }),
   );
   // The open intake deployment's role (felipearos/ralph#459), as an operator would add it.
   await db.exec(withPsqlVariables(sqlFile("./intake.sql"), { intake_password: "test-intake" }));
+  return db;
+}
+
+/**
+ * The data directory of a ready store, dumped once per process for each
+ * bridge user (the Realtime policy names it); null once it could not be
+ * dumped or loaded. Building the schema takes seconds, loading it a fraction
+ * of one, and some suites want a store per test (#776).
+ */
+const dumps = new Map<string, Promise<Blob | null>>();
+
+async function dumpReadyStore(bridgeUid: string): Promise<Blob | null> {
+  try {
+    const db = await buildDatabase(bridgeUid);
+    try {
+      return await db.dumpDataDir("none");
+    } finally {
+      await db.close();
+    }
+  } catch {
+    // The caller builds from the SQL instead, which reports a real fault in it.
+    return null;
+  }
+}
+
+/** A database of the caller's own: loaded from the dump, or built from the SQL without one. */
+async function freshDatabase(bridgeUid: string): Promise<PGlite> {
+  let dumping = dumps.get(bridgeUid);
+  if (dumping === undefined) {
+    dumping = dumpReadyStore(bridgeUid);
+    dumps.set(bridgeUid, dumping);
+  }
+  const dump = await dumping;
+  if (dump !== null) {
+    try {
+      return await PGlite.create({ loadDataDir: dump });
+    } catch {
+      dumps.set(bridgeUid, Promise.resolve(null));
+    }
+  }
+  return buildDatabase(bridgeUid);
+}
+
+/** A fresh store that shares nothing with any other: the shim, then `schema.sql`, `roles.sql` and `intake.sql`. */
+export async function createTestStore(options: { bridgeUid?: string } = {}): Promise<TestStore> {
+  const db = await freshDatabase(options.bridgeUid ?? TEST_BRIDGE_UID);
 
   const owner = async <T>(sql: string, params: unknown[] = []): Promise<T[]> =>
     (await db.query<T>(sql, params)).rows;
