@@ -24,7 +24,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "ralph-gate.test.ts": 122,
   "dashboard/remote/bridge.test.ts": 110,
   "ralph-identity.test.ts": 99,
-  "runners/opencode-run.test.ts": 88,
+  "runners/opencode-run.test.ts": 17,
   "runners/delegate.test.ts": 74,
   "ralph-preflight.test.ts": 66,
   "end-to-end.test.ts": 64,

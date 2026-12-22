@@ -26,10 +26,13 @@ import { removeScratchDir } from "./test-tmp";
  * `onTestFinished` is vitest's per-test hook, so this has to be reached from
  * inside a running test; a directory a whole FILE shares wants
  * {@link fileScratchDir}.
+ *
+ * A concurrent test passes its own context's `onTestFinished`: the global one
+ * registers on whichever test started last, not on the one that called.
  */
-export function scratchDir(prefix: string): string {
+export function scratchDir(prefix: string, onFinished: (cleanup: () => void) => void = onTestFinished): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  onTestFinished(() => {
+  onFinished(() => {
     discard(dir);
   });
   return dir;
