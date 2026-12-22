@@ -26,3 +26,16 @@ _Avoid_: user connector, plugin
 The dashboard page where a project adds, connects and removes its Connectors,
 grouped by Slot.
 _Avoid_: apps modal, integrations page
+
+## Merging
+
+**Hand-off**:
+A coder leaving its green pull request with the merge queue so it can take its
+next ticket. The ticket stays open until the merge, and the pull request
+carries `merge-handoff`. Not the `merge: "human"` one, where a person merges.
+_Avoid_: release, park
+
+**Rescue**:
+A pr-medic taking a handed-off pull request that the merge queue gave back,
+labelled `merge-rescue`, while the loop that opened it works on another ticket.
+_Avoid_: takeover

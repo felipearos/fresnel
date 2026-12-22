@@ -200,6 +200,16 @@ describe("a pr-medic's recovery turns", () => {
     );
   });
 
+  it("hands a green PR over on a project that hands off, with the merge wait as the way out", () => {
+    const green = (max: number | null) => nextStep({ outcome: "green", pr: "41" }, 1, 4, "coder", "loop", "", max);
+    expect(green(2)).toContain("`claims/merge-handoff.ts handoff 41`");
+    expect(green(2)).toContain("`<ralph>AWAIT_PR 41 merge</ralph>`");
+    expect(green(2)).toContain("§5.5");
+    // Draining hands nothing new over, so it reads as a project without the block.
+    expect(green(0)).toBe(green(null));
+    expect(green(null)).not.toContain("merge-handoff");
+  });
+
   it("never sends a coder to merge at green when a person merges (merge: human)", () => {
     const green = nextStep({ outcome: "green", pr: "41" }, 1, 4, "coder", "human");
     expect(green).not.toMatch(/check mergeability and enqueue|<ralph>AWAIT_PR 41 merge<\/ralph> instead/);
