@@ -24,6 +24,8 @@
  * A 403 without rate-limit text is a permission failure and is not touched.
  */
 
+import type { Unread } from "../loop/gate-blind";
+
 export type RateLimitKind = "secondary" | "quota" | "unspecified";
 
 export interface RateLimitSignal {
@@ -212,4 +214,16 @@ export async function withRateLimitRetry<T>(
       await deps.sleep(wait);
     }
   }
+}
+
+/**
+ * A failed read of <source>, as a gate reports it to the runner (#634): the
+ * one place that decides whether it was throttled, for a reader that did not
+ * already know. <retryAfterSeconds> is the wait the reader was given, if any.
+ */
+export function unreadOf(source: string, detail: string, throttle?: { retryAfterSeconds: number | null }): Unread {
+  if (throttle !== undefined) return { source, detail, throttled: { retryAfterSeconds: throttle.retryAfterSeconds } };
+  const signal = classifyRateLimit(detail);
+  if (signal === null && !/\b(?:HTTP|answered|Buildkite) 429\b/.test(detail)) return { source, detail };
+  return { source, detail, throttled: { retryAfterSeconds: signal?.retryAfterSeconds ?? null } };
 }

@@ -119,6 +119,12 @@ export const NOTIFICATION_KINDS = [
   // run because the verdict record's own `notified` flag survives a restart,
   // and the run-keyed dedupe does not.
   "gate-hold-exhausted",
+  // A gate could not read what it polls for RALPH_GATE_BLIND_ALERT_SECONDS
+  // (#634). Pushed by the gate runner once per source and cause on a host,
+  // however many loops are blind to it: `loop/gate-blind.ts` decides that
+  // across loops, and the occurrence `gate-blind:<source>|<cause>:<since>`
+  // names the episode, so an outage that comes back pages again.
+  "gate-blind",
   // A loop crossed its plan usage stop (`usage/usage-stop.ts`) and parked until the
   // window it watches resets. Pushed by the supervisor once per park,
   // occurrence `usage-stop:<loop>:<window>:<reset>`, and never with a ticket:

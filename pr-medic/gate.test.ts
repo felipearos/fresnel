@@ -454,6 +454,42 @@ describe("poll — the exclusions through a fake gh", () => {
     expect(second.verdict).toMatchObject({ work: false, why: "the open pull requests could not be read" });
   });
 
+  it("says GitHub is unread while its cached list goes on answering, until a list succeeds", async () => {
+    const dir = scratch();
+    let down = false;
+    const github = hub([pr({ statusCheckRollup: GREEN })], { fail: () => (down ? fail("HTTP 401: Bad credentials") : null) });
+    let now = T0;
+    let cached = noCache();
+    const next = async () => {
+      const polled = await poll(wire(github.gh, { store: dir, now: () => now }), cached);
+      cached = polled.cached;
+      now += 600_000;
+      return polled;
+    };
+    expect((await next()).verdict).not.toHaveProperty("unread");
+    down = true;
+    const blind = await next();
+    expect(blind.verdict.why).toContain("#2197");
+    expect(blind.verdict.unread).toEqual({ source: "GitHub", detail: "HTTP 401: Bad credentials" });
+    down = false;
+    expect((await next()).verdict).not.toHaveProperty("unread");
+    expect(cached).not.toHaveProperty("failed");
+  });
+
+  it("says a throttled list is throttled, and says nothing once its allowance is spent", async () => {
+    const dir = scratch();
+    const github = hub([pr()], { fail: () => fail("HTTP 403: API rate limit exceeded for user") });
+    let cached = noCache();
+    const seen: unknown[] = [];
+    for (let tick = 0; tick < GH_CALLS_PER_HOUR + 1; tick++) {
+      const polled = await poll(wire(github.gh, { store: dir }), cached);
+      cached = polled.cached;
+      seen.push(polled.verdict.unread);
+    }
+    expect(seen[0]).toMatchObject({ source: "GitHub", throttled: { retryAfterSeconds: null } });
+    expect(seen.at(-1)).toBe("not-asked");
+  });
+
   it("never spawns on an unreadable claim, and resumes the claim it may have made", async () => {
     const dir = scratch();
     const github = hub([pr()], { fail: (args) => (args.join(" ") === "pr view 2197 --json labels" ? fail("HTTP 502") : null) });

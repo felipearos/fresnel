@@ -108,6 +108,64 @@ function wire(
   };
 }
 
+describe("a poll that could not read (#634)", () => {
+  const down: Ran = { ok: false, stdout: "", stderr: "error connecting to api.github.com" };
+
+  it("says so of the CI scan, and of no scan that had nothing configured to read", async () => {
+    const path = storeFile();
+    const unread = { source: "Buildkite", detail: "Buildkite 503 on /builds" };
+    const failed = { ...wire(path, fakeGh()), scan: async () => ({ ok: false, why: "Buildkite could not be read", unread }) };
+    expect((await poll(failed, noCache())).verdict.unread).toEqual(unread);
+    const unset = { ...wire(path, fakeGh()), scan: async () => ({ ok: false, why: "no Buildkite pipeline configured" }) };
+    expect((await poll(unset, noCache())).verdict.unread).toBe("not-asked");
+  });
+
+  it("says GitHub is unread while the cached answers go on deciding, until a read succeeds", async () => {
+    const path = storeFile();
+    let broken = false;
+    const gh = fakeGh({ fail: () => (broken ? down : null) });
+    let now = T0;
+    let cached: Cached = noCache();
+    const next = async (minutes: number) => {
+      const polled = await poll(wire(path, gh, { now: () => now }), cached);
+      cached = polled.cached;
+      now += minutes * 60_000;
+      return polled;
+    };
+    expect((await next(20)).verdict.unread).toBeUndefined();
+    broken = true;
+    const blind = await next(1);
+    expect(blind.verdict.why).not.toContain("could not be read");
+    expect(blind.verdict.unread).toEqual({ source: "GitHub", detail: down.stderr });
+    broken = false;
+    expect((await next(1)).verdict.unread).toBeUndefined();
+    // Nothing is due, and the last reads answered.
+    const quiet = await next(1);
+    expect(quiet.calls).toBe(0);
+    expect(quiet.verdict.unread).toBeUndefined();
+  });
+
+  it("goes on saying it once the allowance is spent on failed reads", async () => {
+    const path = storeFile();
+    const gh = fakeGh({ fail: () => down });
+    let cached: Cached = noCache();
+    for (let tick = 0; tick < GH_CALLS_PER_HOUR; tick++) cached = (await poll(wire(path, gh), cached)).cached;
+    const { verdict, calls } = await poll(wire(path, gh), cached);
+    expect(calls).toBe(0);
+    expect(verdict.unread).toEqual({ source: "GitHub", detail: down.stderr });
+  });
+
+  it("calls a throttle a throttle, and repeats none it did not meet again", async () => {
+    const path = storeFile();
+    const gh = fakeGh({ fail: () => ({ ok: false, stdout: "", stderr: "API rate limit exceeded" }) });
+    const first = await poll(wire(path, gh), noCache());
+    expect(first.verdict.unread).toMatchObject({ source: "GitHub", throttled: { retryAfterSeconds: null } });
+    let { cached } = first;
+    for (let tick = 0; tick < GH_CALLS_PER_HOUR; tick++) cached = (await poll(wire(path, gh), cached)).cached;
+    expect((await poll(wire(path, gh), cached)).verdict.unread).toBe("not-asked");
+  });
+});
+
 describe("the GitHub budget, over an idle hour", () => {
   it("makes at most twelve calls however many times it polls", async () => {
     const path = storeFile();
@@ -590,7 +648,7 @@ describe("Buildkite", () => {
       scan: async () => ({ ok: false, why: "Buildkite could not be read (503)" }),
     };
     const { verdict, calls } = await poll(deps, noCache());
-    expect(verdict).toEqual({ work: false, why: "Buildkite could not be read (503)", key: null });
+    expect(verdict).toEqual({ work: false, why: "Buildkite could not be read (503)", key: null, unread: "not-asked" });
     // And it costs no GitHub call: there is nothing fresh to decide from.
     expect(calls).toBe(0);
   });
@@ -637,7 +695,7 @@ describe("a GitHub Actions scan in the poll (#52)", () => {
       scan: async () => ({ ok: false, why: "GitHub Actions could not be read (HTTP 502)", ghCalls: 2 }),
     };
     const polled = await poll(deps, noCache());
-    expect(polled.verdict).toEqual({ work: false, why: "GitHub Actions could not be read (HTTP 502)", key: null });
+    expect(polled.verdict).toEqual({ work: false, why: "GitHub Actions could not be read (HTTP 502)", key: null, unread: "not-asked" });
     expect(readStore(path).gh!.ralph!.count).toBe(2);
   });
 

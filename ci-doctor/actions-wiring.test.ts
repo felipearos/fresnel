@@ -297,6 +297,7 @@ describe("review findings on the Actions wiring (#52)", () => {
     const failed = await scanOnce(join(tempDir(), "ci-health.json"), tempDir(), env, failing);
     expect(failed.ok).toBe(false);
     expect(failed.why).toMatch(/^GitHub Actions could not be read/);
+    expect(failed.unread).toMatchObject({ source: "GitHub" });
     expect(failed.ghCalls).toBe(1);
   });
 });

@@ -58,6 +58,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeInboxCommand } from "../loop/control-inbox";
+import { unreadOf } from "../frontier/github-rate-limit";
+import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
 import { finishGate, gateMain, outcomeLine, realWorld, runGate, runnerWaitingLine, type GateDefinition, type GateWorld, type PollAnswer, type PollContext } from "../loop/gate-runner";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { clerkCodeContext, clerkJira, clerkRules, holdsOaMove, loadProjectConfig, writesJira, type ClerkMode, type ClerkRules } from "../loop/project-config";
@@ -97,6 +99,8 @@ export interface Verdict {
   notes?: string[];
   /** The ticket key of the code-context case this poll handed over, when it handed one (#322). */
   codeContextKey?: string;
+  /** What could not be read, for the blind-gate alert (#634). */
+  unread?: Unread;
 }
 
 export interface Denial {
@@ -405,11 +409,13 @@ async function failedPoll(deps: PollDeps, cached: Cached, error: unknown): Promi
 }
 
 function caught(deps: PollDeps, cached: Cached, error: unknown): Polled {
-  if (error instanceof SlackError || error instanceof JiraError) return failed(deps, cached, error.failure);
+  if (error instanceof SlackError || error instanceof JiraError) {
+    return failed(deps, cached, error.failure, error instanceof SlackError ? "Slack" : "Jira");
+  }
   // A defect of the gate's own, not of Slack's: still nothing to do this
   // poll, with the reason, and a backoff — never a spawn on a read that did
   // not complete, and never an exit the supervisor would retry and stop on.
-  return failed(deps, cached, { kind: "transient", why: `the poll failed: ${(error as Error).message}` });
+  return failed(deps, cached, { kind: "transient", why: `the poll failed: ${(error as Error).message}` }, UNNAMED_SOURCE);
 }
 
 /**
@@ -1399,16 +1405,15 @@ async function rebuildQuietCanvas(deps: PollDeps, canvas: PrivateCanvas | null, 
   }
 }
 
-function failed(deps: PollDeps, cached: Cached, failure: SlackFailure | JiraFailure): Polled {
-
+function failed(deps: PollDeps, cached: Cached, failure: SlackFailure | JiraFailure, source: string): Polled {
   if (failure.kind === "denied") return deny(deps, cached, { code: failure.code, why: failure.why, remedy: failure.remedy });
   if (failure.kind === "rate-limited") {
-    return { verdict: { work: false, why: failure.why, waitSeconds: failure.retryAfterSeconds }, cached };
+    return { verdict: { work: false, why: failure.why, waitSeconds: failure.retryAfterSeconds, unread: unreadOf(source, failure.why, failure) }, cached };
   }
   const streak = cached.transientStreak + 1;
   const wait = backoffSeconds(deps.intervalSeconds, streak);
   return {
-    verdict: { work: false, why: `${failure.why} (${streak} in a row; next try in ${wait}s)`, waitSeconds: wait },
+    verdict: { work: false, why: `${failure.why} (${streak} in a row; next try in ${wait}s)`, waitSeconds: wait, unread: unreadOf(source, failure.why) },
     cached: { transientStreak: streak },
   };
 }
@@ -1485,7 +1490,13 @@ function answerOf(verdict: Verdict, context: PollContext): PollAnswer {
     };
   }
   // The poll names its own wait after a 429 or a backoff.
-  return { kind: "idle", reason: verdict.why, lines: notes, ...(verdict.waitSeconds === undefined ? {} : { waitSeconds: verdict.waitSeconds }) };
+  return {
+    kind: "idle",
+    reason: verdict.why,
+    lines: notes,
+    ...(verdict.waitSeconds === undefined ? {} : { waitSeconds: verdict.waitSeconds }),
+    ...(verdict.unread === undefined ? {} : { unread: verdict.unread }),
+  };
 }
 
 /**

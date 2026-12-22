@@ -51,6 +51,8 @@
  *   sentinel/gate.ts <poll-seconds>  wait until an issue qualifies, then exit 0
  *   sentinel/gate.ts --once          one poll; 0 work, 1 none, 2 broken
  */
+import { unreadOf } from "../frontier/github-rate-limit";
+import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
 import { gateMain, pollSeconds, realWorld, type PollAnswer } from "../loop/gate-runner";
 import { projectRoot } from "../loop/paths";
 import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
@@ -101,6 +103,8 @@ export { POSTHOG_API_ENV, POSTHOG_TOKEN_ENV, SENTRY_API_ENV, SENTRY_TOKEN_ENV };
 export interface Verdict {
   work: boolean;
   why: string;
+  /** What could not be read, for the blind-gate alert (#634). */
+  unread?: Unread;
 }
 
 export interface PollDeps {
@@ -219,7 +223,8 @@ export async function poll(deps: PollDeps): Promise<Verdict> {
   try {
     return await pollOnce(deps);
   } catch (error) {
-    return { work: false, why: `the poll failed: ${firstLine((error as Error)?.message ?? String(error))}` };
+    const detail = (error as Error)?.message ?? String(error);
+    return { work: false, why: `the poll failed: ${firstLine(detail)}`, unread: unreadOf(UNNAMED_SOURCE, detail) };
   }
 }
 
@@ -243,7 +248,10 @@ async function pollOnce(deps: PollDeps): Promise<Verdict> {
   // simpler to trust than a list of what it still does. Ahead of the token
   // check, so a switched-off sentinel with no token says it is off.
   if (deps.rules.enabled === false) return { work: false, why: disabledWhy(deps.rules) };
-  if (deps.reporter.read === null) return { work: false, why: oneLine(deps.reporter.why) };
+  const source = REPORTER_NAMES[deps.rules.reporter.kind] ?? deps.rules.reporter.kind;
+  if (deps.reporter.read === null) {
+    return { work: false, why: oneLine(deps.reporter.why), unread: unreadOf(source, deps.reporter.why) };
+  }
   const reporter = deps.reporter.read;
   const { rules } = deps;
   // The store key's reporter is the configured kind, not the adapter's: a
@@ -257,7 +265,9 @@ async function pollOnce(deps: PollDeps): Promise<Verdict> {
     lookbackHours: rules.lookbackHours,
     now,
   });
-  if (!listed.reachable) return { work: false, why: oneLine(`the error reporter could not be read: ${listed.why}`) };
+  if (!listed.reachable) {
+    return { work: false, why: oneLine(`the error reporter could not be read: ${listed.why}`), unread: unreadOf(source, listed.why) };
+  }
 
   const seen = plural(listed.issues.length, "candidate");
   const filing = deps.filing ?? { tracker: null, why: "no tracker wired" };
@@ -702,7 +712,7 @@ export const DEFAULT_POLL_SECONDS = roleDescriptor("sentinel").pollSeconds;
  * over, with no fields, rather than losing it.
  */
 export function answerOf(verdict: Verdict): PollAnswer {
-  if (!verdict.work) return { kind: "idle", reason: verdict.why };
+  if (!verdict.work) return { kind: "idle", reason: verdict.why, ...(verdict.unread === undefined ? {} : { unread: verdict.unread }) };
   const parsed = parseCaseParts(verdict.why);
   if (parsed === null) return { kind: "work", case: verdict.why };
   return { kind: "work", case: verdict.why, fields: { intake: { reporter: parsed.reporter, issue_id: parsed.id } } };

@@ -473,6 +473,38 @@ only with `RALPH_SECRET_REREAD=1` and an unread secret the gate uses). A poll
 that throws during a blocking wait is one idle poll, logged as
 `the poll failed: …`, and the wait goes on.
 
+**A gate that cannot read its source.** A gate that fails to read what it polls
+waits and asks again, for as long as that takes. An idle answer therefore says
+whether the poll read its source (`unread`, #634), and the runner notes each
+poll of a blocking wait in `loop/gate-blind.ts`. When every poll for
+`RALPH_GATE_BLIND_ALERT_SECONDS` (default 3600; anything but a positive whole
+number is the default) was unreadable, it pushes one high-priority `gate-blind`
+notification naming the source, the reason and since when, and the gate keeps
+waiting. A poll that read its source and found nothing never counts, and the
+next readable poll ends the episode, so a later one alerts again.
+
+- *Once per host.* The record is one file per host,
+  `$XDG_STATE_HOME/ralph/gate-blind.json` (default `~/.local/state/…`). Loops
+  that cannot read the same source for the same reason share one alert,
+  whatever their project; a loop with another source or another cause gets its
+  own. A refused or missing credential is shared within one project only
+  (GitHub's login is the host's, so that one is shared by all), and so is a
+  reason the gate does not recognise.
+- *Throttled reads* are left out until the reset they named has passed (the
+  gate's own wait, when they named none). A service that still throttles after
+  that counts as unreadable from then on.
+- *Cached answers.* The ci-doctor's and the pr-medic's gates go on deciding from
+  what they last read. A failed read still counts until one succeeds.
+- *Gaps.* A loop that made no polls for longer than its wait explains (a
+  suspended host, a sleeping project) starts its count again.
+- *What it says.* The reason is one of a few fixed phrases ("it could not be
+  reached", "it refused the login"), never the error's own text, so no token or
+  private name can reach it. The gate's waiting line in the supervisor log has
+  the detail. With the host's network down the push itself may not leave the
+  host; the dashboard's alert feed still shows it.
+
+A single ask (`--once`) and a gate run by hand record nothing.
+
 Two hand-backs exist only for a role that holds a refuted verdict (#771, the
 coder's): *hold budget spent* (`<gate>: hold budget spent — <subject> held
 since <time> (<age>) — after poll <k>`, `<k>` the resumed poll count) and
@@ -3826,7 +3858,9 @@ Doppler is read the other way round from GitHub: a failed
 setup or scope problem, and is waited out otherwise, with Doppler's own words
 in the reason. A wait that outlasts `RALPH_PREFLIGHT_ALERT_SECONDS` (default
 1800) pushes one high-priority `preflight-stalled` notification naming the
-check, and keeps waiting. (The dashboard's `migration-applied-stalled` alert,
+check, and keeps waiting. A gate that cannot read its source has its own
+limit, `RALPH_GATE_BLIND_ALERT_SECONDS` (default 3600; see
+[The gate runner](#the-gate-runner)). (The dashboard's `migration-applied-stalled` alert,
 for a PR left open after its migration was applied by hand, and the variable
 that sets its threshold are documented beside the reconciler in
 `dashboard/README.md`.)
