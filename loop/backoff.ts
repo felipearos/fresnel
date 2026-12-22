@@ -74,7 +74,8 @@ import {
 import { hasPendingControl } from "./control-inbox";
 import { identity } from "../claims/host-lease";
 import { RALPH_HOME } from "./paths";
-import { parseCheck, readSnapshot, type Check, type PrSnapshot } from "../ci/pr-wait";
+import { readCommitChecks, readPullRequest, type Check, type Gh } from "../ci/check-reading";
+import { readSnapshot, type PrSnapshot } from "../ci/pr-wait";
 
 /** Beside the rest of the loop's bookkeeping, and gitignored with it. */
 export const STATE_RELATIVE_PATH = ".ralph/logs/backoff.json";
@@ -651,13 +652,19 @@ export const ghJson = (path: string, env: Record<string, string | undefined>, cw
   return parsed as Record<string, unknown>;
 };
 
-const upper = (value: unknown): unknown => (typeof value === "string" ? value.toUpperCase() : value);
+/** The `Gh` that `ci/check-reading.ts` reads through, on `env`'s PATH and bounded like every spawn here. */
+const ghIn = (env: Record<string, string | undefined>, cwd: string): Gh => (args) => {
+  const out = spawnSync("gh", args, {
+    cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: SPAWN_TIMEOUT_MS,
+  });
+  return { status: out.status, stdout: out.stdout ?? "", stderr: out.stderr ?? "", error: out.error };
+};
 
 /**
- * Whether `check` is red on the base commit. Both endpoints, because a legacy
- * StatusContext such as `buildkite/loggd` is no check run. `parseCheck` was
- * written for the rollup's upper-case GraphQL values; `gh api` is lower-case.
- * Pending is not failing: a rerun in flight is no evidence the base was red.
+ * Whether `check` is red on the base commit; throws when its checks cannot be
+ * read. Pending is not failing: a rerun in flight is no evidence the base was
+ * red. A page that leaves checks out can still prove a failure, but not that
+ * there is none: the missing part may hold it.
  */
 function readBaseFailing(
   repo: string,
@@ -666,22 +673,13 @@ function readBaseFailing(
   env: Record<string, string | undefined>,
   cwd: string,
 ): boolean | null {
-  const runs = ghJson(`repos/${repo}/commits/${baseSha}/check-runs?per_page=100`, env, cwd).check_runs;
-  const statuses = ghJson(`repos/${repo}/commits/${baseSha}/status`, env, cwd).statuses;
-  if (!Array.isArray(runs) || !Array.isArray(statuses)) throw new Error("gh api printed no check_runs/statuses");
-  const entries = [
-    ...runs.map((run: Record<string, unknown>) => ({
-      name: run?.name,
-      status: upper(run?.status),
-      conclusion: upper(run?.conclusion) ?? null,
-    })),
-    ...statuses.map((status: Record<string, unknown>) => ({ context: status?.context, state: upper(status?.state) })),
-  ];
-  const states = entries.flatMap((raw) => {
-    const entry = parseCheck(raw);
-    return entry !== null && normaliseBlockerKey(entry.name) === check ? [entry.state] : [];
-  });
+  const got = readCommitChecks(baseSha, repo, ghIn(env, cwd));
+  if (!got.ok) throw new Error(`the checks of ${baseSha}: ${got.error}`);
+  const states = got.read.checks
+    .filter((entry) => normaliseBlockerKey(entry.name) === check)
+    .map((entry) => entry.state);
   if (states.includes("fail")) return true;
+  if (got.read.partial === true) return null;
   if (states.includes("pass") || states.includes("skip")) return false;
   return null;
 }
@@ -867,10 +865,15 @@ export interface SharedWait {
   cleared: (probe: SharedBlockerView & { key: string; pr: number | null; prFailing: boolean }) => Promise<boolean>;
 }
 
+/**
+ * Both check reads answer null for a partial read as well as for a failed one:
+ * a page that leaves checks out proves no pass, since the same name may have
+ * failed on the part GitHub did not show.
+ */
 export interface ProbeReader {
-  /** The PR's checks, via `parseCheck` over `statusCheckRollup`. */
+  /** Every check reported on the PR's head. */
   prChecks: (pr: number) => Promise<Check[] | null>;
-  /** The base branch head and its checks, from BOTH endpoints. */
+  /** The base branch head and every check run and status reported on it. */
   baseChecks: () => Promise<{ sha: string; checks: Check[] } | null>;
   /** A referenced PR's state: merged, closed or open. */
   prState: (repo: string, number: number) => Promise<"merged" | "closed" | "open" | null>;
@@ -888,51 +891,23 @@ export function parseCiKey(key: string): { check: string; step: string } | null 
   return ci ? { check: ci[1] as string, step: ci[2] as string } : null;
 }
 
-const REST_FAILED_CONCLUSIONS = new Set([
-  "failure",
-  "cancelled",
-  "timed_out",
-  "action_required",
-  "startup_failure",
-  "stale",
-]);
-
-const restText = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
-
-/**
- * One REST `check_runs` or combined-status `statuses` entry. `parseCheck` is
- * for the rollup's upper-case GraphQL values and would read every lower-case
- * REST entry as pending, so the base probe would never clear.
- */
-export function parseRestCheck(raw: unknown): Check | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const entry = raw as Record<string, unknown>;
-  if ("context" in entry && !("name" in entry)) {
-    const name = restText(entry.context);
-    if (name === null) return null;
-    const state = restText(entry.state);
-    return {
-      name,
-      state: state === "success" ? "pass" : state === "failure" || state === "error" ? "fail" : "pending",
-      url: restText(entry.target_url),
-    };
-  }
-  const name = restText(entry.name);
-  if (name === null) return null;
-  const url = restText(entry.html_url) ?? restText(entry.details_url);
-  if (entry.status !== "completed") return { name, state: "pending", url };
-  const conclusion = restText(entry.conclusion);
-  if (conclusion === "success") return { name, state: "pass", url };
-  if (conclusion === "neutral" || conclusion === "skipped") return { name, state: "skip", url };
-  if (conclusion !== null && REST_FAILED_CONCLUSIONS.has(conclusion)) return { name, state: "fail", url };
-  return { name, state: "pending", url };
-}
-
 /** A check name spelled the way a key spells it, so `Buildkite/Loggd` meets `buildkite/loggd`. */
 const keyCheck = (name: string): string | null => parseCiKey(normaliseBlockerKey(`ci:${name}:x`))?.check ?? null;
 
-const checkPasses = (checks: Check[] | null, check: string): boolean =>
-  checks !== null && checks.some((entry) => entry.state === "pass" && keyCheck(entry.name) === check);
+/**
+ * The proof that a check passed, which clears a blocker here and wakes a park
+ * in `claims/park-probe.ts`: it was reported, and EVERY report of it is a pass.
+ * One name can be reported twice, and a pass beside a failure, a run still
+ * going or a skip does not say the cause is gone. Each caller brings its own
+ * name match.
+ */
+export const checkPasses = (
+  checks: readonly Pick<Check, "name" | "state">[] | null,
+  matches: (name: string) => boolean,
+): boolean => {
+  const reports = (checks ?? []).filter((entry) => matches(entry.name));
+  return reports.length > 0 && reports.every((entry) => entry.state === "pass");
+};
 
 /**
  * The default `SharedWait["cleared"]`. `repo` resolves a bare `#n`. The base
@@ -945,14 +920,15 @@ const checkPasses = (checks: Check[] | null, check: string): boolean =>
 export function clearedProbe(reader: ProbeReader, repo: string | null): SharedWait["cleared"] {
   return async (probe) => {
     const ci = parseCiKey(probe.key);
+    const named = (name: string): boolean => ci !== null && keyCheck(name) === ci.check;
     const ownPr = async (): Promise<boolean> => {
       if (ci === null || probe.pr === null || !probe.prFailing) return false;
-      return checkPasses(await reader.prChecks(probe.pr), ci.check);
+      return checkPasses(await reader.prChecks(probe.pr), named);
     };
     const base = async (): Promise<boolean> => {
       if (ci === null || probe.baseFailing !== true || probe.baseSha === null) return false;
       const head = await reader.baseChecks();
-      return head !== null && head.sha !== probe.baseSha && checkPasses(head.checks, ci.check);
+      return head !== null && head.sha !== probe.baseSha && checkPasses(head.checks, named);
     };
     const reference = async (): Promise<boolean> => {
       const own = /^ref:(.+)$/.exec(probe.key);
@@ -1023,16 +999,15 @@ const quietly = <T>(read: () => T): Promise<T | null> => {
 };
 
 /**
- * The reads `clearedProbe` makes, through `gh` and `git` on `env`'s PATH. The
- * base head goes through `parseRestCheck`: the REST endpoints answer in
- * lower case, which `parseCheck` would read as pending for ever.
+ * The reads `clearedProbe` makes, through `gh` on `env`'s PATH. What a check
+ * says is decided in `ci/check-reading.ts`, for the PR and the base alike.
  */
 export function defaultProbeReader(env: Record<string, string | undefined>, cwd: string): ProbeReader {
   return {
     prChecks: (pr) =>
       quietly(() => {
-        const got = readSnapshot(String(pr), env.RALPH_PROJECT_REPO?.trim() || null);
-        return got.ok ? got.snapshot.checks : null;
+        const got = readPullRequest(String(pr), env.RALPH_PROJECT_REPO?.trim() || null, ghIn(env, cwd));
+        return got.ok && got.snapshot.partial !== true ? got.snapshot.checks : null;
       }),
     baseChecks: () =>
       quietly(() => {
@@ -1041,17 +1016,10 @@ export function defaultProbeReader(env: Record<string, string | undefined>, cwd:
         const branch = env.RALPH_BASE_BRANCH?.trim() || "main";
         const repo = readProjectRepo(cwd);
         if (repo === null) return null;
-        const head = ghJson(`repos/${repo}/commits/${encodeURIComponent(branch)}`, env, cwd).sha;
-        if (typeof head !== "string" || head === "") return null;
-        const sha = head;
-        const runs = ghJson(`repos/${repo}/commits/${sha}/check-runs?per_page=100`, env, cwd).check_runs;
-        const statuses = ghJson(`repos/${repo}/commits/${sha}/status`, env, cwd).statuses;
-        if (!Array.isArray(runs) || !Array.isArray(statuses)) return null;
-        const checks = [...runs, ...statuses].flatMap((raw: unknown) => {
-          const check = parseRestCheck(raw);
-          return check === null ? [] : [check];
-        });
-        return { sha, checks };
+        const sha = ghJson(`repos/${repo}/commits/${encodeURIComponent(branch)}`, env, cwd).sha;
+        if (typeof sha !== "string" || sha === "") return null;
+        const got = readCommitChecks(sha, repo, ghIn(env, cwd));
+        return got.ok && got.read.partial !== true ? { sha, checks: got.read.checks } : null;
       }),
     prState: (repo, number) =>
       quietly(() => {

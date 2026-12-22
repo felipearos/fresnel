@@ -1,10 +1,12 @@
 /**
- * What do a pull request's checks say? One module answers, so a rule about
- * checks is written once (#603).
+ * What do the checks of a pull request, or of a commit, say? One module
+ * answers, so a rule about checks is written once (#603).
  *
  * Ask in two steps: `readPullRequest` reads the pull request and its head's
- * checks, `judgeChecks` says what they mean. They are apart because the CI wait
- * looks at the head it was handed before it judges anything on it.
+ * checks, `readCommitChecks` the checks of a commit or branch no pull request
+ * is asked about (#607), and `judgeChecks` says what they mean. They are apart
+ * because the CI wait looks at the head it was handed before it judges anything
+ * on it.
  *
  * Everything needed for a right answer is here: `gh pr view`, the REST
  * fallback for when GraphQL refuses it for its rate limit, the required list
@@ -52,6 +54,15 @@ export interface PullRequestRead {
 export type ReadResult =
   | { ok: true; snapshot: PullRequestRead; via?: "rest" }
   | { ok: false; error: string; via?: "rest"; resetAt?: string };
+
+/** The checks reported on one commit. */
+export interface CommitChecks {
+  checks: Check[];
+  /** As on `PullRequestRead`: only the first page was read, so an absent check may still have reported. */
+  partial?: boolean;
+}
+
+export type CommitReadResult = { ok: true; read: CommitChecks } | { ok: false; error: string };
 
 const FAILED_CONCLUSIONS = new Set([
   "FAILURE",
@@ -287,22 +298,14 @@ const json = (raw: string): Record<string, unknown> | null => {
 const upper = (value: unknown): string | null => (typeof value === "string" ? value.toUpperCase() : null);
 
 /**
- * The REST answers, as one snapshot, or null. REST spells statuses and
- * conclusions lowercase; they are uppercased into the GraphQL shape so
+ * The two REST answers about a commit's checks, or null. REST spells statuses
+ * and conclusions lowercase; they are uppercased into the GraphQL shape so
  * `parseCheck` stays the only rule table.
  */
-export function parseRestSnapshot(pullRaw: string, runsRaw: string, statusRaw: string): PullRequestRead | null {
-  const pull = json(pullRaw);
+function parseCommitChecks(runsRaw: string, statusRaw: string): CommitChecks | null {
   const runs = json(runsRaw);
   const status = json(statusRaw);
-  if (pull === null || runs === null || status === null) return null;
-  const head = (pull.head as Record<string, unknown> | null | undefined)?.sha;
-  if (typeof head !== "string" || head === "") return null;
-  const mergedAt = text(pull.merged_at);
-  const state = mergedAt !== null ? "MERGED" : pull.state === "closed" ? "CLOSED" : pull.state === "open" ? "OPEN" : null;
-  if (state === null || !Array.isArray(pull.labels)) return null;
-  const names = labelNames(pull.labels);
-  if (names === null) return null;
+  if (runs === null || status === null) return null;
   if (!Array.isArray(runs.check_runs) || !Array.isArray(status.statuses)) return null;
   const checks: Check[] = [];
   for (const raw of runs.check_runs) {
@@ -334,31 +337,78 @@ export function parseRestSnapshot(pullRaw: string, runsRaw: string, statusRaw: s
   const runsTotal = typeof runs.total_count === "number" ? runs.total_count : 0;
   const statusTotal = typeof status.total_count === "number" ? status.total_count : 0;
   const partial = runsTotal > runs.check_runs.length || statusTotal > status.statuses.length;
+  return { checks, ...(partial ? { partial } : {}) };
+}
+
+/** The REST pull request without its checks, or null. */
+function parseRestPull(pullRaw: string): Omit<PullRequestRead, "checks" | "partial"> | null {
+  const pull = json(pullRaw);
+  if (pull === null) return null;
+  const head = (pull.head as Record<string, unknown> | null | undefined)?.sha;
+  if (typeof head !== "string" || head === "") return null;
+  const mergedAt = text(pull.merged_at);
+  const state = mergedAt !== null ? "MERGED" : pull.state === "closed" ? "CLOSED" : pull.state === "open" ? "OPEN" : null;
+  if (state === null || !Array.isArray(pull.labels)) return null;
+  const names = labelNames(pull.labels);
+  if (names === null) return null;
   // REST spells mergeable_state lowercase, and mergeable as a boolean: false
   // is a conflict, null is GitHub still computing it.
   const mergeStateStatus = upper(pull.mergeable_state);
   const mergeable =
     pull.mergeable === false ? "CONFLICTING" : pull.mergeable === true ? "MERGEABLE" : "UNKNOWN";
-  return { state, mergedAt, labels: names, head, checks, mergeStateStatus, mergeable, ...(partial ? { partial } : {}) };
+  return { state, mergedAt, labels: names, head, mergeStateStatus, mergeable };
+}
+
+/** The REST answers, as one snapshot, or null. */
+export function parseRestSnapshot(pullRaw: string, runsRaw: string, statusRaw: string): PullRequestRead | null {
+  const pull = parseRestPull(pullRaw);
+  const read = parseCommitChecks(runsRaw, statusRaw);
+  return pull === null || read === null ? null : { ...pull, ...read };
+}
+
+// gh api fills {owner}/{repo} from the checkout's remote, as `gh pr view` does without --repo.
+const repoPath = (repo: string | null): string => `repos/${repo ?? "{owner}/{repo}"}`;
+
+const UNPARSEABLE_COMMIT = "unparseable gh api output for the commit's checks";
+const UNPARSEABLE_PR = "unparseable gh api output for the PR's checks";
+
+/**
+ * The checks on a commit, named by its sha or by a branch or tag, over REST:
+ * `gh pr view` has no counterpart for a commit. Never throws.
+ */
+export function readCommitChecks(ref: string, repo: string | null, gh: Gh = runGh): CommitReadResult {
+  let commit: string;
+  try {
+    // A branch name may hold a slash, which would otherwise split the path.
+    commit = `${repoPath(repo)}/commits/${encodeURIComponent(ref)}`;
+  } catch {
+    // encodeURIComponent throws on a lone surrogate.
+    return { ok: false, error: "the commit ref is not valid text" };
+  }
+  const runs = callGh(gh, ["api", `${commit}/check-runs?per_page=100`]);
+  if (!runs.ok) return runs;
+  const status = callGh(gh, ["api", `${commit}/status?per_page=100`]);
+  if (!status.ok) return status;
+  const read = parseCommitChecks(runs.stdout, status.stdout);
+  return read === null ? { ok: false, error: UNPARSEABLE_COMMIT } : { ok: true, read };
 }
 
 /** The same snapshot over REST, which has its own quota. */
 export function readRestSnapshot(pr: string, repo: string | null, gh: Gh = runGh): ReadResult {
-  // gh api fills {owner}/{repo} from the checkout's remote, as `gh pr view` does without --repo.
-  const base = `repos/${repo ?? "{owner}/{repo}"}`;
-  const pull = callGh(gh, ["api", `${base}/pulls/${pr}`]);
-  if (!pull.ok) return { ok: false, error: pull.error, via: "rest" };
-  const sha = (json(pull.stdout)?.head as Record<string, unknown> | null | undefined)?.sha;
+  const got = callGh(gh, ["api", `${repoPath(repo)}/pulls/${pr}`]);
+  if (!got.ok) return { ok: false, error: got.error, via: "rest" };
+  const sha = (json(got.stdout)?.head as Record<string, unknown> | null | undefined)?.sha;
   if (typeof sha !== "string" || sha === "") {
-    return { ok: false, error: `unparseable gh api output: ${pull.stdout.trim().slice(0, 200)}`, via: "rest" };
+    return { ok: false, error: `unparseable gh api output: ${got.stdout.trim().slice(0, 200)}`, via: "rest" };
   }
-  const runs = callGh(gh, ["api", `${base}/commits/${sha}/check-runs?per_page=100`]);
-  if (!runs.ok) return { ok: false, error: runs.error, via: "rest" };
-  const status = callGh(gh, ["api", `${base}/commits/${sha}/status?per_page=100`]);
-  if (!status.ok) return { ok: false, error: status.error, via: "rest" };
-  const snapshot = parseRestSnapshot(pull.stdout, runs.stdout, status.stdout);
-  if (snapshot === null) return { ok: false, error: "unparseable gh api output for the PR's checks", via: "rest" };
-  return { ok: true, snapshot, via: "rest" };
+  const commit = readCommitChecks(sha, repo, gh);
+  if (!commit.ok) {
+    // Whoever asked about a pull request is told about the pull request.
+    return { ok: false, error: commit.error === UNPARSEABLE_COMMIT ? UNPARSEABLE_PR : commit.error, via: "rest" };
+  }
+  const pull = parseRestPull(got.stdout);
+  if (pull === null) return { ok: false, error: UNPARSEABLE_PR, via: "rest" };
+  return { ok: true, snapshot: { ...pull, ...commit.read }, via: "rest" };
 }
 
 /** When the exhausted GraphQL quota resets, as ISO; `rate_limit` does not count against any quota. Null when unknown or not exhausted. */

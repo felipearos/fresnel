@@ -1,10 +1,11 @@
 // @vitest-environment node
 /**
- * What `ci/check-reading.ts` promises everyone who asks what a pull request's
- * checks say: one list of checks has one verdict, whichever way GitHub was
- * read. Each row of the table is rendered both as `gh pr view --json` answers
- * and as the three REST calls do, read back through a fake `gh`, and judged
- * against the same expectation. The cancelled builds go through the real
+ * What `ci/check-reading.ts` promises everyone who asks what the checks of a
+ * pull request or a commit say: one list of checks has one verdict, whichever
+ * way GitHub was read. Each row of the table is rendered as `gh pr view --json`
+ * answers, as the three REST calls for a pull request do and as the two for a
+ * commit do, read back through a fake `gh`, and judged against the same
+ * expectation. The cancelled builds go through the real
  * Buildkite probe, over a fetcher that holds the builds.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -12,12 +13,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { Build, Fetcher, Job } from "./bk-log";
 import {
   judgeChecks,
+  readCommitChecks,
   readPullRequest,
   type CheckState,
   type ChecksReading,
+  type CommitChecks,
   type Gh,
   type GhResult,
-  type ReadResult,
   type Verdict,
 } from "./check-reading";
 import type { CancelProbe, CancelledBuild } from "./ci-cancelled";
@@ -137,7 +139,11 @@ const restAnswers = (payloads: RestPayloads): Record<keyof RestPayloads, GhResul
 interface Adapter {
   adapter: string;
   via: "rest" | undefined;
-  read: (entries: readonly Entry[], more: boolean) => ReadResult;
+  /** `head` is absent from a commit's read: the caller named the commit. */
+  read: (
+    entries: readonly Entry[],
+    more: boolean,
+  ) => { ok: true; snapshot: CommitChecks & { head?: string }; via?: "rest" } | { ok: false; error: string };
 }
 
 const ADAPTERS: Adapter[] = [
@@ -157,6 +163,15 @@ const ADAPTERS: Adapter[] = [
     via: "rest",
     read: (entries, more) =>
       readPullRequest("7", null, restGh(restAnswers(restPayloads(entries, { runs: more ? 1 : 0, statuses: 0 })))),
+  },
+  {
+    adapter: "a commit over REST",
+    via: undefined,
+    read: (entries, more) => {
+      const payloads = restPayloads(entries, { runs: more ? 1 : 0, statuses: 0 });
+      const got = readCommitChecks(HEAD, null, restGh(restAnswers(payloads)));
+      return got.ok ? { ok: true, snapshot: got.read } : got;
+    },
   },
 ];
 
@@ -395,7 +410,7 @@ describe.each(ADAPTERS)("the verdict on checks read through $adapter", ({ read, 
     const got = read(reported, more === true);
     if (!got.ok) throw new Error(`the read failed: ${got.error}`);
     expect(got.via).toBe(via);
-    expect(got.snapshot.head).toBe(HEAD);
+    if (got.snapshot.head !== undefined) expect(got.snapshot.head).toBe(HEAD);
     expect(summary(await judgeChecks(got.snapshot, required, probe), expected)).toEqual(expected);
   });
 
@@ -451,6 +466,62 @@ describe("the REST read", () => {
   });
 });
 
+describe("the read of a commit", () => {
+  const answers = restAnswers(restPayloads([run("lint", "pass"), status(BK, "fail")]));
+
+  it("makes two calls, one for check runs and one for statuses", () => {
+    const calls: string[][] = [];
+    const gh = restGh(answers);
+    const got = readCommitChecks(HEAD, "acme-org/acme", (args) => {
+      calls.push(args);
+      return gh(args);
+    });
+    expect(got).toEqual({
+      ok: true,
+      read: {
+        checks: [
+          { name: "lint", state: "pass", url: "https://ci.example/lint" },
+          { name: BK, state: "fail", url: `https://ci.example/${BK}` },
+        ],
+      },
+    });
+    expect(calls).toEqual([
+      ["api", `repos/acme-org/acme/commits/${HEAD}/check-runs?per_page=100`],
+      ["api", `repos/acme-org/acme/commits/${HEAD}/status?per_page=100`],
+    ]);
+  });
+
+  it("encodes a ref with a slash, in the checkout's own repo when none is named", () => {
+    const calls: string[] = [];
+    expect(readCommitChecks("acme/1-x", null, restGh(answers, calls)).ok).toBe(true);
+    expect(calls).toEqual([
+      "repos/{owner}/{repo}/commits/acme%2F1-x/check-runs?per_page=100",
+      "repos/{owner}/{repo}/commits/acme%2F1-x/status?per_page=100",
+    ]);
+  });
+
+  it("does not ask for statuses when the check runs call fails", () => {
+    const calls: string[] = [];
+    const got = readCommitChecks(HEAD, null, restGh({ ...answers, runs: failed("HTTP 502") }, calls));
+    expect(got).toEqual({ ok: false, error: "HTTP 502" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("answers ok: false on a ref that cannot be encoded", () => {
+    const gh = vi.fn<Gh>(() => ok("{}"));
+    expect(readCommitChecks("\ud800", null, gh)).toEqual({ ok: false, error: expect.any(String) });
+    expect(gh).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["check runs", { runs: 1, statuses: 0 }],
+    ["statuses", { runs: 0, statuses: 1 }],
+  ])("is partial when only the %s go past the page", (_what, more) => {
+    const payloads = restPayloads([run("lint", "pass"), status(BK, "pass")], more);
+    expect(readCommitChecks(HEAD, null, restGh(restAnswers(payloads)))).toMatchObject({ ok: true, read: { partial: true } });
+  });
+});
+
 describe("a read that fails", () => {
   const BAD: Array<[string, GhResult]> = [
     ["not JSON", ok("not json")],
@@ -460,6 +531,14 @@ describe("a read that fails", () => {
     ["a gh failure", failed("HTTP 502")],
     ["a gh that did not run", { status: null, stdout: "", stderr: "", error: new Error("spawn gh ENOENT") }],
   ];
+
+  it.each(BAD)("answers ok: false for a commit on %s, whichever call it came from", (_what, answer) => {
+    const good = restAnswers(restPayloads([run("lint", "pass")]));
+    for (const call of ["runs", "status"] as const) {
+      const got = readCommitChecks(HEAD, null, restGh({ ...good, [call]: answer }));
+      expect(got, call).toEqual({ ok: false, error: expect.any(String) });
+    }
+  });
 
   it.each(BAD)("answers ok: false through gh pr view on %s", (_what, answer) => {
     const got = readPullRequest("7", null, () => answer);
