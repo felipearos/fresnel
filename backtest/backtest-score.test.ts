@@ -347,7 +347,7 @@ describe("scoreBacktest", () => {
     const f = fixture();
     const dir = runDir(f);
     const base = judged(f, "fixed");
-    const panel = [{ name: "opus", runner: "claude" as const, model: "claude-opus-5-5" }, { name: "gpt", runner: "codex" as const, model: "gpt-6-luna" }];
+    const panel = [{ name: "opus", runner: "claude" as const, model: "claude-opus-5-6" }, { name: "gpt", runner: "codex" as const, model: "gpt-6-luna" }];
     const asked: { name: string; logPath: string }[] = [];
     // Opus scores candidates by their label, GPT against it: every pair is inverted on every axis.
     const scored = (up: boolean) => (prompt: string): string => {
@@ -376,7 +376,7 @@ describe("scoreBacktest", () => {
     const f = fixture();
     const dir = runDir(f);
     const base = config(f);
-    const defaulted: BacktestConfig = { ...base, scoring: { ...base.scoring, review: false, judge: { model: "claude-opus-5-5", seed: "fixed", defaultPanel: true } } };
+    const defaulted: BacktestConfig = { ...base, scoring: { ...base.scoring, review: false, judge: { model: "claude-opus-5-6", seed: "fixed", defaultPanel: true } } };
     const ask = async (codexModel: string | null): Promise<string[]> => {
       const asked: string[] = [];
       await scoreBacktest(dir, defaulted, {
@@ -385,8 +385,8 @@ describe("scoreBacktest", () => {
       });
       return [...new Set(asked)];
     };
-    expect(await ask("gpt-x")).toEqual(["claude:claude-opus-5-5", "codex:gpt-x"]);
-    expect(await ask(null)).toEqual(["claude:claude-opus-5-5"]);
+    expect(await ask("gpt-x")).toEqual(["claude:claude-opus-5-6", "codex:gpt-x"]);
+    expect(await ask(null)).toEqual(["claude:claude-opus-5-6"]);
   });
 
   it("seeds the judge with the run's id when the config names no seed", async () => {

@@ -34,7 +34,12 @@
     "The Slack plugin's settings directory (`plugins/slack/plugin.ts`) holds a",
     "bot token, and is denied the same way. So is the screenshot credential",
     "directory (`ui-shots.ts`): it holds a test account's password, and the",
-    "session reaches it only through `ui-shots.ts capture`, which reads it itself."
+    "session reaches it only through `ui-shots.ts capture`, which reads it itself.",
+    "",
+    "Listing the whole environment is denied too: sessions oriented with",
+    "`env | grep RALPH_`, which printed RALPH_BUILDKITE_READ_TOKEN into the",
+    "transcript every time. These rules are exact, so `env NAME=x cmd` and",
+    "`printenv NAME` still run, and `compgen -e` lists names only."
   ],
   "permissions": {
     "deny": [
@@ -52,6 +57,12 @@
       "Bash(* ~/.config/ralph/connectors/*)", "Read(~/.config/ralph/connectors/**)",
       "Bash(* */ralph/connectors/*/*.json*)", "Read(//**/ralph/connectors/*/*.json)",
       "Bash(bun *secrets/read.ts*)", "Bash(* bun *secrets/read.ts*)",
+      "Bash(env)", "Bash(env -0)", "Bash(env -0 *)",
+      "Bash(printenv)", "Bash(printenv -0)", "Bash(printenv --null)", "Bash(set)",
+      "Bash(export)", "Bash(export -p)",
+      "Bash(declare -x)", "Bash(declare -p)", "Bash(declare -px)", "Bash(declare -xp)",
+      "Bash(typeset -x)", "Bash(typeset -p)",
+      "Bash(*/proc/*/environ*)",
       "Bash(* ~/.config/ralph/screenshots/*)", "Read(~/.config/ralph/screenshots/**)"
     ]
   }

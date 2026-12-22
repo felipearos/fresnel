@@ -89,7 +89,7 @@ export function defaultForm(view: EvalsView | null): RunForm {
     since: "",
     checkouts: {},
     arms: [{ name: "live", lineup: "live", overlay: "" }, { name: "candidate", lineup: view?.lineups[0] ?? "live", overlay: "" }],
-    judges: (view?.defaults.panel ?? [{ name: "opus", runner: "claude", model: "claude-opus-5-5" }]).map((judge) => ({ ...judge })),
+    judges: (view?.defaults.panel ?? [{ name: "opus", runner: "claude", model: "claude-opus-5-6" }]).map((judge) => ({ ...judge })),
     repeats: view?.defaults.repeats ?? 2,
     trialMinutes: view?.defaults.trialMinutes ?? 90,
     setMode: "all",
@@ -348,7 +348,7 @@ export function sourceLabel(run: EvalRunView): string {
   return `${run.source.repo} ${run.source.prs.map((pr) => `#${pr}`).join(", ")}`;
 }
 
-/** A model with its runner named only when it is not the default one: `claude-opus-5-5`, `codex gpt-5.5`. */
+/** A model with its runner named only when it is not the default one: `claude-opus-5-6`, `codex gpt-5.5`. */
 const modelWithRunner = (runner: string, model: string): string => (runner === "claude" ? model : `${runner} ${model}`);
 
 /** An arm's recorded resolution by own key: `constructor` is a valid arm name and must not read the prototype's. */
@@ -357,7 +357,7 @@ export function armResolutionFor(run: Pick<EvalRunView, "resolved">, arm: string
   return arms !== undefined && Object.hasOwn(arms, arm) ? arms[arm] : undefined;
 }
 
-/** An arm's resolved models on one line (#816): `coder claude-opus-5-5 (high) · executor codex gpt-5.5 · overlay 3f2a1b9c`. */
+/** An arm's resolved models on one line (#816): `coder claude-opus-5-6 (high) · executor codex gpt-5.5 · overlay 3f2a1b9c`. */
 export function modelsLabel(resolution: EvalArmResolutionView | undefined): string | null {
   if (resolution === undefined) return null;
   const parts = resolution.stages.map((stage) => `${stage.stage} ${modelWithRunner(stage.runner, stage.model)}${stage.effort === null ? "" : ` (${stage.effort})`}`);
@@ -365,7 +365,7 @@ export function modelsLabel(resolution: EvalArmResolutionView | undefined): stri
   return parts.length === 0 ? null : parts.join(" · ");
 }
 
-/** The run's panel and seed (#816): `Panel opus (claude-opus-5-5), gpt (codex gpt-5.5) · seed s-1`; null when it has neither. */
+/** The run's panel and seed (#816): `Panel opus (claude-opus-5-6), gpt (codex gpt-5.5) · seed s-1`; null when it has neither. */
 export function runConfigLabel(run: Pick<EvalRunView, "panel" | "resolved">): string | null {
   const parts: string[] = [];
   if (run.panel.length > 0) parts.push(`Panel ${run.panel.map((judge) => `${judge.name} (${modelWithRunner(judge.runner, judge.model)})`).join(", ")}`);
