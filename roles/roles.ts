@@ -283,10 +283,12 @@ export interface RoleSecrets {
  * A post-iteration check on the worktree a role must leave behind.
  *
  * `clean-detached` is the read-only role's: nothing uncommitted, and HEAD
- * detached at the base branch. A violation is repaired rather than fatal — the
- * diff is saved, the checkout restored and a `role-invariant` notification
- * pushed — because a read-only role that wrote something has a prompt bug, and
- * stopping the run leaves the stray edit in the worktree the next loop reads.
+ * detached at the base branch, or at an ancestor of it, since another loop's
+ * fetch moves that shared ref mid-iteration. A violation is repaired rather
+ * than fatal — the diff is saved, the checkout restored and a `role-invariant`
+ * notification pushed — because a read-only role that wrote something has a
+ * prompt bug, and stopping the run leaves the stray edit in the worktree the
+ * next loop reads.
  */
 export type RoleInvariant = "clean-detached";
 
