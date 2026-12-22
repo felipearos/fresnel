@@ -1274,8 +1274,11 @@ entry as `$RALPH_JOURNAL_DIR/<timestamp>-<n>-<session>.md` with the subject
 `chore(<loop>): journal <project> #<n>`, and pushes it to the harness
 repository's `main`, retrying a rejected push a bounded number of times with a
 fetch and rebase. Once the push lands it deletes the draft. On any failure the
-draft stays where it is, so a later iteration can publish it again; report the
-draft path.
+draft stays where it is, and the next publish from this worktree sends it too,
+after its own entry; report the draft path. So a `kept draft published:` line is
+an earlier iteration's entry going out, and a `kept draft not published:` line
+is one still waiting: neither changes whether yours landed. Name a refused one
+in your output and leave the file alone.
 
 In the filename, `<n>` is the ticket number, or `none` if you picked nothing.
 The timestamp leads so filename order is chronological (that is what §0 reads).

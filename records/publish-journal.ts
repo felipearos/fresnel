@@ -22,6 +22,11 @@
  *
  * It never touches the project checkout's git state — only the draft file.
  *
+ * What a failed or killed publish leaves behind, the next one deals with
+ * (#779): once its own entry is out it publishes the older drafts still in the
+ * worktree (`publishKeptDrafts`), and before it refreshes the shared worktree
+ * it removes a git lock file a killed git left there (`clearDeadGitLocks`).
+ *
  * The same script also publishes LEARNINGS, which are the other half of what a
  * loop leaves behind: the journal is the raw history, the learnings file is the
  * short, current list of what to know. They share this script rather than
@@ -55,7 +60,7 @@
  *   RALPH_LEARNINGS_FILE         the project's learnings path (empty = opted out)
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, fstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -129,8 +134,53 @@ const gitEnv = (): NodeJS.ProcessEnv => {
   return env;
 };
 
+const lockSeconds = (): number => {
+  const raw = Number(process.env.RALPH_JOURNAL_LOCK_SECONDS);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_LOCK_SECONDS;
+};
+
+const lockPath = (): string => resolve(process.env.RALPH_JOURNAL_LOCK?.trim() || join(homedir(), ".ralph", "journal.lock"));
+
+/**
+ * The descriptor `flock` holds the machine-wide lock on, inherited by this
+ * process, or null when it does not hold it. Found by comparing files rather
+ * than trusting `RALPH_JOURNAL_LOCKED`, which a shell could export by hand.
+ */
+function heldLockFd(): number | null {
+  if (process.env.RALPH_JOURNAL_LOCKED !== "1") return null;
+  try {
+    const lock = statSync(lockPath());
+    // `flock` opens it as the first free descriptor: 3, unless its caller leaked some.
+    for (let fd = 3; fd < 64; fd += 1) {
+      try {
+        const open = fstatSync(fd);
+        if (open.dev === lock.dev && open.ino === lock.ino) return fd;
+      } catch {
+        // Not an open descriptor.
+      }
+    }
+  } catch {
+    // No lock file: nobody holds it.
+  }
+  return null;
+}
+
+/** These take no lock file in the worktree, and may start a credential daemon that outlives them. */
+const NETWORK_COMMANDS = new Set(["fetch", "push", "ls-remote"]);
+
+/**
+ * A git command that writes the worktree is handed the machine-wide lock, so a
+ * publisher killed under it does not let the next one in while it still runs.
+ * Bun closes every inherited descriptor in its children, so without this the
+ * lock would end with the publisher. Auto maintenance is off for these: it
+ * detaches, and would keep the lock long after the publish.
+ */
 export const defaultGit: GitRunner = (args, extra) => {
-  const result = spawnSync("git", args, {
+  const verb = args[0] === "-C" ? args[2] : args[0];
+  const lock = NETWORK_COMMANDS.has(verb ?? "") ? null : heldLockFd();
+  const quiet = lock === null ? [] : ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+  const result = spawnSync("git", [...quiet, ...args], {
+    stdio: lock === null ? "pipe" : ["pipe", "pipe", "pipe", lock],
     encoding: "utf8",
     timeout: commandTimeout(),
     killSignal: "SIGTERM",
@@ -146,6 +196,9 @@ export const defaultGit: GitRunner = (args, extra) => {
 const why = (result: CommandResult): string =>
   result.stderr.trim() || result.stdout.trim() || `exit ${result.status}`;
 
+/** A draft that no retry will publish, as opposed to a git command that failed this time. */
+export class DraftRefused extends Error {}
+
 /** Validate the draft and derive the published file name from it. */
 export function validateDraft(options: Pick<PublishOptions, "draft" | "issue" | "project">): {
   path: string;
@@ -156,20 +209,20 @@ export function validateDraft(options: Pick<PublishOptions, "draft" | "issue" | 
   const logs = resolve(options.project, LOGS_RELATIVE_DIR);
   const rel = relative(logs, path);
   if (rel === "" || rel.startsWith("..") || rel.includes("/")) {
-    throw new Error(`the draft must be a file directly inside ${logs}: ${options.draft}`);
+    throw new DraftRefused(`the draft must be a file directly inside ${logs}: ${options.draft}`);
   }
   const match = DRAFT_NAME.exec(basename(path));
   if (!match) {
-    throw new Error(
+    throw new DraftRefused(
       `the draft must be named journal-draft-<YYYYMMDDTHHMMSSZ>-<issue|none>-<session>.md: ${basename(path)}`,
     );
   }
-  if (!/^(?:[0-9]+|none)$/.test(options.issue)) throw new Error(`--issue must be a number or 'none'; got '${options.issue}'`);
+  if (!/^(?:[0-9]+|none)$/.test(options.issue)) throw new DraftRefused(`--issue must be a number or 'none'; got '${options.issue}'`);
   if (match[2] !== options.issue) {
-    throw new Error(`--issue ${options.issue} does not match the draft's issue '${match[2]}'`);
+    throw new DraftRefused(`--issue ${options.issue} does not match the draft's issue '${match[2]}'`);
   }
   if (!existsSync(path) || !statSync(path).isFile() || statSync(path).size === 0) {
-    throw new Error(`the draft is missing or empty: ${path}`);
+    throw new DraftRefused(`the draft is missing or empty: ${path}`);
   }
   return { path, name: basename(path).slice("journal-draft-".length), issue: options.issue };
 }
@@ -189,6 +242,28 @@ export function ensureWorktree(home: string, worktree: string, git: GitRunner = 
   mkdirSync(dirname(worktree), { recursive: true });
   const added = git(["-C", home, "worktree", "add", "--detach", worktree, "origin/main"]);
   if (added.status !== 0) throw new Error(`could not create the journal worktree: ${why(added)}`);
+}
+
+/**
+ * Remove the lock files a killed git left in the publishing worktree's own git
+ * directory; with one there, every `checkout` by every loop fails until a
+ * person deletes it. Only under the machine-wide lock, which a git process
+ * still writing there holds too (`defaultGit`), so what is found is dead. A
+ * worktree that turns out to be a repository's main checkout is left alone:
+ * people and other tools run git there without this lock.
+ */
+function clearDeadGitLocks(worktree: string, git: GitRunner): void {
+  if (heldLockFd() === null) return;
+  const dirs = git(["-C", worktree, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
+  const [own, common] = dirs.stdout.trim().split("\n");
+  if (dirs.status !== 0 || !own || !common || own === common) return;
+  // `checkout` and `commit` take HEAD.lock as well, a moment after index.lock.
+  for (const name of ["index.lock", "HEAD.lock"]) {
+    const dead = join(own, name);
+    if (!existsSync(dead)) continue;
+    rmSync(dead, { force: true });
+    console.error(`removed ${dead}, left by a git process that was killed`);
+  }
 }
 
 /**
@@ -232,6 +307,7 @@ function harnessTarget(home: string, worktree: string, git: GitRunner): Target {
     suffix: "",
     prepare: () => ensureWorktree(home, wt, git),
     refresh: (dir) => {
+      clearDeadGitLocks(wt, git);
       must(["fetch", "--quiet", "origin", "main"]);
       must(["checkout", "--quiet", "--detach", "--force", "origin/main"]);
       // Only this tool's own directory can hold leftovers from a killed
@@ -398,7 +474,7 @@ export function publishJournal(options: PublishOptions): PublishResult {
       // An earlier publisher, from before entries were signed, may have pushed
       // this very draft unsigned; that is the same entry, not a different one.
       if (published.stdout !== content && published.stdout !== written) {
-        throw new Error(`${entry} is already published on ${target.label} with different content; the draft is kept`);
+        throw new DraftRefused(`${entry} is already published on ${target.label} with different content; the draft is kept`);
       }
       const sha = target.tip();
       rmSync(draft.path, { force: true });
@@ -422,6 +498,55 @@ export function publishJournal(options: PublishOptions): PublishResult {
     lastRejection = why(pushed);
   }
   throw new Error(`the push was rejected ${max} times; the draft is kept. Last: ${lastRejection}`);
+}
+
+/** How many kept drafts one run publishes; the rest wait for the next. */
+export const KEPT_DRAFTS_PER_RUN = 3;
+/**
+ * No kept draft is started after this long. Other loops wait on the lock, and
+ * the dashboard's hand-back gives the whole publish 30 s.
+ */
+const KEPT_DRAFTS_BUDGET_MS = 10_000;
+
+/**
+ * Publish the journal drafts earlier runs left in this worktree, oldest first,
+ * each under its own name. Called after `options.draft` is out, under the same
+ * lock. Nothing here throws: a draft that fails is reported and stays.
+ *
+ * A draft written within the lock wait is left alone: its own publisher may be
+ * waiting for the lock right now, and would find its draft gone.
+ */
+export function publishKeptDrafts(options: PublishOptions): void {
+  const budgetEnds = Date.now() + KEPT_DRAFTS_BUDGET_MS;
+  const settled = Date.now() - (lockSeconds() + 60) * 1000;
+  const logs = resolve(options.project, LOGS_RELATIVE_DIR);
+  let names: string[];
+  try {
+    const own = basename(options.draft);
+    // The names start with their timestamp, so name order is age order.
+    names = readdirSync(logs).filter((name) => DRAFT_NAME.test(name) && name < own).sort();
+  } catch (error) {
+    console.error(`kept drafts not read: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  let published = 0;
+  for (const name of names) {
+    if (published >= KEPT_DRAFTS_PER_RUN || Date.now() >= budgetEnds) return;
+    const draft = join(logs, name);
+    try {
+      if (statSync(draft).mtimeMs > settled) continue;
+      const issue = DRAFT_NAME.exec(name)?.[2] ?? "none";
+      // Two attempts, not five: the next run tries again anyway.
+      const result = publishJournal({ ...options, draft, issue, maxAttempts: 2 });
+      published += 1;
+      console.error(`kept draft ${result.alreadyPublished ? "was already published" : "published"}: ${result.path} at ${result.sha}`);
+    } catch (error) {
+      console.error(`kept draft not published: ${draft}: ${error instanceof Error ? error.message : String(error)}`);
+      // A refused draft says nothing about the next one, and must not hold it
+      // back on every run. A git failure would meet the next one too.
+      if (!(error instanceof DraftRefused)) return;
+    }
+  }
 }
 
 /** Built from `SLUG` so the name on disk and the key in the file cannot drift. */
@@ -683,11 +808,6 @@ const flag = (args: string[], name: string): string | undefined => {
   return index < 0 ? undefined : args[index + 1];
 };
 
-const lockSeconds = (): number => {
-  const raw = Number(process.env.RALPH_JOURNAL_LOCK_SECONDS);
-  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_LOCK_SECONDS;
-};
-
 const USAGE = [
   "usage: publish-journal.ts --draft <path> --issue <n|none>",
   "       publish-journal.ts --learning <draft> --scope project|harness",
@@ -756,7 +876,7 @@ function main(args: string[]): number {
   if (process.env.RALPH_JOURNAL_LOCKED !== "1") {
     // `RALPH_FINDINGS_RECORD` (default `~/.ralph/findings.json`) is resolved the
     // same way, in findings.ts: the per-host record of filed finding tickets.
-    const lock = resolve(process.env.RALPH_JOURNAL_LOCK?.trim() || join(homedir(), ".ralph", "journal.lock"));
+    const lock = lockPath();
     mkdirSync(dirname(lock), { recursive: true });
     const child = spawnSync(
       "flock",
@@ -846,7 +966,7 @@ function main(args: string[]): number {
     return 0;
   }
 
-  const result = publishJournal({
+  const options: PublishOptions = {
     draft: flag(args, "draft") as string,
     issue: flag(args, "issue") as string,
     loop,
@@ -855,12 +975,15 @@ function main(args: string[]): number {
     journalDir,
     ...at("journal"),
     worktree,
-  });
+  };
+  const result = publishJournal(options);
   console.log(
     result.alreadyPublished
       ? `journal already published: ${result.path} at ${result.sha}`
       : `journal published: ${result.path} at ${result.sha}${result.attempts > 1 ? ` (attempt ${result.attempts})` : ""}`,
   );
+  // On stderr, all of it: a caller reads this run's own entry off stdout.
+  publishKeptDrafts(options);
   return 0;
 }
 
