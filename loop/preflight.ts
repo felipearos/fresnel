@@ -1603,6 +1603,7 @@ export const HARNESS_FILES = [
   "frontier/next-tasks.ts",
   "frontier/github-rate-limit.ts",
   "frontier/branch-claims.ts",
+  "frontier/relations.ts",
   "models/jav.ts",
   "claims/block-reason.ts",
 ];
