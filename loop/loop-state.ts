@@ -669,6 +669,18 @@ export function classifyLoop(observation: LoopObservation, clock: Clock): LoopSt
 type ProcessJudgement = { kind: "supervisor"; cwd: string } | "not-supervisor" | "dead" | "unknown";
 
 /**
+ * Whether a failed `/proc/<pid>` read means the process is gone. ENOENT is a
+ * pid that was gone before the open; ESRCH is one that exited between the open
+ * and the read, which a busy host hits on any short-lived process. Read as
+ * unknown, one such exit anywhere on the machine left a dead loop unrestarted
+ * for that pass (CI, 2026-12-22). A permission wall is neither.
+ */
+const processGone = (error: unknown): boolean => {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ESRCH";
+};
+
+/**
  * Judge one pid: a Ralph supervisor (with its resolved cwd), something else,
  * gone, or unreadable. Shared by `supervisorPidMatches` and `scanSupervisors`
  * so a recorded pid and a `/proc` scan can never disagree about a process.
@@ -679,9 +691,9 @@ function judgeProcess(pid: number, proc: string): ProcessJudgement {
   try {
     argv = readFileSync(join(procDir, "cmdline"), "utf8");
   } catch (error) {
-    // ENOENT here means "no such process", which is an answer. Anything else —
+    // "No such process" is an answer. Anything else —
     // a `/proc` that is not mounted, a permission wall — is not.
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "dead" : "unknown";
+    return processGone(error) ? "dead" : "unknown";
   }
   const args = argv.split("\0").filter((part) => part !== "");
   // A supervisor is `bash …/ralph/ralph.sh N`. A shell running `-c` whose
@@ -702,7 +714,7 @@ function judgeProcess(pid: number, proc: string): ProcessJudgement {
     // last milliseconds. That is "dead", like a missing `cmdline` above;
     // calling it unknown let one short-lived subshell anywhere on the machine
     // mark every dead loop as running. A permission wall stays unknown.
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "dead" : "unknown";
+    return processGone(error) ? "dead" : "unknown";
   }
 }
 
