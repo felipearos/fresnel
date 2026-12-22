@@ -82,7 +82,7 @@ export type DuplicateState =
 
 export interface ValidationContext {
   plan: TriagePlan;
-  /** The census, as `buildTickets` returned it. */
+  /** The census's ticket graph, as `frontierOf` returned it. */
   tickets: Map<number, Ticket>;
   /** The project's owner; only their issues are acted on, because the rest is untrusted text. */
   owner: string;

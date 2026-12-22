@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ClosedCensusStore } from "./closed-census";
 import { CommandError } from "./command";
 import { trackerContract, type Seed } from "./contract";
-import { createGithubTracker, missingIssueNumber, readForeignIssueStates, readOpenIssuesWithBlockers } from "./github";
+import { createGithubTracker, missingIssueNumber, OPEN_ISSUE_CENSUS_LIMIT, readForeignIssueStates, readOpenIssuesWithBlockers } from "./github";
 import { foreignRefKey } from "./types";
 
 const REPO = "acme/widgets";
@@ -518,7 +518,7 @@ describe("github tracker", () => {
       }
       return `HTTP/2.0 200 OK\n\n${JSON.stringify([{ number: 1, state: "open" }, { number: 2, state: "closed" }])}`;
     };
-    const [issue] = await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).openIssues();
+    const { issues: [issue] } = await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).openIssues();
     expect(issue!.blockers).toEqual([
       { number: 1, state: "open" },
       { number: 2, state: "closed" },
@@ -541,11 +541,21 @@ describe("github tracker", () => {
         { number: 2, state: "closed" },
       ])}`;
     };
-    const [issue] = await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).openIssues();
+    const { issues: [issue] } = await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).openIssues();
     expect(issue!.blockers).toEqual([
       { number: 1, state: "open" },
       { number: 2, state: "closed" },
     ]);
+  });
+
+  it("says whether the open read was cut at its bound (#612)", async () => {
+    for (const [total, cut] of [[OPEN_ISSUE_CENSUS_LIMIT + 1, true], [OPEN_ISSUE_CENSUS_LIMIT, false]] as const) {
+      const gh = async (): Promise<string> =>
+        censusPage(Array.from({ length: total }, (_, at) => ({ number: total - at, blockedBy: { totalCount: 0, nodes: [] } })));
+      const open = await createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }).openIssues();
+      expect(open.issues).toHaveLength(OPEN_ISSUE_CENSUS_LIMIT);
+      expect(open.cut).toBe(cut);
+    }
   });
 
   it("classifies a GitHub secondary rate limit as throttling", () => {

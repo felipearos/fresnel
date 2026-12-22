@@ -16,7 +16,8 @@
  * `/to-tickets` have only the last two, and stayed open for weeks after their
  * last ticket closed (#575). A spec with no child at all is never closed:
  * nothing says it is done. When its sub-issues could not be read, it is
- * neither closed nor reopened that pass.
+ * neither closed nor reopened that pass. When the open-issue read was cut at
+ * its bound, no spec is closed at all: a child it cannot see may be open (#612).
  */
 import { SPEC_LABEL } from "../frontier/next-tasks";
 import { childrenByParent, type ProjectIdentity } from "../frontier/relations";
@@ -66,6 +67,8 @@ export interface SplitSpecInput {
   /** Whose issues these are: another repository's `## Parent` is no edge here. */
   identity: ProjectIdentity;
   open: TrackerIssue[];
+  /** The open read stopped at its bound, so `open` may lack an open child: nothing closes. */
+  openCut: boolean;
   closed: TrackerClosedIssue[];
   /** Numbers of CLOSED issues carrying `spec-drained`. */
   drainedClosed: ReadonlySet<number>;
@@ -143,15 +146,16 @@ function censusChildren({ identity, open, closed }: Pick<SplitSpecInput, "identi
  * `spec-drained` ones that could reopen. Not every issue: the read costs API
  * budget, and the pass runs every 10 minutes.
  */
-export function subIssueReadsFor({ identity, open, closed, drainedClosed }: Omit<SplitSpecInput, "subIssues">): number[] {
+export function subIssueReadsFor({ identity, open, openCut, closed, drainedClosed }: Omit<SplitSpecInput, "subIssues">): number[] {
   const { openChildren } = censusChildren({ identity, open, closed });
-  const reads = open
+  // A cut read closes nothing, so only the reopens need their sub-issues.
+  const reads = (openCut ? [] : open)
     .filter((issue) => closable(issue.labels) && issue.assignees.length === 0 && !openChildren.has(issue.number))
     .map((issue) => issue.number);
   return [...new Set([...reads, ...drainedClosed])].sort((a, b) => a - b);
 }
 
-export function planSplitSpecs({ identity, open, closed, drainedClosed, subIssues }: SplitSpecInput): SplitSpecPlan {
+export function planSplitSpecs({ identity, open, openCut, closed, drainedClosed, subIssues }: SplitSpecInput): SplitSpecPlan {
   const { openChildren, closedChildren } = censusChildren({ identity, open, closed });
   for (const [spec, list] of subIssues ?? []) {
     for (const sub of list ?? []) {
@@ -167,7 +171,7 @@ export function planSplitSpecs({ identity, open, closed, drainedClosed, subIssue
   const sorted = (set: Set<number> | undefined): number[] => [...(set ?? [])].sort((a, b) => a - b);
 
   const close: SplitSpecCandidate[] = [];
-  for (const issue of open) {
+  for (const issue of openCut ? [] : open) {
     if (!closable(issue.labels) || issue.assignees.length > 0 || unknown(issue.number)) continue;
     if ((openChildren.get(issue.number)?.size ?? 0) > 0) continue;
     // Every counted child, sub-issues included, so the apply-time re-check
@@ -254,7 +258,10 @@ async function readSpecSubIssues(
 export async function splitSpecPass({ tracker, identity, log, closedIssues }: SplitSpecDeps): Promise<void> {
   let plan: SplitSpecPlan;
   try {
-    const open = await tracker.openIssues();
+    const { issues: open, cut: openCut } = await tracker.openIssues();
+    if (openCut) {
+      log(`split-specs: closing no spec this pass: the open-issue read stopped at ${open.length} issues, so a child it did not reach may still be open`);
+    }
     // The closed census: the one closed read, and the costly one.
     const closed = await (closedIssues ?? (() => tracker.closedIssues()))();
     // Not 100: a project drains dozens of specs a day, and one that falls off
@@ -262,8 +269,8 @@ export async function splitSpecPass({ tracker, identity, log, closedIssues }: Sp
     const drained = await tracker.withLabel(SPEC_DRAINED_LABEL, { state: "closed", limit: 1000 });
     const drainedClosed = new Set(drained.map((issue) => issue.number));
     // After the fences, so only the specs a sub-issue could close or reopen are read.
-    const subIssues = await readSpecSubIssues(tracker, subIssueReadsFor({ identity, open, closed, drainedClosed }), log);
-    plan = planSplitSpecs({ identity, open, closed, drainedClosed, ...(subIssues === undefined ? {} : { subIssues }) });
+    const subIssues = await readSpecSubIssues(tracker, subIssueReadsFor({ identity, open, openCut, closed, drainedClosed }), log);
+    plan = planSplitSpecs({ identity, open, openCut, closed, drainedClosed, ...(subIssues === undefined ? {} : { subIssues }) });
   } catch (error) {
     log(`split-specs: pass skipped, tracker read failed: ${message(error)}`);
     return;

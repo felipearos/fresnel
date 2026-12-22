@@ -39,11 +39,11 @@ import { DEFAULT_JAV, routeByDifficulty, type JavConfig } from '../models/jav';
 import { cleanupFixtures, scratchProject, writeProjectConfig } from '../dashboard/fixtures';
 
 import {
-  readFrontierInputs,
+  frontierOf as frontierOfCensus,
+  readGithubCensus,
   readOpenIssuesWithBlockers,
   buildDependents,
   claimLeaseIo,
-  buildTickets as buildTicketsFor,
   buildTree,
   claimObstruction,
   classify,
@@ -118,8 +118,10 @@ import { OPEN_ISSUE_CENSUS_LIMIT, createGithubTracker } from '../tracker/github'
 import { decide, frontierOutcome } from './frontier-gate';
 import type { IssueComment } from '../claims/block-reason';
 import type { BranchClaim } from './branch-claims';
+import type { Census } from './census';
 import { UNBLOCK_MARKER_OP, formatTriageMarker, requeueOpId, triageBodyHash, type TriageOutcome } from '../triage/triage-marker';
 import { opMarker } from '../triage/body';
+import { NO_HOST_CLAIMS, ticketsOf, type IssueFixture } from '../test-support/census';
 import { subprocessSuite } from '../test-support/test-timeouts';
 import { park as parkIn, withStore, type ListedPark } from '../claims/park-store';
 
@@ -176,10 +178,8 @@ const issue = (
 /** The repository the cross-repository tests read as their own. */
 const WIDGETS: ProjectIdentity = { kind: 'github', repository: 'acme/widgets' };
 
-/** The graph of a project whose repository is not known: what every test that names none reads. */
-type GraphInput = Parameters<typeof buildTicketsFor> extends [ProjectIdentity, ...infer Rest] ? Rest : never;
-const buildTickets = (...input: GraphInput): Map<number, Ticket> =>
-  buildTicketsFor({ kind: 'github', repository: null }, ...input);
+/** A project whose repository is not known: what every test that names none reads. */
+const UNNAMED: ProjectIdentity = { kind: 'github', repository: null };
 
 const blockedBy = (...refs: number[]): string =>
   `## What to build\n\nStuff.\n\n## Blocked by\n\n${refs.map((r) => `- #${r}`).join('\n')}\n`;
@@ -431,7 +431,7 @@ describe('cross-repository references (#22)', () => {
         issue(2, 'clean', '## Blocked by\n\n- acme/widgets#3\n'),
         issue(3, 'plain', '## What to build\n\nIt.\n'),
       ];
-      const tickets = buildTicketsFor(WIDGETS, raw, raw.map(() => []));
+      const tickets = ticketsOf(raw, { identity: WIDGETS });
       // `example-org/other#41` under Blocked by is a foreign blocker since #577.
       const references = [
         { heading: 'Parent', reference: 'example-org/other#40', reason: 'not an issue of acme/widgets' },
@@ -461,7 +461,7 @@ describe('cross-repository blockers (#577)', () => {
       error.mockRestore();
     }
   };
-  const frontierOf = (tickets: ReturnType<typeof buildTickets>) => classify(tickets, [], {});
+  const frontierOf = (tickets: ReturnType<typeof ticketsOf>) => classify(tickets, [], {});
 
   it('holds a ticket blocked by an open foreign issue: not ready, not in flight, in the Blocked rows', () => {
     withOwn(() => {
@@ -471,7 +471,8 @@ describe('cross-repository blockers (#577)', () => {
         // Our own #12: a foreign #12 must never gate on (or clear by) it.
         issue(12, 'local twelve', '## What to build\n\nIt.\n'),
       ];
-      const tickets = buildTicketsFor(WIDGETS, raw, raw.map(() => []), new Set(), [], new Map(), {
+      const tickets = ticketsOf(raw, {
+        identity: WIDGETS,
         foreignStates: new Map([['example-org/other#12', { state: 'open' as const }]]),
       });
       const frontier = frontierOf(tickets);
@@ -496,7 +497,8 @@ describe('cross-repository blockers (#577)', () => {
         issue(3, 'own url', '## Blocked by\n\n- https://github.com/acme/widgets/issues/4\n'),
         issue(4, 'own four', '## What to build\n\nIt.\n', []),
       ];
-      const tickets = buildTicketsFor(WIDGETS, raw, raw.map(() => []), new Set(), [], new Map(), {
+      const tickets = ticketsOf(raw, {
+        identity: WIDGETS,
         foreignStates: new Map([['example-org/other#12', { state: 'closed' as const }]]),
       });
       expect(tickets.get(2)!.foreignBlockers).toEqual([{ reference: 'example-org/other#12', state: 'closed' }]);
@@ -509,19 +511,17 @@ describe('cross-repository blockers (#577)', () => {
   it('reads a native blocker in another repository as foreign, from the census and the REST fallback', () => {
     withOwn(() => {
       const raw = [
-        issue(1, 'graphql native', '## What to build\n\nIt.\n'),
-        issue(2, 'rest native', '## What to build\n\nIt.\n'),
+        {
+          ...issue(1, 'graphql native', '## What to build\n\nIt.\n'),
+          foreignBlockers: [{ repo: 'example-org/other', number: 12, state: 'open' as const }],
+        },
+        {
+          ...issue(2, 'rest native', '## What to build\n\nIt.\n'),
+          blockers: [{ number: 12, state: 'open' as const, repo: 'example-org/other' }],
+        },
         issue(12, 'local twelve', '## What to build\n\nIt.\n'),
       ];
-      const tickets = buildTicketsFor(
-        WIDGETS,
-        raw,
-        [[], [{ number: 12, state: 'open', repo: 'example-org/other' }], []],
-        new Set(),
-        [],
-        new Map(),
-        { foreignNatives: [[{ repo: 'example-org/other', number: 12, state: 'open' }], [], []] },
-      );
+      const tickets = ticketsOf(raw, { identity: WIDGETS });
       for (const n of [1, 2]) {
         expect(tickets.get(n)!.openBlockers).toEqual([]);
         expect(tickets.get(n)!.foreignBlockers).toEqual([{ reference: 'example-org/other#12', state: 'open' }]);
@@ -558,7 +558,8 @@ describe('cross-repository blockers (#577)', () => {
         issue(3, 'never read', '## Blocked by\n\n- example-org/unasked#3\n'),
         issue(4, 'closed one', '## Blocked by\n\n- example-org/other#4\n'),
       ];
-      const tickets = buildTicketsFor(WIDGETS, raw, raw.map(() => []), new Set(), [], new Map(), {
+      const tickets = ticketsOf(raw, {
+        identity: WIDGETS,
         // One batched response: one alias errored, another read closed.
         foreignStates: new Map([
           ['example-org/private#1', { state: 'unreadable' as const, reason: 'not found or no access' }],
@@ -601,7 +602,7 @@ describe('the graph reads the identity it is given, not the module state (#611)'
   it("reads another repository's reference as foreign under Blocked by and dropped under Parent", () => {
     const raw = [issue(1, 'moved', '## Parent\n\nother/repo#40\n\n## Blocked by\n\n- #2\n- other/repo#41\n'), issue(2, 'local', '')];
     underEitherState(() => {
-      expect(buildTicketsFor(WIDGETS, raw, [[], []]).get(1)).toMatchObject({
+      expect(ticketsOf(raw, { identity: WIDGETS }).get(1)).toMatchObject({
         parent: null,
         openBlockers: [2],
         foreignBlockers: [{ reference: 'other/repo#41', state: 'unreadable', reason: 'read failed' }],
@@ -613,7 +614,7 @@ describe('the graph reads the identity it is given, not the module state (#611)'
   it("reads a keyed project's own references as edges, and never a #n", () => {
     const raw = [issue(1, 'child', '## Parent\n\nACME-3\n\n## Blocked by\n\n- ACME-2\n- PR #3\n'), issue(2, 'a', ''), issue(3, 'b', '')];
     underEitherState(() => {
-      expect(buildTicketsFor(KEYED, raw, [[], [], []]).get(1)).toMatchObject({ parent: 3, openBlockers: [2] });
+      expect(ticketsOf(raw, { identity: KEYED }).get(1)).toMatchObject({ parent: 3, openBlockers: [2] });
     });
   });
 
@@ -636,7 +637,7 @@ describe('the graph reads the identity it is given, not the module state (#611)'
     try {
       const body = '## Parent\n\nCLOSEDPARENT-1\n\n## Blocked by\n\n- CLOSEDBLOCKER-2\n';
       expect(closedChildParents([{ body }, { body }], KEYED)).toEqual([]);
-      buildTicketsFor(KEYED, [issue(1, 'open', '## Parent\n\nCLOSEDPARENT-1\n')], [[]]);
+      ticketsOf([issue(1, 'open', '## Parent\n\nCLOSEDPARENT-1\n')], { identity: KEYED });
       expect(error.mock.calls.map((call) => call[0])).toEqual([
         'next-tasks: ignoring CLOSEDPARENT-1: it is not a ACME ticket, so this project cannot read it',
       ]);
@@ -770,16 +771,15 @@ describe('classifyGhFailure', () => {
   });
 });
 
-describe('buildTickets', () => {
+describe('the ticket graph', () => {
   it('unions prose and native edges', () => {
-    const raw = [issue(1, 'a', blockedBy(2)), issue(2, 'b', ''), issue(3, 'c', '')];
-    const natives: BlockerRef[][] = [[{ number: 3, state: 'open' }], [], []];
-    expect(buildTickets(raw, natives).get(1)!.openBlockers).toEqual([2, 3]);
+    const raw = [{ ...issue(1, 'a', blockedBy(2)), blockers: [3] }, issue(2, 'b', ''), issue(3, 'c', '')];
+    expect(ticketsOf(raw).get(1)!.openBlockers).toEqual([2, 3]);
   });
 
   it('counts a prose blocker as closed only when it is a verified closed issue', () => {
     const raw = [issue(1, 'a', blockedBy(543))];
-    const tickets = buildTickets(raw, [[]], new Set([543]));
+    const tickets = ticketsOf([...raw, { number: 543, state: 'closed' }]);
     expect(tickets.get(1)!.openBlockers).toEqual([]);
     expect(tickets.get(1)!.closedBlockers).toEqual([543]);
   });
@@ -789,7 +789,7 @@ describe('buildTickets', () => {
     // to a pull request, a deleted issue, or a typo counted as a finished slice
     // and promoted a tree that never started.
     const raw = [issue(1, 'a', blockedBy(99999))];
-    const ticket = buildTickets(raw, [[]], new Set()).get(1)!;
+    const ticket = ticketsOf(raw).get(1)!;
     expect(ticket.openBlockers).toEqual([]);
     expect(ticket.closedBlockers).toEqual([]);
   });
@@ -798,37 +798,34 @@ describe('buildTickets', () => {
     // Regression: filtering the API to open blockers made closedBlockers
     // unreachable via native edges, which silently disabled the primary
     // ordering rule once prose edges were backfilled away.
-    const raw = [issue(1, 'a', '## Blocked by\n\nNone\n')];
-    const natives: BlockerRef[][] = [[{ number: 543, state: 'closed' }]];
-    const ticket = buildTickets(raw, natives).get(1)!;
+    const raw = [{ ...issue(1, 'a', '## Blocked by\n\nNone\n'), blockers: [{ number: 543, state: 'closed' as const }] }];
+    const ticket = ticketsOf(raw).get(1)!;
     expect(ticket.openBlockers).toEqual([]);
     expect(ticket.closedBlockers).toEqual([543]);
   });
 
   it('lets a native state override a prose guess', () => {
-    const raw = [issue(1, 'a', blockedBy(2))];
-    const natives: BlockerRef[][] = [[{ number: 2, state: 'open' }]];
-    const ticket = buildTickets(raw, natives, new Set([2])).get(1)!;
+    const raw = [{ ...issue(1, 'a', blockedBy(2)), blockers: [{ number: 2, state: 'open' as const }] }];
+    const ticket = ticketsOf([...raw, { number: 2, state: 'closed' }]).get(1)!;
     expect(ticket.openBlockers).toEqual([2]);
     expect(ticket.closedBlockers).toEqual([]);
   });
 
   it('flags prose edges with no native counterpart, and only those', () => {
-    const raw = [issue(1, 'a', blockedBy(2, 3)), issue(2, 'b', ''), issue(3, 'c', '')];
-    const natives: BlockerRef[][] = [[{ number: 2, state: 'open' }], [], []];
-    expect(buildTickets(raw, natives).get(1)!.proseOnlyBlockers).toEqual([3]);
+    const raw = [{ ...issue(1, 'a', blockedBy(2, 3)), blockers: [2] }, issue(2, 'b', ''), issue(3, 'c', '')];
+    expect(ticketsOf(raw).get(1)!.proseOnlyBlockers).toEqual([3]);
   });
 
   it('does not flag a prose edge to an already-closed issue', () => {
     // Nothing to backfill: a dependency on a closed issue gates nothing.
     const raw = [issue(1, 'a', blockedBy(543))];
-    expect(buildTickets(raw, [[]], new Set([543])).get(1)!.proseOnlyBlockers).toEqual([]);
+    expect(ticketsOf([...raw, { number: 543, state: 'closed' }]).get(1)!.proseOnlyBlockers).toEqual([]);
   });
 
   it('carries the open PR that closes a ticket, and null for one no PR closes', () => {
     const raw = [issue(1, 'a', ''), issue(2, 'b', '')];
     const prs: OpenPullRequest[] = [{ number: 742, closingIssuesReferences: [{ number: 1 }] }];
-    const tickets = buildTickets(raw, [[], []], new Set(), prs);
+    const tickets = ticketsOf(raw, { openPrs: prs });
     expect(tickets.get(1)!.openPullRequest).toBe(742);
     expect(tickets.get(2)!.openPullRequest).toBeNull();
   });
@@ -838,7 +835,7 @@ describe('buildTickets', () => {
     // happened to return the PRs in.
     const raw = [issue(1, 'a', '')];
     const heldBy = (order: OpenPullRequest[]): number =>
-      buildTickets(raw, [[]], new Set(), order).get(1)!.openPullRequest!;
+      ticketsOf(raw, { openPrs: order }).get(1)!.openPullRequest!;
     expect(
       heldBy([
         { number: 800, closingIssuesReferences: [{ number: 1 }] },
@@ -855,22 +852,18 @@ describe('buildTickets', () => {
 
   it('carries the live loop branch that claims a ticket, and null for one none claims', () => {
     const raw = [issue(1, 'a', ''), issue(2, 'b', '')];
-    const tickets = buildTickets(raw, [[], []], new Set(), [], new Map([[1, branchClaim('rafa/1-a')]]));
+    const tickets = ticketsOf([{ ...raw[0]!, branch: branchClaim('rafa/1-a') }, raw[1]!]);
     expect(tickets.get(1)!.liveBranch).toBe('rafa/1-a');
     expect(tickets.get(2)!.liveBranch).toBeNull();
-    expect(buildTickets(raw, [[], []]).get(1)!.liveBranch).toBeNull();
+    expect(ticketsOf(raw).get(1)!.liveBranch).toBeNull();
   });
 
   describe('a deliberate hand-back releases the branch claim', () => {
     const tipMs = Date.parse('2026-10-22T10:00:00Z');
     const liveBranch = (labels: string[], comments: IssueComment[]): string | null =>
-      buildTickets(
-        [issue(1, 'a', '', labels, [], { comments })],
-        [[]],
-        new Set(),
-        [],
-        new Map([[1, branchClaim('rafa/1-a', tipMs)]]),
-      ).get(1)!.liveBranch;
+      ticketsOf([
+        { ...issue(1, 'a', '', labels, [], { comments }), branch: branchClaim('rafa/1-a', tipMs) },
+      ]).get(1)!.liveBranch;
 
     it('releases it for a stuck label', () => {
       expect(liveBranch(['ready-for-agent', 'rafa-blocked'], [])).toBeNull();
@@ -943,7 +936,7 @@ describe('unblockingPower', () => {
 describe('buildDependents', () => {
   it('inverts open edges only', () => {
     const raw = [issue(1, 'a', blockedBy(2, 543)), issue(2, 'b', '')];
-    const dependents = buildDependents(buildTickets(raw, [[], []], new Set([543])));
+    const dependents = buildDependents(ticketsOf([...raw, { number: 543, state: 'closed' }]));
     expect(dependents.get(2)).toEqual([1]);
     expect(dependents.get(543)).toBeUndefined();
   });
@@ -958,7 +951,7 @@ describe('render', () => {
       issue(531, 'Child', `## Parent\n\n#528\n\n${blockedBy(530)}`),
       issue(530, 'Blocker', ''),
     ];
-    const out = show(buildTickets(raw, [[], [], []]));
+    const out = show(ticketsOf(raw));
     expect(out).toContain('#528');
     expect(out).toContain('parent of 1');
   });
@@ -972,7 +965,7 @@ describe('render', () => {
       issue(544, 'migrate A', `## Parent\n\n#542\n`),
       issue(545, 'migrate B', `## Parent\n\n#542\n`),
     ];
-    const out = show(buildTickets(raw, [[], [], []]));
+    const out = show(ticketsOf(raw));
     expect(out).toMatch(/READY NOW — 1 ticket, 1 independent staffing group\b/);
     // The spec may still head its group as a title; what it must not be is a
     // pickable line, in this block or in the count.
@@ -985,7 +978,7 @@ describe('render', () => {
   it('keeps a spec a container after every child has closed', () => {
     // The silent-flip case: inferring from open children alone would make the
     // container staffable — and auto-assigned — exactly when it looks finished.
-    const tickets = buildTickets([issue(542, 'Spec: Poster Slot', '')], [[]]);
+    const tickets = ticketsOf([issue(542, 'Spec: Poster Slot', '')]);
     // The closed slice #544 named #542 as its parent; only that name survives.
     const out = show(tickets, [542]);
     expect(out).toContain('READY NOW — nothing');
@@ -999,7 +992,7 @@ describe('render', () => {
       issue(542, 'Spec', '', ['ready-for-agent'], ['felipearosr']),
       issue(544, 'migrate A', `## Parent\n\n#542\n`),
     ];
-    const out = show(buildTickets(raw, [[], []]));
+    const out = show(ticketsOf(raw));
     expect(out).toContain('READY NOW — nothing');
     expect(out).toContain('staffing group held by #542');
   });
@@ -1013,7 +1006,7 @@ describe('render', () => {
       issue(5, 'parent sibling work', `## Parent\n\n#1\n\n## Staffing group\n\nrelease\n`),
     ];
 
-    const out = show(buildTickets(raw, [[], [], [], [], []]));
+    const out = show(ticketsOf(raw));
     expect(readySection(out)).toContain('#5');
     expect(out).toMatch(/#3 .*staffing group held by #2/);
     expect(out).toMatch(/#4 .*staffing group held by #2/);
@@ -1022,7 +1015,7 @@ describe('render', () => {
   it('treats a childless ticket labelled spec as a container too', () => {
     // A spec whose tickets are not written yet has no children to infer from.
     const raw = [issue(1, 'Spec: unwritten', '', ['ready-for-agent', 'spec'])];
-    const out = show(buildTickets(raw, [[]]));
+    const out = show(ticketsOf(raw));
     expect(out).toContain('READY NOW — nothing');
     expect(out).toContain('#1  Spec: unwritten — labeled spec');
   });
@@ -1036,7 +1029,7 @@ describe('render', () => {
       issue(545, 'migrate B', `## Parent\n\n#542\n`),
       issue(546, 'migrate C', `## Parent\n\n#542\n`),
     ];
-    const out = show(buildTickets(raw, [[], [], [], []]));
+    const out = show(ticketsOf(raw));
     expect(out).toMatch(/READY NOW — 1 ticket, 1 independent staffing group\b/);
     expect(out).toContain('2 siblings behind this one');
     expect(out).toMatch(/#545 .*staffing group held by #544/);
@@ -1048,7 +1041,7 @@ describe('render', () => {
     // group held 41 grouped siblings behind the one claimed ticket.
     const child = (number: number, group: string | null, labels: string[] = ['ready-for-agent'], assignees: string[] = []) =>
       issue(number, `child ${number}`, `## Parent\n\n#5233\n${group === null ? '' : `\n## Staffing group\n\n${group}\n`}`, labels, assignees);
-    const treeWith = (ungrouped: RawIssue, prs: OpenPullRequest[] = [], leases: LeaseStore['leases'] = {}, branches = new Map<number, BranchClaim>()) => {
+    const treeWith = (ungrouped: IssueFixture, openPrs: OpenPullRequest[] = [], leases: LeaseStore['leases'] = {}) => {
       const raw = [
         issue(5233, 'Spec', '', ['spec']),
         child(5252, 'app-season', ['ready-for-agent', 'remo-wip']),
@@ -1057,7 +1050,7 @@ describe('render', () => {
         child(5258, 'app-settings'),
         ungrouped,
       ];
-      return classify(buildTickets(raw, raw.map(() => []), new Set(), prs, branches), [], leases);
+      return classify(ticketsOf(raw, { openPrs }), [], leases);
     };
     const ready = (frontier: ReturnType<typeof classify>): number[] => frontier.readyTasks.map((t) => t.number).sort();
 
@@ -1102,7 +1095,7 @@ describe('render', () => {
       const waiting = child(5372, null, ['needs-info']);
       expect(ready(treeWith(waiting, [{ number: 9000, closingIssuesReferences: [{ number: 5372 }] }]))).toEqual([]);
       const branch: BranchClaim = { branch: 'rafa/5372-likes', tipMs: Date.now() };
-      expect(ready(treeWith(waiting, [], {}, new Map([[5372, branch]])))).toEqual([]);
+      expect(ready(treeWith({ ...waiting, branch }))).toEqual([]);
     });
 
     it('still collapses the tree for a needs-info child whose claim lease has expired', () => {
@@ -1131,7 +1124,7 @@ describe('render', () => {
         child(5371, null),
         child(5372, null, ['needs-info']),
       ];
-      const frontier = classify(buildTickets(raw, raw.map(() => [])), [], {});
+      const frontier = classify(ticketsOf(raw), [], {});
       expect(ready(frontier)).toEqual([]);
       expect(frontier.collapsedTrees).toEqual(new Map([[5233, [5371]]]));
     });
@@ -1143,7 +1136,7 @@ describe('render', () => {
         child(5257, 'web-activity', ['ready-for-agent', 'rafa-wip']),
         child(5258, 'app-settings'),
       ];
-      const at = (raw: RawIssue[]) => classify(buildTickets(raw, raw.map(() => [])), [], {});
+      const at = (raw: RawIssue[]) => classify(ticketsOf(raw), [], {});
 
       const promoted = at([...claimedSiblings, child(5372, null)]);
       // Both claims stand, nothing new is offered, and the child is held.
@@ -1168,7 +1161,7 @@ describe('render', () => {
       expect(renderTakeOne(empty, { dryRun: true, error: 'boom', held })).toBe(renderTakeOne(empty, { dryRun: true, error: 'boom' }));
 
       expect(heldTickets(treeWith(child(5372, 'likes', ['needs-info'])))).toEqual({ total: 1, collapsed: [] });
-      expect(heldTickets(classify(buildTickets([issue(1, 'a', '')], [[]]), [], {}))).toBeNull();
+      expect(heldTickets(classify(ticketsOf([issue(1, 'a', '')]), [], {}))).toBeNull();
     });
   });
 
@@ -1179,7 +1172,7 @@ describe('render', () => {
       issue(545, 'frees one', `## Parent\n\n#542\n`),
       issue(546, 'downstream', blockedBy(545)),
     ];
-    const byPower = show(buildTickets(raw, [[], [], [], []]));
+    const byPower = show(ticketsOf(raw));
     expect(byPower).toMatch(/^\s+#545\s/m);
     expect(byPower).toMatch(/#544 .*staffing group held by #545/);
 
@@ -1189,12 +1182,12 @@ describe('render', () => {
       issue(545, 'b', `## Parent\n\n#542\n`),
       issue(544, 'a', `## Parent\n\n#542\n`),
     ];
-    expect(show(buildTickets(flat, [[], [], []]))).toMatch(/^\s+#544\s/m);
+    expect(show(ticketsOf(flat))).toMatch(/^\s+#544\s/m);
   });
 
   it('does not mention siblings for a lone slice under a spec', () => {
     const raw = [issue(542, 'Spec', ''), issue(544, 'only child', `## Parent\n\n#542\n`)];
-    const out = show(buildTickets(raw, [[], []]));
+    const out = show(ticketsOf(raw));
     expect(out).not.toContain('behind this one');
   });
 
@@ -1202,13 +1195,13 @@ describe('render', () => {
     // Two standalone tickets are independently staffable; lumping them into one
     // bucket understated parallelism, which is the number the tool exists for.
     const raw = [issue(1, 'a', ''), issue(2, 'b', '')];
-    const out = show(buildTickets(raw, [[], []]));
+    const out = show(ticketsOf(raw));
     expect(out).toMatch(/READY NOW — 2 tickets, 2 independent staffing groups\b/);
   });
 
   it('sorts a tree with a closed blocker ahead of an untouched one', () => {
     const raw = [issue(100, 'fresh start', ''), issue(200, 'continues work', blockedBy(543))];
-    const out = show(buildTickets(raw, [[], []], new Set([543])));
+    const out = show(ticketsOf([...raw, { number: 543, state: 'closed' }]));
     expect(out.indexOf('#200')).toBeLessThan(out.indexOf('#100'));
   });
 
@@ -1219,21 +1212,21 @@ describe('render', () => {
       issue(300, 'downstream', blockedBy(200)),
       issue(400, 'further downstream', blockedBy(300)),
     ];
-    const out = show(buildTickets(raw, [[], [], [], []]));
+    const out = show(ticketsOf(raw));
     expect(out.indexOf('#200')).toBeLessThan(out.indexOf('#100'));
     expect(out).toContain('frees 2');
   });
 
   it('falls back to issue number when progress and power tie', () => {
     const raw = [issue(200, 'later', ''), issue(100, 'earlier', '')];
-    const out = show(buildTickets(raw, [[], []]));
+    const out = show(ticketsOf(raw));
     expect(out.indexOf('#100')).toBeLessThan(out.indexOf('#200'));
   });
 
   it('shows an in-flight ticket that has lost its queue label', () => {
     // A claim that strips ready-for-agent must not erase the ticket.
     const raw = [issue(530, 'claimed', '', ['ralph-wip'])];
-    const out = show(buildTickets(raw, [[]]));
+    const out = show(ticketsOf(raw));
     expect(out).toContain('IN FLIGHT');
     expect(out).toContain('#530');
     expect(out).toContain('not ready-for-agent');
@@ -1241,14 +1234,14 @@ describe('render', () => {
 
   it('excludes an in-flight ticket from the frontier', () => {
     const raw = [issue(530, 'claimed', '', ['ready-for-agent', 'ralph-wip'])];
-    const out = show(buildTickets(raw, [[]]));
+    const out = show(ticketsOf(raw));
     expect(out).toContain('READY NOW — nothing');
     expect(out).toContain('IN FLIGHT');
   });
 
   it('shows a stuck ticket that appears in no other section', () => {
     const raw = [issue(600, 'wedged', '', ['ralph-blocked'])];
-    const out = show(buildTickets(raw, [[]]));
+    const out = show(ticketsOf(raw));
     expect(out).toContain('STUCK');
     expect(out).toContain('#600');
   });
@@ -1257,7 +1250,7 @@ describe('render', () => {
     // ralph swaps ralph-wip -> ralph-blocked and KEEPS ready-for-agent
     // (ralph/prompt.md), so the label alone would advertise it as ready.
     const raw = [issue(600, 'wedged', '', ['ready-for-agent', 'ralph-blocked'])];
-    const out = show(buildTickets(raw, [[]]));
+    const out = show(ticketsOf(raw));
     expect(out).toContain('READY NOW — nothing');
     expect(out).toContain('STUCK');
   });
@@ -1266,7 +1259,7 @@ describe('render', () => {
     // ralph/prompt.md: "no assignee (an assignee means Felipe or another agent
     // claimed it)" — offering it again is how two workers land on one ticket.
     const raw = [issue(700, 'claimed by hand', '', ['ready-for-agent'], ['felipearosr'])];
-    const out = show(buildTickets(raw, [[]]));
+    const out = show(ticketsOf(raw));
     expect(out).toContain('READY NOW — nothing');
     expect(out).toContain('IN FLIGHT');
     expect(out).toContain('assigned to felipearosr');
@@ -1278,7 +1271,7 @@ describe('render', () => {
     // and no assignee, and without the PR fence it reappears under READY NOW.
     const raw = [issue(1, 'has a PR', '')];
     const prs: OpenPullRequest[] = [{ number: 742, closingIssuesReferences: [{ number: 1 }] }];
-    const tickets = buildTickets(raw, [[]], new Set(), prs);
+    const tickets = ticketsOf(raw, { openPrs: prs });
     const out = show(tickets);
     expect(out).toContain('READY NOW — nothing');
     expect(out).toContain('IN FLIGHT');
@@ -1292,18 +1285,18 @@ describe('render', () => {
     const prs: OpenPullRequest[] = [{ number: 742, closingIssuesReferences: [{ number: 1 }] }];
     // With its pull request in the census, and in the minutes it is not.
     for (const open of [prs, []]) {
-      const frontier = classify(buildTickets([handed, dependent], [[], []], new Set(), open), [], {});
+      const frontier = classify(ticketsOf([handed, dependent], { openPrs: open }), [], {});
       expect(frontier.readyTasks).toEqual([]);
     }
-    const merged = classify(buildTickets([dependent], [[]], new Set([1])), [], {});
+    const merged = classify(ticketsOf([dependent, { number: 1, state: 'closed' }]), [], {});
     expect(merged.readyTasks.map((t) => t.number)).toEqual([2]);
   });
 
   it('treats a live loop branch as a claim when the -wip label is gone (#480)', () => {
     // A rate-limit restart can clear `rafa-wip` while rafa's commits sit on
     // its branch: the branch alone must keep the ticket from a second loop.
-    const raw = [issue(1, 'lost its label', '', ['ready-for-agent'])];
-    const tickets = buildTickets(raw, [[]], new Set(), [], new Map([[1, branchClaim('rafa/1-lost-its-label')]]));
+    const raw = [{ ...issue(1, 'lost its label', '', ['ready-for-agent']), branch: branchClaim('rafa/1-lost-its-label') }];
+    const tickets = ticketsOf(raw);
     const frontier = classify(tickets, [], {});
     expect(frontier.inFlight.map((t) => t.number)).toEqual([1]);
     expect(frontier.readyTasks).toEqual([]);
@@ -1319,7 +1312,7 @@ describe('render', () => {
     // same number releases it. Injected, so the host's live store — shared by
     // every loop on it — cannot turn a fixture's wip ticket ready by accident.
     const raw = [issue(5, 'claimed', '', ['ready-for-agent', 'remo-wip'])];
-    const tickets = buildTickets(raw, [[]]);
+    const tickets = ticketsOf(raw);
 
     const held = classify(tickets, [], {});
     expect(held.claimed.has(5)).toBe(true);
@@ -1351,7 +1344,7 @@ describe('render', () => {
     // and a closed-unmerged PR is nobody's claim. Neither appears in the open
     // census, so neither may fence the ticket.
     const raw = [issue(1, 'PR merged', '')];
-    const out = show(buildTickets(raw, [[]]));
+    const out = show(ticketsOf(raw));
     expect(out).toMatch(/READY NOW — 1 ticket/);
     expect(out).not.toContain('IN FLIGHT');
   });
@@ -1364,7 +1357,7 @@ describe('render', () => {
       issue(2, 'claimed and blocked', blockedBy(1), ['ready-for-agent'], ['felipearosr']),
       issue(3, 'downstream', blockedBy(2)),
     ];
-    const out = show(buildTickets(raw, [[], [], []]));
+    const out = show(ticketsOf(raw));
     expect(out).toMatch(/BLOCKED — 2\b/);
     expect(out).not.toContain('IN FLIGHT');
   });
@@ -1378,7 +1371,7 @@ describe('render', () => {
       issue(502, 'free sibling?', `## Parent\n\n#500\n`),
       issue(600, 'unrelated', ''),
     ];
-    const out = show(buildTickets(raw, [[], [], [], []]));
+    const out = show(ticketsOf(raw));
     expect(out).toMatch(/READY NOW — 1 ticket, 1 independent staffing group\b/);
     expect(out).toContain('OCCUPIED');
     expect(out).toContain('#502');
@@ -1393,7 +1386,7 @@ describe('render', () => {
       issue(655, 'import work', `## Parent\n\n#649\n\n## Staffing group\n\nimports\n`),
     ];
 
-    const out = show(buildTickets(raw, [[], [], []]));
+    const out = show(ticketsOf(raw));
     expect(out).toMatch(/READY NOW — 2 tickets, 2 independent staffing groups\b/);
     expect(readySection(out)).toContain('#650');
     expect(readySection(out)).toContain('#655');
@@ -1406,7 +1399,7 @@ describe('render', () => {
       issue(655, 'import work', `## Parent\n\n#649\n\n## Staffing group\n\nimports\n`),
     ];
 
-    const ready = readySection(show(buildTickets(raw, [[], [], []])));
+    const ready = readySection(show(ticketsOf(raw)));
     expect(ready).toContain('(#649) · account-onboarding');
     expect(ready).toContain('(#649) · imports');
   });
@@ -1424,7 +1417,7 @@ describe('render', () => {
       issue(650, 'account work', `## Parent\n\n#649\n\n## Staffing group\n\naccount-onboarding\n`),
     ];
 
-    const out = show(buildTickets(raw, [[], [], [], []]));
+    const out = show(ticketsOf(raw));
     expect(readySection(out)).toContain('#650');
     expect(out).toMatch(/#656 .*staffing group held by #655/);
   });
@@ -1436,7 +1429,7 @@ describe('render', () => {
       issue(650, 'named child', `## Parent\n\n#649\n\n## Staffing group\n\nimports\n`),
     ];
 
-    const out = show(buildTickets(raw, [[], [], []]));
+    const out = show(ticketsOf(raw));
     expect(out).toMatch(/READY NOW — 1 ticket, 1 independent staffing group\b/);
     expect(readySection(out)).not.toContain('· imports');
     expect(out).toMatch(/#655 .*staffing group held by #650/);
@@ -1444,25 +1437,25 @@ describe('render', () => {
 
   it('surfaces a blocker that gates work but is not queued', () => {
     const raw = [issue(1, 'blocked', blockedBy(2)), issue(2, 'untriaged', '', [])];
-    const out = show(buildTickets(raw, [[], []]));
+    const out = show(ticketsOf(raw));
     expect(out).toContain('#2');
     expect(out).toContain('gates work but is not ready-for-agent');
   });
 
   it('points at the roadmap when the frontier is empty', () => {
     const raw = [issue(1, 'blocked', blockedBy(2)), issue(2, 'blocker', '', [])];
-    const out = show(buildTickets(raw, [[], []]));
+    const out = show(ticketsOf(raw));
     expect(out).toContain('READY NOW — nothing');
     expect(out).toContain('roadmap');
   });
 
   it('reports the backfill worklist, and nothing when it is empty', () => {
     const withProse = [issue(1, 'a', blockedBy(2)), issue(2, 'b', '')];
-    expect(show(buildTickets(withProse, [[], []]))).toContain(
+    expect(show(ticketsOf(withProse))).toContain(
       'prose-only edges',
     );
 
-    const withNative = buildTickets(withProse, [[{ number: 2, state: 'open' }], []]);
+    const withNative = ticketsOf([{ ...withProse[0]!, blockers: [2] }, withProse[1]!]);
     expect(show(withNative)).not.toContain('prose-only edges');
   });
 
@@ -1471,14 +1464,14 @@ describe('render', () => {
     // make every assertion in this block quietly weaker.
     const raw = [issue(1, 'a', '')];
     // oxlint-disable-next-line no-control-regex -- matching the ANSI escape byte is the point
-    expect(show(buildTickets(raw, [[]]))).not.toMatch(/\x1b/);
+    expect(show(ticketsOf(raw))).not.toMatch(/\x1b/);
   });
 });
 
 describe('what waits on the operator', () => {
   const owned = { held: new Set<number>(), triager: false, container: false };
   const one = (labels: string[], assignees: string[] = []): Ticket =>
-    buildTickets([issue(7, 'ticket', '', labels, assignees)], [[]]).get(7)!;
+    ticketsOf([issue(7, 'ticket', '', labels, assignees)]).get(7)!;
 
   it('names each reason a person, not a loop, has to act', () => {
     expect(humanReason(one(['ready-for-human']), owned)).toBe('ready-for-human');
@@ -1495,7 +1488,7 @@ describe('what waits on the operator', () => {
     expect(humanReason(one(['ready-for-agent', 'rafa-blocked']), { ...owned, held: new Set([7]) })).toBeNull();
     expect(humanReason(one(['ready-for-human', 'ralph-wip']), owned)).toBeNull();
     expect(humanReason(one(['ready-for-human'], ['felipearosr']), owned)).toBeNull();
-    const branched = buildTickets([issue(7, 'ticket', '', ['ready-for-human'])], [[]], new Set(), [], new Map([[7, branchClaim('rafa/7-x')]]));
+    const branched = ticketsOf([{ ...issue(7, 'ticket', '', ['ready-for-human']), branch: branchClaim('rafa/7-x') }]);
     expect(humanReason(branched.get(7)!, owned)).toBeNull();
   });
 
@@ -1510,7 +1503,7 @@ describe('what waits on the operator', () => {
       issue(176, 'Provision and go live', '## Parent\n\n#165\n', ['ready-for-human']),
       issue(125, 'Agent guide', '', []),
     ];
-    const tickets = buildTickets(raw, [[], [], [], []]);
+    const tickets = ticketsOf(raw);
     const frontier = classify(tickets, [], {});
     const ownership = { held: new Set([166]), triager: false };
 
@@ -1541,7 +1534,7 @@ describe('what waits on the operator', () => {
       issue(6, 'stuck', '', ['ready-for-human', 'rafa-blocked']),
       issue(7, 'Spec: something', '', ['spec', 'ready-for-human']),
     ];
-    const tickets = buildTickets(raw, raw.map(() => []));
+    const tickets = ticketsOf(raw);
     const frontier = classify(tickets, [], {});
     const empty = { ticket: null, tickets: [], bucket: null, claimed: false, obstructed: [] };
 
@@ -1586,7 +1579,7 @@ describe('what waits on the operator', () => {
   });
 
   it('marks labels only for a caller that read no plan and no roster', () => {
-    const tickets = buildTickets([issue(1, 'a', '', ['ready-for-human']), issue(2, 'b', '', [])], [[], []]);
+    const tickets = ticketsOf([issue(1, 'a', '', ['ready-for-human']), issue(2, 'b', '', [])]);
     const report = frontierReport(tickets, classify(tickets, [], {}), []);
     expect(report.human).toEqual([{ number: 1, title: 'a', reason: 'ready-for-human' }]);
   });
@@ -1610,12 +1603,12 @@ describe('frontierReport', () => {
       issue(544, 'migrate A', `## Parent\n\n#542\n`),
       issue(545, 'migrate B', `## Parent\n\n#542\n`),
       issue(550, 'Claimed by remo', '', ['ready-for-agent', 'remo-wip']),
-      issue(551, 'Waits on the claim', blockedBy(550)),
-      issue(552, 'Waits on a gate', blockedBy(560)),
+      { ...issue(551, 'Waits on the claim', blockedBy(550)), blockers: [550] },
+      { ...issue(552, 'Waits on a gate', blockedBy(560)), blockers: [560] },
       issue(560, 'Gate off the queue', '', []),
       issue(561, 'Stuck off the queue', '', ['rafa-blocked']),
     ];
-    const tickets = buildTickets(raw, [[], [], [], [], [{ number: 550, state: 'open' }], [{ number: 560, state: 'open' }], [], []]);
+    const tickets = ticketsOf(raw);
     const report = frontierReport(tickets, classify(tickets, [], {}), []);
 
     expect(report.ready).toEqual([
@@ -1653,7 +1646,7 @@ describe('frontierReport', () => {
       issue(10, 'Taken by hand', '', ['ready-for-agent'], ['felipearosr']),
       issue(11, 'Fenced by a PR', ''),
     ];
-    const tickets = buildTickets(raw, [[], []], new Set(), [{ number: 99, closingIssuesReferences: [{ number: 11 }] }]);
+    const tickets = ticketsOf(raw, { openPrs: [{ number: 99, closingIssuesReferences: [{ number: 11 }] }] });
     const report = frontierReport(tickets, classify(tickets, [], {}), []);
     expect(report.inFlight).toEqual([
       { number: 10, title: 'Taken by hand', loop: null, claim: 'assigned to felipearosr', queued: true },
@@ -1662,8 +1655,8 @@ describe('frontierReport', () => {
   });
 
   it('names a live loop branch claim after the PR, without inventing a loop', () => {
-    const raw = [issue(12, 'Fenced by a branch', '', ['ready-for-agent'])];
-    const tickets = buildTickets(raw, [[]], new Set(), [], new Map([[12, branchClaim('rafa/12-x')]]));
+    const raw = [{ ...issue(12, 'Fenced by a branch', '', ['ready-for-agent']), branch: branchClaim('rafa/12-x') }];
+    const tickets = ticketsOf(raw);
     const report = frontierReport(tickets, classify(tickets, [], {}), []);
     expect(report.inFlight).toEqual([
       { number: 12, title: 'Fenced by a branch', loop: null, claim: 'branch rafa/12-x', queued: true },
@@ -1677,7 +1670,7 @@ describe('frontierReport', () => {
       issue(22, 'Never read', '', ['ready-for-agent', 'remo-blocked']),
       issue(23, 'Not stuck', ''),
     ];
-    const tickets = buildTickets(raw, [[], [], [], []]);
+    const tickets = ticketsOf(raw);
     const migration = { kind: 'migration' as const, reason: 'needs-migration: apply drizzle/0062_x.sql', pr: 1242, migration: 'drizzle/0062_x.sql', at: null };
     const other = { kind: 'other' as const, reason: 'Blocked: red CI', pr: 1276, migration: null, at: null };
     const report = frontierReport(tickets, classify(tickets, [], {}), [], new Map<number, BlockReason>([[20, migration], [21, other]]));
@@ -1704,17 +1697,12 @@ describe('untriaged', () => {
     issue(6, 'Claimed by hand', '', ['ready-for-agent'], ['felipearosr']),
     issue(7, 'Stuck', '', ['ready-for-agent', 'rafa-blocked']),
     issue(8, 'A spec', '', ['ready-for-agent', 'spec']),
-    issue(9, 'Blocked', blockedBy(1)),
+    { ...issue(9, 'Blocked', blockedBy(1)), blockers: [1] },
     issue(10, 'Not queued', '', []),
     issue(11, 'Fenced by a PR', ''),
   ];
   const tickets = (): Map<number, Ticket> =>
-    buildTickets(
-      raw,
-      raw.map((r) => (r.number === 9 ? [{ number: 1, state: 'open' as const }] : [])),
-      new Set(),
-      [{ number: 500, closingIssuesReferences: [{ number: 11 }] }],
-    );
+    ticketsOf(raw, { openPrs: [{ number: 500, closingIssuesReferences: [{ number: 11 }] }] });
 
   it('lists unlabelled ready and occupied tickets, and never claimed, stuck, spec, blocked or unqueued ones', () => {
     const t = tickets();
@@ -1748,12 +1736,7 @@ describe('untriaged', () => {
       issue(12, 'Urgent filing, no label', '', ['ready-for-agent', 'ci-health', 'bug', 'priority:urgent']),
       issue(13, 'Forward fix, no label', '', ['ready-for-agent', 'ci-health', 'bug']),
     ];
-    const t = buildTickets(
-      withFilings,
-      withFilings.map((r) => (r.number === 9 ? [{ number: 1, state: 'open' as const }] : [])),
-      new Set(),
-      [{ number: 500, closingIssuesReferences: [{ number: 11 }] }],
-    );
+    const t = ticketsOf(withFilings, { openPrs: [{ number: 500, closingIssuesReferences: [{ number: 11 }] }] });
     const frontier = classify(t, [], {});
     // Both filings are ready and unlabelled, so only the exemption keeps them
     // out — #1 and #4 are the controls, the same two the case above lists.
@@ -1929,7 +1912,7 @@ describe('claim set', () => {
     // ONE frontier for both, exactly as main() does: a second classify() call
     // could not detect a print/claim divergence, which is the guarantee the
     // shared Frontier exists to give.
-    const tickets = buildTickets(raw, [[], [], [], []]);
+    const tickets = ticketsOf(raw);
     const frontier = classify(tickets, [], {});
     const out = stripAnsi(render(tickets, frontier));
     const claimed = frontier.readyTasks.map((t) => t.number);
@@ -1978,10 +1961,7 @@ const readyUnits = (tickets: Ticket[]): FrontierUnit[] =>
   tickets.map((ticket) => ({ bucket: 'ready' as const, tickets: [ticket] }));
 
 const frontierOf = (raw: RawIssue[], closedChildParents: number[] = []) => {
-  const tickets = buildTickets(
-    raw,
-    raw.map(() => []),
-  );
+  const tickets = ticketsOf(raw);
   return { tickets, frontier: classify(tickets, closedChildParents, {}) };
 };
 
@@ -2302,7 +2282,7 @@ describe('takeOneCandidates', () => {
   it('does not offer a ticket held by an open PR', () => {
     const raw = [issue(1, 'has a PR', ''), issue(2, 'free', '')];
     const prs: OpenPullRequest[] = [{ number: 742, closingIssuesReferences: [{ number: 1 }] }];
-    const tickets = buildTickets(raw, [[], []], new Set(), prs);
+    const tickets = ticketsOf(raw, { openPrs: prs });
     const frontier = classify(tickets, [], {});
     expect(takeOneCandidates(frontier).map((t) => t.number)).toEqual([2]);
   });
@@ -2318,7 +2298,7 @@ describe('takeOneCandidates', () => {
   it('fences the children of a spec a PR body references', () => {
     const raw = splitSpec();
     const prs: OpenPullRequest[] = [{ number: 375, closingIssuesReferences: [], references: [{ number: 373 }] }];
-    const tickets = buildTickets(raw, raw.map(() => []), new Set(), prs);
+    const tickets = ticketsOf(raw, { openPrs: prs });
     expect(takeOneCandidates(classify(tickets, [], {})).map((t) => t.number)).toEqual([400]);
     expect(tickets.get(381)!.openPullRequest).toBe(375);
     expect(tickets.get(382)!.openPullRequest).toBe(375);
@@ -2327,7 +2307,7 @@ describe('takeOneCandidates', () => {
   it('fences the children of a spec a PR closes', () => {
     const raw = splitSpec();
     const prs: OpenPullRequest[] = [{ number: 375, closingIssuesReferences: [{ number: 373 }] }];
-    const tickets = buildTickets(raw, raw.map(() => []), new Set(), prs);
+    const tickets = ticketsOf(raw, { openPrs: prs });
     expect(takeOneCandidates(classify(tickets, [], {})).map((t) => t.number)).toEqual([400]);
     expect(tickets.get(381)!.openPullRequest).toBe(375);
     expect(tickets.get(382)!.openPullRequest).toBe(375);
@@ -2339,7 +2319,7 @@ describe('takeOneCandidates', () => {
       { number: 375, closingIssuesReferences: [], references: [{ number: 373 }] },
       { number: 390, closingIssuesReferences: [{ number: 382 }] },
     ];
-    const tickets = buildTickets(raw, raw.map(() => []), new Set(), prs);
+    const tickets = ticketsOf(raw, { openPrs: prs });
     expect(tickets.get(381)!.openPullRequest).toBe(375);
     expect(tickets.get(382)!.openPullRequest).toBe(390);
   });
@@ -2347,7 +2327,7 @@ describe('takeOneCandidates', () => {
   it('does not fence a grandchild with the grandparent\'s PR', () => {
     const raw = [...splitSpec(), issue(383, 'grandchild', '## Parent\n#381')];
     const prs: OpenPullRequest[] = [{ number: 375, closingIssuesReferences: [], references: [{ number: 373 }] }];
-    const tickets = buildTickets(raw, raw.map(() => []), new Set(), prs);
+    const tickets = ticketsOf(raw, { openPrs: prs });
     expect(tickets.get(381)!.openPullRequest).toBe(375);
     expect(tickets.get(383)!.openPullRequest).toBeNull();
   });
@@ -2401,11 +2381,7 @@ describe('priority:urgent', () => {
 
   /** `#99` is closed, which is what makes #20's blocker progress rather than a gate. */
   const withClosed99 = (raw: RawIssue[]) =>
-    buildTickets(
-      raw,
-      raw.map(() => []),
-      new Set([99]),
-    );
+    ticketsOf([...raw, { number: 99, state: 'closed' }]);
 
   const offered = (raw: RawIssue[], excluded: number[] = []): number[] => {
     const tickets = withClosed99(raw);
@@ -2467,9 +2443,7 @@ describe('priority:urgent', () => {
 
   it('is not offered when an open PR closes it', () => {
     const raw = [issue(40, 'urgent', '', URGENT), issue(10, 'free', '')];
-    const tickets = buildTickets(raw, [[], []], new Set(), [
-      { number: 742, closingIssuesReferences: [{ number: 40 }] },
-    ]);
+    const tickets = ticketsOf(raw, { openPrs: [{ number: 742, closingIssuesReferences: [{ number: 40 }] }] });
     expect(takeOneCandidates(classify(tickets, [], {})).map((t) => t.number)).toEqual([10]);
   });
 
@@ -2479,10 +2453,7 @@ describe('priority:urgent', () => {
 
   it('is not offered when it has an open blocker', () => {
     const raw = [issue(40, 'urgent', blockedBy(41), URGENT), issue(41, 'blocker', ''), issue(10, 'free', '')];
-    const tickets = buildTickets(
-      raw,
-      raw.map(() => []),
-    );
+    const tickets = ticketsOf(raw);
     const frontier = classify(tickets, [], {});
 
     expect(takeOneCandidates(frontier).map((t) => t.number)).not.toContain(40);
@@ -3806,7 +3777,7 @@ describe('tree', () => {
     closed: ClosedIssue[] = [],
     openPrs: OpenPullRequest[] = [],
   ): TreeGroup[] => {
-    const tickets = buildTickets(raw, raw.map(() => []), new Set(), openPrs);
+    const tickets = ticketsOf([...raw, ...closed.map((c) => ({ ...c, state: 'closed' as const }))], { openPrs });
     // The census a closed child contributes is what makes its parent a spec,
     // so it has to be fed in the same way production does.
     const frontier = classify(
@@ -4033,7 +4004,7 @@ describe('tree', () => {
 
   it('gives a COMPLETE line a name even when the spec cannot be named', () => {
     const raw = [issue(11, 'child', parentedBy(999))];
-    const tickets = buildTickets(raw, [[]]);
+    const tickets = ticketsOf(raw);
     const frontier = classify(tickets, [999], {});
     const out = stripAnsi(renderTree(tickets, frontier, buildTree(tickets, frontier, [])));
     expect(out).toContain('#999  (outside the fetched graph)');
@@ -4102,7 +4073,7 @@ describe('tree', () => {
     // A ralph-blocked ticket keeps ready-for-agent but derives `open`, so the
     // empty-frontier note said the opposite of the truth about it.
     const raw = [issue(11, 'wedged', '', ['ready-for-agent', 'ralph-blocked'])];
-    const tickets = buildTickets(raw, [[]]);
+    const tickets = ticketsOf(raw);
     const frontier = classify(tickets, [], {});
     const out = stripAnsi(renderTree(tickets, frontier, buildTree(tickets, frontier, [])));
     expect(out).not.toContain('1 open ticket not labelled');
@@ -4141,13 +4112,9 @@ describe('tree', () => {
   });
 
   it('names the live loop branch as the holder when nothing else claims the ticket', () => {
-    const tickets = buildTickets(
-      [issue(10, 'held by a branch', '', ['ready-for-agent'])],
-      [[]],
-      new Set(),
-      [],
-      new Map([[10, branchClaim('rafa/10-held')]]),
-    );
+    const tickets = ticketsOf([
+      { ...issue(10, 'held by a branch', '', ['ready-for-agent']), branch: branchClaim('rafa/10-held') },
+    ]);
     const groups = buildTree(tickets, classify(tickets, [], {}), []);
     const held = groups.flatMap((g) => g.roots).find((r) => r.number === 10)!;
     expect(held.state).toBe('in-flight');
@@ -4193,7 +4160,7 @@ describe('tree', () => {
       issue(11, 'gate', parentedBy(10), []),
       issue(12, 'waiting', parentedBy(10, [11])),
     ];
-    const tickets = buildTickets(raw, [[], [], []]);
+    const tickets = ticketsOf(raw);
     const frontier = classify(tickets, [], {});
     const out = stripAnsi(renderTree(tickets, frontier, buildTree(tickets, frontier, [])));
     expect(out).toContain('gates work but is not ready-for-agent');
@@ -4203,7 +4170,7 @@ describe('tree', () => {
   it('renders the staffing list even though the buckets are gone', () => {
     // --tree replaces the flat sections, and READY NOW is the tool's promise.
     const raw = [issue(10, 'spec', '', ['spec']), issue(11, 'startable', parentedBy(10))];
-    const tickets = buildTickets(raw, [[], []]);
+    const tickets = ticketsOf(raw);
     const frontier = classify(tickets, [], {});
     const out = stripAnsi(renderTree(tickets, frontier, buildTree(tickets, frontier, [])));
     expect(out).toContain('READY NOW — #11');
@@ -4213,7 +4180,7 @@ describe('tree', () => {
     // Nothing may vanish, but eleven ticks per finished spec buried the live
     // work under a page of them.
     const raw = [issue(10, 'spec', '', ['spec'])];
-    const tickets = buildTickets(raw, [[]]);
+    const tickets = ticketsOf(raw);
     const frontier = classify(tickets, [10], {});
     const out = stripAnsi(
       renderTree(tickets, frontier, buildTree(tickets, frontier, [done(9, 'merged', 10)])),
@@ -4225,7 +4192,7 @@ describe('tree', () => {
 });
 
 
-describe('readFrontierInputs', () => {
+describe('readGithubCensus', () => {
   function deferred<T>() {
     let resolve!: (value: T) => void;
     let reject!: (reason: Error) => void;
@@ -4259,12 +4226,12 @@ describe('readFrontierInputs', () => {
     const isForeignRead = (args: string[]): boolean =>
       args[1] === 'graphql' && args.some((arg) => arg.startsWith('query=query {'));
 
-    const census = (
+    const readWith = (
       raw: RawIssue[],
       foreign: (args: string[]) => Promise<string>,
-    ): { calls: string[][]; read: Promise<Awaited<ReturnType<typeof readFrontierInputs>>> } => {
+    ): { calls: string[][]; read: Promise<Census> } => {
       const calls: string[][] = [];
-      const read = readFrontierInputs({
+      const read = readGithubCensus(WIDGETS, {
         gh: async (args) => {
           calls.push(args);
           if (isForeignRead(args)) return foreign(args);
@@ -4272,6 +4239,7 @@ describe('readFrontierInputs', () => {
           return '[]';
         },
         nativeBlockers: async () => [],
+        claims: NO_HOST_CLAIMS,
       });
       return { calls, read };
     };
@@ -4293,15 +4261,15 @@ describe('readFrontierInputs', () => {
           issue(1, 'a', '## Blocked by\n\n- example-org/other#12\n- example-org/third#3\n'),
           issue(2, 'b', '## Blocked by\n\n- https://github.com/example-org/other/issues/12\n'),
         ];
-        const { calls, read } = census(raw, async () =>
+        const { calls, read } = readWith(raw, async () =>
           `HTTP/2.0 200 OK\n\n${JSON.stringify({ data: { f0: { issueOrPullRequest: { state: 'CLOSED' } }, f1: { issueOrPullRequest: { state: 'OPEN' } } } })}`,
         );
-        const inputs = await read;
+        const census = await read;
         expect(calls.filter(isForeignRead)).toHaveLength(1);
-        expect(inputs.foreignStates.get('example-org/other#12')).toEqual({ state: 'closed' });
-        expect(inputs.foreignStates.get('example-org/third#3')).toEqual({ state: 'open' });
+        expect(census.foreignStates.get('example-org/other#12')).toEqual({ state: 'closed' });
+        expect(census.foreignStates.get('example-org/third#3')).toEqual({ state: 'open' });
 
-        const none = census([issue(3, 'plain', '## Blocked by\n\n- #1\n')], async () => {
+        const none = readWith([issue(3, 'plain', '## Blocked by\n\n- #1\n')], async () => {
           throw new Error('no foreign read expected');
         });
         expect((await none.read).foreignStates.size).toBe(0);
@@ -4315,17 +4283,16 @@ describe('readFrontierInputs', () => {
           issue(1, 'a', '## Blocked by\n\n- example-org/other#12\n'),
           issue(2, 'b', '## Blocked by\n\n- example-org/third#3\n'),
         ];
-        const { read } = census(raw, async () => {
+        const { read } = readWith(raw, async () => {
           throw new Error('gh: API rate limit exceeded (HTTP 403)');
         });
-        const inputs = await read;
-        expect(inputs.raw.map((r) => r.number)).toEqual([1, 2]);
-        expect([...inputs.foreignStates.values()]).toEqual([
+        const census = await read;
+        expect(census.open.map((r) => r.number)).toEqual([1, 2]);
+        expect([...census.foreignStates.values()]).toEqual([
           { state: 'unreadable', reason: 'read failed' },
           { state: 'unreadable', reason: 'read failed' },
         ]);
-        const tickets = buildTicketsFor(WIDGETS, inputs.raw, inputs.natives, new Set(), [], new Map(), inputs);
-        expect(classify(tickets, [], {}).readyTasks).toEqual([]);
+        expect(frontierOfCensus(census).frontier.readyTasks).toEqual([]);
       });
     });
   });
@@ -4336,18 +4303,19 @@ describe('readFrontierInputs', () => {
     // it must not.
     const commands: string[][] = [];
     const raw = [issue(1, 'a ticket', '', ['ready-for-agent'], [], { comments: [{ body: 'hello', createdAt: '2026-09-30T09:00:00Z' }] })];
-    const inputs = await readFrontierInputs({
+    const census = await readGithubCensus(UNNAMED, {
       gh: async (args) => {
         commands.push(args);
         if (args[0] === 'api') return page(raw.map((r) => ({ raw: r })));
         return '[]';
       },
       nativeBlockers: async () => [],
+      claims: NO_HOST_CLAIMS,
     });
     const query = commands.find((args) => args[0] === 'api')!.find((arg) => arg.startsWith('query='))!;
     expect(query).toContain('author { login }');
     expect(query).toContain('comments(last: 20) { nodes { body createdAt } }');
-    expect(inputs.raw[0]).toMatchObject({
+    expect(census.open[0]).toMatchObject({
       author: { login: 'felipearosr' },
       comments: [{ body: 'hello', createdAt: '2026-09-30T09:00:00Z' }],
     });
@@ -4360,13 +4328,12 @@ describe('readFrontierInputs', () => {
     const prs = deferred<string>();
     const commands: string[][] = [];
     const raw = Array.from({ length: 10 }, (_, n) => issue(n + 1, `ticket ${n + 1}`, n === 0 ? blockedBy(99) : ''));
-    const expectedNatives: BlockerRef[][] = raw.map((_, n) =>
-      n === 1 ? [{ number: 3, state: 'open' }] : n === 4 ? [{ number: 99, state: 'closed' }] : [],
-    );
+    const blockersOf = ({ number }: RawIssue): BlockerRef[] =>
+      number === 2 ? [{ number: 3, state: 'open' }] : number === 5 ? [{ number: 99, state: 'closed' }] : [];
     const closedIssues: ClosedIssue[] = [{ number: 99, title: 'done', body: '' }];
     const openPrs: OpenPullRequest[] = [{ number: 100, closingIssuesReferences: [{ number: 4 }] }];
     const nativeCalls: number[] = [];
-    const result = readFrontierInputs({
+    const result = readGithubCensus(UNNAMED, {
       gh: async (args) => {
         commands.push(args);
         if (args[0] === 'api') return (args.includes('after=cursor-1') ? second : first).promise;
@@ -4376,33 +4343,32 @@ describe('readFrontierInputs', () => {
         nativeCalls.push(number);
         return [];
       },
+      claims: NO_HOST_CLAIMS,
     });
     // All three censuses start at once; the open one is GraphQL, not `issue list`.
     expect(commands.map((args) => args.slice(0, 2))).toEqual([['api', 'graphql'], ['issue', 'list'], ['pr', 'list']]);
     expect(commands[0]).toContain('--include');
-    first.resolve(page(raw.slice(0, 6).map((r, n) => ({ raw: r, blockers: expectedNatives[n] })), 'cursor-1'));
+    first.resolve(page(raw.slice(0, 6).map((r) => ({ raw: r, blockers: blockersOf(r) })), 'cursor-1'));
     for (let n = 0; n < 10; n++) await Promise.resolve();
     // The second page is asked for with the first page's cursor.
     expect(commands.filter((args) => args[0] === 'api')).toHaveLength(2);
-    second.resolve(page(raw.slice(6).map((r, n) => ({ raw: r, blockers: expectedNatives[n + 6] }))));
+    second.resolve(page(raw.slice(6).map((r) => ({ raw: r, blockers: blockersOf(r) }))));
     closed.resolve(JSON.stringify(closedIssues));
     prs.resolve(JSON.stringify(openPrs));
-    const inputs = await result;
-    expect(inputs).toEqual({
-      raw,
+    const census = await result;
+    expect(census).toEqual({
+      identity: UNNAMED,
+      // No foreign ref anywhere: no foreign blocker and no foreign read (#577).
+      open: raw.map((r) => ({ ...r, blockers: blockersOf(r), foreignBlockers: [], branch: null, lease: null })),
       closed: closedIssues,
       openPrs,
-      natives: expectedNatives,
-      // No foreign ref anywhere: no foreign blocker and no foreign read (#577).
-      foreignNatives: raw.map(() => []),
       foreignStates: new Map(),
-      openCensusCut: false,
+      openCut: false,
     });
     // Four calls for ten tickets, and no per-ticket dependency read at all.
     expect(commands).toHaveLength(4);
     expect(nativeCalls).toEqual([]);
-    const tickets = buildTickets(inputs.raw, inputs.natives, new Set(inputs.closed.map((i) => i.number)), inputs.openPrs);
-    const frontier = classify(tickets, [], {});
+    const { frontier } = frontierOfCensus(census);
     expect(frontier.readyTasks.map((ticket) => ticket.number)).toContain(1);
     expect(frontier.blocked.map((ticket) => ticket.number)).toContain(2);
     expect(frontier.inFlight.map((ticket) => ticket.number)).toContain(4);
@@ -4414,7 +4380,7 @@ describe('readFrontierInputs', () => {
     let inFlight = 0;
     let peak = 0;
     const started: number[] = [];
-    const result = readFrontierInputs({
+    const result = readGithubCensus(UNNAMED, {
       gh: async (args) =>
         args[0] === 'api'
           ? page(raw.map((r) => ({ raw: r, totalCount: r.number === 1 ? 0 : 101 })))
@@ -4426,25 +4392,27 @@ describe('readFrontierInputs', () => {
         inFlight--;
         return blockers;
       },
+      claims: NO_HOST_CLAIMS,
     });
     for (let n = 0; n < 20; n++) await Promise.resolve();
     // #1's list was complete; the five truncated ones go to REST, two at a time.
     expect(started).toEqual([2, 3]);
     gates.forEach((gate) => gate.resolve([{ number: 50, state: 'open' }]));
-    const inputs = await result;
+    const census = await result;
     expect(started).toEqual([2, 3, 4, 5, 6]);
     expect(peak).toBe(2);
-    expect(inputs.natives[0]).toEqual([]);
-    expect(inputs.natives[5]).toEqual([{ number: 50, state: 'open' }]);
+    expect(census.open[0]!.blockers).toEqual([]);
+    expect(census.open[5]!.blockers).toEqual([{ number: 50, state: 'open' }]);
   });
 
   it('propagates a census failure and handles later census rejections', async () => {
     const closed = deferred<string>();
     const prs = deferred<string>();
-    const result = readFrontierInputs({
+    const result = readGithubCensus(UNNAMED, {
       gh: async (args) =>
         args[0] === 'pr' ? prs.promise : args[0] === 'issue' ? closed.promise : page([{ raw: issue(1, 'one', '') }]),
       nativeBlockers: async () => [],
+      claims: NO_HOST_CLAIMS,
     });
     const rejected = expect(result).rejects.toThrow('closed census failed');
     for (let n = 0; n < 10; n++) await Promise.resolve();
@@ -4456,7 +4424,7 @@ describe('readFrontierInputs', () => {
 
   it('asks for each PR body and maps its keyword references', async () => {
     const commands: string[][] = [];
-    const inputs = await readFrontierInputs({
+    const census = await readGithubCensus(UNNAMED, {
       gh: async (args) => {
         commands.push(args);
         if (args[0] === 'api') return page([]);
@@ -4469,17 +4437,18 @@ describe('readFrontierInputs', () => {
         return '[]';
       },
       nativeBlockers: async () => [],
+      claims: NO_HOST_CLAIMS,
     });
     const prList = commands.find((args) => args[0] === 'pr')!;
     expect(prList[prList.indexOf('--json') + 1]!.split(',')).toContain('body');
-    expect(inputs.openPrs).toEqual([
+    expect(census.openPrs).toEqual([
       { number: 375, closingIssuesReferences: [], references: [{ number: 373 }] },
       { number: 376, closingIssuesReferences: [{ number: 12 }] },
     ]);
   });
 
   /** A census of `total` open issues served in pages of `size`, newest first. */
-  function census(total: number, size = 100) {
+  function servePages(total: number, size = 100) {
     const all = Array.from({ length: total }, (_, n) => issue(total - n, `ticket ${total - n}`, ''));
     return async (args: string[]): Promise<string> => {
       if (args[0] !== 'api') return '[]';
@@ -4496,31 +4465,32 @@ describe('readFrontierInputs', () => {
     // Pages of 100 hit the bound on a page boundary with another page waiting;
     // pages of 120 hit it mid-page with nodes left unread.
     for (const size of [100, 120]) {
-      const gh = census(OPEN_ISSUE_CENSUS_LIMIT + 1, size);
+      const gh = servePages(OPEN_ISSUE_CENSUS_LIMIT + 1, size);
       expect((await readOpenIssuesWithBlockers({ gh })).truncated).toBe(true);
-      const inputs = await readFrontierInputs({ gh, nativeBlockers: async () => [] });
-      expect(inputs.raw).toHaveLength(OPEN_ISSUE_CENSUS_LIMIT);
-      expect(inputs.openCensusCut).toBe(true);
+      const census = await readGithubCensus(UNNAMED, { gh, nativeBlockers: async () => [], claims: NO_HOST_CLAIMS });
+      expect(census.open).toHaveLength(OPEN_ISSUE_CENSUS_LIMIT);
+      expect(census.openCut).toBe(true);
     }
   });
 
   it('does not call a census cut that ends at or under the bound', async () => {
     for (const total of [OPEN_ISSUE_CENSUS_LIMIT, OPEN_ISSUE_CENSUS_LIMIT - 1, 3]) {
-      const gh = census(total);
+      const gh = servePages(total);
       expect((await readOpenIssuesWithBlockers({ gh })).truncated).toBe(false);
-      const inputs = await readFrontierInputs({ gh, nativeBlockers: async () => [] });
-      expect(inputs.raw).toHaveLength(total);
-      expect(inputs.openCensusCut).toBe(false);
+      const census = await readGithubCensus(UNNAMED, { gh, nativeBlockers: async () => [], claims: NO_HOST_CLAIMS });
+      expect(census.open).toHaveLength(total);
+      expect(census.openCut).toBe(false);
     }
   });
 
   it('passes a throttled read through as RateLimitedError', async () => {
-    const result = readFrontierInputs({
+    const result = readGithubCensus(UNNAMED, {
       gh: async (args) => {
         if (args[0] === 'api') throw new RateLimitedError('secondary', 60, 'gh: API rate limit exceeded (HTTP 403)');
         return '[]';
       },
       nativeBlockers: async () => [],
+      claims: NO_HOST_CLAIMS,
     });
     await expect(result).rejects.toBeInstanceOf(RateLimitedError);
   });
@@ -5160,29 +5130,23 @@ describe('roleUnits', () => {
     issue(1, 'Ready, unrouted', '', ['ready-for-agent']),
     issue(2, 'Ready, routed', '', ['ready-for-agent', 'difficulty:hard']),
     issue(3, 'Claimed by a loop', '', ['ready-for-agent', 'remo-wip']),
-    issue(4, 'Blocked', blockedBy(1), ['ready-for-agent']),
+    { ...issue(4, 'Blocked', blockedBy(1), ['ready-for-agent']), blockers: [1] },
   ];
-  const ticketsOf = () =>
-    buildTickets(
-      raw,
-      raw.map((r) => (r.number === 4 ? [{ number: 1, state: 'open' as const }] : [])),
-      new Set(),
-      [],
-    );
-  const classified = () => classify(ticketsOf(), [], {});
+  const graph = () => ticketsOf(raw);
+  const classified = () => classify(graph(), [], {});
   const numbers = (units: FrontierUnit[]): number[] => units.flatMap((u) => u.tickets.map((t) => t.number));
   const JAV = ['difficulty:easy', 'difficulty:hard'];
 
   it('offers a coder exactly what it offered before roles existed', () => {
     const frontier = classified();
-    expect(numbers(roleUnits('coder', ticketsOf(), frontier))).toEqual(
+    expect(numbers(roleUnits('coder', graph(), frontier))).toEqual(
       takeOneCandidates(frontier).map((t) => t.number),
     );
   });
 
   it('offers a triager the tickets routing strands, and never a coder-ready one', () => {
     const frontier = classified();
-    const picks = numbers(roleUnits('triager', ticketsOf(), frontier, { javLabels: () => JAV, owner: 'felipearosr' }));
+    const picks = numbers(roleUnits('triager', graph(), frontier, { javLabels: () => JAV, owner: 'felipearosr' }));
     expect(picks).toEqual([1]);
     // #2 is a coder's work, #3 is held, #4 is blocked — none is a triager's.
     expect(picks).not.toContain(2);
@@ -5193,9 +5157,9 @@ describe('roleUnits', () => {
   it("honours the caller's scope fence in either bucket", () => {
     const frontier = classified();
     expect(
-      roleUnits('triager', ticketsOf(), frontier, { javLabels: () => JAV, excluded: new Set([1]), owner: 'felipearosr' }),
+      roleUnits('triager', graph(), frontier, { javLabels: () => JAV, excluded: new Set([1]), owner: 'felipearosr' }),
     ).toEqual([]);
-    expect(numbers(roleUnits('coder', ticketsOf(), frontier, { excluded: new Set([1]) }))).not.toContain(1);
+    expect(numbers(roleUnits('coder', graph(), frontier, { excluded: new Set([1]) }))).not.toContain(1);
   });
 
   it('reads the Jav labels only for the bucket defined by them', () => {
@@ -5205,13 +5169,13 @@ describe('roleUnits', () => {
       reads++;
       return JAV;
     };
-    roleUnits('coder', ticketsOf(), frontier, { javLabels: labels });
+    roleUnits('coder', graph(), frontier, { javLabels: labels });
     expect(reads).toBe(0);
-    roleUnits('triager', ticketsOf(), frontier, { javLabels: labels, owner: 'felipearosr' });
+    roleUnits('triager', graph(), frontier, { javLabels: labels, owner: 'felipearosr' });
     expect(reads).toBe(1);
     // A ROUTED coder does need them — they are the half of #233's exemption that
     // keeps it narrow — and reads them exactly once.
-    roleUnits('coder', ticketsOf(), frontier, { route: ['difficulty:hard'], javLabels: labels });
+    roleUnits('coder', graph(), frontier, { route: ['difficulty:hard'], javLabels: labels });
     expect(reads).toBe(2);
   });
 
@@ -5221,16 +5185,16 @@ describe('roleUnits', () => {
     // on a routed project only, and silently. Unrouted stays legal: nothing is
     // filtered, so there is nothing to decide.
     const frontier = classified();
-    expect(() => roleUnits('coder', ticketsOf(), frontier, { route: ['difficulty:hard'] })).toThrow(
+    expect(() => roleUnits('coder', graph(), frontier, { route: ['difficulty:hard'] })).toThrow(
       /needs the project's Jav labels/,
     );
-    expect(() => roleUnits('coder', ticketsOf(), frontier, {})).not.toThrow();
+    expect(() => roleUnits('coder', graph(), frontier, {})).not.toThrow();
   });
 
   it('refuses the frontier to a role whose intake is its own scanner, naming where to claim', () => {
     // Returning nothing would read as "wait": an empty frontier and a caller in
     // the wrong place are opposite answers.
-    expect(() => roleUnits('ci-doctor', ticketsOf(), classified())).toThrow(/claims by number/);
+    expect(() => roleUnits('ci-doctor', graph(), classified())).toThrow(/claims by number/);
   });
 });
 
@@ -5340,9 +5304,7 @@ describe('triagerUnits', () => {
 
     it('skips a ticket with an open closing PR', () => {
       const raw = [issue(1, 'free', ''), issue(2, 'has a PR', '')];
-      const tickets = buildTickets(raw, [[], []], new Set(), [
-        { number: 500, closingIssuesReferences: [{ number: 2 }] },
-      ]);
+      const tickets = ticketsOf(raw, { openPrs: [{ number: 500, closingIssuesReferences: [{ number: 2 }] }] });
       const frontier = classify(tickets, [], {});
       expect(
         triagerUnits(tickets, frontier, { javLabels: JAV, owner: 'felipearosr' }).flatMap((u) =>
@@ -5647,9 +5609,7 @@ describe('triageBuckets — rescue', () => {
 
   it('never offers one with an open pull request on it', () => {
     const raw = blocked([ordinary]);
-    const tickets = buildTickets(raw, raw.map(() => []), new Set<number>(), [
-      { number: 900, closingIssuesReferences: [{ number: 4 }] },
-    ]);
+    const tickets = ticketsOf(raw, { openPrs: [{ number: 900, closingIssuesReferences: [{ number: 4 }] }] });
     const frontier = classify(tickets, [], {});
     expect(
       triageBuckets(tickets, frontier, { javLabels: JAV, owner: 'felipearosr', coders: CODERS, now: NOW }).rescue,
@@ -5825,9 +5785,9 @@ describe('readParks', () => {
  */
 describe('takeOne over units', () => {
   const raw = [1, 2, 3, 4].map((n) => issue(n, `ticket ${n}`, ''));
-  const ticketsOf = (): Map<number, Ticket> => buildTickets(raw, raw.map(() => []));
+  const graph = (): Map<number, Ticket> => ticketsOf(raw);
   const batch = (...numbers: number[]): FrontierUnit[] => {
-    const tickets = ticketsOf();
+    const tickets = graph();
     return [{ bucket: 'routing', tickets: numbers.map((n) => tickets.get(n)!) }];
   };
 

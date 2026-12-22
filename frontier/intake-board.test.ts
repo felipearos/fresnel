@@ -18,12 +18,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { javLabelsFor, type JavConfig } from "../models/jav";
 import { createFakeTracker, type FakeIssue, type FakeTracker } from "../tracker/fake";
+import { NO_HOST_CLAIMS } from "../test-support/census";
 import {
-  buildTickets,
   claimByNumber,
-  classify,
-  closedChildParents,
-  readKeyedFrontierInputs,
+  frontierOf,
+  readKeyedCensus,
   readLiveIssue,
   roleUnits,
   useFrontierTracker,
@@ -87,18 +86,20 @@ const BOARD: (Partial<FakeIssue> & { number: number })[] = [
  */
 function intakeBoard(): FakeTracker {
   const tracker = createFakeTracker({ kind: "jira", key: "OAI", states: STATES, workflow: ["Por confirmar", "Confirmado", "En curso", "Listo"], issues: BOARD });
-  const scoped = <T extends { labels: string[] }>(list: T[]): T[] => list.filter((issue) => issue.labels.includes(SCOPE));
   const openIssues = tracker.openIssues.bind(tracker);
-  Object.assign(tracker, { openIssues: async (...args: Parameters<typeof openIssues>) => scoped(await openIssues(...args)) });
+  const scoped: FakeTracker["openIssues"] = async (...args) => {
+    const { issues, cut } = await openIssues(...args);
+    return { issues: issues.filter((issue) => issue.labels.includes(SCOPE)), cut };
+  };
+  Object.assign(tracker, { openIssues: scoped });
   return tracker;
 }
 
 async function offeredTo(tracker: FakeTracker, loop: string): Promise<number[]> {
   useFrontierTracker(tracker, "OAI", async () => [], SCOPE);
   useReferenceKey("OAI");
-  const inputs = await readKeyedFrontierInputs(tracker, { gh: async () => "[]" });
-  const tickets = buildTickets(PROJECT, inputs.raw, inputs.natives, new Set(inputs.closed.map((issue) => issue.number)), inputs.openPrs);
-  const frontier = classify(tickets, closedChildParents(inputs.closed, PROJECT), {});
+  const census = await readKeyedCensus(PROJECT, tracker, { gh: async () => "[]", claims: NO_HOST_CLAIMS });
+  const { tickets, frontier } = frontierOf(census);
   const units = roleUnits("coder", tickets, frontier, { route: javLabelsFor(JAV, loop), javLabels: () => JAV.labels });
   return units.flatMap((unit) => unit.tickets.map((ticket) => ticket.number));
 }
@@ -114,9 +115,9 @@ describe("coder loops on the intake board", () => {
     // Not even with routing off: without `ready-for-agent` nothing is offered.
     const tracker = intakeBoard();
     useFrontierTracker(tracker, "OAI", async () => [], SCOPE);
-    const inputs = await readKeyedFrontierInputs(tracker, { gh: async () => "[]" });
-    const tickets = buildTickets(PROJECT, inputs.raw, inputs.natives, new Set(), inputs.openPrs);
-    const units = roleUnits("coder", tickets, classify(tickets, [], {}), { route: null });
+    const census = await readKeyedCensus(PROJECT, tracker, { gh: async () => "[]", claims: NO_HOST_CLAIMS });
+    const { tickets, frontier } = frontierOf(census);
+    const units = roleUnits("coder", tickets, frontier, { route: null });
     expect(units.flatMap((unit) => unit.tickets.map((ticket) => ticket.number))).toEqual([7]);
   });
 

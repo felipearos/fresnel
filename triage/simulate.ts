@@ -9,43 +9,17 @@
  * that WRITES one has still produced a ticket no loop will take, so a ticket
  * the plan leaves malformed that was not before is a refusal.
  *
- * So the plan's bodies and labels are substituted into the census that was just
- * read, and the real `buildTickets`/`classify` are run over the result — the
- * same two functions the frontier itself calls, never a model of them.
+ * So the plan's writes are applied to the census that was just read, which
+ * gives another census, and `frontierOf` answers for it as it does for the
+ * loops: never a model of the frontier, and never a graph short of a fact the
+ * loops see (#612).
  */
-import {
-  buildTickets,
-  classify,
-  closedChildParents,
-  type BlockerRef,
-  type ClosedIssue,
-  type Frontier,
-  type OpenPullRequest,
-  type RawIssue,
-} from "../frontier/next-tasks";
-import type { ProjectIdentity } from "../frontier/relations";
-import type { ForeignBlocker, ForeignIssueState } from "../tracker/types";
-import { leasePathFromGit, readLeaseStore } from "../claims/claim-lease";
+import { censusIssue, type Census, type CensusIssue } from "../frontier/census";
+import { frontierOf, type Frontier, type OpenPullRequest } from "../frontier/next-tasks";
 import { applySection, issueBodyWithOpMarker } from "./body";
 import { deriveEdges, type EdgeFacts } from "./edges";
 import { orderOps } from "./order";
 import { isRefLabelOp, type ApplyOp, type TriagePlan } from "./plan";
-
-/** The census a simulation starts from: what `readFrontierInputs` returns, and whose issues they are. */
-export interface Census {
-  /** The project the bodies are read for, so the simulated graph is the one its loops see (#22). */
-  identity: ProjectIdentity;
-  raw: RawIssue[];
-  natives: BlockerRef[][];
-  closed: ClosedIssue[];
-  openPrs: OpenPullRequest[];
-  /** The open-issue census stopped at its bound; absent reads as whole. */
-  openCensusCut?: boolean;
-  /** Native blockers in another repository, by index in `raw` (#577); absent reads as none. */
-  foreignNatives?: ForeignBlocker[][];
-  /** The foreign refs' states the census read (#577); a ref missing here reads unreadable, so it gates. */
-  foreignStates?: ReadonlyMap<string, ForeignIssueState>;
-}
 
 export type Simulation =
   | { ok: true; before: Frontier; after: Frontier; refusals: [] }
@@ -62,15 +36,15 @@ export type Simulation =
 const syntheticNumbers = (census: Census, count: number): number[] => {
   const highest = Math.max(
     0,
-    ...census.raw.map((issue) => issue.number),
+    ...census.open.map((issue) => issue.number),
     ...census.closed.map((issue) => issue.number),
   );
   return Array.from({ length: count }, (_, at) => highest + 1 + at);
 };
 
 /** What the edge derivation reads, off a census; the apply orders its steps by the same facts. */
-export const edgeFactsOf = (census: Pick<Census, "raw">, done: ReadonlySet<string>): EdgeFacts => ({
-  bodies: new Map(census.raw.map((issue) => [issue.number, issue.body])),
+export const edgeFactsOf = (census: Pick<Census, "open">, done: ReadonlySet<string>): EdgeFacts => ({
+  bodies: new Map(census.open.map((issue) => [issue.number, issue.body])),
   done,
 });
 
@@ -93,18 +67,14 @@ export function substitute(census: Census, plan: TriagePlan, done: ReadonlySet<s
  * the ordered writes, not only after all of them.
  */
 export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
-  // `foreign` rides with its issue: `foreignNatives` is by index, and a close
-  // below drops issues from the list (#577).
-  const byNumber = new Map<number, { issue: RawIssue; natives: BlockerRef[]; foreign: ForeignBlocker[] }>();
-  const order: number[] = [];
-  census.raw.forEach((issue, index) => {
-    byNumber.set(issue.number, {
-      issue: { ...issue, labels: issue.labels.map((label) => ({ ...label })) },
-      natives: [...(census.natives[index] ?? [])],
-      foreign: [...(census.foreignNatives?.[index] ?? [])],
-    });
-    order.push(issue.number);
-  });
+  // Copied one level down: the ops below replace an issue's body and edit its
+  // labels and blockers.
+  const byNumber = new Map<number, CensusIssue>(
+    census.open.map((issue) => [
+      issue.number,
+      { ...issue, labels: issue.labels.map((label) => ({ ...label })), blockers: [...issue.blockers] },
+    ]),
+  );
 
   const created = ops.filter((op) => op.op === "create-issue" && !isRefLabelOp(op));
   const numbers = syntheticNumbers(census, created.length);
@@ -113,8 +83,9 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
     if (op.op !== "create-issue") return;
     const number = numbers[at]!;
     refToNumber.set(op.ref, number);
-    byNumber.set(number, {
-      issue: {
+    byNumber.set(
+      number,
+      censusIssue({
         number,
         title: op.title,
         // The body the apply will actually POST, marker included. Simulating the
@@ -128,11 +99,8 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
         // issue's login here would be a guess that reads as load-bearing.
         author: null,
         comments: [],
-      },
-      natives: [],
-      foreign: [],
-    });
-    order.push(number);
+      }),
+    );
   });
 
   const closed = [...census.closed];
@@ -140,21 +108,19 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
 
   const addNative = (issue: number, blocker: number): void => {
     const entry = byNumber.get(issue);
-    // Local edges only: a REST-read blocker carrying `repo` is another
-    // repository's issue that merely shares the number (#577).
-    if (entry === undefined || entry.natives.some((ref) => ref.repo === undefined && ref.number === blocker)) return;
+    if (entry === undefined || entry.blockers.some((ref) => ref.number === blocker)) return;
     // A blocker the plan creates in the same breath is open by construction;
     // an existing one keeps the state the census gave it.
     const state = byNumber.has(blocker) && !removed.has(blocker) ? "open" : "closed";
-    entry.natives.push({ number: blocker, state });
+    entry.blockers.push({ number: blocker, state });
   };
 
   for (const op of ops) {
     if (isRefLabelOp(op)) {
       const number = refToNumber.get(op.ref);
       const target = number === undefined ? undefined : byNumber.get(number);
-      if (target !== undefined && !target.issue.labels.some((label) => label.name === op.label)) {
-        target.issue.labels.push({ name: op.label });
+      if (target !== undefined && !target.labels.some((label) => label.name === op.label)) {
+        target.labels.push({ name: op.label });
       }
       continue;
     }
@@ -168,18 +134,18 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
     if (entry === undefined) continue;
     switch (op.op) {
       case "add-label":
-        if (!entry.issue.labels.some((label) => label.name === op.label)) {
-          entry.issue.labels.push({ name: op.label });
+        if (!entry.labels.some((label) => label.name === op.label)) {
+          entry.labels.push({ name: op.label });
         }
         break;
       // An unblock is a label removal as far as the next frontier read is
       // concerned, and that is the whole question a simulation asks.
       case "remove-label":
       case "unblock":
-        entry.issue.labels = entry.issue.labels.filter((label) => label.name !== op.label);
+        entry.labels = entry.labels.filter((label) => label.name !== op.label);
         break;
       case "set-section":
-        entry.issue.body = applySection(entry.issue.body, op.heading, op.mode, op.body);
+        entry.body = applySection(entry.body, op.heading, op.mode, op.body);
         break;
       case "add-blocker": {
         const number = typeof op.blockedBy === "number" ? op.blockedBy : refToNumber.get(op.blockedBy);
@@ -187,11 +153,11 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
         break;
       }
       case "unlink-blocker":
-        entry.natives = entry.natives.filter((ref) => ref.repo !== undefined || ref.number !== op.blocker);
+        entry.blockers = entry.blockers.filter((ref) => ref.number !== op.blocker);
         break;
       case "close":
         removed.add(op.issue);
-        closed.push({ number: op.issue, title: entry.issue.title, body: entry.issue.body });
+        closed.push({ number: op.issue, title: entry.title, body: entry.body });
         break;
       case "comment":
         break;
@@ -205,41 +171,22 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
 
   // A closed issue stops being an open blocker of everything that named it, the
   // same transition the next real read would show.
-  for (const entry of byNumber.values()) {
-    entry.natives = entry.natives.map((ref) =>
-      ref.repo === undefined && removed.has(ref.number) ? { ...ref, state: "closed" } : ref,
-    );
+  // Foreign blockers are left alone: the plan writes to this repository only.
+  const open = [...byNumber.values()].filter((issue) => !removed.has(issue.number));
+  for (const issue of open) {
+    issue.blockers = issue.blockers.map((ref) => (removed.has(ref.number) ? { ...ref, state: "closed" } : ref));
   }
 
-  const raw: RawIssue[] = [];
-  const natives: BlockerRef[][] = [];
-  const foreignNatives: ForeignBlocker[][] = [];
-  for (const number of order) {
-    if (removed.has(number)) continue;
-    const entry = byNumber.get(number)!;
-    raw.push(entry.issue);
-    natives.push(entry.natives);
-    foreignNatives.push(entry.foreign);
-  }
   // A PR whose closing references all just closed still claims what its body
   // references (`Part of #373`), and through that the spec's children.
   const openPrs = census.openPrs.flatMap((pr): OpenPullRequest[] => {
     if (!closesOnly(pr, removed)) return [pr];
     return (pr.references ?? []).length > 0 ? [{ ...pr, closingIssuesReferences: [] }] : [];
   });
-  // The cut is a fact about the read, not about any op: carry it to the after-state.
-  return {
-    identity: census.identity,
-    raw,
-    natives,
-    closed,
-    openPrs,
-    ...(census.openCensusCut === undefined ? {} : { openCensusCut: census.openCensusCut }),
-    // Foreign states are facts about the read, like the cut. A ref a re-spec
-    // adds was never read, and reads unreadable: it gates, as it would live.
-    ...(census.foreignNatives === undefined ? {} : { foreignNatives }),
-    ...(census.foreignStates === undefined ? {} : { foreignStates: census.foreignStates }),
-  };
+  // The rest is a fact about the read or about this host, not about any op. A
+  // foreign ref a re-spec adds was never read, and reads unreadable: it gates,
+  // as it would live.
+  return { ...census, open, closed, openPrs };
 }
 
 /** A PR whose every closing reference just closed is no longer a claim on anything. */
@@ -247,17 +194,10 @@ const closesOnly = (pr: OpenPullRequest, removed: ReadonlySet<number>): boolean 
   pr.closingIssuesReferences.length > 0 &&
   pr.closingIssuesReferences.every((ref) => removed.has(ref.number));
 
-/** The frontier for a census, or the error `buildTickets`/`classify` threw reading it. */
-export function frontierOf(census: Census): { frontier: Frontier } | { error: string } {
+/** The census's frontier, or the error thrown reading it: a plan that breaks the frontier is refused, not crashed on. */
+function tryFrontier(census: Census): { frontier: Frontier } | { error: string } {
   try {
-    const closedNumbers = new Set(census.closed.map((issue) => issue.number));
-    const tickets = buildTickets(census.identity, census.raw, census.natives, closedNumbers, census.openPrs, new Map(), {
-      openCensusCut: census.openCensusCut === true,
-      ...(census.foreignNatives === undefined ? {} : { foreignNatives: census.foreignNatives }),
-      ...(census.foreignStates === undefined ? {} : { foreignStates: census.foreignStates }),
-    });
-    const closedParents = closedChildParents(census.closed, census.identity);
-    return { frontier: classify(tickets, closedParents, readLeaseStore(leasePathFromGit()).leases) };
+    return { frontier: frontierOf(census).frontier };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
@@ -319,16 +259,16 @@ export function stepwiseRefusals(
   if (created.size === 0) return [];
 
   const refusals: string[] = [];
-  const initial = frontierOf(census);
+  const initial = tryFrontier(census);
   const start = "error" in initial ? null : initial.frontier;
   // Whatever is not here the plan created: `substituteOps` numbers new issues above the census.
-  const existing = new Set([...census.raw, ...census.closed].map((issue) => issue.number));
+  const existing = new Set([...census.open, ...census.closed].map((issue) => issue.number));
   // Through the LAST write, not up to it: a plan whose children never name the
   // parent leaves the original offerable at the end too, and that final state
   // is one the endpoint checks — which ask about specs and trees — do not see.
   for (let taken = 1; taken <= steps.length; taken += 1) {
     const prefix = steps.slice(0, taken).map((step) => step.op);
-    const partial = frontierOf(substituteOps(census, prefix));
+    const partial = tryFrontier(substituteOps(census, prefix));
     if ("error" in partial) {
       refusals.push(`after ${taken} of ${steps.length} writes the frontier would throw: ${partial.error}`);
       break;
@@ -374,7 +314,7 @@ export function stepwiseRefusals(
 }
 
 export function simulate(census: Census, plan: TriagePlan, done: ReadonlySet<string> = new Set()): Simulation {
-  const start = frontierOf(census);
+  const start = tryFrontier(census);
   if ("error" in start) {
     // The frontier was ALREADY broken before this plan. Refusing here is still
     // right — the simulation cannot tell what the plan did — but the message has
@@ -388,7 +328,7 @@ export function simulate(census: Census, plan: TriagePlan, done: ReadonlySet<str
   }
   const before = start.frontier;
 
-  const after = frontierOf(substitute(census, plan, done));
+  const after = tryFrontier(substitute(census, plan, done));
   if ("error" in after) {
     return { ok: false, refusals: [`the plan makes the frontier throw: ${after.error}`], before, after: null };
   }

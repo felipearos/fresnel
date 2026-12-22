@@ -35,6 +35,7 @@ import {
   type TrackerClosedIssue,
   type TrackerCreatedIssue,
   type TrackerIssue,
+  type TrackerOpenIssues,
   type TrackerIssueDetail,
   type TrackerIssueSummary,
   type TrackerLiveIssue,
@@ -442,16 +443,20 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
     ref,
     url: (number) => `https://linear.app/${options.workspace}/issue/${ref(number)}`,
 
-    async openIssues(): Promise<TrackerIssue[]> {
+    async openIssues(): Promise<TrackerOpenIssues> {
       const issues: TrackerIssue[] = [];
+      let cut = false;
       let after: string | null = null;
-      while (issues.length < OPEN_CENSUS_LIMIT) {
+      while (!cut) {
         const page: { issues: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: CensusNode[] } } = await read(
           CENSUS_QUERY,
           { filter: filter(false), after },
         );
         for (const issue of page.issues.nodes) {
-          if (issues.length >= OPEN_CENSUS_LIMIT) break;
+          if (issues.length >= OPEN_CENSUS_LIMIT) {
+            cut = true;
+            break;
+          }
           issues.push({
             number: issue.number,
             title: issue.title,
@@ -466,9 +471,11 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
           });
         }
         if (!page.issues.pageInfo.hasNextPage || page.issues.pageInfo.endCursor === null) break;
+        // Full, with another page waiting: cut, without reading that page.
+        if (issues.length >= OPEN_CENSUS_LIMIT) cut = true;
         after = page.issues.pageInfo.endCursor;
       }
-      return issues;
+      return { issues, cut };
     },
 
     async closedIssues(): Promise<TrackerClosedIssue[]> {

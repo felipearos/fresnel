@@ -12,7 +12,7 @@ import { TrackerUnavailableError } from "./types";
  * It dispatches on the operation name, so a query the adapter renames or
  * adds fails here loudly instead of being half-answered.
  */
-function emulatedLinear(seed: Seed, options: { team?: string; scopeLabel?: string; canceledName?: string; refuseLabels?: string[]; takenLabels?: string[]; throttleLabels?: string[]; downLabels?: string[]; failAddLabels?: string[]; failRemoveLabels?: string[] } = {}) {
+function emulatedLinear(seed: Seed, options: { team?: string; pageSize?: number; scopeLabel?: string; canceledName?: string; refuseLabels?: string[]; takenLabels?: string[]; throttleLabels?: string[]; downLabels?: string[]; failAddLabels?: string[]; failRemoveLabels?: string[] } = {}) {
   const team = options.team ?? "AND";
   const states = [
     { id: "st-todo", name: "Todo", type: "unstarted" },
@@ -95,17 +95,22 @@ function emulatedLinear(seed: Seed, options: { team?: string; scopeLabel?: strin
           teams: { nodes: variables.key === team ? [{ id: "team-1", key: team, states: { nodes: states } }] : [] },
           issueLabels: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [...labels].map(([name, id]) => ({ id, name })) },
         };
-      case "RalphCensus":
+      case "RalphCensus": {
+        const all = newestFirst(issues.filter((issue) => matches(issue, variables.filter)));
+        const start = Number(variables.after ?? 0);
+        const end = start + (options.pageSize ?? all.length);
+        const hasNextPage = end < all.length;
         return {
           issues: {
-            pageInfo: { hasNextPage: false, endCursor: null },
-            nodes: newestFirst(issues.filter((issue) => matches(issue, variables.filter))).map((issue) => ({
+            pageInfo: { hasNextPage, endCursor: hasNextPage ? String(end) : null },
+            nodes: all.slice(start, end).map((issue) => ({
               ...node(issue),
               inverseRelations: relations(issue),
               comments: { nodes: commentsNewestFirst(issue).slice(0, 20) },
             })),
           },
         };
+      }
       case "RalphClosed":
         return {
           issues: {
@@ -318,7 +323,7 @@ describe("linear tracker", () => {
     const scoped = tracker(seed(), "acme-backoffice");
     const created = await scoped.create({ title: "A report", body: "x", labels: ["ready-for-agent"] });
     expect((await scoped.issue(created.number)).labels).toEqual(["ready-for-agent", "acme-backoffice"]);
-    expect((await scoped.openIssues()).map((issue) => issue.number)).toContain(created.number);
+    expect((await scoped.openIssues()).issues.map((issue) => issue.number)).toContain(created.number);
   });
 
   it("creates a scope label the team does not have yet before opening the issue", async () => {
@@ -422,9 +427,9 @@ describe("linear tracker", () => {
 
   it("narrows every listing to the scope label", async () => {
     const scoped = tracker(seed(), "acme-backoffice");
-    expect((await scoped.openIssues()).map((issue) => issue.number)).toEqual([184]);
+    expect((await scoped.openIssues()).issues.map((issue) => issue.number)).toEqual([184]);
     expect((await scoped.withLabel("ready-for-agent")).map((issue) => issue.number)).toEqual([184]);
-    expect((await tracker(seed()).openIssues()).map((issue) => issue.number)).toEqual([185, 184]);
+    expect((await tracker(seed()).openIssues()).issues.map((issue) => issue.number)).toEqual([185, 184]);
   });
 
   it("reports a claimed state the team does not have, and keeps the label", async () => {
@@ -522,9 +527,24 @@ describe("linear tracker", () => {
       return new Response(JSON.stringify(body), { status: 200 });
     }) as unknown as typeof fetch;
     const linear = createLinearTracker({ team: "AND", workspace: "acme", scopeLabel: null, states: { claimed: "In Progress", done: "Done" }, apiKey: "lin_api_test", fetch: pagedFetch });
-    const open = await linear.openIssues();
+    const { issues: open } = await linear.openIssues();
     expect(open.find((issue) => issue.number === 2)!.blockers).toEqual([{ number: 1, state: "open" }]);
     expect(emulated.operations).toContain("RalphBlockers");
+  });
+
+  it("reports an open read cut at 500 issues, without asking for the page past them (#612)", async () => {
+    // Pages of 100 reach the bound with another page waiting; pages of 120 reach it mid-page.
+    for (const pageSize of [100, 120]) {
+      for (const [total, cut] of [[501, true], [500, false]] as const) {
+        const issues = Array.from({ length: total }, (_, at) => ({ number: at + 1 }));
+        const emulated = emulatedLinear({ self: "felipe", labels: [], issues }, { pageSize });
+        const linear = createLinearTracker({ team: "AND", workspace: "acme", scopeLabel: null, states: { claimed: "In Progress", done: "Done" }, apiKey: "lin_api_test", fetch: emulated.fetch });
+        const open = await linear.openIssues();
+        expect(open.issues).toHaveLength(500);
+        expect(open.cut).toBe(cut);
+        expect(emulated.operations.filter((operation) => operation === "RalphCensus")).toHaveLength(5);
+      }
+    }
   });
 
   it("treats a refused key as not connected", async () => {
@@ -574,6 +594,6 @@ describe.skipIf(!live || !process.env.LINEAR_API_KEY)("linear tracker, live and 
     });
     const issue = await linear.issue(Number(number));
     expect(issue.number).toBe(Number(number));
-    expect((await linear.openIssues()).length).toBeGreaterThan(0);
+    expect((await linear.openIssues()).issues.length).toBeGreaterThan(0);
   }, 60_000);
 });

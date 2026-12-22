@@ -108,10 +108,10 @@ import {
   type RetryBudget,
 } from "./github-rate-limit";
 import { branchClaimMaxAgeMs, readBranchClaims, type BranchClaim } from "./branch-claims";
+import { censusIssue, type Census, type HostClaims } from "./census";
 import { escapeKey, identityOf, readReferences, relationsOf, type DroppedReference, type ProjectIdentity } from "./relations";
 import { CommandError, run } from "../tracker/command";
 import {
-  OPEN_ISSUE_CENSUS_LIMIT,
   classifyDependencyFailure,
   classifyGhFailure,
   createGithubTracker,
@@ -824,11 +824,11 @@ export function truncate(s: string, width: number): string {
  * nothing about order, so it releases nothing.
  */
 function liveBranchOf(
-  claim: BranchClaim | undefined,
+  claim: BranchClaim | null,
   labels: ReadonlySet<string>,
   comments: readonly IssueComment[],
 ): string | null {
-  if (claim === undefined || stuckLabelOf(labels) !== null) return null;
+  if (claim === null || stuckLabelOf(labels) !== null) return null;
   const handedBack = comments.some((comment) => {
     const at = comment.createdAt === undefined ? Number.NaN : Date.parse(comment.createdAt);
     return Number.isFinite(at) && at > claim.tipMs && isHandBack(comment);
@@ -843,33 +843,17 @@ const isHandBack = (comment: IssueComment): boolean =>
   /^\s*###\s+Operator decision\b/m.test(comment.body);
 
 /**
- * Fold raw issues into the ticket graph. Pure, so the edge logic — the part
+ * Fold a census into the ticket graph. Pure, so the edge logic — the part
  * where a wrong parse silently invents or drops a blocker — is testable
  * without touching the network.
  *
- * `identity` comes first and has no default, so no caller can build a graph
- * without saying whose issues it reads.
+ * Not exported: `frontierOf` is the one door, so no caller can build a graph
+ * with a fact missing (#612).
  */
-export function buildTickets(
-  identity: ProjectIdentity,
-  raw: RawIssue[],
-  nativesByIndex: BlockerRef[][],
-  closedNumbers = new Set<number>(),
-  openPullRequests: OpenPullRequest[] = [],
-  branchClaims: ReadonlyMap<number, BranchClaim> = new Map(),
-  options: {
-    openCensusCut?: boolean;
-    /** Native blockers in another repository, by the issue's index in `raw` (#577). */
-    foreignNatives?: readonly (readonly ForeignBlocker[])[];
-    /**
-     * The states of the foreign refs `## Blocked by` prose names, by
-     * `foreignRefKey` (`readForeignBlockerStates`). A ref missing from it was
-     * not read, and reads `unreadable`: never cleared on no evidence.
-     */
-    foreignStates?: ReadonlyMap<string, ForeignIssueState>;
-  } = {},
-): Map<number, Ticket> {
-  const openNumbers = new Set(raw.map((i) => i.number));
+function buildTickets(census: Census): Map<number, Ticket> {
+  const { identity, open, openPrs } = census;
+  const openNumbers = new Set(open.map((i) => i.number));
+  const closedNumbers = new Set(census.closed.map((i) => i.number));
   const tickets = new Map<number, Ticket>();
   // When the open census was cut at its bound, an unseen prose ref may be an
   // older open issue that fell past it, and gating on it is the safe
@@ -877,38 +861,31 @@ export function buildTickets(
   // census reads newest first, so only a ref OLDER than every issue it holds
   // can be past the cut; a newer unseen ref, or an open PR's number, is still
   // the typo or PR the three states below describe, and gates nothing.
-  const oldestSeen = raw.length === 0 ? Number.POSITIVE_INFINITY : Math.min(...openNumbers);
-  const openPrNumbers = new Set(openPullRequests.map((pr) => pr.number));
+  const oldestSeen = open.length === 0 ? Number.POSITIVE_INFINITY : Math.min(...openNumbers);
+  const openPrNumbers = new Set(openPrs.map((pr) => pr.number));
   const pastTheCut = (number: number): boolean =>
-    options.openCensusCut === true && number < oldestSeen && !openPrNumbers.has(number);
+    census.openCut && number < oldestSeen && !openPrNumbers.has(number);
 
   // The lowest open PR number wins when two claim the same issue, so the
   // value is stable across calls rather than dependent on the order GitHub
   // happened to return.
   const prByIssue = new Map<number, number>();
-  for (const pr of openPullRequests) {
+  for (const pr of openPrs) {
     for (const ref of [...pr.closingIssuesReferences, ...(pr.references ?? [])]) {
       const existing = prByIssue.get(ref.number);
       if (existing === undefined || pr.number < existing) prByIssue.set(ref.number, pr.number);
     }
   }
 
-  raw.forEach((issue, index) => {
+  for (const issue of open) {
     const body = issue.body ?? "";
     const labels = new Set(issue.labels.map((l) => l.name));
     const relations = relationsOf(issue, identity);
     warnDropped(relations.dropped, identity);
     const prose = relations.blockers;
     const staffing = readStaffingGroup(body);
-    // A REST-read blocker in another repository carries its `repo`: it is a
-    // foreign blocker, never the local issue that shares its number.
-    const allNative = nativesByIndex[index] ?? [];
-    const native = allNative.filter((b) => b.repo === undefined);
-    const foreignBlockers = foreignBlockersOf(
-      [...(options.foreignNatives?.[index] ?? []), ...allNative.flatMap((b) => (b.repo === undefined ? [] : [{ repo: b.repo, number: b.number, state: b.state }]))],
-      relations.foreignBlockers,
-      options.foreignStates ?? new Map(),
-    );
+    const native = issue.blockers;
+    const foreignBlockers = foreignBlockersOf(issue.foreignBlockers, relations.foreignBlockers, census.foreignStates);
     const nativeNumbers = new Set(native.map((b) => b.number));
 
     // Three states, not two. "Absent from the open set" is not evidence of
@@ -940,7 +917,7 @@ export function buildTickets(
       labels,
       assignees: (issue.assignees ?? []).map((a) => a.login),
       openPullRequest: prByIssue.get(issue.number) ?? null,
-      liveBranch: liveBranchOf(branchClaims.get(issue.number), labels, issue.comments ?? []),
+      liveBranch: liveBranchOf(issue.branch, labels, issue.comments ?? []),
       parent: relations.parent,
       staffingGroup: staffing.group,
       malformed: staffing.problem,
@@ -952,7 +929,7 @@ export function buildTickets(
       droppedReferences: relations.dropped,
       foreignBlockers,
     });
-  });
+  }
 
   // A child inherits its parent's PR only when it has none of its own, and
   // only from the PR that names the parent directly — one level, so a spec's
@@ -963,6 +940,20 @@ export function buildTickets(
   }
 
   return tickets;
+}
+
+/**
+ * A census's frontier, with the ticket graph it was read from. The loops, the
+ * plan apply and the simulation all ask here, so the same census gives all
+ * three the same answer.
+ */
+export function frontierOf(census: Census): { tickets: Map<number, Ticket>; frontier: Frontier } {
+  const tickets = buildTickets(census);
+  const leases: Record<string, ClaimLease> = {};
+  for (const { number, lease } of census.open) {
+    if (lease !== null) leases[String(number)] = lease;
+  }
+  return { tickets, frontier: classify(tickets, closedChildParents(census.closed, census.identity), leases) };
 }
 
 /**
@@ -4673,30 +4664,28 @@ export function renderTakeOne(
   });
 }
 
+/** This host's claims, read from the project's git and its common directory. */
+const hostClaims: HostClaims = {
+  branches: readProjectBranchClaims,
+  leases: () => readLeaseStore(leasePathFromGit()).leases,
+};
+
 /**
- * Read independent censuses together. The open issues arrive with their
+ * A GitHub project's census. Independent reads go together. The open issues arrive with their
  * blockers (`readOpenIssuesWithBlockers`); only a ticket whose blocker list
  * did not fit one page is read per ticket.
  */
-export async function readFrontierInputs(
+export async function readGithubCensus(
+  identity: ProjectIdentity,
   io: {
     gh(args: string[]): Promise<string>;
     nativeBlockers(number: number): Promise<BlockerRef[]>;
     /** Where the closed census is cached; absent, every read is the full one. */
     closedCensus?: ClosedCensusStore;
-  } = { gh: readGh, nativeBlockers, closedCensus: fileClosedCensusStore(closedCensusPath()) },
-): Promise<{
-  raw: RawIssue[];
-  closed: ClosedIssue[];
-  openPrs: OpenPullRequest[];
-  natives: BlockerRef[][];
-  /** Native blockers in another repository, by the issue's index in `raw` (#577). */
-  foreignNatives: ForeignBlocker[][];
-  /** The states of the foreign refs `## Blocked by` prose names, by `foreignRefKey`. */
-  foreignStates: Map<string, ForeignIssueState>;
-  /** The open-issue census stopped at its bound with issues unread. */
-  openCensusCut: boolean;
-}> {
+    /** Required: a reader that left it out would offer a ticket another loop holds. */
+    claims: HostClaims;
+  } = { gh: readGh, nativeBlockers, closedCensus: fileClosedCensusStore(closedCensusPath()), claims: hostClaims },
+): Promise<Census> {
   const read = async <T>(args: string[]): Promise<T> => JSON.parse(await io.gh(args)) as T;
   const openIssues = readOpenIssuesWithBlockers(io);
 
@@ -4747,30 +4736,43 @@ export async function readFrontierInputs(
     }),
   );
 
-  const issuesWithDependencies = openIssues.then(async ({ raw, natives, foreignNatives, truncated }) => {
-    const [nativeLists, foreignStates] = await Promise.all([
-      pooled(raw, API_CONCURRENCY, (issue) => {
-        const known = natives.get(issue.number);
-        return known !== undefined ? Promise.resolve(known) : io.nativeBlockers(issue.number);
-      }),
+  const issuesWithBlockers = openIssues.then(async ({ raw, natives, foreignNatives, truncated }) => {
+    const [read, foreignStates] = await Promise.all([
+      pooled(raw, API_CONCURRENCY, async (issue) => ({
+        issue,
+        blockers: natives.get(issue.number) ?? (await io.nativeBlockers(issue.number)),
+        foreignBlockers: foreignNatives.get(issue.number) ?? [],
+      })),
       readForeignBlockerStates(github, raw),
     ]);
-    return {
-      raw,
-      truncated,
-      natives: nativeLists,
-      foreignNatives: raw.map((issue) => foreignNatives.get(issue.number) ?? []),
-      foreignStates,
-    };
+    return { read, foreignStates, truncated };
   });
   // Attach handlers to every branch immediately, including dependencies. A
   // failed census must not leave a later API rejection unhandled.
-  const [{ raw, natives, foreignNatives, foreignStates, truncated }, closed, openPrs] = await Promise.all([
-    issuesWithDependencies,
+  const [{ read: issues, foreignStates, truncated }, closed, openPrs] = await Promise.all([
+    issuesWithBlockers,
     closedIssues,
     pullRequests,
   ]);
-  return { raw, closed, openPrs, natives, foreignNatives, foreignStates, openCensusCut: truncated };
+  const claimsOn = await readClaims(io.claims, issues.map(({ issue }) => issue.number));
+  return {
+    identity,
+    open: issues.map(({ issue, ...blockers }) => censusIssue(issue, { ...blockers, ...claimsOn(issue.number) })),
+    closed,
+    openPrs,
+    foreignStates,
+    openCut: truncated,
+  };
+}
+
+/** The host's claims on the open issues, as a lookup by issue number. */
+async function readClaims(
+  claims: HostClaims,
+  open: readonly number[],
+): Promise<(number: number) => { branch: BranchClaim | null; lease: ClaimLease | null }> {
+  const branches = await claims.branches(new Set(open));
+  const leases = claims.leases();
+  return (number) => ({ branch: branches.get(number) ?? null, lease: leases[String(number)] ?? null });
 }
 
 /**
@@ -4805,9 +4807,10 @@ export async function readForeignBlockerStates(
  * The census from the project's own tracker: GitHub's exactly as before, or a
  * Linear or Jira project's built from its `Tracker` (felipearos/ralph#333).
  */
-export async function readProjectFrontierInputs(): Promise<Awaited<ReturnType<typeof readFrontierInputs>>> {
+export async function readProjectCensus(): Promise<Census> {
   const tracker = frontierTracker();
-  return tracker.kind === "github" ? readFrontierInputs() : readKeyedFrontierInputs(tracker);
+  const identity = identityOf(loadProjectConfig(projectRoot()));
+  return tracker.kind === "github" ? readGithubCensus(identity) : readKeyedCensus(identity, tracker);
 }
 
 /**
@@ -4819,40 +4822,43 @@ export async function readProjectFrontierInputs(): Promise<Awaited<ReturnType<ty
  * GitHub's: the tracker cannot see them, so each open PR is tied to a ticket
  * by its branch or body (`linkKeyedPullRequests`).
  */
-export async function readKeyedFrontierInputs(
+export async function readKeyedCensus(
+  identity: ProjectIdentity,
   tracker: Tracker,
-  io: { gh(args: string[]): Promise<string> } = { gh: readGh },
-): Promise<Awaited<ReturnType<typeof readFrontierInputs>>> {
+  io: { gh(args: string[]): Promise<string>; claims: HostClaims } = { gh: readGh, claims: hostClaims },
+): Promise<Census> {
   const key = tracker.ref(1).replace(/-1$/, "");
-  const [open, closed, heads] = await Promise.all([
+  const [{ issues, cut }, closed, heads] = await Promise.all([
     tracker.openIssues(),
     tracker.closedIssues(),
     io
       .gh(["pr", "list", "--state", "open", "--limit", String(OPEN_PR_CENSUS_LIMIT), "--json", "number,headRefName,body"])
       .then((out) => JSON.parse(out) as OpenPullRequestHead[]),
   ]);
+  const claimsOn = await readClaims(io.claims, issues.map((issue) => issue.number));
   return {
-    raw: open.map((issue) => ({
-      number: issue.number,
-      title: issue.title,
-      body: issue.body,
-      labels: issue.labels.map((name) => ({ name })),
-      assignees: issue.assignees.map((login) => ({ login })),
-      author: issue.author === null ? null : { login: issue.author },
-      comments: issue.comments,
-      parent: issue.parent,
-    })),
+    identity,
+    open: issues.map((issue) =>
+      censusIssue(
+        {
+          number: issue.number,
+          title: issue.title,
+          body: issue.body,
+          labels: issue.labels.map((name) => ({ name })),
+          assignees: issue.assignees.map((login) => ({ login })),
+          author: issue.author === null ? null : { login: issue.author },
+          comments: issue.comments,
+          parent: issue.parent,
+        },
+        { blockers: issue.blockers ?? [], ...claimsOn(issue.number) },
+      ),
+    ),
     closed,
     openPrs: linkKeyedPullRequests(heads, key, loopRoster()),
-    natives: open.map((issue) => issue.blockers ?? []),
     // Another team's or project's key is dropped on a keyed tracker, as before
     // #577: there is no foreign read to make.
-    foreignNatives: open.map(() => []),
     foreignStates: new Map(),
-    // The Tracker interface does not report a cut yet, though the Linear and
-    // Jira adapters bound their open census too; until it does, a keyed
-    // census reads as whole, which is the behaviour it always had.
-    openCensusCut: false,
+    openCut: cut,
   };
 }
 
@@ -4929,11 +4935,9 @@ async function main(): Promise<void> {
     return;
   }
 
-  let inputs: Awaited<ReturnType<typeof readFrontierInputs>>;
-  let identity: ProjectIdentity;
+  let census: Census;
   try {
-    inputs = await readProjectFrontierInputs();
-    identity = identityOf(loadProjectConfig(projectRoot()));
+    census = await readProjectCensus();
   } catch (error) {
     // Take-one's contract is one line of JSON even when the census itself
     // fails — see the catch below. Before this, a census failure (the
@@ -4942,7 +4946,7 @@ async function main(): Promise<void> {
     reportTakeOneFailure(error, { dryRun });
     return;
   }
-  const { raw, closed, openPrs, natives, foreignNatives, foreignStates, openCensusCut } = inputs;
+  const { closed, openPrs } = census;
   if (openPrs.length >= OPEN_PR_CENSUS_LIMIT) {
     console.error(
       yellow(
@@ -4952,32 +4956,20 @@ async function main(): Promise<void> {
     );
   }
   // stderr, like the PR warning: `--take-one` stdout stays one JSON line.
-  if (openCensusCut) {
+  if (census.openCut) {
+    const raise = census.identity.kind === "github" ? "OPEN_ISSUE_CENSUS_LIMIT" : "OPEN_CENSUS_LIMIT in the tracker's adapter";
     console.error(
       yellow(
-        `warning: the open-issue census hit its ${OPEN_ISSUE_CENSUS_LIMIT}-issue bound. ` +
-          `A blocker older than it is treated as open. Raise OPEN_ISSUE_CENSUS_LIMIT.`,
+        `warning: the open-issue census hit its ${census.open.length}-issue bound. ` +
+          `A blocker older than it is treated as open. Raise ${raise}.`,
       ),
     );
   }
 
-  const tickets = buildTickets(
-    identity,
-    raw,
-    natives,
-    new Set(closed.map((i) => i.number)),
-    openPrs,
-    await readProjectBranchClaims(new Set(raw.map((i) => i.number))),
-    { openCensusCut, foreignNatives, foreignStates },
-  );
   // One classification, shared by the print and the claim, so the two cannot
   // disagree about which tickets are ready — a second call would only be
   // equivalent by convention.
-  const frontier = classify(
-    tickets,
-    closedChildParents(closed, identity),
-    readLeaseStore(leasePathFromGit()).leases,
-  );
+  const { tickets, frontier } = frontierOf(census);
 
   // Only tickets that actually have a linked PR reach this, so it stays cheap.
   const isOpenPr = async (n: number): Promise<boolean> =>

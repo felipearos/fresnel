@@ -1,35 +1,40 @@
 import { describe, expect, it } from "vitest";
 
-import type { RawIssue } from "../frontier/next-tasks";
-import type { ProjectIdentity } from "../frontier/relations";
+import type { Census, CensusIssue } from "../frontier/census";
+import { frontierOf } from "../frontier/next-tasks";
+import { censusOf, type CensusFacts, type IssueFixture } from "../test-support/census";
 import type { TriageOp, TriagePlan } from "./plan";
 import { orderOps } from "./order";
-import { edgeFactsOf, frontierOf, simulate, stepwiseRefusals, substitute, substituteOps, type Census } from "./simulate";
+import { edgeFactsOf, simulate, stepwiseRefusals, substitute, substituteOps } from "./simulate";
 
-const issue = (number: number, body: string, labels: string[] = [], title = `#${number}`): RawIssue => ({
+const issue = (number: number, body: string, labels: string[] = [], facts: Partial<IssueFixture> = {}): IssueFixture => ({
   number,
-  title,
+  title: `#${number}`,
   body,
-  labels: labels.map((name) => ({ name })),
+  labels,
   assignees: [],
   author: { login: "felipearosr" },
   comments: [],
+  ...facts,
 });
 
-const PROJECT: ProjectIdentity = { kind: "github", repository: null };
+const openIssueOf = (from: Census, number: number): CensusIssue => from.open.find((row) => row.number === number)!;
 
-/** A spec with two children, one of them annotated with a staffing group. */
-const census = (): Census => ({
-  identity: PROJECT,
-  raw: [
-    issue(100, "A spec.\n", ["spec"]),
-    issue(101, "## Parent\n\n#100\n\n## Staffing group\n\ncli\n", ["ready-for-agent"]),
-    issue(102, "## Parent\n\n#100\n\n## Staffing group\n\nweb\n", ["ready-for-agent"]),
-  ],
-  natives: [[], [], []],
-  closed: [],
-  openPrs: [],
-});
+/**
+ * A spec with two children, each annotated with a staffing group. `changes`
+ * overlays the issue with the same number, and adds one the list lacks.
+ */
+const census = (changes: IssueFixture[] = [], facts: CensusFacts = {}): Census => {
+  const issues = new Map(
+    [
+      issue(100, "A spec.\n", ["spec"]),
+      issue(101, "## Parent\n\n#100\n\n## Staffing group\n\ncli\n", ["ready-for-agent"]),
+      issue(102, "## Parent\n\n#100\n\n## Staffing group\n\nweb\n", ["ready-for-agent"]),
+    ].map((row) => [row.number, row]),
+  );
+  for (const change of changes) issues.set(change.number, { ...issues.get(change.number), ...change });
+  return censusOf([...issues.values()], facts);
+};
 
 const plan = (ops: TriageOp[], rest: Partial<TriagePlan> = {}): TriagePlan => ({
   unit: 100,
@@ -45,22 +50,18 @@ const refusalsOf = (result: ReturnType<typeof simulate>): string[] =>
 
 describe("substitute", () => {
   it("keeps each foreign blocker on its own issue when a plan closes one before it (#577)", () => {
-    const start: Census = {
-      ...census(),
-      foreignNatives: [[], [], [{ repo: "example-org/other", number: 7, state: "open" }]],
-      foreignStates: new Map(),
-    };
+    const start = census([{ number: 102, foreignBlockers: [{ repo: "example-org/other", number: 7, state: "open" }] }]);
     const next = substituteOps(start, [{ op: "close", opId: "c1", issue: 101, evidence: { kind: "duplicate-of", issue: 102 } }]);
-    expect(next.raw.map((row) => row.number)).toEqual([100, 102]);
-    expect(next.foreignNatives).toEqual([[], [{ repo: "example-org/other", number: 7, state: "open" }]]);
-    const result = frontierOf(next);
-    expect("frontier" in result && result.frontier.readyTasks.map((t) => t.number)).toEqual([]);
+    expect(next.open.map((row) => row.number)).toEqual([100, 102]);
+    expect(next.open.map((row) => row.foreignBlockers)).toEqual([[], [{ repo: "example-org/other", number: 7, state: "open" }]]);
+    expect(frontierOf(next).frontier.readyTasks.map((t) => t.number)).toEqual([]);
   });
 
   it("never closes another repository's blocker that shares a closed local number (#577)", () => {
-    const start: Census = { ...census(), natives: [[], [], [{ number: 101, state: "open", repo: "example-org/other" }]] };
+    const start = census([{ number: 102, blockers: [{ number: 101, state: "open", repo: "example-org/other" }] }]);
     const next = substituteOps(start, [{ op: "close", opId: "c1", issue: 101, evidence: { kind: "duplicate-of", issue: 102 } }]);
-    expect(next.natives[1]).toEqual([{ number: 101, state: "open", repo: "example-org/other" }]);
+    expect(openIssueOf(next, 102).foreignBlockers).toEqual([{ number: 101, state: "open", repo: "example-org/other" }]);
+    expect(openIssueOf(next, 102).blockers).toEqual([]);
   });
 
   it("adds and removes labels without mutating the input census", () => {
@@ -72,9 +73,9 @@ describe("substitute", () => {
         { op: "remove-label", opId: "a2", issue: 101, label: "ready-for-agent" },
       ]),
     );
-    const changed = next.raw.find((row) => row.number === 101)!;
+    const changed = openIssueOf(next, 101);
     expect(changed.labels.map((label) => label.name)).toEqual(["needs-info"]);
-    expect(input.raw[1]!.labels.map((label) => label.name)).toEqual(["ready-for-agent"]);
+    expect(openIssueOf(input, 101).labels.map((label) => label.name)).toEqual(["ready-for-agent"]);
   });
 
   it("applies a set-section to the body the frontier will parse", () => {
@@ -82,7 +83,7 @@ describe("substitute", () => {
       census(),
       plan([{ op: "set-section", opId: "s1", issue: 101, heading: "Staffing group", mode: "replace", body: "api" }]),
     );
-    expect(next.raw.find((row) => row.number === 101)!.body).toContain("api");
+    expect(openIssueOf(next, 101).body).toContain("api");
   });
 
   it("adds a created issue with a number above everything in the census", () => {
@@ -90,7 +91,7 @@ describe("substitute", () => {
       census(),
       plan([{ op: "create-issue", opId: "n1", ref: "child", title: "New", body: "## Parent\n\n#100\n", labels: ["ready-for-agent"] }]),
     );
-    const created = next.raw.find((row) => row.title === "New")!;
+    const created = next.open.find((row) => row.title === "New")!;
     expect(created.number).toBe(103);
     expect(created.labels.map((label) => label.name)).toEqual(["ready-for-agent"]);
   });
@@ -103,29 +104,25 @@ describe("substitute", () => {
         { op: "add-blocker", opId: "b1", issue: 101, blockedBy: "child" },
       ]),
     );
-    expect(next.natives[next.raw.findIndex((row) => row.number === 101)]).toEqual([
-      { number: 103, state: "open" },
-    ]);
+    expect(openIssueOf(next, 101).blockers).toEqual([{ number: 103, state: "open" }]);
   });
 
   it("moves a closed issue out of the open set and marks it closed wherever it blocked", () => {
-    const start = census();
-    start.natives[1] = [{ number: 102, state: "open" }];
+    const start = census([{ number: 101, blockers: [{ number: 102, state: "open" }] }]);
     const next = substitute(start, plan([
       { op: "close", opId: "c1", issue: 102, evidence: { kind: "duplicate-of", issue: 101 } },
     ]));
-    expect(next.raw.map((row) => row.number)).toEqual([100, 101]);
+    expect(next.open.map((row) => row.number)).toEqual([100, 101]);
     expect(next.closed.map((row) => row.number)).toEqual([102]);
-    expect(next.natives[1]).toEqual([{ number: 102, state: "closed" }]);
+    expect(openIssueOf(next, 101).blockers).toEqual([{ number: 102, state: "closed" }]);
   });
 });
 
 describe("simulate", () => {
   it("passes a staffing apply and reports the frontier on both sides", () => {
-    const start = census();
-    start.raw[2] = issue(102, "## Parent\n\n#100\n", ["ready-for-agent"]);
-    const before = frontierOf(start);
-    expect("frontier" in before && before.frontier.ungroupedTrees.has(100)).toBe(true);
+    const start = census([issue(102, "## Parent\n\n#100\n", ["ready-for-agent"])]);
+    const before = frontierOf(start).frontier;
+    expect(before.ungroupedTrees.has(100)).toBe(true);
 
     const result = simulate(
       start,
@@ -134,9 +131,7 @@ describe("simulate", () => {
     expect(refusalsOf(result)).toEqual([]);
     expect(result.ok && result.after.ungroupedTrees.has(100)).toBe(false);
     // The point of staffing a tree: its siblings stop occluding each other.
-    expect(result.ok && result.after.orderedGroups.length).toBeGreaterThan(
-      "frontier" in before ? before.frontier.orderedGroups.length : 0,
-    );
+    expect(result.ok && result.after.orderedGroups.length).toBeGreaterThan(before.orderedGroups.length);
   });
 
   it("refuses a plan that writes a staffing group no loop could read", () => {
@@ -157,24 +152,24 @@ describe("simulate", () => {
       census(),
       plan([{ op: "create-issue", opId: "n1", ref: "child", title: "New", body: child }]),
     );
-    const created = next.raw.find((row) => row.title === "New")!;
+    const created = next.open.find((row) => row.title === "New")!;
     expect(created.body.startsWith("<!-- ralph:triage-op id=n1 -->")).toBe(true);
     expect(frontierOf(next)).toHaveProperty("frontier");
   });
 
   it("keeps a blocker it already records rather than listing it twice", () => {
-    const start = census();
-    start.natives[1] = [{ number: 102, state: "open" }];
+    const start = census([{ number: 101, blockers: [{ number: 102, state: "open" }] }]);
     const next = substitute(start, plan([{ op: "add-blocker", opId: "b1", issue: 101, blockedBy: 102 }]));
-    expect(next.natives[1]).toEqual([{ number: 102, state: "open" }]);
+    expect(openIssueOf(next, 101).blockers).toEqual([{ number: 102, state: "open" }]);
   });
 
   it("drops an open PR whose every closing reference the plan closes", () => {
-    const start = census();
-    start.openPrs = [
-      { number: 300, closingIssuesReferences: [{ number: 102 }] },
-      { number: 301, closingIssuesReferences: [{ number: 101 }, { number: 102 }] },
-    ];
+    const start = census([], {
+      openPrs: [
+        { number: 300, closingIssuesReferences: [{ number: 102 }] },
+        { number: 301, closingIssuesReferences: [{ number: 101 }, { number: 102 }] },
+      ],
+    });
     const next = substitute(start, plan([
       { op: "close", opId: "c1", issue: 102, evidence: { kind: "duplicate-of", issue: 101 } },
     ]));
@@ -184,8 +179,9 @@ describe("simulate", () => {
   });
 
   it("keeps what a PR references after the plan closes everything it closes", () => {
-    const start = census();
-    start.openPrs = [{ number: 300, closingIssuesReferences: [{ number: 102 }], references: [{ number: 100 }] }];
+    const start = census([], {
+      openPrs: [{ number: 300, closingIssuesReferences: [{ number: 102 }], references: [{ number: 100 }] }],
+    });
     const next = substitute(start, plan([
       { op: "close", opId: "c1", issue: 102, evidence: { kind: "duplicate-of", issue: 101 } },
     ]));
@@ -204,10 +200,10 @@ describe("simulate", () => {
   });
 
   it("does not refuse a tree that was already ungrouped and the plan did not touch", () => {
-    const start = census();
-    start.raw.push(issue(200, "Another spec.\n", ["spec"]));
-    start.raw.push(issue(201, "## Parent\n\n#200\n", ["ready-for-agent"]));
-    start.natives.push([], []);
+    const start = census([
+      issue(200, "Another spec.\n", ["spec"]),
+      issue(201, "## Parent\n\n#200\n", ["ready-for-agent"]),
+    ]);
     const result = simulate(
       start,
       plan([{ op: "add-label", opId: "a1", issue: 101, label: "needs-info" }]),
@@ -216,16 +212,10 @@ describe("simulate", () => {
   });
 
   it("refuses a plan that puts a spec on the frontier as work", () => {
-    const start: Census = {
-      identity: PROJECT,
-      raw: [issue(100, "A spec with no children yet.\n", ["spec", "ready-for-agent"])],
-      natives: [[]],
-      closed: [],
-      openPrs: [],
-    };
-    const before = frontierOf(start);
-    expect("frontier" in before && before.frontier.containers.has(100)).toBe(true);
-    expect("frontier" in before && before.frontier.readyTasks).toEqual([]);
+    const start = censusOf([issue(100, "A spec with no children yet.\n", ["spec", "ready-for-agent"])]);
+    const before = frontierOf(start).frontier;
+    expect(before.containers.has(100)).toBe(true);
+    expect(before.readyTasks).toEqual([]);
 
     const result = simulate(start, plan([{ op: "remove-label", opId: "a1", issue: 100, label: "spec" }]));
     expect(refusalsOf(result)[0]).toContain("puts spec #100 on the frontier as work");
@@ -242,7 +232,7 @@ describe("simulate", () => {
   it("does not hold an unrelated plan hostage to a ticket that was already malformed", () => {
     // Before the frontier tolerated one bad ticket, this census could not be
     // read at all and every plan was refused — including the one fixing it.
-    const broken: Census = { identity: PROJECT, raw: [issue(1, "## Staffing group\n\nWeb UI\n")], natives: [[]], closed: [], openPrs: [] };
+    const broken = censusOf([issue(1, "## Staffing group\n\nWeb UI\n")]);
     expect(refusalsOf(simulate(broken, plan([{ op: "add-label", opId: "a1", issue: 1, label: "needs-info" }])))).toEqual([]);
     const fix = simulate(
       broken,
@@ -292,9 +282,7 @@ describe("stepwiseRefusals — the frontier after every single write", () => {
   });
 
   it("does not refuse over a tree whose only ungrouped child no loop can claim", () => {
-    const start = census();
-    start.raw.push(issue(103, "## Parent\n\n#100\n", ["needs-info"]));
-    start.natives.push([]);
+    const start = census([issue(103, "## Parent\n\n#100\n", ["needs-info"])]);
     expect(stepwiseRefusals(start, safeSplit())).toEqual([]);
   });
 
@@ -306,13 +294,7 @@ describe("stepwiseRefusals — the frontier after every single write", () => {
   });
 
   it("refuses a split whose children do not name the parent, so the original stays offerable", () => {
-    const standalone: Census = {
-      identity: PROJECT,
-      raw: [issue(500, "A ticket too big for one agent.\n", ["ready-for-agent"])],
-      natives: [[]],
-      closed: [],
-      openPrs: [],
-    };
+    const standalone = censusOf([issue(500, "A ticket too big for one agent.\n", ["ready-for-agent"])]);
     const noParent = {
       unit: 500,
       loop: "tessa" as const,
@@ -328,17 +310,13 @@ describe("stepwiseRefusals — the frontier after every single write", () => {
   });
 
   /** Standalone #500 beside spec #600, whose one child has no staffing group. */
-  const besideCollapsed = (childLabels = ["ready-for-agent"], unitLabels = ["ready-for-agent"]): Census => ({
-    identity: PROJECT,
-    raw: [
+  const besideCollapsed = (childLabels = ["ready-for-agent"], unitLabels = ["ready-for-agent"], others: IssueFixture[] = []): Census =>
+    censusOf([
       issue(500, "A ticket too big for one agent.\n", unitLabels),
       issue(600, "A spec.\n", ["spec"]),
       issue(601, "## Parent\n\n#600\n", childLabels),
-    ],
-    natives: [[], [], []],
-    closed: [],
-    openPrs: [],
-  });
+      ...others,
+    ]);
   const child = (ref: string, parent: number, group?: string): TriageOp => ({
     op: "create-issue",
     opId: `n-${ref}`,
@@ -348,11 +326,10 @@ describe("stepwiseRefusals — the frontier after every single write", () => {
     labels: ["ready-for-agent"],
   });
   const startOf = (start: Census): { collapsed: number[]; ready: number[] } => {
-    const read = frontierOf(start);
-    if ("error" in read) throw new Error(read.error);
+    const { frontier } = frontierOf(start);
     return {
-      collapsed: [...read.frontier.collapsedTrees.keys()],
-      ready: read.frontier.readyTasks.map((task) => task.number),
+      collapsed: [...frontier.collapsedTrees.keys()],
+      ready: frontier.readyTasks.map((task) => task.number),
     };
   };
 
@@ -385,9 +362,7 @@ describe("stepwiseRefusals — the frontier after every single write", () => {
   });
 
   it("refuses an existing ungrouped ticket moved into another collapsed tree", () => {
-    const start = besideCollapsed(["ready-for-agent"], ["needs-triage"]);
-    start.raw.push(issue(700, "Work.\n", ["ready-for-agent"]));
-    start.natives.push([]);
+    const start = besideCollapsed(["ready-for-agent"], ["needs-triage"], [issue(700, "Work.\n", ["ready-for-agent"])]);
     const move: TriageOp = { op: "set-section", opId: "s1", issue: 700, heading: "Parent", mode: "replace", body: "#600" };
     const refusals = stepwiseRefusals(start, plan([child("a", 500, "cli"), move], { unit: 500 }));
     expect(refusals.join(" ")).toContain("offer #601, whose tree is not yet annotated");
@@ -415,40 +390,28 @@ describe("stepwiseRefusals — the frontier after every single write", () => {
 
 describe("substitute — unblock", () => {
   it("takes the block label off the census, so the frontier sees the rescued ticket", () => {
-    const input: Census = {
-      identity: PROJECT,
-      raw: [issue(101, "## What to build\n\nA thing.\n", ["ready-for-agent", "rafa-blocked"])],
-      natives: [[]],
-      closed: [],
-      openPrs: [],
-    };
+    const input = censusOf([issue(101, "## What to build\n\nA thing.\n", ["ready-for-agent", "rafa-blocked"])]);
     const next = substitute(
       input,
       plan([{ op: "unblock", opId: "u1", issue: 101, label: "rafa-blocked" }], { unit: 101 }),
     );
 
-    expect(next.raw[0]!.labels.map((label) => label.name)).toEqual(["ready-for-agent"]);
-    const after = frontierOf(next);
-    expect("frontier" in after && after.frontier.readyTasks.map((task) => task.number)).toEqual([101]);
+    expect(openIssueOf(next, 101).labels.map((label) => label.name)).toEqual(["ready-for-agent"]);
+    expect(frontierOf(next).frontier.readyTasks.map((task) => task.number)).toEqual([101]);
     // The input census is the caller's; substitution never writes through it.
-    expect(input.raw[0]!.labels.map((label) => label.name)).toEqual(["ready-for-agent", "rafa-blocked"]);
+    expect(openIssueOf(input, 101).labels.map((label) => label.name)).toEqual(["ready-for-agent", "rafa-blocked"]);
   });
 });
 
 describe("a cut open-issue census", () => {
   it("holds a ticket behind an unseen older blocker, before and after an op, as the frontier does", () => {
-    const start: Census = {
-      identity: PROJECT,
-      raw: [issue(600, "## Blocked by\n\n- #3\n", ["ready-for-agent"]), issue(601, "Other.\n", ["ready-for-agent"])],
-      natives: [[], []],
-      closed: [],
-      openPrs: [],
-      openCensusCut: true,
-    };
-    const before = frontierOf(start);
-    expect("frontier" in before && before.frontier.readyTasks.map((t) => t.number)).not.toContain(600);
+    const start = censusOf(
+      [issue(600, "## Blocked by\n\n- #3\n", ["ready-for-agent"]), issue(601, "Other.\n", ["ready-for-agent"])],
+      { openCut: true },
+    );
+    expect(frontierOf(start).frontier.readyTasks.map((t) => t.number)).not.toContain(600);
     const next = substitute(start, plan([{ op: "set-section", opId: "s1", issue: 601, heading: "Staffing group", mode: "replace", body: "web" }]));
-    expect(next.openCensusCut).toBe(true);
+    expect(next.openCut).toBe(true);
   });
 });
 
@@ -461,19 +424,14 @@ describe("the derived native edges (#567)", () => {
     mode: "replace",
     body,
   });
-  const blocked = (labels: string[], natives = [12]): Census => ({
-    identity: PROJECT,
-    raw: [
-      issue(500, "## Blocked by\n\n- #12\n", labels),
+  const blocked = (labels: string[], blockers = [12]): Census =>
+    censusOf([
+      issue(500, "## Blocked by\n\n- #12\n", labels, { blockers }),
       issue(12, "Work.\n"),
       issue(13, "Work.\n"),
-    ],
-    natives: [natives.map((number) => ({ number, state: "open" as const })), [], []],
-    closed: [],
-    openPrs: [],
-  });
+    ]);
   const nativesOf = (from: Census, number: number): number[] =>
-    from.natives[from.raw.findIndex((row) => row.number === number)]!.map((ref) => ref.number);
+    openIssueOf(from, number).blockers.map((ref) => ref.number);
 
   it("shows the links and the removals in the substituted census", () => {
     const next = substitute(
@@ -513,8 +471,8 @@ describe("the derived native edges (#567)", () => {
     const steps = orderOps(repoint, edgeFactsOf(start, new Set())).map((step) => step.op);
     expect(steps.map((op) => op.op)).toEqual(["create-issue", "unlink-blocker", "add-blocker", "set-section"]);
     for (let taken = 0; taken <= steps.length; taken += 1) {
-      const after = frontierOf(substituteOps(start, steps.slice(0, taken)));
-      expect("frontier" in after && after.frontier.readyTasks.map((task) => task.number)).not.toContain(500);
+      const after = frontierOf(substituteOps(start, steps.slice(0, taken))).frontier;
+      expect(after.readyTasks.map((task) => task.number)).not.toContain(500);
     }
   });
 

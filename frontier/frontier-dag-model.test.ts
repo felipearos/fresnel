@@ -9,10 +9,8 @@
 
 import { describe, expect, it } from "vitest";
 
-import { buildTickets, classify, type RawIssue } from "./next-tasks";
-import type { ProjectIdentity } from "./relations";
-
-const PROJECT: ProjectIdentity = { kind: "github", repository: null };
+import { ticketsOf } from "../test-support/census";
+import { classify, type RawIssue } from "./next-tasks";
 
 const dependent: RawIssue = {
   number: 600,
@@ -26,14 +24,14 @@ const dependent: RawIssue = {
 
 describe("a prose blocker the open-issue census did not see", () => {
   it("does not offer a ticket whose prose blocker is an older open issue", () => {
-    const tickets = buildTickets(PROJECT, [dependent], [[]], new Set(), [], new Map(), { openCensusCut: true });
+    const tickets = ticketsOf([dependent], { openCut: true });
     const frontier = classify(tickets, [], {});
     expect(frontier.readyTasks.map((ticket) => ticket.number)).not.toContain(600);
     expect(tickets.get(600)!.openBlockers).toEqual([3]);
   });
 
   it("still offers it when the census was whole (an unknown ref gates nothing)", () => {
-    const tickets = buildTickets(PROJECT, [dependent], [[]], new Set());
+    const tickets = ticketsOf([dependent]);
     const frontier = classify(tickets, [], {});
     expect(frontier.readyTasks.map((ticket) => ticket.number)).toContain(600);
     expect(tickets.get(600)!.openBlockers).toEqual([]);
@@ -41,14 +39,14 @@ describe("a prose blocker the open-issue census did not see", () => {
 
   it("lets a newer unseen ref gate nothing, since it cannot be past the cut", () => {
     const newer: RawIssue = { ...dependent, body: "## Blocked by\n\n- #700\n" };
-    const tickets = buildTickets(PROJECT, [newer], [[]], new Set(), [], new Map(), { openCensusCut: true });
+    const tickets = ticketsOf([newer], { openCut: true });
     expect(tickets.get(600)!.openBlockers).toEqual([]);
     expect(classify(tickets, [], {}).readyTasks.map((ticket) => ticket.number)).toContain(600);
   });
 
   it("lets an older ref that is an open PR gate nothing", () => {
     const pr = { number: 3, closingIssuesReferences: [] };
-    const tickets = buildTickets(PROJECT, [dependent], [[]], new Set(), [pr], new Map(), { openCensusCut: true });
+    const tickets = ticketsOf([dependent], { openPrs: [pr], openCut: true });
     expect(tickets.get(600)!.openBlockers).toEqual([]);
   });
 });
