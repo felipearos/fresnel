@@ -3012,7 +3012,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `sentinel-form-parity.test.ts`; `fieldProblems` says the same verdict per
   field in plain words, which the sheet shows under the field. The incident
   bar is a sensitivity preset (Balanced is the default), with the raw fields
-  under Advanced.
+  under Advanced. For the verifier, sentinel and reviewer alike,
+  `role-rules-round-trip.test.ts` sends each of the harness's rules from a
+  config through `parseAgentConfig` and the form to what a save would send, so
+  a rule the dashboard forgets to copy fails by name.
 - `ui/rules-save-model.ts` — what the Sentinel and Verifier sheets say about
   a save (its `SaveNotice` is the form draft session's notice for every form
   on it; `items` is the list only the routing sheet draws, a refused save's
