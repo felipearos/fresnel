@@ -1207,6 +1207,20 @@ describe('render', () => {
     expect(out).toContain('PR #742');
   });
 
+  it('offers neither a ticket whose PR is with the merge queue nor what it blocks, until it closes', () => {
+    // What `claims/merge-handoff.ts` leaves: open, `ralph-done`, no `ready-for-agent`.
+    const handed = issue(1, 'with the queue', '', ['ralph-done']);
+    const dependent = issue(2, 'waits for it', blockedBy(1));
+    const prs: OpenPullRequest[] = [{ number: 742, closingIssuesReferences: [{ number: 1 }] }];
+    // With its pull request in the census, and in the minutes it is not.
+    for (const open of [prs, []]) {
+      const frontier = classify(buildTickets([handed, dependent], [[], []], new Set(), open), [], {});
+      expect(frontier.readyTasks).toEqual([]);
+    }
+    const merged = classify(buildTickets([dependent], [[]], new Set([1])), [], {});
+    expect(merged.readyTasks.map((t) => t.number)).toEqual([2]);
+  });
+
   it('treats a live loop branch as a claim when the -wip label is gone (#480)', () => {
     // A rate-limit restart can clear `rafa-wip` while rafa's commits sit on
     // its branch: the branch alone must keep the ticket from a second loop.

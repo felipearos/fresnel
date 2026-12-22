@@ -1385,7 +1385,7 @@ export interface ProjectRender {
  * The names a template's `<!-- ralph:if NAME -->` blocks may test, each read
  * from the project's config by `projectConditions`.
  */
-export const PROMPT_CONDITIONS = ['CI_DOCTOR_QUARANTINE'] as const;
+export const PROMPT_CONDITIONS = ['CI_DOCTOR_QUARANTINE', 'MERGE_HANDOFF'] as const;
 export type PromptCondition = (typeof PROMPT_CONDITIONS)[number];
 
 const CONDITION_OPEN = /^<!--\s*ralph:if\s+([A-Z0-9_]+)\s*-->\s*$/;
@@ -1436,7 +1436,7 @@ export function resolveConditionals(text: string, conditions: ProjectRender['con
 
 /** Which of `PROMPT_CONDITIONS` hold for this project. */
 export function projectConditions(config: ProjectConfig): Record<PromptCondition, boolean> {
-  return { CI_DOCTOR_QUARANTINE: config.ciDoctor?.quarantine !== undefined };
+  return { CI_DOCTOR_QUARANTINE: config.ciDoctor?.quarantine !== undefined, MERGE_HANDOFF: config.mergeHandoff !== undefined };
 }
 
 export const FRAGMENT_KINDS = ['PROMPT', 'CODER'] as const;

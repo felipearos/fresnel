@@ -127,6 +127,41 @@ describe("status", () => {
   });
 });
 
+describe("a pull request its loop handed to the merge queue (merge-rescue)", () => {
+  const rescue = (over: Partial<CaseView> = {}) =>
+    fake(view({ headRefName: "rafa/12-x", labels: [`${LOOP}-wip`, "merge-handoff", "merge-rescue"].map((name) => ({ name })), ...over }));
+  const end = (gh: ReturnType<typeof fake>, verb: "done" | "blocked" | "drop" | "handoff") =>
+    run(gh.deps, PROJECT, { verb, pr: 2197, loop: LOOP, ...(verb === "drop" ? {} : { comment: "blocked: x" }) });
+  const enqueued = (head: string) => [{ body: `handed over\n\n<!-- merge-handoff:enqueued ${head} -->` }];
+
+  it("goes back to the hand-off sweep in the same write that ends the claim", () => {
+    for (const verb of ["done", "blocked", "drop"] as const) {
+      const gh = rescue({ comments: enqueued("b".repeat(40)) });
+      expect(end(gh, verb).exit).toBe(0);
+      const edit = gh.writes().find((call) => call[1] === "edit")!;
+      expect(edit.join(" ")).toContain(`--remove-label ${LOOP}-wip --remove-label merge-rescue`);
+      expect(edit).not.toContain("merge-handoff");
+      expect(gh.released).toEqual([12]);
+    }
+  });
+
+  it("keeps the label for the doctor's red, so what the doctor does not clear goes back to its loop", () => {
+    const gh = rescue({ statusCheckRollup: RED });
+    expect(end(gh, "handoff").exit).toBe(0);
+    expect(gh.writes().flat()).not.toContain("merge-rescue");
+  });
+
+  it("refuses done on the head the queue gave back, unless the queue has it again", () => {
+    const gh = rescue({ comments: enqueued(HEAD) });
+    const refused = end(gh, "done");
+    expect(refused.exit).toBe(REFUSED_EXIT);
+    expect(refused.lines.join()).toContain("the merge queue already gave");
+    expect(gh.writes()).toEqual([]);
+    const back = rescue({ comments: enqueued(HEAD), labels: [`${LOOP}-wip`, "merge-handoff", "merge-rescue", "queued"].map((name) => ({ name })) });
+    expect(end(back, "done").exit).toBe(0);
+  });
+});
+
 describe("done — the green handover", () => {
   const comment = "green, ready for you to merge — buildkite/loggd passed.";
 
