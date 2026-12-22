@@ -1,11 +1,12 @@
 # Local Buildkite agent
 
-Fresnel's CI runs on Buildkite (pipeline
-[`felipe-aros/software-factory`](https://buildkite.com/felipe-aros/software-factory),
-steps in [`.buildkite/pipeline.yml`](../../.buildkite/pipeline.yml)) on an agent
-on the host of the live loops. The required check is
-`buildkite/software-factory`. `.github/workflows/ci.yml` runs the same commands,
-by hand only, for when this host is down.
+Fresnel's CI runs on GitHub Actions (`.github/workflows/ci.yml`, required check
+`test`). This agent and the Buildkite pipeline
+[`felipe-aros/software-factory`](https://buildkite.com/felipe-aros/software-factory)
+(steps in [`.buildkite/pipeline.yml`](../../.buildkite/pipeline.yml)) are the
+fallback. To go back to them: start the agent, turn the pipeline's GitHub
+builds on, and make `buildkite/software-factory` the required check in the `main`
+ruleset, `.mergify.yml` and `.ralph/config.json`.
 
 ## Install
 

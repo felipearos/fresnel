@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# The test step (.buildkite/pipeline.yml): typecheck, lint, then the tests.
+# CI's test step, for GitHub Actions (.github/workflows/ci.yml) and for the
+# Buildkite fallback (.buildkite/pipeline.yml): typecheck, lint, then the tests.
+# The host lock and the green-tree marks matter only on the Buildkite host; a
+# GitHub runner is new each time and finds neither.
 # main and the merge queue run the full suite, decided here and not by the
 # selector, so a change to the selector cannot narrow the gate that tests it.
 # Any other branch runs what ci/test-scope.ts says its change can reach.

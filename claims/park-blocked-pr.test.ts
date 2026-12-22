@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { PullRequest } from "../frontier/pull-requests";
 import { type BackoffState, STATE_RELATIVE_PATH } from "../loop/backoff";
-import { fixtureGitEnv } from "../test-support/test-git-env";
+import { FIXTURE_GIT_IDENTITY, fixtureGitEnv } from "../test-support/test-git-env";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { MAX_PARKED_PRS, type ParkBlockedDeps, parkBlockedPr } from "./park-blocked-pr";
 import type { IssueLive } from "./park-probe";
@@ -154,7 +154,7 @@ describe("the CLI over a real checkout", () => {
     roots.push(root);
     const work = join(root, "work");
     const bin = join(root, "bin");
-    const env = { ...process.env, ...fixtureGitEnv() } as NodeJS.ProcessEnv;
+    const env = { ...process.env, ...fixtureGitEnv(FIXTURE_GIT_IDENTITY) } as NodeJS.ProcessEnv;
     const git = (...args: string[]) => execFileSync("git", args, { cwd: work, env, encoding: "utf8" }).trim();
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(root, "origin.git")], { env });
     execFileSync("git", ["clone", "-q", join(root, "origin.git"), work], { env, stdio: "ignore" });

@@ -12,7 +12,7 @@
   "refuseFiles": [],
   "envCheck": [],
   "requiredChecks": [
-    "buildkite/software-factory"
+    "test"
   ],
   "mergeMethod": "mergify",
   "gates": {

@@ -33,6 +33,14 @@ export function stripGitLocationEnv(env: NodeJS.ProcessEnv = process.env): void 
   for (const name of GIT_LOCATION_ENV) delete env[name];
 }
 
+/** An identity for a fixture's commits: a CI runner has none of its own. */
+export const FIXTURE_GIT_IDENTITY = {
+  GIT_AUTHOR_NAME: "Fixture",
+  GIT_AUTHOR_EMAIL: "fixture@example.com",
+  GIT_COMMITTER_NAME: "Fixture",
+  GIT_COMMITTER_EMAIL: "fixture@example.com",
+};
+
 /**
  * A child environment with the repo-location variables removed, whatever the
  * test process happens to hold when it is called.

@@ -1,9 +1,8 @@
-# Required check `buildkite/software-factory`. Runs on the `software-factory`
-# queue, served by the agent in ops/buildkite (a systemd user service) on the
-# host of the live loops.
-#
-# The commands mirror .github/workflows/ci.yml, which stays as a manual-only
-# fallback and always runs the full suite. Change one, change the other.
+# Fallback. CI runs on GitHub Actions (.github/workflows/ci.yml, required check
+# `test`), which runs the same .buildkite/test.sh. This pipeline reports
+# `buildkite/software-factory`, and runs on the `software-factory` queue, served
+# by the agent in ops/buildkite (a systemd user service) on the host of the live
+# loops, when both are switched on.
 #
 # The repository is public. The pipeline must keep "Build pull requests from
 # third-party forked repositories" OFF in Buildkite's GitHub settings: a fork's
