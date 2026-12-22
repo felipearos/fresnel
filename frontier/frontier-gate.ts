@@ -731,6 +731,24 @@ interface Answer<T> {
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/**
+ * An in-process tracker read (Linear, Jira) held to the same limit as a command.
+ * It cannot be killed, only left behind: the poll goes on without its answer.
+ */
+export async function trackerRead<T>(read: () => Promise<T>, limits: Pick<ProbeLimits, "readMs">): Promise<Answer<T>> {
+  let timer: NodeJS.Timeout | undefined;
+  const cutOff = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`the tracker timed out after ${limits.readMs / 1000}s`)), limits.readMs);
+  });
+  try {
+    return { value: await Promise.race([read(), cutOff]), reason: null };
+  } catch (error) {
+    return { value: null, reason: failureReason(messageOf(error)) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** An entry of a `gh … list --json number,…` answer; anything else would throw where it is read. */
 const isNumbered = (entry: unknown): boolean =>
   typeof entry === "object" && entry !== null && typeof (entry as { number?: unknown }).number === "number";
@@ -986,8 +1004,8 @@ function notWork(verdict: Verdict, why: string): Verdict {
 /**
  * Claim the ticket the dry run offered. Never throws: `runProbe` does not,
  * and a failed run is `claimVerdict`'s undetermined wait. A run cut off after it
- * labelled the ticket loses nothing: the next poll's claim list names it as this
- * loop's own.
+ * labelled the ticket loses nothing: the session the dry run's verdict spawns,
+ * or the next poll, finds the label as this loop's own claim.
  */
 export async function claimFrontier(
   context: ClaimContext,
@@ -1069,12 +1087,10 @@ async function probeOpenClaims(loop: LoopName, limits: ProbeLimits): Promise<Ans
   const tracker = probeTracker();
   if (tracker === null) return trackerGone();
   if (tracker !== "github") {
-    try {
+    return trackerRead(async () => {
       const issues = await tracker.withLabel(`${loop}-wip`, { state: "open", limit: ISSUE_LIMIT });
-      return { value: issues.map(({ number }) => ({ number })), reason: null };
-    } catch (error) {
-      return { value: null, reason: failureReason(messageOf(error)) };
-    }
+      return issues.map(({ number }) => ({ number }));
+    }, limits);
   }
   return ghList<ClaimedIssue>(
     ["issue", "list", "--state", "open", "--limit", String(ISSUE_LIMIT), "--label", `${loop}-wip`, "--json", "number"],
@@ -1168,20 +1184,19 @@ async function probeOpenIssues(limits: ProbeLimits): Promise<Answer<OpenIssue[]>
   const tracker = probeTracker();
   if (tracker === null) return trackerGone();
   if (tracker !== "github") {
-    try {
-      // Labels and assignees too (#810): `closableParent` skips a parent some
-      // loop holds, so the gate never reports closure work the frontier refuses.
-      const open = (await tracker.openIssues()).issues.map(({ number, body, parent, labels, assignees }) => ({
-        number,
-        body,
-        parent,
-        labels: Array.isArray(labels) ? labels : [],
-        assignees: Array.isArray(assignees) ? assignees : [],
-      }));
-      return { value: open, reason: null };
-    } catch (error) {
-      return { value: null, reason: failureReason(messageOf(error)) };
-    }
+    // Labels and assignees too (#810): `closableParent` skips a parent some
+    // loop holds, so the gate never reports closure work the frontier refuses.
+    return trackerRead(
+      async () =>
+        (await tracker.openIssues()).issues.map(({ number, body, parent, labels, assignees }) => ({
+          number,
+          body,
+          parent,
+          labels: Array.isArray(labels) ? labels : [],
+          assignees: Array.isArray(assignees) ? assignees : [],
+        })),
+      limits,
+    );
   }
   const { value, reason } = await ghList<GhOpenIssue>(
     ["issue", "list", "--state", "open", "--limit", String(ISSUE_LIMIT), "--json", "number,body,labels,assignees"],
@@ -1464,18 +1479,30 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
     }
   };
 
+  /** The dry run's verdict replaces an unread claim's, so this line is the only trace of why it failed. */
+  const logUnreadClaim = (verdict: Verdict): void => {
+    deps.log(`${GATE_NAME}: ${verdict.why}; the session claims instead.`);
+  };
+
+  const answered = (verdict: Verdict): PollAnswer =>
+    verdict.work
+      ? { kind: "work", case: verdict.why, fields: verdict.fields }
+      : { kind: "idle", reason: verdict.why };
+
   const once = async (): Promise<PollAnswer> => {
     await beforePoll();
     const probed = await deps.probe();
-    let verdict = deps.claiming && probed.claim !== null ? await deps.claim(probed.claim) : probed.verdict;
+    if (!deps.claiming || probed.claim === null) return answered(probed.verdict);
+    const verdict = await deps.claim(probed.claim);
     // A claim run that could not answer (the claim lock busy, a throttle, bad
     // output) is not "nothing to do": `--once`'s exit 1 stops an ungated run as
     // completed. Fall back to the dry run's verdict and let the session claim,
     // as it did before #5. Only a lost race is a definite no.
-    if (!verdict.work && "undetermined" in verdict && verdict.undetermined) verdict = probed.verdict;
-    return verdict.work
-      ? { kind: "work", case: verdict.why, fields: verdict.fields }
-      : { kind: "idle", reason: verdict.why };
+    if (!verdict.work && "undetermined" in verdict && verdict.undetermined) {
+      logUnreadClaim(verdict);
+      return answered(probed.verdict);
+    }
+    return answered(verdict);
   };
 
   const blocking = async (context: PollContext): Promise<PollAnswer> => {
@@ -1523,8 +1550,10 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
         // though — neither says whether a held subject went away.
         const undetermined = "undetermined" in polled && polled.undetermined;
         const throttled = "rateLimited" in polled && polled.rateLimited === true;
-        if (undetermined && !throttled) polled = probed;
-        else decision = "wait";
+        if (undetermined && !throttled) {
+          logUnreadClaim(polled);
+          polled = probed;
+        } else decision = "wait";
       }
     }
     // The fields of the verdict whose `why` is reported: the claim's, or the

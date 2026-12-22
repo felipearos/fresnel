@@ -3149,14 +3149,15 @@ Any other failed read ends the gate's waiting line with its reason (#633), for
 example `neither probe could be read: error connecting to api.github.com`: the
 last useful line `gh` printed, or the `error` the frontier's JSON carries. It is
 one line of at most 240 characters with secrets redacted, and when both probes
-failed only the pull request list's reason is shown. Every command the gate runs
-has a time limit (`loop/probe-run.ts`), since Stop and Pause wait for a poll to
-end: 60 seconds for `gh` and `git`, two minutes to re-lease a claim, and for the
-frontier's own runs the rate-limit budget above plus the minute they may wait for
-the claim lock plus five minutes. A read that reaches its limit counts as one
-that could not be read (`gh timed out after 60s`). A claim run cut off after it
-took the ticket leaves `<loop>-wip` on it, and the next poll resumes it as this
-loop's own claim.
+failed one reason is shown, the pull request list's first. Every read has a time
+limit (`loop/probe-run.ts`), since Stop and Pause wait for a poll to end: 60
+seconds for `gh`, `git` and a Linear or Jira read, two minutes to re-lease a
+claim, and for the frontier's own runs the rate-limit budget above plus the
+minute they may wait for the claim lock plus five minutes. A read that reaches
+its limit counts as one that could not be read (`gh timed out after 60s`). When
+the claim run itself fails, the gate logs why and the session claims instead; if
+the run was cut off after it took the ticket, that session finds `<loop>-wip` on
+it and resumes it as this loop's own claim.
 
 The closed issues (the census that resolves a parent spec's children and
 whether a blocker is closed) are cached in

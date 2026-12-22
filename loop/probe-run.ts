@@ -57,9 +57,12 @@ function bound(line: string): string {
 /** The text without its secrets, or null when that cannot be promised. */
 function redacted(text: string, redactor?: Redactor): string | null {
   try {
-    if (redactor) return redactor(text);
+    // Colour goes first: a code before a token hides its word boundary from the
+    // pattern, and one inside it would be stripped later, rejoining the token.
+    const plain = stripAnsi(text);
+    if (redactor) return redactor(plain);
     // With no patterns loaded the redactor returns the text as it came.
-    return hasPatterns(loadSignalConfig()) ? buildRedactor()(text) : null;
+    return hasPatterns(loadSignalConfig()) ? buildRedactor()(plain) : null;
   } catch {
     return null;
   }
@@ -71,7 +74,7 @@ export function usefulLine(stderr: string): string | null {
   return lines.filter((line) => !NOISE.some((noise) => noise.test(line))).at(-1) ?? lines[0] ?? null;
 }
 
-/** `text` as one log line. Redacted before anything else: a cut token no longer matches its pattern. */
+/** `text` as one log line. Redacted before it is cut: a cut token no longer matches its pattern. */
 export function failureReason(text: string, redactor?: Redactor): string {
   const safe = redacted(text, redactor);
   return safe === null ? UNREDACTABLE : bound(oneLine(safe));

@@ -44,6 +44,7 @@ import {
   liveClaims,
   rateLimitMaxSeconds,
   rateLimitWaitSeconds,
+  trackerRead,
   parsePick,
   parseRecovery,
   probeLimits,
@@ -808,6 +809,16 @@ describe('the reason an unreadable probe carries (#633)', () => {
     expect(claimVerdict({ pick: null, rateLimit: null }, context).why).toBe(
       'the frontier could not be read (claim run for #601)',
     );
+  });
+
+  it('gives up on a tracker read that never answers, and names one that fails', async () => {
+    expect(await trackerRead(() => new Promise(() => {}), { readMs: 50 })).toEqual({
+      value: null,
+      reason: 'the tracker timed out after 0.05s',
+    });
+    const refused = await trackerRead(() => Promise.reject(new Error('Linear answered 502')), { readMs: 60_000 });
+    expect(refused).toEqual({ value: null, reason: 'Linear answered 502' });
+    expect(await trackerRead(async () => [1], { readMs: 60_000 })).toEqual({ value: [1], reason: null });
   });
 
   it('lets a frontier run wait out its rate-limit budget and the claim lock', () => {
@@ -2135,7 +2146,7 @@ describe('the gate as a process, saying why a probe could not be read (#633)', (
       FAKE_FRONTIER_STATUS: '1',
     });
     const lines = run.stdout.split('\n').filter(Boolean);
-    expect(lines).toHaveLength(1);
+    expect(lines, run.stdout).toHaveLength(1);
     expect(lines[0]).toMatch(/the frontier could not be read: first x+/);
     expect(lines[0]).toMatch(/at the end$/);
     expect(lines[0]!.length).toBeLessThan(400);
@@ -2170,8 +2181,8 @@ describe('the gate as a process, saying why a probe could not be read (#633)', (
 
   it('reports a hung gh as timed out', () => {
     // Seconds, not milliseconds: the reads that do answer share this limit, and the host may be loaded.
-    const verdict = evaluate("probe('coder', { readMs: 3000, frontierMs: 60000 })", { FAKE_PRS_HANG: '1' });
-    expect(verdict).toMatchObject({ work: false, why: 'open PRs could not be read: gh timed out after 3s' });
+    const verdict = evaluate("probe('coder', { readMs: 8000, frontierMs: 60000 })", { FAKE_PRS_HANG: '1' });
+    expect(verdict).toMatchObject({ work: false, why: 'open PRs could not be read: gh timed out after 8s' });
   });
 
   it('reports a hung frontier as timed out', () => {
@@ -2188,13 +2199,13 @@ describe('the gate as a process, saying why a probe could not be read (#633)', (
       offered: 601,
     }`;
     // The label is written before the hang, so the limit leaves a loaded host time to get there.
-    const cut = evaluate(`claimFrontier(${context}, { readMs: 60000, frontierMs: 3000 })`, {
+    const cut = evaluate(`claimFrontier(${context}, { readMs: 60000, frontierMs: 8000 })`, {
       FAKE_CLAIM_HANG: '[{"number":601}]',
       FAKE_LABELLED_FILE: labelled,
     });
     expect(cut).toMatchObject({
       work: false,
-      why: 'the frontier could not be read: bun timed out after 3s (claim run for #601)',
+      why: 'the frontier could not be read: bun timed out after 8s (claim run for #601)',
     });
 
     const next = runGate(['--once', '--claim'], { FAKE_CLAIMS_JSON: readFileSync(labelled, 'utf8') });

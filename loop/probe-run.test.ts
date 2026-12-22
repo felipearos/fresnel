@@ -16,6 +16,8 @@ subprocessSuite("bash scripts that fail, hang and ignore signals");
 // Joined here so no scanner reads the source as a leaked token.
 const TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8";
 const PLENTY = 20_000;
+/** A limit meant to be reached, after the script has set itself up on a loaded host. */
+const REACHED = 5000;
 
 let dir: string;
 let pids: string[];
@@ -46,8 +48,10 @@ const pidFile = (name: string): string => {
 };
 
 const isGone = (file: string): boolean => {
+  // Read outside the try: a script that never wrote its pid proves nothing.
+  const pid = Number(readFileSync(file, "utf8"));
   try {
-    process.kill(Number(readFileSync(file, "utf8")), 0);
+    process.kill(pid, 0);
     return false;
   } catch {
     return true;
@@ -82,10 +86,10 @@ describe("runProbe", () => {
 
   it("names the command and the bound when it times out, and keeps what was read", async () => {
     const run = await runProbe("/bin/bash", ["-c", "echo partial; echo 'some warning' >&2; exec sleep 60"], {
-      timeoutMs: 1000,
+      timeoutMs: REACHED,
       graceMs: PLENTY,
     });
-    expect(run).toEqual({ ok: false, stdout: "partial\n", reason: "bash timed out after 1s" });
+    expect(run).toEqual({ ok: false, stdout: "partial\n", reason: "bash timed out after 5s" });
   });
 
   it("does not call a timed-out command answered because it exits 0 on SIGTERM", async () => {
@@ -97,22 +101,22 @@ describe("runProbe", () => {
     const child = pidFile("child");
     const started = Date.now();
     const run = await runProbe("bash", ["-c", `trap '' TERM; echo $$ > ${child}; while :; do sleep 0.05; done`], {
-      timeoutMs: 1000,
+      timeoutMs: REACHED,
       graceMs: 200,
     });
-    expect(run).toMatchObject({ ok: false, reason: "bash timed out after 1s" });
+    expect(run).toMatchObject({ ok: false, reason: "bash timed out after 5s" });
     // Timers may fire a millisecond early against the wall clock.
-    expect(Date.now() - started).toBeGreaterThanOrEqual(1190);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(REACHED + 190);
     await vi.waitFor(() => expect(isGone(child)).toBe(true), PLENTY);
   });
 
   it("settles while a grandchild still holds the pipes", async () => {
     const grandchild = pidFile("grandchild");
     const run = await runProbe("bash", ["-c", `sleep 300 & echo $! > ${grandchild}; echo partial`], {
-      timeoutMs: 1000,
+      timeoutMs: REACHED,
       graceMs: 100,
     });
-    expect(run).toEqual({ ok: false, stdout: "partial\n", reason: "bash timed out after 1s" });
+    expect(run).toEqual({ ok: false, stdout: "partial\n", reason: "bash timed out after 5s" });
     expect(isGone(grandchild)).toBe(false);
   });
 
@@ -173,6 +177,13 @@ describe("failureReason", () => {
     const reason = failureReason(`${"x".repeat(59)} ${TOKEN} ${"y ".repeat(300)}`);
     expect(reason).not.toContain("ghp_");
     expect(reason).toContain(" … ");
+  });
+
+  it("redacts a token that colour touches or splits", () => {
+    const split = `${TOKEN.slice(0, 12)}\x1b[0m${TOKEN.slice(12)}`;
+    for (const shown of [TOKEN, split]) {
+      expect(failureReason(`bad \x1b[31m${shown}\x1b[0m end`)).toBe("bad [redacted:github-token] end");
+    }
   });
 
   it("never prints the text when the redactor throws", () => {
