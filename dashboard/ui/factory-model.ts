@@ -82,12 +82,21 @@ export interface Floor {
 }
 
 /**
- * One project's read: its overview, or null while it loads or when it failed,
- * and its full frontier (#67), which the overview leaves the tree and the PRs
- * out of: null until that read lands, drawn as a project with no frontier.
+ * How a project's overview read stands. `read` is any overview in hand, one
+ * kept from before a failed poll included; `failed` is a project that never
+ * answered, with the reason, so it is not drawn as one still loading (#638).
+ */
+export type ReadOutcome = { state: "loading" } | { state: "read" } | { state: "failed"; message: string };
+
+/**
+ * One project's read: its overview, null when the page holds none (`outcome`
+ * says whether it is still loading or failed), and its full frontier (#67),
+ * which the overview leaves the tree and the PRs out of: null until that read
+ * lands, drawn as a project with no frontier.
  */
 export interface ProjectRead {
   id: string;
+  outcome: ReadOutcome;
   dashboard: DashboardOverview | null;
   frontier: FrontierRead | null;
 }

@@ -122,9 +122,9 @@ const fullDashboard = (loops: DashboardLoop[], view: FrontierView = frontier(), 
  * A project's read as the floor holds it (#67): the overview `GET /api/loops`
  * answers, beside the full frontier `GET /api/frontier` answers.
  */
-const snapshot = (loops: DashboardLoop[], view: FrontierView = frontier(), prs: PullStatusView[] = []): Pick<ProjectRead, "dashboard" | "frontier"> => {
+const snapshot = (loops: DashboardLoop[], view: FrontierView = frontier(), prs: PullStatusView[] = []): Omit<ProjectRead, "id"> => {
   const full = fullDashboard(loops, view, prs);
-  return { dashboard: overviewOf(full), frontier: full.frontier };
+  return { outcome: { state: "read" }, dashboard: overviewOf(full), frontier: full.frontier };
 };
 
 const roots = (...nodes: FrontierTreeNode[]): FrontierView["tree"] => [
@@ -167,11 +167,18 @@ describe("the projects", () => {
         { id: "quiet", ...snapshot([loop("ralph", "coder", idle)]) },
         { id: "busy", ...snapshot([loop("ralph", "coder", { issue: 1 }), loop("rita", "coder", dead)], frontier({ inFlight: [inFlight(1, "ralph")], tree: roots(node(1, "in-flight"), node(2, "ready")) })) },
         { id: "gone", ...snapshot([loop("ralph", "coder", dead)]) },
-        { id: "slow", dashboard: null, frontier: null },
+        { id: "slow", outcome: { state: "loading" }, dashboard: null, frontier: null },
+        { id: "refused", outcome: { state: "failed", message: "HTTP 500" }, dashboard: null, frontier: null },
       ],
       NOW,
     );
-    expect(live.map((project) => project.id)).toEqual(["busy", "quiet", "slow"]);
+    expect(live.map((project) => project.id)).toEqual(["busy", "quiet", "refused", "slow"]);
+    expect(live.map((project) => project.outcome)).toEqual([
+      { state: "read" },
+      { state: "read" },
+      { state: "failed", message: "HTTP 500" },
+      { state: "loading" },
+    ]);
     expect(dormant.map((project) => project.id)).toEqual(["gone"]);
     expect(live[0]).toMatchObject({ busy: 1, states: { working: 1, down: 1 }, tickets: { working: 1, queued: 1 } });
     expect(live[0]!.agents.map((agent) => agent.loop)).toEqual(["ralph", "rita"]);
@@ -538,7 +545,7 @@ describe("a chip's trail", () => {
     const view = frontier({ inFlight: [inFlight(42, null)], tree: roots(node(42, "in-flight"), node(43, "ready")) });
     const full = fullDashboard([], view);
     full.frontier = { ...full.frontier!, trails: [{ issue: 42, claimedAt: null, iterations: [], waits: [red("2026-12-03T15:00:00.000Z")], bounces: 1 }] };
-    const [row] = pipeline([{ id: "acme", dashboard: overviewOf(full), frontier: full.frontier }], NOW_MS);
+    const [row] = pipeline([{ id: "acme", outcome: { state: "read" }, dashboard: overviewOf(full), frontier: full.frontier }], NOW_MS);
     expect(row!.columns.coding[0]!.trail).toMatchObject({ bounces: 1 });
     expect(row!.columns.queued[0]!.trail).toBeNull();
     // The overview never carries the trails: only the floor's full frontier read does.

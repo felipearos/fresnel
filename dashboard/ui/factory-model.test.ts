@@ -95,9 +95,9 @@ const fullDashboard = (loops: DashboardLoop[], view: FrontierView, prs: PullStat
  * A project's read as the floor holds it (#67): the overview `GET /api/loops`
  * answers, beside the full frontier `GET /api/frontier` answers.
  */
-const snapshot = (loops: DashboardLoop[], view: FrontierView, prs: PullStatusView[] = []): Pick<ProjectRead, "dashboard" | "frontier"> => {
+const snapshot = (loops: DashboardLoop[], view: FrontierView, prs: PullStatusView[] = []): Omit<ProjectRead, "id"> => {
   const full = fullDashboard(loops, view, prs);
-  return { dashboard: overviewOf(full), frontier: full.frontier };
+  return { outcome: { state: "read" }, dashboard: overviewOf(full), frontier: full.frontier };
 };
 
 const roots = (...nodes: FrontierTreeNode[]): FrontierView["tree"] => [
@@ -184,7 +184,7 @@ describe("the factory floor", () => {
           id: "factory",
           ...snapshot([loop("medic", "pr-medic", { issue: 12 })], frontier()),
         },
-        { id: "down", dashboard: null, frontier: null },
+        { id: "down", outcome: { state: "failed", message: "HTTP 500" }, dashboard: null, frontier: null },
       ],
       NOW,
     );
@@ -196,7 +196,7 @@ describe("the factory floor", () => {
   });
 
   it("is empty with no agents and no work", () => {
-    expect(factoryFloor([{ id: "loggd", dashboard: null, frontier: null }], NOW)).toEqual({
+    expect(factoryFloor([{ id: "loggd", outcome: { state: "loading" }, dashboard: null, frontier: null }], NOW)).toEqual({
       lanes: [],
       tasks: 0,
       active: 0,
