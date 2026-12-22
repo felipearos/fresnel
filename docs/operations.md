@@ -3688,7 +3688,9 @@ another loop's label; its conditions are above.
 
 The tool is the one place the rules live:
 
-- **Validate.** A label must exist and be in the role's set; no loop's claim
+- **Validate.** A label must exist and be in the role's set (when the
+  repository's labels cannot be read, the tool says so and exits 1, or 75 when
+  GitHub throttled the read, with nothing written); no loop's claim
   triple but this one's, and never `queued`, `dequeued`, `ready-to-merge` or
   `priority:urgent`. A claimed issue takes only a `## Staffing group` edit. A
   `close` carries evidence — `done-in` with a file or test per acceptance
@@ -3851,7 +3853,10 @@ nothing and reports success. The exception is a label in `roles/roles.ts`'s
 `CREATED_LABELS` (`migration-applied`, the verifier's five and the sentinel's `ready-for-human`, which a triager's preflight now creates too): a label a release declares
 would otherwise refuse every loop's next start, so preflight creates it with
 `gh label create`, and denies it only if the token may not create labels (a
-network failure reads as unavailable). On Linear or Jira the tracker's
+network failure reads as unavailable). Preflight reads up to 1000 labels
+(`REPOSITORY_LABEL_LIMIT` in `tracker/github.ts`, the limit every engine label
+read uses). When that many came back and a wanted one is not among them, the
+list may be cut short, so the check is unavailable rather than denied. On Linear or Jira the tracker's
 `ensureLabels` creates the labels a loop needs.
 `bun ~/ralph/loop/preflight.ts --labels` prints the whole set for this loop, one per
 line, which is what the Add-agent flow creates from

@@ -42,7 +42,7 @@ writeFileSync(
     // A census and a label list the case may supply, so one script serves both
     // the refusal tests (an empty backlog) and the rescue walk-through.
     '  "api graphql") if [ -f "$FAKE_DIR/census.json" ]; then cat "$FAKE_DIR/census.json"; else echo \'{"data":{"repository":{"issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}\'; fi ;;',
-    '  "label list") if [ -f "$FAKE_DIR/labels.json" ]; then cat "$FAKE_DIR/labels.json"; else echo \'[]\'; fi ;;',
+    '  "label list") if [ -f "$FAKE_DIR/labels.error" ]; then cat "$FAKE_DIR/labels.error" >&2; exit 1; elif [ -f "$FAKE_DIR/labels.json" ]; then cat "$FAKE_DIR/labels.json"; else echo \'[]\'; fi ;;',
     '  "issue comment") echo "https://github.com/o/r/issues/12#issuecomment-1" ;;',
     // The rescue rules read a ticket's comments in FULL, past the census tail.
     '  "issue view") case "$*" in',
@@ -81,6 +81,10 @@ function runCli(
   world: {
     census?: unknown;
     labels?: string[];
+    /** What `gh label list` prints verbatim, in place of `labels`. */
+    labelsOutput?: string;
+    /** What `gh label list` fails with. */
+    labelsError?: string;
     /** What `gh issue view --json comments` answers; the rescue cap reads it. */
     comments?: { body: string; createdAt: string }[];
     env?: Record<string, string>;
@@ -109,6 +113,8 @@ function runCli(
   if (world.labels !== undefined) {
     writeFileSync(join(dir, "labels.json"), JSON.stringify(world.labels.map((name) => ({ name }))));
   }
+  if (world.labelsOutput !== undefined) writeFileSync(join(dir, "labels.json"), world.labelsOutput);
+  if (world.labelsError !== undefined) writeFileSync(join(dir, "labels.error"), world.labelsError);
   if (world.comments !== undefined) {
     writeFileSync(join(dir, "comments.json"), JSON.stringify({ comments: world.comments }));
   }
@@ -385,6 +391,33 @@ describe("the CLI refuses before it writes", () => {
     expect(result.gh).toEqual([]);
   });
 
+  it.each([
+    { read: "failed", world: { labelsError: "HTTP 502: Bad Gateway" }, reason: "HTTP 502", outcome: "failed", exit: EXIT.failed },
+    { read: "unparsable", world: { labelsOutput: "<html>" }, reason: "not a list of labels", outcome: "failed", exit: EXIT.failed },
+    { read: "mis-shaped", world: { labelsOutput: '[{"id":1}]' }, reason: "not a list of labels", outcome: "failed", exit: EXIT.failed },
+    {
+      read: "rate-limited",
+      world: { labelsError: "HTTP 403: You have exceeded a secondary rate limit" },
+      reason: "secondary rate limit",
+      outcome: "rate-limited",
+      exit: EXIT.rateLimited,
+    },
+  ])("stops on a $read label read, blaming the read and not the plan (#636)", ({ world, reason, outcome, exit }) => {
+    const human = runCli(validShape, [], world);
+    expect(human.status).toBe(exit);
+    expect(human.stderr).toContain("the repository's labels could not be read, nothing written");
+    expect(human.stderr).toContain(reason);
+    expect(human.stderr).not.toContain("does not exist");
+    expect(human.gh.filter((call) => WRITE.test(call))).toEqual([]);
+
+    const json = runCli(validShape, ["--json"], world);
+    expect(json.status).toBe(exit);
+    const body = JSON.parse(json.stdout) as { outcome: string; writes: number; refusals: string[]; problem: string };
+    expect(body).toMatchObject({ outcome, writes: 0, refusals: [] });
+    expect(body.problem).toContain("the repository's labels could not be read");
+    expect(body.problem).toContain(reason);
+  });
+
   it("prints the refusal as JSON when asked", () => {
     const result = runCli("{not json", ["--json"]);
     const report = JSON.parse(result.stdout) as { outcome: string; writes: number; refusals: string[] };
@@ -528,6 +561,13 @@ describe("the CLI applies a rescue, in order", () => {
     expect(posted).toContain(
       `body=${triageBodyHash(BODY.replace("- [ ] It works somehow.\n", "- [ ] The retry backs off and gives up after three attempts.\n"))}`,
     );
+  });
+
+  it("refuses a label a good read does not carry, with zero writes (#636)", () => {
+    const result = runCli(rescuePlan, [], { ...world(), labels: LABELS.filter((name) => name !== "rafa-blocked") });
+    expect(result.status).toBe(EXIT.refused);
+    expect(result.stderr).toContain('"rafa-blocked" does not exist in this repository');
+    expect(result.gh.filter((call) => WRITE.test(call))).toEqual([]);
   });
 
   it("refuses a plan whose only write is the unblock, with zero writes — AC 2", () => {

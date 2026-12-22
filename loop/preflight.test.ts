@@ -71,6 +71,7 @@ import { jiraClient } from "../clerk/jira";
 import { CREATED_LABELS, PREFLIGHT_CHECKS, ROLE_DESCRIPTORS, TRIAGE_LABELS, without, type PreflightCheck } from "../roles/roles";
 import type { LoopName } from "../frontier/next-tasks";
 import { subprocessSuite } from "../test-support/test-timeouts";
+import { REPOSITORY_LABEL_LIMIT } from "../tracker/github";
 import { keyedTriagerLabels } from "../triage/intake";
 
 subprocessSuite("runs preflight through bash and bun");
@@ -153,6 +154,17 @@ function fakes(options: { omit?: string[] } = {}): Fakes {
     '  [ -n "${FAKE_GH_NOISE:-}" ] && printf \'%s\\n\' "$FAKE_GH_NOISE" >&2',
     '  [ -n "${FAKE_GH_LABEL_ERROR:-}" ] && { printf \'%s\\n\' "$FAKE_GH_LABEL_ERROR" >&2; exit 1; }',
     '  if [ -n "${FAKE_GH_LABELS:-}" ]; then printf \'%s\\n\' "$FAKE_GH_LABELS"; exit 0; fi',
+    // One name per line, cut at `--limit` as the real `gh` cuts it. A file,
+    // since a thousand labels crowd the kernel's cap on one env string.
+    '  if [ -n "${FAKE_GH_LABEL_NAMES_FILE:-}" ]; then',
+    "    limit=30",
+    '    while [ $# -gt 0 ]; do [ "$1" = "--limit" ] && limit=$2; shift; done',
+    "    count=0; comma=; printf '['",
+    '    while [ "$count" -lt "$limit" ] && IFS= read -r line; do',
+    "      printf '%s{\"name\":\"%s\"}' \"$comma\" \"$line\"; comma=,; count=$((count + 1))",
+    '    done < "$FAKE_GH_LABEL_NAMES_FILE"',
+    "    printf ']\\n'; exit 0",
+    "  fi",
     // `read`, not `cat`: PATH is fakes-only, so every external command a fake
     // reaches for is one more thing that can fail as a preflight bug.
     `  while IFS= read -r line; do printf '%s\\n' "$line"; done < ${JSON.stringify(labelsFile)}`,
@@ -205,6 +217,16 @@ const LOGIN_REQUEST = "gh api graphql --silent -f query={rateLimit{remaining}}";
 
 /** A repository whose labels this token may read but not create. */
 const CREATE_REFUSED = { FAKE_GH_LABEL_CREATE_ERROR: "HTTP 403: Resource not accessible by integration" };
+
+/** A repository of `total` labels, oldest first, whose newest are `newest`. */
+function manyLabels(total: number, newest: string[]): { FAKE_GH_LABEL_NAMES_FILE: string } {
+  const root = mkdtempSync(join(tmpdir(), "loggd-preflight-labels-"));
+  scratchRoots.push(root);
+  const file = join(root, "names");
+  const older = Array.from({ length: total - newest.length }, (_, at) => `area-${at}`);
+  writeFileSync(file, `${[...older, ...newest].join("\n")}\n`);
+  return { FAKE_GH_LABEL_NAMES_FILE: file };
+}
 
 interface Ran {
   status: number;
@@ -589,6 +611,40 @@ describe("the preflight end to end", () => {
     expect(labels.status).toBe("denied");
     expect(labels.remedy).toBe("gh label create rafa-wip && gh label create rafa-blocked && gh label create rafa-done");
     expect(fake.calls().filter((call) => call.startsWith("gh label create")).map((call) => call.split(" ")[3])).toEqual(["migration-applied"]);
+  });
+
+  it("finds the loop's labels past the first 200 of a repository (#636)", () => {
+    const run = runPreflight(fakes(), {
+      RALPH_LOOP_NAME: "rafa",
+      ...manyLabels(250, ["migration-applied", ...requiredLabels("rafa")]),
+    });
+
+    expect(check(run, "loop-labels")!.outcome).toEqual({ status: "ok", detail: "rafa-wip rafa-blocked rafa-done migration-applied" });
+  });
+
+  it("waits, rather than refuses, when a full page of labels lacks a wanted one (#636)", () => {
+    const run = runPreflight(fakes(), {
+      RALPH_LOOP_NAME: "rafa",
+      ...manyLabels(REPOSITORY_LABEL_LIMIT, ["migration-applied", "rafa-wip", "rafa-blocked"]),
+    });
+
+    const labels = check(run, "loop-labels")!.outcome as { status: string; why: string };
+    expect(labels.status).toBe("unavailable");
+    expect(labels.why).toContain("rafa-done");
+    expect(labels.why).toContain(String(REPOSITORY_LABEL_LIMIT));
+  });
+
+  it("still refuses a label missing from a page the limit did not cut (#636)", () => {
+    const run = runPreflight(fakes(), {
+      RALPH_LOOP_NAME: "rafa",
+      ...manyLabels(250, ["migration-applied", "rafa-wip", "rafa-blocked"]),
+    });
+
+    expect(check(run, "loop-labels")!.outcome).toEqual({
+      status: "denied",
+      why: "the repository has no rafa-done label, so this loop could claim nothing",
+      remedy: "gh label create rafa-done",
+    });
   });
 
   it("refuses an unauthenticated GitHub CLI, without asking the network", () => {

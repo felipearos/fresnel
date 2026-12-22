@@ -80,6 +80,7 @@ import { RALPH_HOME, projectRoot } from "./paths";
 import { clerkConfigWarnings, clerkJira, clerkRules, loadProjectConfig, verifierRules, triageRules, type ProjectConfig } from "./project-config";
 import { javPath, readJav, type JavRoster } from "../models/jav";
 import { currentProjectId } from "./project-id";
+import { REPOSITORY_LABEL_LIMIT } from "../tracker/github";
 import { keyedProjectTracker, projectTrackerConfig } from "../tracker/project";
 import { keyedTriagerLabels, type AppLabels } from "../triage/intake";
 import { TrackerUnavailableError, type Tracker } from "../tracker/types";
@@ -100,9 +101,6 @@ import {
 
 /** How long any one probe may take. Small enough that the whole preflight is. */
 const DEFAULT_TIMEOUT_MS = 15_000;
-
-/** Generous: this repo has a few dozen labels and the check is one call. */
-const LABEL_LIMIT = 200;
 
 /**
  * What a check came back with.
@@ -773,7 +771,7 @@ async function checkLoopLabels(loop: LoopName | null, role: Role, roster: JavRos
     "label",
     "list",
     "--limit",
-    String(LABEL_LIMIT),
+    String(REPOSITORY_LABEL_LIMIT),
     "--json",
     "name",
   ]);
@@ -827,6 +825,18 @@ async function checkLoopLabels(loop: LoopName | null, role: Role, roster: JavRos
   }
   if (missing.length === 0) {
     return { name: "loop-labels", outcome: { status: "ok", detail: wanted.labels.join(" ") } };
+  }
+  // A full page may have cut the list short, so these labels may well exist:
+  // a denial would end the loop for good over labels the repository has.
+  // Counted on the list, since the Set folds names that differ only by case.
+  if (names.length >= REPOSITORY_LABEL_LIMIT) {
+    return {
+      name: "loop-labels",
+      outcome: {
+        status: "unavailable",
+        why: `${missing.join(", ")} not among the first ${REPOSITORY_LABEL_LIMIT} labels read, and the repository may have more`,
+      },
+    };
   }
   return {
     name: "loop-labels",
