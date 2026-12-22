@@ -27,6 +27,7 @@
 import type { IssueComment } from "../claims/block-reason";
 import { retryPolicy, withRateLimitRetry, type RateLimitSignal, type RetryBudget } from "../frontier/github-rate-limit";
 import type { TrackerStates } from "../loop/project-config";
+import { withRequestTimeout } from "./request-timeout";
 import {
   TrackerUnavailableError,
   wipLabelsOn,
@@ -59,9 +60,14 @@ export interface LinearTrackerOptions {
   apiKey: string;
   fetch?: typeof fetch;
   endpoint?: string;
+  /** How long one request may take, its body included; 30 seconds by default. */
+  timeoutMs?: number;
 }
 
-/** A Linear answer that was an error, with what Linear said. */
+/**
+ * A Linear answer that was an error, with what Linear said; or no answer
+ * within the time limit, which has no HTTP status: `status` 0, `code` "TIMEOUT".
+ */
 export class LinearError extends Error {
   constructor(
     message: string,
@@ -233,12 +239,19 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
   const ref = (number: number): string => `${key}-${number}`;
 
   const send = async <T>(query: string, variables: Record<string, unknown>): Promise<T> => {
-    const response = await doFetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: options.apiKey },
-      body: JSON.stringify({ query: oneLine(query), variables }),
-    });
-    const text = await response.text();
+    const { response, text } = await withRequestTimeout(
+      async (signal) => {
+        const response = await doFetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: options.apiKey },
+          body: JSON.stringify({ query: oneLine(query), variables }),
+          signal,
+        });
+        return { response, text: await response.text() };
+      },
+      (limitSeconds) => new LinearError(`Linear request was not answered within ${limitSeconds} seconds`, 0, "TIMEOUT"),
+      options.timeoutMs,
+    );
     let answer: GraphQlAnswer<T> = {};
     try {
       answer = JSON.parse(text) as GraphQlAnswer<T>;
@@ -376,12 +389,12 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
         if (current !== info && !current.labels.has(label)) current.labels.set(label, id);
         created.push(label);
       } catch (error) {
-        // A throttle, a refused key, an outage (HTTP 5xx) or a dropped
-        // connection says nothing about the label: reporting it as missing
+        // A throttle, a refused key, an outage (HTTP 5xx), a timeout (status 0)
+        // or a dropped connection says nothing about the label: reporting it as missing
         // would turn a retryable failure into a permanent one. Only an answer
         // Linear gave about the request itself is a refusal of the label.
         if (error instanceof TrackerUnavailableError || classifyLinearFailure(error) !== null) throw error;
-        if (!(error instanceof LinearError) || error.status >= 500) throw error;
+        if (!(error instanceof LinearError) || error.status === 0 || error.status >= 500) throw error;
         missing.push(label);
       }
     }

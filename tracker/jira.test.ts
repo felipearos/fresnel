@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { stallingServer } from "../test-support/stalling-server";
 import { adfToMarkdown, markdownToAdf } from "./adf";
 import { trackerContract, type Seed } from "./contract";
 import { classifyJiraFailure, createJiraTracker, JiraError } from "./jira";
@@ -362,6 +363,27 @@ describe("jira tracker", () => {
     expect(error).toBeInstanceOf(JiraError);
     expect(classifyJiraFailure(error)).toEqual({ kind: "quota", retryAfterSeconds: 17 });
     expect(classifyJiraFailure(new JiraError("Jira GET x failed (HTTP 404)", 404))).toBeNull();
+  });
+
+  it.each(["no answer", "half a body"] as const)("gives up on a request that gets %s, once and without the credential (#652)", async (stall) => {
+    const server = await stallingServer(stall);
+    try {
+      // The adapter only speaks https to its site; the origin is all this changes.
+      const local = ((url: string, init: RequestInit) => fetch(url.replace(`https://${SITE}`, server.origin), init)) as unknown as typeof fetch;
+      const tracker = jira(local, { email: "felipe@acme.test", apiToken: "jira_token_test", timeoutMs: 1_000 });
+      // A read, because a read is what a throttle would retry.
+      const error = await tracker.workflowStates!().catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(JiraError);
+      expect(error).toMatchObject({ message: "Jira GET /rest/api/3/project/OA/statuses was not answered within 1 seconds", status: 0 });
+      expect(classifyJiraFailure(error)).toBeNull();
+      for (const secret of ["felipe@acme.test", "jira_token_test", Buffer.from("felipe@acme.test:jira_token_test").toString("base64")]) {
+        expect(String(error)).not.toContain(secret);
+      }
+      await server.dropped;
+      expect(server.requests).toEqual(["GET /rest/api/3/project/OA/statuses"]);
+    } finally {
+      await server.close();
+    }
   });
 });
 

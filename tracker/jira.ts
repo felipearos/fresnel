@@ -25,6 +25,7 @@ import type { IssueComment } from "../claims/block-reason";
 import { retryPolicy, withRateLimitRetry, type RateLimitSignal, type RetryBudget } from "../frontier/github-rate-limit";
 import type { TrackerStates } from "../loop/project-config";
 import { adfToMarkdown, markdownToAdf } from "./adf";
+import { withRequestTimeout } from "./request-timeout";
 import {
   TrackerUnavailableError,
   wipLabelsOn,
@@ -56,9 +57,14 @@ export interface JiraTrackerOptions {
   email: string;
   apiToken: string;
   fetch?: typeof fetch;
+  /** How long one request may take, its body included; 30 seconds by default. */
+  timeoutMs?: number;
 }
 
-/** A Jira answer that was an error, with what Jira said. */
+/**
+ * A Jira answer that was an error, with what Jira said; or no answer within
+ * the time limit, which has no HTTP status: `status` 0.
+ */
 export class JiraError extends Error {
   constructor(
     message: string,
@@ -134,16 +140,23 @@ export function createJiraTracker(options: JiraTrackerOptions): Tracker {
   };
 
   const send = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
-    const response = await doFetch(`${base}${path}`, {
-      method,
-      headers: {
-        Authorization: auth,
-        Accept: "application/json",
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    const { response, text } = await withRequestTimeout(
+      async (signal) => {
+        const response = await doFetch(`${base}${path}`, {
+          method,
+          headers: {
+            Authorization: auth,
+            Accept: "application/json",
+            ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          signal,
+        });
+        return { response, text: await response.text() };
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const text = await response.text();
+      (limitSeconds) => new JiraError(`Jira ${method} ${path} was not answered within ${limitSeconds} seconds`, 0),
+      options.timeoutMs,
+    );
     if (response.status === 401) {
       throw new TrackerUnavailableError(`Jira refused the credential for ${options.site} (HTTP 401); reconnect the tracker from the dashboard`, "not-connected");
     }

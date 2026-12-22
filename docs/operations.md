@@ -297,6 +297,10 @@ unrelated GitHub issue. With `--criteria` it also prints the ticket's
 `## Acceptance criteria` section, every ticket reference in it quoted as code,
 so a criterion naming a sibling ticket neither closes nor fences it.
 
+**Time limit.** One request to Linear or Jira, its body included, may take 30
+seconds; then it fails with an error naming the tracker, and Add connector
+reports the tracker as unreachable (#652).
+
 **Roles.** Coder loops and the triager run on Linear or Jira. There the triager
 does the Slack intake only (#396): an open `slack-intake` report in scope with
 no outcome label is either rewritten into an agent brief and labelled

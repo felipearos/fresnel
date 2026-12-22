@@ -13,6 +13,7 @@
  * appears in no process listing and no log.
  */
 import { LINEAR_ENDPOINT } from "./linear";
+import { withRequestTimeout } from "./request-timeout";
 
 export type ConnectRequest =
   | { kind: "linear"; apiKey: string; team?: string }
@@ -71,7 +72,7 @@ const unreachable = (error: unknown): ConnectReport => ({
   message: `the tracker could not be reached: ${error instanceof Error ? error.message : String(error)}`,
 });
 
-async function connectLinear(request: Extract<ConnectRequest, { kind: "linear" }>, doFetch: typeof fetch): Promise<ConnectReport> {
+async function connectLinear(request: Extract<ConnectRequest, { kind: "linear" }>, doFetch: typeof fetch, timeoutMs?: number): Promise<ConnectReport> {
   const query = `query RalphConnect($team: String!, $named: Boolean!) {
     viewer { displayName organization { urlKey } }
     teams(first: 250) { nodes { key name } }
@@ -79,16 +80,30 @@ async function connectLinear(request: Extract<ConnectRequest, { kind: "linear" }
     issueLabels(first: 250, filter: { or: [{ team: { key: { eq: $team } } }, { team: { null: true } }] }) @include(if: $named) { nodes { name } }
   }`;
   let response: Response;
+  let body: unknown;
   try {
-    response = await doFetch(LINEAR_ENDPOINT, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: request.apiKey },
-      body: JSON.stringify({ query: query.replace(/\s+/g, " "), variables: { team: request.team ?? "", named: request.team !== undefined } }),
-    });
+    ({ response, body } = await withRequestTimeout(
+      async (signal) => {
+        const response = await doFetch(LINEAR_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: request.apiKey },
+          body: JSON.stringify({ query: query.replace(/\s+/g, " "), variables: { team: request.team ?? "", named: request.team !== undefined } }),
+          signal,
+        });
+        const body: unknown = await response.json().catch((error: unknown) => {
+          // A body that is not JSON is reported by its status below; one that never ended is not an answer.
+          if (signal.aborted) throw error;
+          return {};
+        });
+        return { response, body };
+      },
+      (limitSeconds) => new Error(`Linear request was not answered within ${limitSeconds} seconds`),
+      timeoutMs,
+    ));
   } catch (error) {
     return unreachable(error);
   }
-  const answer = (await response.json().catch(() => ({}))) as {
+  const answer = body as {
     data?: {
       viewer: { displayName: string; organization: { urlKey: string } };
       teams: { nodes: ConnectOption[] };
@@ -117,12 +132,17 @@ async function connectLinear(request: Extract<ConnectRequest, { kind: "linear" }
   return { ...report, states: team.states.nodes.map((state) => state.name), labels: (data.issueLabels?.nodes ?? []).map((label) => label.name) };
 }
 
-async function connectJira(request: Extract<ConnectRequest, { kind: "jira" }>, doFetch: typeof fetch): Promise<ConnectReport> {
+async function connectJira(request: Extract<ConnectRequest, { kind: "jira" }>, doFetch: typeof fetch, timeoutMs?: number): Promise<ConnectReport> {
   const auth = `Basic ${Buffer.from(`${request.email}:${request.apiToken}`).toString("base64")}`;
-  const get = async <T>(path: string): Promise<{ status: number; body: T | null }> => {
-    const response = await doFetch(`https://${request.site}${path}`, { method: "GET", headers: { Authorization: auth, Accept: "application/json" } });
-    return { status: response.status, body: response.ok ? ((await response.json()) as T) : null };
-  };
+  const get = <T>(path: string): Promise<{ status: number; body: T | null }> =>
+    withRequestTimeout(
+      async (signal) => {
+        const response = await doFetch(`https://${request.site}${path}`, { method: "GET", headers: { Authorization: auth, Accept: "application/json" }, signal });
+        return { status: response.status, body: response.ok ? ((await response.json()) as T) : null };
+      },
+      (limitSeconds) => new Error(`Jira GET ${path} was not answered within ${limitSeconds} seconds`),
+      timeoutMs,
+    );
   try {
     const me = await get<{ displayName: string }>("/rest/api/3/myself");
     if (me.status === 401 || me.status === 403) return { ok: false, reason: "refused", message: `Jira refused the credential for ${request.site}` };
@@ -144,6 +164,7 @@ async function connectJira(request: Extract<ConnectRequest, { kind: "jira" }>, d
   }
 }
 
-export function testConnection(request: ConnectRequest, doFetch: typeof fetch = fetch): Promise<ConnectReport> {
-  return request.kind === "linear" ? connectLinear(request, doFetch) : connectJira(request, doFetch);
+/** `timeoutMs` bounds each request, its body included; 30 seconds by default. */
+export function testConnection(request: ConnectRequest, doFetch: typeof fetch = fetch, timeoutMs?: number): Promise<ConnectReport> {
+  return request.kind === "linear" ? connectLinear(request, doFetch, timeoutMs) : connectJira(request, doFetch, timeoutMs);
 }

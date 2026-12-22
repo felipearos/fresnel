@@ -180,7 +180,7 @@ folder by what it does; tests sit beside their sources.
   drive `ralph.sh` against), `fake-gate-bin.ts` (fake `gh`, `bun` and `git`
   a frontier gate polls through in the gate contract suites);
   `census.ts` (a census out of one list of issues, for the frontier and triage
-  suites);
+  suites); `stalling-server.ts` (a local server that never finishes an answer);
   `fake-gh/` is the fake `gh`, `fixtures/` the mirrored project fixtures.
 - `tools/` — `docs-sync.ts` keeps the docs in step with the code: the Claude
   Code Stop hook in `.claude/settings.json` (reminds an interactive session
