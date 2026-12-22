@@ -433,6 +433,22 @@ describe("exec: loop actions", () => {
     expect(readFileSync(run!.logPath, "utf8")).toContain(reason);
   });
 
+  it("still reaches the other projects when one could not be listed", () => {
+    const { loop } = project();
+    const other = join(root, "acme-docs");
+    mkdirSync(other, { recursive: true });
+    const registry = JSON.parse(readFileSync(paths.projects, "utf8"));
+    writeFileSync(paths.projects, JSON.stringify([{ id: "acme-docs", path: other }, ...registry]));
+    const created = save(paths, spec({ project: null }));
+    brokenListing('if [[ "$*" == *acme-docs* ]]; then exit 128; fi');
+    const run = exec(paths, runNow(paths, created.id).id);
+    expect(run).toMatchObject({
+      status: "failed",
+      summary: "acme-docs: could not list the loops to stop: git worktree list exited 128",
+    });
+    expect(existsSync(join(loop, ".ralph", "control", "inbox"))).toBe(true);
+  });
+
   it("is done when the listing worked and holds no loop", () => {
     const { loop } = project();
     rmSync(join(loop, ".ralph"), { recursive: true });

@@ -5112,9 +5112,9 @@ one automation never runs twice at once. Creating an automation,
 changing its schedule, or resuming a paused one starts its schedule from that
 moment. A run whose `exec` died without an outcome is failed by the next tick,
 even when another process has its pid by then, as after a reboot.
-A loop action on a project whose worktrees git could not list (an error, or no
-answer in 15 seconds) is a failed run with git's reason, since nothing was sent
-to its loops.
+A start, stop, pause or resume on a project whose worktrees git could not list
+(an error, or no answer in 15 seconds) is a failed run with git's reason, since
+nothing was sent to its loops.
 
 Definitions live in `$XDG_CONFIG_HOME/ralph/automations.json`; the cursor, run
 records and per-run logs in `$XDG_STATE_HOME/ralph/automations/`. A record in
