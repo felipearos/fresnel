@@ -13,13 +13,9 @@ Lessons from running Ralph on its own repository (self-hosting). See
 - **Change:** put a read-only Buildkite token (read_builds, read_build_logs, read_artifacts) in the Software Factory project's secrets scope, so that the supervisor exports RALPH_BUILDKITE_READ_TOKEN for its loops.
 - **Verify:** from a Software Factory loop worktree, `bun $RALPH_HOME/ci-log.ts <a red build url>` prints the failed jobs instead of the no-token line.
 
-### fixture-mirror goes red on every branch when loggd's .ralph/config.json changes (2026-11-05)
-<!-- learning: loggd-fixture-mirror-drift -->
-- **Seen:** loggd#2909 (senti + a sentinel block, 2026-11-05 13:36Z) turned `fixture-mirror.test.ts` red, and the pre-push hook refused the #696 push. Again on 2026-12-22 06:47Z: loggd#5553 added `mergeHandoff`, and builds 1983 (#700) and 1984 (#701) went red on that test alone. Syncing the fixture by itself then breaks other suites (30 tests in November, 7 in December) that read it as a project without the new block.
-- **Workaround:** the `mergeHandoff` drift is fixed on main since PR #700 merged (2026-12-22 09:33Z): a branch still red on it rebases onto main. For a later drift, first look for an open PR that already synced the fixture and cherry-pick its commit. Otherwise run `bun fixtures/sync-fixtures.ts`, run the full suite, and make each suite that needs a block absent remove it itself. Never push with RALPH_SKIP_PRE_PUSH.
-- **Fix:** PR #700 ended the December drift. The next loggd config change will cause the same one: no issue yet.
-
 ## Fixed: kept for context
+
+
 
 
 
@@ -31,3 +27,4 @@ Lessons from running Ralph on its own repository (self-hosting). See
 | The test gate inherited the loop's `RALPH_*` identity | #198 |
 | Suites wrote into the working checkout's `.ralph/logs`, which is the live loop's when ralph works on itself; every suite now gets a scratch project and a guard fails the run if `.ralph/` changes | #199 |
 | codex-executor's index-rebuild test fails on a loaded host | #356 |
+| fixture-mirror goes red on every branch when loggd's .ralph/config.json changes | #833 |
