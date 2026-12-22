@@ -12,7 +12,8 @@
  * `useFloorFrontiers`), whose tree and PRs that overview leaves out (#67), so
  * it adds no server route and no new process. A
  * project whose read fails keeps its last agents and is named in the header,
- * rather than vanishing and making the floor look quieter than it is.
+ * rather than vanishing and making the floor look quieter than it is; one
+ * that never answered is named there with the reason (#638).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TriangleAlert } from "lucide-react";
@@ -50,6 +51,7 @@ import {
   StateLegend,
   Timeline,
 } from "./factory-views";
+import { emptyFloorLine, floorNotes, projectRead } from "./floor-reads-model";
 import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
 import { projectMarks } from "./project-rail-model";
@@ -107,18 +109,16 @@ function useFloor(projects: readonly ProjectView[] | null): { reads: ProjectRead
   return useMemo(() => {
     const list = key === "" ? [] : key.split("\n");
     // A failed read keeps the project's last cells (the store keeps the last
-    // success's data, and `seen` covers a rebind).
+    // success's data, and `seen` covers a rebind); `projectRead` has the rules.
     const reads = list.map((id, index): ProjectRead => {
-      const read = snapshot[index];
-      const data = read === undefined || read.state === "loading" ? null : read.data;
-      if (data !== null) seen.current.set(id, data);
-      const frontierRead = frontierReads[index];
-      // A failed or rebound frontier read keeps the project's last one, as the overview does;
-      // only an answer (a frontier, or a project with none) replaces it.
-      if (frontierRead?.state === "ready" || (frontierRead?.state === "error" && frontierRead.data !== null)) {
-        seenFrontier.current.set(id, frontierRead.data);
-      }
-      return { id, dashboard: data ?? seen.current.get(id) ?? null, frontier: seenFrontier.current.get(id) ?? null };
+      const read = projectRead(id, snapshot[index], frontierReads[index], {
+        dashboard: seen.current.get(id) ?? null,
+        frontier: seenFrontier.current.get(id) ?? null,
+      });
+      if (read.dashboard !== null) seen.current.set(id, read.dashboard);
+      // Null too: a project that answered it has no frontier must not get an older one back.
+      seenFrontier.current.set(id, read.frontier);
+      return read;
     });
     // No projects keeps the floor unloaded, as before the store.
     const settled = list.length > 0 && snapshot.length === list.length && snapshot.every((read) => read.state !== "loading");
@@ -160,7 +160,11 @@ function Lanes({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number 
   const many = reads.length > 1;
 
   if (floor.lanes.length === 0) {
-    return <p className="rounded-xl border px-4 py-8 text-center text-sm text-muted-foreground">No agents on any project.</p>;
+    return (
+      <p className="rounded-xl border px-4 py-8 text-center text-sm text-muted-foreground">
+        {emptyFloorLine(reads, { all: "No agents on any project.", some: "No agents on the projects that were read." })}
+      </p>
+    );
   }
   return (
     <div className="space-y-3">
@@ -305,6 +309,7 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => setNowMs(Date.now()), [reads]);
   const history = useHistory(reads, loaded, nowMs);
+  const notes = floorNotes(reads, failed);
   const [view, setView] = useState<View>(() => stored(VIEW_KEY, (raw) => (isView(raw) ? raw : "overview"), "overview"));
   const choose = (next: string) => {
     if (!isView(next)) return;
@@ -343,13 +348,16 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
             tabs and each view's frame draw at once and only what the reads
             fill waits, so the page opens at its own shape and never says "no
             agents" or a zero before it has read any. */}
-        {loaded && failed.length > 0 && (
-          <p className="flex items-start gap-2 text-xs text-status-warn">
+        {loaded && notes.length > 0 && (
+          <div data-floor-notes className="flex items-start gap-2 text-xs text-status-warn">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-            <span>
-              Not read: {failed.join(", ")}. Anything this page shows of {failed.length === 1 ? "it" : "them"} is from an earlier read.
-            </span>
-          </p>
+            {/* A reason can hold a long path, which must wrap rather than widen the page. */}
+            <div className="min-w-0 space-y-1 break-words">
+              {notes.map((note) => (
+                <p key={note}>{note}</p>
+              ))}
+            </div>
+          </div>
         )}
         {loaded ? <Counts reads={reads} nowMs={nowMs} onInbox={() => choose("inbox")} /> : <CountsLoading />}
         <Tabs value={view} onValueChange={choose} className="gap-4">

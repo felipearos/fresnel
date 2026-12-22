@@ -60,12 +60,35 @@ async function startPreview(): Promise<string> {
   });
 }
 
-/** A page of the preview's one project, `preview`: `/` lands there by itself. */
-async function openPage(width: number, height: number, path = "/"): Promise<Page> {
+/**
+ * A page of the preview's one project, `preview`: `/` lands there by itself.
+ * `before` runs ahead of the navigation, for a route the first read must meet.
+ */
+async function openPage(width: number, height: number, path = "/", before?: (page: Page) => Promise<void>): Promise<Page> {
   const context = await browser!.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
   const page = await context.newPage();
+  await before?.(page);
   await page.goto(`${origin}${path}`);
   return page;
+}
+
+const UNREAD_REASON = "the project folder /srv/widgets does not exist";
+/** Matched on the whole path, so a loop's own read (`/loops/<name>`) still answers. */
+const widgetsLoops = (url: URL): boolean => url.pathname === "/api/p/widgets/loops";
+const everyLoops = (url: URL): boolean => /^\/api\/p\/[^/]+\/loops$/.test(url.pathname);
+
+const failReads = (page: Page, matches: (url: URL) => boolean): Promise<unknown> =>
+  page.route(matches, (route) => route.fulfill({ status: 500, json: { message: UNREAD_REASON } }));
+
+/** Hide the page and show it again: every polling read re-reads at once, so no test waits out the 15 s poll. */
+async function rereadAll(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const state of ["hidden", "visible"]) {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => state === "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+  });
 }
 
 /** A loop's card on the Agents page: the card is not a link, it holds one. */
@@ -343,6 +366,70 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
     await project.click();
     await page.waitForURL(/\/p\/widgets\/?$/);
     expect(await marker()).toBe("kept");
+    await page.context().close();
+  });
+
+  it("says why a project was never read on the All projects floor, and draws it once it answers, without a reload", async () => {
+    const page = await openPage(1440, 900, "/factory", async (opening) => {
+      await failReads(opening, widgetsLoops);
+    });
+    const main = page.locator("main");
+    const card = main.locator('[data-project-card="widgets"]');
+    const banner = main.locator("[data-floor-notes]");
+    await card.getByText(UNREAD_REASON).waitFor();
+    expect(await card.innerText()).toContain("Could not be read");
+    expect(await card.innerText()).not.toContain("Reading…");
+    await main.locator('[data-project-card="preview"] a[href="/p/preview/loops/rafa"]').first().waitFor();
+    expect(await banner.innerText()).toContain(`widgets could not be read: ${UNREAD_REASON}`);
+    expect(await main.innerText()).not.toContain("earlier read");
+    await shot(page, "floor-unread-overview.png");
+
+    // The Matrix gives the project one cell with the reason, not a dash per role.
+    await page.getByRole("tab", { name: "Matrix" }).click();
+    const row = main.locator("tr", { hasText: "widgets" });
+    await row.getByText(`Could not be read: ${UNREAD_REASON}`).waitFor();
+    expect(await row.locator("td").count()).toBe(2);
+    await shot(page, "floor-unread-matrix.png");
+    await page.getByRole("tab", { name: "Overview" }).click();
+
+    // A full reload would drop this: the page must recover by itself.
+    await page.evaluate(() => {
+      (window as unknown as { __marker?: string }).__marker = "kept";
+    });
+    await page.unroute(widgetsLoops);
+    await rereadAll(page);
+    await card.locator('a[href="/p/widgets/loops/wido"]').first().waitFor();
+    await banner.waitFor({ state: "detached" });
+    expect(await page.evaluate(() => (window as unknown as { __marker?: string }).__marker)).toBe("kept");
+    await page.context().close();
+  });
+
+  it("keeps a project's agents on the All projects floor when a later read fails, and says they are from an earlier one", async () => {
+    const page = await openPage(1440, 900, "/factory");
+    const main = page.locator("main");
+    const wido = main.locator('[data-project-card="widgets"] a[href="/p/widgets/loops/wido"]').first();
+    await wido.waitFor();
+    await failReads(page, widgetsLoops);
+    await rereadAll(page);
+    await main
+      .locator("[data-floor-notes]")
+      .getByText("Not read: widgets. Anything this page shows of it is from an earlier read.", { exact: true })
+      .waitFor();
+    expect(await wido.isVisible()).toBe(true);
+    expect(await main.innerText()).not.toContain("could not be read");
+    await page.context().close();
+  });
+
+  it("never says there are no agents on any project when no project could be read", async () => {
+    const page = await openPage(1440, 900, "/factory", async (opening) => {
+      await failReads(opening, everyLoops);
+    });
+    const main = page.locator("main");
+    for (const view of ["Matrix", "Lanes"]) {
+      await page.getByRole("tab", { name: view }).click();
+      await main.getByRole("tabpanel", { name: view }).getByText("No project could be read.", { exact: true }).waitFor();
+      expect(await main.innerText()).not.toContain("No agents on any project.");
+    }
     await page.context().close();
   });
 

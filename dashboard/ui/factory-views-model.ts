@@ -22,6 +22,7 @@ import {
   type CellState,
   factoryFloor,
   type ProjectRead,
+  type ReadOutcome,
   SHIPPED_WINDOW_MS,
 } from "./factory-model";
 import { issueHref } from "./issue-link";
@@ -92,8 +93,8 @@ export function age(iso: string | null, nowMs: number): string | null {
 
 export interface ProjectSummary {
   id: string;
-  /** False while the project's first read is pending or after it failed with nothing kept. */
-  read: boolean;
+  /** Copied from the project's read, so a card can tell a first read still pending from one that failed, and say why. */
+  outcome: ReadOutcome;
   agents: AgentLine[];
   /** How many agents are in each state. */
   states: Record<AgentState, number>;
@@ -109,7 +110,7 @@ const zero = <K extends string>(keys: readonly K[]): Record<K, number> =>
   Object.fromEntries(keys.map((key) => [key, 0])) as Record<K, number>;
 
 export function projectSummary(read: ProjectRead, nowMs: number): ProjectSummary {
-  const { id, dashboard } = read;
+  const { id, dashboard, outcome } = read;
   const agents = (dashboard?.loops ?? []).map((loop) => agentLine(id, loop, nowMs)).sort(byAgentOrder);
   const states = zero(AGENT_STATES);
   for (const agent of agents) states[agent.state] += 1;
@@ -118,7 +119,7 @@ export function projectSummary(read: ProjectRead, nowMs: number): ProjectSummary
   for (const lane of factoryFloor([read], nowMs).lanes) for (const cell of lane.cells) tickets[cell.state] += 1;
   return {
     id,
-    read: dashboard !== null,
+    outcome,
     agents,
     states,
     tickets,
@@ -129,8 +130,9 @@ export function projectSummary(read: ProjectRead, nowMs: number): ProjectSummary
 
 /**
  * Every project, the live ones first by how much is moving, then the dormant
- * ones. A project that has not been read yet counts as live, so a slow read
- * does not fold a busy project away for a poll.
+ * ones. A project the page holds no overview of, still loading or failed,
+ * counts as live: nothing says it is dormant, and folding it away would hide
+ * a busy project behind a slow read, or the failure itself.
  */
 export function projectSummaries(reads: readonly ProjectRead[], nowMs: number): { live: ProjectSummary[]; dormant: ProjectSummary[] } {
   const all = reads.map((read) => projectSummary(read, nowMs));
@@ -146,8 +148,8 @@ export function projectSummaries(reads: readonly ProjectRead[], nowMs: number): 
     return a.id.localeCompare(b.id);
   };
   return {
-    live: all.filter((project) => project.live || !project.read).sort(order),
-    dormant: all.filter((project) => !project.live && project.read).sort((a, b) => a.id.localeCompare(b.id)),
+    live: all.filter((project) => project.live || project.outcome.state !== "read").sort(order),
+    dormant: all.filter((project) => !project.live && project.outcome.state === "read").sort((a, b) => a.id.localeCompare(b.id)),
   };
 }
 
