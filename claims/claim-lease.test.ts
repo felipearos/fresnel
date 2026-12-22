@@ -39,6 +39,9 @@ subprocessSuite("races real bun processes over one lease store");
 async function watchUntil(root: string, env: NodeJS.ProcessEnv, seen: () => boolean): Promise<void> {
   const supervisor = spawn("sleep", ["60"], { stdio: "ignore" });
   let watcher: ChildProcess | undefined;
+  // A watcher that ignores its supervisor's death fails the exit code below;
+  // left to the suite's timeout, it would outlive the test.
+  const reaper = setTimeout(() => watcher?.kill("SIGKILL"), 27_000);
   try {
     await new Promise((resolve) => supervisor.once("spawn", resolve));
     const watching = spawn(process.env.RALPH_TEST_BUN ?? "bun", [join(dirname(__dirname), "claims/claim-lease.ts"), "heartbeat", "--watch"], {
@@ -62,6 +65,7 @@ async function watchUntil(root: string, env: NodeJS.ProcessEnv, seen: () => bool
     supervisor.kill();
     expect(await exited).toBe(0);
   } finally {
+    clearTimeout(reaper);
     supervisor.kill("SIGKILL");
     watcher?.kill("SIGKILL");
   }

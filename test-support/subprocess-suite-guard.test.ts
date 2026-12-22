@@ -1,7 +1,8 @@
 // @vitest-environment node
 /**
- * A test file that can start a process calls `subprocessSuite` (house rule 4
- * in AGENTS.md, #774).
+ * A test file that imports `child_process` calls `subprocessSuite` (house
+ * rule 4 in AGENTS.md, #774). A suite that starts a process only through a
+ * module it imports is not seen here, and has to make the call unprompted.
  *
  * Without the call its tests sit under Vitest's 5 s default, which they meet
  * on an idle host and miss on one that runs other loops: the file passes
@@ -43,25 +44,31 @@ function bindsValue(clause: ts.ImportClause | undefined): boolean {
   return ts.isNamespaceImport(bindings) || bindings.elements.some((element) => !element.isTypeOnly);
 }
 
-/** Does this source import `child_process` for its values and never call `subprocessSuite`? */
+/** Is this statement a `subprocessSuite(...)` call? Only one at module level counts: inside a test it comes after the timeout is set. */
+const declaresBudget = (node: ts.Statement): boolean =>
+  ts.isExpressionStatement(node) &&
+  ts.isCallExpression(node.expression) &&
+  ts.isIdentifier(node.expression.expression) &&
+  node.expression.expression.text === "subprocessSuite";
+
+/** Does this source import `child_process` for its values and never call `subprocessSuite` at module level? */
 function lacksBudget(source: string): boolean {
   // Parsing every suite is slow on a loaded host, and many never say the word.
   if (!source.includes("child_process")) return false;
+  const file = ts.createSourceFile("source.test.ts", source, ts.ScriptTarget.Latest);
+  if (file.statements.some(declaresBudget)) return false;
   let imports = false;
-  let calls = false;
   const visit = (node: ts.Node): void => {
-    if (calls) return;
     if (ts.isImportDeclaration(node)) {
       if (isChildProcess(node.moduleSpecifier) && bindsValue(node.importClause)) imports = true;
-    } else if (ts.isCallExpression(node)) {
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       // `typeof import(...)` is an import type node, not a call, so it never gets here.
-      if (node.expression.kind === ts.SyntaxKind.ImportKeyword && isChildProcess(node.arguments[0])) imports = true;
-      if (ts.isIdentifier(node.expression) && node.expression.text === "subprocessSuite") calls = true;
+      if (isChildProcess(node.arguments[0])) imports = true;
     }
-    ts.forEachChild(node, visit);
+    if (!imports) ts.forEachChild(node, visit);
   };
-  visit(ts.createSourceFile("source.test.ts", source, ts.ScriptTarget.Latest));
-  return imports && !calls;
+  visit(file);
+  return imports;
 }
 
 describe("a test file that starts processes", () => {
@@ -105,6 +112,7 @@ describe("a test file that starts processes", () => {
   it.each<[string, string]>([
     ["a string", "const fixture = 'subprocessSuite(\"runs git\")';"],
     ["a comment", '// subprocessSuite("runs git");'],
+    ["a call inside a test", 'it("x", () => { subprocessSuite("runs git"); });'],
     ["an import alone", 'import { subprocessSuite } from "./test-timeouts";'],
   ])("is not excused by subprocessSuite in %s", (_name, mention) => {
     expect(lacksBudget(`import { spawn } from "node:child_process";\n${mention}`)).toBe(true);
