@@ -491,6 +491,33 @@ describe('decide', () => {
     expect(verdict).toEqual({ work: false, why: 'the frontier is empty' });
   });
 
+  it('names the ungrouped ticket that holds unblocked work behind an empty frontier', () => {
+    const held = { total: 41, collapsed: [{ spec: 5233, held: 40, ungrouped: [5372] }] };
+    expect(decide({ prs: [], pick: pick({ held, waitingOnOperator: { 'needs-info': 1 } }) }).why).toBe(
+      'the frontier is empty — 41 unblocked but held behind another ticket in their staffing group; ' +
+        '40 of them under #5233 because of no staffing group on #5372 — 1 waiting on an operator (needs-info 1)',
+    );
+    expect(decide({ prs: [], pick: pick({ held: { total: 2, collapsed: [] } }) }).why).toBe(
+      'the frontier is empty — 2 unblocked but held behind another ticket in their staffing group',
+    );
+    const many = { total: 9, collapsed: [{ spec: 1, held: 4, ungrouped: [2, 3, 4, 5, 6] }] };
+    expect(decide({ prs: [], pick: pick({ held: many }) }).why).toContain('on #2 #3 #4 and 2 more');
+  });
+
+  it.each<[string, unknown]>([
+    ['absent', undefined],
+    ['null', null],
+    ['a string', '41'],
+    ['an array', [41]],
+    ['a zero total', { total: 0, collapsed: [] }],
+    ['a list that is missing', { total: 3 }],
+    ['an entry that is not an object', { total: 3, collapsed: [null] }],
+    ['an entry naming nobody', { total: 3, collapsed: [{ spec: 1, held: 3, ungrouped: [] }] }],
+    ['an entry with a bad number', { total: 3, collapsed: [{ spec: 1, held: 3, ungrouped: ['2'] }] }],
+  ])('keeps the plain empty verdict when held is %s', (_label, field) => {
+    expect(decide({ prs: [], pick: pick({ held: field }) })).toEqual({ work: false, why: 'the frontier is empty' });
+  });
+
   it('distinguishes a fully-held frontier from a drained one', () => {
     const verdict = decide({ prs: [], pick: pick({ obstructed: [{ number: 12, reason: 'ralph-wip' }] }) });
     expect(verdict.work).toBe(false);

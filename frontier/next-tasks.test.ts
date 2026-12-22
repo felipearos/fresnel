@@ -68,6 +68,7 @@ import {
   readStaffingGroup,
   primaryBlocker,
   frontierReport,
+  heldTickets,
   humanReason,
   readParks,
   readPlanHolds,
@@ -962,6 +963,135 @@ describe('render', () => {
     expect(out).toContain('2 siblings behind this one');
     expect(out).toMatch(/#545 .*staffing group held by #544/);
     expect(out).toMatch(/#546 .*staffing group held by #544/);
+  });
+
+  describe('an ungrouped child no loop can claim', () => {
+    // loggd #5372 under spec #5233 on 2026-12-21: one `needs-info` child with no
+    // group held 41 grouped siblings behind the one claimed ticket.
+    const child = (number: number, group: string | null, labels: string[] = ['ready-for-agent'], assignees: string[] = []) =>
+      issue(number, `child ${number}`, `## Parent\n\n#5233\n${group === null ? '' : `\n## Staffing group\n\n${group}\n`}`, labels, assignees);
+    const treeWith = (ungrouped: RawIssue, prs: OpenPullRequest[] = [], leases: LeaseStore['leases'] = {}, branches = new Map<number, BranchClaim>()) => {
+      const raw = [
+        issue(5233, 'Spec', '', ['spec']),
+        child(5252, 'app-season', ['ready-for-agent', 'remo-wip']),
+        child(5253, 'app-season'),
+        child(5257, 'web-activity'),
+        child(5258, 'app-settings'),
+        ungrouped,
+      ];
+      return classify(buildTickets(raw, raw.map(() => []), new Set(), prs, branches), [], leases);
+    };
+    const ready = (frontier: ReturnType<typeof classify>): number[] => frontier.readyTasks.map((t) => t.number).sort();
+
+    it.each([
+      ['needs-info', ['needs-info']],
+      ['needs-triage', ['needs-triage']],
+      ['ready-for-human', ['ready-for-human', 'security']],
+    ])('leaves its siblings in their own groups while it is %s', (_name, labels) => {
+      const frontier = treeWith(child(5372, null, labels));
+      expect(ready(frontier)).toEqual([5257, 5258]);
+      // The group really taken still holds its own sibling.
+      expect(frontier.occluded.map((t) => t.number)).toEqual([5253]);
+      expect(frontier.collapsedTrees.size).toBe(0);
+      // The triager's staffing bucket still sees the missing group.
+      expect(frontier.ungroupedTrees).toEqual(new Set([5233]));
+    });
+
+    it.each<[string, string[], string[]]>([
+      ['ready for a loop', ['ready-for-agent'], []],
+      ['claimed by a loop', ['ready-for-agent', 'rafa-wip'], []],
+      ['queued beside needs-info', ['ready-for-agent', 'needs-info'], []],
+      ['queued beside needs-triage', ['ready-for-agent', 'needs-triage'], []],
+      ['needs-info with a claim', ['needs-info', 'rafa-wip'], []],
+      // `tria` is not on this suite's roster: a label is matched by its suffix.
+      ['needs-triage with the triager in it', ['needs-triage', 'tria-wip'], []],
+      ['ready-for-human with a claim', ['ready-for-human', 'ralph-wip'], []],
+      ['ready-for-human with an assignee', ['ready-for-human'], ['felipearosr']],
+      ['parked by a loop', ['ready-for-agent', 'rafa-blocked'], []],
+      ['needs-info and parked by a loop', ['needs-info', 'rafa-blocked'], []],
+      ['on hold', ['hold'], []],
+      ['on hold and queued', ['hold', 'ready-for-agent'], []],
+      ['wontfix', ['wontfix'], []],
+      ['without a single label, as unread labels look', [], []],
+    ])('still collapses the tree when it is %s', (_name, labels, assignees) => {
+      const frontier = treeWith(child(5372, null, labels, assignees));
+      expect(ready(frontier)).toEqual([]);
+      expect(frontier.occluded.map((t) => t.number)).toEqual(expect.arrayContaining([5253, 5257, 5258]));
+      expect(frontier.collapsedTrees).toEqual(new Map([[5233, [5372]]]));
+    });
+
+    it('still collapses the tree for a needs-info child with an open pull request or a live branch', () => {
+      const waiting = child(5372, null, ['needs-info']);
+      expect(ready(treeWith(waiting, [{ number: 9000, closingIssuesReferences: [{ number: 5372 }] }]))).toEqual([]);
+      const branch: BranchClaim = { branch: 'rafa/5372-likes', tipMs: Date.now() };
+      expect(ready(treeWith(waiting, [], {}, new Map([[5372, branch]])))).toEqual([]);
+    });
+
+    it('still collapses the tree for a needs-info child whose claim lease has expired', () => {
+      const store: LeaseStore = { version: 1, leases: {} };
+      claimLease(store, {
+        issue: 5372,
+        run: 'rafa-run-1',
+        loop: 'rafa',
+        pid: null,
+        worktree: '/tmp/acme-rafa',
+        branch: null,
+        claim: 'rafa-wip',
+        nowMs: Date.parse('2026-01-01T00:00:00Z'),
+        leaseMs: 1_000,
+      });
+      const frontier = treeWith(child(5372, null, ['needs-info', 'rafa-wip']), [], store.leases);
+      expect(frontier.claimed.has(5372)).toBe(false);
+      expect(ready(frontier)).toEqual([]);
+    });
+
+    it('is not enough while another ungrouped child is claimable', () => {
+      const raw = [
+        issue(5233, 'Spec', '', ['spec']),
+        child(5252, 'app-season', ['ready-for-agent', 'remo-wip']),
+        child(5257, 'web-activity'),
+        child(5371, null),
+        child(5372, null, ['needs-info']),
+      ];
+      const frontier = classify(buildTickets(raw, raw.map(() => [])), [], {});
+      expect(ready(frontier)).toEqual([]);
+      expect(frontier.collapsedTrees).toEqual(new Map([[5233, [5371]]]));
+    });
+
+    it('waits behind siblings already claimed in their own groups once it becomes ready', () => {
+      const claimedSiblings = [
+        issue(5233, 'Spec', '', ['spec']),
+        child(5252, 'app-season', ['ready-for-agent', 'remo-wip']),
+        child(5257, 'web-activity', ['ready-for-agent', 'rafa-wip']),
+        child(5258, 'app-settings'),
+      ];
+      const at = (raw: RawIssue[]) => classify(buildTickets(raw, raw.map(() => [])), [], {});
+
+      const promoted = at([...claimedSiblings, child(5372, null)]);
+      // Both claims stand, nothing new is offered, and the child is held.
+      expect(promoted.inFlight.map((t) => t.number)).toEqual([5252, 5257]);
+      expect(ready(promoted)).toEqual([]);
+      expect(promoted.occluded.map((t) => t.number).sort()).toEqual([5258, 5372]);
+
+      // With the claims gone the collapsed tree hands out one ticket, not two.
+      const drained = at([claimedSiblings[0]!, child(5258, 'app-settings'), child(5372, null)]);
+      expect(ready(drained)).toEqual([5258]);
+      expect(drained.occupiedByTicket.get(5372)?.number).toBe(5258);
+    });
+
+    it('is named on an empty pick once it holds its siblings', () => {
+      const empty = { ticket: null, tickets: [], bucket: null, claimed: false, obstructed: [] };
+      const held = heldTickets(treeWith(child(5372, null)));
+      // #5253 shares the holder's group, so no group on #5372 would free it.
+      expect(held).toEqual({ total: 4, collapsed: [{ spec: 5233, held: 2, ungrouped: [5372] }] });
+      const out = JSON.parse(renderTakeOne(empty, { dryRun: true, held })) as { held: unknown };
+      expect(out.held).toEqual(held);
+      expect(renderTakeOne(empty, { dryRun: true, held: null })).toBe(renderTakeOne(empty, { dryRun: true }));
+      expect(renderTakeOne(empty, { dryRun: true, error: 'boom', held })).toBe(renderTakeOne(empty, { dryRun: true, error: 'boom' }));
+
+      expect(heldTickets(treeWith(child(5372, 'likes', ['needs-info'])))).toEqual({ total: 1, collapsed: [] });
+      expect(heldTickets(classify(buildTickets([issue(1, 'a', '')], [[]]), [], {}))).toBeNull();
+    });
   });
 
   it('picks the sibling that frees the most work, ties by number', () => {
