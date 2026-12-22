@@ -190,6 +190,21 @@ function grepTree(needles: string[]): string[] {
 /** `source` without its comments, roughly: block comments, and line comments that start a line or follow code. */
 const withoutComments = (source: string): string => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
 
+/** `code` without the lines that make a directory. */
+export const withoutMkdir = (code: string): string =>
+  code
+    .split("\n")
+    .filter((line) => !line.includes("mkdirSync("))
+    .join("\n");
+
+/** Is the file `name` in `code`, and not only as the end of a longer name (`config.ts` in `project-config.ts`)? */
+export function namesFile(code: string, name: string): boolean {
+  for (let at = code.indexOf(name); at !== -1; at = code.indexOf(name, at + 1)) {
+    if (at === 0 || !/[\w.-]/.test(code[at - 1]!)) return true;
+  }
+  return false;
+}
+
 /**
  * Files whose code names `path`, by how each kind of file names what it runs:
  *
@@ -199,6 +214,11 @@ const withoutComments = (source: string): string => source.replace(/\/\*[\s\S]*?
  *   (`cpSync(join(HARNESS, 'tracker'), ...)`);
  * - TypeScript by basename (`join(HERE, "adapter.ts")`), outside comments: a
  *   module that mentions `README.md` in a comment does not read it.
+ *
+ * A line of a helper that makes directories names them without reading them:
+ * the ralph fixture makes `loop/`, `dashboard/` and most others before it
+ * copies single files in, and counting those lines sent nearly every change to
+ * the full suite.
  */
 export function namedByInTree(path: string): string[] {
   const name = basename(path);
@@ -209,8 +229,11 @@ export function namedByInTree(path: string): string[] {
     const text = readFileSync(file, "utf8");
     if (/\.(sh|py)$/.test(file)) return text.includes(path) || (dirname(file) === dirname(path) && text.includes(name));
     const code = isModule(file) ? withoutComments(text) : text;
-    if (file.startsWith("test-support/") && !isTest(file)) return code.includes(name) || dirs.some((dir) => code.includes(dir));
-    return code.includes(name);
+    if (file.startsWith("test-support/") && !isTest(file)) {
+      const reads = withoutMkdir(code);
+      return namesFile(code, name) || dirs.some((dir) => reads.includes(dir));
+    }
+    return namesFile(code, name);
   });
 }
 

@@ -12,6 +12,9 @@
 #                        build proved it; exit 1 otherwise
 #   green-tree.sh mark   record HEAD's tree as green
 #   green-tree.sh forget drop HEAD's mark, if it has one
+#   green-tree.sh key    print the key alone. GitHub's runners keep no marks:
+#                        there the record is an artifact named after the key
+#                        (.github/workflows/ci.yml, ci/green-run.sh)
 #
 # The key is HEAD's tree without journal/ and learnings/ (the loops push those
 # to main all day and no test reads them, as in upload.sh and
@@ -59,8 +62,12 @@ case "${1:-}" in
     k=$(key) && [ -n "$k" ] || exit 1
     rm -f "$dir/$k"
     ;;
+  key)
+    k=$(key) && [ -n "$k" ] || exit 1
+    echo "$k"
+    ;;
   *)
-    echo "usage: green-tree.sh has|mark|forget" >&2
+    echo "usage: green-tree.sh has|mark|forget|key" >&2
     exit 2
     ;;
 esac

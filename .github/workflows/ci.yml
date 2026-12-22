@@ -1,8 +1,9 @@
 name: CI
 
-# Required check `test`. Runs on GitHub's machines, not on the host of the live
-# loops, which the suite was starving. The merge queue's batches are pull
-# requests from `mergify/merge-queue/*` branches, so `pull_request` covers them.
+# Required check `test`, the last job here: it passes only when every other job
+# did. Runs on GitHub's machines, not on the host of the live loops, which the
+# suite was starving. The merge queue's batches are pull requests from
+# `mergify/merge-queue/*` branches, so `pull_request` covers them.
 # No path filter: a required check that never starts blocks its merge, and the
 # loops read main's newest commit for its checks (loop/backoff.ts).
 on:
@@ -24,75 +25,180 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
+# Every job is GitHub-hosted: the repository is public, so the minutes are free,
+# and a pull request from a fork must never run on the host of the live loops
+# (the self-hosted runner there serves only the private archive).
+# A fixed release: `ubuntu-latest` moved to 26.04, for which the pinned
+# playwright-core has no Chromium.
+#
+# Actions are pinned to a commit, not a tag: a green run is what lets a loop
+# merge unattended, so what runs here must not change when a tag moves
+# upstream. The comment names the release; bump every use together.
 jobs:
-  test:
-    # GitHub-hosted: the repository is public, so the minutes are free, and a
-    # pull request from a fork must never run on the host of the live loops
-    # (the self-hosted runner there serves only the private archive).
-    # A fixed release: `ubuntu-latest` moved to 26.04, for which the pinned
-    # playwright-core has no Chromium.
+  # Is there anything to test? Git only, so that the loops' journal pushes,
+  # every few minutes all day, cost seconds.
+  plan:
     runs-on: ubuntu-24.04
-    # The full suite has taken up to 20 min on a slow runner.
-    timeout-minutes: 30
-    # Actions are pinned to a commit, not a tag: a green run is what lets a
-    # loop merge unattended, so what runs here must not change when a tag
-    # moves upstream. The comment names the release; bump both together.
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # To ask whether the merge queue already tested this tree.
+      actions: read
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+      key: ${{ steps.scope.outputs.key }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # Nothing in this job pushes; keep the token out of .git/config.
+          # Nothing in this workflow pushes; keep the token out of .git/config.
           persist-credentials: false
-          # test.sh needs the merge base with main to choose the affected tests.
           fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.x
 
       # The loops push their journal and learnings to main all day, and no test
       # reads them (as in .buildkite/upload.sh): such a push passes at once,
       # which says nothing of the commits below it. A push whose old tip is
       # unknown runs everything. --no-renames: code moved into journal/ counts.
+      #
+      # A merge the queue tested is not tested again: the squash onto main has
+      # the tree the queue's run passed (ci/green-run.sh). Only on a first
+      # attempt, so that a run somebody re-runs by hand does test.
       - name: Look for anything to test
         id: scope
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          ATTEMPT: ${{ github.run_attempt }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           run=true
-          if [ "$EVENT" = push ] && changed=$(git diff --name-only --no-renames "$BEFORE" HEAD 2>/dev/null) \
-            && ! grep -qvE '^(journal|learnings)/' <<<"$changed"; then
-            run=false
-            echo "journal/learnings-only push to main: nothing to test"
+          key=$(.buildkite/green-tree.sh key || true)
+          if [ "$EVENT" = push ]; then
+            if changed=$(git diff --name-only --no-renames "$BEFORE" HEAD 2>/dev/null) \
+              && ! grep -qvE '^(journal|learnings)/' <<<"$changed"; then
+              run=false
+              echo "journal/learnings-only push to main: nothing to test"
+            elif [ "$ATTEMPT" = 1 ] && proof=$(ci/green-run.sh "$GITHUB_REPOSITORY" "$key"); then
+              run=false
+              echo "this tree already passed the full suite: $proof"
+            fi
           fi
           echo "run=$run" >>"$GITHUB_OUTPUT"
+          echo "key=$key" >>"$GITHUB_OUTPUT"
 
-      - if: steps.scope.outputs.run == 'true'
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+  check:
+    name: typecheck and lint
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.x
+      - name: Typecheck and lint
+        env:
+          FRESNEL_CI_PART: check
+        run: .buildkite/test.sh
+
+  # The suite, in four parts of about equal length (test-support/test-shards.ts).
+  # Four, because the organization's plan runs 20 jobs at once and the loops
+  # open pull requests in bursts: more parts would finish one pull request
+  # sooner and make the others wait. The 4 is spelled three times below.
+  suite:
+    name: suite ${{ matrix.shard }}/4
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      # A loop fixes what it is shown: let every part finish and report.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # test.sh needs the merge base with main to choose the affected tests.
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.x
 
       # The Codex stages confine filesystem reads with bubblewrap, and the tests
       # exercise that sandbox for real. Ubuntu's runners ship without it and
       # restrict the unprivileged user namespaces `bwrap --unshare-user` needs.
+      # The image's own package lists come first: refreshing them takes 8-25 s.
       - name: Install bubblewrap
-        if: steps.scope.outputs.run == 'true'
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq bubblewrap
+          sudo apt-get install -yq bubblewrap || { sudo apt-get update -q && sudo apt-get install -yq bubblewrap; }
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
-      # Without a browser the dashboard's browser suites skip themselves.
+      # Without a browser the dashboard's browser suites skip themselves, and
+      # the demo's fails. No --with-deps: the image carries Chrome, and so the
+      # libraries Chromium needs.
       - name: Install Chromium
-        if: steps.scope.outputs.run == 'true'
         run: |
           bun install --frozen-lockfile
-          bun x playwright-core install --with-deps chromium
+          bun x playwright-core install chromium
 
       # Affected tests on a branch, everything on main and the merge queue. The
       # script takes the branch from Buildkite's variable; a branch name is
       # untrusted text, so it is passed as a variable and never pasted in here.
-      - name: Typecheck, lint and test
-        if: steps.scope.outputs.run == 'true'
+      - name: Test
         env:
           BUILDKITE_BRANCH: ${{ github.head_ref || github.ref_name }}
-          # The runner's 4 cores but one. Left to itself the suite reads the load
-          # typecheck and lint leave behind, and takes a single worker: 28 min.
+          FRESNEL_CI_PART: suite
+          FRESNEL_CI_SHARD: ${{ matrix.shard }}/4
+          # The runner's 4 cores but one: left to itself the suite reads the
+          # load the install leaves behind, and may take a single worker.
           RALPH_TEST_MAX_WORKERS: 3
         run: .buildkite/test.sh
+
+  # The required check. `always()`, never `!cancelled()` or nothing: GitHub
+  # counts a skipped required check as passed, so this job must run, and fail,
+  # whenever one it needs failed, was cancelled or never started.
+  test:
+    needs: [plan, check, suite]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PLAN: ${{ needs.plan.result }}
+      RUN: ${{ needs.plan.outputs.run }}
+      KEY: ${{ needs.plan.outputs.key }}
+      CHECK: ${{ needs.check.result }}
+      SUITE: ${{ needs.suite.result }}
+    steps:
+      - name: Every part passed
+        run: |
+          echo "plan: $PLAN (anything to test: ${RUN:-unknown}), typecheck and lint: $CHECK, suite: $SUITE"
+          case "$PLAN/$RUN/$CHECK/$SUITE" in
+            success/true/success/success | success/false/skipped/skipped) ;;
+            *) echo "A part of this run did not pass: the failure is in that job's log, not in this one."; exit 1 ;;
+          esac
+          echo "$KEY" >green-tree.txt
+
+      # Only a run that tested everything vouches for its tree: test.sh runs the
+      # full suite on these branches and no others. The artifact's name is the
+      # record; nothing reads what is in it.
+      - name: Record this tree as tested
+        if: >-
+          needs.plan.outputs.run == 'true' && needs.plan.outputs.key != '' && github.event_name != 'workflow_dispatch'
+          && (github.ref == 'refs/heads/main' || startsWith(github.head_ref, 'mergify/merge-queue/'))
+        # A record that cannot be kept costs main a second run, not this one its result.
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: green-${{ needs.plan.outputs.key }}
+          path: green-tree.txt
+          retention-days: 7
+          overwrite: true

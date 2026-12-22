@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ALWAYS_RUN, type Change, type ScopeInput, SHELL_BUILD, testScope } from "./test-scope";
+import { ALWAYS_RUN, type Change, namedByInTree, namesFile, type ScopeInput, SHELL_BUILD, testScope, withoutMkdir } from "./test-scope";
 
 const change = (path: string, status: Change["status"] = "M"): Change => ({ path, status });
 
@@ -143,5 +143,27 @@ describe("testScope", () => {
   it("lists each path once", () => {
     const scope = testScope(input([change("dashboard/a.ts"), change("dashboard/a.test.ts")], { named: { "dashboard/a.ts": ["dashboard/a.test.ts"] } }));
     expect(scope).toEqual({ mode: "affected", related: ["dashboard/a.ts", "dashboard/a.test.ts", ...ALWAYS_RUN] });
+  });
+});
+
+describe("what counts as naming a file", () => {
+  it("is not the end of a longer name", () => {
+    expect(namesFile("cpSync(join(HARNESS, 'loop/project-config.ts'))", "config.ts")).toBe(false);
+    expect(namesFile("cpSync(join(HARNESS, 'loop/project-config.ts'), 'lineup/config.ts')", "config.ts")).toBe(true);
+    expect(namesFile("config.ts", "config.ts")).toBe(true);
+  });
+
+  it("is not a line that makes a directory", () => {
+    const code = "mkdirSync(join(home, 'dashboard', 'ui'));\ncpSync(join(HARNESS, 'tracker'), join(home, 'tracker'));";
+    expect(withoutMkdir(code)).not.toContain("'dashboard'");
+    expect(withoutMkdir(code)).toContain("'tracker'");
+  });
+
+  it("holds in this tree: the ralph fixture copies tracker/ whole, and only makes dashboard/", () => {
+    const fixture = "test-support/test-ralph-fixture.ts";
+    expect(namedByInTree("tracker/github.ts")).toContain(fixture);
+    expect(namedByInTree("loop/project-config.ts")).toContain(fixture);
+    expect(namedByInTree("dashboard/README.md")).not.toContain(fixture);
+    expect(namedByInTree("lineup/config.ts")).not.toContain(fixture);
   });
 });
