@@ -1642,7 +1642,9 @@ them, and refuses the writes.
   headers sum each stage's health across projects (ready and held, the oldest
   claim, failing PRs and CI time, merges per hour); a click anywhere on a
   project row opens it into cards (one row at a time, a click outside folds
-  it), its queue split into ready next and held by why. Each card in flight
+  it), its queue split into ready next and held by why. Each column of an open
+  row scrolls on its own, and a click on a list's "+n more" shows the whole
+  list in place ("Show fewer" folds it). Each card in flight
   draws its PR on one line on the clock from the claim: CI runs and merge-queue
   waits where they fell, a tick where each new try began, and a pulsing tail
   for the PR's live state since its last record (a wait is only recorded once

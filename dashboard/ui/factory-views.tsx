@@ -7,7 +7,8 @@
  * what they say an agent is doing.
  */
 import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPullRequest, RotateCcw, Tag } from "lucide-react";
-import { createContext, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useId, useState } from "react";
+import { createContext, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import type { DashboardLoop, FrontierRead, LoopRole, Phase, PullState } from "../contracts";
 import { Badge } from "@/components/ui/badge";
@@ -1053,6 +1054,7 @@ function OverflowCard({ chips, project, column }: { chips: readonly TicketChip[]
   );
 }
 
+/** A folded row's "+n": only a label, since a click on it opens the row like the rest of the cell. */
 function More({ chips, project, column, limit }: { chips: readonly TicketChip[]; project: string; column: StageColumn; limit: number }) {
   if (chips.length <= limit) return null;
   return (
@@ -1353,40 +1355,103 @@ function TicketCard({ chip, project }: { chip: TicketChip; project: string }) {
 
 const GROUP_LABEL = "flex items-baseline justify-between text-[11px] text-muted-foreground";
 
-/** How many cards an expanded queue shows per group, and the moving columns in all. */
+/** How many cards an expanded queue shows per group, and the moving columns in all, before their "+n" is clicked. */
 const READY_CARDS = 4;
 const HELD_CARDS = 2;
 const MOVING_CARDS = 8;
 const SHIPPED_CHIPS = 9;
 
+/** One column of an open row scrolls on its own, so a long queue neither pushes the page down nor hides its neighbours. */
+const COLUMN_HEIGHT = "max-h-[70vh]";
+/** The negative margin and the padding cancel out: they keep focus rings unclipped and the scrollbar off the cards. */
+const COLUMN_SCROLL = "-mx-1 overflow-y-auto px-1 pb-1 [scrollbar-width:thin]";
+
+/**
+ * A list of an open row: its first `limit` tickets and a "+n" that lists the
+ * rest in place. Open, the button sticks to the column's bottom edge, so
+ * folding a hundred cards does not need a scroll to the end of them.
+ */
+function FoldedList({
+  chips,
+  project,
+  column,
+  limit,
+  className,
+  label,
+  draw,
+}: {
+  chips: readonly TicketChip[];
+  project: string;
+  column: StageColumn;
+  limit: number;
+  /** How the tickets are laid out. */
+  className: string;
+  label?: ReactNode;
+  draw: (chip: TicketChip) => ReactNode;
+}) {
+  const [all, setAll] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const hidden = chips.length - limit;
+  const button = (
+    <button
+      type="button"
+      aria-expanded={all}
+      aria-controls={listId}
+      className={cn(
+        "cursor-pointer rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground tabular-nums outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        all && "sticky bottom-0 z-10 block w-full border bg-card text-center shadow-sm",
+      )}
+      onClick={() => {
+        flushSync(() => setAll(!all));
+        // Folding can leave the list above what the column shows: bring it back.
+        if (all) root.current?.scrollIntoView({ block: "nearest" });
+      }}
+    >
+      {all ? "Show fewer" : `+${hidden} more`}
+    </button>
+  );
+  return (
+    <div ref={root} className="space-y-1.5">
+      {label}
+      <div id={listId} className={className}>
+        {(all ? chips : chips.slice(0, limit)).map(draw)}
+      </div>
+      {hidden > 0 && (
+        // Always wrapped: a button that left its tooltip would remount and lose the keyboard's focus.
+        <Tip content={all ? `Show the first ${limit} again` : <OverflowCard chips={chips.slice(limit)} project={project} column={column} />} card={!all}>
+          {button}
+        </Tip>
+      )}
+    </div>
+  );
+}
+
 function ExpandedQueue({ chips, project }: { chips: readonly TicketChip[]; project: string }) {
   const { ready, held } = queueGroups(chips);
   if (chips.length === 0) return <span className="text-muted-foreground/50">—</span>;
+  const groups = [
+    ...(ready.length > 0 ? [{ key: "ready", title: "Ready next", chips: ready, limit: READY_CARDS }] : []),
+    ...held.map((group) => ({ key: group.kind, title: HELD_TITLE[group.kind], chips: group.chips, limit: HELD_CARDS })),
+  ];
   return (
-    <div className="space-y-2">
-      {ready.length > 0 && (
-        <div className="space-y-1.5">
-          <div className={GROUP_LABEL}>
-            <span>Ready next</span>
-            <span className="tabular-nums">{ready.length}</span>
-          </div>
-          {ready.slice(0, READY_CARDS).map((chip) => (
-            <TicketCard key={chip.key} chip={chip} project={project} />
-          ))}
-          <More chips={ready} project={project} column="queued" limit={READY_CARDS} />
-        </div>
-      )}
-      {held.map((group) => (
-        <div key={group.kind} className="space-y-1.5">
-          <div className={GROUP_LABEL}>
-            <span>{HELD_TITLE[group.kind]}</span>
-            <span className="tabular-nums">{group.chips.length}</span>
-          </div>
-          {group.chips.slice(0, HELD_CARDS).map((chip) => (
-            <TicketCard key={chip.key} chip={chip} project={project} />
-          ))}
-          <More chips={group.chips} project={project} column="queued" limit={HELD_CARDS} />
-        </div>
+    <div className={cn("space-y-2", COLUMN_HEIGHT, COLUMN_SCROLL)}>
+      {groups.map((group) => (
+        <FoldedList
+          key={group.key}
+          chips={group.chips}
+          project={project}
+          column="queued"
+          limit={group.limit}
+          className="space-y-1.5"
+          label={
+            <div className={GROUP_LABEL}>
+              <span>{group.title}</span>
+              <span className="tabular-nums">{group.chips.length}</span>
+            </div>
+          }
+          draw={(chip) => <TicketCard key={chip.key} chip={chip} project={project} />}
+        />
       ))}
     </div>
   );
@@ -1473,26 +1538,38 @@ function ExpandedCell({ chips, project, column, nowMs }: { chips: readonly Ticke
   if (chips.length === 0) return <span className="text-muted-foreground/50">—</span>;
   if (column === "shipped") {
     return (
-      <div className="space-y-3">
+      <div className={cn("flex flex-col gap-3", COLUMN_HEIGHT)}>
         <ShipSpark chips={chips} nowMs={nowMs} />
-        <div className="flex flex-wrap gap-1">
-          {chips.slice(0, SHIPPED_CHIPS).map((chip) => (
-            <Chip key={chip.key} chip={chip} project={project} />
-          ))}
-          <More chips={chips} project={project} column={column} limit={SHIPPED_CHIPS} />
+        {/* Only the tickets scroll: the day's bars stay above them. */}
+        <div className={cn("min-h-0", COLUMN_SCROLL)}>
+          <FoldedList
+            chips={chips}
+            project={project}
+            column={column}
+            limit={SHIPPED_CHIPS}
+            className="flex flex-wrap gap-1"
+            draw={(chip) => <Chip key={chip.key} chip={chip} project={project} />}
+          />
         </div>
       </div>
     );
   }
   return (
-    <div className="space-y-1.5">
-      {chips.slice(0, MOVING_CARDS).map((chip) => (
-        <TicketCard key={chip.key} chip={chip} project={project} />
-      ))}
-      <More chips={chips} project={project} column={column} limit={MOVING_CARDS} />
+    <div className={cn(COLUMN_HEIGHT, COLUMN_SCROLL)}>
+      <FoldedList
+        chips={chips}
+        project={project}
+        column={column}
+        limit={MOVING_CARDS}
+        className="space-y-1.5"
+        draw={(chip) => <TicketCard key={chip.key} chip={chip} project={project} />}
+      />
     </div>
   );
 }
+
+/** The page's sticky header, which covers the top of what scrolls; a row's `scroll-mt-16` clears it. */
+const PAGE_HEADER_PX = 48;
 
 /**
  * The one open project row, if any. A click anywhere on a row opens it, and a
@@ -1506,15 +1583,37 @@ function useExpanded(drawerOpen: boolean): [string | null, (id: string) => void,
   const expand = useCallback((id: string) => setOpen(id), []);
   useEffect(() => {
     if (open === null || drawerOpen) return;
+    const outside = (target: Element | null): boolean =>
+      target !== null &&
+      !target.closest(`[data-pipeline-row="${CSS.escape(open)}"]`) &&
+      !target.closest("[data-radix-popper-content-wrapper], [role='menu'], [data-slot='sheet-content'], [data-slot='sheet-overlay']");
+    // The press decides and the click folds. Folding on the press moved the rows
+    // below up before the release, so a click on one of them landed on nothing.
+    // A press that began before this listener (the one that closed the drawer) folds nothing.
+    let pressedOutside = false;
     const onDown = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (target === null || target.closest(`[data-pipeline-row="${CSS.escape(open)}"]`)) return;
-      if (target.closest("[data-radix-popper-content-wrapper], [role='menu'], [data-slot='sheet-content'], [data-slot='sheet-overlay']")) return;
-      setOpen(null);
+      pressedOutside = outside(event.target as Element | null);
     };
-    document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
+    const onClick = (event: MouseEvent) => {
+      const fold = pressedOutside && outside(event.target as Element | null);
+      pressedOutside = false;
+      if (fold) setOpen(null);
+    };
+    // In the capture phase, so the row the click opens has the last word.
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("click", onClick, true);
+    };
   }, [open, drawerOpen]);
+  // The row that folded may have been a tall one above: the row just opened then
+  // sits higher than where it was clicked, its name under the page's header.
+  useLayoutEffect(() => {
+    if (open === null) return;
+    const row = document.querySelector(`[data-pipeline-row="${CSS.escape(open)}"]`);
+    if (row !== null && row.getBoundingClientRect().top < PAGE_HEADER_PX) row.scrollIntoView({ block: "start" });
+  }, [open]);
   return [open, toggle, expand];
 }
 
@@ -1846,7 +1945,7 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
                   <TableRow
                   key={row.id}
                   data-pipeline-row={row.id}
-                  className={cn(open ? "hover:bg-transparent" : "cursor-pointer")}
+                  className={cn("scroll-mt-16", open ? "hover:bg-transparent" : "cursor-pointer")}
                   onClick={(event) => {
                     // A chip, a card, a link or the toggle keeps its own click; the rest of a folded row opens it.
                     if (open || (event.target as Element).closest("a, button, [data-chip]")) return;

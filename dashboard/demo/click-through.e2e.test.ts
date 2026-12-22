@@ -676,6 +676,49 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     await expect.poll(at, { timeout: RENDER_TIMEOUT_MS }).toMatch(/^Ticket #/);
   });
 
+  it("scrolls and unfolds a pipeline column in place, and switches rows in one click", async () => {
+    const target = shared!.page;
+    await target.goto(`${origin}/`);
+    expect(await rendered(target)).toBe(true);
+    await target.getByRole("navigation", { name: "Projects" }).getByRole("link", { name: "All projects" }).click();
+    await target.getByRole("tab", { name: "Pipeline" }).click();
+    const rowOf = (id: string) => target.locator(`[data-pipeline-row="${id}"]`);
+    const openRows = () =>
+      target.locator("[data-pipeline-row]").evaluateAll((all) =>
+        all.filter((row) => row.querySelector('button[aria-label^="Collapse "]') !== null).map((row) => row.getAttribute("data-pipeline-row")),
+      );
+    // The showcase has the most in flight, so it is drawn first and is the tallest row open: folding it moves the rest the most.
+    const upper = SHOWCASE_ID;
+    const lower = DEMO_PROJECT_IDS[0]!;
+    await expect.poll(() => rowOf(lower).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+
+    await rowOf(upper).getByRole("button", { name: `Expand ${upper}` }).click();
+    await expect.poll(openRows, { timeout: RENDER_TIMEOUT_MS }).toEqual([upper]);
+    // The open row folds as the one below opens: the click must not be lost to the rows moving.
+    await rowOf(lower).getByRole("button", { name: `Expand ${lower}` }).click();
+    await expect.poll(openRows, { timeout: RENDER_TIMEOUT_MS }).toEqual([lower]);
+    // Its name is under neither the page's header nor the top of the window.
+    await expect.poll(() => rowOf(lower).evaluate((row) => row.getBoundingClientRect().top), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThanOrEqual(48);
+
+    const queued = rowOf(lower).locator("td").nth(1);
+    const cards = () => queued.locator("button:not([aria-controls])").count();
+    const folded = await cards();
+    await queued.getByRole("button", { name: /^\+\d+ more$/ }).first().click();
+    const fewer = queued.getByRole("button", { name: "Show fewer" });
+    await expect.poll(() => fewer.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+    expect(await cards()).toBeGreaterThan(folded);
+    // The column scrolls, and the button that folds the list stays inside what it shows.
+    const scrolled = await fewer.evaluate((button) => {
+      const column = button.closest(".overflow-y-auto")!;
+      column.scrollTop = 200;
+      const [box, view] = [button.getBoundingClientRect(), column.getBoundingClientRect()];
+      return { top: column.scrollTop, inView: box.top >= view.top && box.bottom <= view.bottom };
+    });
+    expect(scrolled).toEqual({ top: 200, inView: true });
+    await fewer.click();
+    await expect.poll(() => fewer.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+  });
+
   it("resets the demo to a fresh world", async () => {
     const target = shared!.page;
     await target.goto(`${origin}/p/${DEMO_PROJECT_IDS[0]}/`);
