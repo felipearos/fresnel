@@ -128,6 +128,16 @@ export interface ProjectConfig {
    */
   mergeMethod?: MergeMethod;
   /**
+   * Whether a coder hands a green pull request to the merge queue and claims
+   * its next ticket instead of waiting for the merge (`claims/merge-handoff.ts`).
+   * `maxOpen` bounds one loop's unmerged handed-off pull requests; at the bound,
+   * and for anything the hand-off refuses, the loop waits for the merge as it
+   * does without the block. 0 hands off nothing new while what is already
+   * handed off is still looked after, so a project can drain before it removes
+   * the block. Absent: off, and nothing changes.
+   */
+  mergeHandoff?: MergeHandoffConfig;
+  /**
    * How the dashboard saves a sentinel or verifier rules edit (#787).
    * `commit` (the default, read as absent): the validated config is committed
    * straight onto the base branch as a fast-forward, falling back to a config
@@ -924,6 +934,14 @@ export type EvalSuggestionWeightKey = (typeof EVAL_SUGGESTION_WEIGHT_KEYS)[numbe
 export const MERGE_METHODS = ["mergify", "github-queue", "direct"] as const;
 export type MergeMethod = (typeof MERGE_METHODS)[number];
 
+export interface MergeHandoffConfig {
+  /** The most unmerged handed-off pull requests one loop may have; 2 when the block names none. */
+  maxOpen?: number;
+}
+
+/** One pull request settling and one queued behind it: enough to hide a queue wait, few enough to look after. */
+export const DEFAULT_MERGE_HANDOFF_MAX = 2;
+
 /**
  * `qodo` switched a loop's wait on Qodo's PR review, which was retired when
  * Qodo's trial ended. A config written before then may still carry the block,
@@ -932,7 +950,7 @@ export type MergeMethod = (typeof MERGE_METHODS)[number];
  */
 export const RETIRED_QODO_KEY = "qodo";
 
-export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "reviewer", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", "prodExplain", RETIRED_QODO_KEY] as const;
+export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "reviewer", "triage", "learnings", "tracker", "merge", "mergeMethod", "mergeHandoff", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", "prodExplain", RETIRED_QODO_KEY] as const;
 
 /**
  * A loop name: one lowercase word. It becomes a label (`<loop>-wip`), a branch
@@ -1235,6 +1253,8 @@ export function validateProjectConfig(raw: unknown): string[] {
     problems.push(`'mergeMethod' must be one of ${MERGE_METHODS.map((m) => `'${m}'`).join(", ")}`);
   }
 
+  if ("mergeHandoff" in raw) problems.push(...mergeHandoffProblems(raw.mergeHandoff, raw));
+
   if ("configChanges" in raw && raw.configChanges !== "commit" && raw.configChanges !== "pr") {
     problems.push("'configChanges' must be 'commit' or 'pr'");
   }
@@ -1509,6 +1529,48 @@ function wholeNumberProblem(value: unknown, where: string, least: number): strin
     return `'${where}' must be a whole number of at least ${least}; got ${JSON.stringify(value)}`;
   }
   return null;
+}
+
+/**
+ * The hand-off needs a queue to hand to: with `merge: "human"` a person merges,
+ * and with `mergeMethod: "direct"` the loop's own merge lands at once, so a
+ * block beside either is a mistake worth saying rather than a setting that
+ * silently does nothing.
+ */
+function mergeHandoffProblems(block: unknown, raw: Record<string, unknown>): string[] {
+  if (!isObject(block)) return ["'mergeHandoff' must be an object, such as { \"maxOpen\": 2 }"];
+  const problems: string[] = [];
+  for (const key of Object.keys(block)) {
+    if (key !== "maxOpen") problems.push(`unknown key 'mergeHandoff.${key}'`);
+  }
+  if ("maxOpen" in block) {
+    const problem = wholeNumberProblem(block.maxOpen, "mergeHandoff.maxOpen", 0);
+    if (problem) problems.push(problem);
+  }
+  if (raw.merge === "human") problems.push("'mergeHandoff' hands pull requests to a merge queue, and with 'merge' set to 'human' a person merges them");
+  if (raw.mergeMethod === "direct") problems.push("'mergeHandoff' needs a merge queue, and 'mergeMethod' is 'direct'");
+  return problems;
+}
+
+/** `config`'s bound on handed-off pull requests, or null when the project has not opted in. */
+export const mergeHandoffMaxOf = (config: Pick<ProjectConfig, "mergeHandoff">): number | null =>
+  config.mergeHandoff === undefined ? null : (config.mergeHandoff.maxOpen ?? DEFAULT_MERGE_HANDOFF_MAX);
+
+/**
+ * The bound as this process should read it, or null for off. The supervisor
+ * exports `RALPH_MERGE_HANDOFF_MAX` at start, so a loop keeps one answer for its
+ * whole run; empty is off. A supervisor from before the setting exports nothing,
+ * and a command run by hand has no supervisor: both read the project's file.
+ * Anything malformed or unreadable is off, which is waiting for the merge.
+ */
+export function mergeHandoffMax(env: Record<string, string | undefined> = process.env, cwd?: string): number | null {
+  const exported = env.RALPH_MERGE_HANDOFF_MAX;
+  if (exported !== undefined) return /^\d+$/.test(exported.trim()) ? Number(exported) : null;
+  try {
+    return mergeHandoffMaxOf(loadProjectConfig(cwd));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -3412,6 +3474,8 @@ export function exportLines(config: ProjectConfig, root: string, id: string = cu
     `export RALPH_MERGE=${shellQuote(config.merge)}`,
     // Empty when the project declares no method: every reader falls back to today's Mergify path.
     `export RALPH_MERGE_METHOD=${shellQuote(config.mergeMethod ?? "")}`,
+    // Empty when the project has not opted in to handing off (`mergeHandoffMax`).
+    `export RALPH_MERGE_HANDOFF_MAX=${shellQuote(String(mergeHandoffMaxOf(config) ?? ""))}`,
     `export RALPH_PROMPT_FRAGMENT=${shellQuote(join(root, config.promptFragment))}`,
     `export RALPH_CODER_FRAGMENT=${shellQuote(join(root, config.coderFragment))}`,
     `export RALPH_PLAN=${shellQuote(config.plan)}`,

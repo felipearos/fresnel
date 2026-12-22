@@ -14,7 +14,7 @@ import { globToRegExp } from "../executor-guard/diff-guard";
 import { improverAutoMerge } from "../evals/eval-improver";
 import { DEFAULT_SUGGESTION_WEIGHTS } from "../evals/evals-suggest";
 import { APPS } from "../clerk/plan";
-import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editSentinel, editReviewer, editVerifier, exportLines, REVIEWER_DEFAULTS, reviewerRules, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
+import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editSentinel, editReviewer, editVerifier, exportLines, mergeHandoffMax, REVIEWER_DEFAULTS, reviewerRules, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs project-config through bash, bun and git");
@@ -650,6 +650,44 @@ describe("the exports ralph.sh evals", () => {
     }
   });
 
+  it("reads mergeHandoff's bound, defaults it, and leaves a project without the block off", () => {
+    const max = (extra: object) => evalIn(exportLines(parseProjectConfig(JSON.stringify({ ...LOGGD, ...extra })), "/work/loggd"), 'printf "%s" "$RALPH_MERGE_HANDOFF_MAX"');
+    expect(max({})).toBe("");
+    expect(max({ mergeHandoff: {} })).toBe("2");
+    expect(max({ mergeHandoff: { maxOpen: 0 } })).toBe("0");
+    expect(max({ mergeHandoff: { maxOpen: 5 }, mergeMethod: "github-queue" })).toBe("5");
+  });
+
+  it("refuses a malformed mergeHandoff, and one with no merge queue to hand to", () => {
+    const refused = (extra: object, why: string) => expect(() => parseProjectConfig(JSON.stringify({ ...LOGGD, ...extra }))).toThrow(why);
+    for (const bad of [true, null, [], "2"]) refused({ mergeHandoff: bad }, "'mergeHandoff' must be an object");
+    for (const bad of [-1, 1.5, "2", null]) refused({ mergeHandoff: { maxOpen: bad } }, "'mergeHandoff.maxOpen' must be a whole number of at least 0");
+    refused({ mergeHandoff: { max: 2 } }, "unknown key 'mergeHandoff.max'");
+    refused({ mergeHandoff: {}, merge: "human" }, "with 'merge' set to 'human' a person merges them");
+    refused({ mergeHandoff: {}, mergeMethod: "direct" }, "'mergeHandoff' needs a merge queue");
+  });
+
+  it("takes the bound from the supervisor, then from the file, and reads anything else as off", () => {
+    expect(mergeHandoffMax({ RALPH_MERGE_HANDOFF_MAX: "3" })).toBe(3);
+    expect(mergeHandoffMax({ RALPH_MERGE_HANDOFF_MAX: "0" })).toBe(0);
+    for (const off of ["", "-1", "2.5", "two"]) expect(mergeHandoffMax({ RALPH_MERGE_HANDOFF_MAX: off })).toBeNull();
+    // No export at all is a supervisor from before the setting, or a hand-run command.
+    const root = mkdtempSync(join(tmpdir(), "merge-handoff-config-"));
+    try {
+      expect(mergeHandoffMax({}, root)).toBeNull();
+      mkdirSync(join(root, ".ralph"));
+      const write = (text: string) => writeFileSync(join(root, ".ralph", "config.json"), text);
+      write(JSON.stringify({ ...LOGGD, mergeHandoff: {} }));
+      expect(mergeHandoffMax({}, root)).toBe(2);
+      write(JSON.stringify(LOGGD));
+      expect(mergeHandoffMax({}, root)).toBeNull();
+      write("{");
+      expect(mergeHandoffMax({}, root)).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("accepts how the dashboard saves rules edits, commit or pr, and refuses anything else (#787)", () => {
     // Absent stays absent: the dashboard reads a missing key as `commit`.
     expect(parseProjectConfig(JSON.stringify(LOGGD)).configChanges).toBeUndefined();
@@ -794,6 +832,7 @@ describe("the exports ralph.sh evals", () => {
       "RALPH_REQUIRED_CHECKS",
       "RALPH_MERGE",
       "RALPH_MERGE_METHOD",
+      "RALPH_MERGE_HANDOFF_MAX",
       "RALPH_PROMPT_FRAGMENT",
       "RALPH_CODER_FRAGMENT",
       "RALPH_PLAN",
