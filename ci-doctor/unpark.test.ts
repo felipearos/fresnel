@@ -432,11 +432,11 @@ describe("a rebuilt store", () => {
 });
 
 describe("what the command refuses to be given", () => {
-  it("refuses a diagnosis that is not a case key, which would blind the gate for good", async () => {
+  it("refuses a diagnosis that is not a case key, which would blind the gate to the ticket", async () => {
     const store = scratchStore();
     const gh = fakeGh();
-    // `gate.ts` reads the test id back out of the case's `rule`, and never
-    // re-reads a ticket it already has a case for.
+    // `gate.ts` reads the test id back out of the case's `rule`, and does
+    // not re-read a ticket while it stays parked.
     await expect(runUnpark(argv("a flaky retry test"), deps(store, gh))).rejects.toThrow(/case key/);
     expect(gh.calls).toEqual([]);
   });

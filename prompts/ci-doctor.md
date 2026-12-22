@@ -330,8 +330,8 @@ nobody is working is the same stale claim in a different place.
 
 Two case kinds **cannot** be rejected and the command will refuse them:
 `infra:check:…` (a GitHub check, whose evidence carries no build number, so no
-later build could ever lift the rejection) and `parked:…` (the gate rewrites
-it every poll). Rejecting either never suppressed anything in
+later build could ever lift the rejection) and `parked:…` (the gate drops
+it when the ticket is released). Rejecting either never suppressed anything in
 the first place, so you lose nothing: an infra verdict starts no iteration,
 and a parked ticket is settled by §2.3's unpark, which reads the flake case
 rather than the parked one.

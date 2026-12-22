@@ -897,7 +897,7 @@ describe("the store side", () => {
       // `checkIncidents`, the delete sweep skips the prefix and the gate's
       // check merge preserves `...prev` — so a rejected check case could never
       // be lifted, and the gate would report "CI is healthy" through a live
-      // outage. `parked:` is rewritten from scratch every poll, so a rejection
+      // outage. `parked:` is dropped when its ticket is released, so a rejection
       // there is erased rather than honoured.
       const store = storeIo();
       const wired = deps(store, fakeIo({ gh: fakeGh() }));

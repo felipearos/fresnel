@@ -384,6 +384,18 @@ describe("actionable", () => {
     expect(actionable(parked(), already)).toBeNull();
   });
 
+  it("does not hand a fixed flake's ticket over again once an unpark or refusal is recorded for it (#640)", () => {
+    const withUnparks = (unparks: Case["unparks"]) =>
+      storeWith({
+        [`flake:${FLAKE}`]: caseOf({ state: "fixed" }),
+        "parked:1557": caseOf({ kind: "parked", state: "candidate", rule: FLAKE, unparks }),
+      });
+    expect(actionable(parked(), withUnparks({ [`flake:${FLAKE}`]: ["2026-09-30T00:00:00.000Z"] }))).toBeNull();
+    // Unparked for another flake only: this one is still an opening.
+    expect(actionable(parked(), withUnparks({ [`flake:${OTHER}`]: ["2026-09-30T00:00:00.000Z"] }))?.state).toBe("fixed");
+    expect(actionable(parked(), withUnparks({}))?.state).toBe("fixed");
+  });
+
   it("is nothing when the block record names no test, or no case matches it", () => {
     const store = storeWith({ [`flake:${FLAKE}`]: caseOf() });
     expect(actionable(parked({ testId: null }), store)).toBeNull();
