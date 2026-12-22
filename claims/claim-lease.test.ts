@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -25,6 +25,47 @@ import {
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("races real bun processes over one lease store");
+
+/**
+ * Run `heartbeat --watch` under a supervisor that lives until `seen` holds,
+ * then end the supervisor and wait for the watcher to follow it.
+ *
+ * The supervisor's life follows what the watcher has done, not a clock: with
+ * a fixed two seconds, a `bun` slow to start on a busy host met a supervisor
+ * already gone (#774). The bound leaves room inside the suite's budget, so a
+ * watcher that never gets there fails on the caller's assertion about what is
+ * missing rather than on a timeout.
+ */
+async function watchUntil(root: string, env: NodeJS.ProcessEnv, seen: () => boolean): Promise<void> {
+  const supervisor = spawn("sleep", ["60"], { stdio: "ignore" });
+  let watcher: ChildProcess | undefined;
+  try {
+    await new Promise((resolve) => supervisor.once("spawn", resolve));
+    const watching = spawn(process.env.RALPH_TEST_BUN ?? "bun", [join(dirname(__dirname), "claims/claim-lease.ts"), "heartbeat", "--watch"], {
+      cwd: root,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        GIT_CEILING_DIRECTORIES: tmpdir(),
+        RALPH_SUPERVISOR_PID: String(supervisor.pid),
+        RALPH_LEASE_HEARTBEAT_SECONDS: "1",
+        RALPH_RESUME_WORK: "",
+        ...env,
+      },
+    });
+    watcher = watching;
+    const exited = new Promise((resolve) => watching.once("exit", resolve));
+    const deadline = Date.now() + 20_000;
+    while (!seen() && watching.exitCode === null && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    supervisor.kill();
+    expect(await exited).toBe(0);
+  } finally {
+    supervisor.kill("SIGKILL");
+    watcher?.kill("SIGKILL");
+  }
+}
 
 const input = (nowMs = 1_000) => ({
   issue: 701, run: "ralph-run-1", loop: "ralph", pid: 42, host: "desk",
@@ -404,35 +445,23 @@ describe("the heartbeat watcher's log (#119)", () => {
     }
   });
 
-  /** Run `heartbeat --watch` under a supervisor that lives ~2s, and return its log. */
-  const watchUntilSupervisorExits = async (root: string): Promise<string> => {
-    const supervisor = spawn("sleep", ["2"], { stdio: "ignore" });
-    await new Promise((resolve) => supervisor.once("spawn", resolve));
+  /** The watcher's log, once it has said `line` at least `times` over and its supervisor has gone. */
+  const watcherLog = async (root: string, line: RegExp, times = 1): Promise<string> => {
     const logPath = join(root, ".ralph", "logs", "heartbeat-rulo-run-1.log");
-    const watcher = spawn(process.env.RALPH_TEST_BUN ?? "bun", [join(dirname(__dirname), "claims/claim-lease.ts"), "heartbeat", "--watch"], {
-      cwd: root,
-      stdio: "ignore",
-      env: {
-        ...process.env,
-        GIT_CEILING_DIRECTORIES: tmpdir(),
-        RALPH_RUN_ID: "rulo-run-1",
-        RALPH_LOOP_NAME: "rulo",
-        RALPH_SUPERVISOR_PID: String(supervisor.pid),
-        RALPH_LEASE_HEARTBEAT_SECONDS: "1",
-        RALPH_LEASE_HEARTBEAT_LOG: logPath,
-        RALPH_RESUME_WORK: "",
-      },
-    });
-    const code = await new Promise((resolve) => watcher.once("exit", resolve));
-    expect(code).toBe(0);
-    return readFileSync(logPath, "utf8");
+    const read = (): string => (existsSync(logPath) ? readFileSync(logPath, "utf8") : "");
+    await watchUntil(
+      root,
+      { RALPH_RUN_ID: "rulo-run-1", RALPH_LOOP_NAME: "rulo", RALPH_LEASE_HEARTBEAT_LOG: logPath },
+      () => (read().match(new RegExp(line, "g"))?.length ?? 0) >= times,
+    );
+    return read();
   };
 
   it("says when a pulse is skipped on a busy lock, and why it stopped", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "ralph-heartbeat-busy-")));
     try {
       writeFileSync(join(root, "next-tasks-claim.lock"), "");
-      const log = await watchUntilSupervisorExits(root);
+      const log = await watcherLog(root, /pulse skipped/);
       expect(log).toContain("watching for run rulo-run-1");
       expect(log).toContain("pulse skipped: the lease store lock is busy");
       expect(log).toMatch(/stopping: supervisor pid \d+ is not running/);
@@ -445,8 +474,9 @@ describe("the heartbeat watcher's log (#119)", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "ralph-heartbeat-throws-")));
     try {
       writeFileSync(join(root, ".ralph-claim-leases.json"), "{ not json");
-      const log = await watchUntilSupervisorExits(root);
-      expect(log.match(/heartbeat pulse failed: (Error: )?invalid lease store/g)?.length).toBeGreaterThan(1);
+      const failure = /heartbeat pulse failed: (Error: )?invalid lease store/g;
+      const log = await watcherLog(root, failure, 2);
+      expect(log.match(failure)?.length).toBeGreaterThan(1);
       expect(log).toMatch(/stopping: supervisor pid \d+ is not running/);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -878,34 +908,18 @@ describe("the heartbeat renews the leases the loop's role owns (#138)", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "ralph-role-lease-watch-")));
     try {
       const path = ciHealth(root, new Date(Date.now() - 60_000).toISOString());
-      const supervisor = spawn("sleep", ["3"], { stdio: "ignore" });
-      await new Promise((done) => supervisor.once("spawn", done));
-      const watcher = spawn(process.env.RALPH_TEST_BUN ?? "bun", [join(dirname(__dirname), "claims/claim-lease.ts"), "heartbeat", "--watch"], {
-        cwd: root,
-        stdio: "ignore",
-        env: {
-          ...process.env,
-          GIT_CEILING_DIRECTORIES: tmpdir(),
-          RALPH_RUN_ID: "ralph-run-1",
-          RALPH_LOOP_NAME: "ralph",
-          RALPH_LOOP_ROLE: "ci-doctor",
-          RALPH_SUPERVISOR_PID: String(supervisor.pid),
-          RALPH_LEASE_HEARTBEAT_SECONDS: "1",
-          RALPH_RESUME_WORK: "",
-        },
-      });
-      // The startup beat only, well before the supervisor goes.
-      await new Promise((done) => setTimeout(done, 400));
-      const first = (JSON.parse(readFileSync(path, "utf8")) as { leases: Record<string, { expiresAt: string }> }).leases["flake:mine"]!.expiresAt;
-      expect(await new Promise((done) => watcher.once("exit", done))).toBe(0);
-
       const read = (): string => (JSON.parse(readFileSync(path, "utf8")) as { leases: Record<string, { expiresAt: string }> }).leases["flake:mine"]!.expiresAt;
+      const renewals = new Set([read()]);
+      // The watcher follows its supervisor out, or this fails: the beat cannot
+      // hold a case open past the run.
+      await watchUntil(
+        root,
+        { RALPH_RUN_ID: "ralph-run-1", RALPH_LOOP_NAME: "ralph", RALPH_LOOP_ROLE: "ci-doctor" },
+        () => renewals.add(read()).size > 2,
+      );
       // It renewed while the supervisor lived — more than once, which is what
       // separates a beat from a single renewal at startup.
-      expect(Date.parse(read())).toBeGreaterThan(Date.parse(first));
-      // And the renewal that outlived the supervisor is the last one: the beat
-      // cannot hold a case open past the run, because the process is gone.
-      expect(watcher.killed || watcher.exitCode !== null).toBe(true);
+      expect(renewals.size).toBeGreaterThan(2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -8,7 +8,7 @@
  * judged and not only the commits, how the base is resolved, and the exit
  * codes the doctor's iteration reads.
  *
- * `git` is injected, so no test here runs one.
+ * `git` is injected, but for the `liveDeps` cases, which run a real one.
  *
  * felipearos/ralph#152
  */
