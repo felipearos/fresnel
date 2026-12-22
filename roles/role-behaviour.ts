@@ -18,10 +18,14 @@
  *
  *   bun role-behaviour.ts --export <role>   shell `export` lines to eval
  *   bun role-behaviour.ts --json <role>     the same values as JSON
+ *
+ * Run from the project's worktree: a secret a role asks for only on some
+ * projects (`RoleSecret.when`) is decided by that project's config.
  */
 
-import { ROLES, isRole, roleDescriptor, type Role, type RoleSecret, type SecretTarget, type Sigil } from "./roles";
-import { shellQuote } from "../loop/project-config";
+import { ROLES, isRole, roleDescriptor, type Role, type RoleSecret, type SecretCondition, type SecretTarget, type Sigil } from "./roles";
+import { projectRoot } from "../loop/paths";
+import { loadProjectConfig, shellQuote, verifierActsOnBuildkite, type ProjectConfig } from "../loop/project-config";
 import { STOP_SIGILS, type StopSigil } from "../loop/phase";
 
 /**
@@ -40,9 +44,19 @@ import { STOP_SIGILS, type StopSigil } from "../loop/phase";
 const stopSigilsOf = (role: Role): readonly StopSigil[] =>
   STOP_SIGILS.filter((sigil) => (roleDescriptor(role).sigils as readonly string[]).includes(sigil));
 
-/** The names of `role`'s secrets bound for `target`, in declaration order. */
-export const secretsFor = (role: Role, target: SecretTarget): readonly RoleSecret[] =>
-  roleDescriptor(role).secrets.named.filter((secret) => secret.targets.includes(target));
+const CONDITIONS: Readonly<Record<SecretCondition, (config: ProjectConfig) => boolean>> = {
+  "verifier-acts-on-buildkite": verifierActsOnBuildkite,
+};
+
+/** The secrets `role` asks for on this project. With no config, only the unconditional ones. */
+const askedSecrets = (role: Role, config: ProjectConfig | null): readonly RoleSecret[] =>
+  roleDescriptor(role).secrets.named.filter(
+    (secret) => secret.when === undefined || (config !== null && CONDITIONS[secret.when](config)),
+  );
+
+/** `role`'s secrets bound for `target` on this project, in declaration order. */
+export const secretsFor = (role: Role, target: SecretTarget, config: ProjectConfig | null = null): readonly RoleSecret[] =>
+  askedSecrets(role, config).filter((secret) => secret.targets.includes(target));
 
 export interface RoleBehaviour {
   role: Role;
@@ -62,10 +76,11 @@ export interface RoleBehaviour {
   gateSecrets: readonly string[];
   /** Exported to `claims/host-lease.ts acquire` and `release` alone, never to a model turn (#90). */
   hostLeaseSecrets: readonly string[];
-  /** Every declared secret name, whatever its target — what the iteration's filter may have to strip. */
+  /** Every secret name it asks for on this project, whatever its target — what the iteration's filter may have to strip. */
   allSecrets: readonly string[];
   /**
-   * The secrets OTHER roles declare and this one does not.
+   * Every other declared secret: the ones OTHER roles declare, and this
+   * role's own whose condition the project does not meet.
    *
    * The manager injects the whole scope into every child, so a credential
    * another role acts with reaches this loop unless it is stripped by name:
@@ -73,15 +88,15 @@ export interface RoleBehaviour {
    * `doppler run` alone, having declared nothing.
    */
   foreignSecrets: readonly string[];
-  /** Check command per secret name; a secret with no checker yet maps to `''`. */
+  /** Check command per declared secret, asked for here or not; a secret with no checker yet maps to `''`. */
   checks: Readonly<Record<string, string>>;
   /** The orchestrator's extra settings file, harness-relative, or `''` for none. */
   orchestratorSettings: string;
 }
 
-export function roleBehaviour(role: Role): RoleBehaviour {
+export function roleBehaviour(role: Role, config: ProjectConfig | null = null): RoleBehaviour {
   const descriptor = roleDescriptor(role);
-  const named = descriptor.secrets.named;
+  const named = askedSecrets(role, config);
   return {
     role,
     sigils: descriptor.sigils,
@@ -93,31 +108,31 @@ export function roleBehaviour(role: Role): RoleBehaviour {
     gateHolds: descriptor.gateHolds,
     invariant: descriptor.invariant ?? "",
     secretsManager: descriptor.secrets.manager,
-    iterationSecrets: secretsFor(role, "iteration").map((secret) => secret.name),
-    gateSecrets: secretsFor(role, "gate").map((secret) => secret.name),
-    hostLeaseSecrets: secretsFor(role, "host-lease").map((secret) => secret.name),
+    iterationSecrets: secretsFor(role, "iteration", config).map((secret) => secret.name),
+    gateSecrets: secretsFor(role, "gate", config).map((secret) => secret.name),
+    hostLeaseSecrets: secretsFor(role, "host-lease", config).map((secret) => secret.name),
     allSecrets: named.map((secret) => secret.name),
     foreignSecrets: [
       ...new Set(
-        ROLES.filter((other) => other !== role)
-          .flatMap((other) => roleDescriptor(other).secrets.named.map((secret) => secret.name))
-          .filter((name) => !named.some((secret) => secret.name === name)),
+        ROLES.flatMap((other) => roleDescriptor(other).secrets.named.map((secret) => secret.name)).filter(
+          (name) => !named.some((secret) => secret.name === name),
+        ),
       ),
     ],
-    checks: Object.fromEntries(named.map((secret) => [secret.name, secret.check ?? ""])),
+    checks: Object.fromEntries(descriptor.secrets.named.map((secret) => [secret.name, secret.check ?? ""])),
     orchestratorSettings: descriptor.orchestratorSettings ?? "",
   };
 }
 
 /**
- * `roleBehaviour(role)` as `export` lines for a POSIX shell.
+ * `roleBehaviour(role, config)` as `export` lines for a POSIX shell.
  *
  * Every value is quoted, including the recovery prompt, which carries the
  * sigil literals and would otherwise be a shell injection with the model's own
  * text in it.
  */
-export function exportLines(role: Role): string[] {
-  const behaviour = roleBehaviour(role);
+export function exportLines(role: Role, config: ProjectConfig | null = null): string[] {
+  const behaviour = roleBehaviour(role, config);
   const flag = (value: boolean): string => (value ? "1" : "0");
   const lines = [
     `export RALPH_ROLE_SIGILS=${shellQuote(behaviour.sigils.join(" "))}`,
@@ -149,6 +164,20 @@ export function exportLines(role: Role): string[] {
   return lines;
 }
 
+/**
+ * The project's config, read only for a role that needs it to answer. One that
+ * cannot be read asks for no conditional secret: the start goes on without it,
+ * and the preflight says what is wrong with the config.
+ */
+function configFor(role: Role): ProjectConfig | null {
+  if (roleDescriptor(role).secrets.named.every((secret) => secret.when === undefined)) return null;
+  try {
+    return loadProjectConfig(projectRoot());
+  } catch {
+    return null;
+  }
+}
+
 function main(argv: string[]): number {
   const [mode, role] = argv;
   if ((mode !== "--export" && mode !== "--json") || role === undefined) {
@@ -159,7 +188,8 @@ function main(argv: string[]): number {
     console.error(`role-behaviour: '${role}' is not a role (${ROLES.join(", ")})`);
     return 1;
   }
-  console.log(mode === "--json" ? JSON.stringify(roleBehaviour(role), null, 2) : exportLines(role).join("\n"));
+  const config = configFor(role);
+  console.log(mode === "--json" ? JSON.stringify(roleBehaviour(role, config), null, 2) : exportLines(role, config).join("\n"));
   return 0;
 }
 

@@ -310,6 +310,13 @@ if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; th
           RALPH_MERGE_HANDOFF_MAX="$(eval "$RALPH_PROJECT_EXPORTS"; printf '%s' "${RALPH_MERGE_HANDOFF_MAX:-}")"
           export RALPH_MERGE_HANDOFF_MAX
         fi
+        # And which secrets the role asks for: a verifier wants the Buildkite
+        # read token only in act mode (#606), and a promotion merged in between
+        # would otherwise start without it. The role is the one read above, so
+        # nothing else these lines set can differ.
+        if RALPH_ROLE_EXPORTS="$(bun "${RALPH_HOME}/roles/role-behaviour.ts" --export "$RALPH_LOOP_ROLE" 2>/dev/null)"; then
+          eval "$RALPH_ROLE_EXPORTS"
+        fi
       else
         # Detaching a clean ancestor is as safe as git gets, so a failure here
         # is not staleness — it is a worktree that does not do what it says.

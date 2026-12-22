@@ -50,6 +50,7 @@ import {
   checkProjectConfig,
   checkRepositoryState,
   checkSecretsFile,
+  checkVerifierBuildkite,
   checkVerifierCredentials,
   checkVerifierDeploySource,
   classifyFailure,
@@ -411,12 +412,13 @@ describe("the preflight end to end", () => {
     //
     // `clerk-credentials` is the same kind of name: every role but the clerk
     // declares no `RALPH_CLERK_*` secret, so it answers null for them; and
-    // `verifier-credentials` answers null for every role but a verifier.
+    // `verifier-credentials` and `verifier-buildkite` answer null for every
+    // role but a verifier.
     const coder = runPreflight(fakes()).checks.map((result) => result.name);
 
     // `clerk-intake-board` likewise answers null for every role but a clerk.
     // `secrets-file` answers only for a dotenv project; this one is Doppler's.
-    expect(coder).toEqual(without("buildkite-retry", "clerk-credentials", "verifier-credentials", "clerk-intake-board", "secrets-file"));
+    expect(coder).toEqual(without("buildkite-retry", "clerk-credentials", "verifier-credentials", "verifier-buildkite", "clerk-intake-board", "secrets-file"));
 
     const project = scratchProject({ ...LOGGD_CONFIG, loops: ["ralph", { name: "doct", role: "ci-doctor" }] });
     const labels = JSON.stringify(requiredLabels("doct", ["ci-health", "priority:urgent"]).map((name) => ({ name })));
@@ -424,7 +426,7 @@ describe("the preflight end to end", () => {
       (result) => result.name,
     );
 
-    expect(doctor).toEqual(without("frontier-prerequisites", "clerk-credentials", "verifier-credentials", "clerk-intake-board", "secrets-file"));
+    expect(doctor).toEqual(without("frontier-prerequisites", "clerk-credentials", "verifier-credentials", "verifier-buildkite", "clerk-intake-board", "secrets-file"));
   });
 
   it("refuses a coder's missing claim label in the words the checklist quotes", () => {
@@ -1772,6 +1774,42 @@ describe("a verifier's preflight", () => {
       status: "ok",
       detail: "RALPH_VERIFIER_SENTRY_TOKEN, RALPH_VERIFIER_VERCEL_TOKEN",
     });
+  });
+});
+
+describe("an acting verifier's Buildkite token (#606)", () => {
+  const TOKEN = "RALPH_BUILDKITE_READ_TOKEN";
+  const configOf = (mode: string, over: Record<string, unknown> = {}) =>
+    parseProjectConfig(
+      JSON.stringify({
+        ...LOGGD_CONFIG,
+        requiredChecks: ["buildkite/loggd"],
+        loops: ["ralph", { name: "veri", role: "verifier" }],
+        verifier: { productionUrl: "https://loggd.app", deploy: { source: "github-deployments" }, sentry: { org: "loggd", project: "web" }, mode },
+        ...over,
+      }),
+    );
+  const outcome = (env: NodeJS.ProcessEnv) =>
+    checkVerifierBuildkite(configOf("act"), "verifier", env)!.outcome as { status: string; why?: string; remedy?: string; unread?: boolean };
+
+  it("asks only a verifier that acts, on a project whose required checks include a Buildkite one", () => {
+    expect(checkVerifierBuildkite(configOf("act"), "verifier", {})?.name).toBe("verifier-buildkite");
+    for (const mode of ["observe", "report"]) expect(checkVerifierBuildkite(configOf(mode), "verifier", {}), mode).toBeNull();
+    expect(checkVerifierBuildkite(configOf("act", { requiredChecks: ["ci / test"] }), "verifier", {})).toBeNull();
+    expect(checkVerifierBuildkite(null, "verifier", {})).toBeNull();
+    for (const role of ["coder", "ci-doctor", "sentinel"] as const) expect(checkVerifierBuildkite(configOf("act"), role, {}), role).toBeNull();
+  });
+
+  it("warns, never denies, saying what a missing, a refused and an unread token each mean", () => {
+    expect(outcome({ RALPH_ROLE_SECRETS_AVAILABLE: TOKEN })).toEqual({ status: "ok" });
+    const missing = outcome({});
+    expect(missing).toMatchObject({ status: "warn", why: "no read-only Buildkite token, so a cancelled build of a revert counts as failed and ends it" });
+    expect(missing.remedy).toContain(`as ${TOKEN} in Doppler loggd-web/dev`);
+    // The supervisor's refusal outranks a value a hand-run preflight can see.
+    const withheld = outcome({ RALPH_ROLE_SECRETS_WITHHELD: TOKEN, [TOKEN]: "a-token" });
+    expect(withheld.status).toBe("warn");
+    expect(withheld.why).toContain("stored but withheld");
+    expect(outcome({ RALPH_ROLE_SECRETS_UNREAD: TOKEN })).toMatchObject({ status: "warn", unread: true });
   });
 });
 

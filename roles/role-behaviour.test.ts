@@ -2,11 +2,12 @@
 import { describe, expect, it } from "vitest";
 
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 
 import { STOP_SIGILS } from "../loop/phase";
 import { ROLES, SIGILS, roleDescriptor } from "./roles";
-import { shellQuote } from "../loop/project-config";
+import { parseProjectConfig, shellQuote } from "../loop/project-config";
 import { secretValuesFrom } from "../runners/runner-failure";
 import { exportLines, roleBehaviour, secretsFor } from "./role-behaviour";
 
@@ -153,6 +154,31 @@ describe("the behaviour a role hands the supervisor", () => {
       // and the read list must cover the scope between them.
       const every = new Set(ROLES.flatMap((other) => roleDescriptor(other).secrets.named.map((secret) => secret.name)));
       expect(new Set([...behaviour.allSecrets, ...behaviour.foreignSecrets])).toEqual(every);
+    }
+  });
+
+  it("asks for the verifier's Buildkite token only where it acts and CI is Buildkite, and for its gate alone (#606)", () => {
+    const TOKEN = "RALPH_BUILDKITE_READ_TOKEN";
+    const fixture = JSON.parse(readFileSync(join(HARNESS, "fixtures/loggd/.ralph/config.json"), "utf8")) as { loops: { role?: string }[] };
+    const configOf = (mode: string, requiredChecks: string[]) =>
+      parseProjectConfig(
+        JSON.stringify({
+          ...fixture,
+          requiredChecks,
+          loops: [...fixture.loops.filter((loop) => loop.role !== "verifier"), { name: "veri", role: "verifier" }],
+          verifier: { productionUrl: "https://app.example.com", deploy: { source: "github-deployments" }, sentry: { org: "acme", project: "app" }, mode },
+        }),
+      );
+    const acting = roleBehaviour("verifier", configOf("act", ["buildkite/app"]));
+    expect(acting.gateSecrets).toContain(TOKEN);
+    expect(acting.allSecrets).toContain(TOKEN);
+    expect(acting.iterationSecrets).toEqual([]);
+    expect(acting.foreignSecrets).not.toContain(TOKEN);
+    // Everywhere else it is another role's: not read, so not warned about, and stripped.
+    for (const config of [null, configOf("observe", ["buildkite/app"]), configOf("report", ["buildkite/app"]), configOf("act", ["ci / test"])]) {
+      const other = roleBehaviour("verifier", config);
+      expect(other.allSecrets).not.toContain(TOKEN);
+      expect(other.foreignSecrets).toContain(TOKEN);
     }
   });
 

@@ -205,6 +205,13 @@ needs deployments read on the repository (classic: `repo` or
 Skipped → `verifier-credentials` denies startup: no token, a token its check
 refused (withheld), or gh unable to read the deployments.
 
+**The Buildkite token**, only in `act` mode on a project with a required
+`buildkite/…` check: `RALPH_BUILDKITE_READ_TOKEN`, the one the coders use
+([Buildkite logs](operations.md#buildkite-logs)). The gate uses it to tell a
+cancelled build of a revert from a failed one. Skipped → `verifier-buildkite`
+warns, the loop starts, and a cancelled build ends the revert. Restart the loop
+after promoting it to `act`, since the token is read at startup.
+
 **The test account** (step 10). The session checks production as one
 dedicated account, read from the ui-shots credential store
 `${XDG_CONFIG_HOME:-~/.config}/ralph/screenshots/<projectId>.env`:

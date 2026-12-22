@@ -1183,6 +1183,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     `case "$1" in *sentinel/gate.ts) if [ -n "\${RALPH_SENTINEL_POSTHOG_TOKEN:-}" ]; then t=set; else t=unset; fi; printf 'gate posthog-token=%s\\n' "$t" >> ${JSON.stringify(argvFile)} ;; esac`,
     // The ci-doctor's retry token likewise: set or unset, never the value (#759).
     `case "$1" in *ci-doctor/gate.ts) if [ -n "\${RALPH_BUILDKITE_RETRY_TOKEN:-}" ]; then t=set; else t=unset; fi; printf 'gate retry-token=%s\\n' "$t" >> ${JSON.stringify(argvFile)} ;; esac`,
+    // And an acting verifier's read token (#606), the same way.
+    `case "$1" in *verifier/gate.ts) if [ -n "\${RALPH_BUILDKITE_READ_TOKEN:-}" ]; then t=set; else t=unset; fi; printf 'gate buildkite-token=%s\\n' "$t" >> ${JSON.stringify(argvFile)} ;; esac`,
     // How every answer below is given (#325): `gateAnswer` encodes a line and,
     // after OUTCOME_MARK, the outcome file the gate writes with it (`\n`
     // between the file's lines). The line is printed, `\n` inside it printing
