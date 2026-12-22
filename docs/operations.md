@@ -2165,7 +2165,10 @@ failure, so the gate asks Buildkite, by the CI wait's rule (see "Buildkite
 logs"): a build cancelled before any job failed leaves the revert waiting, and
 a new build that passes lets it merge. Nobody restarts the build for it: at the
 24 hours the watch gives up as above, and the text says the build was cancelled
-and names its number. This needs `RALPH_BUILDKITE_READ_TOKEN`, the coder's
+and names its number. A watch pushes once, so where a person merges, the push
+that proposed the revert was that one and this text is only the ticket comment.
+A Buildkite that cannot be read (down, throttled, or the token not read yet)
+gets an hour of polls before the revert counts as red. This needs `RALPH_BUILDKITE_READ_TOKEN`, the coder's
 token, which the supervisor reads for a verifier only when `mode` is `act` and
 a required check is named `buildkite/…`, and hands to the gate, never the
 session. Without it a cancelled build counts as red, and the
@@ -3809,7 +3812,7 @@ them is an operator's job. An unread secret is never a denial (#767): a
 check that would deny on it waits instead (`clerk-credentials`,
 `verifier-credentials`, and `buildkite-logs` for the ci-doctor and the
 pr-medic), while a warning stays a warning (`buildkite-logs` for a coder,
-`buildkite-retry`) and the secret is read again before each poll. Likewise, a
+`buildkite-retry`, `verifier-buildkite`) and the secret is read again before each poll. Likewise, a
 turn whose secrets scope cannot be read
 (`doppler run` fails) waits and asks again on the preflight's interval rather
 than running and being recorded as a failure; a failure that names auth or

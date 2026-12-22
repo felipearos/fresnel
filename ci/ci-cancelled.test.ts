@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Build, Fetcher, Job } from "./bk-log";
 import { cancelledClean, judgeCancelled } from "./ci-cancelled";
-import { buildkiteCancelProbe } from "./ci-queue-probe";
+import { buildkiteCancelProbe, buildkiteCancelReader } from "./ci-queue-probe";
 import { wait, type Check, type Options, type PrSnapshot, type Read } from "./pr-wait";
 
 const COMMIT = "ac5d4be86aacdc22297a9238ac1d36cbb1389d8d";
@@ -160,6 +160,29 @@ describe("the Buildkite probe", () => {
       throw new Error("offline");
     };
     expect(await buildkiteCancelProbe(env, offline)(redCheck(5953))).toBeNull();
+  });
+});
+
+describe("the Buildkite reader", () => {
+  const answering = (status: number, body = "{}"): Fetcher => async () => new Response(body, { status });
+
+  it("says unread for what another try may answer, and null for what it will not", async () => {
+    const offline: Fetcher = async () => {
+      throw new Error("offline");
+    };
+    for (const fetcher of [offline, answering(503), answering(429), answering(200, "cut off")]) {
+      expect(await buildkiteCancelReader(env, fetcher)(redCheck(5953))).toBe("unread");
+    }
+    for (const fetcher of [answering(401), answering(404), buildkite([FAILED]).fetcher]) {
+      expect(await buildkiteCancelReader(env, fetcher)(redCheck(6530))).toBeNull();
+    }
+  });
+
+  it("tells a token not read yet from one nobody stored", async () => {
+    const unread = { RALPH_ROLE_SECRETS_UNREAD: "RALPH_OTHER_TOKEN RALPH_BUILDKITE_READ_TOKEN" };
+    expect(await buildkiteCancelReader(unread)(redCheck(5953))).toBe("unread");
+    expect(await buildkiteCancelReader({})(redCheck(5953))).toBeNull();
+    expect(await buildkiteCancelReader(unread)({ ...redCheck(5953), url: "https://ci.example/x" })).toBeNull();
   });
 });
 

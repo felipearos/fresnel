@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { CancelProbe } from "../ci/ci-cancelled";
+import type { CancelReader } from "../ci/ci-queue-probe";
 import type { PushInput } from "../loop/push-notification";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import type { ActDeps } from "./act";
@@ -142,7 +142,7 @@ function fakeGit(conflict = false, empty = false): { git: Git; calls: string[][]
 const CLEAN_STATUS = { state: "OPEN", rollup: [], mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" };
 const run = (name: string, conclusion: string | null): unknown => ({ __typename: "CheckRun", name, status: conclusion === null ? "IN_PROGRESS" : "COMPLETED", conclusion });
 
-function harness(options: { merge?: "loop" | "human"; mergeCommand?: string[] | null; conflict?: boolean; empty?: boolean; world?: Partial<GhWorld>; act?: boolean; cancelProbe?: CancelProbe; language?: "en" | "es" } = {}) {
+function harness(options: { merge?: "loop" | "human"; mergeCommand?: string[] | null; conflict?: boolean; empty?: boolean; world?: Partial<GhWorld>; act?: boolean; cancelProbe?: CancelReader; language?: "en" | "es" } = {}) {
   const tracker: FakeTracker = createFakeTracker({ issues: [{ number: 10, state: "closed", closedAt: "2026-10-29T09:00:00.000Z" }] });
   const world: GhWorld = { title: "feat: new checkout", body: "Closes #10", existing: [], status: { ...CLEAN_STATUS }, createdBodies: [], ...options.world };
   const g = fakeGh(world);
@@ -312,7 +312,7 @@ describe("act mode's revert", () => {
     mergeCommand: ["pr", "merge", "{pr}", "--squash"],
     world: { status: { ...CLEAN_STATUS, rollup: [run("ci", "FAILURE")] } },
   };
-  const cancelledBuild: CancelProbe = async () => ({ build: 41, url: null, replacement: null });
+  const cancelledBuild: CancelReader = async () => ({ build: 41, url: null, replacement: null });
 
   it("keeps following a revert PR whose build was cancelled, and merges it once a later build is green", async () => {
     const h = harness({ ...cancelledRevert, cancelProbe: cancelledBuild });
@@ -352,6 +352,31 @@ describe("act mode's revert", () => {
     h.setNow(new Date(NOW.getTime() + 25 * 3600 * 1000));
     await h.step(makeWatch());
     expect(h.pushes[0]!.body).toContain("sus builds de CI 41, 42 fueron cancelados");
+  });
+
+  it("waits out a Buildkite that cannot be read for an hour, then counts the revert as red", async () => {
+    let answer: Awaited<ReturnType<CancelReader>> = "unread";
+    const h = harness({ ...cancelledRevert, cancelProbe: async () => answer });
+    const at = async (minutes: number): Promise<void> => {
+      h.setNow(new Date(NOW.getTime() + minutes * 60_000));
+      expect((await h.step(makeWatch())).error).toBeNull();
+    };
+    await at(0);
+    await at(50);
+    expect(h.pushes).toEqual([]);
+    // An answer in between starts the hour again.
+    answer = { build: 41, url: null, replacement: null };
+    await at(55);
+    expect(h.reported().revertUnreadSince).toBeUndefined();
+    answer = "unread";
+    await at(70);
+    await at(125);
+    expect(h.pushes).toEqual([]);
+    expect(h.reported().settledAt).toBeUndefined();
+    await at(135);
+    expect(h.pushes).toHaveLength(1);
+    expect(h.pushes[0]!.body).toContain("failing required checks");
+    expect(h.reported()).toMatchObject({ revertMerge: "red" });
   });
 
   it("still pages and stops at once when the probe says a job failed", async () => {

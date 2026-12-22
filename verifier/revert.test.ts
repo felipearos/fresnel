@@ -223,6 +223,10 @@ describe("revertPrStatus", () => {
     expect(await revertPrStatus(view([run("ci", "FAILURE")]), 78, ["ci"], async () => null)).toMatchObject({ checks: "red", cancelled: null });
   });
 
+  it("is neither red nor pending while the probe could not be read", async () => {
+    expect(await revertPrStatus(view([run("ci", "FAILURE")]), 78, ["ci"], async () => "unread")).toMatchObject({ checks: "unread", cancelled: null });
+  });
+
   it("does not ask the probe about green checks", async () => {
     const asked: string[] = [];
     const probe: CancelProbe = async (check) => {

@@ -43,7 +43,7 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
+import { buildkiteCancelReader } from "../ci/ci-queue-probe";
 import { gateMain, pollSeconds, realWorld, type PollAnswer } from "../loop/gate-runner";
 import { push, type PushInput } from "../loop/push-notification";
 import { projectRoot } from "../loop/paths";
@@ -651,7 +651,7 @@ function wire(root: string, env: NodeJS.ProcessEnv = process.env, config: Projec
       merge: config.merge,
       mergeCommand: rules.mergeCommand,
       requiredChecks: config.requiredChecks,
-      cancelProbe: buildkiteCancelProbe(env),
+      cancelProbe: buildkiteCancelReader(env),
     },
     repoSlug: `${config.owner}/${config.repo}`,
     storePath: storePathFromGit(root),

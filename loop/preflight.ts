@@ -1527,20 +1527,14 @@ export function checkVerifierBuildkite(
   if (!withheld && (lists(env.RALPH_ROLE_SECRETS_AVAILABLE) || env[secret]?.trim())) return { name, outcome: { status: "ok" } };
   const scope = secretsScope(config);
   if (lists(env.RALPH_ROLE_SECRETS_UNREAD)) return { name, outcome: unreadWarning(secret, scope) };
-  const effect = "so a cancelled build of a revert counts as failed and ends it";
+  const fault = withheld ? `${secret} is stored but withheld: its check refused it` : "no read-only Buildkite token";
   return {
     name,
-    outcome: withheld
-      ? {
-          status: "warn",
-          why: `${secret} is stored but withheld: its check refused it, ${effect}`,
-          remedy: `store a token with only read_builds, read_build_logs and read_artifacts as ${secret}${scope}, and restart`,
-        }
-      : {
-          status: "warn",
-          why: `no read-only Buildkite token, ${effect}`,
-          remedy: `store a token with only read_builds, read_build_logs and read_artifacts as ${secret}${scope}, and restart`,
-        },
+    outcome: {
+      status: "warn",
+      why: `${fault}, so a cancelled build of a revert counts as failed and ends it`,
+      remedy: `store a token with only read_builds, read_build_logs and read_artifacts as ${secret}${scope}, and restart`,
+    },
   };
 }
 

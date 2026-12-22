@@ -13,7 +13,7 @@
  * step is recorded the moment it lands and a gate that dies anywhere resumes
  * with only the rest.
  */
-import type { CancelProbe } from "../ci/ci-cancelled";
+import type { CancelReader } from "../ci/ci-queue-probe";
 import type { Tracker } from "../tracker/types";
 import type { Gh } from "./deploys";
 import { existingRevertPr, isRevert, openRevertPr, pushRevert, readPr, revertMarker, revertPrStatus, type Git } from "./revert";
@@ -28,12 +28,19 @@ export interface ActDeps {
   mergeCommand: string[] | null;
   requiredChecks: string[];
   /** Tells a cancelled CI build from a failed one; absent, every failed required check is red. */
-  cancelProbe?: CancelProbe;
+  cancelProbe?: CancelReader;
   /** How long an open revert PR may wait for green before a person is paged; default 24 h. */
   staleAfterMs?: number;
 }
 
 export const DEFAULT_STALE_AFTER_MS = 24 * 3600 * 1000;
+
+/**
+ * How long a red revert Buildkite cannot be asked about waits before it counts
+ * as red. Red is final here, so one failed read must not end a cancelled
+ * revert; but production is broken, so a real failure must not hide for long.
+ */
+export const UNREAD_AFTER_MS = 3600 * 1000;
 
 /** `reportWatch`'s closure helpers, shared rather than copied so act mode keeps report mode's idempotency. */
 export interface ActHelpers {
@@ -269,7 +276,12 @@ export async function actRevert(watch: Watch, verdict: WatchVerdict, h: ActHelpe
     const status = await h.step("revert-status", () => revertPrStatus(act.gh, revertPr, act.requiredChecks, act.cancelProbe));
     if (status.state === "CLOSED") return stop("closed", t.alertClosed(revertPr));
     if (status.state !== "MERGED") {
-      if (status.checks === "red") return stop("red", t.alertRed(revertPr));
+      const unread = status.checks === "unread";
+      if (unread !== (reported.revertUnreadSince !== undefined)) {
+        await h.note({ revertUnreadSince: unread ? h.now().toISOString() : undefined });
+      }
+      const unreadFor = unread ? h.now().getTime() - Date.parse(h.reported.revertUnreadSince ?? "") : 0;
+      if (status.checks === "red" || unreadFor > UNREAD_AFTER_MS) return stop("red", t.alertRed(revertPr));
       const loopMerges = act.merge === "loop" && act.mergeCommand !== null;
       if (!loopMerges && ended === undefined) {
         await h.alertOnce(subject, `${t.alertProposed(watch.pr, revertPr, act.merge === "loop" && act.mergeCommand === null)}\n${revertUrl}`);

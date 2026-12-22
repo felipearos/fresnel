@@ -303,8 +303,8 @@ if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; th
         # The exports above came from the checkout this just moved off, and the
         # prompt below is rendered from the one it moved to: a `mergeHandoff`
         # merged in between would have the prompt hand pull requests over while
-        # the bound said off. Only that setting is read again; the rest keeps
-        # the values the checks above were made with. A config that cannot be
+        # the bound said off. Only that setting and the role's exports, below, are
+        # read again; the rest keeps the values the checks above were made with. A config that cannot be
         # read keeps the old bound, and the render below refuses it.
         if RALPH_PROJECT_EXPORTS="$(bun "${RALPH_HOME}/loop/project-config.ts" --export 2>/dev/null)"; then
           RALPH_MERGE_HANDOFF_MAX="$(eval "$RALPH_PROJECT_EXPORTS"; printf '%s' "${RALPH_MERGE_HANDOFF_MAX:-}")"
