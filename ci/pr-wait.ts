@@ -24,7 +24,9 @@
  *          once a read has shown the pushed commit: a stale read of the
  *          previous, queued head never does. Nor does a queued read of the
  *          pushed commit until it is confirmed: a read since showed it out of
- *          the queue, or it held for the grace polls (#423).
+ *          the queue, or it held for the grace polls (#423). A coder that
+ *          hands its PRs to the queue (`handsOff`) is woken instead: the wait
+ *          ends `green`, since the hand-off needs a session to make it.
  *   merge  the queue, exactly as `ci/merge-wait.ts` judges it — this reuses its
  *          `judge`, so the two cannot disagree about what `dequeued` means.
  *
@@ -323,9 +325,19 @@ export interface Options {
   labels: Labels;
   /** How the PR merges; absent is Mergify, the behaviour from before `mergeMethod`. */
   method?: MergeMethod;
+  /** End a CI wait `green` when the queue took the green PR by itself, instead of waiting for its merge. */
+  handsOff?: boolean;
   /** Whether `--required` named the list; an explicit list is never replaced by the base's. */
   requiredGiven?: boolean;
 }
+
+/**
+ * Whether the waiting loop hands a queued PR over rather than waiting for its
+ * merge (`mergeHandoff`, `claims/merge-handoff.ts`). Only a coder does; a max of
+ * 0 hands over nothing new.
+ */
+export const handsOffFromEnv = (env: Record<string, string | undefined> = process.env): boolean =>
+  (env.RALPH_LOOP_ROLE ?? "coder") === "coder" && Number(env.RALPH_MERGE_HANDOFF_MAX || 0) > 0;
 
 const USAGE =
   "usage: pr-wait.ts <pr> [--mode ci|merge] [--head sha] [--repo owner/name] [--required name]... " +
@@ -393,6 +405,7 @@ export function parseArgs(argv: string[]): Options | string {
     gracePolls: DEFAULT_GRACE_POLLS,
     labels: { queued: DEFAULT_QUEUED_LABEL, dequeued: DEFAULT_DEQUEUED_LABEL },
     method: methodFromEnv(),
+    handsOff: handsOffFromEnv(),
   };
   let requiredGiven = false;
   const number = (flag: string, value: string | undefined): number | string => {
@@ -766,6 +779,12 @@ export async function wait(
       // A stale signal clears, or a real one confirms, within `gracePolls`.
       const holdGreen = mode === "ci" && queuedNow && !confirmed;
       if (mode === "ci" && queuedNow && confirmed) {
+        // Judged on the pushed commit only: the queue's own update of the
+        // branch is not what the session would hand over.
+        if (options.handsOff === true && ownHead && judgeCi(relevantChecks(snapshot.checks, options.required), 0, 1) === "green") {
+          ciPolls += 1;
+          return result("green", "every judged check passed, and the PR is already in the merge queue");
+        }
         mode = "merge";
         conflictPolls = 0;
         missingPolls = 0;

@@ -17,6 +17,7 @@ import {
   absentRequired,
   isConflicting,
   judgeCi,
+  handsOffFromEnv,
   parseArgs,
   parseCheck,
   parseRestSnapshot,
@@ -200,6 +201,48 @@ describe("waiting", () => {
       ]),
     );
     expect(result).toMatchObject({ outcome: "merged", mode: "merge", detail: "merged 2026-09-19T13:55:00Z" });
+  });
+
+  describe("a coder that hands its PRs to the queue", () => {
+    const pass = [{ name: "buildkite/loggd", state: "pass" as const, url: null }];
+    const pending = [{ name: "buildkite/loggd", state: "pending" as const, url: null }];
+    const waits = options({ head: "abc", required: ["buildkite/loggd"], handsOff: true });
+    const merged = snapshot({ state: "MERGED", mergedAt: "2026-12-22T07:00:00Z", checks: pass });
+
+    it("is woken when the queue took the green PR by itself between two polls", async () => {
+      const reads = [snapshot({ checks: pending }), snapshot({ labels: ["queued"], checks: pass }), merged];
+      const result = await wait(waits, sequence(reads));
+      expect(result).toMatchObject({ outcome: "green", mode: "ci", polls: 2, head: "abc" });
+      expect(result.detail).toContain("already in the merge queue");
+      // Without the hand-off the same reads wait for the merge.
+      expect(await wait({ ...waits, handsOff: false }, sequence(reads))).toMatchObject({ outcome: "merged", mode: "merge" });
+    });
+
+    it("still waits out a queued label left over from the previous head (#423)", async () => {
+      const reads = [snapshot({ labels: ["queued"], checks: pass }), snapshot({ checks: pending }), snapshot({ checks: pass })];
+      const result = await wait(waits, sequence(reads));
+      expect(result).toMatchObject({ outcome: "green", polls: 3, detail: "every judged check passed" });
+    });
+
+    it("follows a queued PR to its merge when its own check is not green, or the head is not the pushed one", async () => {
+      for (const odd of [snapshot({ labels: ["queued"], checks: pending }), snapshot({ labels: ["queued"], checks: pass, head: "queue-update" })]) {
+        const result = await wait(waits, sequence([snapshot({ checks: pending }), odd, merged]));
+        expect(result).toMatchObject({ outcome: "merged", mode: "merge" });
+      }
+    });
+
+    it("waits for the merge when that is what was asked", async () => {
+      const result = await wait({ ...waits, mode: "merge", head: null }, sequence([snapshot({ labels: ["queued"], checks: pass }), merged]));
+      expect(result.outcome).toBe("merged");
+    });
+
+    it("is only a coder with a hand-off maximum above 0", () => {
+      expect(handsOffFromEnv({ RALPH_MERGE_HANDOFF_MAX: "2", RALPH_LOOP_ROLE: "coder" })).toBe(true);
+      expect(handsOffFromEnv({ RALPH_MERGE_HANDOFF_MAX: "2", RALPH_LOOP_ROLE: "pr-medic" })).toBe(false);
+      for (const max of ["0", "", undefined]) {
+        expect(handsOffFromEnv({ RALPH_MERGE_HANDOFF_MAX: max, RALPH_LOOP_ROLE: "coder" })).toBe(false);
+      }
+    });
   });
 
   it("reports a dequeue in merge mode, and a PR that never got in", async () => {
