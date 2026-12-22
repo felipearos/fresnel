@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { stallingServer } from "../test-support/stalling-server";
 import { trackerContract, type Seed } from "./contract";
 import { classifyLinearFailure, createLinearTracker, LinearError } from "./linear";
 import { TrackerUnavailableError } from "./types";
@@ -573,6 +574,33 @@ describe("linear tracker", () => {
     expect(signal?.retryAfterSeconds).toBeGreaterThan(25);
     expect(signal?.retryAfterSeconds).toBeLessThanOrEqual(30);
     expect(classifyLinearFailure(new LinearError("Linear: Entity not found", 200, "INPUT_ERROR"))).toBeNull();
+  });
+
+  it.each(["no answer", "half a body"] as const)("gives up on a request that gets %s, once and without the key (#652)", async (stall) => {
+    const server = await stallingServer(stall);
+    try {
+      const linear = createLinearTracker({ team: "AND", workspace: "acme", scopeLabel: null, states: { claimed: "In Progress", done: "Done" }, apiKey: "lin_api_test", fetch: server.fetch });
+      // A read, because a read is what a throttle would retry.
+      const error = await linear.openIssues().catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(LinearError);
+      expect(error).toMatchObject({ message: "Linear request was not answered within 30 seconds", status: 0, code: "TIMEOUT" });
+      expect(classifyLinearFailure(error)).toBeNull();
+      expect(String(error)).not.toContain("lin_api_test");
+      await server.dropped;
+      expect(server.requests).toEqual(["POST /graphql"]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("lets a timeout during the label create surface as one, not as a label it cannot make (#652)", async () => {
+    const emulated = emulatedLinear(seed());
+    const stalling = (async (url: string, init: RequestInit) =>
+      String(init.body).includes("issueLabelCreate")
+        ? new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)))
+        : emulated.fetch(url, init)) as unknown as typeof fetch;
+    const linear = createLinearTracker({ team: "AND", workspace: "acme", scopeLabel: null, states: { claimed: "In Progress", done: "Done" }, apiKey: "lin_api_test", fetch: stalling, timeoutMs: 250 });
+    await expect(linear.ensureLabels(["acme-new"])).rejects.toMatchObject({ message: "Linear request was not answered within 0.25 seconds", code: "TIMEOUT" });
   });
 });
 
