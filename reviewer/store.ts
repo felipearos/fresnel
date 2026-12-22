@@ -2,7 +2,8 @@
  * The reviewer's pull request store (loggd#3618): one record per open pull
  * request the gate has seen, with the head commit it is at, whether that head
  * was reviewed, the review drafted for it and what was posted. A record
- * outlives its pull request only while a review of it is unpublished (#642).
+ * outlives its pull request while a review of it is unpublished, or while the
+ * open list is too long to show that it closed (#642).
  *
  * It lives in git's common directory, beside the sentinel's issue store, so
  * every worktree of the project shares one. It is NOT a cache: a head

@@ -2581,7 +2581,8 @@ request often merges while its panel runs. Its review is still published, on
 the gate's next poll and by the project's mode, P1 tickets included, when it
 merged at the head the panel read (#642). When it was closed without merging,
 or merged at another head, the review is dropped and the gate's log says
-which. A state GitHub does not answer keeps the review for the next poll,
+which. One missing from a full list but still open is treated as any open one:
+published at the same head, started over at a new one. A state GitHub does not answer keeps the review for the next poll,
 three failed attempts at most, as for a failed post. A pull request that
 closes with no review finished or running is forgotten, and none is handed to
 a session once it has left the open list. That list stops at 100 pull

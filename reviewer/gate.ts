@@ -338,14 +338,16 @@ async function publishDrafts(deps: PollDeps, listed: ReadonlySet<number>): Promi
     try {
       const refusal = listed.has(record.number) ? null : await unpublishable(deps, record);
       if (refusal !== null) {
-        await withStore(deps.storePath, (store) => {
+        const dropped = await withStore(deps.storePath, (store) => {
           const current = store.pulls[key];
-          if (current === undefined || current.head !== record.head || current.state !== "drafted") return;
+          if (current === undefined || current.head !== record.head || current.state !== "drafted") return false;
           // Still open, only missing from a full list: a sighting like any other.
           if (refusal.openPull !== null) recordSighting(store, sightingOf(refusal.openPull, deps.rules), deps.now());
           else dropPull(store, key);
+          return true;
         });
-        log(`#${record.number} @ ${record.head.slice(0, 7)}: dropped its review of ${plural(record.draft!.findings.length, "finding")} — ${refusal.why}`);
+        // Another gate that got here first has said so already.
+        if (dropped) log(`#${record.number} @ ${record.head.slice(0, 7)}: dropped its review of ${plural(record.draft!.findings.length, "finding")} — ${refusal.why}`);
         continue;
       }
       const outcome = await publishOne(deps, record);
@@ -359,11 +361,14 @@ async function publishDrafts(deps: PollDeps, listed: ReadonlySet<number>): Promi
       published += 1;
       log(outcome.line);
     } catch (error) {
-      await withStore(deps.storePath, (store) => {
+      const gaveUp = await withStore(deps.storePath, (store) => {
         const current = store.pulls[key];
-        if (current !== undefined && current.head === record.head) recordPostFailure(store, key, deps.now());
+        if (current === undefined || current.head !== record.head) return false;
+        return recordPostFailure(store, key, deps.now()).state === "failed";
       });
-      log(`could not publish the review of #${record.number}: ${firstLine((error as Error)?.message ?? String(error))}`);
+      // The last attempt says so: a merged pull request's record goes on the next poll, and its review with it.
+      const last = gaveUp ? " — giving up on it" : "";
+      log(`could not publish the review of #${record.number}: ${firstLine((error as Error)?.message ?? String(error))}${last}`);
     }
   }
   return published;

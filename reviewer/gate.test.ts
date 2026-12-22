@@ -564,6 +564,7 @@ describe("a pull request that left the open list (#642)", () => {
     expect(h.record()).toMatchObject({ state: "drafted", postFailures: 2 });
     await h.poll();
     expect(h.record()!.state).toBe("failed");
+    expect(h.lines.at(-1)).toBe("could not publish the review of #7: gh pr view named no head — giving up on it");
     await h.poll();
     expect(h.record()).toBeUndefined();
     expect(posts(h)).toEqual([]);
@@ -577,6 +578,16 @@ describe("a pull request that left the open list (#642)", () => {
     expect(await h.poll()).toEqual({ work: false, why: `no pull request head is waiting for a review (${LIST_LIMIT} open)` });
     expect(h.record()).toMatchObject({ state: "seen", head: SHA });
     expect(views(h)).toEqual([]);
+  });
+
+  it("publishes the review of one missing from a full list that is still open at the reviewed head", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [finding()], "comment");
+    leaves(h, "OPEN");
+    h.state.pulls = fullList();
+    await h.poll();
+    expect(posts(h)).toHaveLength(1);
+    expect(h.record()!.state).toBe("posted");
   });
 
   it("starts over on the new head of one missing from a full list that is still open and moved", async () => {

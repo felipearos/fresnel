@@ -16,6 +16,7 @@ import {
   MAX_ATTEMPTS,
   MAX_POST_FAILURES,
   pruneClosed,
+  PULL_STATES,
   pullFree,
   recordDraft,
   recordFailure,
@@ -86,6 +87,13 @@ describe("sightings", () => {
     expect(pruneClosed(store, new Set([7]))).toEqual([9]);
     expect(Object.keys(store.pulls)).toEqual(["7"]);
     expect(store.leases).toEqual({});
+  });
+
+  it.each(PULL_STATES)("keeps a closed pull request's record only while its review is still to come: %s", (state) => {
+    const store = seeded();
+    store.pulls["7"]!.state = state;
+    const kept = state === "drafted" || state === "reviewing";
+    expect(pruneClosed(store, new Set())).toEqual(kept ? [] : [7]);
   });
 });
 
