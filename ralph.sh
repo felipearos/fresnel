@@ -2093,7 +2093,7 @@ budget_handoff() {
 }
 
 # The session ended `<ralph>AWAIT_HOST <n></ralph>`: wait, with no model, for
-# `claims/host-lease.ts` to grant or refuse a quiet host, then resume THIS session with
+# `claims/host-lease.ts` to grant or refuse a quiet host (or the device, #651), then resume THIS session with
 # the answer, and release the lease when that turn ends — whatever it ended with.
 # Once per iteration: a second request is refused without asking the store.
 # Returns 1 only when it could not resume the session at all.
@@ -2112,9 +2112,9 @@ await_host() {
   if [ "$HOST_REQUESTS" -gt 1 ]; then
     printf '{"outcome":"refused","ticket":%s,"command":null,"expiresAt":null,"detail":"this iteration already asked for the host once"}\n' "$ticket" > "$result"
   else
-    say "${LOOP_DISPLAY}: iteration ${i} asks for a quiet host for #${ticket} — no model turn while it waits."
+    say "${LOOP_DISPLAY}: iteration ${i} asks for the host lease for #${ticket} — no model turn while it waits."
     record --event host-lease-wait --stage iteration --iteration "$i" --max "$MAX" ${ITERATION_PHASE:+--phase "$ITERATION_PHASE"} \
-      --detail "#${ticket}: waiting for a quiet host"
+      --detail "#${ticket}: waiting for the host lease"
     waited_from=$SECONDS
     (export_host_lease_secrets
       bun "${RALPH_HOME}/claims/host-lease.ts" acquire --ticket "$ticket" ${claimed:+--claimed "$claimed"} \

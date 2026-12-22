@@ -572,7 +572,7 @@ the fence before each batch of runs — the reproduction in §1, the gates in §
 {{PROJECT_PROMPT_PR_MEDIC_HOST_FENCE}}
 
 If it shows CI busy, defer the heavy command: let CI validate, and say in the
-pull request comment which you deferred. **The host lease is for exactly one
+pull request comment which you deferred. **The `quiet-host` lease is for exactly one
 case**: the fence has shown the host busy **three times** and a run you cannot
 defer — the reproduction of a bin-B failure, without which you would be
 pushing a guess — still needs it. Then write
@@ -593,6 +593,15 @@ Refused or timed out: defer to CI and say so. Never ask speculatively, never
 ask to run a gate early, never ask twice for one pull request, and never ask
 before your first phase boundary — the lease is checked against the pull
 request that boundary named.
+
+That is the `quiet-host` lease, for a result that other load on the host would
+change or a command the project's rules forbid while CI is busy. Screenshots or
+a recording from an emulator or a phone that other loops share need the
+`device` lease instead: add `"needs": "device"` to the request, with what the
+project's host rules and the fence say about using the device now as
+`fenceEvidence`. It does not need three busy readings. Other loops and CI keep
+running; it only keeps other loops off the device, and it lifts none of the
+project's host rules.
 
 ### 3.2 Delegate the code, own the review
 
