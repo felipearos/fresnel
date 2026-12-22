@@ -97,33 +97,24 @@
       "effort": "medium"
     },
     "executor": {
-      "runner": "opencode",
-      "model": "opencode-go/deepseek-v4.1-flash"
+      "runner": "claude",
+      "model": "claude-opus-5-6"
     },
     "mapper": {
-      "runner": "opencode",
-      "model": "opencode-go/deepseek-v4.1-flash",
-      "fallback": [
-        "opencode-go/glm-5.3-flash",
-        "opus"
-      ]
+      "runner": "claude",
+      "model": "claude-sonnet-5-6",
+      "effort": "medium"
     },
     "review": {
       "standards": {
-        "runner": "opencode",
-        "model": "opencode-go/deepseek-v4.1-flash",
-        "fallback": [
-          "opencode-go/glm-5.3-flash",
-          "opus"
-        ]
+        "runner": "claude",
+        "model": "claude-opus-5-6",
+        "effort": "medium"
       },
       "spec": {
-        "runner": "opencode",
-        "model": "opencode-go/deepseek-v4.1-flash",
-        "fallback": [
-          "opencode-go/glm-5.3-flash",
-          "opus"
-        ]
+        "runner": "claude",
+        "model": "claude-opus-5-6",
+        "effort": "medium"
       },
       "correctness": {
         "runner": "claude",
@@ -189,18 +180,13 @@
         "effort": "medium"
       },
       "executor": {
-        "runner": "codex",
-        "model": "gpt-6-luna",
-        "effort": "xhigh"
+        "runner": "claude",
+        "model": "claude-opus-5-6"
       },
       "mapper": {
-        "runner": "codex",
-        "model": "gpt-6-luna",
-        "fallback": [
-          "gpt-6-sol",
-          "opus"
-        ],
-        "effort": "xhigh"
+        "runner": "claude",
+        "model": "claude-sonnet-5-6",
+        "effort": "medium"
       },
       "review": {
         "standards": {
@@ -227,18 +213,13 @@
         "effort": "medium"
       },
       "executor": {
-        "runner": "codex",
-        "model": "gpt-6-luna",
-        "effort": "xhigh"
+        "runner": "claude",
+        "model": "claude-opus-5-6"
       },
       "mapper": {
-        "runner": "codex",
-        "model": "gpt-6-luna",
-        "fallback": [
-          "gpt-6-sol",
-          "opus"
-        ],
-        "effort": "xhigh"
+        "runner": "claude",
+        "model": "claude-opus-5-6",
+        "effort": "medium"
       },
       "review": {
         "standards": {
@@ -265,18 +246,13 @@
         "effort": "medium"
       },
       "executor": {
-        "runner": "codex",
-        "model": "gpt-6-luna",
-        "effort": "xhigh"
+        "runner": "claude",
+        "model": "claude-opus-5-6"
       },
       "mapper": {
-        "runner": "codex",
-        "model": "gpt-6-luna",
-        "fallback": [
-          "gpt-6-sol",
-          "opus"
-        ],
-        "effort": "xhigh"
+        "runner": "claude",
+        "model": "claude-opus-5-6",
+        "effort": "medium"
       },
       "review": {
         "standards": {
@@ -303,18 +279,13 @@
         "effort": "medium"
       },
       "executor": {
-        "runner": "codex",
-        "model": "gpt-6-luna",
-        "effort": "xhigh"
+        "runner": "claude",
+        "model": "claude-opus-5-6"
       },
       "mapper": {
-        "runner": "codex",
-        "model": "gpt-6-luna",
-        "fallback": [
-          "gpt-6-sol",
-          "opus"
-        ],
-        "effort": "xhigh"
+        "runner": "claude",
+        "model": "claude-opus-5-6",
+        "effort": "medium"
       },
       "review": {
         "standards": {
@@ -360,18 +331,13 @@
         "effort": "medium"
       },
       "executor": {
-        "runner": "codex",
-        "model": "gpt-6-luna",
-        "effort": "xhigh"
+        "runner": "claude",
+        "model": "claude-opus-5-6"
       },
       "mapper": {
-        "runner": "codex",
-        "model": "gpt-6-luna",
-        "fallback": [
-          "gpt-6-sol",
-          "opus"
-        ],
-        "effort": "xhigh"
+        "runner": "claude",
+        "model": "claude-opus-5-6",
+        "effort": "medium"
       },
       "review": {
         "standards": {
@@ -392,6 +358,39 @@
       }
     },
     "@pr-medic": {
+      "orchestrator": {
+        "runner": "claude",
+        "model": "claude-opus-5-6",
+        "effort": "medium"
+      },
+      "executor": {
+        "runner": "claude",
+        "model": "claude-opus-5-6"
+      },
+      "mapper": {
+        "runner": "claude",
+        "model": "claude-opus-5-6",
+        "effort": "medium"
+      },
+      "review": {
+        "standards": {
+          "runner": "claude",
+          "model": "claude-opus-5-6",
+          "effort": "medium"
+        },
+        "spec": {
+          "runner": "claude",
+          "model": "claude-opus-5-6",
+          "effort": "medium"
+        },
+        "correctness": {
+          "runner": "claude",
+          "model": "claude-opus-5-6",
+          "effort": "high"
+        }
+      }
+    },
+    "testo": {
       "orchestrator": {
         "runner": "claude",
         "model": "claude-opus-5-6",
