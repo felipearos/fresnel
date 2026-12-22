@@ -52,9 +52,9 @@ describe("sentinel/credentials --check-token sentry", () => {
     expect(result.message).not.toContain(TOKEN);
   });
 
-  it("hands the token over unproved on an outage", async () => {
+  it("neither passes nor refuses the token on an outage (#653)", async () => {
     const result = await checkToken("sentry", { env, rules: RULES, fetcher: sentryEmulator({ ...seedOf([]), outage: "no network" }) });
-    expect(result.code).toBe(0);
+    expect(result.code).toBe(75);
     expect(result.message).toContain("unproved");
     expect(result.message).not.toContain(TOKEN);
   });
@@ -69,8 +69,9 @@ describe("sentinel/credentials --check-token sentry", () => {
   });
 });
 
+const POSTHOG_RULES: SentinelRules = { ...RULES, reporter: { kind: "posthog", org: "", project: "4242", host: null, environment: null } };
+
 describe("sentinel/credentials --check-token posthog (#163)", () => {
-  const POSTHOG_RULES: SentinelRules = { ...RULES, reporter: { kind: "posthog", org: "", project: "4242", host: null, environment: null } };
   const posthogEnv = { [POSTHOG_TOKEN_ENV]: ` ${TOKEN} ` };
 
   it("proves a read-only key on the configured project, at the host the override names", async () => {
@@ -106,10 +107,10 @@ describe("sentinel/credentials --check-token posthog (#163)", () => {
     expect(result.message).not.toContain(TOKEN);
   });
 
-  it("hands the key over unproved on an outage", async () => {
+  it("neither passes nor refuses the key on an outage (#653)", async () => {
     const fetcher = posthogEmulator({ ...seedOf([]), outage: "no network" });
     const result = await checkToken("posthog", { env: posthogEnv, rules: POSTHOG_RULES, fetcher });
-    expect(result.code).toBe(0);
+    expect(result.code).toBe(75);
     expect(result.message).toContain("PostHog could not be reached");
     expect(result.message).toContain("unproved");
     expect(result.message).not.toContain(TOKEN);
@@ -130,5 +131,18 @@ describe("sentinel/credentials --check-token posthog (#163)", () => {
   it("refuses with no PostHog token, even beside a Sentry one", async () => {
     const result = await checkToken("posthog", { env, rules: POSTHOG_RULES, fetcher: posthogEmulator(seedOf([])) });
     expect(result).toEqual({ code: 1, message: `sentinel-credentials: no ${POSTHOG_TOKEN_ENV} in the environment` });
+  });
+});
+
+describe("an answer about the service, not the token (#653)", () => {
+  it.each([
+    ["sentry", { [SENTRY_TOKEN_ENV]: TOKEN }, RULES],
+    ["posthog", { [POSTHOG_TOKEN_ENV]: TOKEN }, POSTHOG_RULES],
+  ] as const)("exits 75 on a %s 5xx or 429, and 1 on a 401", async (kind, tokenEnv, rules) => {
+    const code = async (status: number) =>
+      (await checkToken(kind, { env: tokenEnv, rules, fetcher: async () => new Response("{}", { status }) })).code;
+    expect(await code(503)).toBe(75);
+    expect(await code(429)).toBe(75);
+    expect(await code(401)).toBe(1);
   });
 });

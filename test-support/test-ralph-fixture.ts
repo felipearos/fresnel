@@ -310,6 +310,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'loop/gate-blind.ts',
     // The lease's CI fence (#90), imported at load.
     'claims/buildkite-fence.ts',
+    // The exit code its token check shares with the others (#653), imported at load.
+    'secrets/check-exit.ts',
     // The heartbeat renews the lease store the loop's ROLE owns (#138), so the
     // scratch harness carries that module and the ci-doctor store it reaches.
     'roles/role-leases.ts',
@@ -987,7 +989,14 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '      3) echo "could not tell whether #1 was claimed by another loop: gh: API rate limit exceeded" ;;',
     '    esac',
     '    exit "$code" ;;',
+    // FAKE_BK_CHECK_OUTAGES=<n>: the first n checks could not ask Buildkite and
+    // exit FAKE_BK_CHECK_OUTAGE_STATUS (75; 124 is the supervisor's timeout).
     '  *bk-log.ts)',
+    '    if [ -n "${FAKE_BK_CHECK_OUTAGES:-}" ]; then',
+    `      bk_checks=$(( $(cat ${JSON.stringify(join(root, 'bk-checks.count'))} 2>/dev/null || echo 0) + 1 ))`,
+    `      printf '%s' "$bk_checks" > ${JSON.stringify(join(root, 'bk-checks.count'))}`,
+    '      if [ "$bk_checks" -le "$FAKE_BK_CHECK_OUTAGES" ]; then echo "bk-log: Buildkite unreachable: ECONNREFUSED" >&2; exit "${FAKE_BK_CHECK_OUTAGE_STATUS:-75}"; fi',
+    '    fi',
     '    if [ "${FAKE_BK_CHECK_STATUS:-0}" = 0 ]; then echo "bk-log: Buildkite token ok, read-only (read_builds)"; else echo "bk-log: the Buildkite token is not read-only (write_builds); refusing to use it" >&2; fi',
     '    exit ${FAKE_BK_CHECK_STATUS:-0} ;;',
     // FAKE_BUDGET_TRIP=<tokens> trips the cap once, at the first guard — or at

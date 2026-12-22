@@ -22,13 +22,14 @@
  * Usage:
  *   bun clerk/jira.ts --check-token   can the token read the configured project?
  *
- * Exit codes for `--check-token`: 0 usable · 1 refused · 2 Jira could not be
- * reached · 64 usage.
+ * Exit codes for `--check-token`: 0 usable · 1 refused · 64 usage · 75 Jira
+ * could not be asked.
  */
 import { openAsBlob } from "node:fs";
 
 import { clerkRules, loadProjectConfig, triageRules } from "../loop/project-config";
 import { projectRoot } from "../loop/paths";
+import { CHECK_UNREACHABLE_EXIT } from "../secrets/check-exit";
 import { retryAfterSeconds, type Fetch } from "./slack";
 
 export const JIRA_TOKEN_ENV = "RALPH_CLERK_JIRA_TOKEN";
@@ -733,9 +734,9 @@ export async function checkToken(env: NodeJS.ProcessEnv, root: string, fetcher: 
     if (error instanceof JiraError) {
       const { failure } = error;
       if (failure.kind === "denied") return { code: 1, message: `clerk-jira: ${failure.why}; ${failure.remedy}` };
-      return { code: 2, message: `clerk-jira: ${failure.why}` };
+      return { code: CHECK_UNREACHABLE_EXIT, message: `clerk-jira: ${failure.why}` };
     }
-    return { code: 2, message: `clerk-jira: ${(error as Error).message}` };
+    return { code: CHECK_UNREACHABLE_EXIT, message: `clerk-jira: ${(error as Error).message}` };
   }
 }
 

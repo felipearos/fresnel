@@ -1399,7 +1399,7 @@ describe("a ci-doctor's preflight, end to end", () => {
     expect(doctor.status).toBe(2);
     expect(check(doctor, "buildkite-logs")!.outcome).toEqual({
       status: "unavailable",
-      why: "RALPH_BUILDKITE_READ_TOKEN could not be read from the secrets manager in Doppler loggd-web/dev",
+      why: "RALPH_BUILDKITE_READ_TOKEN could not be read from the secrets manager in Doppler loggd-web/dev, or its check could not reach its service",
     });
 
     // The same unread token for a coder, for whom the check is only a warning:
@@ -1507,7 +1507,7 @@ describe("a ci-doctor's preflight, end to end", () => {
     })!.outcome;
     expect(unread).toEqual({
       status: "warn",
-      why: "RALPH_BUILDKITE_RETRY_TOKEN could not be read from the secrets manager in Doppler loggd-web/dev",
+      why: "RALPH_BUILDKITE_RETRY_TOKEN could not be read from the secrets manager in Doppler loggd-web/dev, or its check could not reach its service",
       remedy: "nothing to do if it reads on a later try; the supervisor reads it again before each poll",
       unread: true,
     });
@@ -1583,7 +1583,7 @@ describe("checkBuildkiteLogs and the supervisor's unread list", () => {
   it("answers an unread token as an unread warning, a present one as ok, and an absent one as today's warn (#767)", () => {
     expect(checkBuildkiteLogs(config, { RALPH_ROLE_SECRETS_UNREAD: "RALPH_CLERK_SLACK_TOKEN RALPH_BUILDKITE_READ_TOKEN" })!.outcome).toEqual({
       status: "warn",
-      why: "RALPH_BUILDKITE_READ_TOKEN could not be read from the secrets manager in Doppler loggd-web/dev",
+      why: "RALPH_BUILDKITE_READ_TOKEN could not be read from the secrets manager in Doppler loggd-web/dev, or its check could not reach its service",
       remedy: "nothing to do if it reads on a later try; the supervisor reads it again before each poll",
       unread: true,
     });
@@ -1748,7 +1748,7 @@ describe("a clerk's preflight, end to end", () => {
     expect(unread.verdict).toBe("unavailable");
     expect(check(unread, "clerk-credentials")!.outcome).toEqual({
       status: "unavailable",
-      why: "RALPH_CLERK_SLACK_TOKEN could not be read from the secrets manager in Doppler acme-intake/prd",
+      why: "RALPH_CLERK_SLACK_TOKEN could not be read from the secrets manager in Doppler acme-intake/prd, or its check could not reach its service",
     });
     // A token that was read and refused is still a denial: waiting fixes nothing.
     expect(run({ RALPH_ROLE_SECRETS_UNREAD: "RALPH_CLERK_JIRA_TOKEN", RALPH_ROLE_SECRETS_WITHHELD: "RALPH_CLERK_SLACK_TOKEN" }).verdict).toBe("denied");
@@ -1910,7 +1910,7 @@ describe("a verifier's preflight", () => {
   it("waits rather than denies on a token the secrets manager could not hand over", () => {
     expect(outcome(checkVerifierCredentials(verifierConfig(), "verifier", { RALPH_ROLE_SECRETS_UNREAD: BOTH }))).toEqual({
       status: "unavailable",
-      why: "RALPH_VERIFIER_SENTRY_TOKEN could not be read from the secrets manager in Doppler loggd-web/dev",
+      why: "RALPH_VERIFIER_SENTRY_TOKEN could not be read from the secrets manager in Doppler loggd-web/dev, or its check could not reach its service",
     });
   });
 

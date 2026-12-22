@@ -641,6 +641,24 @@ describe("main", () => {
     ).toBe(3);
     expect(err.join("\n")).toContain("not read-only (write_builds)");
   });
+
+  it.each(["--check-token", "--check-retry-token"])("%s exits 75 when Buildkite could not be asked, and 2 when it refuses the token (#653)", async (flag) => {
+    capture();
+    const code = (reply: number | Error, argv = [flag]) =>
+      main(argv, { RALPH_BUILDKITE_READ_TOKEN: TOKEN, RALPH_BUILDKITE_RETRY_TOKEN: TOKEN }, async () => {
+        if (reply instanceof Error) throw reply;
+        return new Response("{}", { status: reply });
+      });
+    for (const outage of [429, 500, 503, new Error("ECONNREFUSED")]) expect(await code(outage), String(outage)).toBe(75);
+    for (const refusal of [401, 403]) expect(await code(refusal), String(refusal)).toBe(2);
+    expect([...out, ...err].join("\n")).not.toContain(TOKEN);
+  });
+
+  it("keeps exit 2 for a build it could not read: only the token checks have the other code", async () => {
+    capture();
+    const down: Fetcher = async () => new Response("{}", { status: 503 });
+    expect(await main(["https://buildkite.com/acme/web/builds/12"], { RALPH_BUILDKITE_READ_TOKEN: TOKEN }, down)).toBe(2);
+  });
   describe("Buildkite.put — the harness's one HTTP write", () => {
     const RETRY = "bkua_fedcba9876543210fedcba9876543210fedcba98";
 

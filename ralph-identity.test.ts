@@ -654,8 +654,6 @@ describe('loop identity', () => {
       RALPH_LOOP_NAME: 'senti',
       RALPH_PROJECT_ID: 'acme-web',
       RALPH_WAIT_FOR_WORK: '30',
-      // A closed local port: the check cannot reach PostHog, so it hands the key over unproved, never over the network.
-      RALPH_SENTINEL_POSTHOG_API: 'http://127.0.0.1:9',
       FAKE_GATE_OUTPUT: workAnswer('posthog issue 01', { intake: { reporter: 'posthog', issue_id: '01' } }, 'sentinel-gate'),
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
@@ -848,6 +846,113 @@ describe('loop identity', () => {
     expect(bkReads(run)).toHaveLength(2);
     expect(run.argv.filter((l) => l.startsWith('claude buildkite=')).every((l) => l === 'claude buildkite=')).toBe(true);
     expect(run.stdout + run.stderr).not.toContain(BUILDKITE_TOKEN);
+  });
+
+  /**
+   * A check that could not ask its service (#653): on 2026-12-18 one refused
+   * connection at boot withheld a good Buildkite token for the whole run.
+   */
+  const UNPROVED = 'RALPH_BUILDKITE_READ_TOKEN could not be checked (';
+
+  it.each([
+    ['could not reach its service', '75', 'Buildkite unreachable: ECONNREFUSED'],
+    ['timed out', '124', 'its check timed out'],
+  ])('lists a secret whose check %s as unread, and hands it over once a later check passes', (_what, status, why) => {
+    const run = runSupervisor(scratchWorktree(), ['2'], {
+      RALPH_WAIT_FOR_WORK: '1',
+      FAKE_BUILDKITE_SECRET: BUILDKITE_TOKEN,
+      FAKE_BK_CHECK_OUTAGES: '1',
+      FAKE_BK_CHECK_OUTAGE_STATUS: status,
+      FAKE_PREFLIGHT_SEES_UNREAD: '1',
+      RALPH_PREFLIGHT_RETRY_SECONDS: '1',
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+    });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    expect(run.stdout).toContain(`${UNPROVED}${why}); it is given to nothing, and is checked again`);
+    expect(run.stdout).not.toContain('withheld');
+    // The preflight saw the name in the unread list and waited, once.
+    expect(run.argv.filter((l) => l.includes('loop-state.ts record') && l.includes('--event preflight-wait'))).toHaveLength(1);
+    expect(run.stdout.split('RALPH_BUILDKITE_READ_TOKEN read on retry — available to the iteration.')).toHaveLength(2);
+    const seen = run.argv.filter((l) => l.startsWith('claude buildkite='));
+    expect(seen).toHaveLength(2);
+    expect(seen.every((l) => l === `claude buildkite=${BUILDKITE_TOKEN}`)).toBe(true);
+    expect(run.stdout + run.stderr).not.toContain(BUILDKITE_TOKEN);
+  });
+
+  it('gives an unproved token to no iteration while its service stays down', () => {
+    const run = runSupervisor(scratchWorktree(), ['2'], {
+      RALPH_WAIT_FOR_WORK: '1',
+      FAKE_BUILDKITE_SECRET: BUILDKITE_TOKEN,
+      FAKE_BK_CHECK_OUTAGES: '99',
+      FAKE_TURN_DELAY: '1',
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout.split(UNPROVED).length).toBeGreaterThan(2);
+    const seen = run.argv.filter((l) => l.startsWith('claude buildkite='));
+    expect(seen).toHaveLength(2);
+    expect(seen.every((l) => l === 'claude buildkite=')).toBe(true);
+    expect(run.argv).not.toContain('claude secrets-withheld=RALPH_BUILDKITE_READ_TOKEN');
+    expect(run.argv).not.toContain('claude secrets-available=RALPH_BUILDKITE_READ_TOKEN');
+    expect(run.stdout + run.stderr).not.toContain(BUILDKITE_TOKEN);
+  });
+
+  it('checks again a token the operator set in the environment, which no secrets manager holds', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      RALPH_BUILDKITE_READ_TOKEN: BUILDKITE_TOKEN,
+      FAKE_BK_CHECK_OUTAGES: '1',
+      FAKE_PREFLIGHT_SEES_UNREAD: '1',
+      RALPH_PREFLIGHT_RETRY_SECONDS: '1',
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+    });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    expect(run.stdout).toContain(UNPROVED);
+    expect(run.stdout.split('RALPH_BUILDKITE_READ_TOKEN read on retry')).toHaveLength(2);
+    expect(bkReads(run)).toEqual([]);
+    expect(run.argv.filter((l) => l.startsWith('claude buildkite='))).toEqual([`claude buildkite=${BUILDKITE_TOKEN}`]);
+    expect(run.stdout + run.stderr).not.toContain(BUILDKITE_TOKEN);
+  });
+
+  it("gives a ci-doctor's gate neither Buildkite token while Buildkite is down, then both", () => {
+    const work = scratchWorktree();
+    writeFileSync(
+      join(work.root, '.ralph', 'config.json'),
+      JSON.stringify({ ...FIXTURE_CONFIG, loops: ['nova', { name: 'doco', role: 'ci-doctor' }] }),
+    );
+    const retry = 'bkua_retry0123456789abcdef0123456789';
+    const run = runSupervisor(work, ['1'], {
+      RALPH_LOOP_NAME: 'doco',
+      RALPH_WAIT_FOR_WORK: '30',
+      FAKE_BUILDKITE_SECRET: BUILDKITE_TOKEN,
+      FAKE_RETRY_SECRET: retry,
+      FAKE_BK_CHECK_OUTAGES: '2',
+      FAKE_GATE_FIRST_OUTPUT: gateAnswer('ci-doctor-gate: secret re-read due — handing back to the supervisor — poll again in 1s', { outcome: 'secret-reread', wait: 1, poll: 1 }),
+      FAKE_GATE_OUTPUT: workAnswer('build 4821 on main is red (unit, 3 cases)', {}, 'ci-doctor-gate'),
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+    });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    expect(run.argv.filter((l) => l.startsWith('gate retry-token='))).toEqual(['gate retry-token=unset', 'gate retry-token=set']);
+    // The read token is the session's too, once proved.
+    expect(run.argv.filter((l) => l.startsWith('claude buildkite='))).toEqual([`claude buildkite=${BUILDKITE_TOKEN}`]);
+    expect(run.argv.filter((l) => l.startsWith('claude retry-token='))).toEqual(['claude retry-token=unset']);
+    expect(run.stdout + run.stderr).not.toContain(BUILDKITE_TOKEN);
+    expect(run.stdout + run.stderr).not.toContain(retry);
+  });
+
+  it('withholds a token its service refuses once it answers, and does not check it a third time', () => {
+    const run = runSupervisor(scratchWorktree(), ['3'], {
+      RALPH_WAIT_FOR_WORK: '1',
+      FAKE_BUILDKITE_SECRET: BUILDKITE_TOKEN,
+      FAKE_BK_CHECK_OUTAGES: '1',
+      FAKE_BK_CHECK_STATUS: '2',
+      FAKE_TURN_DELAY: '1',
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain(UNPROVED);
+    expect(run.stdout).toContain('RALPH_BUILDKITE_READ_TOKEN withheld: ');
+    expect(bkReads(run)).toHaveLength(2);
+    expect(run.argv.filter((l) => l.startsWith('claude buildkite=')).every((l) => l === 'claude buildkite=')).toBe(true);
   });
 
   /**

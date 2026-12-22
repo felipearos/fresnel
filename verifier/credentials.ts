@@ -8,11 +8,12 @@
  *   bun verifier/credentials.ts --check-token vercel   can the token read the configured Vercel project?
  *   bun verifier/credentials.ts --check-token netlify  can the token read the configured Netlify site?
  *
- * Exit codes: 0 usable · 1 refused · 2 the vendor could not be reached · 64 usage.
+ * Exit codes: 0 usable · 1 refused · 64 usage · 75 the vendor could not be asked.
  * The token itself is never printed: these messages land in the loop's log.
  */
 import { loadProjectConfig, verifierRules, type VerifierRules } from "../loop/project-config";
 import { projectRoot } from "../loop/paths";
+import { CHECK_UNREACHABLE_EXIT, isOutageStatus } from "../secrets/check-exit";
 
 /** The fetch shape the checks call, so a test hands in a fake vendor. */
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -28,22 +29,18 @@ export const CALL_TIMEOUT_MS = 20_000;
 
 const PREFIX = "verifier-credentials: ";
 
-/** One GET with the token as a bearer, mapped onto the checker's three codes. */
 /**
- * A vendor outage or no network is not the token's fault, so the token is
- * handed over unproved: exit 0. The supervisor withholds a token on ANY other
- * exit, and preflight then denies the loop as "stored but withheld" — so a
- * 503 from Sentry, or a boot that started the loop before the network was up,
- * would leave a verifier stopped all night over a token that is fine. Both
- * tokens only read, and the gate degrades a refused call to idle or
- * inconclusive, so a bad token handed over this way costs a quiet gate, not a
- * wrong action; the next start proves it again.
+ * A vendor outage or no network is not the token's fault, so it is neither
+ * passed nor refused: the supervisor hands the token to nobody, and checks it
+ * again before the next gate poll (#653). The preflight waits meanwhile, so a
+ * boot that beat the network does not stop a verifier for the night.
  */
 const unproved = (why: string): { code: number; message: string } => ({
-  code: 0,
-  message: `${PREFIX}${why}; handing the token over unproved, and the next start checks it again`,
+  code: CHECK_UNREACHABLE_EXIT,
+  message: `${PREFIX}${why}, so the token is unproved`,
 });
 
+/** One GET with the token as a bearer, mapped onto the checker's three codes. */
 async function probe(
   url: string,
   token: string,
@@ -62,7 +59,7 @@ async function probe(
     return unproved(`${new URL(url).host} could not be reached: ${(error as Error).message}`);
   }
   if (response.ok) return { code: 0, message: `${PREFIX}${ok}` };
-  if (response.status >= 500 || response.status === 429) {
+  if (isOutageStatus(response.status)) {
     return unproved(`${new URL(url).host} answered ${response.status}`);
   }
   return { code: 1, message: `${PREFIX}${refused(response.status)}` };

@@ -70,7 +70,9 @@
  * Exit: 0 digest or `--job` log printed (a passing build included), 1 no token,
  * nothing to resolve against or no job matching `--job`, 2 Buildkite or
  * GitHub could not be read, 3 the token is not read-only (`--check-token`) or
- * not exactly `write_builds` (`--check-retry-token`), 64 usage.
+ * not exactly `write_builds` (`--check-retry-token`), 64 usage, 75 Buildkite
+ * could not be asked about the token (either check: no answer, a 429, a 5xx;
+ * a 401 stays 2).
  */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -81,6 +83,7 @@ import { identify, readStore as readCiHealthStore, storePathFromGit as ciHealthS
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
 import { requiredFromBase } from "./check-reading";
+import { CHECK_UNREACHABLE_EXIT, isOutageStatus } from "../secrets/check-exit";
 import { parseCheck } from "./pr-wait";
 
 export const API = "https://api.buildkite.com/v2";
@@ -1146,6 +1149,14 @@ export async function checkRetryToken(api: Buildkite): Promise<{ code: number; m
   return { code: 3, message: `the Buildkite retry token is not exactly ${RETRY_SCOPE}: ${why}; refusing to use it` };
 }
 
+/**
+ * A failed token check's exit: Buildkite answering that it will not have the
+ * token (a 401, a 403) keeps its code; not being able to ask is its own (#653).
+ * No status at all is a request that never got a readable answer.
+ */
+const tokenCheckExit = (error: HelperError): number =>
+  error.status === null || isOutageStatus(error.status) ? CHECK_UNREACHABLE_EXIT : error.code;
+
 export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env, fetcher?: Fetcher): Promise<number> {
   const options = parseArgs(argv);
   if (options === "help") {
@@ -1176,7 +1187,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
     } catch (error) {
       if (error instanceof HelperError) {
         console.error(`bk-log: ${error.message}`);
-        return error.code;
+        return tokenCheckExit(error);
       }
       throw error;
     }
@@ -1202,7 +1213,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
   } catch (error) {
     if (error instanceof HelperError) {
       console.error(`bk-log: ${error.message}`);
-      return error.code;
+      return options.checkToken ? tokenCheckExit(error) : error.code;
     }
     throw error;
   }
