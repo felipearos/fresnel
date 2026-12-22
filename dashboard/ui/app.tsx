@@ -105,6 +105,7 @@ import { ClaimsList, JournalList, Ownership, RunnerFailure, TokenUsage, unattrib
 import { LoopUsage, UsageLoading, UsageOverview } from "./usage";
 import { Loading, SkeletonCard, SkeletonLines, SkeletonRows, SkeletonStats, SkeletonTable } from "./loading";
 import { compactTokens, usd } from "./usage-format";
+import { copyText } from "./copy-text";
 import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
 import { BridgeBanner, BridgeContext } from "./remote";
@@ -1155,30 +1156,32 @@ function Section({ title, children, className }: { title: string; children: Reac
 
 function RawRecord({ value, className }: { value: unknown; className?: string }) {
   const [expanded, setExpanded] = useState(false);
-  const [copied, setCopied] = useState(false);
+  // null: nothing to say; false: the copy failed.
+  const [copied, setCopied] = useState<boolean | null>(null);
   const text = JSON.stringify(value, null, 2);
 
   useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
+    if (copied === null) return;
+    const timer = setTimeout(() => setCopied(null), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
 
-  const copy = () => {
-    navigator.clipboard.writeText(text).then(
-      () => setCopied(true),
-      () => setCopied(false),
-    );
-  };
+  const copy = () => void copyText(text).then(setCopied);
 
   return (
     <Card className={cn("gap-4 py-5 shadow-none", className)}>
       <CardHeader className="px-5">
         <CardTitle className="text-sm">Raw record</CardTitle>
         <CardAction className="flex gap-1.5">
-          <Button variant="ghost" size="xs" onClick={copy} aria-label="Copy raw record">
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={copy}
+            // It hides the visible label from a screen reader, so it says the outcome too.
+            aria-label={copied === null ? "Copy raw record" : copied ? "Raw record copied" : "Copy failed"}
+          >
             {copied ? <Check /> : <Copy />}
-            {copied ? "Copied" : "Copy"}
+            {copied === null ? "Copy" : copied ? "Copied" : "Copy failed"}
           </Button>
           <Button variant="ghost" size="xs" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}>
             <ChevronDown className={cn("transition-transform", expanded && "rotate-180")} />

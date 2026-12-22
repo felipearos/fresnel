@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
+import { copyText } from "@/copy-text";
 import { cn } from "@/lib/utils";
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, XIcon } from "lucide-react";
 import type { ComponentProps, HTMLAttributes } from "react";
 import { memo, useEffect, useState } from "react";
 import { Streamdown } from "streamdown";
@@ -66,28 +67,34 @@ export const MessageActions = ({ className, ...props }: HTMLAttributes<HTMLDivEl
   />
 );
 
-/** Copy `text` to the clipboard, saying so for a moment. */
+/** Copy `text` to the clipboard, saying for a moment whether it worked. */
 export function CopyButton({ text, label = "Copy", className }: { text: string; label?: string; className?: string }) {
-  const [copied, setCopied] = useState(false);
+  // null: nothing to say; false: the copy failed.
+  const [copied, setCopied] = useState<boolean | null>(null);
   useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
+    if (copied === null) return;
+    const timer = setTimeout(() => setCopied(null), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
+  const said = copied === null ? label : copied ? "Copied" : "Copy failed";
   return (
     <Button
       type="button"
       size="icon"
       variant="ghost"
-      aria-label={copied ? "Copied" : label}
-      title={copied ? "Copied" : label}
+      aria-label={said}
+      title={said}
       className={cn("size-6 text-muted-foreground hover:text-foreground", className)}
-      onClick={() => {
-        // A page served over plain http on a LAN name has no clipboard; the button then just does nothing.
-        void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => undefined);
-      }}
+      // A page served over plain http on a LAN name has no clipboard; the button then says the copy failed.
+      onClick={() => void copyText(text).then(setCopied)}
     >
-      {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+      {copied === null ? (
+        <CopyIcon className="size-3.5" />
+      ) : copied ? (
+        <CheckIcon className="size-3.5" />
+      ) : (
+        <XIcon className="size-3.5" />
+      )}
     </Button>
   );
 }
