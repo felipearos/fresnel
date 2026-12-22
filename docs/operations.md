@@ -3037,7 +3037,16 @@ every `RALPH_HOST_LEASE_LOOP_COOLDOWN_SECONDS` (21600),
 `RALPH_HOST_LEASE_SPACING_SECONDS` (1800) between leases, a queue of
 `RALPH_HOST_LEASE_QUEUE_MAX` (2), and bounded waits
 (`RALPH_HOST_LEASE_DRAIN_SECONDS` 5400, `RALPH_HOST_LEASE_QUEUE_SECONDS`
-10800). A refusal or a timeout sends the ticket down the ordinary blocked path.
+10800). The wait for other loops' turns has a shorter limit of its own,
+`RALPH_HOST_LEASE_TURN_DRAIN_SECONDS` (1200, counted from the start of the
+drain), because every other loop is held meanwhile and a turn that outlasts it
+is unusual (#650). When it passes, the request yields: the held loops go, and
+it goes to the back of the queue and waits one
+`RALPH_HOST_LEASE_SPACING_SECONDS` before it drains again, with the requests
+behind it free to go first. That costs the ticket no ask, and the queue limit,
+counted from the first request, still ends it. A value above
+`RALPH_HOST_LEASE_DRAIN_SECONDS` never applies: the drain ends first. A refusal
+or a timeout sends the ticket down the ordinary blocked path.
 A loop held before its next turn looks at its control inbox every control-poll
 slice and hands an operator command back to the supervisor's checkpoint, so a
 Stop sent to a loop parked behind a sibling's lease is read within a slice
@@ -3065,7 +3074,8 @@ agents to finish their running jobs, read twice in a row, instead of waiting
 for the checks: new builds queue up in Buildkite with their checks pending, and
 they run once the agents resume. A job an agent picked up just before the last
 turn ended is waited for too. `RALPH_HOST_LEASE_DRAIN_SECONDS` covers both
-waits together, and a drain that ends during the first has paused nothing.
+waits together, `RALPH_HOST_LEASE_TURN_DRAIN_SECONDS` ends the first one
+sooner, and a drain that ends during it has paused nothing.
 `release`, a drain timeout or an error resumes only the
 agents this lease paused; an agent someone else had paused stays paused.
 A lease cleared as lapsed (a grant that ran out before its turn ended, or a
