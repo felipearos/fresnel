@@ -279,7 +279,10 @@ the `## Parent` text and the native parent disagree, the text wins; the native
 one counts only when the text names no ticket of this project. The frontier's
 graph and the triager's spec-closing pass read that rule from
 [frontier/relations.ts](../frontier/relations.ts), which is told which
-repository or key is the project's own (#611).
+repository or key is the project's own (#611). So is every reader of the
+plan's fences: `planIdentity` in [frontier/plan.ts](../frontier/plan.ts) takes
+it from the config, so the fences read the same with the tracker disconnected
+(#613).
 
 **Claims.** A claim adds `<loop>-wip` and moves the ticket to the claimed state;
 finishing moves it to the done state, removes every `-wip` and adds

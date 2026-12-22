@@ -26,7 +26,6 @@ import {
   readLiveIssue,
   roleUnits,
   useFrontierTracker,
-  useReferenceKey,
 } from "./next-tasks";
 import type { ProjectIdentity } from "./relations";
 
@@ -96,8 +95,7 @@ function intakeBoard(): FakeTracker {
 }
 
 async function offeredTo(tracker: FakeTracker, loop: string): Promise<number[]> {
-  useFrontierTracker(tracker, "OAI", async () => [], SCOPE);
-  useReferenceKey("OAI");
+  useFrontierTracker(tracker, async () => [], SCOPE);
   const census = await readKeyedCensus(PROJECT, tracker, { gh: async () => "[]", claims: NO_HOST_CLAIMS });
   const { tickets, frontier } = frontierOf(census);
   const units = roleUnits("coder", tickets, frontier, { route: javLabelsFor(JAV, loop), javLabels: () => JAV.labels });
@@ -114,7 +112,7 @@ describe("coder loops on the intake board", () => {
     for (const loop of ["rafa", "rulo", "ralph"]) expect(await offeredTo(intakeBoard(), loop)).not.toContain(8);
     // Not even with routing off: without `ready-for-agent` nothing is offered.
     const tracker = intakeBoard();
-    useFrontierTracker(tracker, "OAI", async () => [], SCOPE);
+    useFrontierTracker(tracker, async () => [], SCOPE);
     const census = await readKeyedCensus(PROJECT, tracker, { gh: async () => "[]", claims: NO_HOST_CLAIMS });
     const { tickets, frontier } = frontierOf(census);
     const units = roleUnits("coder", tickets, frontier, { route: null });
@@ -130,7 +128,7 @@ describe("coder loops on the intake board", () => {
 
   it("claims through the same fence as any keyed tracker, moving the ticket to the claimed state", async () => {
     const tracker = intakeBoard();
-    useFrontierTracker(tracker, "OAI", async () => [], SCOPE);
+    useFrontierTracker(tracker, async () => [], SCOPE);
     const io = { readLive: readLiveIssue, claim: async (n: number, label: string) => void (await tracker.claim(n, label)), isOpenPr: async () => true };
     expect((await claimByNumber(7, "rafa-wip", io)).claimed).toBe(true);
     expect(tracker.issues.get(7)!.status).toBe("En curso");

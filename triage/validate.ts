@@ -16,6 +16,7 @@ import { latestBlockReason, rescuableBlock, withoutEmphasis, type IssueComment }
 import { READY_LABEL, SPEC_LABEL, URGENT_LABEL, stuckLabelFor, type Ticket } from "../frontier/next-tasks";
 import { sectionIfPresent } from "../prompts/sections";
 import type { PlanFences } from "../frontier/next-tasks";
+import type { ProjectIdentity } from "../frontier/relations";
 import {
   BLOCKED_SUFFIX,
   DEFAULT_UNBLOCK_DAYS,
@@ -82,6 +83,8 @@ export type DuplicateState =
 
 export interface ValidationContext {
   plan: TriagePlan;
+  /** The census's: which references in a section are the project's own. */
+  identity: ProjectIdentity;
   /** The census's ticket graph, as `frontierOf` returned it. */
   tickets: Map<number, Ticket>;
   /** The project's owner; only their issues are acted on, because the rest is untrusted text. */
@@ -188,14 +191,14 @@ const KEYED_INTAKE = new Set<string>(KEYED_INTAKE_OUTCOMES);
 const KEYED_ONLY = "is a Linear or Jira project's Slack-intake outcome; a GitHub triager may not use it";
 
 function limitProblems(context: ValidationContext): string[] {
-  const { plan, limits, tickets, appliedOps } = context;
+  const { plan, limits, identity, tickets, appliedOps } = context;
   const problems: string[] = [];
   const creations = plan.ops.filter((op) => op.op === "create-issue").length;
   // Counted without the keyed ops, which `orderOps` has no phase for: they are
   // refused op by op below, and the cap is about the writes that remain.
   const writes = plannedWrites(
     { ...plan, ops: plan.ops.filter((op) => !KEYED_INTAKE.has(op.op)) },
-    { bodies: new Map([...tickets].map(([number, ticket]) => [number, ticket.body])), done: appliedOps },
+    { identity, bodies: new Map([...tickets].map(([number, ticket]) => [number, ticket.body])), done: appliedOps },
   );
   if (writes > limits.maxWrites) {
     problems.push(`plan: ${writes} mutations exceeds RALPH_TRIAGE_MAX_WRITES (${limits.maxWrites})`);

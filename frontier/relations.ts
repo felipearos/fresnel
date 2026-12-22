@@ -80,7 +80,7 @@ function withoutOpeningNone(section: string): string {
  * is this body's own, on every call; saying it once is the caller's business.
  *
  * `prefix` lets the heading carry a trailing gloss (`## Out of scope — never
- * pick`), for the plan; see `issueRefsUnderHeading` in `next-tasks.ts`.
+ * pick`), for the plan; see `readRefsUnderHeading` in `next-tasks.ts`.
  */
 export function readReferences(
   body: string,

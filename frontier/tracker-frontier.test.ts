@@ -16,14 +16,12 @@ import {
   claimByNumber,
   frontierOf,
   linkKeyedPullRequests,
-  parseParent,
-  parseProseBlockers,
+  readRefsUnderHeading,
   readKeyedCensus,
   readLiveIssue,
   readStuckReasons,
   takeOneCandidates,
   useFrontierTracker,
-  useReferenceKey,
   type OpenPullRequestHead,
 } from "./next-tasks";
 import type { ProjectIdentity } from "./relations";
@@ -79,17 +77,16 @@ describe("the frontier over a keyed tracker", () => {
   });
 
   it("reads AND-n references and never a #n, which in a Linear body is a pull request", () => {
-    useReferenceKey("AND");
+    const and: ProjectIdentity = { kind: "keyed", key: "AND" };
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const body = "## Parent\n\nAND-171, the spec (see PR #73).\n\n## Blocked by\n\n* AND-180\n* OA-12\n* PR #73\n";
-    expect(parseParent(body)).toBe(171);
-    expect(parseProseBlockers(body)).toEqual([180]);
+    expect(readRefsUnderHeading(body, "Parent", and).refs).toEqual([171]);
+    expect(readRefsUnderHeading(body, "Blocked by", and).refs).toEqual([180]);
     expect(error.mock.calls.map((call) => call[0])).toEqual([
       "next-tasks: ignoring OA-12: it is not a AND ticket, so this project cannot read it",
     ]);
     error.mockRestore();
-    useReferenceKey(null);
-    expect(parseProseBlockers(body)).toEqual([73]);
+    expect(readRefsUnderHeading(body, "Blocked by", { kind: "github", repository: "acme/widgets" }).refs).toEqual([73]);
   });
 
   it("fences a ticket whose open PR is on a loop's branch for it", async () => {
@@ -158,7 +155,7 @@ describe("claiming on a keyed tracker", () => {
 
   it("lets exactly one of two loops hold a ticket, and moves it to In Progress", async () => {
     const tracker = createFakeTracker({ kind: "linear", key: "AND", issues: [{ number: 184, labels: ["ready-for-agent"] }] });
-    useFrontierTracker(tracker, "AND", async () => []);
+    useFrontierTracker(tracker, async () => []);
     const first = await claimByNumber(184, "ralph-wip", io(tracker));
     const second = await claimByNumber(184, "rafa-wip", io(tracker));
     expect(first.claimed).toBe(true);
@@ -169,7 +166,7 @@ describe("claiming on a keyed tracker", () => {
 
   it("refuses a ticket an open PR on a loop branch already carries", async () => {
     const tracker = createFakeTracker({ kind: "linear", key: "AND", issues: [{ number: 184, labels: ["ready-for-agent"] }] });
-    useFrontierTracker(tracker, "AND", async () => [{ number: 901, headRefName: "remo/184-search", body: "" }]);
+    useFrontierTracker(tracker, async () => [{ number: 901, headRefName: "remo/184-search", body: "" }]);
     const outcome = await claimByNumber(184, "ralph-wip", io(tracker));
     expect(outcome).toMatchObject({ claimed: false, refusal: "open PR #901" });
     expect(tracker.writes).toEqual([]);
@@ -183,12 +180,11 @@ describe("claiming on a keyed tracker", () => {
       key: "OA",
       issues: [{ number: 140, labels: ["ready-for-agent"], state: "closed", status: "Mergeado" }],
     });
-    useFrontierTracker(tracker, "OA", async () => []);
+    useFrontierTracker(tracker, async () => []);
     const outcome = await claimByNumber(140, "ralph-wip", io(tracker));
     expect(outcome.claimed).toBe(false);
     expect(outcome.refusal).toBe("closed (Mergeado)");
     expect(tracker.writes).toEqual([]);
-    useReferenceKey("OA");
     const census = await readKeyedCensus({ kind: "keyed", key: "OA" }, tracker, { gh: async () => "[]", claims: NO_HOST_CLAIMS });
     expect(census.open.map((issue) => issue.number)).not.toContain(140);
   });
@@ -199,7 +195,7 @@ describe("claiming on a keyed tracker", () => {
       key: "OA",
       issues: [{ number: 410, comments: [{ body: "blocked: waiting on the migration, PR #12", createdAt: "2026-10-20T00:00:00Z" }] }],
     });
-    useFrontierTracker(tracker, "OA");
+    useFrontierTracker(tracker);
     const reasons = await readStuckReasons([410]);
     expect(reasons.get(410)).toMatchObject({ kind: "other", pr: 12 });
   });

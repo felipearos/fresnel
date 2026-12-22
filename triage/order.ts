@@ -52,7 +52,11 @@ export interface Step {
 }
 
 /** Nothing known of the census or the ledger, so no edge can be derived. */
-const NO_FACTS: EdgeFacts = { bodies: new Map(), done: new Set() };
+const NO_FACTS: EdgeFacts = {
+  identity: { kind: "github", repository: null },
+  bodies: new Map(),
+  done: new Set(),
+};
 
 /**
  * The plan's ops as ordered steps.

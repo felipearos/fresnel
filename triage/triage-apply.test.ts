@@ -480,10 +480,9 @@ describe("the CLI applies a rescue, in order", () => {
 
   const withOps = (ops: unknown[]): unknown => ({ ...rescuePlan, ops });
 
-  // #22: this command reads its census without `frontierTracker()`, so it
-  // must learn the project's repository itself, or its simulation binds
-  // another repository's `owner/repo#n` that the frontier ignores. The
-  // frontier's warning fires only once the own repository is known.
+  // #22: a plan must be judged on the graph the loops see, so another
+  // repository's `owner/repo#n` is no edge here either. The warning fires only
+  // when the project's own repository reached the census.
   // Under `## Parent`: since #577 another repository's ref under `## Blocked
   // by` is a foreign blocker, read rather than dropped; a parent still drops it.
   it("reads an owner/repo#n under Parent as the frontier does", () => {

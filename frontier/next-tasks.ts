@@ -93,7 +93,7 @@ import { isUntriagedReport } from "../triage/intake";
 import { configuredParkStorePath, listStore, type ListedPark } from "../claims/park-store";
 import { isRoutingExempt, javLabelsFor, javPath, readJav, routeByDifficulty, type JavConfig } from "../models/jav";
 import { projectRoot } from "../loop/paths";
-import { loadProjectConfig, trackerKey } from "../loop/project-config";
+import { loadProjectConfig } from "../loop/project-config";
 import { sectionIfPresent } from "../prompts/sections";
 import { recordSpeedEvent } from "../loop/speed";
 import { currentProjectId, loopsWithRole, projectRosterEntries, type RosterEntry } from "../models/roster";
@@ -110,6 +110,7 @@ import {
 import { branchClaimMaxAgeMs, readBranchClaims, type BranchClaim } from "./branch-claims";
 import { censusIssue, type Census, type HostClaims } from "./census";
 import { escapeKey, identityOf, readReferences, relationsOf, type DroppedReference, type ProjectIdentity } from "./relations";
+import { planIdentity } from "./plan";
 import { CommandError, run } from "../tracker/command";
 import {
   classifyDependencyFailure,
@@ -526,8 +527,7 @@ const readGh = (args: string[]): Promise<string> =>
  * On GitHub it is the adapter UNPINNED, over this module's own `gh` and
  * rate-limited `readGh`: the argv it runs is exactly what this file ran before
  * the seam, and gh resolves the repo from the checkout as it always has. On
- * Linear or Jira it is the keyed adapter with the host's credential, and the
- * body parsers switch to that tracker's `<KEY>-n` references.
+ * Linear or Jira it is the keyed adapter with the host's credential.
  */
 let cachedTracker: Tracker | null = null;
 export function frontierTracker(): Tracker {
@@ -538,8 +538,6 @@ export function frontierTracker(): Tracker {
     config.tracker.kind === "github"
       ? createGithubTracker({ repo: config.repo, owner: owner(), pinned: false, gh, read: readGh })
       : createTracker(config, { projectId: currentProjectId(root) });
-  useReferenceKey(trackerKey(config.tracker));
-  useOwnRepository(config.tracker.kind === "github" ? config.repo : null);
   return cachedTracker;
 }
 
@@ -560,13 +558,12 @@ export function triageKeyed(): TriageKeyed | null {
 }
 
 /**
- * Tests only: the tracker the frontier uses, the key its parsers read, and
- * where a keyed tracker's live re-read finds open PRs, and the scope label
+ * Tests only: the tracker the frontier uses, where a keyed tracker's live
+ * re-read finds open PRs, and the scope label
  * `triageKeyed` reports for a keyed one. Null puts all back.
  */
 export function useFrontierTracker(
   tracker: Tracker | null,
-  key: string | null = null,
   pullRequestHeads: (() => Promise<OpenPullRequestHead[]>) | null = null,
   scopeLabel: string | null = null,
 ): void {
@@ -575,7 +572,6 @@ export function useFrontierTracker(
   // would otherwise outlive the tracker it described. Null re-reads the config.
   cachedKeyed =
     tracker === null ? null : { value: tracker.kind === "github" ? null : { scopeLabel } };
-  useReferenceKey(tracker === null ? null : key);
   readHeads = pullRequestHeads ?? readOpenPullRequestHeads;
 }
 
@@ -604,76 +600,30 @@ async function pooled<T, R>(
 }
 
 /**
- * Extract issue references from one `## Heading` section only. Scoping to the
- * section matters: a ticket body mentioning "#530" in prose elsewhere is not an
- * edge, and treating it as one invents blockers.
+ * `readReferences` (`relations.ts`), saying each dropped reference once per
+ * process on stderr, because a silently dropped blocker promotes a ticket.
+ * `dropped` is still this body's own: every call returns every drop in the
+ * section, so a caller building tickets twice in one process sees them both
+ * times. The memory of what was said lives here, not in `relations.ts`, which
+ * holds no state.
  *
  * Issue bodies are written to a template, so their headings match exactly.
- * `ralph/plan.md` is prose a human maintains and its headings carry a trailing
- * gloss (`## Out of scope — never pick`), so `prefix` relaxes the anchor for
- * that caller. It is opt-in because relaxing it for issue bodies would let
+ * The plan is prose a human maintains and its headings carry a trailing gloss
+ * (`## Out of scope — never pick`), so `prefix` relaxes the anchor for that
+ * caller. It is opt-in because relaxing it for issue bodies would let
  * `## Blocked by something else entirely` answer to `Blocked by`.
- */
-export function issueRefsUnderHeading(
-  body: string,
-  heading: string,
-  options: { prefix?: boolean } = {},
-): number[] {
-  return readRefsUnderHeading(body, heading, options).refs;
-}
-
-/**
- * `issueRefsUnderHeading`, plus the references in the section it dropped.
- * The stderr warning stays once per reference per process, but `dropped` is
- * this body's own: every call returns every drop in the section, so a caller
- * building tickets twice in one process still sees them both times.
  */
 export function readRefsUnderHeading(
   body: string,
   heading: string,
+  identity: ProjectIdentity,
   options: { prefix?: boolean } = {},
-): { refs: number[]; dropped: DroppedReference[]; foreign: ForeignRef[] } {
-  const identity: ProjectIdentity =
-    referenceKey === null
-      ? { kind: "github", repository: ownRepository }
-      : { kind: "keyed", key: referenceKey };
+): ReturnType<typeof readReferences> {
   const reading = readReferences(body, heading, identity, options);
   warnDropped(reading.dropped, identity);
   return reading;
 }
 
-/**
- * The key a Linear or Jira project's references carry (`AND` in `AND-184`), or
- * null on GitHub, where a reference is `#184` alone (felipearos/ralph#333).
- *
- * Module state rather than a parameter because the parsers are called from a
- * dozen places, each holding a body and nothing else; it is set once, by the
- * process that knows the project (`useReferenceKey`), before any body is read.
- *
- * With a key, ONLY `<KEY>-n` is a ticket: in a Linear or Jira body `#73` is a
- * GitHub pull request (AND-184 cites "PR #73"), and reading it as ticket 73
- * would invent a blocker.
- */
-let referenceKey: string | null = null;
-export function useReferenceKey(key: string | null): void {
-  referenceKey = key;
-}
-
-/**
- * The GitHub repository this project's issues live in (`owner/name`), or null
- * when the process has not read the project's config. Set beside the reference
- * key, for the same reason: the parsers hold a body and nothing else.
- */
-let ownRepository: string | null = null;
-export function useOwnRepository(repo: string | null): void {
-  ownRepository = repo === null ? null : repo.toLowerCase();
-}
-
-/**
- * Says each dropped reference once per process, on stderr, because a silently
- * dropped blocker promotes a ticket. The memory lives here, not in
- * `relations.ts`, which holds no state.
- */
 const warnedForeign = new Set<string>();
 function warnDropped(dropped: readonly DroppedReference[], identity: ProjectIdentity): void {
   for (const { reference } of dropped) {
@@ -685,14 +635,6 @@ function warnDropped(dropped: readonly DroppedReference[], identity: ProjectIden
         : `next-tasks: ignoring ${reference}: it is not an issue of ${identity.repository?.toLowerCase()}, so it is no edge here`,
     );
   }
-}
-
-export function parseProseBlockers(body: string): number[] {
-  return issueRefsUnderHeading(body, "Blocked by");
-}
-
-export function parseParent(body: string): number | null {
-  return issueRefsUnderHeading(body, "Parent")[0] ?? null;
 }
 
 /**
@@ -759,26 +701,27 @@ export interface RestBlockerRow {
  * `https://api.github.com/repos/<owner>/<name>`; with no own repository known,
  * or no URL, the blocker reads as local, as it always did.
  */
-export function restBlockerRefs(rows: readonly RestBlockerRow[]): BlockerRef[] {
+export function restBlockerRefs(rows: readonly RestBlockerRow[], identity: ProjectIdentity): BlockerRef[] {
+  const own = identity.kind === "github" ? (identity.repository?.toLowerCase() ?? null) : null;
   return rows.map((row) => {
     const state = row.state.toLowerCase() === "closed" ? "closed" : "open";
     const repo =
       typeof row.repository_url === "string" ? /\/repos\/([^/]+\/[^/]+)\/?$/.exec(row.repository_url)?.[1] : undefined;
-    return repo !== undefined && ownRepository !== null && repo.toLowerCase() !== ownRepository
+    return repo !== undefined && own !== null && repo.toLowerCase() !== own
       ? { number: row.number, state, repo }
       : { number: row.number, state };
   });
 }
 
 /** One ticket's native blockers over REST, for a ticket the census page truncated (`classifyDependencyFailure`). */
-async function nativeBlockers(number: number): Promise<BlockerRef[]> {
+async function nativeBlockers(number: number, identity: ProjectIdentity): Promise<BlockerRef[]> {
   try {
     const raw = await readGhApi([
       `repos/{owner}/{repo}/issues/${number}/dependencies/blocked_by`,
       "--jq",
       "[.[] | {number, state, repository_url}]",
     ]);
-    return restBlockerRefs(JSON.parse(raw || "[]") as RestBlockerRow[]);
+    return restBlockerRefs(JSON.parse(raw || "[]") as RestBlockerRow[], identity);
   } catch (error) {
     if (isRateLimited(error)) throw error;
     const message = error instanceof Error ? error.message : String(error);
@@ -969,11 +912,7 @@ export function closedChildParents(
   closed: readonly { body: string | null }[],
   identity: ProjectIdentity,
 ): number[] {
-  return closed.flatMap((issue) => {
-    const { refs, dropped } = readReferences(issue.body ?? "", "Parent", identity);
-    warnDropped(dropped, identity);
-    return refs.slice(0, 1);
-  });
+  return closed.flatMap((issue) => readRefsUnderHeading(issue.body ?? "", "Parent", identity).refs.slice(0, 1));
 }
 
 /**
@@ -1507,15 +1446,14 @@ export interface PlanFences {
  * Both lists, read with the frontier tool's own section parser rather than a
  * second one — the gate and the iteration have to agree about what `plan.md`
  * says, and two parsers is how they stop agreeing. `prefix` because the plan's
- * headings carry a human gloss (`## Out of scope — never pick`).
+ * headings carry a human gloss (`## Out of scope — never pick`). `identity` is
+ * the project's, from `planIdentity` or a loaded config: a Linear or Jira plan
+ * names its tickets `<KEY>-n`.
  */
-export function parsePlanFences(markdown: string): PlanFences {
-  return {
-    outOfScope: issueRefsUnderHeading(markdown, "Out of scope", { prefix: true }),
-    closureParents: issueRefsUnderHeading(markdown, "Parent closure exceptions", {
-      prefix: true,
-    }),
-  };
+export function parsePlanFences(markdown: string, identity: ProjectIdentity): PlanFences {
+  const under = (heading: string): number[] =>
+    readRefsUnderHeading(markdown, heading, identity, { prefix: true }).refs;
+  return { outOfScope: under("Out of scope"), closureParents: under("Parent closure exceptions") };
 }
 
 /**
@@ -1525,7 +1463,7 @@ export function parsePlanFences(markdown: string): PlanFences {
  * "the frontier is empty" while an iteration would have had real work, which
  * is a stall the ungated supervisor never had.
  */
-export function closableParent(parents: number[], open: OpenIssue[]): number | null {
+export function closableParent(parents: number[], open: OpenIssue[], identity: ProjectIdentity): number | null {
   // Parenthood is read from `## Parent` prose only, the same edge `plan.md`'s
   // specs are actually written with. A child linked only as a native sub-issue
   // would be invisible here, so a spec could read as closable while children
@@ -1533,7 +1471,7 @@ export function closableParent(parents: number[], open: OpenIssue[]): number | n
   const openNumbers = new Set(open.map((issue) => issue.number));
   const stillParented = new Set(
     open
-      .map((issue) => parseParent(issue.body ?? "") ?? issue.parent ?? null)
+      .map((issue) => readRefsUnderHeading(issue.body ?? "", "Parent", identity).refs[0] ?? issue.parent ?? null)
       .filter((parent): parent is number => parent !== null),
   );
   // A parent some loop already holds (#810): `--take-one` now offers a closure
@@ -1565,6 +1503,7 @@ export function closableParent(parents: number[], open: OpenIssue[]): number | n
  * rather than stalling.
  */
 export async function readProjectPlanFences(root: string = projectRoot()): Promise<PlanFences> {
+  const identity = planIdentity(root);
   const baseBranch = resolveBaseBranch(root);
   let plan = process.env.RALPH_PLAN?.trim() || ".ralph/plan.md";
   try {
@@ -1575,12 +1514,12 @@ export async function readProjectPlanFences(root: string = projectRoot()): Promi
   }
   try {
     const shown = await run("git", ["-C", root, "show", `origin/${baseBranch}:${plan}`]);
-    if (shown.trim() !== "") return parsePlanFences(shown);
+    if (shown.trim() !== "") return parsePlanFences(shown, identity);
   } catch {
     // No ref or no repo: fall through to the checkout.
   }
   try {
-    return parsePlanFences(readFileSync(join(root, plan), "utf8"));
+    return parsePlanFences(readFileSync(join(root, plan), "utf8"), identity);
   } catch {
     return { outOfScope: [], closureParents: [] };
   }
@@ -1647,7 +1586,7 @@ function isOversize(body: string, thresholds = splitThresholds()): boolean {
 
 /**
  * The text under one `##` heading. A body with no such heading answers with the
- * WHOLE body, where `issueRefsUnderHeading` answers with nothing: a ticket that
+ * WHOLE body, where `readReferences` answers with nothing: a ticket that
  * lists its acceptance criteria without a heading still has them, and counting
  * zero would hide exactly the oversize ticket the bucket is looking for.
  */
@@ -2081,7 +2020,8 @@ export function readParks(
 export function frontierReport(
   tickets: Map<number, Ticket>,
   frontier: Frontier,
-  closed: ClosedIssue[],
+  /** The census the two above were read from: the tree draws its closed issues too. */
+  census: Pick<Census, "closed" | "identity">,
   /** From `readStuckReasons`; a stuck ticket missing here reads as `unknown`. */
   reasons: ReadonlyMap<number, BlockReason> = new Map(),
   /** From `reportJavLabels`; none means `untriaged` is empty. */
@@ -2175,7 +2115,7 @@ export function frontierReport(
       .sort(byNumber)
       .map((t) => ({ ...brief(t), label: stuckLabelOf(t.labels)! })),
     malformed: frontier.malformed.map((t) => ({ ...brief(t), problem: t.malformed! })),
-    tree: buildTree(tickets, frontier, closed, ownership),
+    tree: buildTree(tickets, frontier, census, ownership),
     stuckReasons: stuckNumbers(tickets).map((number) => ({
       ...brief(tickets.get(number)!),
       ...(reasons.get(number) ?? UNKNOWN_BLOCK),
@@ -2728,9 +2668,13 @@ export function withoutCycles(parentOf: Map<number, number>): Map<number, number
 export function buildTree(
   tickets: Map<number, Ticket>,
   frontier: Frontier,
-  closed: ClosedIssue[],
+  { closed, identity }: Pick<Census, "closed" | "identity">,
   ownership: Ownership = NO_OWNERSHIP,
 ): TreeGroup[] {
+  // No warning for what is dropped: `frontierOf` has read these same sections
+  // and said it.
+  const closedParent = (issue: ClosedIssue | undefined): number | null =>
+    readReferences(issue?.body ?? "", "Parent", identity).refs[0] ?? null;
   const ready = new Set(frontier.readyTasks.map((t) => t.number));
   const inFlight = new Set(frontier.inFlight.map((t) => t.number));
   const occluded = new Set(frontier.occluded.map((t) => t.number));
@@ -2799,7 +2743,7 @@ export function buildTree(
     // A closed SPEC heads its own group; adding it here as well would print
     // one number twice, as a header and as a tick inside its parent.
     if (specNumbers.has(issue.number)) continue;
-    const parent = parseParent(issue.body ?? "");
+    const parent = closedParent(issue);
     if (parent === null) continue;
     const bucket = closedByTree.get(parent);
     if (bucket) bucket.push(issue);
@@ -2812,7 +2756,7 @@ export function buildTree(
     // of where it hangs — without this its parent claimed nothing was written.
     const parent =
       tickets.get(number)?.parent ??
-      parseParent(closedByNumber.get(number)?.body ?? "");
+      closedParent(closedByNumber.get(number));
     if (parent === null) continue;
     const bucket = subSpecsOf.get(parent);
     if (bucket) bucket.push(number);
@@ -2901,7 +2845,7 @@ export function buildTree(
         : null,
       // A closed spec's parent survives only in its body, exactly as its
       // sub-spec links do.
-      under: specTicket?.parent ?? parseParent(closedByNumber.get(key)?.body ?? ""),
+      under: specTicket?.parent ?? closedParent(closedByNumber.get(key)),
       subSpecs,
       total: open.length + done.length,
       complete: nothingLeft,
@@ -4686,7 +4630,7 @@ export async function readGithubCensus(
     closedCensus?: ClosedCensusStore;
     /** Required: a reader that left it out would offer a ticket another loop holds. */
     claims: HostClaims;
-  } = { gh: readGh, nativeBlockers, closedCensus: fileClosedCensusStore(closedCensusPath()), claims: hostClaims },
+  } = { gh: readGh, nativeBlockers: (number) => nativeBlockers(number, identity), closedCensus: fileClosedCensusStore(closedCensusPath()), claims: hostClaims },
 ): Promise<Census> {
   const read = async <T>(args: string[]): Promise<T> => JSON.parse(await io.gh(args)) as T;
   const openIssues = readOpenIssuesWithBlockers(io);
@@ -4745,7 +4689,7 @@ export async function readGithubCensus(
         blockers: natives.get(issue.number) ?? (await io.nativeBlockers(issue.number)),
         foreignBlockers: foreignNatives.get(issue.number) ?? [],
       })),
-      readForeignBlockerStates(github, raw),
+      readForeignBlockerStates(github, raw, identity),
     ]);
     return { issues, foreignStates, truncated };
   });
@@ -4787,10 +4731,11 @@ async function readClaims(
 export async function readForeignBlockerStates(
   tracker: Pick<Tracker, "foreignIssueStates">,
   raw: readonly RawIssue[],
+  identity: ProjectIdentity,
 ): Promise<Map<string, ForeignIssueState>> {
   const refs = new Map<string, ForeignRef>();
   for (const issue of raw) {
-    for (const ref of readRefsUnderHeading(issue.body ?? "", "Blocked by").foreign) refs.set(foreignRefKey(ref), ref);
+    for (const ref of readReferences(issue.body ?? "", "Blocked by", identity).foreign) refs.set(foreignRefKey(ref), ref);
   }
   if (refs.size === 0) return new Map();
   const failed = (): Map<string, ForeignIssueState> =>
@@ -4948,7 +4893,7 @@ async function main(): Promise<void> {
     reportTakeOneFailure(error, { dryRun });
     return;
   }
-  const { closed, openPrs } = census;
+  const { openPrs } = census;
   if (openPrs.length >= OPEN_PR_CENSUS_LIMIT) {
     console.error(
       yellow(
@@ -5068,6 +5013,7 @@ async function main(): Promise<void> {
                   const n = closableParent(
                     fences.closureParents.filter((p) => !skip.has(p)),
                     open,
+                    census.identity,
                   );
                   return n === null ? null : (tickets.get(n) ?? null);
                 } catch {
@@ -5119,7 +5065,7 @@ async function main(): Promise<void> {
         frontierReport(
           tickets,
           frontier,
-          closed,
+          census,
           reasons,
           reportJavLabels(),
           owner(),
@@ -5136,7 +5082,7 @@ async function main(): Promise<void> {
   // and reads no `jav.json` on its way to writing.
   console.log(
     asTree
-      ? renderTree(tickets, frontier, buildTree(tickets, frontier, closed, await readOwnership()))
+      ? renderTree(tickets, frontier, buildTree(tickets, frontier, census, await readOwnership()))
       : render(tickets, frontier, dryRun ? reportJavLabels() : []),
   );
 

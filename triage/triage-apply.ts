@@ -28,7 +28,7 @@ import { readFileSync } from "node:fs";
 
 import { RATE_LIMITED_EXIT, classifyRateLimit } from "../frontier/github-rate-limit";
 import type { CensusIssue } from "../frontier/census";
-import { frontierOf, parsePlanFences, readGithubCensus, useOwnRepository } from "../frontier/next-tasks";
+import { frontierOf, parsePlanFences, readGithubCensus } from "../frontier/next-tasks";
 import { planLocation } from "../frontier/plan";
 import { identityOf } from "../frontier/relations";
 import type { JavRoster } from "../models/jav";
@@ -250,20 +250,15 @@ async function main(argv: string[]): Promise<number> {
 
   const config = loadProjectConfig();
   if (config.tracker.kind !== "github") return applyKeyed(plan, config, config.tracker.scopeLabel, flags);
-  // The census below is read without `frontierTracker()`, which is where the
-  // frontier learns its own repository. Its foreign and REST blocker reads and
-  // the plan's fences still take the repository from there: without it another
-  // repository's `owner/repo#n` would bind to the local issue of that number
-  // (#22). The simulation's graph does not; it reads the census's `identity`.
-  useOwnRepository(config.repo);
+  const identity = identityOf(config);
   // Names for the plan's own checks, which compare and list them; the roster
   // with its roles for Jav, whose route targets are the routable loops.
   const roster = config.roster.map((entry) => entry.name);
   const { baseBranch } = planLocation();
   const planText = run("git", ["show", `origin/${baseBranch}:${config.plan}`]);
-  const fences = parsePlanFences(planText.ok ? planText.stdout : "");
+  const fences = parsePlanFences(planText.ok ? planText.stdout : "", identity);
 
-  const census = await readGithubCensus(identityOf(config));
+  const census = await readGithubCensus(identity);
   // Asked the way the loops ask, so a plan is judged on the graph they see.
   const { tickets } = frontierOf(census);
 
@@ -273,6 +268,7 @@ async function main(argv: string[]): Promise<number> {
 
   const problems = validatePlan({
     plan,
+    identity,
     tickets,
     owner: config.owner,
     roster,

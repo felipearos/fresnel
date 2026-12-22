@@ -120,6 +120,7 @@ describe("orderOps with derived blocker edges", () => {
       labels: ["ready-for-agent"],
     },
   ]);
+  const identity = { kind: "github", repository: "acme/widgets" } as const;
   const bodies = new Map([
     [12, ""],
     [13, ""],
@@ -129,7 +130,7 @@ describe("orderOps with derived blocker edges", () => {
   const idsOf = (steps: ReturnType<typeof orderOps>): string[] => steps.map((step) => step.op.opId);
 
   it("removes first, then the plan's own structure, then links, all before ready", () => {
-    const steps = orderOps(edged, { bodies, done: new Set() });
+    const steps = orderOps(edged, { identity, bodies, done: new Set() });
     expect(idsOf(steps)).toEqual([
       "n1",
       "s1.unblocked-by.12",
@@ -143,21 +144,21 @@ describe("orderOps with derived blocker edges", () => {
   });
 
   it("keeps the ids of the steps a rerun still derives", () => {
-    const first = idsOf(orderOps(edged, { bodies, done: new Set() }));
+    const first = idsOf(orderOps(edged, { identity, bodies, done: new Set() }));
     const rewritten = new Map(bodies).set(100, "## Blocked by\n\n- #13\n");
-    const rerun = idsOf(orderOps(edged, { bodies: rewritten, done: new Set(["n1", "s1"]) }));
+    const rerun = idsOf(orderOps(edged, { identity, bodies: rewritten, done: new Set(["n1", "s1"]) }));
     expect(rerun).toEqual(first.filter((id) => id !== "s1.unblocked-by.12"));
   });
 
   it("links a child before it is made ready", () => {
-    const ids = idsOf(orderOps(edged, { bodies, done: new Set() }));
+    const ids = idsOf(orderOps(edged, { identity, bodies, done: new Set() }));
     expect(ids.indexOf("n1.blocked-by.12")).toBeGreaterThan(ids.indexOf("n1"));
     expect(ids.indexOf("n1.blocked-by.12")).toBeLessThan(ids.indexOf("n1.ready"));
   });
 
   it("derives nothing without facts, and counts what it derives with them", () => {
     expect(idsOf(orderOps(edged))).toEqual(["n1", "b1", "s1", "n1.ready"]);
-    expect(plannedWrites(edged, { bodies, done: new Set() })).toBe(7);
+    expect(plannedWrites(edged, { identity, bodies, done: new Set() })).toBe(7);
   });
 });
 

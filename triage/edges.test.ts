@@ -23,6 +23,7 @@ const blockedBy = (text: string): string => `## What to build\n\nthings\n\n## Bl
 
 /** #12 to #14 are open; #100 reads `body`. Any other number is closed or a PR. */
 const facts = (body: string, done: string[] = []): EdgeFacts => ({
+  identity: { kind: "github", repository: "acme/widgets" },
   bodies: new Map([
     [12, ""],
     [13, ""],
