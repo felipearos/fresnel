@@ -6,7 +6,8 @@
  *
  * The suggestions are a relayed snapshot and the add is the relayed set-add
  * command, so the remote page does all of it. The order is the server's: the
- * page never re-sorts. Every decision is in `evals-model.ts`.
+ * page never re-sorts. Every decision is in `evals-model.ts`
+ * and `evals-screen-model.ts`.
  */
 import { CircleAlert } from "lucide-react";
 import { useState } from "react";
@@ -78,7 +79,7 @@ function SuggestionRow({ suggestion, onChanged, onAdded }: { suggestion: EvalSug
 export function EvalSuggestionsScreen() {
   const { read, refresh } = useEvalSuggestions();
   const [added, setAdded] = useState<string | null>(null);
-  const screen = evalsScreen(read, (view) => view.suggestions.length);
+  const screen = evalsScreen(read, (view) => view.suggestions.length, (view) => view.missing.length);
   const missing = screen.view === null ? null : missingLine(screen.view.missing);
   return (
     <div className="space-y-4">
@@ -101,7 +102,7 @@ export function EvalSuggestionsScreen() {
       {screen.show === "empty" && (
         <Quiet>No merged PR shows the loops struggling, or every one that does is already in the set.</Quiet>
       )}
-      {/* Beside a problem too: a failed refresh on the machine keeps its last good list. */}
+      {/* Beside a problem too: the first failed refresh on the machine keeps its last good list. */}
       {screen.view?.suggestions.map((suggestion) => (
         <SuggestionRow key={`${suggestion.repo}#${suggestion.pr}`} suggestion={suggestion} onChanged={refresh} onAdded={setAdded} />
       ))}

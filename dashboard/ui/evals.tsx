@@ -8,7 +8,8 @@
  * The read is a relayed snapshot and Start and Stop are relayed commands, so
  * the remote page does all of it; a trial's patch is the project's code, so
  * it opens on the local page, and on the remote page only for a project that
- * set `relayEvalPatches`. Every decision is in `evals-model.ts`.
+ * set `relayEvalPatches`. Every decision is in `evals-model.ts`
+ * and `evals-screen-model.ts`.
  */
 import { ChevronRight, CircleAlert, Flag } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

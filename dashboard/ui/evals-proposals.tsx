@@ -157,7 +157,7 @@ const PROPOSAL_COLUMNS = ["Proposal", "Status", "Why and verdict", "Runs"] as co
 
 export function EvalProposalsScreen({ onOpenRun, onOpenTab }: { onOpenRun: (id: string) => void; onOpenTab: (tab: EvalsTab) => void }) {
   const { read } = useEvalProposals();
-  const screen = evalsScreen(read, (view) => view.proposals.length);
+  const screen = evalsScreen(read, (view) => view.proposals.length, (view) => view.problems.length);
   return (
     <div className="space-y-4">
       <p className="text-xs text-muted-foreground">What the improver proposed from a run, and the runs and verdict that settle each proposal.</p>
@@ -187,7 +187,7 @@ export function EvalProposalsScreen({ onOpenRun, onOpenTab }: { onOpenRun: (id: 
           </TableBody>
         </Table>
       )}
-      {(screen.show === "rows" || screen.show === "empty") && screen.view.problems.length > 0 && (
+      {(screen.show === "rows" || screen.show === "partial") && screen.view.problems.length > 0 && (
         <ul className="space-y-0.5 text-xs text-muted-foreground">
           {screen.view.problems.map((problem, index) => <li key={index} className="font-mono break-all">{problem}</li>)}
         </ul>

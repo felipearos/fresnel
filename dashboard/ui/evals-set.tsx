@@ -11,7 +11,8 @@
  * commands, so the remote page does all of it. A case's reason and notes stay
  * on the host unless the project relays details: the local page reads them
  * for the edit form from the local-only case route, and the remote page of a
- * summary-only project edits notes blind. Every decision is in `evals-model.ts`.
+ * summary-only project edits notes blind. Every decision is in `evals-model.ts`
+ * and `evals-screen-model.ts`.
  */
 import { ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, Ellipsis, Plus } from "lucide-react";
 import { useEffect, useState } from "react";

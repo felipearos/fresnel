@@ -41,6 +41,12 @@ describe("evalsScreen", () => {
     expect(screen(ready(EMPTY))).toEqual({ show: "empty", view: EMPTY, stale: false });
   });
 
+  it("is partial, not empty, when part of the answer could not be read and nothing is listed", () => {
+    const read = (view: View) => evalsScreen(ready(view), (v) => v.items.length, () => 1);
+    expect(read(EMPTY)).toEqual({ show: "partial", view: EMPTY, stale: false });
+    expect(read(FULL)).toMatchObject({ show: "rows" });
+  });
+
   it("shows the rows of an answer", () => {
     expect(screen(ready(FULL))).toEqual({ show: "rows", view: FULL, stale: false });
   });
