@@ -4289,7 +4289,7 @@ An hour with no room left makes no retry, which is the right way round — the
 ceiling is what protects the account. It is asked LAST, after the local
 host-lease file and after the eligibility rules, so a poll with nothing to
 retry and a poll on a busy host both cost nothing — and the Buildkite
-organization is resolved lazily, once per process and only when there is a
+organization is resolved lazily, once per process (a failed lookup is asked again) and only when there is a
 retry to make, for the same reason. The gate logs the retry's outcome only
 when it CHANGES: both "nothing to retry" and "the host is busy" are steady
 states, and either repeated every five minutes would bury the lines that
