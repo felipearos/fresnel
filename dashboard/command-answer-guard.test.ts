@@ -1,5 +1,5 @@
 /**
- * A command's answer is always announced, pinned statically (#645).
+ * A failed command's answer is always announced, pinned statically (#645).
  *
  * The answer appears away from the focus, which stays on the button, so a
  * screen reader user hears nothing unless it is drawn in a live region. This
@@ -14,7 +14,8 @@
  * false alarm is read by someone, a silent page by nobody.
  *
  * The opposite fault is pinned too: an `AnswerLine` inside another region is
- * announced twice.
+ * announced twice. It sees no further than the file the line is written in, and
+ * does not count a bare `aria-live`.
  *
  * It lives here, not under `ui/`, because it needs node's fs and the UI
  * program deliberately carries no node types.
@@ -140,9 +141,13 @@ function isRead(id: ts.Identifier): boolean {
   return ts.isShorthandPropertyAssignment(parent) || (parent as { name?: ts.Node }).name !== id;
 }
 
-/** Whether an identifier is only asked about: `x !== null`, `!x`, `x && …`, `x ? … : …`. */
+/** Whether an identifier is only asked about: `x !== null`, `!x`, `x && …`, `x ? … : …`, or an `AnswerLine`'s `answer`, which it compares and never draws. */
 function isAsked(id: ts.Identifier): boolean {
   const { parent } = id;
+  if (ts.isJsxExpression(parent) && ts.isJsxAttribute(parent.parent)) {
+    const attribute = parent.parent;
+    return attribute.name.getText() === "answer" && origin(id.getSourceFile(), attribute.parent.parent.tagName.getText()) === LINE;
+  }
   if (ts.isBinaryExpression(parent)) return /^[!=]==?$/.test(parent.operatorToken.getText()) || (parent.operatorToken.getText() === "&&" && parent.left === id);
   return ts.isPrefixUnaryExpression(parent) || ts.isTypeOfExpression(parent) || ts.isIfStatement(parent) || (ts.isConditionalExpression(parent) && parent.condition === id);
 }
@@ -282,6 +287,7 @@ describe("command answer guard fixtures: the check fires", () => {
     ["in a same-file component that is a region only at times", `const P = (p) => p.a ? <p role="alert" /> : <p />;\nconst V = () => <P><CommandNotice /></P>;`, ["a.tsx:3"]],
     ["set as a state drawn in one region and in one plain element", `function V() { ${STATE}\nreturn <><AnswerLine>{notice}</AnswerLine>\n<p>{notice}</p></>; }`, ["a.tsx:4"]],
     ["set as a state nothing draws, though a neighbour draws its own", `function V() { ${STATE} return null; }\nfunction W() { const [notice, setNotice] = useState(null); return <AnswerLine>{notice}</AnswerLine>; }`, ["a.tsx:2"]],
+    ["set as a state an AnswerLine is keyed on but does not draw", `function V() { ${STATE} return <AnswerLine answer={notice}>x</AnswerLine>; }`, ["a.tsx:2"]],
     ["given to a callback nobody passes", `function V({ onNotice }) { onNotice(<CommandNotice />); return null; }`, ["a.tsx:2"]],
     ["given to a callback that ends in a plain element", `function B({ onNotice }) { onNotice(<CommandNotice />); return null; }\nfunction V() { const [said, setSaid] = useState(null); return <>\n<B onNotice={setSaid} /><p>{said}</p></>; }`, ["a.tsx:4"]],
     ["in a prop of a region, which may draw it anywhere", `${ALERT}const V = () => <Alert title={<CommandNotice />}>x</Alert>;`, ["a.tsx:3"]],
@@ -313,6 +319,7 @@ describe("command answer guard fixtures: what must not be reported", () => {
     ["in a same-file component whose root is a region", `function Panel({ children }) { return (<p role="alert">{children}</p>); }\nconst V = () => <Panel><CommandNotice /></Panel>;`],
     ["in a list's row, and in a prop, inside a region", `const V = () => <AnswerLine>{all.map((error) => <CommandNotice error={error} />)}<Row end={<CommandNotice />} /></AnswerLine>;`],
     ["set as a state drawn in a region", `function V() { ${STATE} return notice !== null && <AnswerLine>{notice}</AnswerLine>; }`],
+    ["set as a state an AnswerLine is keyed on and draws", `function V() { ${STATE} return <AnswerLine answer={notice}>{notice}</AnswerLine>; }`],
     ["given to a callback that ends in a region", `function B({ onNotice }) { onNotice(<CommandNotice />); return null; }\nfunction V() { const [said, setSaid] = useState(null); return <><B onNotice={setSaid} /><AnswerLine>{said}</AnswerLine></>; }`],
   ])("passes one %s", (_, text) => {
     expect(silent(text)).toEqual([]);

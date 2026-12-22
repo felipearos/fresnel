@@ -289,9 +289,9 @@ function AskingRow({
 
 function OutcomeLine({ outcome }: { outcome: Outcome | undefined }) {
   if (outcome === undefined) return null;
-  if (outcome.kind === "done") return <AnswerLine className="mt-1 basis-full text-xs text-status-good">{outcome.text}</AnswerLine>;
+  if (outcome.kind === "done") return <AnswerLine answer={outcome} className="mt-1 basis-full text-xs text-status-good">{outcome.text}</AnswerLine>;
   return (
-    <AnswerLine className="mt-1 basis-full text-xs text-destructive">
+    <AnswerLine answer={outcome} className="mt-1 basis-full text-xs text-destructive">
       <CommandNotice error={outcome.error} />
     </AnswerLine>
   );

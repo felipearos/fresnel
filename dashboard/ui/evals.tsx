@@ -405,7 +405,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
               )}
             </div>
           )}
-          {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
+          {notice !== null && <AnswerLine answer={notice} className="text-xs">{notice}</AnswerLine>}
         </CardHeader>
         <CollapsibleContent>
           <CardContent className="space-y-4 px-5">
@@ -632,7 +632,7 @@ function ProposeImprovement({ run, onSet, onOpenTab }: { run: string; onSet: boo
         </DisabledTip>
         {!onSet && <span className="text-xs text-muted-foreground">Needs a test-set run: start one with these arms from New run, Source Test set.</span>}
       </div>
-      {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
+      {notice !== null && <AnswerLine answer={notice} className="text-xs">{notice}</AnswerLine>}
     </div>
   );
 }

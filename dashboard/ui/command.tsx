@@ -103,10 +103,18 @@ export function useCommand(route: CommandPath): Command {
 /**
  * A command's answer in a line, announced to a screen reader: it appears away
  * from the focus, which stays on the button. Never put it inside another
- * status region or an Alert, which would announce it twice.
+ * status region or an Alert, which would announce it twice. A div, since a
+ * refusal's problems are a list.
+ *
+ * `answer` is the value the line is drawn from, a new one per answer. The line
+ * is remounted when it changes, because a second answer with the same words
+ * changes nothing on the page and would not be announced. A caller that clears
+ * its line before it sends does not need it.
  */
-export function AnswerLine({ children, className }: { children: ReactNode; className?: string }) {
-  return <div role="status" className={className}>{children}</div>;
+export function AnswerLine({ children, className, answer }: { children: ReactNode; className?: string; answer?: unknown }) {
+  const [held, setHeld] = useState({ answer, turn: 0 });
+  if (held.answer !== answer) setHeld({ answer, turn: held.turn + 1 });
+  return <div key={held.turn} role="status" className={className}>{children}</div>;
 }
 
 /** A failed command's text and its problems; the caller's own notice box frames it. */

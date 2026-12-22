@@ -118,7 +118,7 @@ function useAccountsCommand(project: string, refresh: () => void) {
 function SaidLine({ said }: { said: Said }) {
   if (said === null) return null;
   // `inline`, so a line that sits in a plain div or a table cell keeps that box's line height.
-  return <AnswerLine className={cn("inline text-xs whitespace-pre-line", said.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>{said.text}</AnswerLine>;
+  return <AnswerLine answer={said} className={cn("inline text-xs whitespace-pre-line", said.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>{said.text}</AnswerLine>;
 }
 
 /** The Factory's Accounts page, where an account is registered: what "add one" leads to from a project. */

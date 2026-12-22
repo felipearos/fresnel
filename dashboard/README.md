@@ -2923,7 +2923,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `AnswerLine` draws an answer in a line that a screen reader announces; never
   put it inside another status region or an `Alert`, which would announce it
   twice. `dashboard/command-answer-guard.test.ts` fails when a `CommandNotice`
-  is drawn where nothing announces it, or an `AnswerLine` where it is announced
+  is drawn where nothing announces it, or an `AnswerLine` sits inside another
+  status region or `Alert` in the same file. A caller that keeps its old line on
+  screen while it sends passes `answer`, so the same words twice are announced
   twice. The loop controls, the Agents panel and
   Mark read go through it, as do the settings editors (Lineup preview and
   save, Jav save, the verifier proposal, the plugin doctor), onboarding

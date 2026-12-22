@@ -1031,6 +1031,7 @@ export function ChatSheet({
               </p>
             )}
             {state.refusal !== null && state.chat !== null && (
+              // Not an AnswerLine: the row carries its data attribute.
               <div data-chat-refusal="" role="status" className="flex items-start gap-1.5 text-xs text-status-bad">
                 <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
                 <div className="min-w-0 break-words">

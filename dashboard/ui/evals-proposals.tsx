@@ -81,7 +81,7 @@ function OpenPr({ proposal }: { proposal: string }) {
           </Button>
         </Tip>
       </DisabledTip>
-      {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
+      {notice !== null && <AnswerLine answer={notice} className="text-xs">{notice}</AnswerLine>}
     </div>
   );
 }
