@@ -298,6 +298,30 @@ describe('a turn the usage limit rejected', () => {
     expect(existsSync(join(work.root, '.ralph/logs/usage-wait.json'))).toBe(false);
   }, 30_000);
 
+  const LOGIN_TEXT = 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run claude auth login to sign in again';
+
+  it('names an expired login when it stops on the missing sigil (#629)', () => {
+    const work = scratchWorktree();
+    const stream = streamFile(work, 'login.jsonl', [result(LOGIN_TEXT, true)]);
+    const run = runSupervisor(work, ['1'], { ...FAST, FAKE_STREAM_FILE: stream, FAKE_CLAUDE_STATUS: '1' });
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain(`ended without a sigil (authentication: ${LOGIN_TEXT}) — stopping for safety`);
+    const stop = records(run).find((line) => line.includes('--event no-sigil --stop failed'));
+    expect(stop).toContain(`(authentication: ${LOGIN_TEXT}); see `);
+  }, 30_000);
+
+  it('keeps the first turn\'s error when the recovery ends with neither a sigil nor an error', () => {
+    const work = scratchWorktree();
+    const login = streamFile(work, 'login.jsonl', [result(LOGIN_TEXT, true)]);
+    const silent = streamFile(work, 'silent.jsonl', [result('Still nothing to say.', false)]);
+    const run = runSupervisor(work, ['1'], { ...FAST, FAKE_STREAM_SEQUENCE: `${login}|${silent}` });
+
+    expect(run.status).toBe(1);
+    expect(events(run)).toContain('sigil-recovery');
+    expect(records(run).find((line) => line.includes('--event no-sigil'))).toContain(`(authentication: ${LOGIN_TEXT})`);
+  }, 30_000);
+
   it('still stops as failed on an allowed turn whose overageStatus reads rejected', () => {
     // `overageStatus` is "rejected" on ordinary allowed events: it is a trap,
     // not the limit.

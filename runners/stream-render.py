@@ -86,6 +86,24 @@ def build_redactor(config: dict[str, Any], env: dict[str, str]) -> Callable[[str
     return redact
 
 
+def build_classifier(config: dict[str, Any]) -> Callable[[str], str | None]:
+    """Mirror delegate-render.py: kinds in file order, which IS the precedence."""
+    failure = config.get("failureSignals") or {}
+    benign = _any_of(failure.get("benignLines") or [])
+    kinds: list[tuple[str, re.Pattern[str]]] = []
+    for spec in failure.get("kinds") or []:
+        pattern = _any_of(spec.get("patterns") or [])
+        if pattern is not None:
+            kinds.append((spec["kind"], pattern))
+
+    def classify(text: str) -> str | None:
+        if benign is not None and benign.search(text):
+            return None
+        return next((kind for kind, pattern in kinds if pattern.search(text)), None)
+
+    return classify
+
+
 def compact(value: Any) -> str:
     if isinstance(value, str):
         return " ".join(value.split())
@@ -100,6 +118,21 @@ def compact(value: Any) -> str:
 def bounded(text: str, maximum: int = 300) -> str:
     text = compact(text)
     return text if len(text) <= maximum else text[: maximum - 1] + "…"
+
+
+def turn_error_text(event: dict[str, Any]) -> str:
+    """What an `is_error` result says went wrong, from the first field that says anything."""
+    error = event.get("error")
+    if isinstance(error, dict) and isinstance(error.get("message"), str) and error["message"].strip():
+        error = error["message"]
+    subtype = event.get("subtype")
+    # codex-orchestrator.py leaves `result` empty and puts the reason in `error`.
+    # Claude's API errors carry the subtype `success`, which would name nothing.
+    for value in (event.get("result"), error, event.get("errors"), None if subtype == "success" else subtype):
+        text = compact(value) if value else ""
+        if text:
+            return text
+    return "the turn ended in an error"
 
 
 def tool_target(name: str, tool_input: Any) -> str:
@@ -129,14 +162,18 @@ class Renderer:
         final: Path,
         signals: Path,
         redact: Callable[[str], str],
+        classify: Callable[[str], str | None],
         evidence_max: int,
     ) -> None:
         self.events = events
         self.final = final
         self.signals = signals
         self.redact = redact
+        self.classify = classify
         self.evidence_max = evidence_max
         self.tools: dict[str, str] = {}
+        # The error the latest `result` ended on, as (kind, evidence, at).
+        self.ending: tuple[str, str, str] | None = None
         for path in (final, signals):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("", encoding="utf8")
@@ -157,16 +194,16 @@ class Renderer:
         redacted_text = bounded(self.redact(text), 2_000)
         print(f"[{at}] {label}: {redacted_text}".rstrip(), flush=True)
 
-    def signal(self, kind: str, evidence: str, at: str) -> None:
-        # Always `runner`: both callers read Claude's own events (a rejected
-        # rate-limit event, the harness's `permission_denials` list), never a
-        # tool result's text. See the channel note in delegate-render.py.
+    def signal(self, kind: str, evidence: str, at: str, ending: bool = False) -> None:
+        # Always `runner`: every caller reads the harness's own events (a
+        # rejected rate-limit event, the `permission_denials` list, an
+        # `is_error` result), never a tool result's text. See the channel note
+        # in delegate-render.py. `ending` marks the one that ended the turn,
+        # which a denial the model worked around did not.
         redacted_evidence = bounded(self.redact(evidence), self.evidence_max)
         with self.signals.open("a", encoding="utf8") as handle:
-            handle.write(
-                json.dumps({"at": at, "kind": kind, "evidence": redacted_evidence, "source": "runner"})
-                + "\n"
-            )
+            line = {"at": at, "kind": kind, "evidence": redacted_evidence, "source": "runner"}
+            handle.write(json.dumps({**line, "ending": True} if ending else line) + "\n")
             handle.flush()
 
     def persist(self, event: dict[str, Any], received_at: str) -> dict[str, Any]:
@@ -269,12 +306,27 @@ class Renderer:
                 evidence = f"permission denied: {name} — {tool_target(name, denial.get('tool_input'))}"
                 self.say(at, "permission denial", evidence)
                 self.signal("permission-denied", evidence, at)
+            # The flag, never the words: a turn that worked may well discuss a
+            # login or a usage limit in its final message. Held until the stream
+            # ends, because one session can print a result, go on, and print a
+            # better one: only the last says how the turn ended.
+            self.ending = None
+            if redacted_event.get("is_error") is True:
+                evidence = turn_error_text(redacted_event)
+                # Classified whole: the words that name the kind can sit past the evidence bound.
+                error_kind = self.classify(evidence) or "runner-error"
+                self.say(at, "turn error", f"{error_kind} — {evidence}")
+                self.ending = (error_kind, evidence, at)
             return
 
         if kind == "system":
             self.say(at, "system", str(redacted_event.get("subtype") or "event"))
             return
         self.say(at, "event", str(kind or "unknown"))
+
+    def finish(self) -> None:
+        if self.ending is not None:
+            self.signal(*self.ending, ending=True)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -300,6 +352,7 @@ def main(argv: list[str]) -> int:
         args.final,
         args.signals,
         redact,
+        build_classifier(config),
         int(config.get("evidenceMaxChars") or DEFAULT_EVIDENCE_MAX_CHARS),
     )
     # A byte that is not UTF-8 must not end the stream. It is kept as it came, so
@@ -329,6 +382,7 @@ def main(argv: list[str]) -> int:
         else:
             renderer.persist({"type": "invalid", "value": event}, received_at)
             renderer.say(received_at, "event", "non-object JSON")
+    renderer.finish()
     return 0
 
 

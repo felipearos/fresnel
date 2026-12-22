@@ -67,6 +67,10 @@
  *                                   [--errors <file>]  # stderr, classified
  *                                   [--signals <file>] [--note <text>]
  *   ralph/runner-failure.ts status [--json | --line] [--run <id>]
+ *   ralph/runner-failure.ts turn-error --signals <file>
+ *                                   # what ended the turn, `<kind>: <evidence>`,
+ *                                   # or nothing; read it before `observe`,
+ *                                   # which removes the file
  *   ralph/runner-failure.ts redact [--done <file>]   # stdin → stdout filter
  *
  * `observe` never fails a caller: like `loop-state.ts record`, a supervisor
@@ -592,6 +596,8 @@ export interface Signal {
    * label existed came from a renderer that did not tell them apart.
    */
   source?: "runner" | "tool";
+  /** This is what ended the turn, which a denial the model worked around is not. */
+  ending?: boolean;
 }
 
 export interface Classification {
@@ -677,7 +683,8 @@ export function classify(
   const signals: Signal[] = [];
 
   const push = (signal: Signal): void => {
-    if (benign?.test(signal.evidence)) return;
+    // Unless it is what ended the turn: then it is the only evidence there is.
+    if (!signal.ending && benign?.test(signal.evidence)) return;
     // One piece of evidence per kind: a transcript that says "permission
     // denied" forty times is one repair, and forty copies of it in the record
     // buries the OTHER kind that fired once. When a kind was raised on both
@@ -696,7 +703,11 @@ export function classify(
     signals.push(signal);
   };
 
-  for (const signal of input.liveSignals ?? []) {
+  // What ended the turn goes first: it is the evidence a one-line summary
+  // quotes, and the one kept when its kind was also raised earlier.
+  const live = input.liveSignals ?? [];
+  const ending = live.filter((signal) => signal.ending && signal.source !== "tool");
+  for (const signal of [...ending, ...live.filter((candidate) => !ending.includes(candidate))]) {
     const at = signal.at ? Date.parse(signal.at) : Number.NaN;
     const endedAt = input.endedAt ?? Date.now();
     const visibility: "live" | "post-hoc" =
@@ -748,18 +759,31 @@ export function classify(
   // "requires approval" is a denial, and reporting it as `runner-error` would
   // send an operator to read a 900-line transcript for a one-line repair.
   const ranked = order.map((spec) => spec.kind);
-  const best = ranked.find((kind) => {
-    const signal = seen.get(kind);
-    return signal !== undefined && decides(signal);
-  });
-  const kind = killed ? "timeout" : (best ?? kindFromExit(input.exitCode));
+  // The runner naming what ended the turn beats that order: a denial the model
+  // worked around did not kill a turn whose login then expired. An ending with
+  // no name (`runner-error`) decides nothing over a kind that has one.
+  const best =
+    ending.map((signal) => signal.kind).filter((kind) => ranked.includes(kind)).at(-1) ??
+    ranked.find((kind) => {
+      const signal = seen.get(kind);
+      return signal !== undefined && decides(signal);
+    });
+  // `runner-error` has no patterns, so it is not in the ranking: raised by the
+  // runner itself it says the turn failed, and a clean exit does not unsay it.
+  const unnamed = seen.get("runner-error");
+  const saidError = input.exitCode === 0 && unnamed !== undefined && unnamed.source !== "tool";
+  const kind = killed
+    ? "timeout"
+    : (best ?? (saidError ? "runner-error" : kindFromExit(input.exitCode)));
   const summary =
     order.find((spec) => spec.kind === kind)?.summary ??
     (kind === "none"
       ? signals.length > 0
         ? "the stage exited cleanly; what matched was in its tool output, which is not a runner failure"
         : "the stage did not fail"
-      : "the runner exited non-zero for an unrecognised reason");
+      : saidError
+        ? "the runner reported an error of an unrecognised kind"
+        : "the runner exited non-zero for an unrecognised reason");
   return {
     kind,
     summary,
@@ -896,7 +920,7 @@ export function readLiveSignals(path: string): Signal[] {
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
     try {
-      const parsed = JSON.parse(line) as { kind?: string; evidence?: string; at?: string; source?: string };
+      const parsed = JSON.parse(line) as { kind?: string; evidence?: string; at?: string; source?: string; ending?: unknown };
       if (typeof parsed.kind !== "string" || typeof parsed.evidence !== "string") continue;
       signals.push({
         kind: parsed.kind,
@@ -904,12 +928,31 @@ export function readLiveSignals(path: string): Signal[] {
         at: parsed.at,
         visibility: "post-hoc",
         source: parsed.source === "tool" ? "tool" : "runner",
+        ...(parsed.ending === true ? { ending: true } : {}),
       });
     } catch {
       continue;
     }
   }
   return signals;
+}
+
+/**
+ * What ended the turn, as `<kind>: <evidence>` on one line, or null.
+ *
+ * The last `ending` signal answers: one session can print more than one result.
+ */
+export function turnError(
+  path: string,
+  config = loadSignalConfig(),
+  redactor: (text: string) => string = buildRedactor(process.env, config),
+): string | null {
+  const signal = readLiveSignals(path).filter((candidate) => candidate.ending).at(-1);
+  if (!signal) return null;
+  // Fail closed on content, as `buildObservation` does: nothing to redact by,
+  // nothing quoted.
+  if (!hasPatterns(config)) return signal.kind;
+  return `${signal.kind}: ${trimEvidence(redactor(signal.evidence), evidenceMaxChars(config))}`;
 }
 
 export function readObservations(path: string): Observation[] {
@@ -1397,7 +1440,14 @@ function main(argv: string[]): number {
     return 0;
   }
 
-  console.error("runner-failure: expected one of: observe, status, redact");
+  if (command === "turn-error") {
+    const path = flag(argv, "signals");
+    const line = path ? turnError(resolve(projectDir(), path)) : null;
+    if (line) console.log(line);
+    return 0;
+  }
+
+  console.error("runner-failure: expected one of: observe, status, turn-error, redact");
   return 0;
 }
 

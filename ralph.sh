@@ -993,7 +993,22 @@ control_checkpoint() {
 # and `observe` writes nothing when there is nothing to say.
 #
 # Never fatal, like everything else in this block.
+#
+# TURN_ERROR is `<kind>: <evidence>` when the turn's own result was an error (an
+# expired login, a provider failure), and empty otherwise: a stop on a missing
+# sigil says it instead of "for an unknown reason" (#629). Read here because
+# `observe` removes the signals file, and only for a file that holds something.
+TURN_ERROR=""
 observe_orchestrator() {
+  local signals_file="" prev="" arg
+  for arg in "$@"; do
+    [ "$prev" = --signals ] && signals_file="$arg"
+    prev="$arg"
+  done
+  TURN_ERROR=""
+  if [ -s "$signals_file" ]; then
+    TURN_ERROR="$(bun "${RALPH_HOME}/runners/runner-failure.ts" turn-error --signals "$signals_file" 2>/dev/null | head -n 1)" || TURN_ERROR=""
+  fi
   bun "${RALPH_HOME}/runners/runner-failure.ts" observe --stage orchestrator --runner "$RALPH_RUNNER_ORCHESTRATOR" \
     --model "${ITERATION_MODEL:-$RALPH_MODEL_ORCHESTRATOR}" "$@" >/dev/null 2>&1 || true
   bun "${RALPH_HOME}/loop/push-notification.ts" observation --stage orchestrator >/dev/null 2>&1 || true
@@ -1702,6 +1717,8 @@ recover_missing_sigil() {
     --detail "$log"
 
   local recovery_ts recovery_final recovery_signals recovery_errlog recovery_prompt
+  # An error the first turn ended on still explains a recovery that said nothing.
+  local first_error="$TURN_ERROR"
   recovery_ts="$(date +%Y%m%dT%H%M%S)"
   recovery_final=".ralph/logs/iter-${recovery_ts}-$$-recovery.final.txt"
   recovery_signals=".ralph/logs/signals-orchestrator-${recovery_ts}-$$-recovery.jsonl"
@@ -1717,6 +1734,7 @@ recover_missing_sigil() {
   [ -s "$recovery_errlog" ] && say "${LOOP_DISPLAY}: sigil recovery stderr: ${recovery_errlog}"
   observe_orchestrator --exit "$ITER_STATUS" --log "$log" \
     --errors "$recovery_errlog" --signals "$recovery_signals"
+  TURN_ERROR="${TURN_ERROR:-$first_error}"
   final="$recovery_final"
 }
 
@@ -3860,6 +3878,7 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   rm -f "$budget_marker"
   PR_WAIT_ROUND=0
   HOST_REQUESTS=0
+  TURN_ERROR=""
   budget_handled=""
   : > "$log"
   # A resumed iteration enters its phase across that phase's boundary
@@ -4077,8 +4096,8 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
     continue
   fi
   if ! stop_sigil_seen DONE "$final"; then
-    # Still fatal in either mode. A missing sigil means the iteration died for
-    # an unknown reason, and a supervisor that shrugged that off and waited
+    # Still fatal in either mode. A missing sigil means the iteration died, for
+    # the reason in TURN_ERROR or an unknown one, and a supervisor that shrugged that off and waited
     # would restart the same failure until it hit the cap.
     # A spent usage limit is its own event, so a reader can tell it from a
     # lost sigil without parsing the sentence: the notifier pushes it as a
@@ -4089,13 +4108,13 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
       record --event usage-limit-stop --stop failed --detail "$log" \
         --why "iteration ${i} ${limit}; restart the loop after the reset. See ${log}"
     else
-      say "${LOOP_DISPLAY}: iteration ${i} and its recovery ended without a sigil — stopping for safety."
+      say "${LOOP_DISPLAY}: iteration ${i} and its recovery ended without a sigil${TURN_ERROR:+ (${TURN_ERROR})} — stopping for safety."
       record --event no-sigil --stop failed --detail "$log" \
-        --why "iteration ${i} and its recovery ended without a sigil; see ${log}"
+        --why "iteration ${i} and its recovery ended without a sigil${TURN_ERROR:+ (${TURN_ERROR})}; see ${log}"
     fi
-    # The one place this is worth saying out loud: a missing sigil is the
-    # supervisor admitting it does not know why the turn ended, and the
-    # observation above is the only thing in the run that might.
+    # The one place this is worth saying out loud: with no TURN_ERROR the
+    # supervisor does not know why the turn ended, and what the run recorded
+    # about its other turns and stages is the only thing that might.
     say "       $(bun "${RALPH_HOME}/runners/runner-failure.ts" status --line 2>/dev/null || echo 'runner failures: unavailable')"
     exit 1
   fi

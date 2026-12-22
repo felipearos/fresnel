@@ -4392,7 +4392,11 @@ instead of printing an empty list; pr-medic's gate reads that as a failed read
 
 Use the timeline to correlate stages and the failure record to distinguish a
 runner denial, provider outage, timeout, or model-level stop. Absence of a signal
-is unknown state, not successful execution. Logs and durable state live under
+is unknown state, not successful execution. A turn that ends in an error of its
+own (an expired login, a provider failure) is recorded under that kind, or as
+`runner-error` with its text when no pattern knows it, and when it stops the
+loop on a missing sigil the `no-sigil` stop quotes it: `ended without a sigil
+(authentication: Failed to authenticate: …)`. Logs and durable state live under
 the project's `.ralph/logs/`; they are gitignored and scoped to the worktree/run.
 
 Keep stderr separate from model prose. Transcripts must be redacted before

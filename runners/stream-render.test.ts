@@ -472,6 +472,80 @@ describe("redaction keeps every event valid JSON", () => {
     expect(`${out.events}${out.stdout}${out.stderr}`).not.toContain("acme-");
   });
 
+  describe("a turn that ended in an error", () => {
+    const LOGIN =
+      "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again";
+    const ended = (overrides: Record<string, unknown>) =>
+      render([result({ permission_denials: [], ...overrides })]);
+    const signalsOf = (out: Rendered): Record<string, unknown>[] =>
+      out.signals
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+    it("raises one ending signal that names the expired login", () => {
+      const out = ended({ is_error: true, result: LOGIN });
+      expect(signalsOf(out)).toEqual([
+        { at: expect.any(String), kind: "authentication", evidence: LOGIN, source: "runner", ending: true },
+      ]);
+      expect(out.stdout).toContain(`turn error: authentication — ${LOGIN}`);
+      expect(out.final).toBe(`${LOGIN}\n`);
+    });
+
+    it("calls an error it cannot name, or a benign line, runner-error and keeps the text", () => {
+      for (const text of ["the flux capacitor is empty", "failed to refresh available models: timed out"]) {
+        expect(signalsOf(ended({ is_error: true, result: text })), text).toMatchObject([
+          { kind: "runner-error", evidence: text, ending: true },
+        ]);
+      }
+    });
+
+    it("raises nothing without the flag, whatever the final message discusses", () => {
+      const text = `${LOGIN}. You've hit your usage limit.`;
+      for (const flag of [{}, { is_error: false }, { is_error: "true" }]) {
+        const out = ended({ result: text, ...flag });
+        expect(out.signals).toBe("");
+        expect(out.stdout).not.toContain("turn error");
+      }
+    });
+
+    it("takes the evidence from the first field that says anything", () => {
+      const cases: [Record<string, unknown>, string, string][] = [
+        [{ result: "", error: { message: "stream error: 401 Unauthorized" } }, "authentication", "stream error: 401 Unauthorized"],
+        [{ result: " ", error: { code: 7 } }, "runner-error", '{"code":7}'],
+        [{ result: "", error: null, errors: ["one", "two"] }, "runner-error", "one two"],
+        [{ result: "", subtype: "error_during_execution" }, "runner-error", "error_during_execution"],
+        [{ result: "", subtype: "success" }, "runner-error", "the turn ended in an error"],
+      ];
+      for (const [overrides, kind, evidence] of cases) {
+        expect(signalsOf(ended({ is_error: true, ...overrides }))).toMatchObject([{ kind, evidence }]);
+      }
+    });
+
+    it("classifies the whole text, then bounds and redacts what it keeps", () => {
+      const out = ended({ is_error: true, result: `Bearer abcdefghijklmnop ${"x ".repeat(400)}not logged in` });
+      const [signal] = signalsOf(out);
+      expect(signal).toMatchObject({ kind: "authentication" });
+      expect(signal?.evidence).toContain("[redacted:bearer]");
+      expect(String(signal?.evidence).length).toBeLessThanOrEqual(300);
+      expect(`${out.signals}${out.stdout}`).not.toContain("abcdefghijklmnop");
+    });
+
+    it("raises nothing for an error the session went on from", () => {
+      const failed = result({ is_error: true, result: LOGIN, permission_denials: [] });
+      const fine = result({ is_error: false, permission_denials: [] });
+      expect(render([failed, fine]).signals).toBe("");
+      expect(signalsOf(render([fine, failed]))).toHaveLength(1);
+    });
+
+    it("leaves a permission denial of the same turn without the ending mark", () => {
+      const [denial, error] = signalsOf(render([result({ is_error: true, result: LOGIN })]));
+      expect(denial).toMatchObject({ kind: "permission-denied" });
+      expect(denial).not.toHaveProperty("ending");
+      expect(error).toMatchObject({ kind: "authentication", ending: true });
+    });
+  });
+
   it("renders on past an event with an unexpected shape or a lone surrogate", () => {
     const out = render([
       '{"type":"assistant","message":{"content":7}}',
