@@ -34,7 +34,8 @@ The publisher serialises every loop on the machine behind one lock
 as `chore(<loop>): journal <project> #<n>`, pushes it to `main` (retrying a
 rejected push up to five times on a fresh `origin/main`), and deletes the draft.
 It never touches the project checkout's git state. A failed publish leaves the
-draft in place.
+draft in place, and the next publish from the same worktree sends it after its
+own entry (docs/operations.md, "The journal").
 
 - **timestamp** — `date -u +%Y%m%dT%H%M%SZ`, taken when the entry is written.
   Leading position means plain filename order is chronological order, so the
