@@ -63,6 +63,7 @@ export const ALWAYS_RUN = [
   "dashboard/field-error-guard.test.ts",
   "dashboard/guide-model.test.ts",
   "dashboard/read-only.test.ts",
+  "dashboard/ui/screen-title.test.ts",
   "plugins/plugin-boundary.test.ts",
   "test-support/test-mkdtemp.test.ts",
   "test-support/test-ralph-env.test.ts",
