@@ -2769,6 +2769,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   project chrome is keyed by project id, so a switch rebuilds the screen, and
   the loop page's body by loop name, so no pending command, answer or log line
   of one loop shows on another's page (`ui/loop-page-key.test.ts` pins it).
+- `ui/screen-title.ts` — the pages' titles for the header, and every screen's
+  browser title; `App` alone sets `document.title` (`ui/screen-title.test.ts` pins it).
 - `ui/panel-link.tsx` — a ticket or PR number that opens in the side panel,
   with the right-click menu; `PanelOpenerContext` is provided by the project shell.
 - `ui/in-app-link.tsx` — an anchor the router follows in place, for the

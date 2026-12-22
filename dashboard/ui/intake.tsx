@@ -86,6 +86,7 @@ import {
   waitLabel,
 } from "./intake-model";
 import { pagePath } from "./project-model";
+import { INTAKE_NOT_FOUND_TITLE, INTAKE_TITLE } from "./screen-title";
 import { send } from "./command";
 import type { CommandError } from "./command-model";
 import { latestRank, latestStep, stepLabel, trailEntries } from "./intake-trail";
@@ -1063,14 +1064,11 @@ function IntakeSidebar({
  * there by trimming the link, and it serves nothing else to show.
  */
 export function IntakeNotFound({ project }: { project: string | null }) {
-  useEffect(() => {
-    document.title = "Página no encontrada";
-  }, []);
   return (
     <main className="flex h-dvh items-center justify-center bg-background p-4">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle>Página no encontrada</CardTitle>
+          <CardTitle>{INTAKE_NOT_FOUND_TITLE}</CardTitle>
           <CardDescription>Esta dirección no existe. Aquí solo está el intake de reportes del canal.</CardDescription>
         </CardHeader>
         {project !== null && (
@@ -1091,9 +1089,6 @@ export function IntakePage({ project }: { project: string }) {
   const [section, setSection] = useState<IntakeSection>("tickets");
   // The same read the Métricas section makes (one query per URL), for the sidebar's lock.
   const access = shown(useIntakeSession(project).read)?.access ?? null;
-  useEffect(() => {
-    document.title = "Intake de reportes";
-  }, []);
   return (
     <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
       <IntakeSidebar
@@ -1114,7 +1109,7 @@ export function IntakePage({ project }: { project: string }) {
                 <span aria-hidden="true" className="hidden text-muted-foreground sm:inline">/</span>
               </>
             )}
-            <h1 className="truncate font-medium">Intake de reportes</h1>
+            <h1 className="truncate font-medium">{INTAKE_TITLE}</h1>
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-3">
             <Badge variant="outline" className="hidden sm:inline-flex">{section === "tickets" ? "Tickets" : "Métricas"}</Badge>
