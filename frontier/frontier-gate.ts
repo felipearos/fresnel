@@ -64,10 +64,11 @@
  *   ralph/frontier-gate.ts --once --claim           (the supervisor's gate; never pass it by hand)
  */
 
-import { execFile, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 
 import {
+  CLAIM_LOCK_TIMEOUT_MS,
   loopRoster,
   type LoopName,
   frontierTracker,
@@ -114,10 +115,12 @@ import {
 } from "../claims/gate-verdict-store";
 import { spawnSweep } from "../claims/merge-handoff";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
+import { failureReason, runProbe, type ProbeRun } from "../loop/probe-run";
 import { DEFAULT_ROLE, readOnlyCheckout, roleDescriptor, shepherds, type Role } from "../roles/roles";
 import { roleOf } from "../models/roster";
 import { adoptedBy, provenance, shepherdable, type PullRequest } from "./pull-requests";
 import { planIdentity, planLocation } from "./plan";
+import { retryPolicy } from "./github-rate-limit";
 
 // Generous rather than tuned: past this many open pull requests the shepherd
 // probe could miss the loop's own, which is the exact failure it exists to
@@ -367,6 +370,17 @@ function shepherdVerdict(prs: PullRequest[] | null, loop: LoopName): Verdict | n
   return { work: true, why: `${display} PR #${pr.number} to shepherd`, fields: { watchPr: pr.number, held: true } };
 }
 
+/** Why each unreadable probe could not be read (#633). Absent or null is "no reason known". */
+export interface ProbeReasons {
+  prs?: string | null;
+  claims?: string | null;
+  frontier?: string | null;
+  localRecovery?: string | null;
+}
+
+/** The reason as a verdict's last words, or nothing: with none known the verdict reads as it did before #633. */
+const because = (reason: string | null | undefined): string => (reason ? `: ${reason}` : "");
+
 /** What the probes came back with. `null` is always "could not read". */
 export interface Probes {
   prs: PullRequest[] | null;
@@ -384,6 +398,8 @@ export interface Probes {
   closableParent?: number | null;
   /** Set when the frontier could not be read because GitHub throttled it. */
   frontierRateLimit?: FrontierRateLimit | null;
+  /** Printed with an undetermined verdict only; never part of the decision. */
+  reasons?: ProbeReasons;
 }
 
 /**
@@ -472,6 +488,7 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
   // are precisely the verdicts that repeat for hours — losing the violation
   // there would lose it in the only state where it accumulates.
   const violation = violationNote(probes.localRecovery, role);
+  const reasons = probes.reasons ?? {};
 
   const claims = liveClaims(probes.claims, prs, loop) ?? null;
   const claim = claims === null ? null : (claims[0] ?? null);
@@ -495,7 +512,7 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
   }
 
   if (local === null) {
-    return { work: false, undetermined: true, why: `local recovery state could not be read${violation}` };
+    return { work: false, undetermined: true, why: `local recovery state could not be read${violation}${because(reasons.localRecovery)}` };
   }
 
   // An unreadable shepherd probe does NOT veto a lower-priority answer, and
@@ -570,23 +587,31 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
     };
   }
   if (asked && prs === null && pick === null) {
-    return { work: false, undetermined: true, why: `neither probe could be read${violation}` };
+    // One reason only: both probes usually fail on the same cause, and the line is read at a glance.
+    const reason = because(reasons.prs || reasons.frontier);
+    return { work: false, undetermined: true, why: `neither probe could be read${violation}${reason}` };
   }
   if (pick === null) {
-    return { work: false, undetermined: true, why: `the frontier could not be read${violation}` };
+    return { work: false, undetermined: true, why: `the frontier could not be read${violation}${because(reasons.frontier)}` };
   }
 
   // Reached only when nothing definite was found. Here the unread half IS the
   // decision — a shepherdable pull request would have been reason enough to
   // spawn — so this waits rather than reporting an empty backlog.
-  if (asked && prs === null) return { work: false, undetermined: true, why: `open PRs could not be read${violation}` };
+  if (asked && prs === null) {
+    return { work: false, undetermined: true, why: `open PRs could not be read${violation}${because(reasons.prs)}` };
+  }
 
   // The two verdicts below are terminal for an ungated supervisor, so they
   // require the recovery probe to have actually answered. A claim list that
   // could not be read might be hiding exactly the stranded work the probe
   // exists to surface; undetermined waits rather than stops.
   if (probes.claims === null) {
-    return { work: false, undetermined: true, why: `this loop's claim list could not be read${violation}` };
+    return {
+      work: false,
+      undetermined: true,
+      why: `this loop's claim list could not be read${violation}${because(reasons.claims)}`,
+    };
   }
 
   // Candidates existed but every one was held or raced. That is not an empty
@@ -677,22 +702,68 @@ export function holdingVerdict(verdict: Verdict, held: HeldVerdict): Verdict {
   };
 }
 
-interface Ran {
-  ok: boolean;
-  stdout: string;
+/** How long each kind of probe may run before it counts as unreadable (#633). */
+export interface ProbeLimits {
+  /** One `gh` or `git` read. */
+  readMs: number;
+  /** One frontier run, dry run and claim alike. */
+  frontierMs: number;
 }
 
 /**
- * Run a command and hand back its output, never throwing. Every call site here
- * treats failure as "could not tell", so an exception would only be caught and
- * converted back into this.
+ * A `gh` or `git` read is one question, so a minute is a hang. A frontier run
+ * is many, and it may first wait out the whole rate-limit budget and then the
+ * claim lock before it answers: a limit without both would cut off a run that
+ * was working as designed. The five minutes on top are for the reads themselves.
  */
-function run(command: string, args: string[], options: { timeoutMs?: number } = {}): Promise<Ran> {
-  return new Promise<Ran>((resolve) => {
-    execFile(command, args, { maxBuffer: 32 * 1024 * 1024, timeout: options.timeoutMs ?? 0 }, (error, stdout) => {
-      resolve({ ok: error === null, stdout });
-    });
+export function probeLimits(env: Record<string, string | undefined>): ProbeLimits {
+  return {
+    readMs: 60_000,
+    frontierMs: retryPolicy(env).budgetSeconds * 1000 + CLAIM_LOCK_TIMEOUT_MS + 300_000,
+  };
+}
+
+/** What one probe read, or `value: null` and why it could not. */
+interface Answer<T> {
+  value: T | null;
+  reason: string | null;
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * An in-process tracker read (Linear, Jira) held to the same limit as a command.
+ * It cannot be killed, only left behind: the poll goes on without its answer.
+ */
+export async function trackerRead<T>(read: () => Promise<T>, limits: Pick<ProbeLimits, "readMs">): Promise<Answer<T>> {
+  let timer: NodeJS.Timeout | undefined;
+  const cutOff = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`the tracker timed out after ${limits.readMs / 1000}s`)), limits.readMs);
   });
+  try {
+    return { value: await Promise.race([read(), cutOff]), reason: null };
+  } catch (error) {
+    return { value: null, reason: failureReason(messageOf(error)) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** An entry of a `gh … list --json number,…` answer; anything else would throw where it is read. */
+const isNumbered = (entry: unknown): boolean =>
+  typeof entry === "object" && entry !== null && typeof (entry as { number?: unknown }).number === "number";
+
+/** One `gh … list --json number,…` read. */
+async function ghList<T extends { number: number }>(args: string[], limits: ProbeLimits): Promise<Answer<T[]>> {
+  const { ok, stdout, reason } = await runProbe("gh", args, { timeoutMs: limits.readMs });
+  if (!ok) return { value: null, reason };
+  try {
+    const parsed: unknown = JSON.parse(stdout);
+    if (Array.isArray(parsed) && parsed.every(isNumbered)) return { value: parsed as T[], reason: null };
+  } catch {
+    // Falls through to the same reason as JSON of the wrong shape.
+  }
+  return { value: null, reason: "gh printed no readable JSON" };
 }
 
 /**
@@ -705,7 +776,7 @@ async function recoverClaim(n: number): Promise<RecoverAnswer> {
   // Bounded: the run waits up to a minute for the claim lock and then reads the
   // tracker, and a hung read must not hold the gate on every own-claim poll.
   // A killed run is an unknown answer, which keeps the claim.
-  const { ok, stdout } = await run("bun", [join(RALPH_HOME, "frontier", "next.ts"), "--recover", String(n)], {
+  const { ok, stdout } = await runProbe("bun", [join(RALPH_HOME, "frontier", "next.ts"), "--recover", String(n)], {
     timeoutMs: RECOVER_TIMEOUT_MS,
   });
   return ok ? parseRecovery(stdout) : null;
@@ -727,27 +798,51 @@ export function parsePick(stdout: string): TakeOnePick | null {
   try {
     const parsed = JSON.parse(line) as TakeOnePick;
     if (typeof parsed !== "object" || parsed === null || !("ticket" in parsed)) return null;
-    return { ...parsed, obstructed: parsed.obstructed ?? [] };
+    const obstructed: unknown = parsed.obstructed ?? [];
+    // `decide` reads every entry's number: another shape is unreadable, not a crash.
+    if (!Array.isArray(obstructed) || !obstructed.every(isNumbered)) return null;
+    return { ...parsed, obstructed };
   } catch {
     return null;
   }
 }
 
+/** What one frontier run said. */
+export interface FrontierOutcome {
+  pick: TakeOnePick | null;
+  rateLimit: FrontierRateLimit | null;
+  /** Why the run could not be read; absent when it could, or when nothing is known. */
+  reason?: string;
+}
+
+/** `runProbe`'s own words for a frontier run it cut off. */
+const CUT_OFF = /^bun timed out after \d+(\.\d+)?m?s$/;
+
+/** The non-empty `error` of a failed run's JSON: the frontier's own words, ahead of whatever stderr ended on. */
+function frontierError(parsed: TakeOnePick | null): string | null {
+  const error = (parsed as { error?: unknown } | null)?.error;
+  return typeof error === "string" && error.trim() !== "" ? failureReason(error) : null;
+}
+
 /**
- * What one `--take-one --dry-run` run said. A failed run is unreadable — its
+ * What one `--take-one` run said. A failed run is unreadable — its
  * JSON carries `error` and would otherwise look like an empty frontier —
  * unless that JSON says GitHub throttled it, which is an answer of its own.
+ *
+ * `reason` is `runProbe`'s for a failed run. A timeout keeps it: whatever the
+ * run printed before it was cut off is not why it did not answer.
  */
-export function frontierOutcome(
-  ok: boolean,
-  stdout: string,
-): { pick: TakeOnePick | null; rateLimit: FrontierRateLimit | null } {
+export function frontierOutcome(ok: boolean, stdout: string, reason?: string | null): FrontierOutcome {
   const parsed = parsePick(stdout);
-  if (ok) return { pick: parsed, rateLimit: null };
+  if (ok) {
+    if (parsed !== null) return { pick: parsed, rateLimit: null };
+    return { pick: null, rateLimit: null, reason: "the frontier printed no readable JSON" };
+  }
   if (parsed?.rateLimited === true) {
     return { pick: null, rateLimit: { retryAfterSeconds: parsed.retryAfterSeconds ?? null } };
   }
-  return { pick: null, rateLimit: null };
+  if (!reason) return { pick: null, rateLimit: null };
+  return { pick: null, rateLimit: null, reason: CUT_OFF.test(reason) ? reason : (frontierError(parsed) ?? reason) };
 }
 
 /**
@@ -791,16 +886,17 @@ function frontierArgs(fences: PlanFences, role: Role, dryRun: boolean, exclude: 
   return args;
 }
 
-async function probeFrontier(
-  fences: PlanFences,
-  role: Role = DEFAULT_ROLE,
-): Promise<{ pick: TakeOnePick | null; rateLimit: FrontierRateLimit | null }> {
+async function runFrontier(args: string[], limits: ProbeLimits): Promise<FrontierOutcome> {
+  const { ok, stdout, reason } = await runProbe("bun", args, { timeoutMs: limits.frontierMs });
+  return frontierOutcome(ok, stdout, reason);
+}
+
+async function probeFrontier(fences: PlanFences, role: Role, limits: ProbeLimits): Promise<FrontierOutcome> {
   // `--dry-run` is what keeps every poll read-only, and it is not an
   // optimisation: without it each poll would claim a ticket the supervisor may
   // never spawn for. Never remove it from this call site — the one claim the
   // gate takes is `claimFrontier`'s, at report time, under `--claim` only.
-  const { ok, stdout } = await run("bun", frontierArgs(fences, role, true));
-  return frontierOutcome(ok, stdout);
+  return runFrontier(frontierArgs(fences, role, true), limits);
 }
 
 /**
@@ -847,7 +943,7 @@ export interface ClaimContext {
  * a flaky claim can never spawn a session onto a ticket nobody holds.
  */
 export function claimVerdict(
-  outcome: { pick: TakeOnePick | null; rateLimit: FrontierRateLimit | null },
+  outcome: FrontierOutcome,
   context: Omit<ClaimContext, "fences">,
 ): Verdict {
   const { pick, rateLimit } = outcome;
@@ -878,7 +974,13 @@ export function claimVerdict(
   }
   const race = `claim race lost for #${context.offered}`;
   if (pick === null) {
-    const verdict = decide({ ...context.probes, pick: null, frontierRateLimit: rateLimit }, context.loop, DEFAULT_ROLE);
+    // The claim run's own reason: the dry run before it is another run, and it answered.
+    const reasons = { ...context.probes.reasons, frontier: outcome.reason ?? null };
+    const verdict = decide(
+      { ...context.probes, pick: null, frontierRateLimit: rateLimit, reasons },
+      context.loop,
+      DEFAULT_ROLE,
+    );
     return notWork(verdict, `${verdict.why} (claim run for #${context.offered})`);
   }
   // Ticket and closure normalised away, so `decide` gives its own empty or
@@ -900,16 +1002,21 @@ function notWork(verdict: Verdict, why: string): Verdict {
 }
 
 /**
- * Claim the ticket the dry run offered. Never throws: `run` does not, and a
- * failed run is `claimVerdict`'s undetermined wait.
+ * Claim the ticket the dry run offered. Never throws: `runProbe` does not,
+ * and a failed run is `claimVerdict`'s undetermined wait. A run cut off after it
+ * labelled the ticket loses nothing: the session the dry run's verdict spawns,
+ * or the next poll, finds the label as this loop's own claim.
  */
-async function claimFrontier(context: ClaimContext): Promise<Verdict> {
-  const { ok, stdout } = await run("bun", frontierArgs(context.fences, DEFAULT_ROLE, false, context.exclude ?? []));
-  return claimVerdict(frontierOutcome(ok, stdout), context);
+export async function claimFrontier(
+  context: ClaimContext,
+  limits: ProbeLimits = probeLimits(process.env),
+): Promise<Verdict> {
+  const args = frontierArgs(context.fences, DEFAULT_ROLE, false, context.exclude ?? []);
+  return claimVerdict(await runFrontier(args, limits), context);
 }
 
 /** `plan.md`'s fences; an unreadable plan fences nothing rather than stalling. */
-async function readPlanFences(): Promise<PlanFences> {
+async function readPlanFences(limits: ProbeLimits): Promise<PlanFences> {
   // Read out of origin/main, matching prompt.md §0's journal rule: a checkout
   // is one loop's view and may lag main mid-ticket — the freshness guard lets
   // exactly that run — while origin/main is every loop's view. The iteration
@@ -918,7 +1025,7 @@ async function readPlanFences(): Promise<PlanFences> {
   // origin/main cannot answer (no repo, no ref), then to fencing nothing.
   const { baseBranch, plan } = planLocation();
   const identity = planIdentity();
-  const shown = await run("git", ["show", `origin/${baseBranch}:${plan}`]);
+  const shown = await runProbe("git", ["show", `origin/${baseBranch}:${plan}`], { timeoutMs: limits.readMs });
   if (shown.ok && shown.stdout.trim() !== "") return parsePlanFences(shown.stdout, identity);
   try {
     return parsePlanFences(await readFile(plan, "utf8"), identity);
@@ -969,35 +1076,26 @@ function trackerUnavailableReason(): string | null {
   }
 }
 
+/** A tracker that went away between `probeForClaim`'s check and this read, as a failed probe. */
+const trackerGone = (): Answer<never> => {
+  const why = trackerUnavailableReason();
+  return { value: null, reason: why === null ? null : failureReason(why) };
+};
+
 /** `null` on failure, like every other probe here — see `Probes`. */
-async function probeOpenClaims(loop: LoopName): Promise<ClaimedIssue[] | null> {
+async function probeOpenClaims(loop: LoopName, limits: ProbeLimits): Promise<Answer<ClaimedIssue[]>> {
   const tracker = probeTracker();
+  if (tracker === null) return trackerGone();
   if (tracker !== "github") {
-    if (tracker === null) return null;
-    try {
-      return (await tracker.withLabel(`${loop}-wip`, { state: "open", limit: ISSUE_LIMIT })).map(({ number }) => ({ number }));
-    } catch {
-      return null;
-    }
+    return trackerRead(async () => {
+      const issues = await tracker.withLabel(`${loop}-wip`, { state: "open", limit: ISSUE_LIMIT });
+      return issues.map(({ number }) => ({ number }));
+    }, limits);
   }
-  const { ok, stdout } = await run("gh", [
-    "issue",
-    "list",
-    "--state",
-    "open",
-    "--limit",
-    String(ISSUE_LIMIT),
-    "--label",
-    `${loop}-wip`,
-    "--json",
-    "number",
-  ]);
-  if (!ok) return null;
-  try {
-    return JSON.parse(stdout) as ClaimedIssue[];
-  } catch {
-    return null;
-  }
+  return ghList<ClaimedIssue>(
+    ["issue", "list", "--state", "open", "--limit", String(ISSUE_LIMIT), "--label", `${loop}-wip`, "--json", "number"],
+    limits,
+  );
 }
 
 /**
@@ -1032,15 +1130,19 @@ const baseRef = (): string => `origin/${planLocation().baseBranch}`;
  * died beside a ready frontier on 2026-09-15: one stale `ralph/` log directory
  * left in the worktree by a superseded harness layout.
  */
-async function probeLocalRecovery(loop: LoopName): Promise<LocalRecovery | null> {
+async function probeLocalRecovery(loop: LoopName, limits: ProbeLimits): Promise<Answer<LocalRecovery>> {
+  const git = (args: string[]): Promise<ProbeRun> => runProbe("git", args, { timeoutMs: limits.readMs });
   const [status, branch, ahead] = await Promise.all([
-    run("git", ["status", "--porcelain", "--untracked-files=no"]),
-    run("git", ["branch", "--show-current"]),
-    run("git", ["rev-list", "--count", `${baseRef()}..HEAD`]),
+    git(["status", "--porcelain", "--untracked-files=no"]),
+    git(["branch", "--show-current"]),
+    git(["rev-list", "--count", `${baseRef()}..HEAD`]),
   ]);
-  if (!status.ok || !branch.ok || !ahead.ok) return null;
+  const failed = [status, branch, ahead].find((read) => !read.ok);
+  if (failed !== undefined) return { value: null, reason: failed.reason };
   const aheadCount = Number.parseInt(ahead.stdout.trim(), 10);
-  if (!Number.isFinite(aheadCount) || aheadCount < 0) return null;
+  if (!Number.isFinite(aheadCount) || aheadCount < 0) {
+    return { value: null, reason: "git printed no readable commit count" };
+  }
   const branchName = branch.stdout.trim() || null;
   let finalizedMergedPullRequest = false;
   if (
@@ -1048,18 +1150,11 @@ async function probeLocalRecovery(loop: LoopName): Promise<LocalRecovery | null>
     aheadCount > 0 &&
     branchName?.startsWith(`${loop}/`) === true
   ) {
-    const merged = await run("gh", [
-      "pr",
-      "list",
-      "--state",
-      "merged",
-      "--head",
-      branchName,
-      "--limit",
-      "1",
-      "--json",
-      "number,labels",
-    ]);
+    const merged = await runProbe(
+      "gh",
+      ["pr", "list", "--state", "merged", "--head", branchName, "--limit", "1", "--json", "number,labels"],
+      { timeoutMs: limits.readMs },
+    );
     if (merged.ok) {
       try {
         const mergedPullRequests = JSON.parse(merged.stdout) as {
@@ -1074,55 +1169,47 @@ async function probeLocalRecovery(loop: LoopName): Promise<LocalRecovery | null>
     }
   }
   return {
-    branch: branchName,
-    ahead: aheadCount,
-    dirty: status.stdout.trim() !== "",
-    finalizedMergedPullRequest,
+    value: {
+      branch: branchName,
+      ahead: aheadCount,
+      dirty: status.stdout.trim() !== "",
+      finalizedMergedPullRequest,
+    },
+    reason: null,
   };
 }
 
 /** `null` on failure, like every other probe here — see `Probes`. */
-async function probeOpenIssues(): Promise<OpenIssue[] | null> {
+async function probeOpenIssues(limits: ProbeLimits): Promise<Answer<OpenIssue[]>> {
   const tracker = probeTracker();
+  if (tracker === null) return trackerGone();
   if (tracker !== "github") {
-    if (tracker === null) return null;
-    try {
-      // Labels and assignees too (#810): `closableParent` skips a parent some
-      // loop holds, so the gate never reports closure work the frontier refuses.
-      return (await tracker.openIssues()).issues.map(({ number, body, parent, labels, assignees }) => ({
-        number,
-        body,
-        parent,
-        labels: Array.isArray(labels) ? labels : [],
-        assignees: Array.isArray(assignees) ? assignees : [],
-      }));
-    } catch {
-      return null;
-    }
+    // Labels and assignees too (#810): `closableParent` skips a parent some
+    // loop holds, so the gate never reports closure work the frontier refuses.
+    return trackerRead(
+      async () =>
+        (await tracker.openIssues()).issues.map(({ number, body, parent, labels, assignees }) => ({
+          number,
+          body,
+          parent,
+          labels: Array.isArray(labels) ? labels : [],
+          assignees: Array.isArray(assignees) ? assignees : [],
+        })),
+      limits,
+    );
   }
-  const { ok, stdout } = await run("gh", [
-    "issue",
-    "list",
-    "--state",
-    "open",
-    "--limit",
-    String(ISSUE_LIMIT),
-    "--json",
-    "number,body,labels,assignees",
-  ]);
-  if (!ok) return null;
-  try {
-    const parsed: unknown = JSON.parse(stdout);
-    if (!Array.isArray(parsed)) return null;
-    return (parsed as GhOpenIssue[]).map((issue) => ({
-      number: issue.number,
-      body: issue.body,
-      labels: namesOf(issue.labels, "name"),
-      assignees: namesOf(issue.assignees, "login"),
-    }));
-  } catch {
-    return null;
-  }
+  const { value, reason } = await ghList<GhOpenIssue>(
+    ["issue", "list", "--state", "open", "--limit", String(ISSUE_LIMIT), "--json", "number,body,labels,assignees"],
+    limits,
+  );
+  if (value === null) return { value, reason };
+  const open = value.map((issue) => ({
+    number: issue.number,
+    body: issue.body,
+    labels: namesOf(issue.labels, "name"),
+    assignees: namesOf(issue.assignees, "login"),
+  }));
+  return { value: open, reason: null };
 }
 
 /** What the census's `gh issue list` returns; label and assignee shapes are not trusted. */
@@ -1149,23 +1236,20 @@ function namesOf(value: unknown, key: "name" | "login"): string[] {
   return names;
 }
 
-async function probePullRequests(): Promise<PullRequest[] | null> {
-  const { ok, stdout } = await run("gh", [
-    "pr",
-    "list",
-    "--state",
-    "open",
-    "--limit",
-    String(PR_LIMIT),
-    "--json",
-    "number,isDraft,body,labels,headRefName",
-  ]);
-  if (!ok) return null;
-  try {
-    return JSON.parse(stdout) as PullRequest[];
-  } catch {
-    return null;
-  }
+function probePullRequests(limits: ProbeLimits): Promise<Answer<PullRequest[]>> {
+  return ghList<PullRequest>(
+    [
+      "pr",
+      "list",
+      "--state",
+      "open",
+      "--limit",
+      String(PR_LIMIT),
+      "--json",
+      "number,isDraft,body,labels,headRefName",
+    ],
+    limits,
+  );
 }
 
 /**
@@ -1200,8 +1284,11 @@ export function intakeRole(loop: LoopName): Role {
   }
 }
 
-export async function probe(role: Role = intakeRole(currentLoopName())): Promise<Verdict> {
-  return (await probeForClaim(role)).verdict;
+export async function probe(
+  role: Role = intakeRole(currentLoopName()),
+  limits: ProbeLimits = probeLimits(process.env),
+): Promise<Verdict> {
+  return (await probeForClaim(role, limits)).verdict;
 }
 
 /**
@@ -1214,6 +1301,7 @@ export async function probe(role: Role = intakeRole(currentLoopName())): Promise
  */
 async function probeForClaim(
   role: Role,
+  limits: ProbeLimits,
   options: { recover?: RecoverClaim } = {},
 ): Promise<{ verdict: Verdict; claim: ClaimContext | null }> {
   const plain = (verdict: Verdict) => ({ verdict, claim: null });
@@ -1222,7 +1310,9 @@ async function probeForClaim(
   // be spent, every poll, to learn that a thing which cannot exist does not.
   // `decide` is told the role for the same reason — see `asked` there.
   const asks = shepherds(role);
-  const prs = asks ? await probePullRequests() : null;
+  const reasons: ProbeReasons = {};
+  let prs: PullRequest[] | null = null;
+  if (asks) ({ value: prs, reason: reasons.prs } = await probePullRequests(limits));
   if (asks) {
     const shepherd = shepherdVerdict(prs, loop);
     if (shepherd !== null) return plain(shepherd);
@@ -1244,7 +1334,9 @@ async function probeForClaim(
   // work: only live ones short-circuit, the rest fall through to the frontier.
   // A claiming gate re-leases each one first (#275); a refused one is dropped,
   // and with none left the gate goes on as if the label had not been there.
-  const live = liveClaims(await probeOpenClaims(loop), prs, loop) ?? null;
+  const labelled = await probeOpenClaims(loop, limits);
+  reasons.claims = labelled.reason;
+  const live = liveClaims(labelled.value, prs, loop) ?? null;
   const claims = live !== null && live.length > 0 ? await recoverableClaims(live, options.recover) : live;
   if (claims !== null && claims.length > 0) return plain(decide({ prs, pick: null, claims }, loop, role));
 
@@ -1252,18 +1344,20 @@ async function probeForClaim(
   // claim or branch was pushed. Wake an iteration for it before asking the
   // frontier for anything new. If Git cannot describe the checkout, wait: a
   // new claim is the unsafe answer to an unreadable recovery state.
-  const localRecovery = await probeLocalRecovery(loop);
-  if (localRecovery === null) return plain(decide({ prs, pick: null, claims, localRecovery }, loop, role));
+  const { value: localRecovery, reason: unreadCheckout } = await probeLocalRecovery(loop, limits);
+  reasons.localRecovery = unreadCheckout;
+  if (localRecovery === null) return plain(decide({ prs, pick: null, claims, localRecovery, reasons }, loop, role));
   const localVerdict = decide({ prs, pick: null, claims, localRecovery }, loop, role);
   if (localVerdict.work) return plain(localVerdict);
 
-  const fences = await readPlanFences();
-  const { pick, rateLimit: frontierRateLimit } = await probeFrontier(fences, role);
+  const fences = await readPlanFences(limits);
+  const { pick, rateLimit: frontierRateLimit, reason: unreadFrontier } = await probeFrontier(fences, role, limits);
+  reasons.frontier = unreadFrontier;
   if (frontierRateLimit !== null) {
     return plain(decide({ prs, pick, claims, localRecovery, frontierRateLimit }, loop, role));
   }
   if (pick !== null && pick.ticket !== null) {
-    const probes: Probes = { prs, pick, claims, localRecovery };
+    const probes: Probes = { prs, pick, claims, localRecovery, reasons };
     const verdict = decide(probes, loop, role);
     const claimable =
       verdict.work && role === DEFAULT_ROLE && prs !== null && claims !== null && pick.closure !== true;
@@ -1274,12 +1368,13 @@ async function probeForClaim(
   // question live, and only then is the census worth its API call.
   const frontierIsEmpty = pick !== null && pick.obstructed.length === 0;
   if (!frontierIsEmpty || fences.closureParents.length === 0) {
-    return plain(decide({ prs, pick, claims, localRecovery }, loop, role));
+    return plain(decide({ prs, pick, claims, localRecovery, reasons }, loop, role));
   }
 
-  const open = await probeOpenIssues();
+  const { value: open, reason: unreadCensus } = await probeOpenIssues(limits);
   if (open === null) {
-    return plain({ work: false, undetermined: true, why: "the open-issue census could not be read" });
+    const why = `the open-issue census could not be read${because(unreadCensus)}`;
+    return plain({ work: false, undetermined: true, why });
   }
   return plain(decide(
     {
@@ -1287,6 +1382,7 @@ async function probeForClaim(
       pick,
       claims,
       localRecovery,
+      reasons,
       // Out-of-scope parents excluded, as the frontier's own closure pick
       // excludes them (#810): a verdict the iteration's `--exclude` refuses
       // would hold the gate on work no iteration can take.
@@ -1338,8 +1434,6 @@ export interface FrontierGateHooks {
   beforePoll?: () => Promise<void>;
 }
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
 /** Everything one coder poll reads or does outside itself, injectable so its suite runs in process. */
 export interface CoderPollDeps {
   /** `--claim` was passed: only the supervisor's gate claims. */
@@ -1385,18 +1479,30 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
     }
   };
 
+  /** The dry run's verdict replaces an unread claim's, so this line is the only trace of why it failed. */
+  const logUnreadClaim = (verdict: Verdict): void => {
+    deps.log(`${GATE_NAME}: ${verdict.why}; the session claims instead.`);
+  };
+
+  const answered = (verdict: Verdict): PollAnswer =>
+    verdict.work
+      ? { kind: "work", case: verdict.why, fields: verdict.fields }
+      : { kind: "idle", reason: verdict.why };
+
   const once = async (): Promise<PollAnswer> => {
     await beforePoll();
     const probed = await deps.probe();
-    let verdict = deps.claiming && probed.claim !== null ? await deps.claim(probed.claim) : probed.verdict;
+    if (!deps.claiming || probed.claim === null) return answered(probed.verdict);
+    const verdict = await deps.claim(probed.claim);
     // A claim run that could not answer (the claim lock busy, a throttle, bad
     // output) is not "nothing to do": `--once`'s exit 1 stops an ungated run as
     // completed. Fall back to the dry run's verdict and let the session claim,
     // as it did before #5. Only a lost race is a definite no.
-    if (!verdict.work && "undetermined" in verdict && verdict.undetermined) verdict = probed.verdict;
-    return verdict.work
-      ? { kind: "work", case: verdict.why, fields: verdict.fields }
-      : { kind: "idle", reason: verdict.why };
+    if (!verdict.work && "undetermined" in verdict && verdict.undetermined) {
+      logUnreadClaim(verdict);
+      return answered(probed.verdict);
+    }
+    return answered(verdict);
   };
 
   const blocking = async (context: PollContext): Promise<PollAnswer> => {
@@ -1444,8 +1550,10 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
         // though — neither says whether a held subject went away.
         const undetermined = "undetermined" in polled && polled.undetermined;
         const throttled = "rateLimited" in polled && polled.rateLimited === true;
-        if (undetermined && !throttled) polled = probed;
-        else decision = "wait";
+        if (undetermined && !throttled) {
+          logUnreadClaim(polled);
+          polled = probed;
+        } else decision = "wait";
       }
     }
     // The fields of the verdict whose `why` is reported: the claim's, or the
@@ -1547,10 +1655,11 @@ export async function runFrontierGate(argv: string[], hooks: FrontierGateHooks =
   const root = process.cwd();
   // Once, outside the poll: see `intakeRole`.
   const role = intakeRole(currentLoopName());
+  const limits = probeLimits(process.env);
   const deps: CoderPollDeps = {
     claiming,
-    probe: () => probeForClaim(role, probeOptions),
-    claim: claimFrontier,
+    probe: () => probeForClaim(role, limits, probeOptions),
+    claim: (context) => claimFrontier(context, limits),
     readHeld: () => readHeld(gateVerdictPath(process.env, root)),
     parkSweep: () => {
       parkSweep(process.env, root);
