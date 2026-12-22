@@ -3753,7 +3753,7 @@ The tool is the one place the rules live:
   --unit`, the tickets read from the lease store under this run and loop), and
   the marker comment lands.
 
-A refusal writes nothing at all. Exit codes: 0 applied, 1 a write failed,
+A refusal writes nothing at all. Exit codes: 0 applied, 1 a write failed or the labels could not be read,
 3 refused, 6 reverted, 64 usage, 75 rate limited.
 
 ### Preflight and frontier

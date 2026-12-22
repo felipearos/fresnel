@@ -834,7 +834,7 @@ async function checkLoopLabels(loop: LoopName | null, role: Role, roster: JavRos
       name: "loop-labels",
       outcome: {
         status: "unavailable",
-        why: `${missing.join(", ")} not among the first ${REPOSITORY_LABEL_LIMIT} labels read, and the repository may have more`,
+        why: `${missing.join(", ")} not among the first ${REPOSITORY_LABEL_LIMIT} labels read, and the repository may have more; create it if it does not exist`,
       },
     };
   }
