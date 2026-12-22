@@ -16,8 +16,8 @@ Lessons from running Ralph on its own repository (self-hosting). See
 ### fixture-mirror goes red on every branch when loggd's .ralph/config.json changes (2026-11-05)
 <!-- learning: loggd-fixture-mirror-drift -->
 - **Seen:** loggd#2909 (senti + a sentinel block, 2026-11-05 13:36Z) turned `fixture-mirror.test.ts` red, and the pre-push hook refused the #696 push. Again on 2026-12-22 06:47Z: loggd#5553 added `mergeHandoff`, and builds 1983 (#700) and 1984 (#701) went red on that test alone. Syncing the fixture by itself then breaks other suites (30 tests in November, 7 in December) that read it as a project without the new block.
-- **Workaround:** for the `mergeHandoff` drift, `git cherry-pick -x a3a50bf4` (from PR #700, also in PR #714): it has the fixture and the test fixes, and identical copies merge without a conflict. Skip it once either PR has merged; rebase onto main instead. For a later drift, first look for an open PR that already synced the fixture and cherry-pick its commit. Otherwise run `bun fixtures/sync-fixtures.ts`, run the full suite, and make each suite that needs a block absent remove it itself. Never push with RALPH_SKIP_PRE_PUSH.
-- **Fix:** PR #700 or PR #714 ends the current drift. The next loggd config change will cause the same one: no issue yet.
+- **Workaround:** the `mergeHandoff` drift is fixed on main since PR #700 merged (2026-12-22 09:33Z): a branch still red on it rebases onto main. For a later drift, first look for an open PR that already synced the fixture and cherry-pick its commit. Otherwise run `bun fixtures/sync-fixtures.ts`, run the full suite, and make each suite that needs a block absent remove it itself. Never push with RALPH_SKIP_PRE_PUSH.
+- **Fix:** PR #700 ended the December drift. The next loggd config change will cause the same one: no issue yet.
 
 ## Fixed: kept for context
 
