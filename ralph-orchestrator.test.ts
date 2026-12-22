@@ -596,6 +596,22 @@ describe('the control channel', () => {
     expect(resumes(run)).toHaveLength(1);
   });
 
+  it('tries the alert again at the next poll when it reached nobody, and not after it did (#778)', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+      FAKE_CONTROL_HOLDS: '1',
+      FAKE_CONTROL_FAILS: '4',
+      FAKE_PUSH_MISSES: '2',
+      RALPH_CONTROL_POLL_SECONDS: '1',
+      RALPH_CONTROL_BLIND_ALERT_SECONDS: '0',
+    });
+
+    expect(run.status, run.stdout).toBe(0);
+    // Missed twice, raised on the third, and the fourth failed poll says nothing.
+    expect(blindAlerts(run)).toHaveLength(3);
+    expect(run.stdout.match(/the operator is notified, and the loop stays held/g)).toHaveLength(1);
+  });
+
   it('refuses an alert threshold it cannot read', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], { RALPH_CONTROL_BLIND_ALERT_SECONDS: 'later' });
     expect(run.status).toBe(1);

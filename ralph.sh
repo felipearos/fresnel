@@ -943,6 +943,7 @@ control_checkpoint() {
     IFS=$'\t' read -r verdict detail why <<< "$(printf '%s\n' "$out" | head -n 1)"
     # A half-updated harness checkout can hold an empty `controls.ts`, which
     # exits 0 having said nothing. That is not an answer either.
+    [ "$verdict" = error ] && error="${why:0:200}"
     if [ "$status" -eq 0 ] && [ "$verdict" != continue ]; then
       status=1
       error="${error:-the poll exited 0 without a verdict}"
@@ -1025,14 +1026,15 @@ control_checkpoint() {
           say "${LOOP_DISPLAY}: a poll of its controls failed (${error}); still held, polling again every ${CONTROL_POLL_SECONDS}s."
         fi
         blind_for=$(( $(date +%s) - blind_since ))
-        # Marked only once the push ran: whatever fails the polls (no `bun`, no
-        # memory) can fail this too, and then the next poll tries it again.
+        # Marked only once the push says `raised`: whatever fails the polls (a
+        # full disk, no memory) can fail this too, and then the next poll tries
+        # it again. Its exit status says nothing; it is 0 either way.
         if [ -z "$blind_alerted" ] && [ "$blind_for" -ge "$CONTROL_BLIND_ALERT" ] &&
-          bun "${RALPH_HOME}/loop/push-notification.ts" push --kind control-blind \
+          [ "$(bun "${RALPH_HOME}/loop/push-notification.ts" push --kind control-blind \
             --occurrence "control-blind:${RALPH_RUN_ID}:${blind_since}" \
             --subject "${RALPH_LOOP_NAME} is held and cannot read its controls" \
             --body "the ${RALPH_LOOP_NAME} loop is held (${held_as}) and every poll of its controls has failed for ${blind_for}s: ${error}. It stays held and keeps polling; a resume or a stop reaches it only once a poll works. See ${SUPERVISOR_LOG}." \
-            --priority high >/dev/null 2>&1; then
+            --priority high --sole-sender 2>/dev/null)" = raised ]; then
           blind_alerted=1
           say "${LOOP_DISPLAY}: its controls have been unreadable for ${blind_for}s; the operator is notified, and the loop stays held."
         fi
@@ -1924,7 +1926,8 @@ phase_resume() {
 # which ends the iteration at this boundary as a handoff, with the claim, the
 # branch, the note and the ledger left in place, and the run ends once the
 # iteration has closed (CONTROL_STOP_PHASE). A control channel that cannot
-# run answers continue, so the session resumes as it did before any of this.
+# run holds nothing, so the session resumes as it did before any of this; a loop
+# already held here stays held until a poll answers.
 phase_checkpoint() { # <finished> <next> [ticket]
   local held_from=$SECONDS status=0
   control_checkpoint "$1" "$2" || status=$?

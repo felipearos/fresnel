@@ -715,6 +715,31 @@ describe("the local notification feed", () => {
     expect(f.calls()).toEqual([]);
   });
 
+  it("tells a sole sender whether the alert was raised, and offers it without a claim (#778)", () => {
+    const f = fixture("sole-sender");
+    const bin = join(f.root, "noflock");
+    mkdirSync(bin);
+    for (const tool of ["gh", "orca"]) cpSync(join(f.root, "bin", tool), join(bin, tool));
+    const unclaimed = { PATH: `${bin}:${dirname(BUN)}:/usr/bin/env-only-missing` };
+    const send = (occurrence: string, extra: Record<string, string>) => f.run([...alert(occurrence), "--sole-sender"], extra);
+
+    // A plugin that cannot be reached: nobody was told, so it does not say so.
+    const missed = send("control-blind:run:1", { ...unclaimed, RALPH_PLUGINS: "pager" });
+    expect([missed.status, missed.stdout]).toEqual([0, ""]);
+    expect(f.feed().at(-1)).toMatchObject({ event: "raised", plugins: ["pager"], unsent: expect.stringContaining("without it") });
+
+    // No plugin at all: the feed is the delivery, until it cannot be written.
+    expect(send("control-blind:run:2", { ...unclaimed, RALPH_PLUGINS: "" }).stdout).toBe("raised\n");
+    const feed = join(f.root, ".ralph", "logs", "notifications.jsonl");
+    unlinkSync(feed);
+    mkdirSync(feed);
+    expect(send("control-blind:run:3", { ...unclaimed, RALPH_PLUGINS: "" }).stdout).toBe("");
+
+    // The ordinary road answers too, a repeat included.
+    expect(send("control-blind:run:4", {}).stdout).toBe("raised\n");
+    expect(send("control-blind:run:4", {}).stdout).toBe("raised\n");
+  });
+
   it("carries a supervisor event's iteration onto the alerts it raises", () => {
     expect(
       pushInputsForRecord(["--event", "no-sigil", "--iteration", "4", "--why", "no sigil"], 722).map((input) => input.iteration),

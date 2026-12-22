@@ -5021,8 +5021,9 @@ A poll of the controls can fail: a full disk, no memory for `bun`, a harness
 checkout in the middle of an update. A loop that is not held goes on. A loop
 that is held (a pause, an approval, or its project asleep) stays held and polls
 again, for as long as it takes; only a poll that answers releases, stops or
-retries it. After `RALPH_CONTROL_BLIND_ALERT_SECONDS` (default 600) of failed
-polls in a row, one high-priority `control-blind` notification names the loop
+retries it. (A supervisor that has just started is not held until its first poll
+says so.) After `RALPH_CONTROL_BLIND_ALERT_SECONDS` (default 600; anything but a
+non-negative whole number refuses the start) of failed polls in a row, one high-priority `control-blind` notification names the loop
 and the error. Until a poll works again a `resume` or a `stop` does not reach
 the loop, so fix the error it names, or end the loop with **Stop now**.
 

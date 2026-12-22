@@ -66,8 +66,9 @@
  * 5. **It cannot stop, wait, or fail a loop by accident.** The verdict is read
  *    off the durable record alone, so an existing hold keeps holding and an
  *    absent one never appears. A poll that fails is no verdict: `ralph.sh`
- *    keeps a held loop held and lets one that is not held go on (#778). A plugin that hangs or crashes is the host's to
- *    record against the plugin; this channel carries on without it.
+ *    keeps a held loop held and lets one that is not held go on (#778). A
+ *    plugin that hangs or crashes is the host's to record against the plugin;
+ *    this channel carries on without it.
  *
  * `pause`, `stop` and `request-approval` take a scope: `iteration`, the
  * default, applies at the next iteration boundary as it always has; `phase`
@@ -169,6 +170,7 @@
  * `poll` prints one machine line — `<verdict>\t<detail>\t<why>` — followed by
  * any notices worth showing an operator, and exits 0 for *continue*, 10 for
  * *hold*, 20 for *stop* and 30 for *retry* the phase named in `<detail>`.
+ * A poll that throws prints `error\t-\t<why>` and exits 1.
  * Any other status, or a 0 without a *continue* line, is a poll that did not
  * answer, and it changes nothing: `ralph.sh` lets a loop that is not held go
  * on, and keeps one that is held where it is, polling again until a poll
@@ -2211,7 +2213,12 @@ if (import.meta.main) {
     // channel neither holds, stops nor releases a loop. `ralph.sh` lets a loop
     // that is not held go on and keeps a held one held, naming this line in
     // its alert once polls have failed for long enough.
-    console.error(`controls: ${error instanceof Error ? error.message : String(error)}`);
+    const why = `controls: ${error instanceof Error ? error.message : String(error)}`;
+    console.error(why);
+    // On stdout as well, as the machine line of a poll that did not answer:
+    // the supervisor keeps stderr in a file, and the disk that failed this
+    // poll may be the one that file is on.
+    if (process.argv[2] === "poll") console.log(`error\t-\t${why.replace(/\s+/g, " ")}`);
     process.exitCode = 1;
   }
 }

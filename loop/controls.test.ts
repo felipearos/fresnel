@@ -1363,8 +1363,10 @@ describe("scoping a pause or a stop to the next phase", () => {
     const f = fixture("phase-unreadable");
     f.drop("s-1", { command: "stop", scope: "phase" });
     const odd = f.run(["poll", "--supervised", "--phase", "daydream"]);
-    // Neither 10 nor 20: `ralph.sh` reads it as continue and resumes.
+    // Not an answer: `ralph.sh` goes on when the loop is not held, and keeps
+    // a held one held. The error is on stdout too, for its alert.
     expect(odd.status).toBe(1);
+    expect(odd.stdout).toMatch(/^error\t-\tcontrols: --phase must be one of/);
     expect(odd.stderr).toContain("--phase must be one of");
     expect(f.state()).toBeNull();
     expect(inboxFiles(f)).toEqual(["s-1.json"]);
