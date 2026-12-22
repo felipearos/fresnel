@@ -3,7 +3,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, unlinkSync, wri
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   assertAllowedPushCommand,
@@ -303,9 +303,12 @@ describe("problem and terminal-state pushes", () => {
   it("does not hold the state lock while generating a usage footer", async () => {
     const f = fixture("slow-footer");
     const footerStarted = join(f.root, "footer-started");
+    const release = join(f.root, "footer-release");
+    // The first footer runs until the test lets it end, so the second push
+    // meets it unfinished however slow the host is. The other footers are quick.
     writeFileSync(
       f.usage,
-      `#!/bin/sh\ntouch ${JSON.stringify(footerStarted)}\nsleep 2\nprintf '<details>usage footer</details>\\n'\n`,
+      `#!/bin/sh\nif [ ! -e ${JSON.stringify(footerStarted)} ]; then\n  touch ${JSON.stringify(footerStarted)}\n  while [ ! -e ${JSON.stringify(release)} ]; do sleep 0.05; done\nfi\nprintf '<details>usage footer</details>\\n'\n`,
     );
     const args = (occurrence: string) => [
       "--kind", "gate-failure",
@@ -314,19 +317,19 @@ describe("problem and terminal-state pushes", () => {
       "--body", "the check failed",
       "--ticket", "722",
     ];
+    const closed = (child: ReturnType<typeof f.start>) => new Promise<void>((resolve) => child.on("close", () => resolve()));
 
-    const first = f.start(args("gate:slow-footer:first"), { RALPH_PUSH_TIMEOUT_MS: "500" });
-    while (!existsSync(footerStarted)) await new Promise((resolve) => setTimeout(resolve, 10));
-    const second = f.start(args("gate:slow-footer:second"), { RALPH_PUSH_TIMEOUT_MS: "50" });
-    await Promise.all(
-      [first, second].map(
-        (child) =>
-          new Promise<void>((resolve) => {
-            child.on("close", () => resolve());
-          }),
-      ),
-    );
+    // The first one's footer outlasts the second one's wait for the lock: were
+    // the lock held across it, the second would give up and send nothing. That
+    // wait is seconds, not milliseconds: every step under the lock starts a bun.
+    const first = closed(f.start(args("gate:slow-footer:first"), { RALPH_PUSH_TIMEOUT_MS: "20000" }));
+    await vi.waitUntil(() => existsSync(footerStarted), { timeout: 15_000, interval: 10 });
+    await closed(f.start(args("gate:slow-footer:second"), { RALPH_PUSH_TIMEOUT_MS: "5000" }));
+    const whileFooterRan = Object.keys(f.state().occurrences);
+    writeFileSync(release, "");
+    await first;
 
+    expect(whileFooterRan).toHaveLength(2);
     expect(f.calls().filter((line) => line.startsWith("orca "))).toHaveLength(2);
     expect(Object.keys(f.state().occurrences)).toHaveLength(2);
   });
