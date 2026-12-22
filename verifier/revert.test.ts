@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+import type { CancelProbe } from "../ci/ci-cancelled";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import type { Gh } from "./deploys";
 import { VERIFIER_REVERT_MARKER } from "./merged";
@@ -198,11 +199,38 @@ describe("revertPrStatus", () => {
   const run = (name: string, conclusion: string | null): unknown => ({ __typename: "CheckRun", name, status: conclusion === null ? "IN_PROGRESS" : "COMPLETED", conclusion });
 
   it("is green when the required checks passed, whatever else failed", async () => {
-    expect(await revertPrStatus(view([run("ci", "SUCCESS"), run("lint", "FAILURE")]), 78, ["ci"])).toEqual({ state: "OPEN", checks: "green", mergeable: true });
+    expect(await revertPrStatus(view([run("ci", "SUCCESS"), run("lint", "FAILURE")]), 78, ["ci"])).toEqual({ state: "OPEN", checks: "green", mergeable: true, cancelled: null });
   });
 
   it("is red when a required check failed", async () => {
     expect((await revertPrStatus(view([run("ci", "FAILURE")]), 78, ["ci"])).checks).toBe("red");
+  });
+
+  it.each([
+    ["with nothing replacing it", null],
+    ["with a replacement running", { build: 42, url: null }],
+  ])("is pending on a cancelled build %s, and names it", async (_, replacement) => {
+    const build = { build: 41, url: "https://buildkite.com/acme/app/builds/41", replacement };
+    expect(await revertPrStatus(view([run("ci", "FAILURE")]), 78, ["ci"], async () => build)).toEqual({
+      state: "OPEN",
+      checks: "pending",
+      mergeable: true,
+      cancelled: [build],
+    });
+  });
+
+  it("stays red when the probe cannot say the build was only cancelled", async () => {
+    expect(await revertPrStatus(view([run("ci", "FAILURE")]), 78, ["ci"], async () => null)).toMatchObject({ checks: "red", cancelled: null });
+  });
+
+  it("does not ask the probe about green checks", async () => {
+    const asked: string[] = [];
+    const probe: CancelProbe = async (check) => {
+      asked.push(check.name);
+      return null;
+    };
+    expect((await revertPrStatus(view([run("ci", "SUCCESS")]), 78, ["ci"], probe)).checks).toBe("green");
+    expect(asked).toEqual([]);
   });
 
   it("is pending while a required check is missing or running, and with no checks at all", async () => {

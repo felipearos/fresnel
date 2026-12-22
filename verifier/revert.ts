@@ -13,7 +13,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { judgeCi, parseSnapshot, relevantChecks } from "../ci/pr-wait";
+import { judgeChecks, parseSnapshot } from "../ci/check-reading";
+import type { CancelProbe, CancelledBuild } from "../ci/ci-cancelled";
 import type { Gh } from "./deploys";
 import { VERIFIER_REVERT_MARKER } from "./merged";
 
@@ -157,20 +158,29 @@ export async function openRevertPr(
 
 const MERGEABLE_STATES = ["CLEAN", "HAS_HOOKS", "UNSTABLE"];
 
-export type RevertPrStatus = { state: "OPEN" | "CLOSED" | "MERGED"; checks: "green" | "red" | "pending"; mergeable: boolean };
+export type RevertPrStatus = {
+  state: "OPEN" | "CLOSED" | "MERGED";
+  checks: "green" | "red" | "pending";
+  mergeable: boolean;
+  /** The builds behind the failed checks when all were only cancelled; `checks` is then pending. */
+  cancelled: CancelledBuild[] | null;
+};
 
-export async function revertPrStatus(gh: Gh, pr: number, required: string[]): Promise<RevertPrStatus> {
+/** Without `probe`, a cancelled build cannot be told from a failed one and reads as red. */
+export async function revertPrStatus(gh: Gh, pr: number, required: string[], probe?: CancelProbe): Promise<RevertPrStatus> {
   const result = await gh(["pr", "view", String(pr), "--json", "state,mergedAt,labels,headRefOid,statusCheckRollup,mergeable,mergeStateStatus"]);
   if (!result.ok) throw failed(`gh pr view ${pr}`, result);
   const snapshot = parseSnapshot(result.stdout);
   if (snapshot === null) throw new Error(`gh pr view ${pr} answered unparseable output: ${result.stdout.trim().slice(0, 200)}`);
   const { mergeable, mergeStateStatus } = JSON.parse(result.stdout) as { mergeable?: unknown; mergeStateStatus?: unknown };
-  // No checks yet is not "nothing to wait for": CI registers them after the push.
-  const verdict = judgeCi(relevantChecks(snapshot.checks, required), 0, 1);
+  const { verdict, cancelled } = await judgeChecks(snapshot, required, probe);
   return {
     state: snapshot.state,
-    checks: verdict === "green" || verdict === "red" ? verdict : "pending",
+    // No checks yet is not "nothing to wait for": CI registers them after the push.
+    // Nor is a cancelled build a failure: nothing in it says the revert is bad.
+    checks: verdict === "green" ? "green" : verdict === "red" && cancelled === null ? "red" : "pending",
     // BLOCKED is a missing review or rule: it waits, and the stale timer pages a person.
     mergeable: mergeable === "MERGEABLE" && typeof mergeStateStatus === "string" && MERGEABLE_STATES.includes(mergeStateStatus),
+    cancelled,
   };
 }
