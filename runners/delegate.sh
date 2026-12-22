@@ -17,14 +17,16 @@
 # Exit codes:
 #   0  executor finished (this says NOTHING about the diff being correct —
 #      the orchestrator must still read it)
-#   2  executor unavailable (not installed / not authed, its runner account
-#      hit its usage limit within the last hour, or claude refused its temp
+#   2  executor unavailable (not installed / not authed, its runner account's
+#      usage limit has not reset yet, or claude refused its temp
 #      directory, #571) — caller should fall back to
 #      implementing directly rather than failing the iteration. The usage-limit
 #      mark lives in RALPH_RUNNER_LIMIT_FILE (default
 #      ${XDG_STATE_HOME:-~/.local/state}/ralph/runner-limits.json), written by
 #      ralph/runners/runner-limit.ts from a runner-sourced `usage-limit` signal; the
-#      call that hit the limit still exits 4.
+#      call that hit the limit still exits 4. It lasts until the reset time the
+#      runner named, or an hour when it named none (#631); delete the file to
+#      retry early.
 #   3  bad usage
 #   4  executor errored or hit the timeout
 set -uo pipefail
@@ -244,8 +246,8 @@ degrade() {
 # environment for the same reason opencode's is: the allowlist has to be
 # enough to authenticate, not only enough to start.
 #
-# First, a usage limit this account hit within the hour (#78): every turn would
-# fail until it resets, so a delegation now only spends a round rediscovering
+# First, a usage limit this account hit that has not reset (#78): every turn would
+# fail until it does, so a delegation now only spends a round rediscovering
 # it. Any failure of the check itself (no file, bad JSON, no bun) means "no
 # mark" and the delegation goes on as before.
 if limit_until="$(bun "${RALPH_HOME}/runners/runner-limit.ts" check --runner "$RUNNER" --account "$LIMIT_ACCOUNT" 2>/dev/null)" \
@@ -482,15 +484,18 @@ echo "--- git diff --stat (unstaged + staged vs HEAD) ---"
 git --no-pager diff --stat HEAD
 
 # Before `observe`, which may consume the signals file: a runner-sourced
-# usage-limit signal marks this account for an hour so the next delegations
-# degrade at the preflight instead of each failing the same way (#78). Only on a
-# failed run, a timeout included (the signal can come before the kill): a run
-# that finished may have printed a mere warning ("close to your usage limit"),
-# and that must not shut its account out for an hour.
+# usage-limit signal marks this account until the reset time it names, or for an
+# hour when it names none (#631), so the next delegations degrade at the
+# preflight instead of each failing the same way (#78). Only on a failed run, a
+# timeout included (the signal can come before the kill): a run that finished
+# may have printed a mere warning ("close to your usage limit"),
+# and that must not shut its account out.
 # Bookkeeping only — it never changes the exit code, so its stderr goes through
-# (unlike the preflight's quiet `check`).
+# (unlike the preflight's quiet `check`). Without TZ: the runner was started
+# without it too (the allowlist above), so it printed the reset in the system's
+# zone, and that is the zone to read it in.
 mark_limit() {
-  limit_until="$(bun "${RALPH_HOME}/runners/runner-limit.ts" mark --runner "$RUNNER" --account "$LIMIT_ACCOUNT" --signals "$signals")" || true
+  limit_until="$(env -u TZ bun "${RALPH_HOME}/runners/runner-limit.ts" mark --runner "$RUNNER" --account "$LIMIT_ACCOUNT" --signals "$signals")" || true
   if [ -n "${limit_until:-}" ]; then
     echo "delegate: ${RUNNER} hit its usage limit; delegations degrade (exit 2) until ${limit_until}." >&2
   fi

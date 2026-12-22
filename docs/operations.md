@@ -2505,8 +2505,8 @@ fails on an axis: a timeout, a spent usage window, or a report with no
 findings block. Each axis has 14 minutes; with a fallback the first model gets
 10 of them, so a model that loops without reporting still leaves the fallback
 time to answer. A usage limit is remembered per runner account, as for the
-executor, so a spent Go window skips the whole `opencode` reviewer for the
-next hour.
+executor, so a spent Go window skips the whole `opencode` reviewer until the
+reset time the runner names, or for an hour when it names none.
 
 `name` signs the reviewer's comments, with the model that answered. `runner` and `model` (and each `fallback` entry) follow the
 lineup's id rules (`provider/model` through OpenCode, bare ids through Claude
@@ -4484,7 +4484,7 @@ A successful executor exit does not prove its changes correct: review the diff
 and run appropriate checks. Exit 2 means unavailable, 3 invalid usage/lineup,
 and 4 an error or timeout; inspect partial work before retrying.
 
-A runner account's usage limit is remembered for an hour (#78). When a run
+A runner account's usage limit is remembered until it resets (#78, #631). When a run
 fails with a runner-sourced `usage-limit` signal (the runner's own error, never
 the model's prose or a tool's output), that call still exits 4, and
 [runner-limit.ts](../runners/runner-limit.ts) writes a mark keyed by the runner and its
@@ -4492,14 +4492,21 @@ account home: `CODEX_HOME` (default `~/.codex`) for codex, `CLAUDE_CONFIG_DIR`
 (default `~/.claude`) for claude, each resolved with `readlink -f`, and the
 runner name alone for opencode. While the mark lasts, `delegate.sh`'s preflight
 prints `delegate: <runner> usage limit until <time>` and exits 2 without
-starting the executor, so a limit that lasts weeks costs one failed call an
-hour instead of one per slice. Another account of the same runner is not
+starting the executor, so a limit that lasts weeks costs one failed call
+instead of one per slice. Another account of the same runner is not
 affected. The marks live in one per-host JSON file,
 `RALPH_RUNNER_LIMIT_FILE` (default
 `${XDG_STATE_HOME:-~/.local/state}/ralph/runner-limits.json`), because one
 account serves loops on several projects. A missing, unreadable or malformed
-file, or a mark in the past, means no limit; deleting the file clears every
-mark. The runner's own reset time is not parsed yet.
+file, or a mark in the past, means no limit.
+
+The mark lasts until the reset time the runner's error names, plus two minutes,
+and never more than 31 days. It reads the two forms Codex prints, in the host's
+timezone: `try again at Dec 22nd, 2026 11:32 PM` and, on the last day,
+`try again at 11:32 PM`. An error that names no time, a time already past or one
+in another form gives a mark of 60 minutes, and so does a limit on one model
+(`usage limit for <model>`), since the account's other models still work. To retry early, for example after
+buying more usage, delete the marks file; that clears every mark on the host.
 
 Each round runs under a time budget ([executor-budget.ts](../runners/executor-budget.ts)):
 25 minutes by default (`RALPH_DELEGATE_TIMEOUT`, in seconds), or what the

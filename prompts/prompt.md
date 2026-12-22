@@ -544,7 +544,7 @@ Then loop, one slice of the ticket at a time:
 2. **Delegate:** `"$RALPH_HOME/runners/delegate.sh" .ralph/logs/brief-<n>-<slice>.md`.
    Exit 2 means the executor is unavailable — implement that slice yourself
    and note it in the journal; never fail the iteration over it. A runner
-   account that hit its usage limit is reported as exit 2 for the hour its
+   account that hit its usage limit is reported as exit 2 for as long as its
    mark lasts, so that slice is yours too and nobody retries the delegation.
    Exit 4 means it errored or timed out; treat the diff as half-finished.
 
