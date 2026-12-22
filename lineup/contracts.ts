@@ -30,12 +30,6 @@ export type Env = Record<string, string | undefined>;
 export type JsonObject = Record<string, unknown>;
 
 /**
- * The project the editor edits when a request names none: the one whose loop
- * blocks the pre-project `models.json` held at its top level.
- */
-export const DEFAULT_PROJECT = "loggd";
-
-/**
  * `role` is the project's `@<role>` block — its default for every loop in that
  * role — and `project` its plain `default`.
  */

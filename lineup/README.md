@@ -14,17 +14,32 @@ in `static/` is the operator's page over that API.
 ## Run it
 
 ```bash
-bun ~/ralph/lineup/server.ts
+bun ~/ralph/lineup/server.ts <project>
 ```
 
-Then open <http://127.0.0.1:8792/>. The server prints the address it bound,
-including the port when one is chosen for you.
+`<project>` is the id the project's blocks are keyed by in `models.json`, which
+is the id its loops run under. The dashboard shows it, in the address of the
+project's page (`/p/<project>`). It is `RALPH_PROJECT_ID` when that is set, else
+the directory name of the repo's main checkout, in lowercase and with other
+characters turned into `-` (`~/Acme Web` is `acme-web`); the dashboard adds a
+number when two checkouts share a name.
+`RALPH_LINEUP_PROJECT` names it instead of the argument; the argument wins. With
+neither, the server does not start: it lists the ids `models.json` has blocks
+for and the command to run, and writes nothing. A project with no block yet is
+fine: its first save adds one, and the server says so when it starts, in case
+the id was mistyped.
+
+Then open <http://127.0.0.1:8796/>. The server prints the address it bound,
+including the port when one is chosen for you, and the project it edits.
 
 ## The page
 
 `GET /` serves `static/index.html`, which imports `static/lineup-view.js` as a
 native module — plain files, no build step. The page:
 
+- names the project it edits in its heading and tab title, as the server
+  answered it, and sends that project with every later request, so a tab left
+  open over a restart cannot save into another project's keys;
 - lists `default` and every loop block in the file (plus any loop it has
   already shown, so a removed block's loop stays listed running `default`), and
   every stage of the selected loop as the file has it;
@@ -55,10 +70,10 @@ model-id rule. `lineup-view.d.ts` types it for the Vitest suites.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `RALPH_LINEUP_PORT` | `8792` | TCP port. `0` asks the OS for an ephemeral port. |
+| `RALPH_LINEUP_PORT` | `8796` | TCP port. `0` asks the OS for an ephemeral port. The default is one no dashboard server or preview uses (8791 to 8795). |
 | `RALPH_LINEUP_ROOTS` | the harness checkout (`RALPH_HOME`) | Comma-separated **absolute** repo/checkout roots, each holding the `models.json` it edits. |
 | `RALPH_LINEUP_BUN` | the running Bun (or `bun`) | Bun executable used to invoke `models/models.ts`. |
-| `RALPH_LINEUP_PROJECT` | `loggd` | The project whose keys a request that names none edits. |
+| `RALPH_LINEUP_PROJECT` | none | The project the standalone server edits when no argument names one, and the one a request that names none edits. The dashboard does not read it. |
 
 The tool works from any working directory: roots are absolute, and the default
 root is the harness's own path, never `pwd`. A request selects a root by
@@ -209,8 +224,9 @@ environment override would win over the file — `RALPH_MODEL_<STAGE>`,
   check: it resolves the current file through the same CLI the supervisor runs,
   and a missing or malformed file is refused by that CLI at its real path, so
   the restore guidance is the resolver's, naming the root's own checkout.
-- `config.ts` — the listen address, the configured roots, and the harness
-  directory (derived from this file's location, never `pwd`).
+- `config.ts` — the listen address, the configured roots, the harness
+  directory (derived from this file's location, never `pwd`), and the project
+  the standalone server edits, with the refusal when none is named.
 - `server.ts` — a thin HTTP adapter: parse the request, call the adapter,
   serialize. No projection or validation logic, no subprocess, no file write,
   and no `ralph/*.ts` import.

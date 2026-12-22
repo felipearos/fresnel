@@ -37,7 +37,6 @@ import {
   writeConfigAtomically,
 } from "./lineup-editor";
 import {
-  DEFAULT_PROJECT,
   LINEUP_SOURCES,
   MODEL_UPDATE_ANSWERS,
   MODEL_UPDATE_POLICIES,
@@ -150,7 +149,7 @@ export interface LineupAdapterConfig {
   env?: Env;
   /** Per-invocation timeout. */
   timeoutMs?: number;
-  /** The project a request that names none edits; defaults to `DEFAULT_PROJECT`. */
+  /** The project a request that names none edits. Absent, such a request is refused. */
   project?: string;
 }
 
@@ -659,10 +658,15 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
     return fromEnv !== undefined && fromEnv !== "" ? fromEnv : "ralph";
   };
 
-  const defaultProject = config.project ?? DEFAULT_PROJECT;
   const resolveProject = (selector?: string): string => {
     const value = selector?.trim();
-    if (value === undefined || value === "") return defaultProject;
+    if (value === undefined || value === "") {
+      // Never a guess: an id picked here would edit some other project's keys.
+      if (config.project === undefined) {
+        throw new LineupRequestError("no project was named: the request must name one in 'project'");
+      }
+      return config.project;
+    }
     if (!/^[a-z0-9][a-z0-9._-]*$/.test(value)) throw new LineupRequestError(`'${value}' is not a project id`);
     return value;
   };
