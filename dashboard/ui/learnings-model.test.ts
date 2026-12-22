@@ -11,12 +11,9 @@ import type { Dashboard, LearningEntryView, LearningsRead, LearningsSourceView }
 import {
   fileNow,
   fixCell,
-  ageLabel,
   filingOutcome,
-  fixLabel,
   fixStatus,
   inlinePieces,
-  learningsCount,
   learningsPanel,
   learningsSummary,
   listedFixed,
@@ -224,13 +221,10 @@ describe("filing a ticket", () => {
     expect(fixCell(thin, null, true)).toEqual({ kind: "empty" });
   });
 
-  it("says nothing in the ticket column for an entry with no ticket", () => {
-    expect([fixLabel({ kind: "ticket", label: "#9", href: null }), fixLabel({ kind: "queued" }), fixLabel({ kind: "operator" }), fixLabel({ kind: "none" })]).toEqual([
-      "#9",
-      "queued",
-      "operator",
-      null,
-    ]);
+  it("shows a ticket it cannot link, and an operator's job where File ticket cannot act, as text", () => {
+    // A bare number does not say whose repository it is, so there is nothing to link.
+    expect(fixCell(withEvidence("#9"), null, true)).toEqual({ kind: "text", text: "#9", title: null });
+    expect(fixCell(withEvidence("operator side. By hand."), null, false)).toEqual({ kind: "text", text: "operator", title: "The Fix is a person's job, not a ticket's" });
   });
 });
 
@@ -244,20 +238,15 @@ describe("nothingLearned", () => {
     const panel = learningsPanel(dashboard(read([empty(project), empty(harness)])));
     expect(panel !== null && nothingLearned(panel)).toBe(false);
   });
-});
 
-describe("learningsCount", () => {
-  it("says an absent file in words, not as a zero", () => {
-    const panel = learningsPanel(dashboard(read([absent(project), empty(harness), project])))!;
-    expect(panel.rows.map(learningsCount)).toEqual(["nothing learned yet", "no open entries", "2 open"]);
+  it("is false when only one file is absent: the other is a clear list, summed up as 0 open", () => {
+    const panel = learningsPanel(dashboard(read([absent(project), empty(harness)])))!;
+    expect(nothingLearned(panel)).toBe(false);
+    expect(learningsSummary(panel, "all")).toEqual({ open: 0, fixed: 0 });
   });
 });
 
-describe("ageLabel and inlinePieces", () => {
-  it("reads an age short", () => {
-    expect([ageLabel(null), ageLabel(0), ageLabel(25)]).toEqual([null, "today", "25d"]);
-  });
-
+describe("inlinePieces", () => {
   it("splits code and bold, leaving stars inside code and unclosed marks alone", () => {
     expect(inlinePieces("run `a **b**` then **stop** `x")).toEqual([
       { kind: "text", text: "run " },
