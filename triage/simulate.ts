@@ -43,7 +43,8 @@ const syntheticNumbers = (census: Census, count: number): number[] => {
 };
 
 /** What the edge derivation reads, off a census; the apply orders its steps by the same facts. */
-export const edgeFactsOf = (census: Pick<Census, "open">, done: ReadonlySet<string>): EdgeFacts => ({
+export const edgeFactsOf = (census: Pick<Census, "identity" | "open">, done: ReadonlySet<string>): EdgeFacts => ({
+  identity: census.identity,
   bodies: new Map(census.open.map((issue) => [issue.number, issue.body])),
   done,
 });

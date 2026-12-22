@@ -44,6 +44,7 @@ const plan = (ops: TriageOp[], rest: Partial<TriagePlan> = {}): TriagePlan => ({
 const context = (
   overrides: Partial<ValidationContext> & { plan: TriagePlan },
 ): ValidationContext => ({
+  identity: { kind: "github", repository: "acme/widgets" },
   tickets: new Map([[12, ticket()]]),
   owner: "felipearosr",
   roster: ["ralph", "rafa", "tessa"],

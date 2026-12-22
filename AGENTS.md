@@ -74,8 +74,8 @@ folder by what it does; tests sit beside their sources.
   (`## Parent` text wins over the tracker's own link); it takes the project's
   identity as an argument and holds no state (#611).
   `pull-requests.ts` (the provenance pattern and the shepherdable pull
-  request) and `plan.ts` (where the plan lives) are what other modules read
-  instead of the coder's gate (#314).
+  request) and `plan.ts` (where the plan lives and whose tickets it names) are
+  what other modules read instead of the coder's gate (#314).
 - `claims/` — `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,
   the agent pause a lease drains behind, #90), `claim-race.ts`,
   `resume-holder.ts` (whether another loop holds the ticket Resume work

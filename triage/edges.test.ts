@@ -23,6 +23,7 @@ const blockedBy = (text: string): string => `## What to build\n\nthings\n\n## Bl
 
 /** #12 to #14 are open; #100 reads `body`. Any other number is closed or a PR. */
 const facts = (body: string, done: string[] = []): EdgeFacts => ({
+  identity: { kind: "github", repository: "acme/widgets" },
   bodies: new Map([
     [12, ""],
     [13, ""],
@@ -56,6 +57,13 @@ describe("deriveEdges on a created issue", () => {
     for (const body of [blockedBy("- #77"), blockedBy("None"), "## Parent\n\n#12\n"]) {
       expect(edges(plan(child(body)), facts(""))).toEqual({ links: [], removals: [] });
     }
+  });
+
+  it("links nothing for another repository's issue that shares a local number", () => {
+    expect(edges(plan(child(blockedBy("- example-org/other#12\n- acme/widgets#13"))), facts(""))).toEqual({
+      links: ["child-a<-13"],
+      removals: [],
+    });
   });
 
   it("reads `None. If #12 merges first` as no blocker", () => {

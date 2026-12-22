@@ -63,6 +63,7 @@ import {
   supervisorPidFrom,
 } from '../loop/gate-runner';
 import { parsePlanFences } from "./next-tasks";
+import type { ProjectIdentity } from "./relations";
 import { adoptedBy, shepherdable, type PullRequest } from "./pull-requests";
 import { cleanupFixtures, scratchProject } from '../dashboard/fixtures';
 import { subprocessSuite } from '../test-support/test-timeouts';
@@ -762,6 +763,8 @@ describe('rateLimitWaitSeconds', () => {
   });
 });
 
+const GITHUB: ProjectIdentity = { kind: 'github', repository: 'acme/widgets' };
+
 describe('parsePlanFences', () => {
   const PLAN = [
     '# Ralph plan — scope fences',
@@ -779,14 +782,14 @@ describe('parsePlanFences', () => {
   ].join('\n');
 
   it('reads both lists, and nothing from outside them', () => {
-    expect(parsePlanFences(PLAN)).toEqual({
+    expect(parsePlanFences(PLAN, GITHUB)).toEqual({
       outOfScope: [228, 65, 428],
       closureParents: [542, 507, 528],
     });
   });
 
   it('is empty for a plan with neither heading', () => {
-    expect(parsePlanFences('# nothing here')).toEqual({ outOfScope: [], closureParents: [] });
+    expect(parsePlanFences('# nothing here', GITHUB)).toEqual({ outOfScope: [], closureParents: [] });
   });
 
   // An issue number inside an HTML comment IS a fence: the section is read as
@@ -795,7 +798,7 @@ describe('parsePlanFences', () => {
   // guard in `prompts/ralph-fragments.test.ts` — #299 recorded a lifted hold in a
   // comment under this heading and silently re-fenced two of its numbers.
   it("reads a number out of an HTML comment, which is why a plan must not put one there", () => {
-    expect(parsePlanFences('## Out of scope — never pick\n\n<!-- #42 was held, then merged. -->\n')).toEqual(
+    expect(parsePlanFences('## Out of scope — never pick\n\n<!-- #42 was held, then merged. -->\n', GITHUB)).toEqual(
       { outOfScope: [42], closureParents: [] },
     );
   });
@@ -809,34 +812,34 @@ describe('closableParent', () => {
     // prompt.md §1 makes closing this the iteration's task when the frontier
     // is empty. Without the probe a gated supervisor parks on "empty" while
     // an iteration would have had work — a stall the ungated one never had.
-    expect(closableParent([528], [parent])).toBe(528);
+    expect(closableParent([528], [parent], GITHUB)).toBe(528);
   });
 
   it('leaves a spec alone while a child is still open', () => {
-    expect(closableParent([528], [parent, child])).toBeNull();
+    expect(closableParent([528], [parent, child], GITHUB)).toBeNull();
   });
 
   it('ignores a spec that is already closed', () => {
-    expect(closableParent([528], [child])).toBeNull();
+    expect(closableParent([528], [child], GITHUB)).toBeNull();
   });
 
   it('only considers specs the plan lists', () => {
-    expect(closableParent([], [parent])).toBeNull();
+    expect(closableParent([], [parent], GITHUB)).toBeNull();
   });
 
   // #810: the frontier now claims a closure parent itself, so one a roster
   // loop already holds, or anyone is assigned to, is somebody's work.
   it("skips a parent carrying a roster loop's -wip or -blocked label", () => {
-    expect(closableParent([528], [{ ...parent, labels: ['rafa-wip'] }])).toBeNull();
-    expect(closableParent([528], [{ ...parent, labels: ['ralph-blocked'] }])).toBeNull();
+    expect(closableParent([528], [{ ...parent, labels: ['rafa-wip'] }], GITHUB)).toBeNull();
+    expect(closableParent([528], [{ ...parent, labels: ['ralph-blocked'] }], GITHUB)).toBeNull();
   });
 
   it('skips a parent with an assignee', () => {
-    expect(closableParent([528], [{ ...parent, labels: [], assignees: ['someone'] }])).toBeNull();
+    expect(closableParent([528], [{ ...parent, labels: [], assignees: ['someone'] }], GITHUB)).toBeNull();
   });
 
   it('still finds a parent with no claim, no block and no assignee', () => {
-    expect(closableParent([528], [{ ...parent, labels: ['spec'], assignees: [] }])).toBe(528);
+    expect(closableParent([528], [{ ...parent, labels: ['spec'], assignees: [] }], GITHUB)).toBe(528);
   });
 });
 
@@ -1571,6 +1574,18 @@ describe('the gate as a process', () => {
     );
     expect(coder).toContain('--exclude 999');
     expect(coder).not.toContain('--exclude 500');
+  });
+
+  it("fences by the project's own repository, dropping another's reference (#613)", () => {
+    const project = scratchProject('gate-foreign-fence', ['codo']);
+    const run = runGate(['--once'], {
+      RALPH_PROJECT: project,
+      RALPH_LOOP_NAME: 'codo',
+      FAKE_ORIGIN_PLAN: ['# Ralph plan', '', '## Out of scope', '', '- #999 held.', '- example-org/other#998', ''].join('\n'),
+    });
+    const asked = run.argv.find((line) => line.includes('--take-one')) ?? '';
+    expect(asked).toContain('--exclude 999');
+    expect(asked).not.toContain('998');
   });
 
   it("reports no closure work when the only closable parent carries another loop's -wip (#810)", () => {

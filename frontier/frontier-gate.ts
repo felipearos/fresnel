@@ -117,7 +117,7 @@ import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { DEFAULT_ROLE, readOnlyCheckout, roleDescriptor, shepherds, type Role } from "../roles/roles";
 import { roleOf } from "../models/roster";
 import { adoptedBy, provenance, shepherdable, type PullRequest } from "./pull-requests";
-import { planLocation } from "./plan";
+import { planIdentity, planLocation } from "./plan";
 
 // Generous rather than tuned: past this many open pull requests the shepherd
 // probe could miss the loop's own, which is the exact failure it exists to
@@ -910,9 +910,6 @@ async function claimFrontier(context: ClaimContext): Promise<Verdict> {
 
 /** `plan.md`'s fences; an unreadable plan fences nothing rather than stalling. */
 async function readPlanFences(): Promise<PlanFences> {
-  // A Linear or Jira plan names its tickets `<KEY>-n`; building the tracker
-  // sets the key the parser reads before the plan is parsed.
-  probeTracker();
   // Read out of origin/main, matching prompt.md §0's journal rule: a checkout
   // is one loop's view and may lag main mid-ticket — the freshness guard lets
   // exactly that run — while origin/main is every loop's view. The iteration
@@ -920,10 +917,11 @@ async function readPlanFences(): Promise<PlanFences> {
   // iteration that no longer exists. Falls back to the working tree when
   // origin/main cannot answer (no repo, no ref), then to fencing nothing.
   const { baseBranch, plan } = planLocation();
+  const identity = planIdentity();
   const shown = await run("git", ["show", `origin/${baseBranch}:${plan}`]);
-  if (shown.ok && shown.stdout.trim() !== "") return parsePlanFences(shown.stdout);
+  if (shown.ok && shown.stdout.trim() !== "") return parsePlanFences(shown.stdout, identity);
   try {
-    return parsePlanFences(await readFile(plan, "utf8"));
+    return parsePlanFences(await readFile(plan, "utf8"), identity);
   } catch {
     return { outOfScope: [], closureParents: [] };
   }
@@ -1295,6 +1293,7 @@ async function probeForClaim(
       closableParent: closableParent(
         fences.closureParents.filter((n) => !fences.outOfScope.includes(n)),
         open,
+        planIdentity(),
       ),
     },
     loop,
