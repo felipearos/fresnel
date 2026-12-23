@@ -5,16 +5,6 @@ how learnings are split.
 
 ## Open: fix these
 
-### The shared GitHub user's API limit runs out and a green PR cannot be enqueued (2026-12-23)
-<!-- learning: github-user-rate-limit-spent -->
-- **Seen:** 2026-12-23, PR #935 (ticket #931): CI green, MERGEABLE/CLEAN, but `review-threads.ts` exited 75 with "API rate limit already exceeded" for the user. What spent the limit was not investigated.
-- **Workaround:** do not re-run the read and do not enqueue without it. Update the handoff note, journal, keep the claim and end with `RETRY_LATER`; the next iteration resumes at §5.6.
-- **Fix:** https://github.com/felipearos/fresnel/issues/939
-- **Seen again:** 2026-12-23
-- **Seen again:** 2026-12-23
-- **Seen again:** 2026-12-23
-- **Seen again:** 2026-12-23
-
 ### Journal pushes to main keep restarting the merge queue's test (2026-12-22)
 <!-- learning: merge-queue-reset-by-journal-pushes -->
 - **Seen:** PR #681, green and queued since 06:28Z on 2026-12-22, was still unmerged at 08:31Z after two 3600 s merge waits. Nothing was red: each direct push to `main` (journals, learnings) closed the queue draft and opened a new one, up to draft #727. PR #696 records the same for #648.
@@ -144,6 +134,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -186,6 +178,7 @@ how learnings are split.
 | A host lease pauses CI under a merge-queue build and Mergify times it out | #838 |
 | The merge queue's 30-minute timeout is shorter than its own test job may take | #848 |
 | A loop's command to start the Android emulator was refused by its permission rail | #911 |
+| The shared GitHub user's API limit runs out and a green PR cannot be enqueued | #944 |
 
 ## Operator notes
 
