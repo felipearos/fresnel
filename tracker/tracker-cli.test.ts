@@ -434,6 +434,25 @@ describe("tracker.ts create (#14)", () => {
     expect(out).toEqual(["#12\thttps://github.com/fake/repo/issues/12"]);
   });
 
+  it("says no loop takes a ticket without a clear repository, in a project with several (#922)", async () => {
+    const repos = ["api", "web"].map((key) => ({ key, slug: `example-org/acme-${key}`, label: `repo:${key}`, ready: true }));
+    const create = async (scoped: boolean, ...labels: string[]) => {
+      const err: string[] = [];
+      const exit = await main(["create", "--title", "T", "--body", "x", ...labels.flatMap((label) => ["--label", label])], {
+        tracker: () => createFakeTracker(),
+        out: () => {},
+        err: (line) => err.push(line),
+        repos: () => (scoped ? { own: "web", home: "api", repos } : null),
+      });
+      expect(exit).toBe(EXIT.ok);
+      return err.join("\n");
+    };
+    expect(await create(true, "bug")).toContain("no loop takes it yet");
+    expect(await create(true, "repo:api", "repo:web")).toContain("no loop takes it yet");
+    expect(await create(true, "repo:web")).toBe("");
+    expect(await create(false, "bug")).toBe("");
+  });
+
   it("asks for a repeated label once", async () => {
     const { tracker, run } = cli();
     expect(await run("create", "--title", "T", "--body", "x", "--label", "a", "--label", "a")).toBe(EXIT.ok);

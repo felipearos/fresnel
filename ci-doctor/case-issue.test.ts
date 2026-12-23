@@ -443,6 +443,12 @@ describe("fileForCoders", () => {
     for (const label of CODER_FILING_LABELS) expect(created).toContain(`--label ${label}`);
   });
 
+  it("adds the label of the repository whose CI it is, in a project with several (#922)", async () => {
+    const gh = fakeGh();
+    await fileForCoders({ key: "regression:a > b", title: "t", body: "b" }, { gh, release: fakeRelease(), repoLabels: ["repo:web"] });
+    expect(gh.calls.find((call) => call.includes("issue create"))).toContain("--label repo:web");
+  });
+
   it("dedupes on the marker too", async () => {
     const gh = fakeGh({ rows: [row(99, "regression:a > b", [...CODER_FILING_LABELS])] });
     expect(

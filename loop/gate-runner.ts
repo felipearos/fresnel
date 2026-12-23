@@ -25,6 +25,9 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { loopTurn, type Place, type TurnDesk } from "../claims/loop-turn";
 import { hasPendingControl } from "./control-inbox";
 import { blindLimitSeconds, blindStorePath, notePollInFile, UNNAMED_SOURCE, type Alert, type Poll, type Unread } from "./gate-blind";
+import { projectRosterEntries } from "../models/roster";
+import { membershipOf } from "../projects/project-file";
+import { roleDescriptor } from "../roles/roles";
 import { harnessPath } from "./paths";
 import { projectProblem } from "./project-config";
 import { originProblem } from "./push-fence";
@@ -293,10 +296,32 @@ export interface GateWorld {
   tellBlind?: (gate: string, alert: Alert) => void;
   /** Why the checkout cannot say which project it is (#916), or null. Absent: never asked. */
   projectProblem?: () => string | null;
+  /** Why this loop's role does not work in this repository (#922), or null. Absent: never asked. */
+  roleProblem?: () => string | null;
   /** Why it could push to another repository than its own (#919), or null. Absent: never asked. */
   originProblem?: () => string | null;
   /** The loop's turn among its project's repositories (#920). Absent: it has none to wait for. */
   turn?: (options: { waitSeconds: number; once: boolean }) => TurnDesk;
+}
+
+/**
+ * Why a loop does not work in the checkout at `root`: its role is for the
+ * project's home repository, and this is another one (#922). Null anywhere
+ * else, and in a project of one repository. Its role is read off the roster, as
+ * the rest of the gate reads it. Never throws: a roster that cannot be read is
+ * another check's to report.
+ */
+export function homeOnlyProblem(root: string, env: Record<string, string | undefined>): string | null {
+  const membership = membershipOf(root, env);
+  if (membership.kind !== "member" || membership.isHome) return null;
+  try {
+    const loop = env.RALPH_LOOP_NAME?.trim() || "ralph";
+    const role = projectRosterEntries(root).find((entry) => entry.name === loop)?.role;
+    if (role === undefined || !roleDescriptor(role).homeOnly) return null;
+    return `a ${role} works on the backlog of the whole project, so it runs only in its home repository, ${membership.project.home}; this is ${membership.repo.key}`;
+  } catch {
+    return null;
+  }
 }
 
 /** The world a gate run by `ralph.sh` lives in. */
@@ -314,6 +339,7 @@ export function realWorld(root: string): GateWorld {
     notePoll: (poll) => notePollInFile(blindStorePath(process.env), poll),
     tellBlind: pushBlindAlert,
     projectProblem: () => projectProblem(root),
+    roleProblem: () => homeOnlyProblem(root, process.env),
     originProblem: () => originProblem(root),
     turn: ({ waitSeconds, once }) => loopTurn({
       root,
@@ -495,6 +521,8 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
   const poll = async (context: PollContext): Promise<PollAnswer> => {
     const problem = world.projectProblem?.() ?? null;
     if (problem !== null) return { kind: "idle", reason: problem, unread: { source: "the project file", detail: problem } };
+    const elsewhere = world.roleProblem?.() ?? null;
+    if (elsewhere !== null) return { kind: "idle", reason: elsewhere, unread: "not-asked" };
     const origin = world.originProblem?.() ?? null;
     if (origin !== null) return { kind: "idle", reason: origin, unread: { source: "which repository this checkout is", detail: origin } };
     return desk === undefined ? gate.poll(context) : pollInTurn(desk, context);
@@ -730,13 +758,14 @@ export async function gateMain(gate: GateDefinition, argv: string[], world: Gate
  * while the checkout's project could not be read, so `main` returns. A gate is
  * wired from the roster and the tracker, and wiring one with neither throws,
  * which the supervisor counts as a broken gate and stops on after a few tries.
- * So the wait comes first (#916). Readable, which every checkout without a
+ * So the wait comes first (#916), and so does the wait of a role that has no
+ * work in this repository (#922). Readable, which every checkout without a
  * marker is, it answers at once and prints nothing.
  */
 export async function projectHeld(name: string, argv: string[], root: string, defaultPollSeconds: number): Promise<boolean> {
   const world = realWorld(root);
-  if ((world.projectProblem?.() ?? null) === null) return false;
-  const readable = async (): Promise<PollAnswer> => ({ kind: "work", case: "the project file can be read again" });
+  if ((world.projectProblem?.() ?? world.roleProblem?.() ?? null) === null) return false;
+  const readable = async (): Promise<PollAnswer> => ({ kind: "work", case: "this checkout can be worked in again" });
   const outcome = await runGate({ name, defaultPollSeconds, poll: readable }, argv, world);
   if (outcome.kind === "work") return false;
   process.exitCode = finishGate(name, outcome, world);

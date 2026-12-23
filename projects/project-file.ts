@@ -284,3 +284,9 @@ export function membershipOf(root: string, env: Env = process.env): Membership {
     return unreadable((error as Error).message);
   }
 }
+
+/** The key of the checkout's repository when its project has several, for a name or a record that must say which; else null. Never throws. */
+export function severalReposKey(root: string, env: Env = process.env): string | null {
+  const membership = membershipOf(root, env);
+  return membership.kind === "member" && membership.project.repos.length > 1 ? membership.repo.key : null;
+}

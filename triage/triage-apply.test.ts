@@ -166,6 +166,10 @@ describe("writeSpacingMs", () => {
 });
 
 describe("allowedLabelsFor", () => {
+  it("has no repository label, so a plan that sets one is refused (#922)", () => {
+    expect([...allowedLabelsFor("tessa", ["ralph", "tessa"])].filter((label) => label.startsWith("repo:"))).toEqual([]);
+  });
+
   it("is the triager's vocabulary plus that loop's own claim triple, and no other loop's", () => {
     const labels = allowedLabelsFor("tessa", ["ralph", "tessa"]);
     expect(labels.has("ready-for-agent")).toBe(true);
