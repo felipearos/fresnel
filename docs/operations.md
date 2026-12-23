@@ -5291,6 +5291,57 @@ Every diagnosis and repair is appended to `.ralph/logs/plugin-doctor.jsonl`, the
 loop's repair history. The doctor reads and writes none of the loop's own
 records, so no repair can hold, stop or slow a loop.
 
+**Push devices (`push/`, #869).** The host can keep a list of the operator's own
+phones and desktops and send each of them an encrypted push. A device belongs
+to the host, not to a project. Nothing sends alerts through it yet: the
+`webpush` plugin that will comes in #870.
+
+```bash
+bun ~/ralph/push/push.ts view            # the public key, and each device's id, name, origin, dates and last result
+bun ~/ralph/push/push.ts register        # {"endpoint","keys":{"p256dh","auth"},"name","origin"} on stdin; a known endpoint is updated
+bun ~/ralph/push/push.ts rename <id>     # {"name"} on stdin
+bun ~/ralph/push/push.ts remove <id>     # a malformed device too
+bun ~/ralph/push/push.ts test            # one message to every device, and whether each took it
+```
+
+Each prints one line of JSON; a refusal is `{"ok":false,"message":…}` with exit
+1 (64 for a wrong command). The files are in `~/.config/ralph/push/` (under
+`$XDG_CONFIG_HOME/ralph/` when that is set), folders 0700 and files 0600:
+
+| File | What it holds |
+| --- | --- |
+| `vapid.json` | the key pair every push is signed with, made the first time it is needed |
+| `devices/<id>.json` | one device; its id is the first 16 hex digits of its endpoint's SHA-256 |
+| `results/<id>.json` | when it was last sent to, and why that failed if it did |
+| `lock` | there only while a device is being changed |
+
+An endpoint and its keys are secrets: they come in on stdin, no command prints
+them, and the redactor strikes an endpoint from any log. An endpoint must be on
+the push service of Google, Mozilla, Apple or Microsoft, and there are at most
+20 devices. A file that other users can read, or that holds no valid device, is
+skipped and listed under `malformed` in the view with the reason.
+
+A send goes to all devices at once, ends within 8 seconds, and neither retries
+nor follows a redirect. A device its push service no longer knows (404 or 410)
+is removed; any other failure keeps it and records the reason. A broken
+`vapid.json` is reported and never replaced, because every device is tied to
+the key it was registered with.
+
+Registering a device puts `webpush` in the host's `plugins.json` (above), and
+removing the last one takes it out. Until that plugin is installed, the host
+reports each alert to it as "enabled but not installed" and carries on. If
+`plugins.json` cannot be edited, the device is still saved, and the answer says
+why under `alerts`.
+
+To remove everything by hand:
+
+```bash
+bun ~/ralph/plugins/plugins.ts host-remove webpush
+rm -r ~/.config/ralph/push
+```
+
+The next `view` makes a new key pair, so every device has to be registered again.
+
 Every alert a loop raises — a gate failure, a runner failure, a blocked
 ticket, the run's end — is also written to `.ralph/logs/notifications.jsonl`,
 the local feed the dashboard reads. It is the one delivery that needs nothing
