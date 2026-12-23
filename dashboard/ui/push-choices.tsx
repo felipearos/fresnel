@@ -73,6 +73,7 @@ export function ChoicesForm({
   return (
     <form
       className="space-y-4 rounded-md border p-3"
+      data-thumb-checks
       aria-label={`Alerts for ${device.name}`}
       onSubmit={(event) => {
         event.preventDefault();

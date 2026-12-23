@@ -621,7 +621,7 @@ interface Raised extends DemoAlert {
   plugins?: string[];
   github?: "eligible" | "unheld";
   /** The channels' answers: a plugin's by name, GitHub's under `github`. */
-  answers?: { channel: "plugin" | "github"; name: string; ok: boolean; ran?: boolean; outcome?: string; why?: string }[];
+  answers?: { channel: "plugin" | "github"; name: string; ok: boolean; ran?: boolean; outcome?: string; why?: string; unsent?: string }[];
   unsent?: string;
 }
 
@@ -696,7 +696,7 @@ function feedOf(spec: LoopSpec, minutesAgo: (minutes: number) => string, ahead: 
       );
       break;
     case "kai":
-      rows.push(alert(520, "cap-reached", "kai reached its 20 iterations", "the run's iteration cap; start it again for another 20.", "normal", null), alert(520, "run-finished", "kai's run ended: completed", "20 iterations, 17 merged, 3 handed off.", "normal", null, slack));
+      rows.push(alert(520, "cap-reached", "kai reached its 20 iterations", "the run's iteration cap; start it again for another 20.", "normal", null), alert(520, "run-finished", "kai's run ended: completed", "20 iterations, 17 merged, 3 handed off.", "normal", null, { plugins: ["slack", "webpush"], answers: [...slack.answers, { channel: "plugin", name: "webpush", ok: true, unsent: "no device asked for it" }] }));
       break;
     case "lux":
       rows.push(alert(64, "control-stop", "lux was stopped now", "Stop now from the dashboard: it was rewriting a file the migration owns", "high", 4109), alert(700, "control-blind", "lux is held and cannot read its controls", "the lux loop is held (pause) and every poll of its controls has failed for 612s: error: ENOSPC: no space left on device. It stays held and keeps polling.", "high", null));
@@ -732,7 +732,7 @@ function feedOf(spec: LoopSpec, minutesAgo: (minutes: number) => string, ahead: 
       const at = minutesAgo(row.at);
       return [
         JSON.stringify({ event: "raised", id, at, kind: row.kind, subject: row.subject, body: row.body, priority: row.priority, ticket: row.ticket, run, iteration: row.iteration, plugins: row.plugins ?? [], ...(row.github === undefined ? {} : { github: row.github }), ...(row.unsent === undefined ? {} : { unsent: row.unsent }) }),
-        ...(row.answers ?? []).map((answer) => JSON.stringify({ event: "delivery", id, at, channel: answer.channel, name: answer.name, ok: answer.ok, ...(answer.ran === undefined ? {} : { ran: answer.ran }), ...(answer.outcome === undefined ? {} : { outcome: answer.outcome }), ...(answer.why === undefined ? {} : { why: answer.why }) })),
+        ...(row.answers ?? []).map((answer) => JSON.stringify({ event: "delivery", id, at, channel: answer.channel, name: answer.name, ok: answer.ok, ...(answer.ran === undefined ? {} : { ran: answer.ran }), ...(answer.outcome === undefined ? {} : { outcome: answer.outcome }), ...(answer.why === undefined ? {} : { why: answer.why }), ...(answer.unsent === undefined ? {} : { unsent: answer.unsent }) })),
       ];
     })
     .map((line) => `${line}\n`)
