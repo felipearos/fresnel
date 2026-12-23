@@ -233,14 +233,17 @@ describe("what the backlog alone knows (#862)", () => {
   });
 
   it("names the loop whose ticket the pull request closes", () => {
-    expect(loopOfPull(pull(40, { closes: [12], head: "fix" }), ticketRows(flying, null))).toBe("rafa");
-    expect(loopOfPull(pull(40, { closes: [13], head: "fix" }), ticketRows(flying, null))).toBeNull();
+    expect(loopOfPull(pull(40, { closes: [12], head: "fix" }), ticketRows(flying, null), true)).toBe("rafa");
+    expect(loopOfPull(pull(40, { closes: [13], head: "fix" }), ticketRows(flying, null), true)).toBeNull();
+    // On Linear or Jira, 12 is an unrelated GitHub issue.
+    expect(loopOfPull(pull(40, { closes: [12], head: "fix" }), ticketRows(flying, null), false)).toBeNull();
   });
 
   it("names it from the branch where a pull request names no ticket", () => {
-    expect(loopOfPull(pull(40, { head: "rafa/12-poster" }), ticketRows(flying, null))).toBe("rafa");
-    expect(loopOfPull(pull(40, { head: "rafa/120-poster" }), ticketRows(flying, null))).toBeNull();
-    expect(loopOfPull(pull(40, { head: "remo/12-poster" }), ticketRows(flying, null))).toBeNull();
+    expect(loopOfPull(pull(40, { head: "rafa/12-poster" }), ticketRows(flying, null), false)).toBe("rafa");
+    expect(loopOfPull(pull(40, { head: "rafa/12" }), ticketRows(flying, null), false)).toBe("rafa");
+    expect(loopOfPull(pull(40, { head: "rafa/120-poster" }), ticketRows(flying, null), false)).toBeNull();
+    expect(loopOfPull(pull(40, { head: "remo/12-poster" }), ticketRows(flying, null), false)).toBeNull();
   });
 });
 

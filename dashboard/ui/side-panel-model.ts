@@ -224,13 +224,15 @@ export function doneTicketTitle(view: FrontierView, number: number): string | nu
 /**
  * The loop on a pull request: the one whose ticket in flight it closes, or
  * whose ticket its branch names (`rafa/612-…`), which is all a Linear or Jira
- * project has. Null when no loop is on it now.
+ * project has (`linked` false: the numbers a PR closes there are GitHub
+ * issues, not its tickets). Null when no loop is on it now.
  */
-export function loopOfPull(pull: Pick<PullRowView, "number" | "head" | "closes">, tickets: readonly TicketRow[]): string | null {
+export function loopOfPull(pull: Pick<PullRowView, "number" | "head" | "closes">, tickets: readonly TicketRow[], linked: boolean): string | null {
   const flying = tickets.filter((ticket) => ticket.loop !== null);
   const ticket =
-    flying.find((row) => row.pull?.pr === pull.number || pull.closes.includes(row.number)) ??
-    flying.find((row) => pull.head.startsWith(`${row.loop}/${row.number}-`));
+    (linked ? flying.find((row) => row.pull?.pr === pull.number || pull.closes.includes(row.number)) : undefined) ??
+    // The slug is optional, as it is to the harness.
+    flying.find((row) => `${pull.head}-`.startsWith(`${row.loop}/${row.number}-`));
   return ticket?.loop ?? null;
 }
 

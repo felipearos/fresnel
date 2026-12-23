@@ -159,7 +159,7 @@ import { Kbd, PanelSheet, ProjectSidePanel, usePanelState, type TrackerState } f
 import { PanelLink, PanelOpenerContext } from "./panel-link";
 import { typingOrBusy } from "./key-guard";
 import { openTab, PAGE_MIN_SIZE, pageHasPanel, PANEL_SIZE, type PanelState } from "./side-panel-model";
-import { addressTab, showsTab, withAddressTab, type DetailTab } from "./panel-address";
+import { addressTab, showsTab, withAddressTab, type AddressTab } from "./panel-address";
 import {
   type Tone,
   toneOf,
@@ -2434,7 +2434,7 @@ const OVER_PAGE = "panelOverPage";
  * change it. Opening over the page adds a history entry, so Back closes it;
  * going from one to another, or closing one a link opened, rewrites the entry.
  */
-function usePanelAddress(): { tab: DetailTab | null; open: (tab: DetailTab) => void; close: () => void } {
+function usePanelAddress(): { tab: AddressTab | null; open: (tab: AddressTab) => void; close: () => void } {
   const router = useRouter();
   const search = useRouterState({ select: committedSearch });
   const named = addressTab(search);
@@ -2442,13 +2442,13 @@ function usePanelAddress(): { tab: DetailTab | null; open: (tab: DetailTab) => v
   // eslint-disable-next-line react-hooks/exhaustive-deps -- by its content: every navigation parses a new object.
   const tab = useMemo(() => named, [key]);
   /** The tab being closed: Back lands a moment later, and a second press before then would leave the page. */
-  const closing = useRef<DetailTab | null>(null);
+  const closing = useRef<AddressTab | null>(null);
   useEffect(() => {
     closing.current = null;
   }, [tab]);
 
   const show = useCallback(
-    (next: DetailTab | null, replace: boolean, overPage: boolean) => {
+    (next: AddressTab | null, replace: boolean, overPage: boolean) => {
       // Not `go`: that scrolls to the top, and the page under the sheet stays where it was read.
       const options = {
         href: withAddressTab(router.state.location.href, next),
@@ -2463,7 +2463,7 @@ function usePanelAddress(): { tab: DetailTab | null; open: (tab: DetailTab) => v
   );
   const overPage = useCallback(() => OVER_PAGE in router.state.location.state, [router]);
   const open = useCallback(
-    (next: DetailTab) => {
+    (next: AddressTab) => {
       if (tab === null) show(next, false, true);
       else show(next, true, overPage());
     },
@@ -2585,9 +2585,18 @@ function ProjectApp({
   // A ticket or PR number on the page opens its tab here (`PanelOpenerContext`).
   const address = usePanelAddress();
   const { tab: named, close: closeAddress } = address;
+  // The one the panel has shown: when its room goes (the sidebar opens beside
+  // it), it goes with the panel, as any tab does, and no sheet covers the page.
+  const [besidePage, setBesidePage] = useState<AddressTab | null>(null);
+  const lostRoom = fits === false && named !== null && named === besidePage;
   useEffect(() => {
-    if (panelShown && named !== null) setPanel((current) => openTab(current, named));
+    if (!panelShown || named === null) return;
+    setPanel((current) => openTab(current, named));
+    setBesidePage(named);
   }, [panelShown, named, setPanel]);
+  useEffect(() => {
+    if (lostRoom) closeAddress();
+  }, [lostRoom, closeAddress]);
   // The address names the tab in front: closing that tab, or showing another, takes the query off.
   const changePanel = useCallback(
     (next: (state: PanelState) => PanelState) => {
@@ -2596,7 +2605,7 @@ function ProjectApp({
     },
     [setPanel, panel, named, closeAddress],
   );
-  const openInPanel = useCallback((tab: DetailTab) => changePanel((current) => openTab(current, tab)), [changePanel]);
+  const openInPanel = useCallback((tab: AddressTab) => changePanel((current) => openTab(current, tab)), [changePanel]);
   // Where the panel does not fit, the same numbers open the full-screen sheet.
   const opener = panelShown ? openInPanel : fits === false && hasPanel ? address.open : null;
   const split = useDefaultLayout({ id: "ralph.dashboard.split", panelIds: panelOpen ? ["page", "side"] : ["page"] });
@@ -2737,7 +2746,7 @@ function ProjectApp({
               project={project}
               tracker={tracker}
               repoUrl={repoUrl}
-              tab={fits === false && hasPanel ? named : null}
+              tab={fits === false && hasPanel && !lostRoom ? named : null}
               open={address.open}
               onClose={closeAddress}
             />

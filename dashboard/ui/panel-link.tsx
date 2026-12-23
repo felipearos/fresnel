@@ -6,8 +6,8 @@
  *
  * Where the panel does not fit, as on a phone, the same opener shows the
  * ticket or PR as a full-screen sheet instead (#862). Only a project page that
- * carries the panel provides one (`PanelOpenerContext`); everywhere else the number is the plain link out it
- * always was.
+ * carries the panel provides one (`PanelOpenerContext`); everywhere else the
+ * number is the plain link out it always was.
  */
 import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
 import { ExternalLink, MousePointerClick, PanelRight } from "lucide-react";
@@ -15,10 +15,10 @@ import { ExternalLink, MousePointerClick, PanelRight } from "lucide-react";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { isPlainClick } from "./in-app-link";
 import { trackerKind } from "./issue-link";
-import type { DetailTab } from "./panel-address";
+import type { AddressTab } from "./panel-address";
 
 /** Opens a ticket or PR in the side panel or the sheet; null where the page carries neither. */
-export const PanelOpenerContext = createContext<((tab: DetailTab) => void) | null>(null);
+export const PanelOpenerContext = createContext<((tab: AddressTab) => void) | null>(null);
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -28,7 +28,7 @@ export const OPEN_OUT_KEY = isMac ? "⌘" : "Ctrl";
 const TRACKER_WORD = { github: "GitHub", linear: "Linear", jira: "Jira", local: "the tracker" } as const;
 
 /** Where the number's page is, in a word: a PR is always GitHub's. */
-export const whereOf = (tab: DetailTab): string => (tab.kind === "pull" ? "GitHub" : TRACKER_WORD[trackerKind()]);
+export const whereOf = (tab: AddressTab): string => (tab.kind === "pull" ? "GitHub" : TRACKER_WORD[trackerKind()]);
 
 const ITEM = "py-1.5 text-[13px] tracking-normal normal-case";
 
@@ -42,7 +42,7 @@ export function PanelLink({
 }: Omit<ComponentProps<"a">, "href"> & {
   /** The tracker's or GitHub's page for the number. */
   href: string;
-  tab: DetailTab;
+  tab: AddressTab;
   children: ReactNode;
 }) {
   // The rest (a ref and the hover props) come from a tooltip's trigger wrapping this link.

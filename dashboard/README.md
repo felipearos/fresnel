@@ -1734,7 +1734,8 @@ them, and refuses the writes.
   same open `gh pr list` read. Either is null when that read failed. The
   project page's **side panel** (`ui/side-panel.tsx`, toggled from the header
   or with `]`; `/` searches the list shown, Escape goes back from a ticket or
-  PR to its list) lists the tracker's open tickets and these PRs, each opening
+  PR to its list) lists the tracker's open tickets (the spec trees', then any in
+  flight outside them) and these PRs, each opening
   as its own tab. On the tabs, Left and Right move (wrapping), Home and End
   jump to the first and last, and Delete or Backspace closes the tab; a tab's
   close button shows on the active tab, on hover or focus, and always on a
@@ -1801,7 +1802,7 @@ them, and refuses the writes.
   `/p/loggd/?ticket=184` or `/p/loggd/loops/rafa?pull=1407`, cold or from inside
   the app. A number that is not a positive whole one is ignored; with both, the
   ticket wins. Beside the page it opens that tab in front, and the query goes
-  once that tab is closed or another is shown. Where the panel does not fit, as
+  once that tab is closed, another is shown, or the panel loses its room. Where the panel does not fit, as
   on a phone, it is a full-screen sheet with a Close button instead, and the
   numbers on the page open that sheet too. A tapped number adds a history entry,
   so Back closes the sheet; what the sheet itself links to takes its place. On
@@ -3816,7 +3817,8 @@ add one for a page that passed. The frame around the pages (header, sleep and
 bridge banners, sidebar sheet, dialogs, toasts) cannot be listed. The suite
 opens each of these at both widths, except the bridge banner, which only the
 remote page draws, and also simulates a notch and a home bar. Of the dialogs it
-opens two: Sleep project and the automation editor.
+opens two: Sleep project and the automation editor. It also measures the
+full-screen ticket and pull request, and drives their addresses, Close and Back.
 
 The pages come from `PHONE_PAGES`, compared with `ui/route-tree.ts`: a new
 route goes there, or in `NOT_AUDITED` with the reason. The demo's own banner is

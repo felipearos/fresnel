@@ -7,7 +7,7 @@
 import type { PanelState, PanelTab } from "./side-panel-model";
 
 /** A tab an address can name: one ticket or one pull request, not a list. */
-export type DetailTab = Extract<PanelTab, { number: number }>;
+export type AddressTab = Extract<PanelTab, { number: number }>;
 
 const KINDS = ["ticket", "pull"] as const;
 
@@ -21,7 +21,7 @@ function numberOf(value: unknown): number | null {
 }
 
 /** What the query names, or null. A ticket wins over a pull request when an address names both. */
-export function addressTab(search: Readonly<Record<string, unknown>>): DetailTab | null {
+export function addressTab(search: Readonly<Record<string, unknown>>): AddressTab | null {
   for (const kind of KINDS) {
     const number = numberOf(search[kind]);
     if (number !== null) return { kind, number };
@@ -30,7 +30,7 @@ export function addressTab(search: Readonly<Record<string, unknown>>): DetailTab
 }
 
 /** `href` (path, query and hash) naming `tab`, or nothing when it is null. The rest of the query stays. */
-export function withAddressTab(href: string, tab: DetailTab | null): string {
+export function withAddressTab(href: string, tab: AddressTab | null): string {
   // Only a base for parsing: the result is a path again.
   const url = new URL(href, "http://dashboard");
   for (const kind of KINDS) url.searchParams.delete(kind);
@@ -39,7 +39,7 @@ export function withAddressTab(href: string, tab: DetailTab | null): string {
 }
 
 /** Whether the panel has `tab` in front. */
-export function showsTab(state: PanelState, tab: DetailTab): boolean {
+export function showsTab(state: PanelState, tab: AddressTab): boolean {
   const front = state.active === null ? undefined : state.tabs[state.active];
   return state.open && front !== undefined && front.kind === tab.kind && "number" in front && front.number === tab.number;
 }

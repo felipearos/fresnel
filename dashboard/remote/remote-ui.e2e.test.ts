@@ -187,6 +187,14 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     // A pull request's own title may say anything; the rest must not sound like a failure.
     expect((await sheet.innerText()).replace(known.pull.title, "")).not.toMatch(alarm);
     await shot(page, "remote-pull-sheet.png");
+
+    // A merged one is in no list: only its ticket's status names it.
+    await page.goto(`${origin}/p/preview/?pull=1398`);
+    await sheet.getByText("Merged", { exact: true }).waitFor();
+    await sheet.getByRole("button", { name: "#1086" }).click();
+    await sheet.getByRole("heading", { name: "Scope selector visible in edit mode" }).waitFor();
+    await sheet.getByText("Done", { exact: true }).waitFor();
+    expect(new URL(page.url()).search).toBe("?ticket=1086");
     await page.context().close();
   });
 

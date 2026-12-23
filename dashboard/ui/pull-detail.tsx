@@ -298,7 +298,7 @@ export function PullDetailPanel({
   project,
   number,
   row,
-  merged = false,
+  status = null,
   loop = null,
   repoUrl,
   linked,
@@ -309,8 +309,8 @@ export function PullDetailPanel({
   number: number;
   /** The PR's row in the open list, drawn at once while the full read loads; null for a closed or merged PR. */
   row: PullRowView | null;
-  /** Whether the backlog knows it as merged, for when the full read is not there to say so. */
-  merged?: boolean;
+  /** What the backlog says of it, merged included, for when the full read is not there to. */
+  status?: PullStatusView | null;
   /** The loop on it now, when the backlog names one. */
   loop?: string | null;
   repoUrl: string | null;
@@ -343,7 +343,7 @@ export function PullDetailPanel({
           </Button>
         </Tip>
       </DetailHeader>
-      <PullHeader number={number} detail={detail} row={row} merged={merged} pending={busy} />
+      <PullHeader number={number} detail={detail} row={row} merged={status?.state === "merged"} pending={busy} />
       {/* Above the tabs, so old data does not pass for current on any of them. */}
       <div className="shrink-0 px-4 pb-3 empty:hidden">
         <ReadNote read={read} />
@@ -351,7 +351,7 @@ export function PullDetailPanel({
       {read.state === "error" && detail === null ? (
         read.status === NOT_RELAYED ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {row !== null && <KnownPull row={row} loop={loop} linked={linked} open={open} />}
+            {(row !== null || status !== null) && <KnownPull row={row} status={status} loop={loop} linked={linked} open={open} />}
             <ElsewhereNote what="The description, the comments and the patch are" where="GitHub" href={href} />
           </div>
         ) : (
@@ -404,28 +404,46 @@ function Count({ value }: { value: number | null }) {
 /** The hosted dashboard's answer to a local-only read: the details need this machine's `gh` and tracker CLI. */
 const NOT_RELAYED = 403;
 
-/** What the open list alone knows of a PR, where its details are not relayed (#862). */
-function KnownPull({ row, loop, linked, open }: { row: PullRowView; loop: string | null; linked: boolean; open: (tab: PanelTab) => void }) {
-  const check = CHECK_LOOK[row.state];
-  const review = row.review === null ? null : REVIEW_LOOK[row.review];
+/** What the backlog alone knows of a PR, where its details are not relayed (#862): a merged one is only in its ticket's status. */
+function KnownPull({
+  row,
+  status,
+  loop,
+  linked,
+  open,
+}: {
+  row: PullRowView | null;
+  status: PullStatusView | null;
+  loop: string | null;
+  linked: boolean;
+  open: (tab: PanelTab) => void;
+}) {
+  const state = row?.state ?? status?.state ?? null;
+  const check = state === null || state === "merged" ? null : CHECK_LOOK[state];
+  const review = row === null || row.review === null ? null : REVIEW_LOOK[row.review];
+  const closes = row?.closes ?? (status === null ? [] : [status.issue]);
   return (
     <div className="space-y-0.5 border-t px-4 py-3">
-      <MetaRow icon={Bot} label="Agent">
-        {loop === null ? <None /> : <span className="font-mono">{loop}</span>}
-      </MetaRow>
-      <MetaRow icon={ShieldCheck} label="Checks">
-        <check.icon className={cn("size-3.5", check.tone)} aria-hidden />
-        <span className="first-letter:uppercase">{check.word}</span>
-      </MetaRow>
+      {row !== null && (
+        <MetaRow icon={Bot} label="Agent">
+          {loop === null ? <None /> : <span className="font-mono">{loop}</span>}
+        </MetaRow>
+      )}
+      {check && (
+        <MetaRow icon={ShieldCheck} label="Checks">
+          <check.icon className={cn("size-3.5", check.tone)} aria-hidden />
+          <span className="first-letter:uppercase">{check.word}</span>
+        </MetaRow>
+      )}
       {review && (
         <MetaRow icon={UserRound} label="Review">
           <review.icon className={cn("size-3.5", review.tone)} aria-hidden />
           {review.word}
         </MetaRow>
       )}
-      {linked && row.closes.length > 0 && (
+      {linked && closes.length > 0 && (
         <MetaRow icon={CircleDot} label="Tickets">
-          {row.closes.map((issue) => (
+          {closes.map((issue) => (
             <Button key={issue} variant="outline" size="sm" className="h-7 px-2 font-mono text-xs" onClick={() => open({ kind: "ticket", number: issue })}>
               {issueRef(issue)}
             </Button>
@@ -984,7 +1002,7 @@ function Code({
   const files = useMemo(() => (patch ? parseDiff(patch.diff) : null), [patch]);
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   if (read.state === "error" && patch === null) {
-    return <Quiet>{read.status === 403 ? "The patch is read on the machine's own dashboard." : `The patch could not be read: ${read.message}`}</Quiet>;
+    return <Quiet>{read.status === NOT_RELAYED ? "The patch is read on the machine's own dashboard." : `The patch could not be read: ${read.message}`}</Quiet>;
   }
   if (files === null) return <BodySkeleton />;
   const unreadThreads = threads === null && <PartUnread what="The review comments" reason={threadsProblem} />;

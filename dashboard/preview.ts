@@ -1051,7 +1051,11 @@ function localSnapshot(world: PreviewWorld): LocalSnapshot {
 function frontierRead(now: string): FrontierRead {
   return {
     readAt: now,
-    prs: [{ issue: 1081, pr: 1401, state: "testing", draft: false, mergedAt: null }],
+    prs: [
+      { issue: 1081, pr: 1401, state: "testing", draft: false, mergedAt: null },
+      { issue: 1050, pr: 1052, state: "failing", draft: true, mergedAt: null },
+      { issue: 1086, pr: 1398, state: "merged", draft: false, mergedAt: now },
+    ],
     // One a loop has in hand, one a person drafted: what `?pull=<number>` shows of each on the hosted page.
     pulls: [
       {

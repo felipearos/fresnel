@@ -564,7 +564,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await sheet().waitFor({ state: "detached" });
       expect(new URL(page.url()).pathname).toBe(AGENTS);
       expect(query()).toBe("");
-      expect(await page.evaluate(() => window.scrollY)).toBe(at);
+      await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: RENDER_TIMEOUT_MS }).toBe(at);
+      // Focus is back on the number, not at the top of the page.
+      await expect.poll(() => number.evaluate((element) => element === document.activeElement), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
 
       await number.tap();
       await sheet().waitFor();
@@ -574,6 +576,17 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // One entry was added and it is ahead, not behind: Close went back over it.
       expect(await page.evaluate(() => history.length)).toBe(before + 1);
       expect(await page.evaluate(() => (window as Window & { navigation?: { canGoForward: boolean } }).navigation?.canGoForward)).toBe(true);
+      expect(crashes).toEqual([]);
+    });
+
+    it("goes with the panel, and leaves no sheet over the page, when the panel loses its room", async () => {
+      await open(`${AGENTS}?ticket=${known.ticket.number}`, DESKTOP);
+      const panel = page.getByRole("complementary", { name: "Side panel" });
+      await panel.waitFor();
+      await page.setViewportSize({ width: 1000, height: 900 });
+      await panel.waitFor({ state: "detached" });
+      await expect.poll(query, { timeout: RENDER_TIMEOUT_MS }).toBe("");
+      expect(await sheet().count()).toBe(0);
       expect(crashes).toEqual([]);
     });
 
@@ -592,8 +605,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await page.getByRole("complementary", { name: "Side panel" }).count()).toBe(0);
       }
       // Well formed, but no ticket of the project: its tab opens, and says it could not be read.
-      await open(`${AGENTS}?ticket=999999`, screen);
-      await page.getByRole("heading", { name: "#999999" }).waitFor();
+      for (const unknown of ["?ticket=999999", "?pull=999999"]) {
+        await open(`${AGENTS}${unknown}`, screen);
+        await page.getByRole("heading", { name: "#999999" }).waitFor();
+      }
       expect(crashes).toEqual([]);
     });
   });

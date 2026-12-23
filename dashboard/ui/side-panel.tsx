@@ -43,7 +43,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { issueRef, trackerKind } from "./issue-link";
 import { Loading } from "./loading";
-import type { DetailTab } from "./panel-address";
+import type { AddressTab } from "./panel-address";
 import type { Read } from "./query-reads";
 import {
   closeTab,
@@ -354,7 +354,7 @@ function Detail({
   alone,
 }: {
   project: string;
-  tab: DetailTab;
+  tab: AddressTab;
   repoUrl: string | null;
   data: FrontierRead | null;
   tickets: TicketRow[] | null;
@@ -372,8 +372,8 @@ function Detail({
         project={project}
         number={tab.number}
         row={row}
-        merged={data?.prs?.some((pull) => pull.pr === tab.number && pull.state === "merged") ?? false}
-        loop={row !== null && tickets !== null ? loopOfPull(row, tickets) : null}
+        status={linked ? (data?.prs?.find((pull) => pull.pr === tab.number) ?? null) : null}
+        loop={row !== null && tickets !== null ? loopOfPull(row, tickets, linked) : null}
         repoUrl={repoUrl}
         linked={linked}
         open={open}
@@ -414,19 +414,28 @@ export function PanelSheet({
   tracker: TrackerState;
   repoUrl: string | null;
   /** What to show; null closes the sheet. */
-  tab: DetailTab | null;
-  open: (tab: DetailTab) => void;
+  tab: AddressTab | null;
+  open: (tab: AddressTab) => void;
   onClose: () => void;
 }) {
   // The last one stays drawn while the sheet slides out.
   const [held, setHeld] = useState(tab);
   if (tab !== null && tab !== held) setHeld(tab);
+  /** What had focus when it opened: with no trigger of its own, Radix would drop focus on the page's top. */
+  const opener = useRef<Element | null>(null);
   return (
     <Sheet open={tab !== null} onOpenChange={(next) => !next && onClose()}>
       <SheetContent
         data-panel-sheet
         showCloseButton={false}
         aria-describedby={undefined}
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement;
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (opener.current instanceof HTMLElement) opener.current.focus({ preventScroll: true });
+        }}
         // Every breakpoint: a tablet or a narrow window gets the whole screen too.
         className="w-full max-w-none gap-0 bg-background sm:max-w-none"
       >
@@ -447,8 +456,8 @@ function SheetDetail({
   project: string;
   tracker: TrackerState;
   repoUrl: string | null;
-  tab: DetailTab;
-  open: (tab: DetailTab) => void;
+  tab: AddressTab;
+  open: (tab: AddressTab) => void;
 }) {
   const { read } = useFrontier(project);
   const { data, linked, tickets } = useKnown(read, tracker);
