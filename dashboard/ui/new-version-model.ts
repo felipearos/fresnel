@@ -86,37 +86,35 @@ export function createNewVersionWatch<Worker>(deps: NewVersionDeps<Worker>): New
       }
     };
 
-    const askForUpdate = async (registration: Registration<Worker>): Promise<void> => {
+    let registration: Registration<Worker> | null = null;
+    const askForUpdate = async (): Promise<void> => {
       // Set before the update, so one that never settles does not end the asking.
       timers.clear(hourly);
-      hourly = timers.set(() => void askForUpdate(registration), ASK_EVERY_MS);
+      hourly = timers.set(() => void askForUpdate(), ASK_EVERY_MS);
       try {
-        await registration.update();
+        // Here, not once at the start: a page opened as the network dropped
+        // registers the next time it asks. Registering twice is harmless.
+        const current = (registration ??= await deps.register());
+        if (stopped) return;
+        await current.update();
+        if (!stopped) askWorker(current);
       } catch {
-        // Not known to be the newest worker, so its id would say nothing.
-        return;
+        // No worker, or not known to be the newest, so its id would say nothing.
       }
-      if (!stopped) askWorker(registration);
     };
 
-    const run = async (): Promise<void> => {
-      let registration: Registration<Worker>;
-      try {
-        registration = await deps.register();
-      } catch {
-        return;
-      }
-      if (stopped) return;
-      cleanups.add(
-        visibility.onChange(() => {
-          if (!visibility.hidden()) void askForUpdate(registration);
-        }),
-      );
-      // Another tab brought the new worker in: there is nothing left to update.
-      cleanups.add(deps.onControllerChange(() => askWorker(registration)));
-      await askForUpdate(registration);
-    };
-    void run();
+    cleanups.add(
+      visibility.onChange(() => {
+        if (!visibility.hidden()) void askForUpdate();
+      }),
+    );
+    // Another tab brought the new worker in: there is nothing left to update.
+    cleanups.add(
+      deps.onControllerChange(() => {
+        if (registration !== null) askWorker(registration);
+      }),
+    );
+    void askForUpdate();
 
     return () => {
       stopped = true;

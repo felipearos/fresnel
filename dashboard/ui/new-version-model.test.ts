@@ -157,15 +157,7 @@ describe("the new version watch", () => {
     expect(watch.ready()).toBe(false);
   });
 
-  it("ignores a registration that failed, no worker at all, and a message that cannot be sent", async () => {
-    const refused = fakePage();
-    refused.page.register = () => Promise.reject(new Error("SecurityError"));
-    refused.watch.start();
-    await settle();
-    expect(refused.page.updates).toBe(0);
-    expect(refused.timers.size).toBe(0);
-    expect(refused.listening()).toEqual([0, 0]);
-
+  it("ignores no worker at all, and a message that cannot be sent", async () => {
     const none = fakePage();
     none.registration.active = null;
     none.watch.start();
@@ -178,6 +170,24 @@ describe("the new version watch", () => {
     await settle();
     expect(unsendable.pending(ANSWER_WAIT_MS)).toBe(0);
     expect(unsendable.watch.ready()).toBe(false);
+  });
+
+  it("tries a failed registration again the next time it asks, then keeps the one it has", async () => {
+    const { page, registration, watch, fire, show, controllerChange } = fakePage();
+    registration.active = { id: "two" };
+    page.register = () => Promise.reject(new Error("offline"));
+    watch.start();
+    await settle();
+    await controllerChange();
+    await show(false);
+    expect([page.registers, page.updates, page.asked.length]).toEqual([2, 0, 0]);
+    expect(watch.ready()).toBe(false);
+
+    page.register = () => Promise.resolve();
+    await fire(ASK_EVERY_MS);
+    expect(watch.ready()).toBe(true);
+    await show(false);
+    expect([page.registers, page.updates]).toEqual([3, 2]);
   });
 
   it("does not let an older question's late answer replace a newer one's", async () => {

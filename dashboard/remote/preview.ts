@@ -15,7 +15,7 @@
  * bridge (`bridge.ts`): no lease race, no TTL, no audit, no Realtime.
  *
  * `/__remote-preview/…` drives what the page sees, for the browser test
- * (`remote-ui.e2e.test.ts`) and by hand:
+ * (`remote-ui.e2e.test.ts`, `../app-worker.e2e.test.ts`) and by hand:
  *
  * - `POST /bridge` `{ live?, seenSecondsAgo?, local?, wake?, controls?, schema?, hot? }`
  *   rewrites the bridge row;
@@ -204,14 +204,13 @@ await setBridge(LIVE);
 await pushAll();
 const shell = await buildShell();
 let html = flagRemote(shell.html);
-let buildId = /<meta name="ralph-build" content="([^"]+)">/.exec(html)?.[1] ?? "";
 
 /** Serve the same shell under another build id, without the time a real rebuild takes. */
 function setBuild(id: string): void {
   const worker = shell.assets.get("/sw.js")!;
-  html = html.replaceAll(buildId, id);
-  shell.assets.set("/sw.js", { ...worker, body: new TextEncoder().encode(new TextDecoder().decode(worker.body).replaceAll(buildId, id)) });
-  buildId = id;
+  const script = new TextDecoder().decode(worker.body).replace(/^const BUILD_ID = .*$/m, () => `const BUILD_ID = ${JSON.stringify(id)};`);
+  html = html.replace(/(<meta name="ralph-build" content=")[^"]*/, (_, start: string) => start + id);
+  shell.assets.set("/sw.js", { ...worker, body: new TextEncoder().encode(script) });
 }
 
 const handler = createRemoteHandler({ sql: (query, params = []) => store.as("ralph_web", query, [...params]), waitMs: WAIT_MS });
@@ -237,7 +236,8 @@ async function drive(request: Request, hook: string): Promise<Response> {
       relayDelayMs = Number(body.delayMs ?? 0);
       return json({ ok: true });
     case "build":
-      setBuild(String(body.id));
+      if (typeof body.id !== "string" || !/^[\w-]+$/.test(body.id)) return json({ error: "id must be letters, digits, _ or -" }, 400);
+      setBuild(body.id);
       return json({ ok: true });
     case "snapshot": {
       version += 1;

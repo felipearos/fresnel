@@ -8,7 +8,7 @@
  * a scratch directory instead. `RALPH_REMOTE_SURFACE=intake`, the same
  * variable the function reads, also flags the shell as the intake deployment's,
  * so its pages other than the intake page answer "not found", and leaves out
- * the manifest and icons that make the dashboard installable.
+ * the manifest, icons and service worker of the installed app.
  */
 import { fileURLToPath } from "node:url";
 

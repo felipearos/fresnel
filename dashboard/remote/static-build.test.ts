@@ -18,7 +18,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { bunPath } from "../fixtures";
 import { subprocessSuite } from "../../test-support/test-timeouts";
 
-subprocessSuite("bundles the dashboard shell with bun, twice", 120_000);
+subprocessSuite("bundles the dashboard shell with bun, several times", 120_000);
 
 const DASHBOARD = join(import.meta.dirname, "..");
 const REMOTE_META = '<meta name="ralph-remote" content="1">';

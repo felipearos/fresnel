@@ -94,6 +94,21 @@ describe.skipIf(CHROMIUM === null)("the installed app's service worker", () => {
     await page.context().close();
   });
 
+  it("answers a page navigation and leaves every other request alone", async () => {
+    const page = await openPage("/p/preview/");
+    const throughWorker = async (path: string): Promise<boolean> => {
+      const answered = page.waitForResponse(`${origin}${path}`);
+      await page.evaluate(async (url) => void (await fetch(url)), path);
+      return (await answered).fromServiceWorker();
+    };
+    expect(await throughWorker("/api/projects")).toBe(false);
+    expect(await throughWorker("/favicon.svg")).toBe(false);
+    expect((await page.reload())?.fromServiceWorker()).toBe(true);
+    // An hour-old script out of the HTTP cache would hide a new build.
+    expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).updateViaCache)).toBe("none");
+    await page.context().close();
+  });
+
   it("lets a redirected navigation reach its target, on another origin", async () => {
     const page = await openPage("/p/preview/");
     const response = await page.goto(`${origin}/__remote-preview/redirect`);

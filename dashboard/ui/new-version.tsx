@@ -11,12 +11,19 @@ import { createNewVersionWatch, type NewVersionWatch } from "./new-version-model
 
 const meta = (name: string): string | null => document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") ?? null;
 
-/** Null when the build is not installable (the demo, the intake page, the dev server) or the browser has no service workers. */
+/** Null when the build is not installable (the demo, the intake deployment, the dev server) or the browser has no service workers. */
 function browserWatch(): NewVersionWatch | null {
   const buildId = meta("ralph-build");
   if (meta("ralph-installable") !== "1" || !buildId) return null;
-  // Typed as always there, but absent on plain http and in some private windows.
-  const workers = navigator.serviceWorker as ServiceWorkerContainer | undefined;
+  // Typed as always there, but absent on plain http and in some private
+  // windows, and in a sandboxed frame reading it throws. This runs as the page
+  // loads, so a throw would leave it blank.
+  let workers: ServiceWorkerContainer | undefined;
+  try {
+    workers = navigator.serviceWorker;
+  } catch {
+    return null;
+  }
   if (!workers) return null;
   return createNewVersionWatch<ServiceWorker>({
     buildId,

@@ -41,9 +41,9 @@ export function dashboardViteConfig(): InlineConfig {
  * The shell's production build: `buildShell` runs exactly this, and the Vercel
  * config test walks the same build for the files it bundles.
  *
- * `installable` adds the manifest, the icons and their head tags. It is here
- * and not in `dashboardViteConfig` because the demo's build and the dev server
- * spread that one, and neither is an app to install.
+ * `installable` adds the manifest, the icons, their head tags and the service
+ * worker. It is here and not in `dashboardViteConfig` because the demo's build
+ * and the dev server spread that one, and neither is an app to install.
  */
 export function shellBuildConfig({ installable = true }: { installable?: boolean } = {}): InlineConfig {
   const base = dashboardViteConfig();
