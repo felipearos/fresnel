@@ -1906,14 +1906,16 @@ them, and refuses the writes.
   and whether it has `expired` or been escalated, or `null` when no park names
   the ticket (a frontier older than #776 sends no field, which reads as `null`).
   Beside the census the same read carries `prs`, one PR standing per ticket
-  for the backlog's chips, and `pulls`: every open PR, newest first, with its
+  for the backlog's chips (an open PR's also has its `labels`, `branch` and
+  `waitsOn`, the PR it waits for, from the store's `medicWaits`; an absent one
+  is unknown), and `pulls`: every open PR, newest first, with its
   `title`, check `state`, `draft`, `head` branch, `author`, `review` decision,
   `additions`/`deletions`, the tickets it `closes` and `updatedAt`, from the
   same open `gh pr list` read. Either is null when that read failed. The
   project page's **side panel** (`ui/side-panel.tsx`, toggled from the header
   or with `]`; `/` searches the list shown, Escape goes back from a ticket or
   PR to its list) lists the tracker's open tickets (the spec trees', then any in
-  flight outside them) and these PRs, each opening
+  flight or waiting for you outside them) and these PRs, each opening
   as its own tab. On the tabs, Left and Right move (wrapping), Home and End
   jump to the first and last, and Delete or Backspace closes the tab; a tab's
   close button shows on the active tab, on hover or focus, and always on a
@@ -1993,17 +1995,55 @@ them, and refuses the writes.
   the PRs or tickets tied to it) and a link to the tracker or GitHub.
   The read is one tracker census, so the
   adapter serves it from a 60-second cache and `readAt` says how old the
-  picture is. The overview draws it as the **Backlog** panel, in four groups:
-  tickets under a live park ("parked: waiting for …" with the budget left — a
-  model-free probe watches them, so nobody here acts yet), migration blocks,
-  blocks waiting on the ci-doctor (`kind: "ci-flake"` — the
-  doctor unparks those itself, so nobody here acts on them), and everything
-  else, which is the only group headed "needs triage". A park is live until it
-  expires, is escalated, or its budget passes the snapshot's own clock; a
-  spent park is a person's again, so it falls back to the migration group or
-  to "needs triage", is listed under For you, and asks in the overview's needs
-  you list under "park ran out", naming the condition that never held. A live
-  park keeps a ticket out of both lists whatever its block reason says.
+  picture is. The overview draws it as the **Backlog** panel, its stuck tickets in
+  four groups: tickets under a live park that something else will end
+  ("parked: waiting for …" with the budget left; a model-free probe watches
+  them, so nobody here acts yet), migration blocks, blocks waiting on the
+  ci-doctor (`kind: "ci-flake"` on a project with a ci-doctor, which unparks
+  those itself, so nobody here acts on them), and everything else, headed
+  "waits for you". A park is live until it expires, is escalated, or its budget
+  passes the snapshot's own clock; a spent one is a person's again, so it falls
+  back to the migration group or to "waits for you". So does a live park only a
+  person can end (`hold-lifted`, `label-removed`): the probe watches it, but
+  somebody has to take the label off.
+- **Who acts next** (#942). One pure function, `whoActs` in
+  `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,
+  and `ui/actor-line.tsx` draws it.
+  The Pipeline's cards and their drawer, the Backlog's rows and the side
+  panel's ticket rows show its answer, with "You" filled in. The three lists of
+  what waits for the operator (the Backlog's **For you**, the factory's **Needs
+  you**, for every project, and the side panel's **Needs you**), and the By spec
+  tree's **For you** filter, are the
+  tickets whose answer is "you" (`yours`), so they hold the same ones; only the
+  factory's leaves out a `held` ticket, a decision already made. The first row
+  that matches decides:
+
+  | # | The ticket | Who acts |
+  | --- | --- | --- |
+  | 1 | blocked, under a park on `hold-lifted` (which never runs out) or a live one on `label-removed` | you: take the label off |
+  | 2 | blocked, under any other live park | what it waits for |
+  | 3 | blocked on a flaky test with no park, with a ci-doctor on the roster | the ci-doctor |
+  | 4 | blocked, anything else (a migration, a spent park, no reason found) | you |
+  | 5 | has a `human` reason | you |
+  | 6 | its open PR has `hold` or a `<loop>-blocked` | you |
+  | 7 | its open PR has a `<loop>-wip` | that loop |
+  | 8 | its open PR has `waits-on-pr` and the wait is not over | the other PR |
+  | 9 | its open PR is a draft with `merge-handoff` | you |
+  | 10 | its open PR, not handed over nor queued, has its own coder's `<loop>-done`, or is not red and has a medic's while its coder is not running | you: merge it |
+  | 11 | claimed by a `-wip` label or an assignee | that loop or person |
+  | 12 | red PR with `merge-rescue` or `merge-handoff`, a pr-medic running | a medic |
+  | 13 | red, ready PR on no running coder's branch, a pr-medic running | a medic may |
+  | 14 | any other red PR | nobody, and what is known of why |
+
+  Any other ticket (ready, green, testing) says nothing. Neither does a red PR
+  on a ticket behind another open one (rows 12 to 14), whose claim the frontier
+  does not report. A named loop whose supervisor is not alive is "not running".
+  A PR whose labels could not be read decides nothing, so a failed read never
+  says "nobody". The PR a `waits-on-pr` one waits for comes from the medics'
+  `medicWaits` in the ci-health store, by the rule of `waitState` in
+  `pr-medic/gate.ts`; until it is read the line says "another PR". On a Linear
+  or Jira project the PR rows do not show, because GitHub's closing references
+  tie PRs to GitHub issues only.
 - On a project whose roster names a verifier, the snapshot also carries
   `following` — `{ readAt, view, problem, failedAt }`, the verifier's watch store as
   `verifier/following.ts --json` prints it (#569), on the frontier's TTL and,

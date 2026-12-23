@@ -813,6 +813,15 @@ const TITLES: Record<number, string> = {
   4150: "Sign uploads with the infrastructure team's new key",
   4151: "Render invoices through the shared PDF service",
   4152: "Store when a report was last opened",
+  4160: "Store the streaming region per member",
+  4161: "Swipe between the report's charts",
+  4162: "Keep the import's column mapping",
+  4163: "Trim the report's file names",
+  4164: "Load the member list in pages",
+  4165: "Move the exports to the new queue",
+  4166: "Flaky: e2e/search.spec.ts > keeps the filter",
+  4167: "Show the plan's renewal date",
+  4168: "Replace the date picker",
   4094: "Add the audit_log table",
   4095: "Sync the billing plan from the provider",
   4096: "Rate-limit the public search endpoint",
@@ -862,10 +871,31 @@ function stuckReasonsOf(ago: (ms: number) => string, ahead: (ms: number) => stri
     { ...ticket(4152), kind: "other", reason: "PR #7152 waits for PR #7094, whose migration goes first", pr: 7152, migration: null, at: ago(130 * MINUTE), park: parks[4152]! },
     { ...ticket(4130), kind: "other", reason: "blocked on the infrastructure team's bucket (OPS-212)", pr: null, migration: null, at: ago(40 * HOUR), park: parks[4130]! },
     { ...ticket(4095), kind: "other", reason: "the provider's sandbox key is missing from the secrets manager", pr: null, migration: null, at: ago(205 * MINUTE), park: null },
+    // The two shapes that sat unseen as ordinary red cards (#942): blocked for a person, with the PR open.
+    { ...ticket(4160), kind: "migration", reason: "needs-migration: draft PR #7160 ready; apply migrations/0043_streaming_region.sql (additive column) before merging", pr: 7160, migration: "migrations/0043_streaming_region.sql", at: ago(11 * HOUR), park: null },
+    { ...ticket(4161), kind: "other", reason: "blocked: draft PR #7161 is code-complete, but nobody has seen it on an emulator or device", pr: 7161, migration: null, at: ago(6 * HOUR), park: null },
+    // No park, so the ci-doctor on the roster has it.
+    { ...ticket(4166), kind: "ci-flake", reason: "blocked: PR #7166 red on a flaky test (e2e/search.spec.ts), not the diff", pr: 7166, migration: null, at: ago(50 * MINUTE), park: null },
     // A label with no block record behind it: nobody wrote down why.
     { ...ticket(4135), kind: "unknown", reason: null, pr: null, migration: null, at: null, park: null },
   ];
 }
+
+/**
+ * The tickets whose only claim is an open PR, one per answer to "who acts next"
+ * that a PR gives (#942): a block with its PR open, a merge handed to a person,
+ * a wait on another PR, a red PR a medic may take, and one nobody has.
+ */
+const PR_ONLY: readonly { issue: number; pr: number; branch: string; state: PullStatusView["state"]; labels: string[]; waitsOn?: number; draft?: boolean; blocked?: string }[] = [
+  { issue: 4160, pr: 7160, branch: "ada/4160-store-the-streaming-region", state: "failing", labels: [], draft: true, blocked: "ada-blocked" },
+  { issue: 4161, pr: 7161, branch: "cleo/4161-swipe-between-the-charts", state: "green", labels: [], draft: true, blocked: "cleo-blocked" },
+  { issue: 4162, pr: 7162, branch: "dex/4162-keep-the-column-mapping", state: "green", labels: ["dex-done"] },
+  { issue: 4163, pr: 7163, branch: "eli/4163-trim-the-file-names", state: "failing", labels: ["waits-on-pr", "merge-rescue"], waitsOn: 7102 },
+  { issue: 4164, pr: 7164, branch: "lux/4164-load-the-member-list-in-pages", state: "failing", labels: [] },
+  { issue: 4165, pr: 7165, branch: "ada/4165-move-the-exports", state: "failing", labels: [] },
+  { issue: 4166, pr: 7166, branch: "bo/4166-flaky-search-spec", state: "failing", labels: [], draft: true, blocked: "bo-blocked" },
+  { issue: 4167, pr: 7167, branch: "sam/renewal-date", state: "green", labels: ["hold"] },
+];
 
 /** The backlog: every bucket filled, and a by-spec tree with nesting, sub-specs and a finished spec. */
 function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string): FrontierView {
@@ -874,6 +904,9 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
     ...LOOPS.filter((spec) => spec.issue !== undefined && spec.role === "coder").map((spec) => ({ ...ticket(spec.issue!), loop: spec.name, claim: `${spec.name}-wip`, queued: spec.name === "cleo" })),
     // A claim label no roster loop owns: a loop that was removed, or another checkout's.
     { ...ticket(4112), loop: null, claim: "zed-wip", queued: false },
+    { ...ticket(4168), loop: null, claim: "assigned to sam", queued: false },
+    // Claimed by nothing but their open PR: who acts next is read off the PR (`PR_ONLY`).
+    ...PR_ONLY.map(({ issue, pr }) => ({ ...ticket(issue), loop: null, claim: `PR #${pr}`, queued: true })),
   ];
   const lone = (root: FrontierTreeNode): FrontierView["tree"][number] => ({ spec: null, under: null, subSpecs: [], total: 1, complete: false, specStillOpen: false, roots: [root] });
   return {
@@ -973,6 +1006,8 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
       },
       ...LOOPS.filter((spec) => spec.issue !== undefined && spec.role === "coder" && spec.issue !== 4101).map((spec) => lone(node(spec.issue!, "in-flight", { detail: `${spec.name}-wip` }))),
       lone(node(4112, "in-flight", { detail: "zed-wip" })),
+      lone(node(4168, "in-flight", { detail: "sam" })),
+      ...PR_ONLY.map(({ issue, pr, blocked }) => lone(node(issue, "in-flight", { detail: `PR #${pr}`, stuck: blocked ?? null }))),
       lone(node(4113, "ready")),
       lone(node(4114, "ready", { frees: 1 })),
       lone(node(4139, "ready")),
@@ -1022,14 +1057,15 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
 /** Where each ticket's PR stands: one of every state, a draft among them. */
 function pullStates(ago: (ms: number) => string): PullStatusView[] {
   return [
-    { issue: 4102, pr: 7102, state: "failing", draft: false, mergedAt: null },
-    { issue: 4103, pr: 7103, state: "queued", draft: false, mergedAt: null },
-    { issue: 4107, pr: 7107, state: "green", draft: true, mergedAt: null },
-    { issue: 4094, pr: 7094, state: "open", draft: true, mergedAt: null },
-    { issue: 4152, pr: 7152, state: "open", draft: true, mergedAt: null },
-    { issue: 4096, pr: 7096, state: "testing", draft: false, mergedAt: null },
-    { issue: 4097, pr: 7097, state: "failing", draft: false, mergedAt: null },
-    { issue: 4138, pr: 7138, state: "testing", draft: false, mergedAt: null },
+    { issue: 4102, pr: 7102, state: "failing", draft: false, mergedAt: null, labels: ["merge-rescue", "medi-wip"], branch: "bo/4102-remember-the-table-s-column-widths", waitsOn: null },
+    { issue: 4103, pr: 7103, state: "queued", draft: false, mergedAt: null, labels: ["merge-handoff"], branch: "cleo/4103-add-keyboard-shortcuts-to-the-command-pal", waitsOn: null },
+    { issue: 4107, pr: 7107, state: "green", draft: true, mergedAt: null, labels: [], branch: "gus/4107-drop-the-legacy-v1-export-endpoint", waitsOn: null },
+    { issue: 4094, pr: 7094, state: "open", draft: true, mergedAt: null, labels: [], branch: "hal/4094-add-the-audit-log-table", waitsOn: null },
+    { issue: 4152, pr: 7152, state: "open", draft: true, mergedAt: null, labels: [], branch: "gus/4152-store-when-a-report-was-last-opened", waitsOn: null },
+    { issue: 4096, pr: 7096, state: "testing", draft: false, mergedAt: null, labels: ["hold"], branch: "cleo/4096-rate-limit-the-public-search-endpoint", waitsOn: null },
+    { issue: 4097, pr: 7097, state: "failing", draft: false, mergedAt: null, labels: [], branch: "kai/4097-show-a-member-s-last-sign-in", waitsOn: null },
+    { issue: 4138, pr: 7138, state: "testing", draft: false, mergedAt: null, labels: [], branch: "doc/4138-flaky-e2e-import-spec-ts-imports-10-000", waitsOn: null },
+    ...PR_ONLY.map(({ issue, pr, branch, state, labels, waitsOn, draft = false }) => ({ issue, pr, state, draft, mergedAt: null, labels, branch, waitsOn: waitsOn === undefined ? null : { pr: waitsOn } })),
     { issue: 4100, pr: 7100, state: "merged", draft: false, mergedAt: ago(56 * HOUR) },
     { issue: 4099, pr: 7099, state: "merged", draft: false, mergedAt: ago(70 * MINUTE) },
     { issue: 4098, pr: 7098, state: "merged", draft: false, mergedAt: ago(110 * MINUTE) },
@@ -1050,6 +1086,7 @@ function pullRows(ago: (ms: number) => string): PullRowView[] {
     row(7097, TITLES[4097]!, "failing", "kai/4097-show-a-member-s-last-sign-in", "example-bot", "approved", 74, 6, [4097], 500),
     row(7094, TITLES[4094]!, "open", "hal/4094-add-the-audit-log-table", "example-bot", null, 210, 0, [4094, 4123], 420, true),
     row(7152, TITLES[4152]!, "open", "gus/4152-store-when-a-report-was-last-opened", "example-bot", null, 64, 3, [4152], 130, true),
+    ...PR_ONLY.map(({ issue, pr, branch, state, draft }, index) => row(pr, TITLES[issue]!, state, branch, "example-bot", null, 40 + index * 13, 5 + index * 3, [issue], 25 + index * 30, draft)),
     row(7150, "Bump the image library past the CVE", "green", "deps/npm/image-lib-0.35.2", "deps-bot", "review-required", 12, 12, [], 1_500),
     row(7149, "Try a new router (spike, do not merge)", "open", "spike/try-a-new-router", "sam", null, 2_940, 1_875, [], 8_600, true),
     row(7151, "Reword the onboarding emails", "green", "kai-copy/onboarding-emails", "noor", "approved", 58, 61, [], null),

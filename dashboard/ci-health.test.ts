@@ -16,7 +16,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { emptyCiHealthView, foldCiHealth, readCiHealth, readCiWaits } from "./ci-health";
+import { emptyCiHealthView, foldCiHealth, readCiHealth, readCiWaits, readMedicWaits } from "./ci-health";
 import { CI_METRICS_TREND_DAYS, CI_RETRY_PER_DAY_DEFAULT } from "./contracts";
 
 const NOW = Date.parse("2026-10-05T12:00:00.000Z");
@@ -932,5 +932,64 @@ describe("readCiHealth", () => {
       writeFileSync(join(root, ".git"), `gitdir: ${admin}\n`);
       expect(readCiHealth(root, NOW).view?.cases.map((entry) => entry.key)).toEqual(["flake:elsewhere"]);
     });
+  });
+});
+
+describe("readMedicWaits", () => {
+  const checkout = (json?: string): string => {
+    const root = scratch();
+    mkdirSync(join(root, ".git", "ralph"), { recursive: true });
+    if (json !== undefined) writeFileSync(join(root, ".git", "ralph", "ci-health.json"), json);
+    return root;
+  };
+  const good = { head: "h1", wait: { head: "h1", on: 40, mark: "m" }, asked: 1 };
+  const kept = { head: "h1", wait: { head: "h1", on: 40 }, closed: false };
+
+  it("reads each PR's remembered wait", () => {
+    const medicWaits = { "50": good, "51": { head: "", wait: null }, "52": { ...good, closed: true } };
+    expect([...readMedicWaits(checkout(JSON.stringify(store({ medicWaits }))))]).toEqual([
+      [50, kept],
+      [51, { head: "", wait: null, closed: false }],
+      [52, { ...kept, closed: true }],
+    ]);
+  });
+
+  it("reads a linked worktree's from the main checkout's common directory", () => {
+    const main = checkout(JSON.stringify(store({ medicWaits: { "50": good } })));
+    mkdirSync(join(main, ".git", "worktrees", "wt"), { recursive: true });
+    const linked = scratch();
+    writeFileSync(join(linked, ".git"), `gitdir: ${join(main, ".git", "worktrees", "wt")}\n`);
+    expect(readMedicWaits(linked).get(50)).toEqual(kept);
+  });
+
+  it("is empty for a store it cannot use", () => {
+    expect(readMedicWaits(join(scratch(), "gone")).size).toBe(0);
+    expect(readMedicWaits(checkout()).size).toBe(0);
+    for (const json of [
+      "",
+      '{"version":1,"medicWaits":{',
+      "null",
+      "[]",
+      JSON.stringify(store()),
+      JSON.stringify(store({ medicWaits: [good] })),
+      JSON.stringify(store({ version: 2, medicWaits: { "50": good } })),
+    ]) {
+      expect(readMedicWaits(checkout(json)).size).toBe(0);
+    }
+  });
+
+  it("drops a malformed entry alone, and never reads a malformed wait as none", () => {
+    const medicWaits = {
+      "1": null,
+      "2": { wait: null },
+      "3": { head: "h1" },
+      "4": { head: "h1", wait: "40" },
+      "5": { head: "h1", wait: { head: "h1", on: "40" } },
+      "6": { head: "h1", wait: { on: 40 } },
+      "7": { head: "h1", wait: { head: "h1", on: 0 } },
+      nope: good,
+      "50": good,
+    };
+    expect([...readMedicWaits(checkout(JSON.stringify(store({ medicWaits }))))]).toEqual([[50, kept]]);
   });
 });

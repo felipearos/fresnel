@@ -1348,6 +1348,20 @@ export interface PullStatusView {
   draft: boolean;
   /** When a merged PR landed; null for an open one, or when GitHub did not say. */
   mergedAt: string | null;
+  /**
+   * An open PR's labels: who has it, who gave up on it, whom it was handed to
+   * (#942). Absent is unknown (a hosted snapshot from an older host, or an
+   * answer without them), never "no labels".
+   */
+  labels?: string[];
+  /** An open PR's head branch, whose `<loop>/` prefix says whose work it is. Absent is unknown. */
+  branch?: string;
+  /**
+   * The PR an open one labelled `waits-on-pr` waits for, with a null number
+   * while that is not known. Null when it waits for none, or its wait is over
+   * although the label is still on.
+   */
+  waitsOn?: { pr: number | null } | null;
 }
 
 /**

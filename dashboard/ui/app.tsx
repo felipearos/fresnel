@@ -883,7 +883,7 @@ function Summary({ data }: { data: DashboardOverview }) {
   const health = loopHealth(loops.map((entry) => toneOf(entry.loopStatus)));
   // Tickets whose code is done and wait on a person: the one kind of stuck an
   // operator can clear from here without triage.
-  const migrations = data.frontier?.view ? stuckGroups(data.frontier.view, new Date(data.generatedAt).getTime()).migration.length : 0;
+  const migrations = data.frontier?.view ? stuckGroups(data.frontier.view, loops, new Date(data.generatedAt).getTime()).migration.length : 0;
   return (
     <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
       <Stat label="healthy" value={health.healthy} tone="good" />
@@ -2566,6 +2566,7 @@ function ProjectApp({
   // reads (#729); the roster names the per-loop keys. A failed poll keeps its
   // last data, so the per-loop reads stay live through one.
   const roster = feed.state === "loading" ? null : feed.data;
+  const rosterAt = roster === null ? null : Date.parse(roster.generatedAt);
   const liveStatus = useLiveStream(project, roster === null ? [] : roster.loops.map((loop) => loop.loop));
   // Every view below names tickets the way this project's tracker does.
   // A failed poll keeps its last answer, which still names this project's tracker.
@@ -2799,7 +2800,7 @@ function ProjectApp({
                     className="sticky top-12 h-[calc(100svh-3rem)] min-w-0"
                     style={{ maxHeight: "calc(100svh - 3rem)" }}
                   >
-                    <ProjectSidePanel project={project} tracker={tracker} repoUrl={repoUrl} state={panel} setState={changePanel} />
+                    <ProjectSidePanel project={project} tracker={tracker} loops={roster?.loops ?? null} nowMs={rosterAt} repoUrl={repoUrl} state={panel} setState={changePanel} />
                   </ResizablePanel>
                 </>
               )}
@@ -2807,6 +2808,8 @@ function ProjectApp({
             <PanelSheet
               project={project}
               tracker={tracker}
+              loops={roster?.loops ?? null}
+              nowMs={rosterAt}
               repoUrl={repoUrl}
               tab={fits === false && hasPanel && !lostRoom ? named : null}
               open={address.open}

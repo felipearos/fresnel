@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FrontierTreeNode, FrontierView, PullRowView } from "../contracts";
+import type { ActorLoop } from "./blocked-model";
 import {
   closeTab,
   doneTicketTitle,
@@ -20,6 +21,12 @@ import {
 } from "./side-panel-model";
 
 const NOW = Date.parse("2026-12-01T20:00:00Z");
+
+const LOOPS: ActorLoop[] = [
+  { loop: "acme-loop", role: "coder", supervisor: "alive" },
+  { loop: "rafa", role: "coder", supervisor: "alive" },
+  { loop: "acme-doctor", role: "ci-doctor", supervisor: "alive" },
+];
 
 const node = (number: number, state: FrontierTreeNode["state"], extra: Partial<FrontierTreeNode> = {}): FrontierTreeNode => ({
   number,
@@ -146,6 +153,8 @@ describe("the ticket list", () => {
         { inFlight: [{ number: 11, title: "ticket 11", loop: "acme-loop", claim: "acme-loop-wip", queued: false }], blocked: [{ number: 12, title: "ticket 12", blockers: [11], stuck: null }] },
       ),
       [{ issue: 11, pr: 812, state: "failing", draft: false, mergedAt: null }],
+      LOOPS,
+      NOW,
     );
     expect(rows.map((row) => [row.number, row.group])).toEqual([
       [14, "needs-you"],
@@ -162,8 +171,43 @@ describe("the ticket list", () => {
     expect(rows.find((row) => row.number === 12)?.blockers).toEqual([11]);
   });
 
-  it("puts a ticket carrying a loop's blocked label under Blocked whatever its state", () => {
-    expect(ticketRows(view([node(20, "ready", { stuck: "acme-loop-blocked" })]), null)[0]?.group).toBe("blocked");
+  it("puts a stuck ticket under Needs you, and under Blocked when somebody else acts on it, whatever its state", () => {
+    const flake = { number: 21, title: "ticket 21", kind: "ci-flake" as const, reason: "flaky", pr: null, migration: null, at: null, park: null };
+    const rows = ticketRows(
+      view([node(20, "ready", { stuck: "acme-loop-blocked" }), node(21, "ready", { stuck: "acme-loop-blocked" }), node(22, "ready")], {
+        // 22's label was not read with its row: the block record alone holds it.
+        stuckReasons: [flake, { ...flake, number: 22 }],
+      }),
+      null,
+      LOOPS,
+      NOW,
+    );
+    expect(rows.map((row) => [row.number, row.group, row.act?.who])).toEqual([
+      [20, "needs-you", "you"],
+      [21, "blocked", "doctor"],
+      [22, "blocked", "doctor"],
+    ]);
+  });
+
+  it("gives a ticket of the operator's a row when neither the tree nor the claims hold it", () => {
+    const rows = ticketRows(
+      view([node(10, "ready")], {
+        human: [{ number: 50, title: "ask", reason: "needs-info" }],
+        blocked: [
+          { number: 51, title: "stuck behind", blockers: [10], stuck: "acme-loop-blocked" },
+          // Not the operator's, and nothing here draws it today either.
+          { number: 52, title: "behind", blockers: [10], stuck: null },
+        ],
+      }),
+      null,
+      LOOPS,
+      NOW,
+    );
+    expect(rows).toMatchObject([
+      { number: 50, title: "ask", group: "needs-you", state: "open", human: "needs-info", stuck: null, blockers: [] },
+      { number: 51, title: "stuck behind", group: "needs-you", state: "blocked", stuck: "acme-loop-blocked", blockers: [10] },
+      { number: 10, group: "ready", act: null },
+    ]);
   });
 
   it("lists an open spec as a ticket of its own, even with no open children", () => {
@@ -171,13 +215,13 @@ describe("the ticket list", () => {
       ...view([]),
       tree: [{ spec: { number: 40, title: "a spec", state: "in-flight", detail: null, stuck: null, blockers: [] }, under: null, subSpecs: [], total: 0, complete: false, specStillOpen: true, roots: [] }],
     };
-    expect(ticketRows(specOnly, null).map((row) => [row.number, row.group, row.spec])).toEqual([[40, "in-flight", null]]);
+    expect(ticketRows(specOnly, null, LOOPS, NOW).map((row) => [row.number, row.group, row.spec])).toEqual([[40, "in-flight", null]]);
     const doneSpec: FrontierView = { ...specOnly, tree: [{ ...specOnly.tree[0]!, spec: { ...specOnly.tree[0]!.spec!, state: "done" } }] };
-    expect(ticketRows(doneSpec, null)).toEqual([]);
+    expect(ticketRows(doneSpec, null, LOOPS, NOW)).toEqual([]);
   });
 
   it("lists a ticket the tree repeats only once", () => {
-    expect(ticketRows(view([node(30, "ready"), node(31, "open", { children: [node(30, "ready")] })]), null)).toHaveLength(2);
+    expect(ticketRows(view([node(30, "ready"), node(31, "open", { children: [node(30, "ready")] })]), null, LOOPS, NOW)).toHaveLength(2);
   });
 });
 
@@ -208,7 +252,7 @@ describe("the PR list", () => {
 describe("what the backlog alone knows (#862)", () => {
   it("lists a ticket in flight that no spec's tree holds, once", () => {
     const inFlight = [12, 14].map((number) => ({ number, title: `flying ${number}`, loop: "rafa", claim: "rafa-wip", queued: true }));
-    const rows = ticketRows(view([node(12, "in-flight")], { inFlight }), null);
+    const rows = ticketRows(view([node(12, "in-flight")], { inFlight }), null, LOOPS, NOW);
     expect(rows.map(({ number, title, loop, group }) => [number, title, loop, group])).toEqual([
       [12, "ticket 12", "rafa", "in-flight"],
       [14, "flying 14", "rafa", "in-flight"],
@@ -233,17 +277,17 @@ describe("what the backlog alone knows (#862)", () => {
   });
 
   it("names the loop whose ticket the pull request closes", () => {
-    expect(loopOfPull(pull(40, { closes: [12], head: "fix" }), ticketRows(flying, null), true)).toBe("rafa");
-    expect(loopOfPull(pull(40, { closes: [13], head: "fix" }), ticketRows(flying, null), true)).toBeNull();
+    expect(loopOfPull(pull(40, { closes: [12], head: "fix" }), ticketRows(flying, null, LOOPS, NOW), true)).toBe("rafa");
+    expect(loopOfPull(pull(40, { closes: [13], head: "fix" }), ticketRows(flying, null, LOOPS, NOW), true)).toBeNull();
     // On Linear or Jira, 12 is an unrelated GitHub issue.
-    expect(loopOfPull(pull(40, { closes: [12], head: "fix" }), ticketRows(flying, null), false)).toBeNull();
+    expect(loopOfPull(pull(40, { closes: [12], head: "fix" }), ticketRows(flying, null, LOOPS, NOW), false)).toBeNull();
   });
 
   it("names it from the branch where a pull request names no ticket", () => {
-    expect(loopOfPull(pull(40, { head: "rafa/12-poster" }), ticketRows(flying, null), false)).toBe("rafa");
-    expect(loopOfPull(pull(40, { head: "rafa/12" }), ticketRows(flying, null), false)).toBe("rafa");
-    expect(loopOfPull(pull(40, { head: "rafa/120-poster" }), ticketRows(flying, null), false)).toBeNull();
-    expect(loopOfPull(pull(40, { head: "remo/12-poster" }), ticketRows(flying, null), false)).toBeNull();
+    expect(loopOfPull(pull(40, { head: "rafa/12-poster" }), ticketRows(flying, null, LOOPS, NOW), false)).toBe("rafa");
+    expect(loopOfPull(pull(40, { head: "rafa/12" }), ticketRows(flying, null, LOOPS, NOW), false)).toBe("rafa");
+    expect(loopOfPull(pull(40, { head: "rafa/120-poster" }), ticketRows(flying, null, LOOPS, NOW), false)).toBeNull();
+    expect(loopOfPull(pull(40, { head: "remo/12-poster" }), ticketRows(flying, null, LOOPS, NOW), false)).toBeNull();
   });
 });
 
