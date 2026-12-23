@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 
-import type { FrontierRead, JavView, ProjectPromptsView, ProjectSettingsView } from "../contracts";
+import type { ControlsView, FrontierRead, JavView, ProjectPromptsView, ProjectSettingsView } from "../contracts";
 import { SNAPSHOT_SCHEMA } from "../contracts";
 import { findChromium } from "../e2e-chromium";
 import { bunPath } from "../fixtures";
@@ -624,6 +624,188 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
       }
       expect([...answeredBy]).toEqual([origin]);
       await page.context().close();
+    });
+
+    describe("an open page whose session ends", () => {
+      const LOOP = "/p/preview/loops/rafa";
+      const ENDED = "Your session has ended";
+      /** A case before these may have paused the loop, so whichever of the two it offers; a paused one offers Resume twice. */
+      const toggle = (page: Page) => page.getByRole("button", { name: /^(Pause|Resume)$/ }).first();
+      const signInButton = (page: Page) => banner(page).getByRole("button", { name: "Sign in", exact: true });
+      const showAgain = (page: Page) => page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
+
+      /** The loop page, signed in, its data drawn and its controls on. */
+      async function openLoop(path = LOOP): Promise<Page> {
+        const page = await openSignedIn(path);
+        await loopData(page).waitFor();
+        await banner(page).getByText(/^Live, machine seen /).waitFor();
+        await expect.poll(() => toggle(page).isEnabled()).toBe(true);
+        return page;
+      }
+
+      /** A ticket of the loop's: it comes from a read, never from the address. */
+      const loopData = (page: Page) => page.locator("main").getByText("Dashboard loop controls").first();
+
+      async function endSession(page: Page): Promise<void> {
+        await drive("end-session", {});
+        // Some read polls every 5 s; the rest is room for a loaded host.
+        await banner(page).getByText(ENDED).waitFor({ timeout: 15_000 });
+      }
+
+      async function expectStripGone(page: Page): Promise<void> {
+        await banner(page).getByText(/^Live, machine seen /).waitFor();
+        expect(await page.getByText(ENDED).count()).toBe(0);
+      }
+
+      const apiRequests = async (): Promise<number> => (await requests()).filter((request) => request.path.startsWith("/api/")).length;
+
+      /** The count of API requests once two looks in a row, half a second apart, agree. */
+      async function settledApiRequests(): Promise<number> {
+        let last = -1;
+        await expect
+          .poll(
+            async () => {
+              const before = last;
+              last = await apiRequests();
+              return last === before;
+            },
+            { interval: 500, timeout: 15_000 },
+          )
+          .toBe(true);
+        return last;
+      }
+
+      it("says so within a poll, keeps the loop's data and turns its controls off", async () => {
+        const page = await openLoop();
+        await endSession(page);
+        expect(await banner(page).getByRole("status").innerText()).toMatch(/^Your session has ended\. What you see is from .*\d\d:\d\d.*\.$/);
+        await signInButton(page).waitFor();
+        expect(await loopData(page).isVisible()).toBe(true);
+        for (const button of [toggle(page), ...["Stop…", "More stop options"].map((name) => page.getByRole("button", { name, exact: true }))]) {
+          await expect.poll(() => button.isDisabled(), { message: String(button) }).toBe(true);
+          expect(await reasonOf(page, button), String(button)).toBe("Your session has ended. Sign in first.");
+        }
+        await shot(page, "remote-session-ended.png");
+        await page.context().close();
+      });
+
+      it("goes to the login from Sign in, and comes back to the same address, its query included", async () => {
+        const path = `${LOOP}?x=1`;
+        const page = await openLoop(path);
+        await endSession(page);
+        await signInButton(page).click();
+        await expectLogin(page);
+        await signIn(page, path);
+        await loopData(page).waitFor();
+        await expectStripGone(page);
+        expect(page.url()).toBe(`${origin}${path}`);
+        await page.context().close();
+      });
+
+      it("picks up a sign-in made in another tab when it is shown again, without a reload", async () => {
+        const page = await openLoop();
+        await page.evaluate(() => void Object.assign(window, { marked: true }));
+        await endSession(page);
+
+        const other = await page.context().newPage();
+        await other.goto(`${origin}/p/preview/`);
+        await expectLogin(other);
+        await signIn(other, "/p/preview/");
+        expect(await banner(page).getByText(ENDED).count()).toBe(1);
+
+        await showAgain(page);
+        await expectStripGone(page);
+        await expect.poll(() => toggle(page).isEnabled()).toBe(true);
+        expect(await page.evaluate(() => "marked" in window)).toBe(true);
+        await page.context().close();
+      });
+
+      it("says a command the login answered was not sent, and never sends it later", async () => {
+        const page = await openLoop();
+        /** The commands the machine has applied to the loop: a stored one is applied within a second. */
+        const applied = () =>
+          page.evaluate(async () => {
+            const { loops } = (await (await fetch("/api/p/preview/controls", { cache: "no-store" })).json()) as ControlsView;
+            return loops.rafa!.commands.length;
+          });
+        const before = await applied();
+        const offered = (await toggle(page).innerText()).trim();
+
+        // Every read is held in the browser, so that the command is the first request to meet the login.
+        let release = (): void => {};
+        const released = new Promise<void>((resolve) => (release = resolve));
+        await page.route("**/api/**", async (route) => {
+          if (route.request().method() === "GET") await released;
+          await route.continue();
+        });
+        await drive("end-session", {});
+        const ended = (await requests()).length;
+        const sinceEnded = async () => (await requests()).slice(ended).filter((request) => request.path.startsWith("/api/"));
+        await toggle(page).click();
+        await page.getByText("this was not sent").waitFor();
+        expect(await sinceEnded()).toEqual([{ method: "POST", path: "/api/p/preview/control", signedIn: false }]);
+        expect(await page.getByText("Sent to the machine").count()).toBe(0);
+
+        release();
+        await page.unrouteAll({ behavior: "wait" });
+        await signInButton(page).click();
+        await expectLogin(page);
+        await signIn(page, LOOP);
+        await loopData(page).waitFor();
+        await expectStripGone(page);
+        expect((await sinceEnded()).filter((request) => request.method === "POST" && request.signedIn)).toEqual([]);
+        expect(await page.getByText("Sent to the machine").count()).toBe(0);
+        await expect.poll(() => toggle(page).isEnabled()).toBe(true);
+        expect((await toggle(page).innerText()).trim()).toBe(offered);
+
+        // One sent now is applied after any stored before it, so one more in all says the refused one never was.
+        await toggle(page).click();
+        await expect.poll(applied, { timeout: 15_000 }).toBeGreaterThan(before);
+        expect(await applied()).toBe(before + 1);
+        await page.context().close();
+      });
+
+      it("asks for nothing while signed out, but for one check each time it is shown", async () => {
+        const page = await openLoop();
+        await endSession(page);
+        const quiet = await settledApiRequests();
+        // An absence has no event to wait for: longer than the shortest poll, 5 s.
+        await page.waitForTimeout(7_000);
+        expect(await apiRequests()).toBe(quiet);
+
+        for (let shown = 1; shown <= 3; shown += 1) {
+          await showAgain(page);
+          await expect.poll(apiRequests).toBeGreaterThanOrEqual(quiet + shown);
+          expect(await settledApiRequests()).toBe(quiet + shown);
+        }
+        expect(await banner(page).getByText(ENDED).count()).toBe(1);
+        await page.context().close();
+      });
+
+      it("calls a network that fails a failed read, never an ended session", async () => {
+        const page = await openLoop();
+        /** Leave the tab and come back: the reads catch up only when it was really hidden, which a headless tab never is. */
+        const leaveAndReturn = () =>
+          page.evaluate(() => {
+            for (const state of ["hidden", "visible"]) {
+              Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+              document.dispatchEvent(new Event("visibilitychange"));
+            }
+          });
+        const unavailable = page.getByText(/^Unavailable: |^The machine's status could not be read: /);
+        await page.context().setOffline(true);
+        // The version wait already held outlives going offline, and with it open the
+        // header's read is a minute apart. Coming back makes every polling read go at once.
+        await leaveAndReturn();
+        await unavailable.first().waitFor({ timeout: 15_000 });
+        expect(await page.getByText(ENDED).count()).toBe(0);
+
+        await page.context().setOffline(false);
+        await leaveAndReturn();
+        await expect.poll(() => unavailable.count(), { timeout: 15_000 }).toBe(0);
+        await expectStripGone(page);
+        await page.context().close();
+      });
     });
   });
 });

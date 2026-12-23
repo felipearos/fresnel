@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { schemaMismatch, type BridgeStatusView, type RelayedCommandView } from "../contracts";
 import { bridgeView } from "../remote/handler";
-import { bridgeBanner, controlLock, relayAnswer, settleRelay, snapshotAtOf, snapshotProblemOf, snapshotStamp } from "./remote-model";
+import { bridgeBanner, controlLock, relayAnswer, sessionEndedText, settleRelay, snapshotAtOf, snapshotProblemOf, snapshotStamp } from "./remote-model";
 
 const NOW = Date.parse("2026-10-09T21:05:00.000Z");
 /** Wall-clock time, pinned so the sentences do not depend on the host's locale. */
@@ -97,6 +97,25 @@ describe("the bridge banner", () => {
 
   it("never shows a negative age when the clocks disagree", () => {
     expect(banner(bridge({ lastSeenAt: "2026-10-09T21:05:04.000Z" }))[0]!.text).toBe("Live, machine seen 0 s ago");
+  });
+});
+
+describe("the ended session's line", () => {
+  const readAt = new Date("2026-10-09T21:05:00.000Z");
+  const text = (over: Partial<Parameters<typeof sessionEndedText>[0]> = {}) => sessionEndedText({ readAt, bridge: bridge(), time, ...over });
+
+  it("says when what the page shows was last read", () => {
+    expect(text()).toBe("Your session has ended. What you see is from 21:05.");
+    expect(text({ bridge: null })).toBe("Your session has ended. What you see is from 21:05.");
+  });
+
+  it("names no time when nothing was ever read", () => {
+    expect(text({ readAt: null })).toBe("Your session has ended.");
+  });
+
+  it("goes by when the machine was last seen, if it was already offline", () => {
+    expect(text({ bridge: bridge({ live: false, lastSeenAt: "2026-10-09T18:30:00.000Z" }) })).toBe("Your session has ended. What you see is from 18:30.");
+    expect(text({ bridge: bridge({ live: false, lastSeenAt: null }) })).toContain("21:05");
   });
 });
 
