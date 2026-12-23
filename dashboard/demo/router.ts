@@ -72,6 +72,7 @@ import { foldCiHealth } from "../ci-health-fold";
 import {
   ControlRouteError,
   json,
+  parsePushDevice,
   readBody,
 } from "../command-requests";
 import {
@@ -242,6 +243,18 @@ function commandsOf(value: unknown): DemoCommand[] {
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
+/** The stored choice, judged by the parser that let it in, or null when it is not one. */
+function pushChooseOf(at: number, { device, kinds, projects }: Record<string, unknown>): DemoEdit | null {
+  try {
+    const asked = parsePushDevice({ action: "choose", device, kinds, projects });
+    if (asked.action !== "choose") return null;
+    const { action: _action, ...patch } = asked;
+    return { kind: "push-choose", at, ...patch };
+  } catch {
+    return null;
+  }
+}
+
 /** The stored edit, or null when it is not one: as `commandOf`, a field of the wrong type never reaches the world. */
 function editOf(value: unknown): DemoEdit | null {
   if (typeof value !== "object" || value === null) return null;
@@ -249,6 +262,7 @@ function editOf(value: unknown): DemoEdit | null {
   if (typeof at !== "number" || !Number.isFinite(at) || at < 0) return null;
   // The push devices are the host's, so their edits are judged before a project is asked for.
   if (kind === "push-rename") return isText(device) && isText(name) ? { kind, at, device, name } : null;
+  if (kind === "push-choose") return pushChooseOf(at, value as Record<string, unknown>);
   if (kind === "push-remove") return isText(device) ? { kind, at, device } : null;
   if (!isText(project)) return null;
   switch (kind) {

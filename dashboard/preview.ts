@@ -99,6 +99,7 @@ import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import { canonicalTimeZone } from "./host-settings";
 import { RALPH_HOME } from "../loop/paths";
 import { ControlRouteError, invalid, parseHostSettingsRequest, parseProjectEdit, parsePushDevice, readBody, type DispatchRequest } from "./command-requests";
+import { DEFAULT_PUSH_CHOICES, PUSH_KINDS, patchPushChoices, pushPatchProblem } from "./push-kinds";
 import { dispatchRoute, type RouteRefusal, type RouteRequest } from "./route-table";
 import { COMPOSED, notPreviewed, previewWorld, type PreviewDecisions } from "./preview-decisions";
 import { createSnapshotHub, streamResponse, type SnapshotHub } from "./snapshot-stream";
@@ -2010,7 +2011,7 @@ function cannedPushDevices(nowMs: number): PushDeviceView[] {
   const ago = (hours: number): string => new Date(nowMs - hours * 3_600_000).toISOString();
   const origin = "https://dashboard.example.test";
   return [
-    { id: "5d1e80a7c3f24b96", name: "Pixel phone", origin, addedAt: ago(240), updatedAt: ago(240), last: { at: ago(1), ok: true, why: null } },
+    { id: "5d1e80a7c3f24b96", name: "Pixel phone", origin, addedAt: ago(240), updatedAt: ago(240), last: { at: ago(1), ok: true, why: null }, choices: DEFAULT_PUSH_CHOICES },
     {
       id: "e46b09f2d8a7135c",
       name: "Work desktop",
@@ -2018,6 +2019,7 @@ function cannedPushDevices(nowMs: number): PushDeviceView[] {
       addedAt: ago(72),
       updatedAt: ago(72),
       last: { at: ago(1), ok: false, why: "the push service did not answer within 8 s" },
+      choices: DEFAULT_PUSH_CHOICES,
     },
   ];
 }
@@ -2032,6 +2034,7 @@ export function createPreviewRouter(
   let hostSettings: HostSettingsView = { version: 1, timeZone: null };
   // The push devices, held in memory for the same reason.
   let pushDevices = cannedPushDevices(Date.now());
+  const pushProjects = WORLDS.map((world) => world.project.id);
   const pushAlerts = (): PushAlertsView => ({ on: pushDevices.length > 0, why: null });
   // Asked as the project's scoped path on loopback: the page may be opened on
   // a Tailscale address the composed server's Host check does not know, and
@@ -2101,7 +2104,9 @@ export function createPreviewRouter(
       }
     },
     // Held in memory too: nothing is sent, and a registration's address and keys are dropped once parsed.
-    "GET /api/push": () => ({ body: { publicKey: PUSH_PUBLIC_KEY, keyProblem: null, alerts: pushAlerts(), devices: pushDevices, malformed: [] } }),
+    "GET /api/push": () => ({
+      body: { publicKey: PUSH_PUBLIC_KEY, keyProblem: null, alerts: pushAlerts(), kinds: [...PUSH_KINDS], projects: pushProjects, devices: pushDevices, malformed: [] },
+    }),
     "POST /api/push/devices": async ({ context }) => {
       try {
         const asked = parsePushDevice(await readBody(context.request));
@@ -2116,7 +2121,7 @@ export function createPreviewRouter(
               pushDevices = pushDevices.map((device) => (device.id === id ? { ...device, name, origin, updatedAt: at } : device));
               return { body: { action: "register", device: id, created: false, alerts: pushAlerts() } };
             }
-            pushDevices = [...pushDevices, { id, name, origin, addedAt: at, updatedAt: at, last: null }];
+            pushDevices = [...pushDevices, { id, name, origin, addedAt: at, updatedAt: at, last: null, choices: DEFAULT_PUSH_CHOICES }];
             return { body: { action: "register", device: id, created: true, alerts: pushAlerts() } };
           }
           case "rename": {
@@ -2124,6 +2129,16 @@ export function createPreviewRouter(
             if (!pushDevices.some((device) => device.id === id)) return { status: 409, error: "PushRefused", message: `there is no device ${id}` };
             pushDevices = pushDevices.map((device) => (device.id === id ? { ...device, name: asked.name.trim(), updatedAt: at } : device));
             return { body: { action: "rename", device: id } };
+          }
+          case "choose": {
+            const { device: id } = asked;
+            const device = pushDevices.find((entry) => entry.id === id);
+            const problem = pushPatchProblem(asked, pushProjects);
+            if (problem !== null) return { status: 409, error: "PushRefused", message: problem };
+            if (device === undefined) return { status: 409, error: "PushRefused", message: `there is no device ${id}` };
+            const choices = patchPushChoices(device.choices, asked);
+            pushDevices = pushDevices.map((entry) => (entry.id === id ? { ...entry, choices, updatedAt: at } : entry));
+            return { body: { action: "choose", device: id, choices } };
           }
           case "remove": {
             const { device: id } = asked;

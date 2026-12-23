@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import type { Shell } from "./build";
 import { COMMAND_PARSERS, ControlRouteError, parseJsonBody } from "./command-requests";
 import type { ControlsView, Dashboard, ProjectsHealthView, ProjectsView, PushView } from "./contracts";
+import { PUSH_KINDS } from "./push-kinds";
 import { createPreviewRouter } from "./preview";
 import { decisionKind, type NotPreviewed } from "./preview-decisions";
 import { ROUTE_TABLE, routeIdOf, type RouteId, type RouteRow } from "./route-table";
@@ -530,6 +531,31 @@ describe("the preview's push devices", () => {
       body: { error: "PushRefused", message: `there is no device ${phone!.id}` },
     });
     expect((await act({ action: "remove", device: desktop!.id })).body).toMatchObject({ removed: true, alerts: { on: false } });
+  });
+
+  it("changes what a device is sent, a patch at a time, and refuses what the host would", async () => {
+    const { view, act } = devices();
+    const before = await view();
+    expect(before.kinds).toEqual(PUSH_KINDS);
+    const { id: device, choices } = before.devices[0]!;
+    expect(choices).toEqual({ kinds: {}, projects: null });
+    const project = before.projects![0]!;
+    // `ci-incident` is on by default, so asking for it is no difference to keep.
+    expect(await act({ action: "choose", device, kinds: { "pr-merged": true, "ci-incident": true } })).toEqual({
+      status: 200,
+      body: { action: "choose", device, choices: { kinds: { "pr-merged": true }, projects: null } },
+    });
+    await act({ action: "choose", device, projects: [project] });
+    const chosen = (await view()).devices;
+    expect(chosen.map((entry) => entry.choices)).toEqual([{ kinds: { "pr-merged": true }, projects: [project] }, { kinds: {}, projects: null }]);
+    for (const [body, message] of [
+      [{ device, kinds: { "no-such-kind": true } }, "'kinds' names a kind of alert that does not exist"],
+      [{ device, projects: ["acme-gone"] }, "'projects' names a project this host does not have"],
+      [{ device: "0123456789abcdef", projects: null }, "there is no device 0123456789abcdef"],
+    ] as const) {
+      expect(await act({ action: "choose", ...body })).toEqual({ status: 409, body: { error: "PushRefused", message } });
+    }
+    expect((await view()).devices).toEqual(chosen);
   });
 
   it("refuses a malformed body as the server does", async () => {

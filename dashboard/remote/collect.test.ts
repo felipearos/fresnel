@@ -188,7 +188,7 @@ function machine(over: { usage?: () => Promise<unknown>; clock?: () => number; e
       agents: createAgentsAdapter({ cliDir: HARNESS, root: registered.path, project: registered.id, workspaces: f.root, bunPath: "bun", exec: failing }),
     }),
     hostSettingsEnv: { XDG_CONFIG_HOME: join(f.root, "xdg") },
-    push: { view: async () => ({ ok: true, value: { publicKey: null, keyProblem: null, alerts: { on: false, why: null }, devices: [], malformed: [] } }), act: async () => ({ ok: false, refused: true, message: "not in this fixture" }) },
+    push: { view: async () => ({ ok: true, value: { publicKey: null, keyProblem: null, alerts: { on: false, why: null }, kinds: [], projects: [], devices: [], malformed: [] } }), act: async () => ({ ok: false, refused: true, message: "not in this fixture" }) },
   });
   const fetchLocal = (url: string) => handler(new Request(url));
   return {

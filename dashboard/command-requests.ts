@@ -905,9 +905,15 @@ export function parseHostSettingsRequest(body: unknown): HostSettingsRequest {
   return { timeZone };
 }
 
-const PUSH_ACTIONS = ["register", "rename", "remove", "test"] as const;
+const PUSH_ACTIONS = ["register", "rename", "choose", "remove", "test"] as const;
 /** A push device's id, as `push/store.ts` makes it: it becomes a CLI argument, so nothing else passes. */
 export const PUSH_DEVICE_ID_SHAPE = /^[0-9a-f]{16}$/;
+/** A kind of alert's id. Whether there is such a kind is `push.ts`'s to say. */
+const PUSH_KIND_SHAPE = /^[a-z][a-z-]{0,63}$/;
+const PUSH_KINDS_MAX = 100;
+/** The harness's `PROJECT_ID` (`loop/project-id.ts`), restated since this file imports only the contracts; `push-adapter.test.ts` pins it. */
+export const PUSH_PROJECT_SHAPE = /^[a-z0-9][a-z0-9._-]*$/;
+const PUSH_PROJECTS_MAX = 200;
 /**
  * The push services the host sends to. Copied from `push/store.ts`, which has
  * the last word, because the dashboard never imports ralph TypeScript;
@@ -966,6 +972,26 @@ export function parsePushDevice(raw: unknown): PushDeviceRequest {
     case "rename":
       only(fields, ["device", "name"], "a rename");
       return { action, device: device(), name: text(fields, "name") };
+    case "choose": {
+      only(fields, ["device", "kinds", "projects"], "a choose");
+      const { kinds, projects } = fields;
+      const request: Extract<PushDeviceRequest, { action: "choose" }> = { action, device: device() };
+      if (kinds === undefined && projects === undefined) throw invalid("a choose needs 'kinds' or 'projects'");
+      if (kinds !== undefined) {
+        const entries = isObject(kinds) ? Object.entries(kinds) : null;
+        if (entries === null || entries.length > PUSH_KINDS_MAX || !entries.every(([kind, on]) => PUSH_KIND_SHAPE.test(kind) && typeof on === "boolean")) {
+          throw invalid(`'kinds' must be an object of at most ${PUSH_KINDS_MAX} alert kinds, each true or false`);
+        }
+        request.kinds = kinds as Record<string, boolean>;
+      }
+      if (projects !== undefined) {
+        const ids = (value: unknown): value is string[] =>
+          Array.isArray(value) && value.length > 0 && value.length <= PUSH_PROJECTS_MAX && value.every((id) => typeof id === "string" && PUSH_PROJECT_SHAPE.test(id));
+        if (projects !== null && !ids(projects)) throw invalid(`'projects' must be a list of 1 to ${PUSH_PROJECTS_MAX} project ids, or null for all of them`);
+        request.projects = projects;
+      }
+      return request;
+    }
     case "remove":
       only(fields, ["device"], "a remove");
       return { action, device: device() };

@@ -6,7 +6,9 @@
  */
 import { describe, expect, it } from "vitest";
 import type { PushView } from "../contracts";
+import { PUSH_KINDS } from "../push-kinds";
 import { createDemoRouter, DEMO_MAX_EDITS, DEMO_RESET_PATH, type DemoStore } from "./router";
+import { DEMO_PROJECT_IDS } from "./world";
 
 const BASE = "http://demo.local";
 const T0 = Date.UTC(2027, 0, 15, 8, 0, 0);
@@ -101,6 +103,59 @@ describe("the demo's push devices", () => {
     expect((await reloaded.view()).devices.map(({ name }) => name)).toEqual(["Pixel phone", "Work desktop", "iPhone"]);
   });
 
+  it("shows a device on the defaults and one that is not, with every kind and the demo's own projects", async () => {
+    const { devices, kinds, projects } = await visit().view();
+    expect(kinds).toEqual(PUSH_KINDS);
+    expect(projects).toEqual(DEMO_PROJECT_IDS);
+    expect(devices.map(({ choices }) => choices)).toEqual([
+      { kinds: {}, projects: null },
+      { kinds: { "ci-incident": false, "pr-merged": true }, projects: [DEMO_PROJECT_IDS[0]] },
+      { kinds: {}, projects: null },
+    ]);
+  });
+
+  it("keeps a choice's patches in order over a reload, until Reset", async () => {
+    const store = memoryStore();
+    const { view, act, step } = visit(store);
+    const before = await view();
+    const { id: device } = before.devices[1]!;
+    const [first, second] = DEMO_PROJECT_IDS as [string, string];
+    step(MINUTE);
+    // Each names one part, so the other must stand as the one before left it.
+    for (const [patch, choices] of [
+      [{ projects: [second] }, { kinds: { "ci-incident": false, "pr-merged": true }, projects: [second] }],
+      [{ kinds: { "ci-incident": true, "rate-limit": true } }, { kinds: { "pr-merged": true, "rate-limit": true }, projects: [second] }],
+      [{ projects: null }, { kinds: { "pr-merged": true, "rate-limit": true }, projects: null }],
+      [{ kinds: { "pr-merged": false }, projects: [first, second] }, { kinds: { "rate-limit": true }, projects: [first, second] }],
+    ] as const) {
+      expect(await act({ action: "choose", device, ...patch })).toEqual({ status: 200, body: { action: "choose", device, choices } });
+      expect((await view()).devices[1]).toMatchObject({ choices, updatedAt: new Date(T0 + MINUTE).toISOString() });
+    }
+
+    const after = await view();
+    const reloaded = visit(store);
+    reloaded.step(MINUTE);
+    expect(await reloaded.view()).toEqual(after);
+    await reloaded.reset();
+    expect((await reloaded.view()).devices.map(({ choices }) => choices)).toEqual(before.devices.map(({ choices }) => choices));
+  });
+
+  it("refuses a choice as the host does, and records nothing of it", async () => {
+    const { view, act } = visit();
+    const { devices, malformed } = await view();
+    const { id: device } = devices[0]!;
+    for (const [body, message] of [
+      [{ device, kinds: { "no-such-kind": true } }, "'kinds' names a kind of alert that does not exist"],
+      [{ device, projects: ["acme-gone"] }, "'projects' names a project this host does not have"],
+      [{ device: UNKNOWN, projects: null }, `there is no device ${UNKNOWN}`],
+      [{ device: malformed[0]!.id, projects: null }, `device ${malformed[0]!.id} cannot be changed: ${malformed[0]!.why}`],
+    ] as const) {
+      expect(await act({ action: "choose", ...body })).toEqual({ status: 409, body: { error: "PushRefused", message } });
+    }
+    expect((await act({ action: "choose", device, projects: [] })).status).toBe(400);
+    expect((await view()).devices).toEqual(devices);
+  });
+
   it("removes the entry that cannot be used, and turns the alerts off with the last one", async () => {
     const { view, act } = visit();
     const { devices, malformed } = await view();
@@ -143,9 +198,21 @@ describe("the demo's push devices", () => {
   it("drops a stored edit of the wrong shape, and refuses one more in a full log", async () => {
     const phone = (await visit().view()).devices[0]!;
     const stored = (edits: unknown[]): DemoStore => memoryStore(JSON.stringify({ seed: 1, origin: T0, commands: [], edits }));
-    const damaged = visit(stored([{ kind: "push-rename", at: 0, device: phone.id, name: 7 }, { kind: "push-remove", at: 0 }]));
+    const choose = { kind: "push-choose", at: 0, device: phone.id };
+    const damaged = visit(
+      stored([
+        { kind: "push-rename", at: 0, device: phone.id, name: 7 },
+        { kind: "push-remove", at: 0 },
+        choose,
+        { ...choose, kinds: { "pr-merged": "yes" } },
+        { ...choose, kinds: { "pr-merged": true }, projects: "all" },
+        { ...choose, projects: [7] },
+        { ...choose, kinds: { "rate-limit": true } },
+      ]),
+    );
     expect((await damaged.view()).devices).toHaveLength(3);
-    expect((await damaged.view()).devices[0]!.name).toBe("Pixel phone");
+    // Only the well-formed choice is replayed.
+    expect((await damaged.view()).devices[0]).toMatchObject({ name: "Pixel phone", choices: { kinds: { "rate-limit": true }, projects: null } });
 
     const full = visit(stored(Array.from({ length: DEMO_MAX_EDITS }, () => ({ kind: "push-rename", at: 0, device: phone.id, name: "Phone" }))));
     expect(await full.act({ action: "remove", device: phone.id })).toMatchObject({ status: 409, body: { error: "DemoLogFull" } });

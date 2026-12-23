@@ -20,7 +20,7 @@ import {
 const FINE: Surface = { demo: false, secure: true, ios: false, standalone: false, supported: true, installable: true, permission: "default" };
 const KEYED = { publicKey: "BAEC", keyProblem: null };
 const KEYLESS = { publicKey: null, keyProblem: "vapid.json has mode 644" };
-const device = (id: string): PushDeviceView => ({ id, name: "Phone", origin: "https://dashboard.example.test", addedAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z", last: null });
+const device = (id: string): PushDeviceView => ({ id, name: "Phone", origin: "https://dashboard.example.test", addedAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z", last: null, choices: { kinds: {}, projects: null } });
 
 describe("why alerts cannot be turned on", () => {
   // Each row breaks one more thing than the row under it, so the first reason must win.

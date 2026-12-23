@@ -124,11 +124,13 @@ export type DemoEdit =
    */
   | { kind: "lineup"; at: number; project: string; view: Record<string, unknown> }
   /**
-   * The operator renamed or removed a push device (#871). The devices are the
+   * The operator renamed, set or removed a push device (#871, #873). The devices are the
    * host's, so these name no project: the world ignores them, and `push.ts`
-   * replays them over its seeded devices.
+   * replays them over its seeded devices. A `push-choose` holds the patch as
+   * it was asked: a part it did not name is absent, not a copy of what stood.
    */
   | { kind: "push-rename"; at: number; device: string; name: string }
+  | { kind: "push-choose"; at: number; device: string; kinds?: Record<string, boolean>; projects?: string[] | null }
   | { kind: "push-remove"; at: number; device: string };
 
 export interface DemoProjectFacts {

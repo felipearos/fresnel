@@ -4987,6 +4987,21 @@ export interface PushAlertsView {
   why: string | null;
 }
 
+/** Which alerts one push device is sent (#873). */
+export interface PushChoices {
+  /** Only the kinds that differ from their default, so a kind added later follows its own. */
+  kinds: Record<string, boolean>;
+  /** Null for every project, new ones included. Empty when the ones it chose have all left the host. */
+  projects: string[] | null;
+}
+
+/** One kind of alert, as the host's catalogue has it; `on` is whether a device that has not chosen gets it. */
+export interface PushKindView {
+  id: string;
+  name: string;
+  on: boolean;
+}
+
 /** One phone or desktop the host sends pushes to. Its address and keys are secrets and never leave `push/`. */
 export interface PushDeviceView {
   /** The first 16 hex digits of its endpoint's SHA-256, so a page can tell which row is itself. */
@@ -4998,14 +5013,24 @@ export interface PushDeviceView {
   updatedAt: string;
   /** The last send to it, or null when there was none; `why` is why it failed. */
   last: { at: string; ok: boolean; why: string | null } | null;
+  /** Absent from a hosted snapshot an older bridge wrote, whatever the type says; the page allows for it. */
+  choices: PushChoices;
 }
 
-/** `GET /api/push`: the host's push devices, as `push/push.ts view` prints them (#871). */
+/**
+ * `GET /api/push`: the host's push devices, as `push/push.ts view` prints them
+ * (#871). A hosted snapshot written by a bridge from before #873 lacks
+ * `kinds`, `projects` and each device's `choices`.
+ */
 export interface PushView {
   /** What a browser subscribes with; null when the host's keys cannot be used, and `keyProblem` says why. */
   publicKey: string | null;
   keyProblem: string | null;
   alerts: PushAlertsView;
+  /** Every kind of alert a device can choose. */
+  kinds: PushKindView[];
+  /** The ids of the host's projects; null when its list cannot be read, and then no project can be chosen. */
+  projects: string[] | null;
   /** Oldest first. */
   devices: PushDeviceView[];
   /** Device files that hold no usable device, which can still be removed. */
@@ -5023,11 +5048,12 @@ export interface PushRegistration {
 /**
  * `POST /api/push/devices`: one change to the host's push devices. The device
  * is named by `device` and not `id`, which the relay stamps with the
- * command's own id.
+ * command's own id. A `choose` is a patch: what it does not name stays.
  */
 export type PushDeviceRequest =
   | ({ action: "register" } & PushRegistration)
   | { action: "rename"; device: string; name: string }
+  | { action: "choose"; device: string; kinds?: Record<string, boolean>; projects?: string[] | null }
   | { action: "remove"; device: string }
   | { action: "test" };
 
@@ -5042,6 +5068,7 @@ export interface PushOutcomeView {
 export type PushDeviceResult =
   | { action: "register"; device: string; created: boolean; alerts: PushAlertsView }
   | { action: "rename"; device: string }
+  | { action: "choose"; device: string; choices: PushChoices }
   | { action: "remove"; device: string; removed: boolean; alerts: PushAlertsView }
   | { action: "test"; sent: PushOutcomeView[]; skipped: { id: string; why: string }[] };
 
