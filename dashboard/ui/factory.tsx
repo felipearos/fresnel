@@ -20,7 +20,7 @@ import { TriangleAlert } from "lucide-react";
 
 import type { DashboardLoop, ProjectView } from "../contracts";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import {
   type AgentCell,
@@ -56,6 +56,7 @@ import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
 import { projectMarks } from "./project-rail-model";
 import { FLOOR_POLL_MS } from "./reads";
+import { TabStrip } from "./tab-strip";
 import { Tip, TipCard } from "./tip";
 import { useDashboards, useFloorFrontiers } from "./use-reads";
 
@@ -322,7 +323,7 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
 
   return (
     <FloorContext.Provider value={look}>
-      <section className="space-y-4">
+      <section data-thumb data-thumb-links className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <h2 className="text-sm font-medium">All projects</h2>
@@ -355,13 +356,13 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
         )}
         {loaded ? <Counts reads={reads} nowMs={nowMs} onInbox={() => choose("inbox")} /> : <CountsLoading />}
         <Tabs value={view} onValueChange={choose} className="gap-4">
-          <TabsList variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="View the factory">
+          <TabStrip chosen={view} aria-label="View the factory">
             {VIEWS.map(([id, title]) => (
               <TabsTrigger key={id} value={id} className="h-7 flex-none px-2.5">
                 {title}
               </TabsTrigger>
             ))}
-          </TabsList>
+          </TabStrip>
           <TabsContent value="overview">
             {loaded ? <Overview reads={reads} nowMs={nowMs} /> : <OverviewLoading ids={projectIds} />}
           </TabsContent>

@@ -224,7 +224,7 @@ function QuietAgents({ agents }: { agents: readonly AgentLine[] }) {
   return (
     <div className="space-y-1.5">
       {states.map((state) => (
-        <div key={state} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div key={state} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 max-md:gap-y-0">
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <AgentDot state={state} />
             {AGENT_WORD[state]}
@@ -259,11 +259,11 @@ function Panel({
 }) {
   return (
     <Collapsible defaultOpen={open} className="group/panel rounded-xl border">
-      <CollapsibleTrigger className="flex w-full cursor-pointer items-baseline gap-3 px-4 py-3 text-left select-none">
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-baseline gap-3 px-4 py-3 text-left select-none max-md:flex-wrap max-md:gap-y-1">
         {mark && <span className="self-center">{mark}</span>}
         <span className="shrink-0 text-sm font-medium">{title}</span>
         <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
-        {detail && <span className="truncate text-xs text-muted-foreground">{detail}</span>}
+        {detail && <span className="truncate text-xs text-muted-foreground max-md:order-last max-md:basis-full max-md:whitespace-normal">{detail}</span>}
         <span className="ml-auto text-xs text-muted-foreground group-data-[state=open]/panel:hidden">show</span>
         <span className="ml-auto hidden text-xs text-muted-foreground group-data-[state=open]/panel:inline">hide</span>
       </CollapsibleTrigger>
@@ -324,11 +324,14 @@ export function CountsLoading() {
 
 /* ---------------------------------------------------------------- needs you */
 
+/** A row's long text on a phone: a line of its own under the rest, in full, where a wide screen cuts it. */
+const PHONE_OWN_LINE = "max-md:order-last max-md:basis-full max-md:break-words max-md:whitespace-normal";
+
 /** A blocked agent: who, on what, why and for how long, opening its loop page. */
 function BlockedLine({ item, nowMs }: { item: AttentionItem; nowMs: number }) {
   const when = age(item.at, nowMs);
   return (
-    <li className="flex items-center gap-2 text-sm">
+    <li className="flex items-center gap-2 text-sm max-md:flex-wrap">
       {/* As wide as an ask's chevron, so the two kinds of line start their words together. */}
       <span className="flex w-3.5 shrink-0 justify-center">
         <AgentDot state={item.state} />
@@ -337,12 +340,12 @@ function BlockedLine({ item, nowMs }: { item: AttentionItem; nowMs: number }) {
         <AgentFace project={item.project} loop={item.loop} className="size-4" />
         {item.loop}
       </InAppLink>
-      <span className="min-w-0 flex-1 truncate text-muted-foreground">
+      <span className={cn("min-w-0 flex-1 truncate text-muted-foreground", PHONE_OWN_LINE)}>
         {item.issue !== null && <span className="font-mono text-xs">#{item.issue} </span>}
         {item.title && <span className="text-foreground">{item.title} · </span>}
         {item.why}
       </span>
-      {when && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{when}</span>}
+      {when && <span className="shrink-0 text-xs text-muted-foreground tabular-nums max-md:ml-auto">{when}</span>}
       <Button asChild variant="outline" size="xs">
         <InAppLink href={item.href}>Open</InAppLink>
       </Button>
@@ -356,10 +359,10 @@ function AskLine({ ask }: { ask: TicketAsk }) {
     <li>
       <Collapsible className="group/ask">
         <div className="flex items-center gap-2 text-sm">
-          <CollapsibleTrigger className="group/trigger flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left">
+          <CollapsibleTrigger className="group/trigger flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left max-md:min-h-8">
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/ask:rotate-90" />
             <span className="shrink-0 font-medium tabular-nums">{plural(ask.tickets.length, "ticket")}</span>
-            <span className="truncate text-muted-foreground group-hover/trigger:text-foreground">{ask.why}</span>
+            <span className="truncate text-muted-foreground group-hover/trigger:text-foreground max-md:whitespace-normal">{ask.why}</span>
           </CollapsibleTrigger>
           <Button asChild variant="outline" size="xs">
             <InAppLink href={ask.href}>Backlog</InAppLink>
@@ -368,7 +371,7 @@ function AskLine({ ask }: { ask: TicketAsk }) {
         <CollapsibleContent>
           <ul className="space-y-1 pt-1.5 pb-1 pl-5.5 text-sm">
             {ask.tickets.map((ticket) => (
-              <li key={ticket.number} className="truncate">
+              <li key={ticket.number} className="truncate max-md:whitespace-normal">
                 {ticket.url ? (
                   <a href={ticket.url} target="_blank" rel="noreferrer" className="font-mono text-xs text-muted-foreground hover:underline">
                     #{ticket.number}
@@ -471,6 +474,9 @@ function DoingBadge({ agent, nowMs }: { agent: AgentLine; nowMs: number }) {
   );
 }
 
+/** A busy agent's ticket on a phone: under the agent and its badge, in full. */
+const PHONE_CARD_TITLE = "max-md:order-last max-md:col-span-2 max-md:break-words max-md:whitespace-normal";
+
 function ProjectCard({ project, nowMs }: { project: ProjectSummary; nowMs: number }) {
   const busy = project.agents.filter((agent) => !isQuiet(agent));
   const quiet = project.agents.filter(isQuiet);
@@ -503,18 +509,18 @@ function ProjectCard({ project, nowMs }: { project: ProjectSummary; nowMs: numbe
           {busy.length > 0 && (
             <ul className="space-y-2">
               {busy.map((agent) => (
-                <li key={agent.key} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 text-sm">
+                <li key={agent.key} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 text-sm max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-0">
                   <InAppLink href={agent.href} className="inline-flex items-center gap-1.5 font-medium hover:underline">
                     <AgentFace project={agent.project} loop={agent.loop} />
                     {agent.loop}
                   </InAppLink>
                   <Tip content={<AgentCard agent={agent} />} card>
                     {agent.issueUrl ? (
-                      <a href={agent.issueUrl} target="_blank" rel="noreferrer" className="truncate text-muted-foreground hover:underline">
+                      <a href={agent.issueUrl} target="_blank" rel="noreferrer" className={cn("truncate text-muted-foreground hover:underline", PHONE_CARD_TITLE)}>
                         <span className="font-mono text-xs">#{agent.issue}</span> {agent.title}
                       </a>
                     ) : (
-                      <span className="truncate text-muted-foreground">{agent.title ?? ""}</span>
+                      <span className={cn("truncate text-muted-foreground", PHONE_CARD_TITLE)}>{agent.title ?? ""}</span>
                     )}
                   </Tip>
                   <DoingBadge agent={agent} nowMs={nowMs} />
@@ -543,11 +549,11 @@ function Dormant({ projects, children }: { projects: readonly ProjectSummary[]; 
       {children ?? (
         <ul className="divide-y">
           {projects.map((project) => (
-            <li key={project.id} className="flex items-center gap-4 px-4 py-2">
-              <span className="w-56 min-w-0 shrink-0">
+            <li key={project.id} className="flex items-center gap-4 px-4 py-2 max-md:flex-wrap max-md:gap-y-0">
+              <span className="w-56 min-w-0 shrink-0 max-md:w-auto max-md:flex-1">
                 <ProjectName id={project.id} />
               </span>
-              <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 max-md:order-last max-md:basis-full">
                 {project.agents.length === 0 ? (
                   <span className="text-xs text-muted-foreground">No agents</span>
                 ) : (
@@ -603,21 +609,21 @@ const GROUP_STATE: Record<Exclude<AttentionGroup, "needs-you">, AgentState> = {
 function AgentRow({ item, nowMs }: { item: AttentionItem; nowMs: number }) {
   const when = age(item.at, nowMs);
   return (
-    <li className="flex items-center gap-4 px-4 py-2 text-sm">
-      <InAppLink href={item.href} className="inline-flex w-24 shrink-0 items-center gap-1.5 font-medium hover:underline">
+    <li className="flex items-center gap-4 px-4 py-2 text-sm max-md:flex-wrap max-md:gap-x-2 max-md:gap-y-0">
+      <InAppLink href={item.href} className="inline-flex w-24 shrink-0 items-center gap-1.5 font-medium hover:underline max-md:w-20">
         <AgentFace project={item.project} loop={item.loop} className={cn(item.state === "down" && "opacity-50 grayscale")} />
         <span className="truncate">{item.loop}</span>
       </InAppLink>
       {/* Never hidden: two projects can each run a loop of the same name. */}
-      <span className="min-w-0 shrink-0 sm:w-56">
-        <ProjectName id={item.project} quiet compact />
+      <span className="min-w-0 shrink-0 max-md:flex-1 md:w-56">
+        <ProjectName id={item.project} quiet />
       </span>
-      <span className="min-w-0 flex-1 truncate text-muted-foreground">
+      <span className={cn("min-w-0 flex-1 truncate text-muted-foreground", PHONE_OWN_LINE)}>
         {item.issue !== null && <span className="font-mono text-xs">#{item.issue} </span>}
         {item.title && <span className="text-foreground">{item.title} · </span>}
         {item.why}
       </span>
-      {when && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{when}</span>}
+      {when && <span className="shrink-0 text-xs text-muted-foreground tabular-nums max-md:ml-auto">{when}</span>}
       <AgentDot state={item.state} />
     </li>
   );
@@ -710,7 +716,7 @@ function MatrixRows({ projects, roles }: { projects: readonly ProjectSummary[]; 
               {agents.length === 0 ? (
                 <span className="text-muted-foreground/50">—</span>
               ) : (
-                <div className="flex flex-wrap gap-x-3 gap-y-1.5 py-0.5">
+                <div className="flex flex-wrap gap-x-3 gap-y-1.5 py-0.5 max-md:gap-y-0">
                   {agents.map((agent) => (
                     <AgentChip key={agent.key} agent={agent} />
                   ))}
@@ -808,6 +814,22 @@ const PR_DOT: Record<PullState, string> = {
 
 /** How many chips a column shows before it says "+n". */
 const COLUMN_LIMIT = 6;
+
+/**
+ * The pipeline's table on a phone, where five columns do not fit: the stage
+ * figures sit two by two on top, and each project is a block with its stages
+ * under each other, every one under its own name.
+ */
+const STACK = {
+  table: "max-md:block",
+  heads: "max-md:grid max-md:grid-cols-2 max-md:px-2",
+  projectHead: "max-md:hidden",
+  head: "max-md:flex max-md:items-center",
+  row: "max-md:block max-md:py-1.5",
+  project: "max-md:block max-md:py-1.5",
+  cell: "max-md:block max-md:px-4 max-md:py-1.5",
+  label: "mb-1 block text-xs text-muted-foreground md:hidden",
+} as const;
 
 const CHIP = "inline-flex h-6 items-center gap-1.5 rounded-md border px-1.5 text-xs";
 
@@ -1017,6 +1039,7 @@ function Chip({ chip, project }: { chip: TicketChip; project: string }) {
             data-chip
             className={cn(
               CHIP,
+              "max-md:h-8",
               openDrawer !== null && "cursor-pointer hover:bg-muted/60",
               chip.agent && chip.agent.state !== "down" && "border-factory/60 bg-factory/10",
               chip.agent?.state === "blocked" && "border-status-bad/50 bg-status-bad/10",
@@ -1432,7 +1455,7 @@ function FoldedList({
       aria-expanded={all}
       aria-controls={listId}
       className={cn(
-        "cursor-pointer rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground tabular-nums outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        "cursor-pointer rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground tabular-nums outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:min-h-8",
         all && "sticky bottom-0 z-10 block w-full border bg-card text-center shadow-sm",
       )}
       onClick={() => {
@@ -1670,7 +1693,7 @@ function DrawerRow({ label, children }: { label: string; children: ReactNode }) 
 
 type DrawerView = PanelTab | { kind: "trail" };
 
-const DRAWER_TAB = "h-7 rounded-md px-2.5 text-xs text-muted-foreground hover:text-foreground data-[on=true]:bg-muted data-[on=true]:text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+const DRAWER_TAB = "h-7 max-md:h-8 rounded-md px-2.5 text-xs text-muted-foreground hover:text-foreground data-[on=true]:bg-muted data-[on=true]:text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
 /**
  * One ticket in full. The Ticket tab is the side panel's ticket view (labels,
@@ -1967,18 +1990,18 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
     <DrawerContext.Provider value={openDrawer}>
       <div className="space-y-3">
         <Framed>
-          <Table className="table-fixed">
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
+          <Table className={cn("table-fixed", STACK.table)}>
+            <TableHeader className={STACK.table}>
+              <TableRow className={cn("hover:bg-transparent", STACK.heads)}>
+                <TableHead className={cn(HEAD, "w-56 pl-4", STACK.projectHead)}>Project</TableHead>
                 {STAGE_COLUMNS.map((column) => (
-                  <TableHead key={column} className={cn(HEAD, "h-auto")}>
+                  <TableHead key={column} className={cn(HEAD, "h-auto", STACK.head)}>
                     <StageHead column={column} health={health} nowMs={nowMs} />
                   </TableHead>
                 ))}
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={STACK.table}>
               {rows.map((row) => {
                 const awake = row.bench.filter((agent) => agent.state !== "down");
                 const down = row.bench.length - awake.length;
@@ -1987,14 +2010,14 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
                   <TableRow
                   key={row.id}
                   data-pipeline-row={row.id}
-                  className={cn("scroll-mt-16", open ? "hover:bg-transparent" : "cursor-pointer")}
+                  className={cn("scroll-mt-16", STACK.row, open ? "hover:bg-transparent" : "cursor-pointer")}
                   onClick={(event) => {
                     // A chip, a card, a link or the toggle keeps its own click; the rest of a folded row opens it.
                     if (open || (event.target as Element).closest("a, button, [data-chip]")) return;
                     expand(row.id);
                   }}
                 >
-                    <TableCell className="py-3 pl-4 align-top whitespace-normal">
+                    <TableCell className={cn("py-3 pl-4 align-top whitespace-normal", STACK.project)}>
                       <div className="flex items-center gap-1">
                         <ProjectName id={row.id} />
                         <Button
@@ -2009,7 +2032,7 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
                         </Button>
                       </div>
                       {row.bench.length > 0 && (
-                        <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                        <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 max-md:gap-y-0">
                           {awake.map((agent) => (
                             <AgentChip key={agent.key} agent={agent} />
                           ))}
@@ -2018,7 +2041,8 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
                       )}
                     </TableCell>
                     {STAGE_COLUMNS.map((column) => (
-                      <TableCell key={column} className="py-3 align-top whitespace-normal">
+                      <TableCell key={column} className={cn("py-3 align-top whitespace-normal", STACK.cell)}>
+                        <span className={STACK.label}>{COLUMN_TITLE[column]}</span>
                         {open ? (
                           <ExpandedCell chips={row.columns[column]} project={row.id} column={column} nowMs={nowMs} />
                         ) : (
@@ -2170,7 +2194,7 @@ export function Timeline({
       ) : all.length === 0 ? (
         <Empty>No agent has been mid-iteration since the page started watching.</Empty>
       ) : (
-        <div className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-xl border p-4">
+        <div className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-xl border p-4 max-md:grid-cols-1 max-md:gap-y-1">
           {all.map((track) => (
             <div key={track.key} className="contents">
               <InAppLink href={track.href} className="group/track inline-flex min-w-0 items-center gap-1.5 text-sm">
@@ -2181,7 +2205,7 @@ export function Timeline({
               <TrackBar track={track} fromMs={fromMs} toMs={nowMs} />
             </div>
           ))}
-          <span />
+          <span className="max-md:hidden" />
           <div className="flex justify-between text-xs text-muted-foreground tabular-nums">
             {ticks.map((tick, index) => (
               <span key={tick}>{index === ticks.length - 1 ? "now" : tf.time(tick)}</span>
@@ -2354,26 +2378,27 @@ export function PipelineLoading({ ids }: { ids: readonly string[] }) {
     <div className="space-y-3">
       <Loading label={LOADING_LABEL}>
         <Framed>
-          <Table className="table-fixed">
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
+          <Table className={cn("table-fixed", STACK.table)}>
+            <TableHeader className={STACK.table}>
+              <TableRow className={cn("hover:bg-transparent", STACK.heads)}>
+                <TableHead className={cn(HEAD, "w-56 pl-4", STACK.projectHead)}>Project</TableHead>
                 {STAGE_COLUMNS.map((column) => (
-                  <TableHead key={column} className={HEAD}>
+                  <TableHead key={column} className={cn(HEAD, STACK.head)}>
                     {COLUMN_TITLE[column]}
                   </TableHead>
                 ))}
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={STACK.table}>
               {placeholderIds(ids).map((id, index) => (
-                <TableRow key={id ?? index} className="hover:bg-transparent">
-                  <TableCell className="py-3 pl-4 align-top whitespace-normal">
+                <TableRow key={id ?? index} className={cn("hover:bg-transparent", STACK.row)}>
+                  <TableCell className={cn("py-3 pl-4 align-top whitespace-normal", STACK.project)}>
                     <PlaceholderName id={id} />
                     <Skeleton className="mt-2 h-3 w-24" />
                   </TableCell>
                   {STAGE_COLUMNS.map((column) => (
-                    <TableCell key={column} className="py-3 align-top whitespace-normal">
+                    <TableCell key={column} className={cn("py-3 align-top whitespace-normal", STACK.cell)}>
+                      <span className={STACK.label}>{COLUMN_TITLE[column]}</span>
                       <div className="flex flex-wrap gap-1">
                         <Skeleton className="h-6 w-12 rounded-md" />
                         <Skeleton className="h-6 w-10 rounded-md" />
@@ -2396,7 +2421,7 @@ function TracksLoading() {
   return (
     <Loading
       label={LOADING_LABEL}
-      className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-xl border p-4"
+      className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-xl border p-4 max-md:grid-cols-1 max-md:gap-y-1"
     >
       {[0, 1, 2].map((track) => (
         <div key={track} className="contents">

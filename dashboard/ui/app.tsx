@@ -267,7 +267,7 @@ function Fact({
   return (
     <div className="min-w-0">
       <Label>{label}</Label>
-      <div className={cn("mt-0.5 text-sm", wrap ? "break-all" : "truncate", mono && "font-mono text-[13px]")}>
+      <div className={cn("mt-0.5 text-sm", wrap ? "break-all" : "truncate max-md:break-words max-md:whitespace-normal", mono && "font-mono text-[13px]")}>
         {children}
       </div>
     </div>
@@ -1267,7 +1267,7 @@ function ControlRecord({ status, nowMs }: { status: ControlView | null; nowMs: n
                   <When iso={command.at} nowMs={nowMs} />
                 </span>
               </div>
-              {command.why && <p className="truncate text-xs text-muted-foreground">{command.why}</p>}
+              {command.why && <p className="truncate text-xs text-muted-foreground max-md:break-words max-md:whitespace-normal">{command.why}</p>}
             </li>
           ))}
         </ul>
@@ -1323,7 +1323,7 @@ function DetailRow({
 /** The way out of a Details row to the project-wide page that lists the same thing for every loop. */
 function SeeAll({ to, navigate, children }: { to: string; navigate: (path: string) => void; children: React.ReactNode }) {
   return (
-    <Link to={to} navigate={navigate} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+    <Link to={to} navigate={navigate} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground max-md:min-h-8">
       {children}
       <ChevronRight className="size-3.5" />
     </Link>
@@ -1625,7 +1625,7 @@ function LoopDetail({
                         <TableHead className="pr-5 text-right">When</TableHead>
                       </TableRow>
                     </TableHeader>
-                    <TableBody>
+                    <TableBody data-thumb-links>
                       {entry.presence.issues.map((issue) => (
                         <TableRow key={issue.issue} className={cn(issue.state === "active" && "bg-muted/20")}>
                           <TableCell className="pl-5 font-mono text-xs">
@@ -1652,7 +1652,7 @@ function LoopDetail({
                               )}
                             </TableCell>
                           )}
-                          <TableCell className="max-w-0 truncate" title={issue.title ?? undefined}>
+                          <TableCell className="max-w-0 truncate max-md:max-w-none max-md:min-w-52 max-md:whitespace-normal" title={issue.title ?? undefined}>
                             {issue.state === "active" ? (
                               <span className="text-muted-foreground">
                                 {issue.title ??
@@ -1921,7 +1921,9 @@ function LoopDetail({
                   title="Cost"
                   meta={`${usd(loopSpend?.costUsd ?? 0)} in all logs · ${loopTasks.length} tasks`}
                 >
-                  <LoopUsage report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
+                  <div data-thumb-links className="space-y-4">
+                    <LoopUsage report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
+                  </div>
                   <SeeAll to="/usage" navigate={navigate}>
                     Every loop's cost in Usage
                   </SeeAll>
@@ -2796,7 +2798,11 @@ function useProjectPage(): ProjectPage {
 
 /** `/p/$project/`: the project's agents. */
 export function AgentsPage(): React.ReactNode {
-  return <ProjectOverview page="agents" />;
+  return (
+    <div data-thumb className="contents">
+      <ProjectOverview page="agents" />
+    </div>
+  );
 }
 
 /** The pages that report on the loops: what a thumb needs of them is said once, in `phone.css` (#866). */
@@ -2869,7 +2875,11 @@ export function LoopPage(): React.ReactNode {
   const stamp = setupStamp(dataOf(setup));
   // Keyed by loop: a command or answer pending on one loop must never carry over to another's page.
   // `ProjectApp` is keyed by project, so a loop of the same name in another project starts fresh too.
-  return <LoopDetail key={name} project={project} name={name} dashboard={feed} setup={stamp} onSent={refresh} navigate={navigate} />;
+  return (
+    <div data-thumb className="contents">
+      <LoopDetail key={name} project={project} name={name} dashboard={feed} setup={stamp} onSent={refresh} navigate={navigate} />
+    </div>
+  );
 }
 
 /** `/p/$project/settings/$section`: one route for every section, so the draft survives moving between them. */
