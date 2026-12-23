@@ -21,8 +21,7 @@ Pictures of a dashboard change (`ui-shots.ts`, below) are taken from the demo:
 
 - Photograph a dashboard screen on the demo's `kitchen-sink` project, which
   holds every state the page draws: `/p/kitchen-sink/notifications`,
-  `/p/kitchen-sink/backlog`. A line that says STILL LOADING is not a picture of
-  the finished page: take it again.
+  `/p/kitchen-sink/backlog`.
 - The pictures are phone size. A change that shows only on a wide screen is
   stated in the pull request as not pictured.
 - The landing page (`dashboard/site`) is not served by this, so a change there

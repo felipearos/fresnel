@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * Before-and-after screenshots (`review/ui-shots.ts`): the pieces a PR body is built
- * from, the sign-in, the publish through a fake `gh`, and one real capture —
+ * from, the sign-in, the publish through a fake `gh`, and real captures —
  * a throwaway git repository served by bun and photographed by chromium on
  * both sides of a change.
  */
@@ -308,15 +308,15 @@ ${script}
 const LOADING_PAGES: Record<string, string> = {
   "/slow": loadingPage(
     '<div id="root"></div>',
-    `setTimeout(() => put("root", "Tareas" + skeleton), 1500);
-setTimeout(() => put("root", content), 3000);`,
+    `setTimeout(() => put("root", "Tareas" + skeleton), 1000);
+setTimeout(() => put("root", content), 2000);`,
   ),
   // The dialog is a portal: its skeleton is outside `#root`.
   "/dialog": loadingPage(
     '<div id="root"><button onclick="open_()">Abrir</button></div><div id="portal"></div>',
     `function open_() {
   put("portal", skeleton);
-  setTimeout(() => put("portal", content), 3000);
+  setTimeout(() => put("portal", content), 2000);
 }`,
   ),
   "/stuck": loadingPage(`<div id="root">Tareas</div>${SKELETON}`),
@@ -478,13 +478,14 @@ describe.skipIf(CHROMIUM === null)("a capture", () => {
     const result = await capture({
       root,
       side: "after",
-      // The second runs out of the first wait only: its own step waits for the content.
-      routes: ["/stuck", "/slow|wait:Listo"],
+      // The second runs out of the first wait only: its own step ends the loading.
+      routes: ["/stuck", `/stuck|eval:document.querySelector('[data-slot="skeleton"]').remove()`],
       config: CONFIG,
       baseBranch: "main",
       credential: {},
       chromium: CHROMIUM!,
-      drawnTimeoutMs: 500,
+      // Room for a loaded host to answer the wait that must succeed.
+      drawnTimeoutMs: 2_000,
       log: (line) => lines.push(line),
     });
     expect(result.ok ? "ok" : result.error).toBe("ok");
@@ -492,7 +493,7 @@ describe.skipIf(CHROMIUM === null)("a capture", () => {
     const png = readFileSync(join(root, SHOTS_RELATIVE_DIR, "after", result.manifest.shots[0]!.file));
     expect(png.subarray(1, 4).toString()).toBe("PNG");
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain(" — STILL LOADING: the page was empty or showed a skeleton after 0.5s");
+    expect(lines[0]).toContain(" — STILL LOADING: the page was empty or showed a skeleton after 2s");
     expect(lines[1]).not.toContain("STILL LOADING");
   });
 

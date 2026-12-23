@@ -670,7 +670,11 @@ overflow, clipped or overlapping text, a wrong font, a blank page, an error
 boundary; the copy is the ticket's. A shot of a broken screen is a failed
 gate: back to `implement`. A route the script reports as REDIRECTED, or as
 showing a sign-in form, is not a picture of that route: pick one that shows
-the change. A phone shot has the iPhone's safe areas and its Dynamic Island
+the change. One it reports as STILL LOADING may not be the finished page: run
+that side's `capture` once more, with all of its routes (each run replaces the
+side's pictures), and if it still says so, state it in the PR body. The script
+knows a loading page by its skeletons only, so a step that opens a dialog is
+followed by a `wait:<text>` for something in it. A phone shot has the iPhone's safe areas and its Dynamic Island
 drawn in black: anything under the island is hidden on a real phone. A screen the test
 account cannot reach, or data the backend lacks, is a limitation you state in
 the PR body, never a reason to block the ticket. Exit 3, 4 or 5 (no

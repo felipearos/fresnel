@@ -427,10 +427,7 @@ export interface CaptureOptions {
   chromium: string;
   /** How long the app may take to come up. */
   serveTimeoutMs?: number;
-  /**
-   * How long each wait for a page to draw may take, 30 s by default: Vite
-   * starts cold on each capture, so a page's first load compiles it.
-   */
+  /** How long each wait for a page to draw may take (`DRAWN_TIMEOUT_MS`). */
   drawnTimeoutMs?: number;
   log?: (line: string) => void;
 }

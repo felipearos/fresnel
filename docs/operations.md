@@ -363,9 +363,10 @@ language.
 
 Each page is given time to draw, once after it loads and again before its shot:
 until its `#root`, when it has one, holds text, and no visible
-`[data-slot="skeleton"]` is left. Each of the two waits ends after 30 seconds. A page still loading
-at its shot is photographed as it stands, and its output line says
-`STILL LOADING`.
+`[data-slot="skeleton"]` is left. Each of the two waits ends after 30 seconds.
+A page still loading at its shot is photographed as it stands, and its output
+line says `STILL LOADING`. A dialog that loads without a skeleton is not
+noticed: give its route a `wait:<text>` step.
 
 **The credential** is `$XDG_CONFIG_HOME/ralph/screenshots/<project-id>.env`
 (else `~/.config/ralph/screenshots/…`), mode 0600, never in the repo:
