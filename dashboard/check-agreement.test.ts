@@ -2,7 +2,8 @@
 /**
  * The dashboard's four readers of a pull request's checks agree (#609): the
  * backlog's PR state, the roster and setup banners, the setup counts and the
- * PR tab each summarise in their own words, but over one reading per check.
+ * PR tab each summarise in their own words, but over one reading per check. A merge
+ * queue's leftover rule is the one exception: listed as failed, not counted.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -13,6 +14,7 @@ import { rollUpChecks } from "./agents-adapter";
 import type { PrChecksState, PullCheckResult, PullState, SetupPrChecks } from "./contracts";
 import { parsePrChecks } from "./onboarding-adapter";
 import { checkOf, narrowPullDetail } from "./pull-detail-adapter";
+import { checksLine, tallyChecks } from "./ui/pull-detail-model";
 
 const run = (name: string, status: string, conclusion: string) => ({ __typename: "CheckRun", name, status, conclusion });
 
@@ -64,6 +66,55 @@ describe("the four readers agree on a check", () => {
     });
     // Cancelled, stale and the failed status: the rule above was put to the test.
     expect(drawnFailed).toHaveLength(3);
+  });
+});
+
+describe("a leftover Mergify queue rule beside the readers", () => {
+  const queue = run("Mergify Merge Queue", "IN_PROGRESS", "");
+  const rule = (conclusion: string) => run("Rule: queue a settled green PR (queue)", "COMPLETED", conclusion);
+
+  it.each(["FAILURE", "CANCELLED"])("keeps a PR back in the queue from reading red when the rule is %s", (conclusion) => {
+    const rollup = [PASSING, queue, rule(conclusion)];
+    expect(pullState(rollup)).toBe("queued");
+    expect(rollUpChecks(rollup)).toBe("pending");
+    expect(parsePrChecks(JSON.stringify({ statusCheckRollup: rollup }))).toEqual({ total: 3, passed: 2, failed: 0, pending: 1 });
+  });
+
+  it.each([
+    ["a CI check", run("test", "COMPLETED", "FAILURE")],
+    ["the merge queue's own check", run("Mergify Merge Queue", "COMPLETED", "FAILURE")],
+  ])("still reads red when %s failed, with or without the rule", (_label, failed) => {
+    for (const rollup of [[PASSING, failed], [PASSING, failed, rule("FAILURE")]]) {
+      expect(pullState(rollup)).toBe("failing");
+      expect(rollUpChecks(rollup)).toBe("failing");
+      expect(parsePrChecks(JSON.stringify({ statusCheckRollup: rollup }))?.failed).toBeGreaterThan(0);
+    }
+  });
+
+  it("still reads red in the queue when a CI check failed beside the rule, and counts that one", () => {
+    const rollup = [PASSING, queue, run("test", "COMPLETED", "FAILURE"), rule("FAILURE")];
+    expect(pullState(rollup)).toBe("failing");
+    expect(rollUpChecks(rollup)).toBe("failing");
+    expect(parsePrChecks(JSON.stringify({ statusCheckRollup: rollup }))?.failed).toBe(1);
+    expect(tallyChecks(rollup.flatMap((check) => checkOf(check) ?? [])).fail).toBe(1);
+  });
+
+  it.each(["FAILURE", "CANCELLED"])("never lets a PR the queue gave back read as fine when the rule is %s", (conclusion) => {
+    // As Mergify leaves a dequeued PR: its own check neutral, CI green on the head.
+    const rollup = [PASSING, run("Mergify Merge Queue", "COMPLETED", "NEUTRAL"), rule(conclusion)];
+    expect(pullState(rollup)).toBe("failing");
+    expect(rollUpChecks(rollup)).toBe("failing");
+    expect(parsePrChecks(JSON.stringify({ statusCheckRollup: rollup }))?.failed).toBe(1);
+  });
+
+  it("is still listed on the PR tab, with its own result", () => {
+    const view = narrowPullDetail(
+      { number: 7, state: "OPEN", statusCheckRollup: [PASSING, queue, rule("FAILURE")] },
+      { timeline: [], threads: [], problems: { timeline: null, threads: null }, readAt: "2026-12-01T12:00:00Z" },
+    )!;
+    expect(view.state).toBe("queued");
+    expect(view.checks.map((check) => [check.name, check.result])).toContainEqual(["Rule: queue a settled green PR (queue)", "fail"]);
+    expect(checksLine(tallyChecks(view.checks))).toBe("1 running, 1 passed, 1 skipped");
   });
 });
 
