@@ -100,7 +100,7 @@ describe("an alert", () => {
       what: "about a pull request its body links to",
       flags: { body: "https://github.com/example-org/acme-shop/pull/42" },
       env: loop,
-      shown: { title: "acme-shop · runa", body: "The gate failed\nGate failed · PR #42", navigate: "https://fresnel.example/p/acme-shop/loops/runa?pull=42", tag: "acme-shop/gate-failure/runa" },
+      shown: { title: "acme-shop · runa", body: "The gate failed\nGate failed · PR #42", navigate: "https://fresnel.example/p/acme-shop/loops/runa?pull=42", tag: "acme-shop/gate-failure/pull-42" },
       headers: { ttl: "14400", urgency: "normal" },
     },
     {

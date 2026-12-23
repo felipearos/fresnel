@@ -80,8 +80,9 @@ function messageFor(root: string, kind: keyof typeof ALERT_KINDS, alert: Record<
   const notification = {
     title: loop === null ? project : `${project} · ${loop}`,
     body: `${fitSubject(subject)}\n${ALERT_KINDS[kind].name}${about === null ? "" : ` · ${about}`}`.trim(),
-    // A newer alert about the same thing replaces the one on the screen.
-    tag: [project, kind, ticket ?? loop].filter((part) => part !== null).join("/"),
+    // A repeat replaces the one on the screen. A pull request with no ticket is
+    // named, or two that wait at once would replace each other.
+    tag: [project, kind, ticket ?? (pr !== null ? `pull-${pr}` : loop)].filter((part) => part !== null).join("/"),
   };
   const high = alert.priority === "high";
   return (device) => ({

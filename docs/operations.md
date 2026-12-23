@@ -5351,8 +5351,9 @@ rm -r ~/.config/ralph/push
 
 The next `view` makes a new key pair, so every device has to be registered again.
 
-**Push alerts (the `webpush` plugin, #870).** An alert raised by any loop of any
-project goes to every registered device. It shows the project and the loop, the
+**Push alerts (the `webpush` plugin, #870).** An alert of a kind
+that is on, raised by any loop of any project, goes to every registered device,
+unless the run's own `RALPH_PLUGINS` leaves `webpush` out. It shows the project and the loop, the
 alert's subject (redacted like every alert, on one line, cut to 120
 characters), its kind, and the pull request or ticket. The alert's body is
 never sent, because it can quote logs and a lock screen shows what arrives. A
@@ -5365,8 +5366,8 @@ tap opens the dashboard at the address the device registered from:
 | only a loop | `/p/<project>/loops/<loop>` |
 | no loop | `/p/<project>/notifications` |
 
-A repeat of the same kind for the same ticket (or the same loop, with no
-ticket) replaces the older one on the screen. The push service keeps a high
+A repeat of the same kind for the same ticket (with no ticket, the same pull
+request, else the same loop) replaces the older one on the screen. The push service keeps a high
 priority alert for a device that is off for 24 hours, any other for 4.
 
 `push/kinds.ts` lists every kind of alert with its plain name and whether
