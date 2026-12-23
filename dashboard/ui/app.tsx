@@ -147,6 +147,7 @@ import { committedPath, committedSearch, screenOf, type Screen } from "./route-t
 import { setScreenProject } from "./screen-project";
 import { documentTitle, INTAKE_NOT_FOUND_TITLE, PAGE_TITLES, screenTitle, SETTINGS_TITLE } from "./screen-title";
 import { ModelUpdatesPanel } from "./model-updates";
+import { HarnessNotice } from "./harness-notice";
 import { ProjectSleepBanner, ProjectSleepsContext, ProjectSleepToggle, type ProjectSleeps } from "./project-sleep";
 import { sleepState } from "./project-sleep-model";
 import { railView, type RailView } from "./project-rail-model";
@@ -2739,6 +2740,8 @@ function ProjectApp({
             </header>
             {/* Shown on every page of the project, the floor included: a sleeping project explains its idle agents. */}
             <ProjectSleepBanner project={project} />
+            {/* About the host, so the same on every project's pages and on the floor. */}
+            <HarnessNotice />
             {sessionEnded ? (
               <SessionEndedStrip
                 text={sessionEndedText({

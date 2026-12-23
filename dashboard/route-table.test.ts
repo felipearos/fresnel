@@ -113,6 +113,7 @@ describe("the bridge lists", () => {
       { scope: "global", key: "_/health", path: "/api/projects/health" },
       { scope: "global", key: "_/host-settings", path: "/api/host-settings" },
       { scope: "global", key: "_/push", path: "/api/push" },
+      { scope: "global", key: "_/harness-version", path: "/api/harness-version" },
       { scope: "project", key: "dashboard", path: "/api/dashboard" },
       { scope: "project", key: "controls", path: "/api/controls" },
       { scope: "loop", key: "control/<loop>", path: "/api/loops/<loop>/control" },

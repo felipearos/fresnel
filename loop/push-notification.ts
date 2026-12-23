@@ -130,6 +130,12 @@ export const NOTIFICATION_KINDS = [
   // stop reaches it until one works. Pushed by the supervisor once per
   // episode, occurrence `control-blind:<run>:<since>`.
   "control-blind",
+  // The harness checkout running loops were started from has been missing a
+  // merged change for more than a day (#941). Pushed by the dashboard once for
+  // the host per oldest missing change, occurrence
+  // `harness-behind:<commit>:<checkout>`; `loop/harness-version.ts` keeps the
+  // ones already told.
+  "harness-behind",
   // A loop crossed its plan usage stop (`usage/usage-stop.ts`) and parked until the
   // window it watches resets. Pushed by the supervisor once per park,
   // occurrence `usage-stop:<loop>:<window>:<reset>`, and never with a ticket:

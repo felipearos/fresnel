@@ -96,6 +96,7 @@ import { createProjectSleepAdapter, type ProjectSleepAdapter } from "./project-s
 import type { AutomationsAdapter } from "./automations-adapter";
 import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
 import type { PushAdapter } from "./push-adapter";
+import type { HarnessVersionKeeper } from "./harness-version";
 import type { ConnectorsAdapter } from "./connectors-adapter";
 import { createLearningsFileAdapter, type LearningsFileAdapter } from "./learnings-file-adapter";
 import type { EvalsAdapter } from "./evals-adapter";
@@ -371,6 +372,8 @@ export interface HandlerOptions {
   hostSettingsEnv?: Env;
   /** The host's push devices, through `push/push.ts` (#871); the machine's as the settings are. Absent, not served. */
   push?: PushAdapter;
+  /** The last reading of the harness the loops run (#941); the host's, as the settings are. Absent, not served. */
+  harnessVersion?: Pick<HarnessVersionKeeper, "latest">;
   /**
    * The change stream's timings, file watch and log (#724). Tests shorten
    * the timings and fake the watch; the composition routes the log to the
@@ -839,6 +842,7 @@ const HOST_WORLD_ROWS: ReadonlySet<RouteId> = new Set<RouteId>([
   "POST /api/host-settings",
   "GET /api/push",
   "POST /api/push/devices",
+  "GET /api/harness-version",
 ]);
 
 export function createHandler({
@@ -853,16 +857,18 @@ export function createHandler({
   registry,
   hostSettingsEnv,
   push,
+  harnessVersion,
   ...shared
 }: HandlerOptions): (request: Request) => Promise<Response> {
-  // The host's settings and its push devices need no project, so their world
+  // The host's settings, its push devices and the harness reading need no project, so their world
   // is asked before the project registry is read. It holds the server's own
-  // environment and the devices' CLI and no project list, and is asked for
+  // environment, the devices' CLI and the harness keeper and no project list, and is asked for
   // those rows alone: every other top-level row is the world's built below,
   // once the list is read.
   const hostWorld = localWorld({
     ...(hostSettingsEnv === undefined ? {} : { hostSettings: hostSettingsEnv }),
     ...(push === undefined ? {} : { push }),
+    ...(harnessVersion === undefined ? {} : { harnessVersion }),
   });
   const isHostPath = (pathname: string): boolean => matchRoute(pathname, "global", (entry) => HOST_WORLD_ROWS.has(routeIdOf(entry))) !== null;
   // The top-level rows' dependencies that are the server's, not any one
@@ -1213,20 +1219,21 @@ async function main(): Promise<void> {
     fetch: composed.fetch,
   });
   console.log(`ralph-dashboard listening on http://${server.hostname}:${server.port}`);
-  // The reconciler and the migration watchdog run once at startup and then on
+  // The reconciler, the migration watchdog and the harness one (#941) run once at startup and then on
   // a timer (#329). The handle is deliberately dropped: the schedule ends with
   // the process, and nothing but the process may stop it.
-  // The watchdog rides the reconciler's timer, so it follows its off switch:
-  // with the interval at 0 neither runs.
+  // The watchdogs ride the reconciler's timer, so they follow its off switch:
+  // with the interval at 0 none runs.
   if (reconciling.intervalMs === 0) {
     console.error(
-      `ralph-dashboard: ${RECONCILE_ENV.interval}=0 — the loop reconciler is off, and the migration watchdog with it; a loop whose supervisor dies stays down`,
+      `ralph-dashboard: ${RECONCILE_ENV.interval}=0 — the loop reconciler is off, and the migration watchdog and the harness-behind notification with it; a loop whose supervisor dies stays down`,
     );
   } else {
     schedule(
       async () => {
         await composed.reconcile();
         await composed.watchMigrations();
+        await composed.watchHarness();
       },
       { intervalMs: reconciling.intervalMs, log: (line) => console.error(line) },
     );

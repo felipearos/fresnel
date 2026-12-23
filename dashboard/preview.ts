@@ -51,6 +51,7 @@ import type {
   DoctorStepView,
   DoctorView,
   FrontierRead,
+  HarnessVersionView,
   HostSettingsView,
   Iteration,
   JournalEntryView,
@@ -2024,6 +2025,35 @@ function cannedPushDevices(nowMs: number): PushDeviceView[] {
   ];
 }
 
+/** The harness the canned loops run: behind by two changes, with `ralph` started before its last update. */
+function cannedHarnessVersion(nowMs: number): HarnessVersionView {
+  const before = (ms: number): string => new Date(nowMs - ms).toISOString();
+  const path = "/home/dev/ralph";
+  return {
+    readAt: before(4 * 60_000),
+    problem: null,
+    loops: "found",
+    checkouts: [
+      {
+        path,
+        state: "behind",
+        reason: null,
+        missing: {
+          count: 2,
+          oldestAt: before(30 * 3_600_000),
+          subjects: ["gates: say which check the wait is on (#912)", "claims: release a lease its loop has left (#907)"],
+          more: 0,
+        },
+        update: { command: `git -C ${path} pull --ff-only` },
+        loops: [
+          { project: PREVIEW_WORLD.project.id, loop: "ralph", harness: "old" },
+          { project: PREVIEW_WORLD.project.id, loop: "rafa", harness: "current" },
+        ],
+      },
+    ],
+  };
+}
+
 /** The preview's request handler, with nothing built, watched or served behind it; `decisions` is its answer to every registry row. */
 export function createPreviewRouter(
   deps: PreviewRouterDeps,
@@ -2103,6 +2133,7 @@ export function createPreviewRouter(
         return refusalOf(error);
       }
     },
+    "GET /api/harness-version": () => ({ body: cannedHarnessVersion(Date.now()) }),
     // Held in memory too: nothing is sent, and a registration's address and keys are dropped once parsed.
     "GET /api/push": () => ({
       body: { publicKey: PUSH_PUBLIC_KEY, keyProblem: null, alerts: pushAlerts(), kinds: [...PUSH_KINDS], projects: pushProjects, devices: pushDevices, malformed: [] },

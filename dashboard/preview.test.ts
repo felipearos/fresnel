@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest";
 import type { Shell } from "./build";
 import { COMMAND_PARSERS, ControlRouteError, parseJsonBody } from "./command-requests";
-import type { ControlsView, Dashboard, ProjectsHealthView, ProjectsView, PushView } from "./contracts";
+import type { ControlsView, Dashboard, HarnessVersionView, ProjectsHealthView, ProjectsView, PushView } from "./contracts";
 import { PUSH_KINDS } from "./push-kinds";
 import { createPreviewRouter } from "./preview";
 import { decisionKind, type NotPreviewed } from "./preview-decisions";
@@ -478,6 +478,12 @@ describe("the preview's host settings", () => {
     expect(refused.status).toBe(400);
     expect(await (await settings()).json()).toEqual({ version: 1, timeZone: "America/Santiago" });
   });
+});
+
+it("the preview's harness reading shows a checkout behind, with one old loop", async () => {
+  const view = (await (await get("/api/harness-version")).json()) as HarnessVersionView;
+  expect(view.checkouts.map(({ state }) => state)).toEqual(["behind"]);
+  expect(view.checkouts[0]!.loops.filter(({ harness }) => harness === "old")).toHaveLength(1);
 });
 
 describe("the preview's push devices", () => {

@@ -12,6 +12,7 @@ import {
   floorRead,
   frontierRead,
   fullDashboardRead,
+  harnessVersionRead,
   githubReposRead,
   intakeMetricsRead,
   intakeRead,
@@ -97,6 +98,10 @@ describe("named reads", () => {
   it("reads the bridge only on the remote page", () => {
     expect(bridgeStatusRead("loggd", true)).toEqual({ url: "/api/p/loggd/bridge", intervalMs: POLL_MS });
     expect(bridgeStatusRead("loggd", false)).toBeNull();
+  });
+
+  it("reads the host's harness slowly, whatever the project", () => {
+    expect(harnessVersionRead()).toEqual({ url: "/api/harness-version", intervalMs: SLOW_POLL_MS });
   });
 
   it("polls the minute reads at sixty seconds", () => {

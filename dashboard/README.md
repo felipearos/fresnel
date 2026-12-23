@@ -175,6 +175,10 @@ below). Then:
 systemctl --user restart ralph-dashboard ralph-bridge
 ```
 
+Running loops keep the `ralph.sh` they were started with, so restart them too
+(Restart on each loop's page, which waits for the iteration to end). The page
+names the ones still to do: see "The harness notice" below.
+
 ## Remote dashboard
 
 The hosted copy of this dashboard (spec #165, go-live #176) is a Vercel app
@@ -366,8 +370,8 @@ desktop.
 - **Projects.** "All projects, including new ones" is the default. The other
   choice is a list of projects. If all of them leave the host, the device stays
   in the list and gets no project's alerts until it is set again; its row says
-  so. "Gate cannot see" is raised once for the whole host, so a project list
-  does not hold it back.
+  so. "Gate cannot see" and "Harness out of date" are raised once for the whole
+  host, so a project list does not hold them back.
 
 The host applies the choice before it sends. The CLI verb is
 `push/push.ts choose <id>`, in `docs/operations.md` with every kind. **Send
@@ -427,7 +431,7 @@ chromium, and `push-alerts.e2e.test.ts` the alerts and their page.
 | `RALPH_LINEUP_ROOTS` | the harness checkout (`RALPH_HOME`) | Comma-separated **absolute** checkout roots whose `models.json` the lineup editor edits. Point it at the harness the loops actually run from. |
 | `RALPH_DASHBOARD_START` | `start.sh` in the harness | **Absolute** starter the start and restart routes run in a loop's checkout. |
 | `RALPH_JOURNAL_DIR` | the project's `journal.dir` | Journal directory in the harness repo, as the loops honour it. |
-| `RALPH_DASHBOARD_RECONCILE_MS` | `60000` | How often the [loop reconciler](#the-loop-reconciler-restarting-a-loop-whose-supervisor-died) passes over the registry's worktrees. **`0` switches it off** — no pass runs, not even the startup one, and a loop whose supervisor dies stays down; the log says so at startup. Set it for a second dashboard beside the live one, or for anything that boots the server without wanting it to start loops. Any other non-positive-integer value is logged and ignored. |
+| `RALPH_DASHBOARD_RECONCILE_MS` | `60000` | How often the [loop reconciler](#the-loop-reconciler-restarting-a-loop-whose-supervisor-died) passes over the registry's worktrees. **`0` switches it off** — no pass runs, not even the startup one, and a loop whose supervisor dies stays down; the migration watchdog and the `harness-behind` alert stop with it, and the log says so at startup. Set it for a second dashboard beside the live one, or for anything that boots the server without wanting it to start loops. Any other non-positive-integer value is logged and ignored. |
 | `RALPH_MIGRATION_ALERT_SECONDS` | `3600` | How long a PR may carry `migration-applied` before the [migration watchdog](#the-migration-watchdog-paging-for-a-stalled-migration-applied-pr) raises one `migration-applied-stalled` alert. Not an off switch: `0` or any other non-positive-integer value is logged and falls back to the default. The watchdog runs on the reconciler's timer, so `RALPH_DASHBOARD_RECONCILE_MS=0` turns it off too. |
 | `RALPH_DASHBOARD_RESTART_ATTEMPTS` | `3` | How many restart **attempts** the reconciler may make for one loop per hour. Attempts, not successes: a refused start counts, so a loop the start gate keeps refusing stops being re-attempted. |
 | `RALPH_DASHBOARD_RETRY_SCHEDULE` | `5,15,45,60,60,60,60` | The gaps, in minutes, before each [retry](#the-loop-reconciler-restarting-a-loop-whose-supervisor-died) of a loop that stopped itself on a transient fault. One gap before each attempt, so its length is the attempt count. A malformed value (anything but comma-separated positive integers) is logged and falls back to the default. |
@@ -806,6 +810,11 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 - `POST /api/host-settings` `{ timeZone }` — replace them (temp file and
   rename): the new view, or 400 for a body of another shape or a zone the
   runtime does not know. Local only, like the other Settings actions.
+- `GET /api/harness-version` — `HarnessVersionView`: the server's last reading of
+  the harness the loops run (#941), taken in the background, so it answers at
+  once; `readAt` is null before the first one. About the host, so it is served
+  at the top level and published once, as the global snapshot
+  `_/harness-version`.
 - `GET /api/push` — `PushView`: the operator's phones and desktops, as
   `push/push.ts view` lists them (#871): the public key a browser subscribes
   with, whether alerts are on, every kind of alert with its default, the ids of
@@ -2607,8 +2616,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   subprocess. Its `main()` only reads the environment, builds the shell and
   the real dependencies, serves, and schedules the reconcile pass.
 - `compose.ts` — `composeServer(deps)`, the server's wiring (#624): every
-  adapter, the per-project scopes, and the guarded reconcile and
-  migration-watchdog passes. Its deps are the config, the registry, the shell,
+  adapter, the per-project scopes, and the guarded reconcile,
+  migration-watchdog and harness-watchdog passes. Its deps are the config, the registry, the shell,
   one Executor factory keyed by timeout, the RalphAdapter, project sleep and
   learnings-filing factories (deps of their own so the design preview can
   answer them from canned state, #302), and the factories that run no executor (records, chat runner, redactor, follower,
@@ -3626,7 +3635,7 @@ comes back by itself — `Restart=always` after an oomd kill, `WantedBy` plus
 linger after a reboot — but the loops it was supervising do not, and on
 2026-10-19 one oomd kill left every loop dead until an operator looked.
 `main()` calls `schedule(…, { intervalMs })` once, over the composition's
-reconcile and migration-watchdog passes (`compose.ts`): the pass
+reconcile, migration-watchdog and harness-watchdog passes (`compose.ts`): the pass
 runs immediately, which is what covers both of those, and then every
 `RALPH_DASHBOARD_RECONCILE_MS`.
 
@@ -3817,9 +3826,32 @@ dedupes on `<run>:<occurrence>` at that root, so a dashboard restart does not
 page the same stall twice, and the alert goes out through that project's
 enabled plugins. An apply time that cannot be read is logged and retried next
 tick. The watchdog follows the reconciler's off switch:
-`RALPH_DASHBOARD_RECONCILE_MS=0` stops both. `migration-watchdog.test.ts`
+`RALPH_DASHBOARD_RECONCILE_MS=0` stops it too. `migration-watchdog.test.ts`
 proves the restart dedupe and the plugin delivery with the real
 `loop/push-notification.ts`.
+
+#### The harness notice: when the loops run a harness that is out of date
+
+Fixes merged to this repository reach the loops only when somebody updates the
+checkout they run from (#941). The server runs `loop/harness-version.ts --json`
+with every registered project's loop worktrees (`harness-version-adapter.ts`)
+and keeps the last answer (`harness-version.ts`). A page read or a reconcile
+pass takes that answer at once, and starts the next reading when the last one
+began ten minutes ago or more. So a slow network delays neither, and the notice
+can stay up to ten minutes after an update or a restart.
+
+The strip under the top bar (`ui/harness-notice.tsx`) shows when a checkout is
+missing merged changes, when a running loop started before its checkout's last
+update, or when the check could not be made. It opens to the changes, the update
+command and the loops that need a restart. The page never updates anything.
+
+After each reconcile pass `watchHarness` raises one `harness-behind` alert for the
+host when a checkout with a running loop has been missing a change for more than
+24 hours. It goes out at the root of the project whose repository is the
+harness's own, else at the first project with a loop worktree. It is recorded
+with `harness-version.ts told` once the push says `raised`, so neither a restart
+nor a changed root repeats it. `RALPH_DASHBOARD_RECONCILE_MS=0` stops the alert,
+not the notice.
 
 ### The route registry
 
