@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### Several open PRs carry the same migration number, so each merge makes the others renumber (2026-12-23)
+<!-- learning: open-prs-race-for-migration-number -->
+- **Seen:** 2026-12-23: #5902, #5905, #5908, #5913 and #5925 all added a `drizzle/0125_*` migration. #5902 merged at 15:47Z. #5905 moved to 0126 at 15:53Z, while #5908, #5913 and #5925 still carried 0125.
+- **Workaround:** before renumbering, list the `drizzle/0*.sql` files of the other open PRs (`gh pr view <pr> --json files`). If one already holds the next free number and is green or in CI, do not take the same number: write retry-blocker.json with that PR in `clearedBy`, end RETRY_LATER, and regenerate once it is on main. If that PR is red or parked, take the number, unless production already holds its row.
+- **Fix:** https://github.com/felipearos/loggd/issues/5988
+
 ### The E2E job dies before any test because the TMDB stub's port is taken (2026-12-23)
 <!-- learning: e2e-tmdb-stub-port-in-ephemeral-range -->
 - **Seen:** queue build 7904 (batch #5946, #5915, #5947, #5949), 2026-12-23: "TMDB upstream stub could not start: port 37904 is already in use", no Playwright test ran, and #5949 was dequeued. `e2e/stub-image.ts` picks 30000 + (build number % 10000), and the agent's ephemeral range is 32768-60999, so most build numbers land on a port any outgoing connection can hold. That is the likely cause; the process holding 37904 was not identified. The next queue build, 7912, passed.
