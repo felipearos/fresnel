@@ -1188,6 +1188,16 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '  *park-blocked-pr.ts)',
     '    [ -n "${FAKE_PARK_BLOCKED:-}" ] && { echo "park-blocked-pr: parked"; exit 0; }',
     '    echo "park-blocked-pr: not parked"; exit 1 ;;',
+    // A pr-medic's spent backoff (#940), pinned by `pr-medic/put-down.test.ts`.
+    // FAKE_PUT_DOWN="75 0" answers the n-th call with the n-th exit status, the
+    // last one thereafter; FAKE_PUT_DOWN_SCRIPT runs that script for real. Unset,
+    // it refuses, which is the halt as it was.
+    '  *put-down.ts)',
+    `    [ -n "\${FAKE_PUT_DOWN_SCRIPT:-}" ] && exec ${JSON.stringify(REAL_BUN)} "$FAKE_PUT_DOWN_SCRIPT"`,
+    `    downs=$(( $(cat ${JSON.stringify(join(root, 'put-down.count'))} 2>/dev/null || echo 0) + 1 ))`,
+    `    printf '%s' "$downs" > ${JSON.stringify(join(root, 'put-down.count'))}`,
+    '    set -- ${FAKE_PUT_DOWN:-1}; [ "$downs" -le $# ] && code="${!downs}" || code="${!#}"',
+    '    echo "put-down: status $code"; exit "$code" ;;',
     // The merge hand-off sweep, pinned by `claims/merge-handoff.test.ts`: here
     // it only has to be called for a project that hands off, and be harmless.
     '  *merge-handoff.ts)',

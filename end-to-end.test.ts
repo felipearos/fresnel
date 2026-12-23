@@ -82,7 +82,7 @@ import { ALLOWED_COMMANDS, ALLOWED_GIT_SUBCOMMANDS, attribute } from "./runners/
 import { NO_HOST_CLAIMS } from "./test-support/census";
 import { subprocessSuite } from "./test-support/test-timeouts";
 import { FIXTURE_CONFIG, runSupervisor, scratchWorktree } from "./test-support/test-ralph-fixture";
-import { fixtureGitEnv } from "./test-support/test-git-env";
+import { FIXTURE_GIT_IDENTITY, fixtureGitEnv } from "./test-support/test-git-env";
 import {
   claimByNumber,
   frontierOf,
@@ -2578,6 +2578,135 @@ describe("a coder whose pull request waits on something it cannot change", () =>
     expect(w.tracker.issues.get(101)!.labels).not.toContain("ralph-blocked");
     expect(await w.gate()).toContain("PR #900 to shepherd");
   });
+});
+
+/*
+ * A pr-medic whose backoff budget runs out (#940), through the real `ralph.sh`,
+ * `loop/backoff.ts`, `pr-medic/put-down.ts` and git. GitHub is a file of pull
+ * requests behind a fake `gh`, and the gate stand-in asks the real `assess`
+ * about them, so what the put-down writes is what the next ask reads.
+ */
+describe("a pr-medic that waited its whole budget on one pull request", () => {
+  const HEAD_A = "a".repeat(40);
+  const HEAD_B = "b".repeat(40);
+
+  it("puts it down blocked, works the next pull request, and tells the operator once about each it gives up", () => {
+    const work = scratchWorktree();
+    const dir = resolve(work.root, "..", "medic-world");
+    mkdirSync(dir, { recursive: true });
+    const hub = join(dir, "hub.json");
+    const pushes = join(dir, "pushes.jsonl");
+    const script = (name: string, lines: string[]) => {
+      writeFileSync(join(dir, name), `${lines.join("\n")}\n`);
+      return join(dir, name);
+    };
+    const shim = (name: string, lines: string[]) => {
+      writeFileSync(join(work.bin, name), `#!/bin/sh\n${lines.join("\n")}\n`);
+      chmodSync(join(work.bin, name), 0o755);
+    };
+    const pull = (number: number, head: string) => ({
+      number, state: "OPEN", mergedAt: null, isDraft: false, headRefName: `felipearosr/pr-${number}`, headRefOid: head, baseRefName: "main",
+      mergeStateStatus: "CLEAN", labels: [], comments: [],
+      statusCheckRollup: ["buildkite/loggd", "Vercel"].map((context) => ({ __typename: "StatusContext", context, state: "FAILURE", targetUrl: null })),
+      commits: [{ oid: head, messageBody: "work", committedDate: "2026-12-01T00:00:00Z" }],
+    });
+    writeFileSync(hub, JSON.stringify([pull(5908, HEAD_A), pull(5913, HEAD_B)]));
+
+    const bun = execFileSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).trim();
+    const gh = script("gh.ts", [
+      'import { readFileSync, writeFileSync } from "node:fs";',
+      `const file = ${JSON.stringify(hub)};`,
+      'const prs = JSON.parse(readFileSync(file, "utf8"));',
+      "const [kind, verb, number, ...rest] = process.argv.slice(2);",
+      "const pr = prs.find((each) => String(each.number) === number);",
+      'if (kind !== "pr" || !pr) { console.log(0); process.exit(0); }',
+      'if (verb === "view") console.log(JSON.stringify(pr));',
+      'if (verb === "comment") pr.comments.push({ body: rest[rest.indexOf("--body") + 1], viewerDidAuthor: true });',
+      'if (verb === "edit") rest.forEach((arg, at) => {',
+      '  if (arg === "--add-label") pr.labels.push({ name: rest[at + 1] });',
+      '  if (arg === "--remove-label") pr.labels = pr.labels.filter((label) => label.name !== rest[at + 1]);',
+      "});",
+      "writeFileSync(file, JSON.stringify(prs));",
+    ]);
+    shim("gh", [`exec ${JSON.stringify(bun)} ${JSON.stringify(gh)} "$@"`]);
+
+    const gate = script("gate.ts", [
+      'import { readFileSync, writeFileSync } from "node:fs";',
+      `import { gateMain, realWorld } from ${JSON.stringify(join(REPO_ROOT, "loop", "gate-runner.ts"))};`,
+      `import { assess, casesOf } from ${JSON.stringify(join(REPO_ROOT, "pr-medic", "gate.ts"))};`,
+      `const file = ${JSON.stringify(hub)};`,
+      'const rules = { loop: "medi", medics: ["medi"], loops: ["nova", "medi"], branches: ["felipearosr/*"], requiredChecks: ["buildkite/loggd"], quietMinutes: 15, maxPushes: 3, rescues: false };',
+      "const poll = async () => {",
+      '  const prs = JSON.parse(readFileSync(file, "utf8"));',
+      "  const [taken] = casesOf(prs.map((pr) => assess(pr, rules, Date.now())));",
+      '  if (!taken) return { kind: "idle", why: "nothing" };',
+      "  const pr = taken.pr;",
+      '  if (!taken.resumed) pr.labels.push({ name: "medi-wip" });',
+      "  writeFileSync(file, JSON.stringify(prs));",
+      '  return { kind: "work", case: `operator PR #${pr.number}`, fields: { watchPr: pr.number, held: true, intake: { pr: String(pr.number), reason: taken.reason } } };',
+      "};",
+      'await gateMain({ name: "medic-gate", defaultPollSeconds: 1, poll }, process.argv.slice(2), realWorld(process.cwd()));',
+    ]);
+    const pushCli = script("push.ts", [
+      'import { appendFileSync } from "node:fs";',
+      `appendFileSync(${JSON.stringify(pushes)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+    ]);
+
+    // A real checkout with a real origin, so the detach is git's own. `-C` is
+    // the harness's freshness check, which stays the fixture's stand-in.
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    writeFileSync(join(work.root, ".ralph", "config.json"), JSON.stringify({ ...FIXTURE_CONFIG, loops: ["nova", { name: "medi", role: "pr-medic" }], prMedic: { branches: ["felipearosr/*"] } }));
+    const git = (cwd: string, ...args: string[]) => execFileSync(real, args, { cwd, encoding: "utf8", env: fixtureGitEnv(FIXTURE_GIT_IDENTITY) }).trim();
+    writeFileSync(join(work.root, ".gitignore"), "*\n");
+    git(dir, "init", "-q", "--bare", "-b", "main", "origin.git");
+    git(work.root, "init", "-q", "-b", "main");
+    git(work.root, "add", "-f", ".gitignore");
+    git(work.root, "commit", "-qm", "base");
+    git(work.root, "remote", "add", "origin", join(dir, "origin.git"));
+    git(work.root, "push", "-q", "origin", "main");
+    git(work.root, "fetch", "-q", "origin");
+    // The medic's branch for this case, with a commit it has not pushed.
+    git(work.root, "switch", "-qc", "medi/pr-5908");
+    git(work.root, "commit", "-q", "--allow-empty", "-m", "a fix in progress");
+    shim("git", ['if [ "$1" = "-C" ]; then case "$3 $4" in "rev-parse --git-dir") echo .git ;; rev-parse*) echo hhhh111 ;; esac; exit 0; fi', `exec ${JSON.stringify(real)} "$@"`]);
+
+    const run = runSupervisor(work, ["5"], {
+      RALPH_LOOP_NAME: "medi",
+      RALPH_ALLOW_STALE: "1",
+      RALPH_BACKOFF_BASE_SECONDS: "1",
+      RALPH_BACKOFF_MAX_SECONDS: "1",
+      RALPH_BACKOFF_POLL_SECONDS: "1",
+      RALPH_BACKOFF_BUDGET_SECONDS: "1",
+      RALPH_PUSH_CLI: pushCli,
+      FAKE_GATE_SCRIPT: gate,
+      FAKE_GATE_SCRIPT_FOR: "pr-medic/gate.ts",
+      FAKE_PUT_DOWN_SCRIPT: join(REPO_ROOT, "pr-medic", "put-down.ts"),
+      FAKE_SIGIL: "<ralph>RETRY_LATER</ralph>",
+      FAKE_SESSION_BLOCKER: JSON.stringify({ key: "deploy-host", summary: "the deploy host is down", clearedBy: null }),
+    });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    expect(run.argv.filter((line) => line.startsWith("claude intake-pr=")), run.stdout).toEqual(["claude intake-pr=5908", "claude intake-pr=5908", "claude intake-pr=5913", "claude intake-pr=5913"]);
+
+    const [a, b] = JSON.parse(readFileSync(hub, "utf8")) as { labels: { name: string }[]; comments: { body: string }[] }[];
+    expect(a!.labels.map((label) => label.name)).toEqual(["medi-blocked"]);
+    expect(a!.comments).toHaveLength(1);
+    expect(a!.comments[0]!.body).toMatch(/^blocked: waited \d+s on this pull request, last for: the deploy host is down\n/);
+    expect(b!.labels.map((label) => label.name)).toEqual(["medi-blocked"]);
+    expect(b!.comments).toHaveLength(1);
+
+    const sent = readFileSync(pushes, "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.join(" ")).toMatch(/--kind ticket-blocked --priority high --occurrence ticket-blocked:pr-5908:/);
+    expect(sent[1]!.join(" ")).toMatch(/--kind ticket-blocked --priority high --occurrence ticket-blocked:pr-5913:/);
+
+    // Detached at the base, with the unpushed commit still on its branch.
+    expect(git(work.root, "branch", "--show-current")).toBe("");
+    expect(git(work.root, "rev-parse", "HEAD")).toBe(git(work.root, "rev-parse", "origin/main"));
+    expect(git(work.root, "log", "-1", "--format=%s", "medi/pr-5908")).toBe("a fix in progress");
+    const records = run.argv.filter((line) => line.includes("loop-state.ts record")).join("\n");
+    expect(records).toContain("--event backoff-put-down --stage gate");
+    expect(records).not.toContain("backoff-exhausted");
+  }, 60_000);
 });
 
 /*
