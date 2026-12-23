@@ -146,6 +146,9 @@ repository, the Claude Code CLI (or Codex) signed in, and a project worktree.
 5. Start the loop: `~/ralph/start.sh`. Watch it with
    `bun ~/ralph/dashboard/server.ts` (http://127.0.0.1:8791).
 
+A product split over several repositories can be one project, with one tracker
+and one crew: [joining them](docs/operations.md#a-project-with-several-repositories).
+
 [`docs/operations.md`](docs/operations.md#per-project-setup) covers every
 config field, secrets (Doppler, 1Password or a dotenv file), required checks, and
 recovery. [`docs/adding-an-agent.md`](docs/adding-an-agent.md) walks through adding a
