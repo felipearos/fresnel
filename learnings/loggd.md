@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### The build host runs out of memory and E2E times out on unrelated tests (2026-12-23)
+<!-- learning: host-swap-thrash-reds-e2e -->
+- **Seen:** PR #5998, builds 7947 and 7956 (2026-12-23): E2E red on different tests each time, `[host-load]` mean 101 and 98 on 16 CPUs. At 15:46 local, load average 274 with 29 of 40 GB swap used, I/O pressure 84-90% and CPU pressure 5%, so processes were waiting on swap, not CPU. Running at once: two Buildkite builds, and typecheck, lint and Swift builds from several loops. The largest swap holder was `usagebar serve` at 5.8 GB after four days up. #5764 made the E2E log report load; it does not reduce it.
+- **Workaround:** before re-running CI on a load flake, read `uptime` and `/proc/pressure/io`. While load is above about 40 or I/O pressure is high, push nothing and end RETRY_LATER; a re-run then only adds a flake red.
+- **Fix:** https://github.com/felipearos/loggd/issues/6007
+
 ### Playwright E2E still goes red on unrelated specs while the host is overloaded (2026-12-23)
 <!-- learning: e2e-red-while-host-overloaded -->
 - **Seen:** 2026-12-23, PR #5998 (#5979), two reds in a row on the same tree. Build 7947: 2 failed, 5 flaky, `[host-load]` mean 101.3 on 16 CPUs. Build 7956: 9 failed, 29 flaky, mean 98.3, highest 164. No test failed in both builds. Most failures were 30s `page.goto` timeouts and 5s expects. At 15:36 local the load was still 112, with a CI build, loop typechecks and other projects' `tsc` and vitest runs all on the host. PR #5764 made the overload visible in the log; nothing prevents it.
