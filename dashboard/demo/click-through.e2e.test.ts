@@ -413,6 +413,7 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
       if (id === DEMO_PROJECT_IDS[0]) {
         await go("/factory");
         await go("/settings");
+        await go("/settings/notifications");
       }
       if (stopped !== null) problems.push(`/p/${id}/: stopped visiting because ${stopped}; skipped ${skipped.length === 0 ? "nothing" : skipped.join(", ")}`);
     } finally {

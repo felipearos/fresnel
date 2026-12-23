@@ -32,6 +32,7 @@
  */
 import { noIssueYet } from "../records/learnings";
 import { githubAnchor } from "./learnings";
+import { createHash } from "node:crypto";
 import { watch } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { assetCacheControl, buildShell, type Shell } from "./build";
@@ -2031,7 +2032,6 @@ export function createPreviewRouter(
   let hostSettings: HostSettingsView = { version: 1, timeZone: null };
   // The push devices, held in memory for the same reason.
   let pushDevices = cannedPushDevices(Date.now());
-  let pushRegistered = 0;
   const pushAlerts = (): PushAlertsView => ({ on: pushDevices.length > 0, why: null });
   // Asked as the project's scoped path on loopback: the page may be opened on
   // a Tailscale address the composed server's Host check does not know, and
@@ -2110,13 +2110,12 @@ export function createPreviewRouter(
           case "register": {
             const name = asked.name.trim();
             const { origin } = asked;
-            // The host knows a device by its address, which is not kept here: the same name on the same page stands in for it.
-            const known = pushDevices.find((device) => device.name === name && device.origin === origin);
-            if (known !== undefined) {
-              pushDevices = pushDevices.map((device) => (device === known ? { ...device, updatedAt: at } : device));
-              return { body: { action: "register", device: known.id, created: false, alerts: pushAlerts() } };
+            // As the host names it (`push/store.ts`), or the page would not know its own row.
+            const id = createHash("sha256").update(asked.endpoint).digest("hex").slice(0, 16);
+            if (pushDevices.some((device) => device.id === id)) {
+              pushDevices = pushDevices.map((device) => (device.id === id ? { ...device, name, origin, updatedAt: at } : device));
+              return { body: { action: "register", device: id, created: false, alerts: pushAlerts() } };
             }
-            const id = (++pushRegistered).toString(16).padStart(16, "0");
             pushDevices = [...pushDevices, { id, name, origin, addedAt: at, updatedAt: at, last: null }];
             return { body: { action: "register", device: id, created: true, alerts: pushAlerts() } };
           }

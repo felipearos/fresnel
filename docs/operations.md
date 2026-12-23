@@ -5305,7 +5305,9 @@ phones and desktops and send each of them an encrypted push. A device belongs
 to the host, not to a project (`docs/adr/0002-push-devices-belong-to-the-host.md`).
 The `webpush` plugin, below, sends the alerts. The dashboard serves the same
 list and the same four changes, locally and relayed (`GET /api/push`,
-`POST /api/push/devices`, #871; `dashboard/README.md`). A hosted store made
+`POST /api/push/devices`, #871), and its page **Settings → Factory →
+Notifications** is where a device is turned on (#872; `dashboard/README.md`).
+A hosted store made
 before that needs `dashboard/remote/migrations/20261223-push-device-command.sql`
 run once.
 

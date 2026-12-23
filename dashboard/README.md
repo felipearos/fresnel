@@ -327,10 +327,44 @@ The icons are drawn from the landing page's mark,
 edit one by hand. A new file with a fixed name goes in the list in
 `app-install.ts` and in the `no-cache` rule of `vercel.json`.
 
+### Alerts on a phone or desktop
+
+When a loop needs you, the host can send an encrypted push to your own devices
+(#856), and a tap on it opens the loop, ticket or pull request it is about.
+Which alerts are sent is in `docs/operations.md`. Turn them on once on each
+device, in **Settings → Factory → Notifications** (`/settings/notifications`):
+
+- **iPhone or iPad (iOS 16.4 or newer):** add Fresnel to the home screen first
+  (above); Safari allows alerts only for an app there. Open it from its icon,
+  go to the page, tap **Turn on alerts**, then **Allow**.
+- **Android:** open the dashboard in Chrome, installed or not, tap **Turn on
+  alerts**, then **Allow**.
+- **Desktop:** the same, in Chrome, Edge, Firefox, or Safari on a Mac. The
+  browser may have to be running for an alert to arrive.
+
+Then press **Send test**. It says for each device whether its push service took
+the message; whether the screen showed it, only you can see. If nothing shows,
+look at the system's own notification settings and its Do Not Disturb.
+
+The page asks for permission only on that tap. Where alerts cannot be turned
+on, it says why in place of the button. If you once blocked them, only the
+browser's site settings can undo it. On the hosted dashboard the store needs
+its [migration](#http-surface) first.
+
+**Turn off** stops the alerts in the browser and then removes the device from
+the host. A lost phone is removed from any other device, in the list. A device
+that uninstalled the app leaves the list at the next send. A tap opens the
+address the device was registered from, so a device that can reach both
+dashboards registers on the one it should open.
+
+`ui/push-model.ts` holds the page's rules, `ui/push-browser.ts` the browser's
+side and `ui/push-settings.tsx` the page. The demo shows it with made-up
+devices and registers none.
+
 ### The service worker
 
 The page registers a service worker, `/sw.js` (`app-worker/worker.ts`, #858).
-It does two things:
+It does three things:
 
 - **It says when there is no connection.** It passes every page navigation to
   the network as it came, redirects included, so the Vercel login still works.
@@ -343,6 +377,15 @@ It does two things:
   when it becomes visible again and once an hour while open. When the ids
   differ it shows **A new version is ready**, with **Reload** and **Dismiss**.
   It never reloads by itself, since a form may hold a draft.
+- **It shows the host's alerts** (#872). Every push shows a notification, since
+  an iPhone withdraws a subscription whose push shows nothing: one it cannot
+  read says "Fresnel: something needs you". A tap closes it and asks the open
+  windows whether they can be moved. The last used one that can comes to the
+  front and goes to the address by the page's own router, with no reload
+  (`ui/open-address.ts`). A window whose form holds unsaved text is left alone
+  (`ui/unsaved-text.ts`), and so is one that does not answer within half a
+  second; with no window left it opens a new one. An address on another origin
+  opens the front page instead.
 
 **It stores nothing**: no Cache Storage, no IndexedDB. A stored page could show
 old loop state as if it were live, keep a login redirect, or hold the app on an
@@ -353,8 +396,8 @@ not add a cache to make the app work offline.
 `/sw.js` is served `no-cache`, by the local server and by `vercel.json`. The
 page registers it only when its document has `<meta name="ralph-installable">`,
 and a registration that fails changes nothing else. `ui/new-version-model.ts`
-holds the rules of the notice, and `app-worker.e2e.test.ts` drives it all in
-chromium.
+holds the rules of the notice. `app-worker.e2e.test.ts` drives the first two in
+chromium, and `push-alerts.e2e.test.ts` the alerts and their page.
 
 ## Configuration
 
@@ -548,7 +591,8 @@ Settings has two scopes, listed side by side in the sidebar it switches to
 (`ui/settings-nav.tsx`, sections in `ui/settings-sections.ts`). **Factory**,
 at `/settings/<section>`, is what applies to the whole factory on this
 machine: General (the time zone), Claude accounts (the logins every project's
-agents pick from) and Automations. **Projects** lists every project, each
+agents pick from), Automations and Notifications (the phones and desktops that
+[get the host's alerts](#alerts-on-a-phone-or-desktop)). **Projects** lists every project, each
 opening to its own pages at `/p/:project/settings/<section>`: General, Gates,
 Worktrees, Agents (which account each agent runs on, tagged Factory default,
 Project default or Override), Connectors, Prompts and the Danger zone. The

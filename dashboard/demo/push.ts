@@ -1,7 +1,7 @@
 /**
  * The demo's push devices (#871): a phone whose last send arrived, a desktop
- * whose last send failed and one entry no send can use, so the page has each
- * state to draw. Fixed facts laid out beside the demo's clock, with the
+ * whose last send failed, a phone nothing was sent to yet and one entry no send
+ * can use, so the page has each state to draw. Fixed facts laid out beside the demo's clock, with the
  * visitor's renames and removes (`DemoEdit`) replayed over them at each read.
  *
  * Registering is refused: it would subscribe the visitor's own browser for a
@@ -27,6 +27,7 @@ const PUBLIC_KEY = `B${"A".repeat(86)}`;
 const DEVICES = [
   { id: "3f9a1c27d4e80b56", name: "Pixel phone", addedAgo: 12 * DAY, sentAgo: 25 * MINUTE, why: null },
   { id: "b8027e6d15fc394a", name: "Work desktop", addedAgo: 5 * DAY, sentAgo: 25 * MINUTE, why: "the push service did not answer within 8 s" },
+  { id: "c2a95d0e7b1f4386", name: "iPhone", addedAgo: 10 * MINUTE, sentAgo: null, why: null },
 ] as const;
 
 const MALFORMED = [{ id: "70c4d2e9a61b385f", why: "its file is not valid JSON" }] as const;
@@ -44,7 +45,7 @@ function pushView(log: DemoLog, nowMs: number): PushView {
     origin: ORIGIN,
     addedAt: ago(addedAgo),
     updatedAt: ago(addedAgo),
-    last: { at: ago(sentAgo), ok: why === null, why },
+    last: sentAgo === null ? null : { at: ago(sentAgo), ok: why === null, why },
   }));
   let malformed: PushView["malformed"] = MALFORMED.map((entry) => ({ ...entry }));
   for (const edit of log.edits()) {
