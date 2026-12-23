@@ -77,6 +77,7 @@
     "maxPushes": 3
   },
   "mergeHandoff": { "maxOpen": 2 },
+  "migrationsDir": "drizzle",
   "loops": [
     "ralph",
     "rafa",
@@ -89,6 +90,14 @@
     },
     {
       "name": "medi",
+      "role": "pr-medic"
+    },
+    {
+      "name": "milo",
+      "role": "pr-medic"
+    },
+    {
+      "name": "mira",
       "role": "pr-medic"
     },
     {
@@ -107,7 +116,7 @@
     }
   ],
   "reviewer": {
-    "mode": "observe"
+    "mode": "comment"
   },
   "sentinel": {
     "reporter": {
