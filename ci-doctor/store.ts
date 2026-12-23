@@ -455,6 +455,28 @@ export interface CiHealthStore {
    * Optional, and absent from `emptyStore`, for `gh`'s reason above.
    */
   medicAdoptions?: Record<string, { pr: number; head: string; issue: number }>;
+  /**
+   * What was last read of the pull requests a pr-medic put down to wait on
+   * another one (`pr-medic/waiting.ts`), keyed by pull request number.
+   *
+   * Cache, so not in the claims file: the label and the marker comment on
+   * GitHub are the record, and a lost entry costs one more read.
+   *
+   * Optional, and absent from `emptyStore`, for `gh`'s reason above.
+   */
+  medicWaits?: Record<string, MedicWait>;
+}
+
+/** One pull request's entry in `medicWaits`. */
+export interface MedicWait {
+  /** The head its comments were read at. */
+  head: string;
+  /** The newest wait marker found then: a `Wait` of `pr-medic/waiting.ts`, which this module may not import. */
+  wait: { mark: string; loop: string; head: string; on: number; atMs: number } | null;
+  /** A read said the pull request it waits for is closed. */
+  closed?: boolean;
+  /** When GitHub was last read for it, in ms. */
+  asked?: number;
 }
 
 /** `mainReds×3 + dequeues×2 + redBuilds` — what a case has cost in 72 hours. */
