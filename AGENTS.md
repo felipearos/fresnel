@@ -151,6 +151,11 @@ folder by what it does; tests sit beside their sources.
   `discord` (#165) notify plugins, which can be on together. A project turns
   plugins on in its config; `~/.config/ralph/plugins.json` turns one on for the
   whole host, for alerts only (#868).
+- `push/` — the operator's own phones and desktops, for encrypted push alerts
+  (#869): `store.ts` (the devices and the host's signing keys, in
+  `~/.config/ralph/push/`, secrets), `send.ts` (one message to all of them
+  within 8 seconds, no retries) and `push.ts`, the CLI. A device belongs to
+  the host, not to a project. No loop sends through it yet.
 - `automations/` — `automations.ts` (scheduled loop actions and agent
   prompts, per project or across all of them, fired by the
   `ralph-automations` systemd user timer running `automations.ts tick`) and

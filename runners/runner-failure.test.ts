@@ -712,6 +712,10 @@ describe('redaction', () => {
       ['Authorization: Bearer abcdefghijklmnop', 'bearer'],
       ['postgres://user:hunter2@localhost:5432/db', 'connection-string'],
       ['https://discord.com/api/webhooks/123456789/abcDEF_ghi-jkl', 'discord-webhook'],
+      ['https://fcm.googleapis.com/fcm/send/abcDEF_ghi:jklMNO-pqr', 'push-endpoint'],
+      ['https://updates.push.services.mozilla.com/wpush/v2/gAAAAABabc-DEF_ghi', 'push-endpoint'],
+      ['https://web.push.apple.com/QGuQyavXutnMH-abc_DEF', 'push-endpoint'],
+      ['https://db5p.notify.windows.com/w/?token=BQYAAAabc%2bdef%2f%3d', 'push-endpoint'],
       ['-----BEGIN RSA PRIVATE KEY-----', 'private-key'],
     ];
     for (const [secret, label] of cases) {

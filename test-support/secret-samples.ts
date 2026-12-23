@@ -15,6 +15,7 @@ export const SECRET_SAMPLES: Readonly<Record<string, string>> = {
   "buildkite-token": "bkua_abcdefghijklmnopqrstuvwxyz",
   "slack-token": ["xoxb", "0123456789", "abcdef"].join("-"),
   "discord-webhook": "https://discord.com/api/webhooks/123456789/abcDEF_ghi-jkl",
+  "push-endpoint": "https://fcm.googleapis.com/fcm/send/abcDEF_ghi:jklMNO-pqr",
   "atlassian-token": ["ATATT", "0123456789abcdefghijABCDEF"].join(""),
   "connection-string": "postgres://user:hunter2@localhost:5432/db",
   "private-key": "-----BEGIN RSA PRIVATE KEY-----",

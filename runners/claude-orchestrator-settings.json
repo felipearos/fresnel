@@ -63,7 +63,10 @@
       "Bash(declare -x)", "Bash(declare -p)", "Bash(declare -px)", "Bash(declare -xp)",
       "Bash(typeset -x)", "Bash(typeset -p)",
       "Bash(*/proc/*/environ*)",
-      "Bash(* ~/.config/ralph/screenshots/*)", "Read(~/.config/ralph/screenshots/**)"
+      "Bash(* ~/.config/ralph/screenshots/*)", "Read(~/.config/ralph/screenshots/**)",
+      "Bash(* ~/.config/ralph/push/*)", "Read(~/.config/ralph/push/**)",
+      "Bash(* */ralph/push/devices/*)", "Read(//**/ralph/push/devices/**)",
+      "Bash(* */ralph/push/vapid.json*)", "Read(//**/ralph/push/vapid.json)"
     ]
   }
 }

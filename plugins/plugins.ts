@@ -760,18 +760,37 @@ function writeTarget(path: string): string {
 }
 
 /**
- * Add a name to the host's list, or take one out, and say what happened.
- *
- * Throws its refusal. A list that cannot be read is refused rather than
+ * The host's list, to edit. One that cannot be read is refused rather than
  * started again, because writing a new one would drop the names it held.
  */
-function editHostPlugins(command: "host-add" | "host-remove", args: string[], env: Env): string {
-  const [name] = args;
-  if (name === undefined || args.length !== 1) throw new Error(`usage: plugins.ts ${command} <name>`);
+function editableHostPlugins(env: Env): HostPlugins {
   const host = readHostPlugins(env);
   if (host.status === "malformed" || host.status === "unreadable") {
     throw new Error(`${host.why}; left as it is, so fix or remove it first`);
   }
+  return host;
+}
+
+/**
+ * Put a name on the host's list, or take it off. `push/store.ts` calls it for
+ * the plugin of its devices (#869), which need not be installed: the host
+ * reports a name it does not know and carries on. Throws its refusal.
+ */
+export function setHostPlugin(name: string, on: boolean, env: Env = process.env): void {
+  const host = editableHostPlugins(env);
+  if (host.names.includes(name) === on) return;
+  const plugins = on ? [...host.names, name] : host.names.filter((other) => other !== name);
+  writeJsonAtomically(writeTarget(host.path), { version: 1, plugins });
+}
+
+/**
+ * Add a name to the host's list, or take one out, and say what happened.
+ * Throws its refusal.
+ */
+function editHostPlugins(command: "host-add" | "host-remove", args: string[], env: Env): string {
+  const [name] = args;
+  if (name === undefined || args.length !== 1) throw new Error(`usage: plugins.ts ${command} <name>`);
+  const host = editableHostPlugins(env);
   const listed = host.names.includes(name);
   if (command === "host-add") {
     if (listed) return `'${name}' is already in ${host.path}; nothing changed`;
@@ -785,8 +804,7 @@ function editHostPlugins(command: "host-add" | "host-remove", args: string[], en
   } else if (!listed) {
     return `'${name}' is not in ${host.path}; nothing changed`;
   }
-  const plugins = command === "host-add" ? [...host.names, name] : host.names.filter((other) => other !== name);
-  writeJsonAtomically(writeTarget(host.path), { version: 1, plugins });
+  setHostPlugin(name, command === "host-add", env);
   return command === "host-add"
     ? `added '${name}' to ${host.path}: it is offered the alerts of every project on this host, and no other hook`
     : `removed '${name}' from ${host.path}`;
