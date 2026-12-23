@@ -7,7 +7,7 @@
  * tracker's (GitHub, Linear or Jira) without the panel asking which; the PRs
  * from the same open `gh pr list` read that colours the backlog's chips.
  */
-import type { FrontierView, HumanReason, PullRowView, PullState, PullStatusView, TreeState } from "../contracts";
+import type { FrontierTreeNode, FrontierView, HumanReason, PullRowView, PullState, PullStatusView, TreeState } from "../contracts";
 
 /* ------------------------------------------------------------------ sizing */
 
@@ -143,7 +143,7 @@ function groupOf(state: TreeState, human: HumanReason | null, stuck: string | nu
   return "waiting";
 }
 
-/** Every open ticket the frontier's tree holds, once each, grouped and in tree order. Closed ones are left out. */
+/** Every open ticket the frontier's tree holds, then any in flight outside it, once each, grouped and in that order. Closed ones are left out. */
 export function ticketRows(view: FrontierView, pulls: readonly PullStatusView[] | null | undefined): TicketRow[] {
   const loops = new Map(view.inFlight.map((ticket) => [ticket.number, ticket.loop]));
   const blockers = new Map(view.blocked.map((ticket) => [ticket.number, ticket.blockers]));
@@ -190,10 +190,49 @@ export function ticketRows(view: FrontierView, pulls: readonly PullStatusView[] 
     };
     group.roots.forEach(walk);
   }
+  for (const { number, title, loop, claim } of view.inFlight) {
+    if (seen.has(number)) continue;
+    seen.add(number);
+    rows.push({
+      number, title, group: "in-flight", state: "in-flight", loop, detail: claim, human: null, stuck: null, blockers: [], spec: null,
+      pull: pullOf.get(number) ?? null,
+    });
+  }
   return TICKET_GROUPS.flatMap((group) => rows.filter((row) => row.group === group));
 }
 
+/** The title of a closed ticket the tree still holds, or null: `ticketRows` leaves those out. */
+export function doneTicketTitle(view: FrontierView, number: number): string | null {
+  const find = (nodes: readonly FrontierTreeNode[]): string | null => {
+    for (const node of nodes) {
+      if (node.number === number && node.state === "done") return node.title;
+      const below = find(node.children);
+      if (below !== null) return below;
+    }
+    return null;
+  };
+  for (const { spec, roots } of view.tree) {
+    if (spec?.number === number && spec.state === "done") return spec.title;
+    const title = find(roots);
+    if (title !== null) return title;
+  }
+  return null;
+}
+
 /* --------------------------------------------------------------------- PRs */
+
+/**
+ * The loop on a pull request: the one whose ticket in flight it closes, or
+ * whose ticket its branch names (`rafa/612-…`), which is all a Linear or Jira
+ * project has. Null when no loop is on it now.
+ */
+export function loopOfPull(pull: Pick<PullRowView, "number" | "head" | "closes">, tickets: readonly TicketRow[]): string | null {
+  const flying = tickets.filter((ticket) => ticket.loop !== null);
+  const ticket =
+    flying.find((row) => row.pull?.pr === pull.number || pull.closes.includes(row.number)) ??
+    flying.find((row) => pull.head.startsWith(`${row.loop}/${row.number}-`));
+  return ticket?.loop ?? null;
+}
 
 export const PULL_GROUPS = ["failing", "review", "ready", "testing", "unchecked", "drafts"] as const;
 export type PullGroup = (typeof PULL_GROUPS)[number];

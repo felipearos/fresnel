@@ -126,6 +126,12 @@
     min-height: 2rem;
   }
 
+  /* The full-screen ticket or pull request: its bars hold the small buttons of the desktop's panel. */
+  [data-panel-sheet] :is(button, a[aria-label]) {
+    min-width: 2rem;
+    min-height: 2rem;
+  }
+
   /* The checkbox's own hit area comes out a hair under what a thumb needs. */
   [data-slot="dialog-content"] [data-slot="checkbox"]::after {
     inset-block: -0.625rem;

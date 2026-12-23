@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 
-import type { JavView, ProjectPromptsView, ProjectSettingsView } from "../contracts";
+import type { FrontierRead, JavView, ProjectPromptsView, ProjectSettingsView } from "../contracts";
 import { SNAPSHOT_SCHEMA } from "../contracts";
 import { findChromium } from "../e2e-chromium";
 import { bunPath } from "../fixtures";
@@ -151,6 +151,42 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await page.goBack();
     await page.waitForURL(/\/p\/preview\/loops\/rafa$/);
     await expect.poll(() => heading.innerText()).toBe("rafa");
+    await page.context().close();
+  });
+
+  it("opens a ticket's and a pull request's address on a phone with what the snapshot knows, and a link out (#862)", async () => {
+    const page = await openPage("/p/preview/", 390, 844);
+    const known = await page.evaluate(async () => {
+      const read = (await (await fetch("/api/p/preview/frontier")).json()) as FrontierRead;
+      const pull = read.pulls![0]!;
+      return { ticket: read.view!.inFlight.find((ticket) => pull.closes.includes(ticket.number))!, pull };
+    });
+    const sheet = page.locator("[data-panel-sheet]");
+    const alarm = /could not|error|failed|403/i;
+
+    // The read is refused, as every local-only one is here: what follows is drawn after that answer.
+    const refused = page.waitForResponse((response) => response.url().includes("/ticket?number="));
+    await page.goto(`${origin}/p/preview/?ticket=${known.ticket.number}`);
+    expect((await refused).status()).toBe(403);
+    await sheet.getByRole("heading", { name: known.ticket.title }).waitFor();
+    await sheet.getByText("In flight", { exact: true }).waitFor();
+    await sheet.getByText(known.ticket.loop!, { exact: true }).waitFor();
+    const out = sheet.getByRole("link", { name: /^Open on GitHub$/ });
+    await out.waitFor();
+    expect(await out.getAttribute("href")).toMatch(new RegExp(`/issues/${known.ticket.number}$`));
+    expect(await sheet.innerText()).not.toMatch(alarm);
+    await shot(page, "remote-ticket-sheet.png");
+
+    await page.goto(`${origin}/p/preview/?pull=${known.pull.number}`);
+    await sheet.getByRole("heading", { name: known.pull.title }).waitFor();
+    await sheet.getByText(/^(Open|Draft)$/).waitFor();
+    await sheet.getByText("checks running", { exact: true }).waitFor();
+    await sheet.getByText(known.ticket.loop!, { exact: true }).waitFor();
+    await out.waitFor();
+    expect(await out.getAttribute("href")).toMatch(new RegExp(`/pull/${known.pull.number}$`));
+    // A pull request's own title may say anything; the rest must not sound like a failure.
+    expect((await sheet.innerText()).replace(known.pull.title, "")).not.toMatch(alarm);
+    await shot(page, "remote-pull-sheet.png");
     await page.context().close();
   });
 

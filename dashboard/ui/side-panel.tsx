@@ -38,14 +38,18 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { issueRef, trackerKind } from "./issue-link";
 import { Loading } from "./loading";
+import type { DetailTab } from "./panel-address";
 import type { Read } from "./query-reads";
 import {
   closeTab,
+  doneTicketTitle,
   focusAfterClose,
+  loopOfPull,
   matches,
   openTab,
   pullGroups,
@@ -200,6 +204,16 @@ export function ProjectSidePanel(props: {
   return <SidePanel {...rest} project={project} frontier={useFrontier(project).read} />;
 }
 
+/** What the frontier read knows: the open tickets, and whether its PRs name them. */
+function useKnown(frontier: Read<FrontierRead | null>, tracker: TrackerState): { data: FrontierRead | null; linked: boolean; tickets: TicketRow[] | null } {
+  const data = frontier.state === "loading" ? null : frontier.data;
+  // A PR names the GitHub issues it closes; only on a GitHub-tracked project are those the panel's tickets.
+  // Until this project's read has named its tracker, the global one may be another project's.
+  const linked = tracker === "known" && trackerKind() === "github";
+  const tickets = useMemo(() => (data?.view ? ticketRows(data.view, linked ? data.prs : null) : null), [data, linked]);
+  return { data, linked, tickets };
+}
+
 export function SidePanel({
   project,
   tracker,
@@ -215,12 +229,8 @@ export function SidePanel({
   state: PanelState;
   setState: (next: (state: PanelState) => PanelState) => void;
 }) {
-  const data = frontier.state === "loading" ? null : frontier.data;
+  const { data, linked, tickets } = useKnown(frontier, tracker);
   const pulls = data?.pulls ?? null;
-  // A PR names the GitHub issues it closes; only on a GitHub-tracked project are those the panel's tickets.
-  // Until this project's read has named its tracker, the global one may be another project's.
-  const linked = tracker === "known" && trackerKind() === "github";
-  const tickets = useMemo(() => (data?.view ? ticketRows(data.view, linked ? data.prs : null) : null), [data, linked]);
   const open = useCallback((tab: PanelTab) => setState((current) => openTab(current, tab)), [setState]);
   const tab = state.active === null ? null : (state.tabs[state.active] ?? null);
   const failing = pulls?.some((pull) => !pull.draft && pull.state === "failing") ?? false;
@@ -256,33 +266,8 @@ export function SidePanel({
 
   let body: ReactNode;
   if (tab === null) body = <Launcher open={open} first={launcherFirst} />;
-  // A PR tab reads its PR on its own: a failed or slow project read costs it only the list row.
-  else if (tab.kind === "pull") {
-    body = (
-      <PullDetailPanel
-        key={tab.number}
-        project={project}
-        number={tab.number}
-        row={pulls?.find((row) => row.number === tab.number) ?? null}
-        repoUrl={repoUrl}
-        linked={linked}
-        open={open}
-      />
-    );
-  } else if (tab.kind === "ticket") {
-    // A ticket tab reads its ticket on its own too, through the tracker CLI.
-    body = (
-      <TicketDetailPanel
-        key={tab.number}
-        project={project}
-        number={tab.number}
-        row={tickets?.find((row) => row.number === tab.number) ?? null}
-        repoUrl={repoUrl}
-        pulls={linked ? pulls : null}
-        status={linked ? (data?.prs?.find((pull) => pull.issue === tab.number) ?? null) : null}
-        open={open}
-      />
-    );
+  else if (tab.kind === "pull" || tab.kind === "ticket") {
+    body = <Detail project={project} tab={tab} repoUrl={repoUrl} data={data} tickets={tickets} linked={linked} open={open} />;
   } else if (tracker === "failed") body = <Quiet>This project could not be read, so its tracker is unknown. The panel retries with the page.</Quiet>;
   else if (frontier.state === "loading" || tracker === "loading") body = <ListLoading tickets={tab.kind === "tickets"} />;
   else if (tab.kind === "tickets") body = <TicketList rows={tickets} problem={data?.problem ?? null} open={open} />;
@@ -354,6 +339,135 @@ export function SidePanel({
         {body}
       </div>
     </aside>
+  );
+}
+
+/** One ticket or PR in full, with what the project's frontier read already knows of it. */
+function Detail({
+  project,
+  tab,
+  repoUrl,
+  data,
+  tickets,
+  linked,
+  open,
+  alone,
+}: {
+  project: string;
+  tab: DetailTab;
+  repoUrl: string | null;
+  data: FrontierRead | null;
+  tickets: TicketRow[] | null;
+  linked: boolean;
+  open: (tab: PanelTab) => void;
+  alone?: boolean;
+}) {
+  const pulls = data?.pulls ?? null;
+  // Each reads its PR or ticket on its own: a failed or slow project read costs it only what the lists know.
+  if (tab.kind === "pull") {
+    const row = pulls?.find((pull) => pull.number === tab.number) ?? null;
+    return (
+      <PullDetailPanel
+        key={`pull:${tab.number}`}
+        project={project}
+        number={tab.number}
+        row={row}
+        merged={data?.prs?.some((pull) => pull.pr === tab.number && pull.state === "merged") ?? false}
+        loop={row !== null && tickets !== null ? loopOfPull(row, tickets) : null}
+        repoUrl={repoUrl}
+        linked={linked}
+        open={open}
+        alone={alone}
+      />
+    );
+  }
+  return (
+    <TicketDetailPanel
+      key={`ticket:${tab.number}`}
+      project={project}
+      number={tab.number}
+      row={tickets?.find((row) => row.number === tab.number) ?? null}
+      doneTitle={data?.view ? doneTicketTitle(data.view, tab.number) : null}
+      repoUrl={repoUrl}
+      pulls={linked ? pulls : null}
+      status={linked ? (data?.prs?.find((pull) => pull.issue === tab.number) ?? null) : null}
+      open={open}
+      alone={alone}
+    />
+  );
+}
+
+/* ------------------------------------------------------------------ sheet */
+
+/**
+ * A ticket or PR over the whole screen, where the page has no room for the
+ * panel beside it (#862). It shows one at a time, the one the address names:
+ * what it links to takes its place, and there are no tabs and no lists.
+ */
+export function PanelSheet({
+  tab,
+  open,
+  onClose,
+  ...rest
+}: {
+  project: string;
+  tracker: TrackerState;
+  repoUrl: string | null;
+  /** What to show; null closes the sheet. */
+  tab: DetailTab | null;
+  open: (tab: DetailTab) => void;
+  onClose: () => void;
+}) {
+  // The last one stays drawn while the sheet slides out.
+  const [held, setHeld] = useState(tab);
+  if (tab !== null && tab !== held) setHeld(tab);
+  return (
+    <Sheet open={tab !== null} onOpenChange={(next) => !next && onClose()}>
+      <SheetContent
+        data-panel-sheet
+        showCloseButton={false}
+        aria-describedby={undefined}
+        // Every breakpoint: a tablet or a narrow window gets the whole screen too.
+        className="w-full max-w-none gap-0 bg-background sm:max-w-none"
+      >
+        {held !== null && <SheetDetail {...rest} tab={held} open={open} />}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** The sheet's own bar and body. Apart, so the frontier is read only while a sheet is open. */
+function SheetDetail({
+  project,
+  tracker,
+  repoUrl,
+  tab,
+  open,
+}: {
+  project: string;
+  tracker: TrackerState;
+  repoUrl: string | null;
+  tab: DetailTab;
+  open: (tab: DetailTab) => void;
+}) {
+  const { read } = useFrontier(project);
+  const { data, linked, tickets } = useKnown(read, tracker);
+  const openDetail = useCallback((next: PanelTab) => "number" in next && open(next), [open]);
+  return (
+    <>
+      <div className="flex h-12 shrink-0 items-center justify-between border-b pr-2 pl-4">
+        <SheetTitle className="text-sm">{tab.kind === "ticket" ? "Ticket" : "Pull request"}</SheetTitle>
+        <SheetClose asChild>
+          <Button variant="ghost" size="sm" className="text-muted-foreground">
+            <X className="size-4" />
+            Close
+          </Button>
+        </SheetClose>
+      </div>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <Detail project={project} tab={tab} repoUrl={repoUrl} data={data} tickets={tickets} linked={linked} open={openDetail} alone />
+      </div>
+    </>
   );
 }
 
@@ -842,12 +956,15 @@ function PullList({
 
 /* ---------------------------------------------------------------- details */
 
-export function DetailHeader({ back, crumb, href, children }: { back: () => void; crumb: ReactNode; href: string | null; children?: ReactNode }) {
+/** `back` is null where no list stands behind the detail: the full-screen sheet. */
+export function DetailHeader({ back, crumb, href, children }: { back: (() => void) | null; crumb: ReactNode; href: string | null; children?: ReactNode }) {
   return (
-    <div className="flex h-11 shrink-0 items-center gap-1.5 pr-3 pl-2 text-xs">
-      <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label="Back to the list" onClick={back}>
-        <ArrowLeft className="size-3.5" />
-      </Button>
+    <div className={cn("flex h-11 shrink-0 items-center gap-1.5 pr-3 text-xs", back === null ? "pl-4" : "pl-2")}>
+      {back !== null && (
+        <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label="Back to the list" onClick={back}>
+          <ArrowLeft className="size-3.5" />
+        </Button>
+      )}
       {crumb}
       {href && (
         <a href={href} target="_blank" rel="noreferrer" className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none" aria-label="Open in a new tab">

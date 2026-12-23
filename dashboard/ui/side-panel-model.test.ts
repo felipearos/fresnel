@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { FrontierTreeNode, FrontierView, PullRowView } from "../contracts";
 import {
   closeTab,
+  doneTicketTitle,
   focusAfterClose,
   INITIAL_PANEL,
+  loopOfPull,
   matches,
   openTab,
   pageHasPanel,
@@ -200,6 +202,45 @@ describe("the PR list", () => {
   it("files a PR with no checks reported under No checks, not Testing", () => {
     expect(pullGroupOf(pull(1, { state: "open" }))).toBe("unchecked");
     expect(pullGroupOf(pull(2, { state: "testing" }))).toBe("testing");
+  });
+});
+
+describe("what the backlog alone knows (#862)", () => {
+  it("lists a ticket in flight that no spec's tree holds, once", () => {
+    const inFlight = [12, 14].map((number) => ({ number, title: `flying ${number}`, loop: "rafa", claim: "rafa-wip", queued: true }));
+    const rows = ticketRows(view([node(12, "in-flight")], { inFlight }), null);
+    expect(rows.map(({ number, title, loop, group }) => [number, title, loop, group])).toEqual([
+      [12, "ticket 12", "rafa", "in-flight"],
+      [14, "flying 14", "rafa", "in-flight"],
+    ]);
+  });
+
+  it("finds a closed ticket's title anywhere in the tree, and no open or unknown one", () => {
+    const tree = view([node(2, "ready", { children: [node(3, "done", { title: "Shipped" })] })]);
+    expect(doneTicketTitle(tree, 3)).toBe("Shipped");
+    expect(doneTicketTitle(tree, 2)).toBeNull();
+    expect(doneTicketTitle(tree, 99)).toBeNull();
+  });
+
+  it("finds a closed spec's title", () => {
+    const tree = view([]);
+    tree.tree[0]!.spec = { ...tree.tree[0]!.spec!, state: "done", title: "The spec" };
+    expect(doneTicketTitle(tree, 1)).toBe("The spec");
+  });
+
+  const flying = view([node(12, "in-flight"), node(13, "ready")], {
+    inFlight: [{ number: 12, loop: "rafa" }] as unknown as FrontierView["inFlight"],
+  });
+
+  it("names the loop whose ticket the pull request closes", () => {
+    expect(loopOfPull(pull(40, { closes: [12], head: "fix" }), ticketRows(flying, null))).toBe("rafa");
+    expect(loopOfPull(pull(40, { closes: [13], head: "fix" }), ticketRows(flying, null))).toBeNull();
+  });
+
+  it("names it from the branch where a pull request names no ticket", () => {
+    expect(loopOfPull(pull(40, { head: "rafa/12-poster" }), ticketRows(flying, null))).toBe("rafa");
+    expect(loopOfPull(pull(40, { head: "rafa/120-poster" }), ticketRows(flying, null))).toBeNull();
+    expect(loopOfPull(pull(40, { head: "remo/12-poster" }), ticketRows(flying, null))).toBeNull();
   });
 });
 

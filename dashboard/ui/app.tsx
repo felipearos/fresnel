@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link as RouterLink, Outlet, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import { useGaze } from "@blobatar/react/gaze";
 import {
@@ -141,7 +141,7 @@ import { useSectionChanges } from "./settings-changes";
 import { factorySection, projectSection } from "./settings-sections";
 import { isPlainClick, usePreloadHref } from "./in-app-link";
 import { CARD_LINK, LinkCard } from "./link-card";
-import { committedPath, screenOf, type Screen } from "./route-tree";
+import { committedPath, committedSearch, screenOf, type Screen } from "./route-tree";
 import { setScreenProject } from "./screen-project";
 import { documentTitle, INTAKE_NOT_FOUND_TITLE, PAGE_TITLES, screenTitle, SETTINGS_TITLE } from "./screen-title";
 import { ModelUpdatesPanel } from "./model-updates";
@@ -155,10 +155,11 @@ import { retryLine } from "./retry-model";
 import { setTrackerLinks } from "./issue-link";
 import { useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { Kbd, ProjectSidePanel, usePanelState, type TrackerState } from "./side-panel";
+import { Kbd, PanelSheet, ProjectSidePanel, usePanelState, type TrackerState } from "./side-panel";
 import { PanelLink, PanelOpenerContext } from "./panel-link";
 import { typingOrBusy } from "./key-guard";
-import { openTab, PAGE_MIN_SIZE, pageHasPanel, PANEL_SIZE, type PanelTab } from "./side-panel-model";
+import { openTab, PAGE_MIN_SIZE, pageHasPanel, PANEL_SIZE, type PanelState } from "./side-panel-model";
+import { addressTab, showsTab, withAddressTab, type DetailTab } from "./panel-address";
 import {
   type Tone,
   toneOf,
@@ -2315,14 +2316,16 @@ function DashboardApp() {
  */
 export function LandingPage(): React.ReactNode {
   const { rest } = useScreen();
+  // The query goes along: `/?ticket=5` opens that ticket in the project (#862).
+  const query = useRouterState({ select: (state) => state.location.searchStr });
   const go = useGo();
   const projects = useProjects().read;
   const list = projects.state === "loading" ? null : (projects.data?.projects ?? null);
   useEffect(() => {
     if (list === null) return;
     const landing = landingProject(list, rememberedProject());
-    if (landing !== null) go(pagePath(landing, rest), { replace: true });
-  }, [rest, list, go]);
+    if (landing !== null) go(`${pagePath(landing, rest)}${query}`, { replace: true });
+  }, [rest, query, list, go]);
   return <NoProjectYet projects={projects} go={go} />;
 }
 
@@ -2407,10 +2410,11 @@ function NoProjectYet({
 /**
  * Whether `element` is wide enough for the page and the side panel at their
  * minimums, with the handle between them. Measured, not a media query, since
- * the project sidebar beside it is open or collapsed.
+ * the project sidebar beside it is open or collapsed. Null until measured, so
+ * a wide screen does not flash the sheet a narrow one gets.
  */
-function useFitsSplit(element: HTMLElement | null): boolean {
-  const [fits, setFits] = useState(false);
+function useFitsSplit(element: HTMLElement | null): boolean | null {
+  const [fits, setFits] = useState<boolean | null>(null);
   useEffect(() => {
     if (element === null) return;
     const check = () => setFits(element.getBoundingClientRect().width >= PAGE_MIN_SIZE + PANEL_SIZE.min + 1);
@@ -2420,6 +2424,58 @@ function useFitsSplit(element: HTMLElement | null): boolean {
     return () => observer.disconnect();
   }, [element]);
   return fits;
+}
+
+/** Set on the history entry a tap on a number pushed: the entry under it is the page without the sheet. */
+const OVER_PAGE = "panelOverPage";
+
+/**
+ * The ticket or PR the address names (`?ticket=5`, `?pull=7`), and how to
+ * change it. Opening over the page adds a history entry, so Back closes it;
+ * going from one to another, or closing one a link opened, rewrites the entry.
+ */
+function usePanelAddress(): { tab: DetailTab | null; open: (tab: DetailTab) => void; close: () => void } {
+  const router = useRouter();
+  const search = useRouterState({ select: committedSearch });
+  const named = addressTab(search);
+  const key = named === null ? null : `${named.kind}:${named.number}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- by its content: every navigation parses a new object.
+  const tab = useMemo(() => named, [key]);
+  /** The tab being closed: Back lands a moment later, and a second press before then would leave the page. */
+  const closing = useRef<DetailTab | null>(null);
+  useEffect(() => {
+    closing.current = null;
+  }, [tab]);
+
+  const show = useCallback(
+    (next: DetailTab | null, replace: boolean, overPage: boolean) => {
+      // Not `go`: that scrolls to the top, and the page under the sheet stays where it was read.
+      const options = {
+        href: withAddressTab(router.state.location.href, next),
+        replace,
+        resetScroll: false,
+        state: overPage ? { [OVER_PAGE]: true } : {},
+      };
+      // A built string is no typed route, as in `usePreloadHref`.
+      void router.navigate(options as unknown as Parameters<typeof router.navigate>[0]);
+    },
+    [router],
+  );
+  const overPage = useCallback(() => OVER_PAGE in router.state.location.state, [router]);
+  const open = useCallback(
+    (next: DetailTab) => {
+      if (tab === null) show(next, false, true);
+      else show(next, true, overPage());
+    },
+    [tab, show, overPage],
+  );
+  const close = useCallback(() => {
+    if (tab === null || closing.current === tab) return;
+    closing.current = tab;
+    if (overPage()) router.history.back();
+    else show(null, true, false);
+  }, [tab, show, overPage, router]);
+  return { tab, open, close };
 }
 
 /** The header of a Settings page: where it sits, Factory or a project, then the page. */
@@ -2522,22 +2578,38 @@ function ProjectApp({
   const [inset, setInset] = useState<HTMLElement | null>(null);
   const fits = useFitsSplit(inset);
   // Only the pages that draw tickets or PRs carry it (`PANEL_PAGES`).
-  const panelShown = fits && pageHasPanel(screen.page);
+  const hasPanel = pageHasPanel(screen.page);
+  const panelShown = fits === true && hasPanel;
   const settingsMode = isSettingsScreen(screen);
   const panelOpen = panel.open && panelShown;
   // A ticket or PR number on the page opens its tab here (`PanelOpenerContext`).
-  const openInPanel = useCallback((tab: PanelTab) => setPanel((current) => openTab(current, tab)), [setPanel]);
+  const address = usePanelAddress();
+  const { tab: named, close: closeAddress } = address;
+  useEffect(() => {
+    if (panelShown && named !== null) setPanel((current) => openTab(current, named));
+  }, [panelShown, named, setPanel]);
+  // The address names the tab in front: closing that tab, or showing another, takes the query off.
+  const changePanel = useCallback(
+    (next: (state: PanelState) => PanelState) => {
+      setPanel(next);
+      if (named !== null && !showsTab(next(panel), named)) closeAddress();
+    },
+    [setPanel, panel, named, closeAddress],
+  );
+  const openInPanel = useCallback((tab: DetailTab) => changePanel((current) => openTab(current, tab)), [changePanel]);
+  // Where the panel does not fit, the same numbers open the full-screen sheet.
+  const opener = panelShown ? openInPanel : fits === false && hasPanel ? address.open : null;
   const split = useDefaultLayout({ id: "ralph.dashboard.split", panelIds: panelOpen ? ["page", "side"] : ["page"] });
   const repoUrl = feed.state === "loading" ? null : (feed.data?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "]" && panelShown && !event.defaultPrevented && !typingOrBusy(event)) {
-        setPanel((current) => ({ ...current, open: !current.open }));
+        changePanel((current) => ({ ...current, open: !current.open }));
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setPanel, panelShown]);
+  }, [changePanel, panelShown]);
 
   return (
     <ProjectSleepsContext.Provider value={sleeps}>
@@ -2598,7 +2670,7 @@ function ProjectApp({
                       className={cn("size-8", !panelShown && "hidden", panelOpen ? "bg-accent text-foreground" : "text-muted-foreground")}
                       aria-label="Toggle side panel"
                       aria-pressed={panelOpen}
-                      onClick={() => setPanel((current) => ({ ...current, open: !current.open }))}
+                      onClick={() => changePanel((current) => ({ ...current, open: !current.open }))}
                     >
                       <PanelRight className="size-4" />
                     </Button>
@@ -2632,8 +2704,8 @@ function ProjectApp({
                 <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8 sm:px-8">
                   {/* The page body is the matched route's (router.tsx); it reads what it needs from this context. */}
                   <ProjectPageContext.Provider value={page}>
-                    {/* None where the panel cannot show: numbers stay plain links out. */}
-                    <PanelOpenerContext.Provider value={panelShown ? openInPanel : null}>
+                    {/* None on a page without the panel: numbers stay plain links out. */}
+                    <PanelOpenerContext.Provider value={opener}>
                       <Outlet />
                     </PanelOpenerContext.Provider>
                   </ProjectPageContext.Provider>
@@ -2656,11 +2728,19 @@ function ProjectApp({
                     className="sticky top-12 h-[calc(100svh-3rem)] min-w-0"
                     style={{ maxHeight: "calc(100svh - 3rem)" }}
                   >
-                    <ProjectSidePanel project={project} tracker={tracker} repoUrl={repoUrl} state={panel} setState={setPanel} />
+                    <ProjectSidePanel project={project} tracker={tracker} repoUrl={repoUrl} state={panel} setState={changePanel} />
                   </ResizablePanel>
                 </>
               )}
             </ResizablePanelGroup>
+            <PanelSheet
+              project={project}
+              tracker={tracker}
+              repoUrl={repoUrl}
+              tab={fits === false && hasPanel ? named : null}
+              open={address.open}
+              onClose={closeAddress}
+            />
           </SidebarInset>
         </SidebarProvider>
       </BridgeContext.Provider>
