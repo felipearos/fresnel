@@ -4,7 +4,7 @@
  * page's instance and draws it, bottom right, above everything.
  */
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 import { createToastStore, type ToastInput, type ToastTone } from "./toast-model";
@@ -23,7 +23,8 @@ const ICON: Record<ToastTone, { icon: typeof Info; className: string }> = {
   error: { icon: CircleAlert, className: "text-status-bad" },
 };
 
-export function Toaster() {
+/** `children` are `<li>`s drawn after the toasts, in the same column so that nothing overlaps. */
+export function Toaster({ children }: { children?: ReactNode }) {
   const toasts = useSyncExternalStore(store.subscribe, store.list, store.list);
   // Always mounted, empty or not: a live region inserted with its text already
   // in it is often not announced.
@@ -60,6 +61,7 @@ export function Toaster() {
           </li>
         );
       })}
+      {children}
     </ol>
   );
 }
