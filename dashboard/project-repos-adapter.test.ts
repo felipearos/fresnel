@@ -44,6 +44,25 @@ describe("the answer to a change", () => {
     expect(Object.keys(seen[0]!.env).filter((name) => name.startsWith("RALPH_PROJECT"))).toEqual([]);
   });
 
+  it("puts an agent on the project's roster, or takes it off, by its name after `--` (#927)", async () => {
+    const calls: string[][] = [];
+    const adapter = createProjectReposAdapter({
+      cliDir: "/harness", root: "/srv/acme-api", bunPath: "bun", env: {},
+      exec: async ({ args }) => {
+        calls.push(args.slice(1));
+        return { status: 0, stdout: said({}), stderr: "" };
+      },
+    });
+    expect(await adapter.loop({ add: "nova", role: "coder" }, true)).toMatchObject({ ok: true });
+    await adapter.loop({ add: "tia", role: "triager" }, false);
+    await adapter.loop({ remove: "-nova" }, false);
+    expect(calls).toEqual([
+      ["add-loop", "--json", "--dry-run", "--role=coder", "--", "nova"],
+      ["add-loop", "--json", "--role=triager", "--", "tia"],
+      ["remove-loop", "--json", "--", "-nova"],
+    ]);
+  });
+
   it("carries the steps, the notes and the repositories, or every refusal", async () => {
     const project = { id: "acme", repos: [{ key: "api", slug: "example-org/acme-api", label: "repo:api", path: "/srv/acme-api" }, { key: 7 }] };
     expect(await run({ stdout: said({ steps: ["a"], notes: ["b"], project }) })).toEqual({

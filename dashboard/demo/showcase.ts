@@ -14,7 +14,7 @@
  * Like the other projects it answers with RAW facts in the live CLIs' shapes,
  * and the live pure functions build every view from them.
  *
- * Browser-safe: it imports only `../contracts`, erased types and the demo's
+ * Browser-safe: it imports only `../contracts`, `../crew-view`, erased types and the demo's
  * own browser-safe modules, and never reads a clock or `Math.random`.
  */
 import {
@@ -53,6 +53,7 @@ import {
   type UsageView,
 } from "../contracts";
 import type { ControlStatusRead, ControlStatusView } from "../control-adapter";
+import { HOME_ONLY_ROLES } from "../crew-view";
 import type { RawCommandFile, RawHistory } from "../records";
 import { SHOWCASE_PLUGINS } from "./doctor";
 import { SHOWCASE_ID } from "./page-context";
@@ -64,7 +65,7 @@ import { SHOWCASE_REVIEWER_RULES } from "./settings-pages";
 const DAY = 24 * HOUR;
 const BASE = "main";
 const REPO_URL = `https://github.com/example-org/${SHOWCASE_ID}`;
-const worktreeOf = (loop: string): string => `/home/demo/worktrees/${SHOWCASE_ID}/${loop}-loop`;
+const worktreeOf = (loop: string, repo?: string): string => `/home/demo/worktrees/${SHOWCASE_ID}/${repo === undefined ? "" : `${repo}/`}${loop}-loop`;
 const runOf = (loop: string, generation = 1): string => `run-${loop}-${String(generation).padStart(2, "0")}`;
 const commitOf = (number: number): string => ((Math.imul(number, 2_654_435_761) >>> 0).toString(16).padStart(8, "0") + "5a0ca5e").repeat(3).slice(0, 40);
 
@@ -101,6 +102,10 @@ interface LoopSpec {
   /** The loop's record is missing, unreadable or another loop's: it then carries no state at all. */
   stateProblem?: "missing" | "unreadable" | "foreign";
   worktreeStatus?: RuntimeLoop["worktreeStatus"];
+  /** The repository it works in; the first one, unless said otherwise. */
+  repo?: "web";
+  /** Its supervisor in the other repository went down on its own, while this one runs. */
+  besideDown?: true;
 }
 
 /**
@@ -114,7 +119,8 @@ const LOOPS: readonly LoopSpec[] = [
   { name: "bo", role: "coder", status: "running", stage: "iteration", phase: "finish", issue: 4102, title: "Remember the table's column widths", pr: 7102, claimedAgo: 41, iteration: 12, lastEvent: ["pr.opened", 11, "PR #7102"], doing: "CI is red on PR #7102; the pr-medic medi has it" },
   { name: "cleo", role: "coder", status: "running", stage: "iteration", phase: "finish", issue: 4103, title: "Add keyboard shortcuts to the command palette", pr: 7103, claimedAgo: 55, iteration: 4, lastEvent: ["pr.queued", 3, "PR #7103"], doing: "PR #7103 is in the merge queue" },
   { name: "dex", role: "coder", status: "running", stage: "iteration", phase: "review", resumedAt: "verify", issue: 4104, title: "Validate the import file before the upload starts", claimedAgo: 73, iteration: 9, lastEvent: ["phase.started", 4, "review"], doing: "review #4104", warning: "the correctness reviewer timed out once and was retried" },
-  { name: "eli", role: "coder", status: "running", stage: "iteration", phase: "verify", issue: 4105, title: "Show a diff before a bulk edit is applied", claimedAgo: 22, iteration: 3, lastEvent: ["phase.started", 6, "verify"], doing: "verify #4105" },
+  { name: "eli", role: "coder", status: "running", stage: "iteration", phase: "verify", issue: 4105, title: "Show a diff before a bulk edit is applied", claimedAgo: 22, iteration: 3, besideDown: true, lastEvent: ["phase.started", 6, "verify"], doing: "verify #4105" },
+  { name: "wes", role: "coder", status: "running", stage: "iteration", phase: "finish", issue: 4155, title: "Remember the last tab on every device", pr: 7102, repo: "web", claimedAgo: 27, iteration: 5, lastEvent: ["pr.opened", 6, "PR #7102"], doing: "waiting for CI on PR #7102" },
   { name: "ori", role: "coder", status: "running", stage: "preflight", iteration: 1, lastEvent: ["preflight.started", 1], doing: "preflight" },
   { name: "fay", role: "coder", status: "blocked", supervisor: "alive", stage: "paused", phase: "review", issue: 4106, title: "Move the settings page to tabs", claimedAgo: 190, iteration: 5, lastEvent: ["held", 96, "paused"] },
   { name: "gus", role: "coder", status: "blocked", supervisor: "alive", stage: "paused", phase: "finish", issue: 4107, title: "Drop the legacy v1 export endpoint", pr: 7107, claimedAgo: 130, iteration: 8, lastEvent: ["held", 48, "decision gate finish"] },
@@ -149,10 +155,11 @@ export function showcaseFacts(nowMs: number): DemoProjectFacts {
   const now = ago(0);
   const journal = journalOf(ago);
 
-  const loops: RuntimeLoop[] = LOOPS.map((spec) => runtimeOf(spec, journal, minutesAgo, now, ahead));
+  const loops: RuntimeLoop[] = LOOPS.flatMap((spec) => [{ ...runtimeOf(spec, journal, minutesAgo, now, ahead), repo: spec.repo ?? "api" }, ...besideOf(spec, minutesAgo, now)]);
   // A checkout no roster loop owns, with another loop's record in it: the Unattributed section's row.
   loops.push({
     worktree: `/home/demo/worktrees/${SHOWCASE_ID}/spike-loop`,
+    repo: "api",
     identity: null,
     loopStatus: "stale",
     worktreeStatus: "stale",
@@ -186,7 +193,7 @@ export function showcaseFacts(nowMs: number): DemoProjectFacts {
       loop: spec.name,
       owner: `${spec.name}@${HOST}`,
       host: HOST,
-      worktree: worktreeOf(spec.name),
+      worktree: worktreeOf(spec.name, spec.repo),
       branch: branchOf(spec),
       claimedAt: minutesAgo(spec.claimedAgo ?? 0),
       heartbeatAt: alive ? now : ago(beat),
@@ -356,6 +363,30 @@ function timelineOf(spec: LoopSpec, minutesAgo: (minutes: number) => string): Ti
   ].filter((entry, index) => index <= PHASES.indexOf(spec.phase ?? "select") * 2 + 1 && entry.at <= minutesAgo(0));
 }
 
+/**
+ * The agent's supervisor in the project's other repository (#927): it waits its
+ * turn while this one works, and is down where this one is. `docs`, whose
+ * checkout is gone, has none for anybody.
+ */
+function besideOf(spec: LoopSpec, minutesAgo: (minutes: number) => string, now: string): RuntimeLoop[] {
+  if (HOME_ONLY_ROLES.includes(spec.role) || spec.stateProblem !== undefined || spec.worktreeStatus === "orphaned") return [];
+  const repo = spec.repo === "web" ? "api" : "web";
+  const worktree = worktreeOf(spec.name, repo === "web" ? repo : undefined);
+  const alive = spec.besideDown !== true && (spec.supervisor === "alive" || spec.status === "running");
+  const ago = spec.besideDown === true ? 18 : (spec.stop?.ago ?? spec.heartbeatAgo ?? 0);
+  return [
+    {
+      worktree, repo, identity: spec.name, loopStatus: alive ? "running" : spec.besideDown === true ? "stale" : "completed", worktreeStatus: "live", branch: null, stateProblem: null,
+      supervisor: alive ? "alive" : "dead", presence: null, repoUrl: repo === "web" ? `${REPO_URL}-web` : REPO_URL,
+      state: {
+        version: 1, run: `run-${spec.name}-${repo}`, owner: { loop: spec.name, pid: alive ? 4243 : null, host: HOST }, worktree, branch: null,
+        stage: alive || spec.besideDown === true ? "gate" : "stopped", iteration: { index: 1, max: null }, heartbeat: alive ? now : minutesAgo(ago), lastEvent: null,
+        stopReason: alive || spec.besideDown === true ? null : { kind: "completed", why: "stopped with the agent", at: minutesAgo(ago) },
+      },
+    },
+  ];
+}
+
 function runtimeOf(
   spec: LoopSpec,
   journal: JournalEntryView[],
@@ -363,7 +394,7 @@ function runtimeOf(
   now: string,
   ahead: (ms: number) => string,
 ): RuntimeLoop {
-  const worktree = worktreeOf(spec.name);
+  const worktree = worktreeOf(spec.name, spec.repo);
   const worktreeStatus = spec.worktreeStatus ?? (spec.status === "stale" ? "stale" : "live");
   // No readable record: the loop is known by its worktree alone, and observe has nothing to attribute.
   if (spec.stateProblem !== undefined) {
@@ -634,7 +665,7 @@ function historyOf(spec: LoopSpec, minutesAgo: (minutes: number) => string): Raw
 
 /** What a restart would leave behind: clean for most, and the dirty, unpushed and unreadable cases once each. */
 function checkoutOf(spec: LoopSpec): CheckoutReport {
-  const worktree = worktreeOf(spec.name);
+  const worktree = worktreeOf(spec.name, spec.repo);
   const branch = branchOf(spec);
   const claims = spec.issue === undefined || spec.role !== "coder" ? [] : [{ issue: spec.issue, run: runOf(spec.name), loop: spec.name, branch }];
   const clean: CheckoutReport = { worktree, branch, readable: true, dirty: false, changes: [], claims, midTicket: claims.length > 0, unpushed: [] };

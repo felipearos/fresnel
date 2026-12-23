@@ -309,6 +309,8 @@ and writes nothing, and `--json`.
 | `add PATH [--key K] [--label L]` | Adds the repository cloned at `PATH`. The first time, `--home-key` and `--home-label` name this one. |
 | `remove K` | Takes a repository out. |
 | `route TICKET K` | Labels an open ticket for one repository and takes any other repository's label off. Refused while the ticket is claimed. |
+| `add-loop NAME [--role R]` | Puts a loop on the roster its repositories share. No pull request: the roster is in the project file. |
+| `remove-loop NAME` | Takes a loop off it. Its worktrees stay. |
 
 To make one project out of two that already run:
 
@@ -324,8 +326,8 @@ To make one project out of two that already run:
    home's on every open ticket home was already offered, and writes the project
    file and the two markers. It takes the other repository off the dashboard's
    list, where the project now stands for both.
-5. Put the repo label on the new repository's tickets, and start its loops from
-   its own worktrees as before. The project's roster is home's: a loop name that
+5. Put the repo label on the new repository's tickets, make the crew's worktrees
+   there (**Create their worktrees** on the dashboard, below) and start them. The project's roster is home's: a loop name that
    is only in the other repository's config is not in it, and the command says so.
 
 **A repository that is not set up yet** (no `.ralph/config.json`) can join too
@@ -475,6 +477,25 @@ code, checks or pull requests: start one in every repository that needs it.
   still reached. A prompt runs at home, or in the repository its action names
   (`"repo": "web"`). The dashboard keeps that field through an edit, but has no
   picker for it yet (#928).
+
+**The crew on the dashboard** (#927). An agent is one row, which names the
+repository it is working in; its page lists its supervisor in each one, and which
+are waiting for their turn.
+
+- **Add agent** makes a worktree in every repository and puts the name on the
+  project's roster. The triager, the clerk and the sentinel get one, at home. A
+  repository that is not set up yet is passed over, and the answer says so.
+- The home repository's worktrees stay where they always were. Another's go in a
+  folder with its key: `~/.local/share/ralph/workspaces/<project>/<key>/<name>-loop`.
+- After **Add repository**, **Create their worktrees** on the project's
+  Repositories makes the ones its agents have none of there yet.
+- Start, Stop, Restart, Pause and Resume go to each of the agent's supervisors. If
+  one refuses, the answer names its repository, and the others have done as told.
+- Removing an agent, or the project from the dashboard, looks for live work in
+  every repository first, and changes nothing if one has a running supervisor or
+  cannot be read.
+- The watch that restarts crashed loops, and the one that hands work back after a
+  migration was applied by hand, look after every repository.
 
 **When the project file cannot be read** (missing, malformed, from a newer
 harness, or not listing this checkout), nothing falls back to a project of one

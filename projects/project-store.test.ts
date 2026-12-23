@@ -17,7 +17,7 @@ import { subprocessSuite } from "../test-support/test-timeouts";
 import { twoRepos, type TwoRepos } from "../test-support/two-repos";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import { MARKER_NAME, membershipOf } from "./project-file";
-import { carryOut, planAdd, planCap, planCreate, planRemove, planRename, planRoute, type AddOptions, type Plan, type StoreWorld } from "./project-store";
+import { carryOut, planAdd, planAddLoop, planCap, planCreate, planRemove, planRemoveLoop, planRename, planRoute, type AddOptions, type Plan, type StoreWorld } from "./project-store";
 
 subprocessSuite("runs git in two clones, and the projects CLI through bun");
 stripGitLocationEnv();
@@ -326,6 +326,47 @@ function recordLoop(root: string, severalRepos: boolean, loop = "ralph"): void {
   writeFileSync(join(root, STATE_RELATIVE_PATH), JSON.stringify(state));
 }
 
+describe("the loops of a project of several repositories", () => {
+  beforeEach(async () => carryOut(await h.add()));
+  const roster = (root: string) => loadProjectConfig(root).roster.map(({ name, role }) => `${name}:${role}`);
+
+  it("gets one in every repository at once, with no config edited, and takes it off again", async () => {
+    const config = readFileSync(join(h.api, ".ralph", "config.json"), "utf8");
+    await carryOut(planAddLoop(h.web, "zoe", "coder", h.world));
+    await carryOut(planAddLoop(h.api, "tria", "triager", h.world));
+    for (const root of [h.api, h.web]) expect(roster(root)).toEqual(["ralph:coder", "rafa:coder", "zoe:coder", "tria:triager"]);
+    expect(planAddLoop(h.api, "zoe", "coder", h.world)).toMatchObject({ refusals: [], steps: [] });
+    await carryOut(planRemoveLoop(h.api, "tria", h.world));
+    expect(roster(h.web)).toEqual(["ralph:coder", "rafa:coder", "zoe:coder"]);
+    expect(planRemoveLoop(h.api, "tria", h.world)).toMatchObject({ refusals: [], steps: [] });
+    expect(readFileSync(join(h.api, ".ralph", "config.json"), "utf8")).toBe(config);
+  });
+
+  it("refuses a name that is taken by another role or is no name, and a role its tracker cannot have", () => {
+    expect(planAddLoop(h.api, "rafa", "triager", h.world).refusals[0]).toContain("repeats 'rafa'");
+    expect(planAddLoop(h.api, "Not A Name", "coder", h.world).refusals).toHaveLength(1);
+    expect(planAddLoop(h.api, "doc", "ci-doctor", h.world).refusals[0]).toContain("runs on GitHub issues only");
+  });
+
+  it("keeps one that is running in any repository or holds a ticket, and the last one", async () => {
+    h.running.add(h.web);
+    mkdirSync(join(h.web, ".ralph", "logs"), { recursive: true });
+    writeLeaseStore(leasesAt(h.api), { version: 1, leases: { 2: lease(2), 5: lease(5, { loop: "rafa", expiresAt: new Date(NOW - 1).toISOString() }) } });
+    // Which loop runs in a worktree is its record's word; without one it goes by its folder.
+    expect(planRemoveLoop(h.api, "ralph", h.world).refusals).toEqual([expect.stringContaining("holds ticket 2")]);
+    writeFileSync(h.filePath, JSON.stringify({ ...JSON.parse(readFileSync(h.filePath, "utf8")), loops: ["ralph", "acme-web"] }));
+    expect(planRemoveLoop(h.api, "acme-web", h.world).refusals).toEqual([expect.stringMatching(/^acme-web: loop acme-web is running in .*acme-web: stop it first$/)]);
+    writeFileSync(h.filePath, JSON.stringify({ ...JSON.parse(readFileSync(h.filePath, "utf8")), loops: ["rafa"] }));
+    expect(planRemoveLoop(h.api, "rafa", h.world).refusals[0]).toContain("at least one loop");
+  });
+
+  it("are the config's in a project of one repository", async () => {
+    h.tracker.issues.delete(3);
+    await carryOut(await h.remove("acme-web"));
+    for (const plan of [planAddLoop(h.api, "zoe", "coder", h.world), planRemoveLoop(h.api, "rafa", h.world), planAddLoop(h.web, "zoe", "coder", h.world)]) expect(plan.refusals[0]).toContain("in its .ralph/config.json");
+  });
+});
+
 describe("a repository that may not be added", () => {
   const cases: [name: string, arrange: () => void | AddOptions, why: RegExp][] = [
     ["whose loop is running", () => { h.running.add(h.web); recordLoop(h.web, true, "rafa"); }, /^loop rafa is running in .*acme-web: stop it first$/],
@@ -478,6 +519,8 @@ describe("the command line", () => {
     expect(cli(h.api, "cap", "3").out).toBe("nothing to do\n");
     expect(cli(h.api, "route", "ACM-1", "web").out).toContain("take repo:api off ACM-1");
     expect(cli(h.api, "route", "1", "api").code).toBe(0);
+    expect(cli(h.web, "add-loop", "tria", "--role", "triager").code).toBe(0);
+    expect(cli(h.api, "remove-loop", "tria").code).toBe(0);
 
     const kept = cli(h.api, "remove", "api");
     expect([kept.code, kept.err]).toEqual([1, "projects: 'api' is the home repository, which goes last: remove web first\n"]);
@@ -487,7 +530,7 @@ describe("the command line", () => {
 
   it("refuses bad usage with status 2, having written nothing", () => {
     const before = filesOf(h);
-    for (const args of [["add"], ["cap", "many"], ["rename"], ["create", "extra"], ["remove", "web", "--force"], ["route", "1"], ["route", "one", "web"], ["list"]]) expect(cli(h.api, ...args).code, args.join(" ")).toBe(2);
+    for (const args of [["add"], ["cap", "many"], ["rename"], ["create", "extra"], ["remove", "web", "--force"], ["route", "1"], ["route", "one", "web"], ["add-loop"], ["add-loop", "zoe", "--role", "boss"], ["list"]]) expect(cli(h.api, ...args).code, args.join(" ")).toBe(2);
     expect(filesOf(h)).toEqual(before);
   });
 });

@@ -318,3 +318,20 @@ describe("the account's plan across projects", () => {
     expect(accountPlan([])).toBeNull();
   });
 });
+
+describe("the health of a project of several repositories (#927)", () => {
+  const at = (repo: string, name: string, status: LoopStatus, over: Partial<HealthLoop> = {}): HealthLoop => ({ ...loop(name, status), repo, stage: "gate", ...over });
+
+  it("counts an agent once, by the supervisor its row reads, and needs you when any of them does", () => {
+    const view = projectHealth("acme", [
+      at("api", "ralph", "running"), at("web", "ralph", "running", { stage: "iteration" }),
+      at("api", "rafa", "running", { stage: "iteration" }), at("web", "rafa", "failed", { supervisor: "dead", stage: "stopped" }),
+    ], AT);
+    expect(view).toMatchObject({ health: "needs-you", loops: 2, running: 2, needsYou: 1, needs: [{ loop: "rafa", reason: "errored" }] });
+    expect(view.agents).toMatchObject([{ loop: "ralph", stage: "iteration" }, { loop: "rafa", stage: "iteration" }]);
+  });
+
+  it("keeps two checkouts of one name as two in a project of one repository", () => {
+    expect(projectHealth("widgets", [loop("ralph", "running"), loop("ralph", "idle")], AT).loops).toBe(2);
+  });
+});
