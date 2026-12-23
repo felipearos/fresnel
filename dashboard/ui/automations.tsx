@@ -160,7 +160,7 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
         <div className="flex flex-wrap items-center gap-2">
-          <TabsList>
+          <TabsList className="max-md:group-data-horizontal/tabs:h-10">
             <TabsTrigger value="automations">Automations</TabsTrigger>
             <TabsTrigger value="runs">Runs</TabsTrigger>
           </TabsList>
@@ -249,7 +249,7 @@ function TimerBanner({ command }: { command: string }) {
       <Button
         size="sm"
         variant="ghost"
-        className="h-7"
+        className="h-7 max-md:h-8"
         onClick={() => void copyText(command).then(setCopied)}
       >
         <Copy className="size-3.5" />
@@ -489,7 +489,7 @@ function RunsTable({ runs }: { runs: AutomationRunView[] }) {
             </TableCell>
             <TableCell className="max-w-md align-top">
               <div>{run.automationName}</div>
-              <div className="truncate text-xs text-muted-foreground" title={`${run.summary}\n${run.logPath}`}>
+              <div className="truncate text-xs text-muted-foreground max-md:min-w-56 max-md:break-words max-md:whitespace-normal" title={`${run.summary}\n${run.logPath}`}>
                 {run.summary}
               </div>
             </TableCell>

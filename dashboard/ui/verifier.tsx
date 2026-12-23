@@ -198,11 +198,11 @@ export function VerifierSettings({ loop = null, onDirtyChange }: { loop?: string
 
       <section className="space-y-2">
         <h3 className="text-sm font-medium">What it follows</h3>
-        <label className="flex cursor-pointer items-center gap-3">
+        <label className="flex cursor-pointer items-center gap-3 max-md:min-h-8">
           <Checkbox checked={draft.follow.loopPrs} onCheckedChange={(checked) => editFollow({ loopPrs: checked === true })} />
           <span className="text-sm">Follow loop PRs</span>
         </label>
-        <label className="flex cursor-pointer items-center gap-3">
+        <label className="flex cursor-pointer items-center gap-3 max-md:min-h-8">
           <Checkbox checked={draft.follow.humanPrs} onCheckedChange={(checked) => editFollow({ humanPrs: checked === true })} />
           <span className="text-sm">Follow human PRs</span>
         </label>

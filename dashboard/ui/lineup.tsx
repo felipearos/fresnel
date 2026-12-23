@@ -47,7 +47,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { HarnessMark, harnessName } from "./harness-marks";
-import { HelpTip } from "./help-tip";
+import { HelpTip, TapTooltip } from "./help-tip";
 import { DisabledTip, Tip } from "./tip";
 import { changedCount, changedFields, effortName, harnessVersion, stageGroups, type ChangedFields, type StageValues } from "./lineup-model";
 import { groupModels, modelName } from "./model-groups";
@@ -706,7 +706,7 @@ export function LineupEditor({
               {` · overrides ${read.project}'s shared lineup · `}
               <button
                 type="button"
-                className="text-foreground underline underline-offset-2 outline-none hover:text-status-info focus-visible:text-status-info"
+                className="text-foreground underline underline-offset-2 outline-none hover:text-status-info focus-visible:text-status-info max-md:min-h-8"
                 onClick={backToShared}
               >
                 Go back to shared
@@ -725,14 +725,14 @@ export function LineupEditor({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
           {catalog ? (
             Object.entries(catalog.runners).map(([name, runner]) => (
-              <Tip key={name} content={runner.available ? runner.version : (runner.reason ?? "unavailable")}>
+              <TapTooltip key={name} content={runner.available ? runner.version : (runner.reason ?? "unavailable")} className="max-w-80 whitespace-pre-line">
                 <span className="inline-flex items-center gap-1.5">
                   <span className={cn("size-1.5 rounded-full", runner.available ? "bg-status-good" : "bg-status-bad")} />
                   {harnessName(name)}
                   {runner.available && harnessVersion(runner.version) !== null && ` ${harnessVersion(runner.version)}`}
                   {!runner.available && " unavailable"}
                 </span>
-              </Tip>
+              </TapTooltip>
             ))
           ) : (
             <span>
@@ -746,7 +746,7 @@ export function LineupEditor({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-6 gap-1.5 px-2 text-xs"
+                className="h-6 gap-1.5 px-2 text-xs max-md:h-8"
                 disabled={catalogState === "loading"}
                 onClick={refreshCatalog}
               >
@@ -866,7 +866,7 @@ export function LineupEditor({
                           <span aria-hidden>·</span>
                           <button
                             type="button"
-                            className="underline underline-offset-2 outline-none hover:text-foreground focus-visible:text-foreground"
+                            className="underline underline-offset-2 outline-none hover:text-foreground focus-visible:text-foreground max-md:min-h-8"
                             onClick={() => scrollToStage(firstProblemStage)}
                           >
                             {STAGE_NAMES[firstProblemStage] ?? firstProblemStage}
@@ -1000,16 +1000,11 @@ function cellTrigger(changed: boolean, problem = false): string {
 /** What a stage takes no effort for, said in the cell rather than as a bare dash. */
 function NoEffort({ runner }: { runner: string }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button type="button" className="px-2 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
-          Not used
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={4} className="block max-w-64 leading-relaxed">
-        {harnessName(runner)} takes no effort setting for this stage.
-      </TooltipContent>
-    </Tooltip>
+    <TapTooltip content={<>{harnessName(runner)} takes no effort setting for this stage.</>} className="max-w-64">
+      <button type="button" className="px-2 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground max-md:min-h-8">
+        Not used
+      </button>
+    </TapTooltip>
   );
 }
 
@@ -1056,21 +1051,23 @@ function Cell({
         {children}
       </div>
       {override && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label={`Overridden by ${override.variable}`}
-              className="inline-flex size-6 shrink-0 items-center justify-center text-status-warn outline-none"
-            >
-              <TriangleAlert aria-hidden className="size-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="top" sideOffset={4} className="block max-w-72 leading-relaxed">
-            <span className="font-semibold">Overridden on this machine.</span> {override.variable} makes it run{" "}
-            {override.actual || "something else"}. Unset it for this setting to apply.
-          </TooltipContent>
-        </Tooltip>
+        <TapTooltip
+          className="max-w-72"
+          content={
+            <>
+              <span className="font-semibold">Overridden on this machine.</span> {override.variable} makes it run{" "}
+              {override.actual || "something else"}. Unset it for this setting to apply.
+            </>
+          }
+        >
+          <button
+            type="button"
+            aria-label={`Overridden by ${override.variable}`}
+            className="inline-flex size-6 shrink-0 items-center justify-center text-status-warn outline-none max-md:size-8"
+          >
+            <TriangleAlert aria-hidden className="size-3.5" />
+          </button>
+        </TapTooltip>
       )}
       {changed && (
         <Tooltip>
@@ -1079,7 +1076,7 @@ function Cell({
               type="button"
               onClick={onRevert}
               aria-label={`Back to ${revertTo}`}
-              className="inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
+              className="inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground max-md:size-8"
             >
               <RotateCcw aria-hidden className="size-3.5" />
             </button>
@@ -1235,17 +1232,12 @@ function StageRow({
           </p>
           {STAGE_BRIEF[stage] !== undefined &&
             (STAGE_HELP[stage] !== undefined ? (
-              <Tooltip>
-                {/* Focusable, so the full sentence reaches keyboard users too, not only a hover. */}
-                <TooltipTrigger asChild>
-                  <button type="button" className="block text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
-                    {STAGE_BRIEF[stage]}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={4} className="block max-w-72 leading-relaxed">
-                  {STAGE_HELP[stage]}
-                </TooltipContent>
-              </Tooltip>
+              // Focusable, so the full sentence reaches keyboard users too, not only a hover.
+              <TapTooltip content={STAGE_HELP[stage]} className="max-w-72">
+                <button type="button" className="block text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground max-md:min-h-8">
+                  {STAGE_BRIEF[stage]}
+                </button>
+              </TapTooltip>
             ) : (
               <p className="text-xs text-muted-foreground">{STAGE_BRIEF[stage]}</p>
             ))}
@@ -1410,16 +1402,16 @@ function StageRow({
       {(note !== null || issues.length > 0) && (
         <div className="space-y-1 px-3 pb-2">
           {issues.map((issue) => (
-            <Tip key={issue.problem} content={issue.problem}>
+            <TapTooltip key={issue.problem} content={issue.problem} className="max-w-80 whitespace-pre-line">
               <p className="text-xs text-status-bad">{issue.message}</p>
-            </Tip>
+            </TapTooltip>
           ))}
           {note !== null && (
             <p role="status" className="border-l-2 border-status-info bg-status-info/[0.08] px-2 py-1 text-xs">
               {note.text}{" "}
               <button
                 type="button"
-                className="underline underline-offset-2 outline-none hover:text-status-info focus-visible:text-status-info"
+                className="underline underline-offset-2 outline-none hover:text-status-info focus-visible:text-status-info max-md:min-h-8"
                 onClick={() => edit(note.undo)}
               >
                 Undo
@@ -1438,14 +1430,14 @@ function StageRow({
           </datalist>
           {custom && choices.length > 0 ? (
             <p className="-mt-1 pb-2 pl-3 text-xs sm:pl-[calc(50%+1rem)]">
-              <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => setCustom(false)}>
+              <button type="button" className="text-muted-foreground hover:text-foreground max-md:min-h-8" onClick={() => setCustom(false)}>
                 Back to the catalogue
               </button>
             </p>
           ) : runnerCatalog && !runnerCatalog.available ? (
-            <Tip content={runnerCatalog.reason}>
+            <TapTooltip content={runnerCatalog.reason} className="max-w-80 whitespace-pre-line">
               <p className="-mt-1 pb-2 pl-3 text-xs text-status-warn">{harnessName(runner)} could not be asked for its models; type the id.</p>
-            </Tip>
+            </TapTooltip>
           ) : null}
         </>
       )}
@@ -1474,7 +1466,7 @@ function StageRow({
                               fallbackEfforts: Object.keys(original.fallbackEfforts).length ? original.fallbackEfforts : null,
                             })
                           }
-                          className="inline-flex size-5 items-center justify-center text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
+                          className="inline-flex size-5 items-center justify-center text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground max-md:size-8"
                         >
                           <RotateCcw aria-hidden className="size-3" />
                         </button>
@@ -1527,9 +1519,9 @@ function StageRow({
                       <HarnessMark runner={routeRunner} className="size-3.5" />
                       {modelName(id, routeRunner, catalog?.runners[routeRunner], schema.aliasTargets)}
                     </span>
-                    <Tip content="Used while this stage names no fallbacks of its own; one you add goes ahead of it">
+                    <TapTooltip className="max-w-80" content="Used while this stage names no fallbacks of its own; one you add goes ahead of it">
                       <span className="border px-1.5 text-[10px] text-muted-foreground">default</span>
-                    </Tip>
+                    </TapTooltip>
                   </li>
                 );
               })}

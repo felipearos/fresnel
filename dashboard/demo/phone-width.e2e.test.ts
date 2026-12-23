@@ -17,6 +17,10 @@
  * The pages come from `PHONE_PAGES`, which is compared with the route tree: a
  * new page is audited, or says in `NOT_AUDITED` why it is not.
  *
+ * The sheets the settings are edited in are opened too (#867), measured the
+ * same way and again with a keyboard's worth of the screen gone; a chip's
+ * remove button and a tap on a help button have tests of their own.
+ *
  * Every wait is a bounded predicate, never a fixed sleep (AGENTS.md, house
  * rule 4), and one run reports the problems of every page together.
  *
@@ -112,20 +116,6 @@ const KNOWN_FAULTS: readonly string[] = [
   "factory:/factory tap-target",
   "/ tap-target",
   "/loops/ada tap-target",
-  // #867: Settings, the Factory's and the project's
-  "factory:/settings/general tap-target",
-  "factory:/settings/accounts tap-target",
-  "factory:/settings/accounts input-zoom",
-  "factory:/settings/automations tap-target",
-  "/settings/general tap-target",
-  "/settings/gates sideways",
-  "/settings/gates cut-off",
-  "/settings/gates tap-target",
-  "/settings/gates input-zoom",
-  "/settings/worktrees tap-target",
-  "/settings/agents tap-target",
-  "/settings/prompts covered",
-  "/settings/prompts tap-target",
 ];
 
 /** Whether `address` is one `route` draws: a `$name` segment takes any one segment. */
@@ -880,6 +870,238 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const faults = await page.evaluate(auditPage);
         expect(faults.map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
       });
+    });
+  });
+
+  describe("the sheets", () => {
+    type Opener = (page: Page) => Promise<void>;
+    const press = (name: string | RegExp): Opener => (page) => page.getByRole("button", { name }).first().click();
+    const fromMenu = (name: string): Opener => async (page) => {
+      await page.locator("[data-frame-header]").getByRole("button", { name: /^Agents:/ }).click();
+      await page.getByRole("menuitem", { name }).click();
+    };
+
+    /** Where each sheet is, what opens it, and the button that saves it (none: it only lists or explains). */
+    const SHEETS: readonly { sheet: string; path: string; open: readonly Opener[]; save: RegExp | null; asksNothing?: true }[] = [
+      { sheet: "models", path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), open: [press(/^Models/)], save: /^Save lineup$/ },
+      { sheet: "difficulty routing", path: ofProject("/"), open: [fromMenu("Difficulty routing")], save: /^Save routing$/ },
+      { sheet: "verifier", path: ofProject("/"), open: [fromMenu("Verifier"), press("Advanced")], save: /^Propose rules$/ },
+      { sheet: "sentinel", path: ofProject("/"), open: [fromMenu("Sentinel"), press("Advanced")], save: /^Propose rules$/ },
+      { sheet: "reviewer", path: ofProject("/"), open: [fromMenu("Reviewer")], save: /^Propose rules$/ },
+      { sheet: "add agent", path: ofProject("/"), open: [press(/Add agent/)], save: /^Create agent$/ },
+      { sheet: "add agent, manual steps", path: ofProject("/"), open: [press(/Add agent/), press(/Manual steps/)], save: null },
+      { sheet: "add project", path: "/factory", open: [press("Add project")], save: /^Add project$/ },
+      {
+        // From the sidebar, whose own sheet once closed and took this one with it.
+        sheet: "add project, from the sidebar",
+        path: ofProject("/"),
+        open: [
+          (page) => page.locator('[data-sidebar="trigger"]').click(),
+          (page) => page.locator('[data-slot="sidebar"][data-mobile="true"]').getByRole("button", { name: "Add project" }).click(),
+        ],
+        save: /^Add project$/,
+      },
+      { sheet: "add project, cloned", path: "/factory", open: [press("Add project"), press(/^Clone from GitHub/)], save: /^Clone and add$/ },
+      { sheet: "a settings change", path: ofProject("/settings/gates"), open: [press("Add gate lint-css"), press("Review and open PR")], save: /^Open PR against /, asksNothing: true },
+      { sheet: "add connector", path: ofProject("/settings/connectors"), open: [press("Add connector")], save: null },
+      {
+        sheet: "add connector, its form",
+        path: ofProject("/settings/connectors"),
+        open: [press("Add connector"), (page) => page.locator('[data-slot="dialog-content"]').getByRole("button", { name: "Add", exact: true }).first().click()],
+        save: /^Connect$/,
+      },
+    ];
+
+    /**
+     * Waits until the open sheet is drawn and stands still: its form is a chunk
+     * of its own that then waits for a read, and it slides in when it opens and
+     * again after each `auditPage`, which stops every animation while it measures.
+     */
+    async function still(page: Page): Promise<void> {
+      await page.waitForFunction(
+        () => {
+          const sheet = [...document.querySelectorAll<HTMLElement>('[data-slot="sheet-content"], [data-slot="dialog-content"]')].at(-1);
+          if (sheet === undefined || sheet.innerText.trim() === "" || sheet.querySelector('[data-slot="skeleton"]') !== null) return false;
+          return sheet.getAnimations().every(({ playState }) => playState === "finished");
+        },
+        undefined,
+        { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+      );
+    }
+
+    async function openSheet(page: Page, path: string, open: readonly Opener[]): Promise<void> {
+      page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+      await page.goto(`${demo!.origin}${path}`, { timeout: RENDER_TIMEOUT_MS });
+      expect(await rendered(page)).toBe(true);
+      // The demo's own bar covers the foot of a sheet; no phone has it.
+      await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+      for (const step of open) await step(page);
+      await page.locator('[data-slot="sheet-content"], [data-slot="dialog-content"]').last().waitFor();
+      await still(page);
+    }
+
+    /**
+     * The fields of the open sheet, and its save button, that cannot be
+     * scrolled to where nothing covers them. Handed to `page.evaluate`, so
+     * self-contained. A field takes focus first, as a tap gives it.
+     */
+    function outOfReach(save: string | null): { fields: number; problems: string[] } {
+      const sheet = [...document.querySelectorAll<HTMLElement>('[data-slot="sheet-content"], [data-slot="dialog-content"]')].at(-1)!;
+      const problems: string[] = [];
+      const reach = (element: HTMLElement, name: string): void => {
+        // Sideways to the middle: a table's first column stays put over its edge.
+        element.scrollIntoView({ block: "nearest", inline: "center", behavior: "instant" });
+        const box = element.getBoundingClientRect();
+        const inside = box.top >= -1 && box.bottom <= window.innerHeight + 1 && box.left >= -1 && box.right <= window.innerWidth + 1;
+        const lid = [box.top + 2, box.top + box.height / 2, box.bottom - 2]
+          .map((y) => document.elementFromPoint(box.left + box.width / 2, y))
+          // A disabled button lets the hit fall through to what holds it.
+          .find((hit) => hit === null || !(element.contains(hit) || hit.contains(element)));
+        if (inside && lid === undefined) return;
+        const why = lid ? `under ${lid.tagName.toLowerCase()} "${(lid.textContent ?? "").trim().slice(0, 40)}"` : "off the screen";
+        problems.push(`${name} (${Math.round(box.top)} to ${Math.round(box.bottom)}px, ${why})`);
+      };
+      const saves = [...sheet.querySelectorAll("button")].filter((button) => save !== null && new RegExp(save).test((button.textContent ?? "").trim()));
+      const checkSave = (after: string): void => {
+        if (save === null) return;
+        if (saves.length === 0) problems.push(`no button named ${save}`);
+        else reach(saves.at(-1)!, `the save button after ${after}`);
+      };
+      const fields = [...sheet.querySelectorAll<HTMLElement>("input:not([type=hidden]), textarea, [role=combobox], [role=checkbox], [role=radio]")].filter(
+        (field) => field.checkVisibility() && !field.matches(":disabled, [aria-hidden=true]"),
+      );
+      for (const field of fields) {
+        const name = field.getAttribute("aria-label") ?? (field.id === "" ? field.tagName.toLowerCase() : `#${field.id}`);
+        field.focus({ preventScroll: true });
+        if (document.activeElement !== field) problems.push(`${name} takes no focus`);
+        reach(field, name);
+        checkSave(name);
+      }
+      if (fields.length === 0) checkSave("nothing");
+      return { fields: fields.length, problems };
+    }
+
+    // Each has a page of its own, so they need not wait for one another.
+    it.concurrent.each(SHEETS)("$sheet has no fault, and works above a keyboard", async ({ sheet, path, open, save, asksNothing }) => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        await openSheet(page, path, open);
+        const problems: string[] = [];
+        for (const screen of SCREENS) {
+          await page.setViewportSize(screen);
+          await settled(page, screen.width);
+          for (const { rule, element, detail } of await page.evaluate(auditPage)) problems.push(`${sheet} at ${screen.width}px: ${rule}: ${element} (${detail})`);
+        }
+        // An open keyboard leaves about this much of a phone.
+        await page.setViewportSize({ width: 390, height: 500 });
+        await settled(page, 390);
+        await still(page);
+        const above = await page.evaluate(outOfReach, save?.source ?? null);
+        problems.push(...above.problems.map((problem) => `${sheet} at 390 by 500px: out of reach: ${problem}`));
+        if (save !== null && !asksNothing) expect(above.fields, `${sheet} drew no field to check`).toBeGreaterThan(0);
+        expect(problems, problems.join("\n")).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it.concurrent.each([
+      { where: "Gates", path: ofProject("/settings/gates"), open: [] },
+      { where: "difficulty routing", path: ofProject("/"), open: [fromMenu("Difficulty routing")] },
+    ])("the chips of $where have remove buttons a thumb can hit, clear of each other", async ({ path, open }) => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        if (open.length > 0) await openSheet(page, path, open);
+        else {
+          await page.goto(`${demo!.origin}${path}`, { timeout: RENDER_TIMEOUT_MS });
+          expect(await rendered(page)).toBe(true);
+        }
+        for (const screen of SCREENS) {
+          await page.setViewportSize(screen);
+          await settled(page, screen.width);
+          if (open.length > 0) await still(page);
+          const { seen, problems } = await page.evaluate(() => {
+            const removes = [...document.querySelectorAll<HTMLElement>('button[aria-label^="Remove "]')].filter(
+              // A chip's: the bin of a gate's row is an ordinary button.
+              (button) => (button.parentElement?.textContent ?? "").trim() === button.getAttribute("aria-label")!.slice("Remove ".length),
+            );
+            const bad: string[] = [];
+            for (const button of removes) {
+              button.scrollIntoView({ block: "center", behavior: "instant" });
+              const box = button.getBoundingClientRect();
+              const x = box.left + box.width / 2;
+              const y = box.top + box.height / 2;
+              // The corners and edges of the 32px square: each must work this button and no other.
+              const missed = [-15.5, 0, 15.5].some((dx) =>
+                [-15.5, 0, 15.5].some((dy) => {
+                  const hit = document.elementFromPoint(x + dx * 0.95, y + dy * 0.95);
+                  return hit === null || !button.contains(hit);
+                }),
+              );
+              if (missed) bad.push(button.getAttribute("aria-label")!);
+            }
+            return { seen: removes.length, problems: bad };
+          });
+          expect(seen).toBeGreaterThan(2);
+          expect(problems, `at ${screen.width}px`).toEqual([]);
+        }
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("the bar that saves a settings change has no fault", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${ofProject("/settings/gates")}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        await page.getByRole("button", { name: "Add gate lint-css" }).click();
+        await page.locator("[data-save-bar]").getByRole("button", { name: "Review and open PR" }).waitFor();
+        const problems: string[] = [];
+        for (const screen of SCREENS) {
+          await page.setViewportSize(screen);
+          await settled(page, screen.width);
+          for (const { rule, element, detail } of await page.evaluate(auditPage)) problems.push(`${screen.width}px: ${rule}: ${element} (${detail})`);
+        }
+        expect(problems, problems.join("\n")).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("the help of a dialog opened from the sidebar shows on a tap", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        await openSheet(page, ofProject("/"), SHEETS.find(({ sheet }) => sheet === "add project, from the sidebar")!.open);
+        await page.locator('[data-slot="dialog-content"]').getByRole("button", { name: /^About/ }).first().tap();
+        await page.locator('[data-slot="tooltip-content"]').waitFor();
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("a tap on a help button shows its text, and a second tap hides it", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${ofProject("/settings/gates")}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        const help = page.getByRole("button", { name: "About Required CI checks" });
+        const text = page.locator('[data-slot="tooltip-content"]');
+        await help.tap();
+        await text.waitFor();
+        expect(await text.innerText()).toContain("must be green before a loop's PR merges");
+        await help.tap();
+        await text.waitFor({ state: "detached" });
+      } finally {
+        await context.close();
+      }
     });
   });
 
