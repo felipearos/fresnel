@@ -82,7 +82,7 @@ import { ALLOWED_COMMANDS, ALLOWED_GIT_SUBCOMMANDS, attribute } from "./runners/
 import { NO_HOST_CLAIMS } from "./test-support/census";
 import { subprocessSuite } from "./test-support/test-timeouts";
 import { FIXTURE_CONFIG, runSupervisor, scratchWorktree } from "./test-support/test-ralph-fixture";
-import { fixtureGitEnv } from "./test-support/test-git-env";
+import { FIXTURE_GIT_IDENTITY, fixtureGitEnv } from "./test-support/test-git-env";
 import {
   claimByNumber,
   frontierOf,
@@ -2656,7 +2656,7 @@ describe("a pr-medic that waited its whole budget on one pull request", () => {
     // the harness's freshness check, which stays the fixture's stand-in.
     const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
     writeFileSync(join(work.root, ".ralph", "config.json"), JSON.stringify({ ...FIXTURE_CONFIG, loops: ["nova", { name: "medi", role: "pr-medic" }], prMedic: { branches: ["felipearosr/*"] } }));
-    const git = (cwd: string, ...args: string[]) => execFileSync(real, args, { cwd, encoding: "utf8", env: { ...process.env, ...fixtureGitEnv() } }).trim();
+    const git = (cwd: string, ...args: string[]) => execFileSync(real, args, { cwd, encoding: "utf8", env: fixtureGitEnv(FIXTURE_GIT_IDENTITY) }).trim();
     writeFileSync(join(work.root, ".gitignore"), "*\n");
     git(dir, "init", "-q", "--bare", "-b", "main", "origin.git");
     git(work.root, "init", "-q", "-b", "main");

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import type { BackoffState } from "../loop/backoff";
-import { fixtureGitEnv } from "../test-support/test-git-env";
+import { FIXTURE_GIT_IDENTITY, fixtureGitEnv } from "../test-support/test-git-env";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { type CaseProject, type CaseView, marker, type Ran } from "./case";
 import { assess, type Rules } from "./gate";
@@ -243,7 +243,7 @@ describe("the checkout and the record, read for real", () => {
   const dir = mkdtempSync(join(tmpdir(), "ralph-put-down-"));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args: string[]) => {
-    const out = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: { ...process.env, ...fixtureGitEnv() } });
+    const out = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: fixtureGitEnv(FIXTURE_GIT_IDENTITY) });
     if (out.status !== 0) throw new Error(`git ${args.join(" ")}: ${out.stderr}`);
     return out.stdout.trim();
   };
