@@ -761,7 +761,7 @@ export interface StuckReason extends FrontierTicket {
  * `kind` against it with `oneOf`, which throws on one it does not hold, so
  * `dashboard/contract-parity.test.ts` pins the two together.
  */
-export const PARK_CONDITION_KINDS = ["reference", "check", "step", "label-removed", "hold-lifted"] as const;
+export const PARK_CONDITION_KINDS = ["reference", "check", "step", "label-removed", "hold-lifted", "migration-lane"] as const;
 export type ParkConditionKind = (typeof PARK_CONDITION_KINDS)[number];
 
 /** A mirror of `claims/park-store.ts`'s `Condition`: the wake condition a park waits on. */
@@ -770,7 +770,8 @@ export type ParkCondition =
   | { kind: "check"; name: string; on: "pr" | "main" }
   | { kind: "step"; check: string; step: string }
   | { kind: "label-removed"; label: string }
-  | { kind: "hold-lifted" };
+  | { kind: "hold-lifted" }
+  | { kind: "migration-lane" };
 
 /**
  * The frontier's park for a stuck ticket (#776/#777): what it waits on and how

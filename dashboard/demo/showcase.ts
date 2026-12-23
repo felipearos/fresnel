@@ -811,6 +811,7 @@ const TITLES: Record<number, string> = {
   4145: "Reports: scheduling",
   4150: "Sign uploads with the infrastructure team's new key",
   4151: "Render invoices through the shared PDF service",
+  4152: "Store when a report was last opened",
   4094: "Add the audit_log table",
   4095: "Sync the billing plan from the provider",
   4096: "Rate-limit the public search endpoint",
@@ -845,6 +846,7 @@ function parksOf(ago: (ms: number) => string, ahead: (ms: number) => string): Re
     4096: park("cleo", 7096, "PR #7096 waits on the `hold` label, until a person takes it off", { kind: "hold-lifted" }, 95, 5_256_000),
     4130: park("hal", null, "the infrastructure ticket in the other tracker", { kind: "reference", ref: "OPS-212" }, 2400, 1900),
     4097: park("kai", 7097, "the deploy step of the release check", { kind: "step", check: "release", step: "deploy-staging" }, 500, -120, 115),
+    4152: park("gus", 7152, "PR #7152 waits for PR #7094, whose migration goes first", { kind: "migration-lane" }, 130, 2750),
     4094: park("hal", 7094, "a person applying the migration and removing the label", { kind: "label-removed", label: "needs-migration" }, 420, 1020),
   };
 }
@@ -856,6 +858,7 @@ function stuckReasonsOf(ago: (ms: number) => string, ahead: (ms: number) => stri
     { ...ticket(4138), kind: "ci-flake", reason: "parked on a flaky test: e2e/import.spec.ts > imports 10 000 rows", pr: 7096, migration: null, at: ago(3 * HOUR), park: parks[4138]! },
     { ...ticket(4096), kind: "other", reason: "PR #7096 waits on the `hold` label, until a person takes it off", pr: 7096, migration: null, at: ago(95 * MINUTE), park: parks[4096]! },
     { ...ticket(4097), kind: "other", reason: "the staging deploy step never ran", pr: 7097, migration: null, at: ago(500 * MINUTE), park: parks[4097]! },
+    { ...ticket(4152), kind: "other", reason: "PR #7152 waits for PR #7094, whose migration goes first", pr: 7152, migration: null, at: ago(130 * MINUTE), park: parks[4152]! },
     { ...ticket(4130), kind: "other", reason: "blocked on the infrastructure team's bucket (OPS-212)", pr: null, migration: null, at: ago(40 * HOUR), park: parks[4130]! },
     { ...ticket(4095), kind: "other", reason: "the provider's sandbox key is missing from the secrets manager", pr: null, migration: null, at: ago(205 * MINUTE), park: null },
     // A label with no block record behind it: nobody wrote down why.
@@ -916,6 +919,7 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
       { ...ticket(4130), label: "hal-blocked" },
       { ...ticket(4135), label: "kai-blocked" },
       { ...ticket(4138), label: "bo-blocked" },
+      { ...ticket(4152), label: "gus-blocked" },
     ],
     tree: [
       {
@@ -980,6 +984,7 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
       lone(node(4097, "blocked", { stuck: "kai-blocked" })),
       lone(node(4130, "blocked", { stuck: "hal-blocked" })),
       lone(node(4138, "blocked", { stuck: "bo-blocked" })),
+      lone(node(4152, "blocked", { stuck: "gus-blocked" })),
       lone(node(4137, "blocked", { otherBlockers: [4144] })),
       // As the frontier draws them: the tree reads their foreign blockers off the Blocked rows.
       lone(node(4150, "blocked")),
@@ -1020,6 +1025,7 @@ function pullStates(ago: (ms: number) => string): PullStatusView[] {
     { issue: 4103, pr: 7103, state: "queued", draft: false, mergedAt: null },
     { issue: 4107, pr: 7107, state: "green", draft: true, mergedAt: null },
     { issue: 4094, pr: 7094, state: "open", draft: true, mergedAt: null },
+    { issue: 4152, pr: 7152, state: "open", draft: true, mergedAt: null },
     { issue: 4096, pr: 7096, state: "testing", draft: false, mergedAt: null },
     { issue: 4097, pr: 7097, state: "failing", draft: false, mergedAt: null },
     { issue: 4138, pr: 7138, state: "testing", draft: false, mergedAt: null },
@@ -1042,6 +1048,7 @@ function pullRows(ago: (ms: number) => string): PullRowView[] {
     row(7096, TITLES[4096]!, "testing", "cleo/4096-rate-limit-the-public-search-endpoint", "example-bot", "changes-requested", 188, 20, [4096], 95),
     row(7097, TITLES[4097]!, "failing", "kai/4097-show-a-member-s-last-sign-in", "example-bot", "approved", 74, 6, [4097], 500),
     row(7094, TITLES[4094]!, "open", "hal/4094-add-the-audit-log-table", "example-bot", null, 210, 0, [4094, 4123], 420, true),
+    row(7152, TITLES[4152]!, "open", "gus/4152-store-when-a-report-was-last-opened", "example-bot", null, 64, 3, [4152], 130, true),
     row(7150, "Bump the image library past the CVE", "green", "deps/npm/image-lib-0.35.2", "deps-bot", "review-required", 12, 12, [], 1_500),
     row(7149, "Try a new router (spike, do not merge)", "open", "spike/try-a-new-router", "sam", null, 2_940, 1_875, [], 8_600, true),
     row(7151, "Reword the onboarding emails", "green", "kai-copy/onboarding-emails", "noor", "approved", 58, 61, [], null),

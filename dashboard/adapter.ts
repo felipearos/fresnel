@@ -1075,6 +1075,7 @@ function parkConditionOf(contract: string, path: string, value: unknown): ParkCo
     case "label-removed":
       return { kind, label: string(contract, `${path}.label`, raw.label) };
     case "hold-lifted":
+    case "migration-lane":
       return { kind };
   }
 }

@@ -76,6 +76,40 @@ describe("what is parked", () => {
     }
   });
 
+  it("parks on its turn in the migration lane, never on a reference to a PR ahead", async () => {
+    const reads = { issueLive: async () => ({ state: "open" as const, labels: ["ralph-wip"], assignees: [] }), prState: async () => "open" as const, issueState: async () => null };
+    const reader = { ...reads, migrationAhead: async () => [5200, 5223] };
+    // Nothing named, and either of the PRs ahead named as the prompt asks.
+    for (const clearedBy of [null, "#5223", "Acme/App#5200"]) {
+      const { deps, did } = setup({ reader });
+      expect(await parkBlockedPr(state(clearedBy), null, deps)).toMatchObject({ parked: true, why: expect.stringContaining("PR #5223, whose migration goes first") });
+      expect(did[2]).toBe('block 4573 pr 4729 on {"kind":"migration-lane"}');
+    }
+    // Another blocker is its own wait; the sweep asks the lane once that ends.
+    const { deps, did } = setup({ reader });
+    await parkBlockedPr(state("#4737"), null, deps);
+    expect(did[2]).toContain('"ref":"acme/app#4737"');
+  });
+
+  it("does not park on a PR in the lane that is not ahead of it: a reference would outlast the order", async () => {
+    const reads = { issueLive: async () => ({ state: "open" as const, labels: ["ralph-wip"], assignees: [] }), prState: async () => "open" as const, issueState: async () => null };
+    const { deps, did } = setup({ reader: { ...reads, migrationAhead: async (pr) => (pr === null ? [4729, 5223] : []) } });
+    expect(await parkBlockedPr(state("#5223"), null, deps)).toMatchObject({ parked: false, why: expect.stringContaining("not ahead of it") });
+    expect(did).toEqual([]);
+  });
+
+  it("keeps what it did without a lane when nothing named is in it or it cannot be read", async () => {
+    const reads = { issueLive: async () => ({ state: "open" as const, labels: ["ralph-wip"], assignees: [] }), prState: async () => "open" as const, issueState: async () => null };
+    for (const migrationAhead of [async () => [], async () => { throw new Error("gh 502"); }]) {
+      const quiet = setup({ reader: { ...reads, migrationAhead } });
+      expect(await parkBlockedPr(state(null), null, quiet.deps)).toMatchObject({ parked: false });
+      expect(quiet.did).toEqual([]);
+      const named = setup({ reader: { ...reads, migrationAhead } });
+      expect(await parkBlockedPr(state("#5223"), null, named.deps)).toMatchObject({ parked: true });
+      expect(named.did[2]).toContain('"kind":"reference"');
+    }
+  });
+
   it("finds the PR by the iteration's ticket when the gate named none", async () => {
     const { deps, did } = setup({ prs: () => [pull({ number: 1, headRefName: "ralph/45-x" }), pull()] });
     expect(await parkBlockedPr(state("#4737", { pr: null }), 4573, deps)).toMatchObject({ parked: true });

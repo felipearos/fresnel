@@ -5,7 +5,8 @@
  * Why it exists: #775, for #770. A ticket parked under `<loop>-blocked`
  * records in `claims/park-store.ts` what it waits on — a referenced PR or issue
  * closing, a check going green, a Buildkite step passing, a label coming off,
- * a person's `hold` leaving the pull request.
+ * a person's `hold` leaving the pull request, its turn to add a migration
+ * coming (`claims/migration-lane.ts`).
  * Spending a model session to look at that is waste, so the supervisor asks
  * this module instead, and only a condition that holds wakes the ticket.
  *
@@ -24,6 +25,11 @@
  * whose condition still does not hold pages once.
  * Its only writes are the store, `gh pr ready`, `tracker.ts label remove` and
  * the one escalation push.
+ *
+ * On a project with a `migrationsDir`, a park whose own condition holds is asked
+ * one thing more: whether its PR is next in the migration lane. If another PR
+ * is ahead it is parked again on the lane, not woken to take a number that PR
+ * is about to use (loggd #5637). A lane that cannot be read wakes it as before.
  *
  * A wake writes ready → label → unpark, deliberately the reverse of
  * `loop/migration-applied.ts`. Here the park is the only record that the ticket
@@ -46,12 +52,15 @@ import {
   claimCheck,
   markChecked,
   HOLD_LABEL,
+  budgetHours,
   markEscalated,
   type Park,
   configuredParkStorePath,
+  repark,
   unparkIf,
   withStore,
 } from "./park-store";
+import { migrationsDirOf, readLaneAhead } from "./migration-lane";
 import { RALPH_HOME } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
@@ -86,6 +95,12 @@ export interface ParkReader extends ProbeReader {
   issueLive: (ticket: number) => Promise<IssueLive | null>;
   /** A PR's state, draft flag and labels. */
   prDraft: (pr: number) => Promise<PrDraft | null>;
+  /**
+   * The open PRs whose migrations go before this one's, empty on its turn; for
+   * `null`, a migration with no PR yet, every PR in the lane.
+   * Throws when it cannot be told. Absent on a project with no `migrationsDir`.
+   */
+  migrationAhead?: (pr: number | null) => Promise<number[]>;
 }
 
 const sameCheck = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -101,7 +116,7 @@ export async function evaluatePark(park: Park, reader: ParkReader, repo: string 
   // Shape errors are decided before any read, so they cost no request.
   if (condition.kind === "reference" && parseClearedBy(condition.ref, repo) === null) return "error";
   if (condition.kind === "check" && condition.on === "pr" && park.pr === null) return "error";
-  if (condition.kind === "hold-lifted" && park.pr === null) return "error";
+  if ((condition.kind === "hold-lifted" || condition.kind === "migration-lane") && park.pr === null) return "error";
   try {
     switch (condition.kind) {
       case "reference": {
@@ -136,6 +151,9 @@ export async function evaluatePark(park: Park, reader: ParkReader, repo: string 
         if (pr.state === "closed" || pr.labels === null) return "waiting";
         return pr.labels.some((label) => label.toLowerCase() === HOLD_LABEL) ? "waiting" : "woke";
       }
+      // With no lane left to wait in (the setting was taken out), it is over.
+      case "migration-lane":
+        return reader.migrationAhead === undefined || (await reader.migrationAhead(park.pr!)).length === 0 ? "woke" : "waiting";
     }
   } catch {
     // A read that cannot answer is no wake.
@@ -160,8 +178,10 @@ const quietly = async <T>(read: () => T | Promise<T>): Promise<T | null> => {
 export function defaultParkReader(env: Record<string, string | undefined>, cwd: string): ParkReader {
   const base = defaultProbeReader(env, cwd);
   const branch = env.RALPH_BASE_BRANCH?.trim() || "main";
+  const migrations = migrationsDirOf(cwd);
   return {
     ...base,
+    ...(migrations === null ? {} : { migrationAhead: async (pr: number | null) => readLaneAhead(pr, migrations, env, cwd) }),
     stepPassed: (check, step) =>
       quietly(async () => {
         const token = tokenFrom(env as NodeJS.ProcessEnv);
@@ -224,6 +244,8 @@ export interface SweepDeps {
   repo: string | null;
   /** The most remote reads one sweep may make (RALPH_PARK_SWEEP_READS). */
   readCap: number;
+  /** The budget of a park moved to the migration lane, in hours; the store's default when omitted. */
+  budgetHours?: number;
   /** A park checked this recently is skipped without a read. */
   minIntervalSeconds: number;
   log: (line: string) => void;
@@ -240,6 +262,8 @@ export interface SweepDeps {
 export interface SweepTally {
   parks: number;
   woke: number;
+  /** Its condition held, but another PR's migration goes first; parked again on the lane. */
+  relaned: number;
   dropped: number;
   escalated: number;
   waiting: number;
@@ -264,7 +288,7 @@ export const DEFAULT_MIN_INTERVAL_SECONDS = 120;
  * check-runs and statuses; `stepPassed` resolves the org, then lists builds —
  * both several requests, and Buildkite's count as much as GitHub's (AC2).
  */
-const READ_COST: Record<keyof ParkReader, number> = {
+const READ_COST: Record<Exclude<keyof ParkReader, "migrationAhead">, number> & { migrationAhead: number } = {
   prChecks: 1,
   baseChecks: 3,
   prState: 1,
@@ -272,6 +296,7 @@ const READ_COST: Record<keyof ParkReader, number> = {
   stepPassed: 3,
   issueLive: 1,
   prDraft: 1,
+  migrationAhead: 2,
 };
 
 /** The most `evaluatePark` can read for `park`'s condition, by `READ_COST`. */
@@ -284,6 +309,7 @@ const conditionCost = (park: Park): number => {
     // Answered from the ticket's labels, already read.
     case "label-removed": return 0;
     case "hold-lifted": return READ_COST.prDraft;
+    case "migration-lane": return READ_COST.migrationAhead;
   }
 };
 
@@ -299,7 +325,8 @@ function countedReader(reader: ParkReader, cap: number): { reader: ParkReader; f
   };
   const counted = {} as Record<string, unknown>;
   for (const key of Object.keys(READ_COST) as (keyof ParkReader)[]) {
-    const read = reader[key] as (...args: unknown[]) => Promise<unknown>;
+    const read = reader[key] as ((...args: unknown[]) => Promise<unknown>) | undefined;
+    if (read === undefined) continue;
     counted[key] = async (...args: unknown[]) => {
       if (!fits(READ_COST[key])) throw new CapHit("read cap");
       state.reads += READ_COST[key];
@@ -342,7 +369,7 @@ export async function sweep(deps: SweepDeps): Promise<SweepTally> {
   const counted = countedReader(deps.reader, deps.readCap);
   const reader = counted.reader;
   const tally: SweepTally = {
-    parks: parks.length, woke: 0, dropped: 0, escalated: 0, waiting: 0, errors: 0, skipped: 0, foreign: 0, raced: 0, failed: 0, reads: 0, capped: false,
+    parks: parks.length, woke: 0, relaned: 0, dropped: 0, escalated: 0, waiting: 0, errors: 0, skipped: 0, foreign: 0, raced: 0, failed: 0, reads: 0, capped: false,
   };
   const intervalMs = deps.minIntervalSeconds * 1000;
 
@@ -434,6 +461,26 @@ export async function sweep(deps: SweepDeps): Promise<SweepTally> {
       } else tally.waiting += 1;
       if (!(await mark(park))) raced(park, "marked checked");
       continue;
+    }
+
+    // Not once the park's own label is off: a park without its label is dropped
+    // by the next sweep, which would strand the PR as a draft nothing wakes.
+    if (park.pr !== null && !labelGone && park.condition.kind !== "migration-lane" && reader.migrationAhead !== undefined) {
+      if (!counted.fits(READ_COST.migrationAhead)) break;
+      let ahead: number | undefined;
+      try {
+        ahead = (await reader.migrationAhead(park.pr)).at(-1);
+      } catch (error) {
+        log(`#${park.ticket}: the migration lane could not be read, so it wakes as it would without one: ${message(error)}`);
+      }
+      if (ahead !== undefined) {
+        const summary = `PR #${park.pr} waits for PR #${ahead}, whose migration goes first`;
+        if (await withStore(storePath, (store) => repark(store, park.ticket, park.since, { kind: "migration-lane" }, summary, deps.now(), deps.budgetHours))) {
+          tally.relaned += 1;
+          log(`#${park.ticket}: its ${park.condition.kind} condition holds, but ${summary}; parked on that`);
+        } else raced(park, "moved to the migration lane");
+        continue;
+      }
     }
 
     // The draft read is part of the wake; refuse it before acting rather than halfway.
@@ -528,13 +575,14 @@ export async function main(argv: string[], env: Record<string, string | undefine
       now: () => new Date().toISOString(),
       repo,
       readCap,
+      budgetHours: budgetHours(env.RALPH_PARK_BUDGET_HOURS),
       minIntervalSeconds: knob(env.RALPH_PARK_MIN_INTERVAL_SECONDS, DEFAULT_MIN_INTERVAL_SECONDS, 0),
       // Printed as it happens: a sweep killed by its caller's timeout keeps what it did.
       log: (line) => console.log(`park-probe: ${line}`),
       ownsLoop: (loop) => loops.has(loop),
     });
     console.log(
-      `park-probe: ${tally.parks} parked, ${tally.woke} woke, ${tally.dropped} dropped, ${tally.escalated} escalated, ` +
+      `park-probe: ${tally.parks} parked, ${tally.woke} woke, ${tally.relaned} moved to the migration lane, ${tally.dropped} dropped, ${tally.escalated} escalated, ` +
         `${tally.waiting} waiting, ${tally.errors} error, ${tally.skipped} skipped, ${tally.foreign} foreign, ${tally.raced} raced, ${tally.failed} failed, ` +
         `${tally.reads}/${readCap} reads${tally.capped ? ", capped" : ""}`,
     );

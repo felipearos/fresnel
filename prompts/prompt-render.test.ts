@@ -873,7 +873,7 @@ describe('parking a blocked ticket on a wake condition (#776)', () => {
     expect(out).toContain('bun "$RALPH_HOME/claims/park-store.ts" check --condition \'<condition json>\' [--pr <pr>]');
     expect(out).toContain('write `.ralph/logs/block-park.json` and push `normal`');
     expect(out).toContain('**"No condition I can name" is an allowed answer, and the usual one**');
-    for (const kind of ['reference', 'check', 'step', 'label-removed', 'hold-lifted']) expect(out).toContain(`{"kind":"${kind}"`);
+    for (const kind of ['reference', 'check', 'step', 'label-removed', 'hold-lifted', 'migration-lane']) expect(out).toContain(`{"kind":"${kind}"`);
   });
 
   it('writes the hand-off before the blocked command that reads it', () => {

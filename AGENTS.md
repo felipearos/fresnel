@@ -92,7 +92,8 @@ folder by what it does; tests sit beside their sources.
   an open issue, so its loop takes other work), `merge-handoff.ts` (a coder's
   green PR handed to the merge queue so its loop takes its next ticket, and the
   sweep that looks after it until it merges), and `gate-verdict-store.ts` (the verdict a holding gate
-  waits on after an iteration refuted it, #771): leases and locks the loops on
+  waits on after an iteration refuted it, #771), and `migration-lane.ts` (which
+  open PR's migration goes next): leases and locks the loops on
   one host share (stored in git's common directory).
 - `tracker/` — the `Tracker` interface every issue read and write goes through
   (GitHub today; Linear and Jira per #330), its in-memory fake and shared
