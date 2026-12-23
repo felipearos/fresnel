@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { type CheckState, parseCheck } from "../ci/pr-wait";
-import { type CheckReading, readCheck } from "./check-reading";
+import { type CheckReading, readCheck, readStandingCheck } from "./check-reading";
 
 /** The harness's word for each reading: it does not tell neutral from skipped. */
 const HARNESS_WORD: Record<CheckReading, CheckState> = {
@@ -91,5 +91,32 @@ describe("readCheck", () => {
   it("reads an entry with no name, which the harness drops", () => {
     expect(readCheck({ __typename: "CheckRun", status: "COMPLETED", conclusion: "FAILURE" })).toBe("fail");
     expect(readCheck({ __typename: "StatusContext", state: "SUCCESS" })).toBe("pass");
+  });
+});
+
+describe("readStandingCheck", () => {
+  const named = (name: string, conclusion: string, status = "COMPLETED") => ({ __typename: "CheckRun", name, status, conclusion });
+
+  it.each(ROWS)("reads any other check as readCheck does: %s", (_label, entry, expected) => {
+    expect(readStandingCheck(entry)).toBe(expected);
+  });
+
+  it("does not count a failed or cancelled Mergify queue rule, which readCheck still reads as failed", () => {
+    for (const conclusion of ["FAILURE", "CANCELLED"]) {
+      const rule = named("Rule: queue a settled green PR (queue)", conclusion);
+      expect(readStandingCheck(rule)).toBe("neutral");
+      expect(readCheck(rule)).toBe("fail");
+    }
+  });
+
+  it("leaves a queue rule that did not fail as it reads", () => {
+    expect(readStandingCheck(named("Rule: queue (queue)", "SUCCESS"))).toBe("pass");
+    expect(readStandingCheck(named("Rule: queue (queue)", "", "IN_PROGRESS"))).toBe("pending");
+  });
+
+  it("counts a failed merge queue, and a check only named like a rule", () => {
+    for (const name of ["Mergify Merge Queue", "Rule: label a stale PR (label)", "lint / Rule: queue (queue)", "Rule: queue (queue) e2e"]) {
+      expect(readStandingCheck(named(name, "FAILURE")), name).toBe("fail");
+    }
   });
 });

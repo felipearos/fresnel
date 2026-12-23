@@ -50,7 +50,7 @@ describe("the four readers agree on a check", () => {
     expect(checkOf(check)?.result).toBe(result);
   });
 
-  it("never draws a PR tab with a failed check under a standing that is not failing", () => {
+  it("never draws a PR tab with a failed check, a queue rule aside, under a standing that is not failing", () => {
     const failedStatus = { __typename: "StatusContext", context: "buildkite/acme", state: "FAILURE" };
     const drawnFailed = [...TABLE.map((row) => row.check), failedStatus].filter((check) => {
       const view = narrowPullDetail(
@@ -64,6 +64,38 @@ describe("the four readers agree on a check", () => {
     });
     // Cancelled, stale and the failed status: the rule above was put to the test.
     expect(drawnFailed).toHaveLength(3);
+  });
+});
+
+describe("a leftover Mergify queue rule beside the readers", () => {
+  const queue = run("Mergify Merge Queue", "IN_PROGRESS", "");
+  const rule = (conclusion: string) => run("Rule: queue a settled green PR (queue)", "COMPLETED", conclusion);
+
+  it.each(["FAILURE", "CANCELLED"])("keeps a PR back in the queue from reading red when the rule is %s", (conclusion) => {
+    const rollup = [PASSING, queue, rule(conclusion)];
+    expect(pullState(rollup)).toBe("queued");
+    expect(rollUpChecks(rollup)).toBe("pending");
+    expect(parsePrChecks(JSON.stringify({ statusCheckRollup: rollup }))).toEqual({ total: 3, passed: 2, failed: 0, pending: 1 });
+  });
+
+  it.each([
+    ["a CI check", run("test", "COMPLETED", "FAILURE")],
+    ["the merge queue's own check", run("Mergify Merge Queue", "COMPLETED", "FAILURE")],
+  ])("still reads red when %s failed, with or without the rule", (_label, failed) => {
+    for (const rollup of [[PASSING, failed], [PASSING, failed, rule("FAILURE")]]) {
+      expect(pullState(rollup)).toBe("failing");
+      expect(rollUpChecks(rollup)).toBe("failing");
+      expect(parsePrChecks(JSON.stringify({ statusCheckRollup: rollup }))?.failed).toBe(1);
+    }
+  });
+
+  it("is still listed on the PR tab, with its own result", () => {
+    const view = narrowPullDetail(
+      { number: 7, state: "OPEN", statusCheckRollup: [PASSING, queue, rule("FAILURE")] },
+      { timeline: [], threads: [], problems: { timeline: null, threads: null }, readAt: "2026-12-01T12:00:00Z" },
+    )!;
+    expect(view.state).toBe("queued");
+    expect(view.checks.map((check) => [check.name, check.result])).toContainEqual(["Rule: queue a settled green PR (queue)", "fail"]);
   });
 });
 

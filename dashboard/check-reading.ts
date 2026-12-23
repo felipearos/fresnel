@@ -42,3 +42,18 @@ export function readCheck(entry: Record<string, unknown>): CheckReading {
   if (entry.conclusion === "SKIPPED") return "skipped";
   return FAILED_CONCLUSIONS.has(entry.conclusion) ? "fail" : "pending";
 }
+
+/** Mergify's check for one of its queue rules, `Rule: <name> (queue)`; not its `Mergify Merge Queue`. */
+const QUEUE_RULE = /^Rule: .+ \(queue\)$/;
+
+/**
+ * One entry as it counts toward its pull request's standing: `readCheck`, but
+ * a failed Mergify queue rule is `neutral`. After a dequeue that check stays
+ * failed on the same head, even once the pull request is queued again, so it
+ * says nothing about the code. A failed `Mergify Merge Queue` still counts. A
+ * list of the checks reads each with `readCheck`, so the rule's own result shows.
+ */
+export function readStandingCheck(entry: Record<string, unknown>): CheckReading {
+  const reading = readCheck(entry);
+  return reading === "fail" && typeof entry.name === "string" && QUEUE_RULE.test(entry.name) ? "neutral" : reading;
+}

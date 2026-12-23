@@ -29,7 +29,7 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { readCheck } from "./check-reading";
+import { readStandingCheck } from "./check-reading";
 import { readCiHealth } from "./ci-health";
 import { readTicketTrails } from "./ticket-trails";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
@@ -702,7 +702,7 @@ const claimLabelOf = (loop: string): string => `${loop}-wip`;
 
 /**
  * One open PR's standing from its check rollup, each check read by
- * `readCheck`. Red (a cancelled check included) wins over everything, because
+ * `readStandingCheck`. Red (a cancelled check included) wins over everything, because
  * a red PR in the queue is about to be thrown out of it; then the merge
  * queue's own check, which only runs once the PR is green; then anything
  * still running.
@@ -711,7 +711,7 @@ export function pullState(rollup: readonly unknown[]): PullState {
   const checks = rollup.flatMap((entry) => {
     if (entry === null || typeof entry !== "object") return [];
     const check = entry as Record<string, unknown>;
-    return [{ name: String(check.name ?? check.context ?? ""), reading: readCheck(check) }];
+    return [{ name: String(check.name ?? check.context ?? ""), reading: readStandingCheck(check) }];
   });
   if (checks.length === 0) return "open";
   if (checks.some((check) => check.reading === "fail")) return "failing";
