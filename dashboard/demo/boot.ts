@@ -283,6 +283,8 @@ function clockControls(): HTMLElement[] {
 /** Plain DOM outside React's `#root`: the demo adds the banner, the shell never knows. */
 function addBanner(): void {
   const style = document.createElement("style");
+  // Named so the phone suite can switch it off: its lifts stand in for the home bar's room, which is what is tested.
+  style.id = "demo-banner-css";
   style.textContent = BANNER_CSS;
   document.head.append(style);
 

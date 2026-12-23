@@ -176,6 +176,11 @@ export function auditPage(): Finding[] {
     }
   }
 
+  // A dialog too wide for the screen scrolls inside its own box, and the page is none the wider.
+  if (modal !== null && scrolls(styleOf(modal).overflowX) && modal.scrollWidth > modal.clientWidth + TOLERANCE) {
+    report("sideways", modal, `its content is ${modal.scrollWidth}px wide in ${modal.clientWidth}px`);
+  }
+
   /* ---- cut-off */
 
   const flagged = new Set<Element>();
@@ -191,11 +196,13 @@ export function auditPage(): Finding[] {
       const computed = styleOf(box);
       if (computed.overflowX === "visible") continue;
       if (own.includes(box) && scrolls(computed.overflowX) && box.scrollWidth > box.clientWidth) return;
-      if (what === "text" && computed.textOverflow === "ellipsis") return;
+      const outer = box.getBoundingClientRect();
+      const onScreen = outer.left + window.scrollX >= -TOLERANCE && outer.right + window.scrollX <= width + TOLERANCE;
+      // Only an ellipsis a person can see says there is more.
+      if (what === "text" && computed.textOverflow === "ellipsis" && onScreen) return;
       if (!clips(computed.overflowX)) continue;
       // Cut by a box that ends inside the screen: not the screen's doing. One
       // that ends at the screen's edge only hides that the page is too wide.
-      const outer = box.getBoundingClientRect();
       const cutsLeft = !pastLeft || outer.left + window.scrollX > TOLERANCE;
       const cutsRight = !pastRight || outer.right + window.scrollX < width - TOLERANCE;
       if (cutsLeft && cutsRight) return;
@@ -363,12 +370,18 @@ export interface Insets {
  * Handed to `page.evaluate`, so self-contained like {@link auditPage}.
  */
 export function controlsUnderInsets(insets: Insets): string[] {
+  // More than `auditPage` calls the frame: the insets are kept by every side sheet and corner note.
   const FRAME =
     '[data-frame-header], [data-sleep-banner], [data-bridge-banner], [data-slot="sidebar"], [data-slot="dialog-content"], [data-slot="sheet-content"], [data-corner-note]';
   const CONTROLS = 'button, [role="button"], [role="tab"], [role="menuitem"], a[href], input, select, textarea';
+  // The demo's bar goes, and its stylesheet with it: that lifts the sidebar and
+  // the toasts clear of the bar, and so of the home bar, which the real page
+  // has to do by itself.
   const banner = document.querySelector<HTMLElement>("[data-demo-banner]");
+  const bannerCss = document.querySelector<HTMLStyleElement>("#demo-banner-css");
   const shown = banner?.style.display ?? "";
   banner?.style.setProperty("display", "none");
+  if (bannerCss !== null) bannerCss.disabled = true;
   const width = document.documentElement.clientWidth;
   const height = window.innerHeight;
   const under = new Set<string>();
@@ -384,6 +397,7 @@ export function controlsUnderInsets(insets: Insets): string[] {
     }
   }
   if (banner !== null) banner.style.display = shown;
+  if (bannerCss !== null) bannerCss.disabled = false;
   return [...under];
 }
 

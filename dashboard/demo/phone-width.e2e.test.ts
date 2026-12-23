@@ -59,7 +59,10 @@ const PAGES_AT_ONCE = 4;
  * How long the walk may keep opening pages, of its 240s budget: past this it
  * reports what it skipped, rather than being killed before it says anything.
  */
-const WALK_DEADLINE_MS = 150_000;
+const WALK_DEADLINE_MS = 140_000;
+
+/** And how long one page may take before it is given up: with one wait of 30s still running then, 230s at worst. */
+const PAGE_DEADLINE_MS = 60_000;
 
 const ofProject = (page: string): string => `/p/${SHOWCASE_ID}${page}`;
 
@@ -318,13 +321,20 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   /** The problems of one page: loaded once, measured on every screen. A page that never drew is one, not a pass. */
   async function walk(page: Page, path: string): Promise<string[]> {
     const findings: WidthFinding[] = [];
+    const deadline = Date.now() + PAGE_DEADLINE_MS;
+    const inTime = (): void => {
+      if (Date.now() > deadline) throw new Error(`its ${PAGE_DEADLINE_MS}ms were up`);
+    };
     try {
       await page.setViewportSize(SCREENS[0]);
       await page.goto(`${demo!.origin}${path}`, { timeout: RENDER_TIMEOUT_MS });
       for (const screen of SCREENS) {
+        inTime();
         await page.setViewportSize(screen);
         await settled(page, screen.width);
+        inTime();
         if (!(await rendered(page))) return [`${path} at ${screen.width}px: did not finish rendering in ${RENDER_TIMEOUT_MS}ms`];
+        inTime();
         await settled(page, screen.width);
         findings.push(...(await page.evaluate(auditPage)).map((finding) => ({ ...finding, width: screen.width })));
       }
@@ -435,6 +445,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         problems.push(...(await frameProblems(page, "dialog on a short screen", screen.width)));
         await page.setViewportSize(screen);
 
+        // The dialog with the most in it: tabs, long texts and small print.
+        await open(page, "/settings/automations");
+        await page.getByRole("button", { name: "New automation" }).first().click();
+        await dialog.locator("textarea").first().waitFor();
+        problems.push(...(await frameProblems(page, "automation editor", screen.width)));
+
         expect(problems, problems.join("\n")).toEqual([]);
       } finally {
         await context.close();
@@ -483,6 +499,16 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it.each([
       ["sideways", "div#wide-box", `<div id="wide-box" style="width:600px;height:20px"></div>`],
       ["cut-off", "p#long-line", `<div style="overflow:hidden"><p id="long-line" style="white-space:nowrap;margin:0">${"many words in a row ".repeat(8)}</p></div>`],
+      [
+        "cut-off",
+        "p#far-dots",
+        `<div style="overflow:hidden"><p id="far-dots" style="width:600px;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${"many words in a row ".repeat(8)}</p></div>`,
+      ],
+      [
+        "sideways",
+        'div[data-slot="dialog-content"]#wide-dialog',
+        `<div id="wide-dialog" data-slot="dialog-content" style="position:fixed;inset:16px;overflow-y:auto"><div style="width:500px;height:20px"></div></div>`,
+      ],
       ["cut-off", "button#off-edge", `<div style="overflow:hidden"><button id="off-edge" style="${TALL};margin-left:340px">Save</button></div>`],
       ["squeezed", "p#thin-text", `<p id="thin-text" style="width:40px">one two three four five</p>`],
       ["covered", "button#under", `<div style="position:relative"><button id="under" style="${TALL}">Save</button><div id="lid" style="position:absolute;inset:0"></div></div>`],

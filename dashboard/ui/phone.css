@@ -21,6 +21,11 @@
     --frame-header: 3rem;
   }
 
+  /* A row scrolled to by script stops under the header, which is taller by the notch. */
+  html {
+    scroll-padding-top: var(--safe-top);
+  }
+
   [data-frame-header] {
     box-sizing: border-box;
     height: calc(var(--frame-header) + var(--safe-top));
@@ -43,9 +48,21 @@
     padding-right: var(--safe-right);
     padding-bottom: var(--safe-bottom);
   }
+  /* The frame while there is no project, which has no sidebar around it. */
+  [data-bare-shell] {
+    padding-right: var(--safe-right);
+    padding-bottom: var(--safe-bottom);
+    padding-left: var(--safe-left);
+  }
   /* The upright sidebar a phone on its side shows is fixed, so the wrapper's padding does not move it. */
   [data-slot="sidebar-container"][data-side="left"] {
     left: var(--safe-left);
+  }
+  /* One attribute, no more: the demo's own rule must outrank this one to end the sidebar above its banner. */
+  [data-slot="sidebar-container"] {
+    top: var(--safe-top);
+    bottom: var(--safe-bottom);
+    height: auto;
   }
 
   /*
@@ -109,6 +126,16 @@
     min-height: 2rem;
   }
 
+  /* The checkbox's own hit area comes out a hair under what a thumb needs. */
+  [data-slot="dialog-content"] [data-slot="checkbox"]::after {
+    inset-block: -0.625rem;
+  }
+
+  /* Under 16px an iPhone zooms the page in when the field takes focus; a title typed in large stays large. */
+  [data-slot="dialog-content"] :is(input, textarea, select):not(.text-2xl) {
+    font-size: 1rem;
+  }
+
   [data-slot="toast-dismiss"] {
     display: grid;
     place-items: center;
@@ -122,10 +149,8 @@
     flex-shrink: 0;
   }
 
-  /* No finger can point at a tooltip, but opening a sheet focuses a button, and its tooltip then covered a row. */
-  @media (hover: none) {
-    [data-slot="tooltip-content"] {
-      display: none;
-    }
+  /* Opening the sidebar sheet focuses a button, and its tooltip then covered a row. */
+  body:has([data-slot="sidebar"][data-mobile="true"]) [data-slot="tooltip-content"] {
+    display: none;
   }
 }

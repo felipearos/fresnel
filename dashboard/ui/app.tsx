@@ -2329,7 +2329,7 @@ export function LandingPage(): React.ReactNode {
 /** A page that needs no project, drawn without the project chrome while there is none: its title and the route's body. */
 function BareShell({ title }: { title: string }) {
   return (
-    <div className="min-h-svh">
+    <div data-bare-shell className="min-h-svh">
       <header data-frame-header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
         <h1 className="truncate text-sm font-medium">{title}</h1>
       </header>

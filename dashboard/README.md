@@ -3735,7 +3735,8 @@ reconcile suites script their executor with `recording-executor.ts` too.
 bun x vitest run dashboard/demo/phone-width.e2e.test.ts
 ```
 
-`demo/phone-width.e2e.test.ts` (#863) opens every main page of the demo's
+`demo/phone-width.e2e.test.ts` (#863; it serves the built demo with
+`demo/built-demo.ts`, as the click-through does) opens every main page of the demo's
 `kitchen-sink` project in headless Chromium with touch, at 390 px and then
 360 px, and checks six rules on each (`demo/phone-audit.ts`):
 
@@ -3755,7 +3756,8 @@ shrinks: a line whose fault is gone fails the suite until it is deleted. Never
 add one for a page that passed. The frame around the pages (header, sleep and
 bridge banners, sidebar sheet, dialogs, toasts) cannot be listed. The suite
 opens each of these at both widths, except the bridge banner, which only the
-remote page draws, and also simulates a notch and a home bar.
+remote page draws, and also simulates a notch and a home bar. Of the dialogs it
+opens two: Sleep project and the automation editor.
 
 The pages come from `PHONE_PAGES`, compared with `ui/route-tree.ts`: a new
 route goes there, or in `NOT_AUDITED` with the reason. The demo's own banner is
