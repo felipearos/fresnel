@@ -32,16 +32,16 @@
  * with no page visited.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { extname, join, normalize, sep } from "node:path";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 
 import { findChromium } from "../e2e-chromium";
 import { bunPath } from "../fixtures";
 import { subprocessSuite } from "../../test-support/test-timeouts";
+import { RENDER_TIMEOUT_MS, rendered, serve, type BuiltDemo } from "./built-demo";
 import { SHOWCASE_ID } from "./page-context";
 import { DEMO_CLOCK_PATH } from "./router";
 import { DEMO_PROJECT_IDS } from "./world";
@@ -94,9 +94,6 @@ const drawsErrorsOnPurpose = (path: string): boolean => path.endsWith("/states")
 /** Where boot.ts keeps the visitor's world. */
 const STORAGE_KEY = "software-factory.demo";
 
-/** How long a page may take to finish drawing on a loaded host. */
-const RENDER_TIMEOUT_MS = 30_000;
-
 /**
  * How long one project's click-through may keep visiting pages, of its 240s
  * budget. A visit can take a navigation and a render wait, 60s at worst, so
@@ -107,16 +104,6 @@ const PROJECT_DEADLINE_MS = 150_000;
 
 /** At 60x, how much faster than real time the simulated clock must at least run: a floor, not the exact speed. */
 const MIN_SPEEDUP = 20;
-
-const CONTENT_TYPES: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".woff2": "font/woff2",
-  ".json": "application/json",
-};
 
 /** A same-origin `/api` call the demo did not answer with a 2xx. */
 interface Unanswered {
@@ -189,7 +176,7 @@ function recordUnanswered(): void {
 
 const scratch = mkdtempSync(join(tmpdir(), "ralph-demo-click-"));
 const dist = join(scratch, "dist");
-let server: Server | null = null;
+let demo: BuiltDemo | null = null;
 let origin = "";
 let browser: Browser | null = null;
 /**
@@ -234,50 +221,6 @@ function drain(session: Session, where: string): string[] {
   session.networkFailures = [];
   session.pageErrors = [];
   return problems;
-}
-
-/** Serves the built folder: the file at the path, else `index.html` (the build's links are absolute). */
-function serve(root: string): Promise<string> {
-  const index = join(root, "index.html");
-  server = createServer((request, response) => {
-    let pathname = "/";
-    try {
-      pathname = decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname);
-    } catch {
-      pathname = "/";
-    }
-    const candidate = normalize(join(root, pathname));
-    const inside = candidate === root || candidate.startsWith(root + sep);
-    const file = inside && existsSync(candidate) && statSync(candidate).isFile() ? candidate : index;
-    response.writeHead(200, { "content-type": CONTENT_TYPES[extname(file)] ?? "application/octet-stream" });
-    response.end(readFileSync(file));
-  });
-  return new Promise((resolve, reject) => {
-    server!.once("error", reject);
-    server!.listen(0, "127.0.0.1", () => {
-      const address = server!.address();
-      if (address === null || typeof address === "string") reject(new Error("the static server has no port"));
-      else resolve(`http://127.0.0.1:${address.port}`);
-    });
-  });
-}
-
-/** Waits until `#root` has drawn text and no skeleton is left; false if it never did in time. */
-async function rendered(target: Page): Promise<boolean> {
-  try {
-    await target.waitForFunction(
-      () => {
-        const root = document.getElementById("root");
-        if (root === null || root.innerText.trim() === "") return false;
-        return root.querySelector('[data-slot="skeleton"]') === null;
-      },
-      undefined,
-      { timeout: RENDER_TIMEOUT_MS, polling: 100 },
-    );
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** The visible error-state lines on the page, if any. */
@@ -356,7 +299,8 @@ describe.runIf(CHROMIUM === null && [process.env.GITHUB_ACTIONS, process.env.BUI
 describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
   beforeAll(async () => {
     execFileSync(bunPath(), [join(import.meta.dirname, "build.ts"), dist], { stdio: "pipe" });
-    origin = await serve(dist);
+    demo = await serve(dist);
+    origin = demo.origin;
     browser = await chromium.launch({ executablePath: CHROMIUM!, headless: true });
     shared = await openSession();
   });
@@ -364,7 +308,7 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
   afterAll(async () => {
     await shared?.context.close();
     await browser?.close();
-    await new Promise<void>((resolve) => (server === null ? resolve() : server.close(() => resolve())));
+    await demo?.close();
     rmSync(scratch, { recursive: true, force: true });
   });
 
