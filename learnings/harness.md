@@ -19,6 +19,7 @@ how learnings are split.
 - **Workaround:** run delegate.sh first; the directory's owner alone does not mean it will refuse. Only if it exits 1 with this message, write the slice in-session and journal that delegate.sh was unavailable.
 - **Fix:** https://github.com/felipearos/fresnel/issues/571
 - **Seen again:** 2026-12-21
+- **Seen again:** 2026-12-23
 
 ### The db-write-guard hook refuses Bash commands that only write migration SQL to a file (2026-12-15)
 <!-- learning: db-write-guard-refuses-migration-text -->
