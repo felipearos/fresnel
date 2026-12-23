@@ -25,7 +25,16 @@
  * - `POST /build` `{ id }` puts another build id in the document and `/sw.js`,
  *   which is all an open page sees of a deploy;
  * - `GET /redirect` answers a 302 to the design preview, another origin, as
- *   Vercel's login does.
+ *   Vercel's login does;
+ * - `POST /login` `{ on }` turns the sign-in gate on or off (off at the start)
+ *   and answers the login's origin; either way every session ends;
+ * - `POST /end-session` ends every session, as when Vercel's runs out;
+ * - `GET /requests` lists what was asked of the preview since the gate was
+ *   turned on, and whether each request came with a live session.
+ *
+ * With the gate on, the preview behaves as the hosted deployment does behind
+ * Vercel Authentication: without a session every address but these hooks
+ * answers a 302 to a login on another origin (a second port).
  *
  * `RALPH_REMOTE_PREVIEW_PORT` (default 8793, 0 for any) and
  * `RALPH_REMOTE_PREVIEW_WAIT_MS` (the handler's command wait, default 25 s).
@@ -218,9 +227,40 @@ const handler = createRemoteHandler({ sql: (query, params = []) => store.as("ral
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8" } });
 
+/* ---------------------------------------------------------------- the login */
+
+const SESSION_COOKIE = "remote_preview_session";
+const NO_STORE = { "cache-control": "no-store" };
+
+const gate = {
+  on: false,
+  /** The tokens that are signed in. Kept here so that a session can end while the browser still holds its cookie. */
+  sessions: new Set<string>(),
+  requests: [] as Array<{ method: string; path: string; signedIn: boolean }>,
+};
+
+function hasSession(request: Request): boolean {
+  const token = new Bun.CookieMap(request.headers.get("cookie") ?? "").get(SESSION_COOKIE);
+  return token !== null && gate.sessions.has(token);
+}
+
+/** The redirect to the login for a request without a session, or null when it may pass. */
+function askToSignIn(request: Request): Response | null {
+  if (!gate.on) return null;
+  const url = new URL(request.url);
+  const signedIn = hasSession(request);
+  gate.requests.push({ method: request.method, path: url.pathname + url.search, signedIn });
+  if (signedIn) return null;
+  const location = new URL("/sso-api", url);
+  location.port = String(login.port);
+  location.searchParams.set("url", url.href);
+  return new Response(null, { status: 302, headers: { ...NO_STORE, location: location.href } });
+}
+
 /** The `/__remote-preview/…` hooks. */
 async function drive(request: Request, hook: string): Promise<Response> {
   if (request.method === "GET" && hook === "redirect") return Response.redirect(`${machine.base}/p/${PROJECT}/`, 302);
+  if (request.method === "GET" && hook === "requests") return json(gate.requests);
   if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   switch (hook) {
@@ -234,6 +274,15 @@ async function drive(request: Request, hook: string): Promise<Response> {
       return json({ ok: true });
     case "relay":
       relayDelayMs = Number(body.delayMs ?? 0);
+      return json({ ok: true });
+    case "login":
+      if (typeof body.on !== "boolean") return json({ error: "on must be true or false" }, 400);
+      gate.on = body.on;
+      gate.sessions.clear();
+      gate.requests = [];
+      return json({ ok: true, login: `http://${login.hostname}:${login.port}` });
+    case "end-session":
+      gate.sessions.clear();
       return json({ ok: true });
     case "build":
       if (typeof body.id !== "string" || !/^[\w-]+$/.test(body.id)) return json({ error: "id must be letters, digits, _ or -" }, 400);
@@ -263,6 +312,8 @@ const server = Bun.serve({
   async fetch(request) {
     const { pathname } = new URL(request.url);
     if (pathname.startsWith("/__remote-preview/")) return drive(request, pathname.slice("/__remote-preview/".length));
+    const signIn = askToSignIn(request);
+    if (signIn !== null) return signIn;
     if (pathname.startsWith("/api/")) return handler(request);
     // As `vercel.json`'s rewrites: every page is the one document.
     if (pathname === "/" || SCOPED_PAGE_PATH.test(pathname) || isShellPath(pathname)) {
@@ -274,6 +325,37 @@ const server = Bun.serve({
     // icons have fixed names and are revalidated.
     if (asset !== undefined) return new Response(asset.body, { headers: { "content-type": asset.type, "cache-control": assetCacheControl(asset) } });
     return json({ error: "not found" }, 404);
+  },
+});
+
+/**
+ * The login, on an origin of its own, which sends nobody anywhere but back to
+ * the preview. Started after the preview, so that it cannot be given the port
+ * the preview asked for.
+ */
+const login = Bun.serve({
+  hostname: HOST,
+  port: 0,
+  fetch(request) {
+    const here = new URL(request.url);
+    const back = URL.parse(here.searchParams.get("url") ?? "");
+    if (here.pathname !== "/sso-api" || back === null || back.protocol !== "http:" || back.hostname !== here.hostname || back.port !== String(server.port)) {
+      return new Response("not found", { status: 404, headers: NO_STORE });
+    }
+    if (request.method === "POST") {
+      const token = crypto.randomUUID();
+      gate.sessions.add(token);
+      // Set from here for the preview too: a cookie belongs to a host, whatever the port.
+      return new Response(null, {
+        status: 303,
+        headers: { ...NO_STORE, location: back.href, "set-cookie": `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax` },
+      });
+    }
+    // The form has no action, so it posts to this same address, `url` included.
+    return new Response(
+      `<!doctype html><html lang="en"><meta charset="utf-8"><title>Preview login</title><h1>Preview login</h1><form method="post"><button>Sign in</button></form></html>`,
+      { headers: { ...NO_STORE, "content-type": "text/html; charset=utf-8" } },
+    );
   },
 });
 

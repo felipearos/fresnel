@@ -38,7 +38,9 @@ export const SECONDS: Readonly<Record<string, number>> = {
   // measures four pages at once in Chromium, then every tab of two (#866).
   // Not yet measured on CI.
   "dashboard/demo/phone-width.e2e.test.ts": 80,
-  "dashboard/remote/remote-ui.e2e.test.ts": 39,
+  // 39 s on CI before #859 added the cases behind a login, scaled by their
+  // share of the file's time on a loop's host.
+  "dashboard/remote/remote-ui.e2e.test.ts": 63,
   "backtest/backtest-score.test.ts": 36,
   "dashboard/chat-ui.e2e.test.ts": 35,
   "loop/push-notification.test.ts": 31,

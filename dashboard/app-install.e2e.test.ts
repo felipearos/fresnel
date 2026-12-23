@@ -10,6 +10,7 @@
  * `Page.getInstallabilityErrors` is not asked: its answer also depends on the
  * browser's profile (every Playwright context is off the record, which is an
  * error of its own), not only on what the dashboard serves.
+ * `remote/remote-ui.e2e.test.ts` asks it, in a profile on disk.
  *
  * The browser is Playwright's chromium, found by `e2e-chromium.ts`; with none
  * on the host the suite is skipped.
