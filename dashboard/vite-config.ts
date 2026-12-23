@@ -15,6 +15,8 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import type { InlineConfig } from "vite";
 
+import { appInstall } from "./app-install";
+
 /** The UI sources, Vite's root. */
 export const UI_ROOT = fileURLToPath(new URL("./ui", import.meta.url));
 
@@ -38,10 +40,16 @@ export function dashboardViteConfig(): InlineConfig {
 /**
  * The shell's production build: `buildShell` runs exactly this, and the Vercel
  * config test walks the same build for the files it bundles.
+ *
+ * `installable` adds the manifest, the icons and their head tags. It is here
+ * and not in `dashboardViteConfig` because the demo's build and the dev server
+ * spread that one, and neither is an app to install.
  */
-export function shellBuildConfig(): InlineConfig {
+export function shellBuildConfig({ installable = true }: { installable?: boolean } = {}): InlineConfig {
+  const base = dashboardViteConfig();
   return {
-    ...dashboardViteConfig(),
+    ...base,
+    plugins: [...(base.plugins ?? []), ...(installable ? [appInstall()] : [])],
     mode: "production",
     build: {
       // In memory: the server serves from the returned map, and nothing

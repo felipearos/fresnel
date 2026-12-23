@@ -46,6 +46,15 @@ describe("bun dashboard/demo/build.ts", () => {
     }
   });
 
+  // The demo spreads the shell's Vite config: what makes the dashboard
+  // installable (#857) must stay out, or a visitor could install a simulation.
+  it("is not an app to install", () => {
+    const html = readFileSync(join(out, "index.html"), "utf8");
+    expect(html).not.toContain('rel="manifest"');
+    expect(html).not.toContain("ralph-installable");
+    expect(existsSync(join(out, "manifest.webmanifest"))).toBe(false);
+  });
+
   it("bundles the router and the shell's styles", () => {
     const files = readdirSync(out);
     const js = files.filter((name) => name.endsWith(".js")).map((name) => readFileSync(join(out, name), "utf8"));

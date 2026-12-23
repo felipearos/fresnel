@@ -15,9 +15,22 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import type { Rolldown } from "vite";
 
+import { FIXED_NAME_FILES } from "./app-install";
+
 export interface Asset {
   body: Uint8Array<ArrayBuffer>;
   type: string;
+  /** Whether the name carries a content hash, so the bytes behind it never change. */
+  immutable: boolean;
+}
+
+/**
+ * An asset's `Cache-Control`. A hashed name never goes stale; a fixed name (the
+ * manifest, the icons) is asked for again each time, or an installed app would
+ * keep the old one for a year. `vercel.json`'s `headers` say the same.
+ */
+export function assetCacheControl(asset: Asset): string {
+  return asset.immutable ? "public, max-age=31536000, immutable" : "no-cache";
 }
 
 export interface Shell {
@@ -43,6 +56,7 @@ const TYPES: Record<string, string> = {
   ".json": "application/json;charset=utf-8",
   ".map": "application/json;charset=utf-8",
   ".wasm": "application/wasm",
+  ".webmanifest": "application/manifest+json",
 };
 
 function bytes(source: string | Uint8Array): Uint8Array<ArrayBuffer> {
@@ -57,13 +71,15 @@ function bytes(source: string | Uint8Array): Uint8Array<ArrayBuffer> {
  */
 let building: Promise<unknown> = Promise.resolve();
 
-export function buildShell(): Promise<Shell> {
-  const next = building.then(buildOnce, buildOnce);
+/** Build the shell; without `installable`, it has no manifest, icons or install flag. */
+export function buildShell({ installable = true }: { installable?: boolean } = {}): Promise<Shell> {
+  const run = () => buildOnce(installable);
+  const next = building.then(run, run);
   building = next.catch(() => undefined);
   return next;
 }
 
-async function buildOnce(): Promise<Shell> {
+async function buildOnce(installable: boolean): Promise<Shell> {
   // Vite and its plugins are imported here rather than at the top so
   // `server.ts` stays importable by the vitest suites, which never build the
   // shell.
@@ -77,7 +93,7 @@ async function buildOnce(): Promise<Shell> {
   process.env.NODE_ENV = "production";
   let result: Awaited<ReturnType<typeof build>>;
   try {
-    result = await build(shellBuildConfig());
+    result = await build(shellBuildConfig({ installable }));
   } catch (error) {
     throw new Error(`dashboard shell failed to build:\n${error instanceof Error ? error.message : String(error)}`, { cause: error });
   } finally {
@@ -95,7 +111,11 @@ async function buildOnce(): Promise<Shell> {
       html = typeof body === "string" ? body : new TextDecoder().decode(body);
       continue;
     }
-    assets.set(`/${output.fileName}`, { body: bytes(body), type: TYPES[extname(output.fileName)] ?? "application/octet-stream" });
+    assets.set(`/${output.fileName}`, {
+      body: bytes(body),
+      type: TYPES[extname(output.fileName)] ?? "application/octet-stream",
+      immutable: !FIXED_NAME_FILES.includes(output.fileName),
+    });
   }
   if (html === null) throw new Error("dashboard shell build produced no index.html");
   return { html, assets };
@@ -126,10 +146,11 @@ export const INTAKE_SURFACE_META = '<meta name="ralph-surface" content="intake">
  * ready to serve as static files. With `remote`, the document carries
  * {@link REMOTE_META}, and with `surface: "intake"` also
  * {@link INTAKE_SURFACE_META}; without either, the files are byte for byte
- * what {@link buildShell} serves.
+ * what {@link buildShell} serves. The intake build is not installable: it is
+ * one open page for people who do not run the dashboard.
  */
 export async function writeShell(dir: string, { remote, surface = "full" }: { remote: boolean; surface?: "full" | "intake" }): Promise<void> {
-  const { html, assets } = await buildShell();
+  const { html, assets } = await buildShell({ installable: surface !== "intake" });
   const flagged = remote ? flagRemote(html) : html;
   const document = surface === "intake" ? flagged.replace("</head>", `${INTAKE_SURFACE_META}</head>`) : flagged;
   await mkdir(dir, { recursive: true });

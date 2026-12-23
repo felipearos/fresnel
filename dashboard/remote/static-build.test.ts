@@ -1,7 +1,9 @@
 // @vitest-environment node
 /**
- * The remote dashboard's static half: the shell written to disk, and the
- * route constants the Vercel function shares with the local server.
+ * The remote dashboard's static half: the shell written to disk, with the
+ * manifest and icons that make it installable (#857) unless it is the intake
+ * deployment's, and the route constants the Vercel function shares with the
+ * local server.
  *
  * The build is driven through real `bun` processes, as Vercel and the local
  * server run it: `build-static.ts` itself, and a short script that compares
@@ -21,6 +23,10 @@ subprocessSuite("bundles the dashboard shell with bun, twice", 120_000);
 const DASHBOARD = join(import.meta.dirname, "..");
 const REMOTE_META = '<meta name="ralph-remote" content="1">';
 const INTAKE_SURFACE_META = '<meta name="ralph-surface" content="intake">';
+
+const INSTALLABLE_META = '<meta name="ralph-installable" content="1">';
+/** The files that make the shell installable, listed by hand: a phone asks for them by these names. */
+const INSTALL_FILES = ["manifest.webmanifest", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png", "favicon.svg"];
 
 const scratch = mkdtempSync(join(tmpdir(), "ralph-static-build-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -64,6 +70,18 @@ describe("bun dashboard/remote/build-static.ts", () => {
       expect(existsSync(join(out, ref.slice(1)))).toBe(true);
       if (/\.(js|css)$/.test(ref)) expect(ref).toMatch(/-[A-Za-z0-9_-]{8,}\.(js|css)$/);
     }
+
+    // What makes it installable.
+    for (const name of INSTALL_FILES) expect(files).toContain(name);
+    const head = html.slice(0, html.indexOf("</head>"));
+    expect(head).toContain(INSTALLABLE_META);
+    // The whole tag: without `crossorigin` the browser asks for the manifest
+    // with no cookie, and Vercel Authentication answers with its login page.
+    expect(head.match(/<link\b[^>]*rel="manifest"[^>]*>/g)).toEqual(['<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">']);
+    expect(head).toContain('<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">');
+    expect(head).toContain('<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a">');
+    expect(head).toContain('<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">');
+    expect(head).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg">');
   });
 
   it("flags the intake deployment's shell when RALPH_REMOTE_SURFACE=intake, as Vercel's build env sets it", () => {
@@ -75,6 +93,15 @@ describe("bun dashboard/remote/build-static.ts", () => {
     const html = readFileSync(join(out, "index.html"), "utf8");
     expect(html).toContain(REMOTE_META);
     expect(html).toContain(INTAKE_SURFACE_META);
+
+    // One open page for people who do not run the dashboard: nothing to install.
+    expect(html).not.toContain('rel="manifest"');
+    expect(html).not.toContain("ralph-installable");
+    const files = readdirSync(out);
+    for (const name of INSTALL_FILES) {
+      expect(html).not.toContain(name);
+      expect(files).not.toContain(name);
+    }
   });
 });
 

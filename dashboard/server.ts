@@ -67,7 +67,7 @@ import { createRalphAdapter, RalphContractError, type RalphAdapter } from "./ada
 import { gatedStart, type AgentsDeps, type ProjectRegistryWrite } from "./agents";
 import type { AgentsFactory } from "./settings-group";
 import { aggregateDashboard } from "./aggregate";
-import { buildShell, type Asset } from "./build";
+import { assetCacheControl, buildShell, type Asset } from "./build";
 import { compressible, createAssetCompressionCache, leaveUncompressed, negotiate, withCompression, type AssetCompressionCache } from "./compression";
 import { configFromEnv, DashboardConfigError } from "./config";
 import type {
@@ -1123,8 +1123,9 @@ export function createHandler({
     }
     const asset = assets.get(pathname);
     if (asset !== undefined) {
-      // Names are content-hashed by the build, so a served asset never goes stale.
-      const headers: Record<string, string> = { "content-type": asset.type, "cache-control": "public, max-age=31536000, immutable" };
+      // Most names are content-hashed and cached for good; the manifest and
+      // the icons have fixed names and are revalidated.
+      const headers: Record<string, string> = { "content-type": asset.type, "cache-control": assetCacheControl(asset) };
       const encoding = negotiate(request.headers.get("accept-encoding"));
       if (encoding !== null && compressible(asset.type)) {
         // Compressed once per asset and encoding, then served from memory; on a
