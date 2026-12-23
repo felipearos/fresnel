@@ -39,6 +39,9 @@ const escape = (text: string): string => text.replace(/[.+?^${}()|[\]\\]/g, "\\$
 
 /** One rule's pattern as a whole-string regex. */
 function ruleRegex(pattern: string): RegExp {
+  // Measured on the live CLI (2.1.355, #910): an exact `export` rule also
+  // refuses `export NAME` and `export NAME=value`.
+  if (pattern === "export") return /^export(\s+[A-Za-z_].*)?$/s;
   if (pattern.endsWith(":*")) return new RegExp(`^${escape(pattern.slice(0, -2))}(\\s.*)?$`, "s");
   const trailing = pattern.endsWith(" *");
   const body = trailing ? pattern.slice(0, -2) : pattern;
@@ -581,7 +584,7 @@ describe("claude orchestrator rails", () => {
       "Bash(bun *secrets/read.ts*)",
       "Bash(* bun *secrets/read.ts*)",
       // The whole environment, secrets included: `env | grep RALPH_` kept
-      // printing the Buildkite read token into transcripts. Exact on purpose:
+      // printing the Buildkite read token into transcripts. Exact on purpose, `export` aside:
       // `env NAME=x cmd` and `printenv NAME` still run.
       "Bash(env)",
       "Bash(env -0)",
@@ -590,7 +593,10 @@ describe("claude orchestrator rails", () => {
       "Bash(printenv -0)",
       "Bash(printenv --null)",
       "Bash(set)",
-      "Bash(export)",
+      // Not `Bash(export)`: the live matcher applies it to `export NAME=x` too (#910).
+      "Bash(export |*)",
+      "Bash(*; export |*)",
+      "Bash(*&& export |*)",
       "Bash(export -p)",
       "Bash(declare -x)",
       "Bash(declare -p)",
@@ -644,6 +650,9 @@ describe("claude orchestrator rails", () => {
     "git status -sb | head; env | sort",
     "printenv | grep RALPH_",
     "export -p | grep RALPH_",
+    "export | grep RALPH_",
+    "true; export | grep RALPH_",
+    "true && export | grep RALPH_",
     "declare -px",
     "set | grep RALPH_",
     "tr '\\0' '\\n' < /proc/self/environ",
@@ -682,16 +691,28 @@ describe("claude orchestrator rails", () => {
     "compgen -e | grep RALPH_",
     "set -euo pipefail",
     "export FOO=1",
+    "export PATH=$PATH:/opt/x; adb devices | head -2",
+    "git show HEAD:a.ts | grep export | head",
     "git log --oneline -5 -- loop/",
     ...OP_NEIGHBOURS,
   ])("allows `%s`", (command) => {
     expect(denyingRules(command, harnessRules)).toEqual([]);
   });
 
+  it("models an exact `export` rule as the live matcher reads it: assignments are refused too (#910)", () => {
+    const exact = bashRulesOf(["Bash(export)"]);
+    for (const command of ["export", "export FOO=1", "export FOO"]) {
+      expect(denyingRules(command, exact)).toEqual(["export"]);
+    }
+    expect(denyingRules("exportfs -a", exact)).toEqual([]);
+  });
+
   it("is repeated by every role file that replaces it", () => {
     for (const role of ["pr-medic/orchestrator-settings.json", "clerk/orchestrator-settings.json", "verifier/orchestrator-settings.json",
       "sentinel/orchestrator-settings.json", "reviewer/orchestrator-settings.json", "ci-doctor/orchestrator-settings.json"]) {
       for (const rule of harness) expect(file(role)).toContain(rule);
+      // A leftover would refuse that role's every `export NAME=value` (#910).
+      expect(file(role)).not.toContain("Bash(export)");
     }
   });
 });

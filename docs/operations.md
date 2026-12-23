@@ -4228,7 +4228,12 @@ orchestrator is denied it and its store by `runners/claude-orchestrator-settings
 (a tripwire; the executor has the same in `runners/claude-executor-settings.json`).
 That file also denies listing the whole environment (`env`, `printenv`,
 `export -p`, `/proc/*/environ`), which printed tokens into transcripts; the
-executor needs no such rule, since `delegate.sh` clears its environment. Every
+executor needs no such rule, since `delegate.sh` clears its environment. A
+listing by plain `export` is denied only when it is piped (`export |*`, also after
+`;` or `&&`): Claude Code applies an exact `Bash(export)` rule to
+`export NAME=value` as well, so that rule refused ordinary assignments (#910).
+A bare `export` with no pipe (to a file included), or piped in a spelling the
+rules do not list (after `||`, on a later line), is left to the prompts. Every
 role's prompt states both rules — the only fence a codex orchestrator has,
 since no settings file can be handed to one. Refusing `refuseFiles` (Loggd:
 `.env.local`) prevents an accidental local override; do not work around it by

@@ -38,8 +38,14 @@
     "",
     "Listing the whole environment is denied too: sessions oriented with",
     "`env | grep RALPH_`, which printed RALPH_BUILDKITE_READ_TOKEN into the",
-    "transcript every time. These rules are exact, so `env NAME=x cmd` and",
-    "`printenv NAME` still run, and `compgen -e` lists names only."
+    "transcript every time. These rules name a bare listing, so `env NAME=x cmd` and",
+    "`printenv NAME` still run, and `compgen -e` lists names only.",
+    "`export` is the exception (#910): Claude Code applies an exact",
+    "`Bash(export)` to `export NAME=value` too, which refused ordinary",
+    "assignments, so the rules name an `export` piped into something instead.",
+    "A bare `export` with no pipe (to a file included), or piped in a spelling",
+    "they do not list (after `||`, on a later line), is left to the prompts,",
+    "which forbid printing the environment."
   ],
   "permissions": {
     "deny": [
@@ -59,7 +65,7 @@
       "Bash(bun *secrets/read.ts*)", "Bash(* bun *secrets/read.ts*)",
       "Bash(env)", "Bash(env -0)", "Bash(env -0 *)",
       "Bash(printenv)", "Bash(printenv -0)", "Bash(printenv --null)", "Bash(set)",
-      "Bash(export)", "Bash(export -p)",
+      "Bash(export |*)", "Bash(*; export |*)", "Bash(*&& export |*)", "Bash(export -p)",
       "Bash(declare -x)", "Bash(declare -p)", "Bash(declare -px)", "Bash(declare -xp)",
       "Bash(typeset -x)", "Bash(typeset -p)",
       "Bash(*/proc/*/environ*)",
