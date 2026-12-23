@@ -30,7 +30,9 @@ bun run site:build   # static build into dashboard/site/dist/ (ignored)
   the `radix-ui` package the repo already has.
 - `public/fonts/` self-hosts Inter and JetBrains Mono (OFL 1.1, see its
   `LICENSE.txt`). `public/shots/` are screenshots of the demo; `public/og.png`
-  is rendered from the hero by `scripts/og-image.ts`.
+  is rendered from the hero by `scripts/og-image.ts`. `public/favicon.svg` is
+  also what the dashboard's app icons are drawn from: after changing it, run
+  `bun run dashboard:icons`.
 - `ITERATE.md` is the brief an agent follows to keep improving the page.
 
 ## Screenshots

@@ -57,9 +57,9 @@ const FILES: Record<string, () => string | Promise<Uint8Array>> = {
 export const FIXED_NAME_FILES: readonly string[] = Object.keys(FILES);
 
 /**
- * Flags the document as one that can be installed. The UI reads it to know
- * the page may register a service worker; the intake build and the demo have
- * no flag.
+ * Flags the document as one that can be installed. Nothing reads it yet: it is
+ * for the service worker (#858), which only a flagged page may register. The
+ * intake build and the demo have no flag.
  */
 export const INSTALLABLE_META = '<meta name="ralph-installable" content="1">';
 
