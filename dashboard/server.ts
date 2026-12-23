@@ -95,6 +95,7 @@ import { JavError, type JavAdapter } from "./jav-adapter";
 import { createProjectSleepAdapter, type ProjectSleepAdapter } from "./project-sleep-adapter";
 import type { AutomationsAdapter } from "./automations-adapter";
 import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
+import type { PushAdapter } from "./push-adapter";
 import type { ConnectorsAdapter } from "./connectors-adapter";
 import { createLearningsFileAdapter, type LearningsFileAdapter } from "./learnings-file-adapter";
 import type { EvalsAdapter } from "./evals-adapter";
@@ -368,6 +369,8 @@ export interface HandlerOptions {
    * the route is not served; the composition passes `process.env`.
    */
   hostSettingsEnv?: Env;
+  /** The host's push devices, through `push/push.ts` (#871); the machine's as the settings are. Absent, not served. */
+  push?: PushAdapter;
   /**
    * The change stream's timings, file watch and log (#724). Tests shorten
    * the timings and fake the watch; the composition routes the log to the
@@ -831,7 +834,12 @@ const notFoundPage = (why: string): Response =>
   });
 
 /** The top-level rows answered before the project registry is read (#352). */
-const HOST_WORLD_ROWS: ReadonlySet<RouteId> = new Set<RouteId>(["GET /api/host-settings", "POST /api/host-settings"]);
+const HOST_WORLD_ROWS: ReadonlySet<RouteId> = new Set<RouteId>([
+  "GET /api/host-settings",
+  "POST /api/host-settings",
+  "GET /api/push",
+  "POST /api/push/devices",
+]);
 
 export function createHandler({
   projects,
@@ -844,13 +852,18 @@ export function createHandler({
   agents,
   registry,
   hostSettingsEnv,
+  push,
   ...shared
 }: HandlerOptions): (request: Request) => Promise<Response> {
-  // The host's settings need no project, so their world is asked before the
-  // project registry is read. It holds the server's own environment and no
-  // project list, and is asked for those rows alone: every other top-level
-  // row is the world's built below, once the list is read.
-  const hostWorld = localWorld(hostSettingsEnv === undefined ? {} : { hostSettings: hostSettingsEnv });
+  // The host's settings and its push devices need no project, so their world
+  // is asked before the project registry is read. It holds the server's own
+  // environment and the devices' CLI and no project list, and is asked for
+  // those rows alone: every other top-level row is the world's built below,
+  // once the list is read.
+  const hostWorld = localWorld({
+    ...(hostSettingsEnv === undefined ? {} : { hostSettings: hostSettingsEnv }),
+    ...(push === undefined ? {} : { push }),
+  });
   const isHostPath = (pathname: string): boolean => matchRoute(pathname, "global", (entry) => HOST_WORLD_ROWS.has(routeIdOf(entry))) !== null;
   // The top-level rows' dependencies that are the server's, not any one
   // project's (#306): adding and listing projects, and the automations.

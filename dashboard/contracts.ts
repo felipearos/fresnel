@@ -4935,6 +4935,7 @@ export type SnapshotKey =
   | "_/projects"
   | "_/health"
   | "_/host-settings"
+  | "_/push"
   | "dashboard"
   | "notifications"
   | "usage"
@@ -4977,12 +4978,79 @@ export interface HostSettingsRequest {
   timeZone: string | null;
 }
 
+/**
+ * Whether the host's plugin list offers its alerts to the push devices; `why`
+ * is why that list could not be read or changed, or null.
+ */
+export interface PushAlertsView {
+  on: boolean;
+  why: string | null;
+}
+
+/** One phone or desktop the host sends pushes to. Its address and keys are secrets and never leave `push/`. */
+export interface PushDeviceView {
+  /** The first 16 hex digits of its endpoint's SHA-256, so a page can tell which row is itself. */
+  id: string;
+  name: string;
+  /** The dashboard address it was registered from, and so opens. */
+  origin: string;
+  addedAt: string;
+  updatedAt: string;
+  /** The last send to it, or null when there was none; `why` is why it failed. */
+  last: { at: string; ok: boolean; why: string | null } | null;
+}
+
+/** `GET /api/push`: the host's push devices, as `push/push.ts view` prints them (#871). */
+export interface PushView {
+  /** What a browser subscribes with; null when the host's keys cannot be used, and `keyProblem` says why. */
+  publicKey: string | null;
+  keyProblem: string | null;
+  alerts: PushAlertsView;
+  /** Oldest first. */
+  devices: PushDeviceView[];
+  /** Device files that hold no usable device, which can still be removed. */
+  malformed: { id: string; why: string }[];
+}
+
+/** What a browser gives for its push subscription. */
+export interface PushRegistration {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  name: string;
+  origin: string;
+}
+
+/**
+ * `POST /api/push/devices`: one change to the host's push devices. The device
+ * is named by `device` and not `id`, which the relay stamps with the
+ * command's own id.
+ */
+export type PushDeviceRequest =
+  | ({ action: "register" } & PushRegistration)
+  | { action: "rename"; device: string; name: string }
+  | { action: "remove"; device: string }
+  | { action: "test" };
+
+/** What a push did for one device. `gone`: its push service no longer knows it. */
+export interface PushOutcomeView {
+  id: string;
+  name: string;
+  outcome: "delivered" | "failed" | "gone";
+  why: string | null;
+}
+
+export type PushDeviceResult =
+  | { action: "register"; device: string; created: boolean; alerts: PushAlertsView }
+  | { action: "rename"; device: string }
+  | { action: "remove"; device: string; removed: boolean; alerts: PushAlertsView }
+  | { action: "test"; sent: PushOutcomeView[]; skipped: { id: string; why: string }[] };
+
 /** Where a relayed command is: the lifecycle of a `ralph.command` row. */
 export const RELAYED_COMMAND_STATES = ["queued", "claimed", "done", "refused", "expired", "failed"] as const;
 export type RelayedCommandState = (typeof RELAYED_COMMAND_STATES)[number];
 
 /** The closed list of commands the remote dashboard relays to the machine. */
-export const RELAYED_COMMAND_KINDS = ["control", "start", "restart", "stop-now", "resume-work", "agent-start", "mark-read", "eval-start", "eval-stop", "eval-set-add", "eval-set-edit", "eval-set-retire", "eval-set-check", "eval-set-keep", "eval-inbox-add", "eval-inbox-start", "eval-inbox-dismiss", "eval-improve-propose", "eval-set-calibrate", "eval-proposal-open-pr", "settings-propose"] as const;
+export const RELAYED_COMMAND_KINDS = ["control", "start", "restart", "stop-now", "resume-work", "agent-start", "mark-read", "eval-start", "eval-stop", "eval-set-add", "eval-set-edit", "eval-set-retire", "eval-set-check", "eval-set-keep", "eval-inbox-add", "eval-inbox-start", "eval-inbox-dismiss", "eval-improve-propose", "eval-set-calibrate", "eval-proposal-open-pr", "settings-propose", "push-device"] as const;
 export type RelayedCommandKind = (typeof RELAYED_COMMAND_KINDS)[number];
 /**
  * The most a relayed command's stored body may be, the relay's `id` and `via`
