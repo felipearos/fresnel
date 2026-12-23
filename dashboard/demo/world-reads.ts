@@ -195,6 +195,7 @@ const NO_RECORDS: RawHistory = {
   commands: { state: "read", files: [] },
   signals: { state: "read", text: "" },
   repairs: { state: "read", text: "" },
+  runs: { state: "missing" },
 };
 
 /** The answer for a loop the project's roster does not hold: the live 404. */

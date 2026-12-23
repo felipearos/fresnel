@@ -551,38 +551,67 @@ describe('the project seam', () => {
     return run;
   };
 
-  it('warns, but starts, when the shared harness is missing merged changes', () => {
-    const run = startsOn({ FAKE_HARNESS_LINE: 'behind\\t57\\tcommand\\tgit -C /h pull --ff-only' });
-    expect(run.stderr).toContain('is missing changes merged to its origin/main: 57.');
-    expect(run.stderr).toContain('Update when no loop is mid-iteration: git -C /h pull --ff-only');
-    expect(run.argv.some((line) => /harness-version\.ts --home \S+ --line$/.test(line))).toBe(true);
+  const COMMIT = 'c'.repeat(40);
+
+  it('updates the harness first thing, and says which version the run is on', () => {
+    const work = scratchWorktree();
+    const run = runSupervisor(work, ['1'], { FAKE_HARNESS_LINE: `updated\\tv412-abc1234\\t${COMMIT}\\tfrom v398-1234567` });
+    expect(run.status).toBe(0);
+    // Once: the second pass knows its own pid.
+    expect(run.argv.filter((line) => /harness-update\.ts --home \S+$/.test(line))).toHaveLength(1);
+    const said = /^(?:ralph\.sh|Ralph): harness v412-abc1234 at \S+, updated: from v398-1234567$/m;
+    expect(run.stderr).toMatch(said);
+    // The run's own log says it too, beside what the run then did.
+    expect(readFileSync(join(work.root, '.ralph', 'logs', run.supervisorLogs[0]!), 'utf8')).toMatch(said);
   });
 
-  it('says why when a pull cannot update the harness', () => {
-    const run = startsOn({ FAKE_HARNESS_LINE: 'behind\\t1\\twhy\\tits branch does not track origin/main' });
-    expect(run.stderr).toContain('A pull cannot update it: its branch does not track origin/main.');
+  it('runs the ralph.sh that the update brought in, with the arguments it was given', () => {
+    const work = scratchWorktree();
+    const next = join(work.root, 'next-ralph.sh');
+    writeFileSync(next, 'echo "the new script: $* pid-kept=$([ "$RALPH_HARNESS_PID" = "$$" ] && echo yes) $RALPH_HARNESS_VERSION"\n');
+    const run = runSupervisor(work, ['3'], { FAKE_HARNESS_SCRIPT: next });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe('the new script: 3 pid-kept=yes v7-abc1234\n');
+  });
+
+  it('goes on with the script it has when the update brought one that does not parse', () => {
+    const work = scratchWorktree();
+    const broken = join(work.root, 'broken-ralph.sh');
+    writeFileSync(broken, 'if then fi (\n');
+    const run = runSupervisor(work, ['1'], { FAKE_HARNESS_SCRIPT: broken });
+    expect(run.status).toBe(0);
+    expect(run.argv.filter((line) => line.startsWith('claude run-id='))).toHaveLength(1);
+  });
+
+  it('names its version even when the start is then refused', () => {
+    const work = scratchWorktree();
+    rmSync(join(work.root, '.ralph', 'config.json'));
+    const run = runSupervisor(work, ['1']);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('ralph.sh: harness v7-abc1234 at ');
+  });
+
+  it("updates and names itself anew when it inherits another supervisor's version", () => {
+    const run = startsOn({ RALPH_HARNESS_PID: '1', RALPH_HARNESS_VERSION: 'v1-0000000', RALPH_HARNESS_UPDATE: 'held', FAKE_HARNESS_LINE: 'none\\t-\\t-\\t-' });
+    expect(run.argv.some((line) => line.includes('harness-update.ts'))).toBe(true);
+    expect(run.stderr).not.toContain('harness');
   });
 
   it.each([
-    ['is unknown', { FAKE_HARNESS_LINE: 'unknown\\torigin/main could not be fetched, tried twice' }, 'could not be fetched, tried twice'],
-    ['fails', { FAKE_HARNESS_EXIT: '1' }, 'did not answer'],
-    ['prints nothing readable', { FAKE_HARNESS_LINE: 'Segmentation fault' }, 'did not answer'],
-    ['hangs', { FAKE_HARNESS_HANG: '600', RALPH_HARNESS_CHECK_TIMEOUT: '1' }, 'did not answer'],
-  ])('starts, and says in one line that the harness could not be checked, when the check %s', (_, env, why) => {
-    const said = startsOn(env as Record<string, string>).stderr.split('\n').filter((line) => line.includes('the harness at'));
+    ['cannot take the changes', { FAKE_HARNESS_LINE: `held\\tv398-1234567\\t${COMMIT}\\tits branch does not track origin/main` }, /harness v398-1234567 at \S+ is missing merged changes and was not updated: its branch does not track origin\/main$/],
+    ['cannot ask', { FAKE_HARNESS_LINE: `unknown\\tv398-1234567\\t${COMMIT}\\torigin/main could not be fetched, tried twice` }, /harness v398-1234567 at \S+ could not be checked for merged changes: origin\/main could not be fetched, tried twice$/],
+    ['fails', { FAKE_HARNESS_EXIT: '1' }, /of an unknown version at \S+ could not be checked for merged changes: the update did not answer$/],
+    ['prints nothing readable', { FAKE_HARNESS_LINE: 'Segmentation fault' }, /the update did not answer$/],
+    ['hangs', { FAKE_HARNESS_HANG: '600', RALPH_HARNESS_UPDATE_TIMEOUT: '1' }, /the update did not answer$/],
+  ])('starts, and warns in one line, when the update %s', (_, env, why) => {
+    const said = startsOn(env as Record<string, string>).stderr.split('\n').filter((line) => line.includes('harness'));
     expect(said).toHaveLength(1);
-    expect(said[0]).toContain('could not check whether the harness at');
-    expect(said[0]).toContain(why);
+    expect(said[0]).toMatch(/^ralph\.sh: warning: harness /);
+    expect(said[0]).toMatch(why);
   });
 
-  it('keeps its bound on the check when RALPH_HARNESS_CHECK_TIMEOUT is not one', () => {
-    const run = startsOn({ RALPH_HARNESS_CHECK_TIMEOUT: '0', FAKE_HARNESS_LINE: 'unknown\\tthe reason' });
-    expect(run.stderr).toContain('the reason');
-    expect(startsOn({ RALPH_HARNESS_CHECK_TIMEOUT: 'soon' }).stderr).not.toContain('the harness at');
-  });
-
-  it.each(['current', 'none'])('says nothing about the harness when the check answers %s', (line) => {
-    expect(startsOn({ FAKE_HARNESS_LINE: line }).stderr).not.toContain('the harness at');
+  it.each(['0', 'soon'])('keeps its bound on the update when RALPH_HARNESS_UPDATE_TIMEOUT is %s', (seconds) => {
+    expect(startsOn({ RALPH_HARNESS_UPDATE_TIMEOUT: seconds }).stderr).toMatch(/harness v7-abc1234 at \S+, the newest$/m);
   });
 
   it('runs in the project and hands every child RALPH_HOME and RALPH_PROJECT', () => {

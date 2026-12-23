@@ -89,7 +89,7 @@ export function recordsGroup(deps: RecordsGroupDeps | undefined): RecordsRows {
       const worktree = panel.present ? panel.worktree : null;
       return {
         body: (worktree === null
-          ? { loop: panel.loop, generatedAt, entries: [], problems: [{ source: "command", problem: NO_CHECKOUT }] }
+          ? { loop: panel.loop, generatedAt, entries: [], runs: { runs: [], problem: NO_CHECKOUT }, problems: [{ source: "command", problem: NO_CHECKOUT }] }
           : historyView(panel.loop, records(worktree).readHistory(), generatedAt)) satisfies HistoryView,
       };
     },

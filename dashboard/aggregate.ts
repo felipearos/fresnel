@@ -521,6 +521,7 @@ export function aggregateDashboard(runtime: RuntimeSnapshot, clock: Clock): Dash
       triage: selectTriage(worktree, loop, ROLE_PANELS[role]),
       case: selectCase(runtime.ciHealth, loop, ROLE_PANELS[role]),
       ...(worktree.retry === undefined ? {} : { retry: worktree.retry }),
+      ...(worktree.state?.harness === undefined ? {} : { harness: worktree.state.harness }),
     };
   });
   return {

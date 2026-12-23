@@ -262,6 +262,15 @@ export interface LoopEvent {
   detail?: string;
 }
 
+/** The harness version a loop's run started on, and what the update at its start came to. */
+export interface LoopHarness {
+  /** `v412-abc1234`: the nth merged change, and its commit. */
+  version: string;
+  commit: string;
+  /** Such as `updated: from v398-1234567`; absent when it was not recorded. */
+  update?: string;
+}
+
 /** The durable loop record, narrowed from `loop-state status --json`. */
 export interface LoopStateView {
   version: 1;
@@ -282,6 +291,8 @@ export interface LoopStateView {
   resumedAt?: Phase;
   /** When the loop last finished an iteration, across runs, when the record has one. */
   lastIterationEndAt?: string;
+  /** The harness this run started on, when the record names one. */
+  harness?: LoopHarness;
 }
 
 /** The runner stages a loop's timeline names, in the runtime's own order. */
@@ -1447,6 +1458,8 @@ export interface DashboardLoop {
    * page, which has nothing different to show for the two.
    */
   retry?: LoopRetryView;
+  /** The harness this run started on; absent for a run that recorded none. */
+  harness?: LoopHarness;
 }
 
 /**
@@ -3133,11 +3146,35 @@ export interface HistoryEntryView {
   signals: InterruptSignal[];
 }
 
+/**
+ * One run of the loop: a supervisor from its start to its end. `open` is the
+ * newest run with no ending, which is going on or was killed: the loop's own
+ * liveness says which. An older run with no ending `died`.
+ */
+export interface LoopRunView {
+  run: string;
+  harness: LoopHarness | null;
+  startedAt: string;
+  endedAt: string | null;
+  outcome: StopKind | "open" | "died";
+  why: string | null;
+  /** Iterations started; null until the run has ended. */
+  iterations: number | null;
+}
+
+/** The loop's recent runs, newest first, or why there are none to show. */
+export interface LoopRunsView {
+  runs: LoopRunView[];
+  problem: RecordProblem | null;
+}
+
 /** `GET /api/loops/:name/history`: the loop's audit history, newest first. */
 export interface HistoryView {
   loop: string;
   generatedAt: string;
   entries: HistoryEntryView[];
+  /** Absent only from a host whose dashboard is older than it. */
+  runs?: LoopRunsView;
   /** Per record: why it added nothing, when it did not. The others still count. */
   problems: { source: HistorySource; problem: RecordProblem }[];
 }

@@ -214,6 +214,7 @@ import {
   type LoopState,
   type StopKind,
 } from "./loop-state";
+import { logChange } from "./run-log";
 import { projectRoot } from "./paths";
 import { projectTrackerConfig, runTrackerCli } from "../tracker/project";
 import { clearLedger, isPhase, PHASES, type Phase } from "./phase";
@@ -2152,25 +2153,24 @@ function runInterrupted(root: string, argv: string[]): number {
   if (loop.stopReason === null || replaces) {
     const detail = self === null ? `stopped now by an operator (${key})` : `stopped by a signal (${key})`;
     const queuedWhy = queued === null ? "" : `; an operator's ${queued.kind} stop${queued.key === null ? "" : ` (${queued.key})`} was queued — ${queued.why}`;
-    writeState(
-      join(root, STATE_RELATIVE_PATH),
-      applyRecord(
-        loop,
-        {
-          event: "interrupted",
-          detail,
-          stop: {
-            kind: "interrupted",
-            why: `${why}${queuedWhy}`,
-            self: ownEnding,
-            ...(signal !== null && ownEnding ? { signal } : {}),
-            ...(hostStopping !== null && ownEnding ? { hostStopping } : {}),
-          },
+    const ended = applyRecord(
+      loop,
+      {
+        event: "interrupted",
+        detail,
+        stop: {
+          kind: "interrupted",
+          why: `${why}${queuedWhy}`,
+          self: ownEnding,
+          ...(signal !== null && ownEnding ? { signal } : {}),
+          ...(hostStopping !== null && ownEnding ? { hostStopping } : {}),
         },
-        { run: loop.run, loop: loop.owner.loop, pid: loop.owner.pid, host: loop.owner.host, worktree: loop.worktree },
-        nowIso,
-      ),
+      },
+      { run: loop.run, loop: loop.owner.loop, pid: loop.owner.pid, host: loop.owner.host, worktree: loop.worktree },
+      nowIso,
     );
+    writeState(join(root, STATE_RELATIVE_PATH), ended);
+    logChange(root, loop, ended);
   }
   if (state !== previous) writeJsonAtomically(join(root, CONTROL_STATE_RELATIVE_PATH), state);
   console.log(JSON.stringify({ stop: state.stop }, null, 2));
