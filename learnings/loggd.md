@@ -12,12 +12,7 @@ split.
 - **Fix:** https://github.com/felipearos/loggd/issues/6007
 - **Seen again:** 2026-12-23
 
-### Playwright E2E still goes red on unrelated specs while the host is overloaded (2026-12-23)
-<!-- learning: e2e-red-while-host-overloaded -->
-- **Seen:** 2026-12-23, PR #5998 (#5979), two reds in a row on the same tree. Build 7947: 2 failed, 5 flaky, `[host-load]` mean 101.3 on 16 CPUs. Build 7956: 9 failed, 29 flaky, mean 98.3, highest 164. No test failed in both builds. Most failures were 30s `page.goto` timeouts and 5s expects. At 15:36 local the load was still 112, with a CI build, loop typechecks and other projects' `tsc` and vitest runs all on the host. PR #5764 made the overload visible in the log; nothing prevents it.
-- **Workaround:** read the `[host-load]` lines at the end of the E2E log. If they say the host was overloaded and the failures differ from the previous red on the same tree, it is a flake red: do not re-run while `uptime` is still high. Note it in the handoff and end `RETRY_LATER`; re-run once the load is down. The same test failing again on a quiet host is real.
-- **Fix:** https://github.com/felipearos/loggd/issues/6006
-- **Seen again:** 2026-12-23
+
 
 
 
@@ -374,6 +369,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -412,6 +409,7 @@ split.
 | Sentinel test hooks that build a git repository time out on a busy host | #6018 |
 | Several open PRs carry the same migration number, so each merge makes the others renumber | #6015 |
 | The E2E job dies at stack start because the Supabase storage container is unhealthy | #6016 |
+| Playwright E2E still goes red on unrelated specs while the host is overloaded | #6014 |
 
 ## Host hygiene: check these first when loops go slow or red
 
