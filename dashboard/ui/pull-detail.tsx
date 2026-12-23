@@ -72,6 +72,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { issueHref, issueRef, trackerKind } from "./issue-link";
+import { whereOf } from "./panel-link";
 import {
   avatarUrl,
   checkDuration,
@@ -297,17 +298,26 @@ export function PullDetailPanel({
   project,
   number,
   row,
+  status = null,
+  loop = null,
   repoUrl,
   linked,
   open,
+  alone = false,
 }: {
   project: string;
   number: number;
   /** The PR's row in the open list, drawn at once while the full read loads; null for a closed or merged PR. */
   row: PullRowView | null;
+  /** What the backlog says of it, merged included, for when the full read is not there to. */
+  status?: PullStatusView | null;
+  /** The loop on it now, when the backlog names one. */
+  loop?: string | null;
   repoUrl: string | null;
   linked: boolean;
   open: (tab: PanelTab) => void;
+  /** Whether it stands on its own, with no list behind it to go back to. */
+  alone?: boolean;
 }) {
   const { read, refresh } = usePullDetail(project, number);
   const [tab, setTab] = useState<DetailTab>("summary");
@@ -318,7 +328,7 @@ export function PullDetailPanel({
   return (
     <>
       <DetailHeader
-        back={() => open({ kind: "pulls" })}
+        back={alone ? null : () => open({ kind: "pulls" })}
         href={href}
         crumb={
           <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -333,13 +343,20 @@ export function PullDetailPanel({
           </Button>
         </Tip>
       </DetailHeader>
-      <PullHeader number={number} detail={detail} row={row} pending={busy} />
+      <PullHeader number={number} detail={detail} row={row} merged={status?.state === "merged"} pending={busy} />
       {/* Above the tabs, so old data does not pass for current on any of them. */}
       <div className="shrink-0 px-4 pb-3 empty:hidden">
         <ReadNote read={read} />
       </div>
       {read.state === "error" && detail === null ? (
-        <Unread status={read.status} message={read.message} href={href} />
+        read.status === NOT_RELAYED ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {(row !== null || status !== null) && <KnownPull row={row} status={status} loop={loop} linked={linked} open={open} />}
+            <ElsewhereNote what="The description, the comments and the patch are" where="GitHub" href={href} />
+          </div>
+        ) : (
+          <Unread message={read.message} where="GitHub" href={href} />
+        )
       ) : (
         <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="min-h-0 min-w-0 flex-1 gap-0">
           <TabsList variant="line" className="h-9 w-full shrink-0 justify-start gap-3 border-b px-4">
@@ -384,21 +401,86 @@ function Count({ value }: { value: number | null }) {
   );
 }
 
-function Unread({ status, message, href }: { status: number | null; message: string; href: string | null }) {
-  // The remote dashboard answers 403: the PR is read with this machine's gh.
-  const why = status === 403 ? "A pull request's details are read on the machine's own dashboard." : `It could not be read: ${message}`;
+/** The hosted dashboard's answer to a local-only read: the details need this machine's `gh` and tracker CLI. */
+const NOT_RELAYED = 403;
+
+/** What the backlog alone knows of a PR, where its details are not relayed (#862): a merged one is only in its ticket's status. */
+function KnownPull({
+  row,
+  status,
+  loop,
+  linked,
+  open,
+}: {
+  row: PullRowView | null;
+  status: PullStatusView | null;
+  loop: string | null;
+  linked: boolean;
+  open: (tab: PanelTab) => void;
+}) {
+  const state = row?.state ?? status?.state ?? null;
+  const check = state === null || state === "merged" ? null : CHECK_LOOK[state];
+  const review = row === null || row.review === null ? null : REVIEW_LOOK[row.review];
+  const closes = row?.closes ?? (status === null ? [] : [status.issue]);
+  return (
+    <div className="space-y-0.5 border-t px-4 py-3">
+      {row !== null && (
+        <MetaRow icon={Bot} label="Agent">
+          {loop === null ? <None /> : <span className="font-mono">{loop}</span>}
+        </MetaRow>
+      )}
+      {check && (
+        <MetaRow icon={ShieldCheck} label="Checks">
+          <check.icon className={cn("size-3.5", check.tone)} aria-hidden />
+          <span className="first-letter:uppercase">{check.word}</span>
+        </MetaRow>
+      )}
+      {review && (
+        <MetaRow icon={UserRound} label="Review">
+          <review.icon className={cn("size-3.5", review.tone)} aria-hidden />
+          {review.word}
+        </MetaRow>
+      )}
+      {linked && closes.length > 0 && (
+        <MetaRow icon={CircleDot} label="Tickets">
+          {closes.map((issue) => (
+            <Button key={issue} variant="outline" size="sm" className="h-7 px-2 font-mono text-xs" onClick={() => open({ kind: "ticket", number: issue })}>
+              {issueRef(issue)}
+            </Button>
+          ))}
+        </MetaRow>
+      )}
+    </div>
+  );
+}
+
+/** Where to read what the hosted dashboard does not carry. Nothing failed, so nothing here looks like it did. */
+function ElsewhereNote({ what, where, href }: { what: string; where: string; href: string | null }) {
+  return (
+    <div className="space-y-3 border-t px-4 py-4">
+      <p className="text-xs text-muted-foreground">{what} on the machine's own dashboard{href === null ? "." : `, and on ${where}.`}</p>
+      {href !== null && <OpenOut where={where} href={href} />}
+    </div>
+  );
+}
+
+function OpenOut({ where, href }: { where: string; href: string }) {
+  return (
+    <Button variant="outline" size="sm" asChild>
+      <a href={href} target="_blank" rel="noreferrer">
+        Open {where === "the tracker" ? "" : "on "}{where}
+      </a>
+    </Button>
+  );
+}
+
+function Unread({ message, where, href }: { message: string; where: string; href: string | null }) {
   return (
     <div className="grid flex-1 place-items-center p-6 text-center">
       <div className="max-w-64 space-y-3">
         <CircleAlert className="mx-auto size-5 text-muted-foreground" aria-hidden />
-        <p className="text-xs text-muted-foreground">{why}</p>
-        {href && (
-          <Button variant="outline" size="sm" asChild>
-            <a href={href} target="_blank" rel="noreferrer">
-              Open on GitHub
-            </a>
-          </Button>
-        )}
+        <p className="text-xs text-muted-foreground">It could not be read: {message}</p>
+        {href && <OpenOut where={where} href={href} />}
       </div>
     </div>
   );
@@ -415,10 +497,10 @@ function BodySkeleton() {
   );
 }
 
-function PullHeader({ number, detail, row, pending }: { number: number; detail: PullDetailView | null; row: PullRowView | null; pending: boolean }) {
+function PullHeader({ number, detail, row, merged, pending }: { number: number; detail: PullDetailView | null; row: PullRowView | null; merged: boolean; pending: boolean }) {
   const now = useNow();
   const title = headerTitle(detail?.title || row?.title || null, pending, `#${number}`);
-  const status = pullHeaderStatus(detail, row);
+  const status = pullHeaderStatus(detail, row) ?? (merged ? "merged" : null);
   const look = status === null ? null : STATUS_LOOK[status];
   const head = detail?.head ?? row?.head ?? null;
   const size = detail ?? row;
@@ -920,7 +1002,7 @@ function Code({
   const files = useMemo(() => (patch ? parseDiff(patch.diff) : null), [patch]);
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   if (read.state === "error" && patch === null) {
-    return <Quiet>{read.status === 403 ? "The patch is read on the machine's own dashboard." : `The patch could not be read: ${read.message}`}</Quiet>;
+    return <Quiet>{read.status === NOT_RELAYED ? "The patch is read on the machine's own dashboard." : `The patch could not be read: ${read.message}`}</Quiet>;
   }
   if (files === null) return <BodySkeleton />;
   const unreadThreads = threads === null && <PartUnread what="The review comments" reason={threadsProblem} />;
@@ -1091,21 +1173,27 @@ export function TicketDetailPanel({
   project,
   number,
   row,
+  doneTitle = null,
   repoUrl,
   pulls,
   status,
   open,
+  alone = false,
 }: {
   project: string;
   number: number;
   /** Its row in the backlog census, while it is open; null for a closed ticket. */
   row: TicketRow | null;
+  /** Its title when the backlog's tree holds it as closed, for when the full read is not there to say so. */
+  doneTitle?: string | null;
   repoUrl: string | null;
   /** The open PRs, when a PR names the tickets it closes on this tracker (GitHub); null elsewhere. */
   pulls: PullRowView[] | null;
   /** The newest PR the backlog ties to it, open or merged. */
   status: PullStatusView | null;
   open: (tab: PanelTab) => void;
+  /** Whether it stands on its own, with no list behind it to go back to. */
+  alone?: boolean;
 }) {
   const { read, refresh } = useTicketDetail(project, number);
   // Only a GitHub tracker's people have GitHub pictures.
@@ -1116,7 +1204,7 @@ export function TicketDetailPanel({
   // Skeletons only while the first read is out; after a failed one the title is the number and the rest says it was not read.
   const pending = read.state === "loading";
   const href = detail?.url ?? issueHref(repoUrl, number);
-  const title = headerTitle(detail?.title || row?.title || null, pending, issueRef(number));
+  const title = headerTitle(detail?.title || row?.title || doneTitle, pending, issueRef(number));
 
   const linked = useMemo(() => {
     const byNumber = new Map<number, TicketPull>();
@@ -1131,7 +1219,9 @@ export function TicketDetailPanel({
   // A comment holding only the loops' hidden markers draws as an empty card: leave it out, and say how many.
   const comments = detail === null ? null : detail.comments.filter((comment) => visibleText(comment.body) !== "");
   const markers = detail === null || comments === null ? 0 : detail.comments.length - comments.length;
-  const closed = detail?.state === "closed";
+  const closed = detail === null ? doneTitle !== null && row === null : detail.state === "closed";
+  const notRelayed = read.state === "error" && detail === null && read.status === NOT_RELAYED;
+  const where = whereOf({ kind: "ticket", number });
   const look = closed
     ? detail?.closedAs === "canceled"
       ? { icon: CircleMinus, word: "Cancelled", className: "border-border bg-muted text-muted-foreground" }
@@ -1144,7 +1234,7 @@ export function TicketDetailPanel({
   return (
     <>
       <DetailHeader
-        back={() => open({ kind: "tickets" })}
+        back={alone ? null : () => open({ kind: "tickets" })}
         href={href}
         crumb={
           <span className="inline-flex items-center gap-1.5 text-muted-foreground">
@@ -1163,7 +1253,7 @@ export function TicketDetailPanel({
         <div className="space-y-2.5 px-4 pt-1 pb-3">
           {title === null ? <Skeleton className="h-5 w-3/4 rounded-md" /> : <h2 className="text-base leading-snug font-semibold">{title}</h2>}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
-            {(detail !== null || row !== null) && (
+            {(detail !== null || row !== null || closed) && (
               <Badge variant="outline" className={cn("gap-1 rounded-full", look.className)}>
                 <look.icon className="size-3" aria-hidden />
                 {look.word}
@@ -1192,27 +1282,32 @@ export function TicketDetailPanel({
         <div className="px-4 pb-3 empty:hidden">
           <ReadNote read={read} />
         </div>
-        {read.state === "error" && detail === null && row === null ? (
-          <Unread status={read.status} message={read.message} href={href} />
+        {notRelayed ? (
+          <>
+            {row !== null && (
+              <div className="space-y-0.5 border-t px-4 py-3">
+                <CensusRows row={row} note={note} />
+              </div>
+            )}
+            {linked.length > 0 && (
+              <SectionBlock title="Pull requests" count={linked.length}>
+                <TicketPulls pulls={linked} open={open} />
+              </SectionBlock>
+            )}
+            <ElsewhereNote what="The description, the labels and the comments are" where={where} href={href} />
+          </>
+        ) : read.state === "error" && detail === null && row === null ? (
+          <Unread message={read.message} where={where} href={href} />
         ) : (
           <>
             {read.state === "error" && detail === null && (
               <div className="mx-4 mb-3 flex gap-2 rounded-lg border border-status-warn/40 bg-status-warn/10 px-3 py-2 text-xs">
                 <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-status-warn" aria-hidden />
-                <p>{read.status === 403 ? "A ticket's details are read on the machine's own dashboard." : `The ticket's details could not be read: ${read.message}`}</p>
+                <p>The ticket's details could not be read: {read.message}</p>
               </div>
             )}
             <div className="space-y-0.5 border-t px-4 py-3">
-              {row && (
-                <MetaRow icon={Bot} label="Agent">
-                  {row.loop ? <span className="font-mono">{row.loop}</span> : <None>Unclaimed</None>}
-                </MetaRow>
-              )}
-              {note && (
-                <MetaRow icon={CircleDot} label="Why">
-                  <span className="text-muted-foreground">{note}</span>
-                </MetaRow>
-              )}
+              {row && <CensusRows row={row} note={note} />}
               {detail?.status && detail.status.toLowerCase() !== detail.state && (
                 <MetaRow icon={CircleDashed} label="Status">
                   {detail.status}
@@ -1245,11 +1340,7 @@ export function TicketDetailPanel({
               {linked.length === 0 ? (
                 <p className="text-xs text-muted-foreground">None linked.</p>
               ) : (
-                <div className="space-y-1.5">
-                  {linked.map((pull) => (
-                    <TicketPullCard key={pull.number} pull={pull} open={open} />
-                  ))}
-                </div>
+                <TicketPulls pulls={linked} open={open} />
               )}
             </SectionBlock>
             <SectionBlock title="Description">
@@ -1294,6 +1385,32 @@ export function TicketDetailPanel({
         )}
       </div>
     </>
+  );
+}
+
+/** What the backlog census says of an open ticket: who is on it, and why it sits where it does. */
+function CensusRows({ row, note }: { row: TicketRow; note: string | null }) {
+  return (
+    <>
+      <MetaRow icon={Bot} label="Agent">
+        {row.loop ? <span className="font-mono">{row.loop}</span> : <None>Unclaimed</None>}
+      </MetaRow>
+      {note && (
+        <MetaRow icon={CircleDot} label="Why">
+          <span className="text-muted-foreground">{note}</span>
+        </MetaRow>
+      )}
+    </>
+  );
+}
+
+function TicketPulls({ pulls, open }: { pulls: TicketPull[]; open: (tab: PanelTab) => void }) {
+  return (
+    <div className="space-y-1.5">
+      {pulls.map((pull) => (
+        <TicketPullCard key={pull.number} pull={pull} open={open} />
+      ))}
+    </div>
   );
 }
 
