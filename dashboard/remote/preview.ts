@@ -45,6 +45,7 @@ import { gzipSync } from "node:zlib";
 
 import { assetCacheControl, buildShell, flagRemote } from "../build";
 import { SNAPSHOT_SCHEMA, type RelayedCommandKind } from "../contracts";
+import { GLOBAL_COMMANDS } from "../route-table";
 import { isShellPath, SCOPED_PAGE_PATH } from "../routes";
 import { collect, type Collected } from "./collect";
 import { createRemoteHandler, GLOBAL_SNAPSHOT_PROJECT } from "./handler";
@@ -169,6 +170,7 @@ const ROUTE: Record<RelayedCommandKind, string> = {
   "eval-set-calibrate": "/api/evals/set/calibrate",
   "eval-proposal-open-pr": "/api/evals/proposals/open-pr",
   "settings-propose": "/api/settings/project",
+  "push-device": "/api/push/devices",
 };
 
 let relayDelayMs = 0;
@@ -182,7 +184,9 @@ async function relayQueued(): Promise<void> {
     [relayDelayMs / 1000],
   );
   for (const row of rows) {
-    const response = await fetch(new URL(`/api/p/${encodeURIComponent(row.project)}${ROUTE[row.kind].slice("/api".length)}`, machine.base), {
+    const route = ROUTE[row.kind];
+    const path = GLOBAL_COMMANDS.has(row.kind) ? route : `/api/p/${encodeURIComponent(row.project)}${route.slice("/api".length)}`;
+    const response = await fetch(new URL(path, machine.base), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(row.body),

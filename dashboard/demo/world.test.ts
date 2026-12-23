@@ -190,7 +190,7 @@ describe("the demo world's operator edits (#104)", () => {
   });
 
   it("ignores an add-project edit past the cap, so a hand-edited store cannot grow every poll's replay", () => {
-    const edits: DemoEdit[] = Array.from({ length: DEMO_MAX_ADDED_PROJECTS + 2 }, (_, index) => ({
+    const edits = Array.from({ length: DEMO_MAX_ADDED_PROJECTS + 2 }, (_, index) => ({
       kind: "add-project" as const,
       at: (index + 1) * MINUTE,
       project: `acme-${index}`,

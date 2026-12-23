@@ -25,6 +25,7 @@ import {
   type HostSettingsRequest,
   type Phase,
   type ProjectEdit,
+  type PushDeviceRequest,
   type RelayedCommandKind,
   type StopKind,
   type WorktreeSetupStepConfig,
@@ -871,6 +872,7 @@ export const COMMAND_PARSERS: Record<RelayedCommandKind, (body: unknown) => unkn
   "eval-set-calibrate": parseEvalSetCalibrate,
   "eval-proposal-open-pr": parseEvalProposalOpenPr,
   "settings-propose": parseProjectEdit,
+  "push-device": parsePushDevice,
 };
 
 /** An improver proposal's id as `evals/evals-improve.ts` makes it (`prop-1a2b3c4d`); it becomes a CLI argument, so nothing else passes. */
@@ -901,6 +903,76 @@ export function parseHostSettingsRequest(body: unknown): HostSettingsRequest {
   const timeZone = body.timeZone;
   if (timeZone !== null && typeof timeZone !== "string") throw invalid("'timeZone' must be a string or null");
   return { timeZone };
+}
+
+const PUSH_ACTIONS = ["register", "rename", "remove", "test"] as const;
+/** A push device's id, as `push/store.ts` makes it: it becomes a CLI argument, so nothing else passes. */
+export const PUSH_DEVICE_ID_SHAPE = /^[0-9a-f]{16}$/;
+/**
+ * The push services the host sends to. Copied from `push/store.ts`, which has
+ * the last word, because the dashboard never imports ralph TypeScript;
+ * `push-adapter.test.ts` pins that the two agree.
+ */
+const PUSH_HOSTS = /^(?:fcm\.googleapis\.com|(?:[a-z0-9-]+\.)+(?:push\.services\.mozilla|push\.apple|notify\.windows)\.com)$/;
+
+/** Whether `endpoint` is an address on a known push service. */
+export function isPushEndpoint(endpoint: string): boolean {
+  try {
+    const url = new URL(endpoint);
+    return url.protocol === "https:" && url.port === "" && url.username === "" && url.password === "" && PUSH_HOSTS.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One change to the host's push devices (`POST /api/push/devices`, #871). The
+ * endpoint's host is judged here, so a foreign one is refused before the
+ * hosted store holds it; the rest is `push.ts`'s to say. An endpoint and its
+ * keys are secrets, so no refusal quotes a value, not even an unknown
+ * action's or key's: either may be one pasted in the wrong place.
+ */
+export function parsePushDevice(raw: unknown): PushDeviceRequest {
+  if (!isObject(raw)) throw invalid("the request body must be a JSON object");
+  const action = PUSH_ACTIONS.find((known) => known === raw.action);
+  if (action === undefined) throw invalid(`'action' must be one of ${PUSH_ACTIONS.join(", ")}`);
+  const text = (fields: Record<string, unknown>, key: string, label = key): string => {
+    const value = fields[key];
+    if (typeof value !== "string" || value.trim() === "") throw invalid(`'${label}' must be a non-empty string`);
+    // The store cannot hold a NUL or half a surrogate pair, and its refusal
+    // could quote the text beside it, a key's included, into its log.
+    if (/[\p{Cc}\p{Cs}]/u.test(value)) throw invalid(`'${label}' must not contain control characters`);
+    return value;
+  };
+  const only = (fields: Record<string, unknown>, known: readonly string[], where: string): void => {
+    if (Object.keys(fields).some((key) => !known.includes(key))) throw invalid(`${where} takes only ${known.map((key) => `'${key}'`).join(", ")}`);
+  };
+  const { action: _action, id: _id, via: _via, ...fields } = raw;
+  const device = (): string => {
+    const id = text(fields, "device");
+    if (!PUSH_DEVICE_ID_SHAPE.test(id)) throw invalid("'device' must be a device's id: 16 hex digits");
+    return id;
+  };
+  switch (action) {
+    case "register": {
+      only(fields, ["endpoint", "keys", "name", "origin"], "a register");
+      const endpoint = text(fields, "endpoint");
+      if (!isPushEndpoint(endpoint)) throw invalid("'endpoint' must be an https address on a known push service (Google, Mozilla, Apple or Microsoft)");
+      if (!isObject(fields.keys)) throw invalid("'keys' must be an object with 'p256dh' and 'auth'");
+      only(fields.keys, ["p256dh", "auth"], "'keys'");
+      const keys = { p256dh: text(fields.keys, "p256dh", "keys.p256dh"), auth: text(fields.keys, "auth", "keys.auth") };
+      return { action, endpoint, keys, name: text(fields, "name"), origin: text(fields, "origin") };
+    }
+    case "rename":
+      only(fields, ["device", "name"], "a rename");
+      return { action, device: device(), name: text(fields, "name") };
+    case "remove":
+      only(fields, ["device"], "a remove");
+      return { action, device: device() };
+    case "test":
+      if (Object.keys(fields).length > 0) throw invalid("a test takes no other fields");
+      return { action };
+  }
 }
 
 /** Throw the 400 the local route would answer `body` with; return when it is well-formed. */

@@ -158,7 +158,8 @@ folder by what it does; tests sit beside their sources.
   within 8 seconds, no retries), `push.ts`, the CLI, and `kinds.ts` (every kind
   of alert, its plain name and whether a device gets it: a new kind goes in
   here too, #870). A device belongs to the host, not to a project, and is not a
-  Connector (ADR 0002).
+  Connector (ADR 0002). The dashboard changes the devices through the CLI
+  (`dashboard/push-adapter.ts`, #871).
 - `automations/` — `automations.ts` (scheduled loop actions and agent
   prompts, per project or across all of them, fired by the
   `ralph-automations` systemd user timer running `automations.ts tick`) and

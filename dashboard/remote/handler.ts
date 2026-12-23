@@ -152,7 +152,7 @@ export const COMMAND_BODY_MAX_BYTES = RELAYED_COMMAND_BODY_MAX_BYTES;
 /** The same `(project, kind, loop or case, action)` within this long is the same click. */
 const DUPLICATE_WINDOW = "3 seconds";
 /** The kinds whose duplicate is the same whole body (less the relay's stamps), not the same loop and action. */
-const WHOLE_BODY_KINDS: readonly RelayedCommandKind[] = ["settings-propose"];
+const WHOLE_BODY_KINDS: readonly RelayedCommandKind[] = ["settings-propose", "push-device"];
 
 /**
  * The latest time the bridge may start a command, by kind (spec §5, "TTL"): a
@@ -197,6 +197,8 @@ export const COMMAND_TTL_SECONDS: Record<RelayedCommandKind, number> = {
   // after reading its base branch: a few minutes late proposes the same edit,
   // or answers the PR already open for it.
   "settings-propose": 300,
+  // The operator is holding the device and watching the page.
+  "push-device": 60,
 };
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
@@ -212,6 +214,9 @@ const noLoop = (name: string): Response => json({ error: `no loop '${name}'` }, 
 
 const localOnly = (what: string): Response =>
   failure(403, "LocalOnly", `${what} is only available on the local dashboard`);
+
+const storeOutdated = (): Response =>
+  failure(503, "StoreOutdated", "the hosted store needs an update first, so push devices can only be changed on the local dashboard until then");
 
 const bridgeNotLive = (): Response =>
   failure(503, "BridgeNotLive", "the machine's bridge is offline, so nothing could pick the command up; try again when it is back");
@@ -490,6 +495,26 @@ export function createRemoteHandler({
   const isLive = async (): Promise<boolean> =>
     (await sql<{ live: boolean }>("select exists (select 1 from ralph.bridge where lease_until > now()) as live"))[0]?.live === true;
 
+  /**
+   * Whether the store takes a `push-device` command and empties its body once
+   * it has ended. Asked before the insert and not read off its failure: a
+   * refused insert's DETAIL quotes the whole row, endpoint and keys, into the
+   * database's log.
+   */
+  const takesPushDevices = async (): Promise<boolean> => {
+    const [row] = await sql<{ ready: boolean }>(
+      `select exists (
+         select 1 from pg_catalog.pg_trigger
+         where tgrelid = to_regclass('ralph.command') and tgname = 'command_wipe_push_body' and tgenabled <> 'D'
+       ) and exists (
+         select 1 from pg_catalog.pg_constraint
+         where conrelid = to_regclass('ralph.command') and conname = 'command_kind_check'
+           and pg_catalog.pg_get_constraintdef(oid) like '%''push-device''%'
+       ) as ready`,
+    );
+    return row?.ready === true;
+  };
+
   /* -------------------------------------------------------------- versions */
 
   /** Every asked key's current version, in one statement that reads no body; null when none. */
@@ -587,8 +612,12 @@ export function createRemoteHandler({
     // whole edit, so only the same edit is the same click. Two different
     // proposals within the window are two rows (a fix resent after a refusal,
     // or another tab's edit), never one answered with the other's outcome.
+    // The push devices' likewise: a rename's `name` says nothing of which device.
+    // Theirs only match until the first one ends, when the store empties its body.
     const { id: _stampId, via: _stampVia, ...edit } = fields;
     const sameBody = WHOLE_BODY_KINDS.includes(kind) ? JSON.stringify(edit) : null;
+
+    if (kind === "push-device" && !(await takesPushDevices())) return storeOutdated();
 
     let row: CommandRow | undefined;
     try {

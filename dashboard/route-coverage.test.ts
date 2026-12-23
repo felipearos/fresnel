@@ -124,6 +124,7 @@ function machine() {
     agents: () => stub({ agents: stub(), exec: async () => ({ status: 1, stdout: "", stderr: "not in this test" }) }),
     registry: stub(),
     hostSettingsEnv: { XDG_CONFIG_HOME: CONFIG_HOME },
+    push: stub(),
     automations: stub(),
   });
 }

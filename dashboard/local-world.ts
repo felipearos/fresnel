@@ -21,6 +21,8 @@ import type { EvalsAdapter } from "./evals-adapter";
 import { evalsGroup } from "./evals-group";
 import type { Env } from "./contracts";
 import { hostSettingsGroup } from "./host-settings-group";
+import type { PushAdapter } from "./push-adapter";
+import { pushGroup } from "./push-group";
 import type { IntakeAdapter } from "./intake-adapter";
 import { intakeGroup } from "./intake-group";
 import type { JavAdapter } from "./jav-adapter";
@@ -70,6 +72,7 @@ export interface LocalWorldDeps {
   projects?: ProjectsGroupDeps;
   settings?: SettingsGroupDeps;
   hostSettings?: Env;
+  push?: PushAdapter;
   intake?: IntakeAdapter;
   lineup?: (request: Request) => Promise<Response>;
   onboarding?: OnboardingGroupDeps;
@@ -104,6 +107,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...recordsGroup(deps.records),
     ...lineupGroup(deps.lineup),
     ...hostSettingsGroup(deps.hostSettings),
+    ...pushGroup(deps.push),
     ...automationsGroup(deps.automations),
     ...pullDetailGroup(deps.pullDetail),
     ...agentsRosterGroup(deps.agentsRoster, deps.projectRemoval),

@@ -1172,6 +1172,7 @@ describe("every route-table row is answered as its kind says", () => {
     "eval-set-calibrate": { case: "loggd-12", arms: ["opus", "codex"], axis: "correctness", preferred: "opus", reason: "it kept the migration" },
     "eval-proposal-open-pr": { proposal: "prop-1a2b3c4d" },
     "settings-propose": { baseBranch: "release" },
+    "push-device": { action: "test" },
   };
   const REMOTE_ONLY: Record<RemoteOnlyServes, [status: number, error: string | null]> = {
     bridge: [200, null],
@@ -1237,7 +1238,7 @@ describe("every route-table row is answered as its kind says", () => {
         break;
       case "command": {
         expect(response.status).toBe(202);
-        const rows = await commandsOf(PROJECT);
+        const rows = await commandsOf(row.scope === "global" ? GLOBAL_SNAPSHOT_PROJECT : PROJECT);
         expect(rows.map((entry) => entry.kind)).toContain(row.command);
         break;
       }

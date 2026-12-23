@@ -14,7 +14,8 @@
  *   `queued`, unexpired row, and only while this instance holds the lease.
  *   Rows run one at a time per loop (`body.loop`, or `body.name` for Add
  *   agent's start), oldest first, so one loop's commands run in the order
- *   they were issued.
+ *   they were issued. The push devices' rows are the host's and no loop's:
+ *   they share one queue, whatever device a body names.
  * - **Execute.** `RELAY_ROUTES` is the closed kind-to-route map: the row picks
  *   a kind, never a route, and its other body fields reach the local route as
  *   they are, where unknown ones are ignored. The body already carries the
@@ -33,7 +34,12 @@
  *   and `mark-read` are re-issued with the same id, which the local routes
  *   answer as a replay. `stop-now`, `start`, `resume-work` and `agent-start`
  *   are never re-run: the row takes the outcome the loop's History recorded
- *   under its id, or `failed`.
+ *   under its id, or `failed`. `push-device` is never re-run either, since a
+ *   late register would bring back a device removed since, and no History
+ *   knows of it: the row is `failed`.
+ * - **Stranded push commands.** Every sweep ends a `push-device` row that has
+ *   been claimed for 2 minutes, whoever claimed it: when its end could not be
+ *   written, the store would otherwise keep the device's keys until a restart.
  * - **Prune** finished rows older than 30 days, once a day.
  * - **Kill switch** (`RALPH_BRIDGE_CONTROLS=off`): every row is claimed and
  *   `refused` without reaching the machine. Otherwise a local dashboard that
@@ -44,7 +50,7 @@
  * table's), which `read-only.test.ts` pins.
  */
 import type { HistoryView, RelayedCommandKind } from "../contracts";
-import { RELAY_ROUTES } from "../route-table";
+import { GLOBAL_COMMANDS, RELAY_ROUTES } from "../route-table";
 import type { BridgeStore, RelayHooks } from "./bridge";
 import type { CommandWake } from "./wake";
 
@@ -60,6 +66,7 @@ const REISSUED: readonly RelayedCommandKind[] = ["control", "restart", "mark-rea
 
 export const KILL_SWITCH_WHY = "remote control is disabled on the machine";
 export const RESTARTED_WHY = "the bridge restarted mid-command; check the loop's History";
+export const PUSH_UNSETTLED_WHY = "the machine did not say how it ended; check the list of devices";
 
 /** How long restart's re-issued wait may run in all, and the pause between re-issues. */
 export const RESTART_WAIT_MS = 10 * 60_000;
@@ -71,8 +78,8 @@ export const PRUNE_EVERY_MS = 24 * 60 * 60_000;
 const STILL_WAITING = new Set(["stop-pending", "supervisor-running"]);
 
 const LEASED = `exists (select 1 from ralph.bridge where instance = $1::text and lease_until > now())`;
-/** The loop a row is for: what `body.loop` names, or Add agent's `body.name`. */
-const LOOP = `coalesce(body ->> 'loop', body ->> 'name', '')`;
+/** The loop a row is for: what `body.loop` names, or Add agent's `body.name`. A push device's `name` is no loop's. */
+const LOOP = `case when kind = 'push-device' then '' else coalesce(body ->> 'loop', body ->> 'name', '') end`;
 // `result` takes its text through `::text::json`: postgres.js serializes a
 // parameter the server describes as `json` with JSON.stringify, which would
 // store the answer as one JSON string instead of the answer itself.
@@ -105,6 +112,11 @@ export const RELAY_SQL = {
     set state = 'expired', finished_at = now(),
         why = 'the machine did not pick it up within ' || case kind when 'control' then '5 min' when 'mark-read' then '10 min' when 'eval-start' then '5 min' when 'eval-set-add' then '5 min' when 'eval-set-check' then '5 min' when 'eval-inbox-add' then '5 min' when 'eval-inbox-start' then '5 min' when 'eval-improve-propose' then '5 min' when 'eval-proposal-open-pr' then '5 min' when 'settings-propose' then '5 min' else '60 s' end
     where state = 'queued' and expires_at <= now() and ${LEASED}
+    returning id`,
+  /** Push commands whose end was never written. The local route answers well within the 2 minutes. */
+  stranded: `
+    update ralph.command set state = 'failed', finished_at = now(), why = $2::text
+    where kind = 'push-device' and state = 'claimed' and claimed_at < now() - interval '2 minutes' and ${LEASED}
     returning id`,
   /** An intermediate answer on a row still running (restart's wait). */
   progress: `
@@ -147,6 +159,8 @@ export interface RelayOptions {
   localUp?: () => boolean;
   /** Turn a project hot, so the next snapshot push shows what the command did. */
   markHot?: (project: string) => void;
+  /** Read the host's own keys again soon: a host's command has just finished. */
+  refreshHost?: () => void;
   /** Wall time in ms, for restart's 10 minutes and the daily prune. */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -169,9 +183,9 @@ interface Row {
 
 type Ending = { state: "done" | "refused" | "failed"; status: number | null; result: string | null; why: string | null };
 
-/** The loop a body is for, as `LOOP` reads it in SQL. */
-const loopOf = (body: Record<string, unknown>): string =>
-  typeof body.loop === "string" ? body.loop : typeof body.name === "string" ? body.name : "";
+/** The loop a row is for, as `LOOP` reads it in SQL. */
+const loopOf = ({ kind, body }: Row): string =>
+  kind === "push-device" ? "" : typeof body.loop === "string" ? body.loop : typeof body.name === "string" ? body.name : "";
 
 /** A local answer as the `json` column takes it: the text itself, or a JSON string of a non-JSON body. */
 const asJson = (text: string): string => {
@@ -222,10 +236,16 @@ export function createRelay(options: RelayOptions): Relay {
   const scoped = (project: string, route: string): string =>
     `${base}/api/p/${encodeURIComponent(project)}${route.slice("/api".length)}`;
 
+  /** Where a row is posted: its project's form of the route, or the route itself for a host's command. */
+  const localUrl = (row: Row): string => {
+    const route = RELAY_ROUTES[row.kind];
+    return GLOBAL_COMMANDS.has(row.kind) ? `${base}${route}` : scoped(row.project, route);
+  };
+
   /** POST the row's body to its kind's fixed route, or say why the dashboard could not be reached. */
   const post = async (row: Row): Promise<{ status: number; text: string } | { unreachable: string }> => {
     try {
-      const response = await fetchLocal(scoped(row.project, RELAY_ROUTES[row.kind]), {
+      const response = await fetchLocal(localUrl(row), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(row.body),
@@ -239,6 +259,8 @@ export function createRelay(options: RelayOptions): Relay {
   const finish = async (row: Row, ending: Ending): Promise<void> => {
     const rows = await mine(RELAY_SQL.finish, [row.id, ending.state, ending.status, ending.result, ending.why]);
     if (rows.length === 0) log(`${row.kind} ${row.id} was no longer this bridge's to finish`);
+    // After the change and not before it, or the read could miss it.
+    if (GLOBAL_COMMANDS.has(row.kind)) options.refreshHost?.();
   };
 
   /** Run one claimed row to its end and write the answer back. */
@@ -247,7 +269,8 @@ export function createRelay(options: RelayOptions): Relay {
       await finish(row, { state: "refused", status: null, result: null, why: KILL_SWITCH_WHY });
       return;
     }
-    options.markHot?.(row.project);
+    // A host's command makes no project's page worth reading faster.
+    if (!GLOBAL_COMMANDS.has(row.kind)) options.markHot?.(row.project);
     const deadline = now() + restartWaitMs;
     for (;;) {
       const answer = await post(row);
@@ -274,10 +297,10 @@ export function createRelay(options: RelayOptions): Relay {
   const settleFromHistory = async (row: Row): Promise<void> => {
     let entry: HistoryView["entries"][number] | undefined;
     try {
-      const response = await fetchLocal(scoped(row.project, `/api/loops/${encodeURIComponent(loopOf(row.body))}/history`), { method: "GET" });
+      const response = await fetchLocal(scoped(row.project, `/api/loops/${encodeURIComponent(loopOf(row))}/history`), { method: "GET" });
       if (response.ok) entry = ((await response.json()) as HistoryView).entries.find((candidate) => candidate.id === row.id);
     } catch (error) {
-      log(`could not read ${row.project} ${loopOf(row.body)}'s History for ${row.id}: ${message(error)}`);
+      log(`could not read ${row.project} ${loopOf(row)}'s History for ${row.id}: ${message(error)}`);
     }
     if (entry === undefined || entry.outcome === "pending") {
       await finish(row, { state: "failed", status: null, result: null, why: RESTARTED_WHY });
@@ -342,9 +365,11 @@ export function createRelay(options: RelayOptions): Relay {
       if (row === undefined) continue;
       log(`reconciling ${row.kind} ${row.id}, claimed by ${orphan.claimed_by}`);
       if (REISSUED.includes(row.kind)) {
-        const key = queueKey(row.project, loopOf(row.body));
+        const key = queueKey(row.project, loopOf(row));
         adopted.set(key, [...(adopted.get(key) ?? []), row]);
-        kick(row.project, loopOf(row.body));
+        kick(row.project, loopOf(row));
+      } else if (GLOBAL_COMMANDS.has(row.kind)) {
+        await finish(row, { state: "failed", status: null, result: null, why: PUSH_UNSETTLED_WHY });
       } else {
         await settleFromHistory(row);
       }
@@ -356,6 +381,8 @@ export function createRelay(options: RelayOptions): Relay {
     if (state?.leased !== true) return;
     const expired = await mine(RELAY_SQL.expire);
     if (expired.length > 0) log(`expired ${expired.length} command(s) nobody picked up in time`);
+    const stranded = await mine(RELAY_SQL.stranded, [PUSH_UNSETTLED_WHY]);
+    if (stranded.length > 0) log(`gave up on ${stranded.length} push command(s) whose end was never written`);
     if (now() - prunedAt >= PRUNE_EVERY_MS) {
       prunedAt = now();
       const pruned = await mine(RELAY_SQL.prune);
