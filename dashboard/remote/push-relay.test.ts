@@ -24,7 +24,7 @@ import { createHandler } from "../server";
 import { sendCommand } from "../ui/command-model";
 import { createBridge } from "./bridge";
 import { createRemoteHandler, type RemoteHandlerOptions } from "./handler";
-import { createRelay, KILL_SWITCH_WHY, type RelayOptions } from "./relay";
+import { createRelay, KILL_SWITCH_WHY, PUSH_UNSETTLED_WHY, RELAY_SQL, type RelayOptions } from "./relay";
 import { createTestStore } from "./test-store";
 
 subprocessSuite("boots a PGlite store per test");
@@ -61,7 +61,7 @@ async function rig(over: Partial<RelayOptions> = {}) {
   });
   await store.lease(600, "bridge-a");
 
-  const machine = { down: false, runs: [] as string[] };
+  const machine = { down: false, lost: false, runs: [] as string[] };
   // The CLI's whole behaviour in this process, its two streams as the executor hands them over.
   const exec: Executor = async ({ args, input }) => {
     machine.runs.push(args.slice(1).join(" "));
@@ -78,7 +78,12 @@ async function rig(over: Partial<RelayOptions> = {}) {
 
   const logs: string[] = [];
   const log = (line: string): void => void logs.push(line);
-  const bridgeStore = { query: <T>(text: string, params: unknown[]) => store.as<T>("ralph_bridge", text, params) };
+  const bridgeStore = {
+    query: async <T>(text: string, params: unknown[]) => {
+      if (machine.lost && text === RELAY_SQL.finish) throw new Error("the store hung up");
+      return store.as<T>("ralph_bridge", text, params);
+    },
+  };
   let nowMs = Date.now();
   const bridge = createBridge({
     store: bridgeStore,
@@ -282,14 +287,30 @@ describe("a push command's stored body", () => {
     expect((await r.rows()).find(({ project }) => project === "acme-app")!.body).toEqual(other!.body);
   });
 
-  it("is run again, not lost, when another bridge died holding it", async () => {
+  it("is emptied, and the command not run again, when another bridge died holding it", async () => {
     const r = await rig();
     const id = await r.queue(phone().body);
     await r.store.owner("update ralph.command set state = 'claimed', claimed_by = 'bridge-dead', claimed_at = now() where id = $1", [id]);
     await r.sweep();
-    expect(await r.row(id)).toMatchObject({ state: "done", body: {} });
-    // Never asked of a loop's History, which knows nothing of a device.
-    expect(r.paths).toEqual(["/api/push/devices"]);
+    expect(await r.row(id)).toMatchObject({ state: "failed", why: PUSH_UNSETTLED_WHY, body: {} });
+    // It may have run already, and the device may have been removed since. No loop's History is asked.
+    expect(r.paths).toEqual([]);
+  });
+
+  it("is emptied within minutes when the end could not be written, without a restart", async () => {
+    const r = await rig();
+    const id = await r.queue(phone().body);
+    r.machine.lost = true;
+    await r.sweep();
+    expect(await r.row(id)).toMatchObject({ state: "claimed" });
+    r.machine.lost = false;
+    // Still within the time a slow command may take.
+    await r.sweep();
+    expect(await r.row(id)).toMatchObject({ state: "claimed" });
+    await r.store.owner("update ralph.command set claimed_at = claimed_at - interval '3 minutes'");
+    await r.sweep();
+    expect(await r.row(id)).toMatchObject({ state: "failed", why: PUSH_UNSETTLED_WHY, body: {} });
+    expect(r.machine.runs).toEqual(["register"]);
   });
 });
 

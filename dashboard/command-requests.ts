@@ -939,6 +939,9 @@ export function parsePushDevice(raw: unknown): PushDeviceRequest {
   const text = (fields: Record<string, unknown>, key: string, label = key): string => {
     const value = fields[key];
     if (typeof value !== "string" || value.trim() === "") throw invalid(`'${label}' must be a non-empty string`);
+    // The store cannot hold a NUL or half a surrogate pair, and its refusal
+    // could quote the text beside it, a key's included, into its log.
+    if (/[\p{Cc}\p{Cs}]/u.test(value)) throw invalid(`'${label}' must not contain control characters`);
     return value;
   };
   const only = (fields: Record<string, unknown>, known: readonly string[], where: string): void => {

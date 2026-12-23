@@ -32,10 +32,14 @@
  * - **Crash reconciliation**, once per process when it first holds the lease:
  *   rows another instance claimed and never finished. `control`, `restart`
  *   and `mark-read` are re-issued with the same id, which the local routes
- *   answer as a replay. `push-device` is re-issued too: doing one twice leaves
- *   the same devices, and a loop's History knows nothing of it. `stop-now`,
- *   `start`, `resume-work` and `agent-start` are never re-run: the row takes
- *   the outcome the loop's History recorded under its id, or `failed`.
+ *   answer as a replay. `stop-now`, `start`, `resume-work` and `agent-start`
+ *   are never re-run: the row takes the outcome the loop's History recorded
+ *   under its id, or `failed`. `push-device` is never re-run either, since a
+ *   late register would bring back a device removed since, and no History
+ *   knows of it: the row is `failed`.
+ * - **Stranded push commands.** Every sweep ends a `push-device` row that has
+ *   been claimed for 2 minutes, whoever claimed it: when its end could not be
+ *   written, the store would otherwise keep the device's keys until a restart.
  * - **Prune** finished rows older than 30 days, once a day.
  * - **Kill switch** (`RALPH_BRIDGE_CONTROLS=off`): every row is claimed and
  *   `refused` without reaching the machine. Otherwise a local dashboard that
@@ -57,11 +61,12 @@ import type { CommandWake } from "./wake";
  */
 export { RELAY_ROUTES };
 
-/** The kinds a restarted bridge re-issues: the local route answers a replay by id, or doing it again changes nothing. */
-const REISSUED: readonly RelayedCommandKind[] = ["control", "restart", "mark-read", "push-device"];
+/** The kinds a restarted bridge re-issues: the local route answers a replay by id. */
+const REISSUED: readonly RelayedCommandKind[] = ["control", "restart", "mark-read"];
 
 export const KILL_SWITCH_WHY = "remote control is disabled on the machine";
 export const RESTARTED_WHY = "the bridge restarted mid-command; check the loop's History";
+export const PUSH_UNSETTLED_WHY = "the machine did not say how it ended; check the list of devices";
 
 /** How long restart's re-issued wait may run in all, and the pause between re-issues. */
 export const RESTART_WAIT_MS = 10 * 60_000;
@@ -107,6 +112,11 @@ export const RELAY_SQL = {
     set state = 'expired', finished_at = now(),
         why = 'the machine did not pick it up within ' || case kind when 'control' then '5 min' when 'mark-read' then '10 min' when 'eval-start' then '5 min' when 'eval-set-add' then '5 min' when 'eval-set-check' then '5 min' when 'eval-inbox-add' then '5 min' when 'eval-inbox-start' then '5 min' when 'eval-improve-propose' then '5 min' when 'eval-proposal-open-pr' then '5 min' when 'settings-propose' then '5 min' else '60 s' end
     where state = 'queued' and expires_at <= now() and ${LEASED}
+    returning id`,
+  /** Push commands whose end was never written. The local route answers well within the 2 minutes. */
+  stranded: `
+    update ralph.command set state = 'failed', finished_at = now(), why = $2::text
+    where kind = 'push-device' and state = 'claimed' and claimed_at < now() - interval '2 minutes' and ${LEASED}
     returning id`,
   /** An intermediate answer on a row still running (restart's wait). */
   progress: `
@@ -358,6 +368,8 @@ export function createRelay(options: RelayOptions): Relay {
         const key = queueKey(row.project, loopOf(row));
         adopted.set(key, [...(adopted.get(key) ?? []), row]);
         kick(row.project, loopOf(row));
+      } else if (GLOBAL_COMMANDS.has(row.kind)) {
+        await finish(row, { state: "failed", status: null, result: null, why: PUSH_UNSETTLED_WHY });
       } else {
         await settleFromHistory(row);
       }
@@ -369,6 +381,8 @@ export function createRelay(options: RelayOptions): Relay {
     if (state?.leased !== true) return;
     const expired = await mine(RELAY_SQL.expire);
     if (expired.length > 0) log(`expired ${expired.length} command(s) nobody picked up in time`);
+    const stranded = await mine(RELAY_SQL.stranded, [PUSH_UNSETTLED_WHY]);
+    if (stranded.length > 0) log(`gave up on ${stranded.length} push command(s) whose end was never written`);
     if (now() - prunedAt >= PRUNE_EVERY_MS) {
       prunedAt = now();
       const pruned = await mine(RELAY_SQL.prune);

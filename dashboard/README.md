@@ -124,7 +124,9 @@ is hot (a viewer, or a new approval or error) and slow while it is idle. While
 a project is hot it also holds the local dashboard's change stream for that
 project open (#724, #730) and reads a key the stream names on its next tick,
 so a change reaches the hosted store within about 2 s; it still never reads a
-key sooner than twice its last read time. The timers stay the fallback: a
+key sooner than twice its last read time. The one exception is a command
+about the host (the push devices): when it ends, the next tick reads every
+`_/` key, whatever its cadence. The timers stay the fallback: a
 stream that is refused or drops only makes the bridge slower, and it reopens
 with backoff. Idle projects are never streamed.
 
@@ -760,7 +762,10 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   push commands, and expires after a minute. The id field is `device` because
   the relay stamps its own `id` over the body's. When such a command ends
   (done, refused, failed or expired), the trigger `command_wipe_push_body`
-  replaces its stored body with `{}`. A store created before it needs
+  replaces its stored body with `{}`. It is never run twice: a bridge that
+  restarted, or could not write how one ended, ends it as failed within
+  minutes. A double click is one command only until the first has ended,
+  since its body is gone by then. A store created before it needs
   `remote/migrations/20261223-push-device-command.sql`, which is safe to run
   twice; until then the remote function answers a 503 `StoreOutdated` ("the
   hosted store needs an update first…") before it tries to store the row, and
@@ -2731,7 +2736,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   until its setup, and from then on the crew engine runs it from a small
   `CrewSpec`, simulated from the setup time; a project the operator adds
   joins the rail after it the same way. The world's edit log (add, start and
-  remove agent, add project, setup) is replayed like the commands: an added
+  remove agent, add project, setup, rename and remove a push device) is replayed like the commands: an added
   coder is pending until Start, then joins its project's shared backlog on a
   random stream of its own, and a removed one drops the ticket it held back
   on the ready set, the history before the edit unchanged. The crew
@@ -2834,13 +2839,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   answered as well: `POST /api/doctor` answers a
   diagnosis (`demo/doctor.ts`: three plugins on `kitchen-sink`, none
   elsewhere). The Automations page reads a fixed fortnight of automations
-  and runs in every status. Every write on those pages, and every other route,
+  and runs in every status. The push devices (`demo/push.ts`) can be renamed,
+  removed and tested in the visitor's copy; registering one is refused, since
+  no host is there to keep it. Every other write on those pages, and every other route,
   is refused with `501 NotInDemo`, whose `message` is that row's own reason,
   the sentence the visitor reads. `demo/decisions.ts`'s `DEMO_DECISIONS`
   gives every route-table row one decision: a refusal with the visitor's
   reason, or a handler typed by the row (`demo/world-reads.ts`,
   `demo/pages.ts`, `demo/controls.ts`, `demo/edits.ts`,
-  `demo/lineup-routes.ts` and `demo/chat.ts`, each a map that `satisfies
+  `demo/lineup-routes.ts`, `demo/push.ts` and `demo/chat.ts`, each a map that `satisfies
   DemoHandlers`, called with a `DemoContext` the router fills); there is no
   third decision, so the router keeps no set of rows and no switch on a
   method and path of its own (#311). A row

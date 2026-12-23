@@ -613,6 +613,7 @@ export function createRemoteHandler({
     // proposals within the window are two rows (a fix resent after a refusal,
     // or another tab's edit), never one answered with the other's outcome.
     // The push devices' likewise: a rename's `name` says nothing of which device.
+    // Theirs only match until the first one ends, when the store empties its body.
     const { id: _stampId, via: _stampVia, ...edit } = fields;
     const sameBody = WHOLE_BODY_KINDS.includes(kind) ? JSON.stringify(edit) : null;
 
