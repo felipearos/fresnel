@@ -3290,6 +3290,16 @@ the claim run itself fails, the gate logs why and the session claims instead; if
 the run was cut off after it took the ticket, that session finds `<loop>-wip` on
 it and resumes it as this loop's own claim.
 
+`review/review-threads.ts`, the merge step's read of a pull request's review
+threads, waits on the same policy for at most 60 seconds and then exits 75.
+When GitHub's answer says the hourly quota is spent and when it resets, the
+message names both, the reset as a UTC time taken from GitHub's own header.
+Any other throttle (a secondary limit, or an answer without those headers)
+exits 75 with no reset time. The reset is when that one quota window ends, not
+a promise about the next read: on 2026-12-23 one user's GraphQL reads came from
+two quota windows in turn (2926 points used, reset 18:17Z; 233 used, reset
+18:39Z), so a spent window does not mean the next read is refused (#939).
+
 The closed issues (the census that resolves a parent spec's children and
 whether a blocker is closed) are cached in
 `<git-common-dir>/ralph-closed-census.json`, one file every worktree and loop

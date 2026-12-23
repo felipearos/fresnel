@@ -56,6 +56,7 @@ function trial(): Trial {
   delete env.FAKE_GH_REVIEWER;
   delete env.FAKE_GH_REVIEW_ROUNDS;
   delete env.FAKE_GH_FAIL;
+  delete env.FAKE_GH_FAIL_RESPONSE;
   const run = (cwd: string, ...args: string[]) => {
     const result = spawnSync("git", args, { cwd, env, encoding: "utf8" });
     if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
@@ -145,6 +146,20 @@ const REVIEW_THREADS = fileURLToPath(new URL("../review/review-threads.ts", impo
 function reviewThreads(t: Trial, args: string[], extraEnv: NodeJS.ProcessEnv = {}): { status: number | null; stdout: string; stderr: string } {
   const result = spawnSync("bun", [REVIEW_THREADS, ...args], { cwd: t.work, env: { ...t.env, ...extraEnv }, encoding: "utf8" });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** A failed response for FAKE_GH_FAIL_RESPONSE, as gh prints one under `--include`. */
+function refusal(headers: string[]): string {
+  return ["HTTP/2.0 403 Forbidden", ...headers, "", '{"message":"API rate limit exceeded"}'].join("\r\n");
+}
+
+/** A `gh` of the test's own, first on PATH; `$REAL_FAKE` is the fake it may hand over to. */
+function shimGh(t: Trial, script: string): void {
+  const bin = join(t.root, "shim-bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nREAL_FAKE="${FAKE_GH_BIN}/gh"\n${script}\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  t.env.PATH = `${bin}:${t.env.PATH ?? ""}`;
 }
 
 /** A findings command that prints `findings` as JSON from a file under the trial root. */
@@ -764,6 +779,58 @@ describe("fake gh", () => {
       expect(reviewThreads(t, ["9"]).status).toBe(5);
     });
 
+    it("names the checkout's repo without --repo and without a `repo view` lookup", () => {
+      const t = trial();
+      t.env.FAKE_GH_REPO = "acme/widgets";
+      t.env.FAKE_GH_HOOKS_SYNC = "1";
+      t.env.FAKE_GH_FINDINGS_CMD = findingsCmd(t, "one", [finding("P2", "Again")]);
+      push(t);
+      ok(t, ["pr", "create", "--title", "x"]);
+      t.env.FAKE_GH_FAIL = "repo view:always:no lookup expected";
+      const text = reviewThreads(t, ["1"]);
+      expect(text.stderr).toBe("");
+      expect(text.status).toBe(1);
+      expect(text.stdout).toMatch(/reply: gh api repos\/acme\/widgets\/pulls\/1\/comments\/\d+\/replies/);
+      expect(JSON.parse(reviewThreads(t, ["1", "--json"]).stdout).repo).toBe("acme/widgets");
+    });
+
+    it("reads an answer with no headers, and exits 5 when nothing names the repo", () => {
+      const t = trial();
+      const answer = join(t.root, "answer.json");
+      const reviewThreadsPage = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+      writeFileSync(answer, JSON.stringify({ data: { viewer: { login: "me" }, repository: { pullRequest: { reviewThreads: reviewThreadsPage } } } }));
+      shimGh(t, `cat "${answer}"`);
+      expect(reviewThreads(t, ["1", "--repo", "acme/widgets"]).status).toBe(0);
+      const unnamed = reviewThreads(t, ["1"]);
+      expect(unnamed.status).toBe(5);
+      expect(unnamed.stderr).toContain("nameWithOwner");
+    });
+
+    it("prints the status line and headers before the body with --include, as gh does", () => {
+      const t = trial();
+      push(t);
+      ok(t, ["pr", "create", "--title", "x"]);
+      const endpoint = "repos/{owner}/{repo}/issues/1/comments";
+      const body = ok(t, ["api", endpoint]);
+      for (const flag of ["--include", "-i"]) {
+        const included = ok(t, ["api", flag, endpoint]);
+        const split = included.indexOf("\r\n\r\n");
+        expect(included.slice(0, split)).toMatch(/^HTTP\/2\.0 200 OK\r\n(?:[A-Za-z-]+: [^\r\n]+(?:\r\n|$))+$/);
+        expect(included.slice(split + 4)).toBe(body);
+      }
+    });
+
+    it("fills {owner} and {repo} in -F values and leaves -f values alone, as gh does", () => {
+      const t = trial();
+      push(t);
+      ok(t, ["pr", "create", "--title", "x"]);
+      const fields = (flag: string) => ["api", "graphql", "-f", "query=query { reviewThreads }", flag, "owner={owner}", flag, "name={repo}", "-F", "pr=1"];
+      expect(JSON.parse(ok(t, fields("-F"))).data.repository.nameWithOwner).toBe("trial/sandbox");
+      const raw = gh(t, fields("-f"));
+      expect(raw.status).toBe(1);
+      expect(raw.stderr).toContain("'{owner}/{repo}'");
+    });
+
     describe("review-threads.ts under a GitHub throttle (#658)", () => {
       const throttled = "GraphQL: API rate limit already exceeded for user ID 21047325";
 
@@ -771,18 +838,19 @@ describe("fake gh", () => {
         const t = trial();
         push(t);
         ok(t, ["pr", "create", "--title", "x"]);
-        // No --repo, so the `repo view` lookup is the call that is throttled.
         const result = reviewThreads(t, ["1"], {
-          FAKE_GH_FAIL: `repo view:1:${throttled}`,
+          FAKE_GH_FAIL: `api graphql:1:${throttled}`,
           RALPH_FRONTIER_RATE_LIMIT_BUDGET_SECONDS: "3",
           RALPH_FRONTIER_RATE_LIMIT_BASE_SECONDS: "1",
         });
         expect(result.stderr).toBe("");
         expect(result.status).toBe(0);
         expect(result.stdout).toContain("PR #1: no open review threads");
+        // The one failure was spent, so the answer came from a second call.
+        expect(readFileSync(`${t.state}.fail-count`, "utf8").trim()).toBe("1");
       });
 
-      it("waits out a throttle on the thread page too, with --repo skipping the lookup", () => {
+      it("waits out a throttle with --repo too", () => {
         const t = trial();
         push(t);
         ok(t, ["pr", "create", "--title", "x"]);
@@ -793,6 +861,7 @@ describe("fake gh", () => {
         });
         expect(result.stderr).toBe("");
         expect(result.status).toBe(0);
+        expect(readFileSync(`${t.state}.fail-count`, "utf8").trim()).toBe("1");
       });
 
       it("exits 75 when the throttle outlasts its budget, naming the rate limit", () => {
@@ -807,6 +876,79 @@ describe("fake gh", () => {
         expect(result.stdout).toBe("");
         expect(result.stderr).toContain("rate limit");
         expect(result.stderr).toMatch(/retry later \(in ~\d+s\)/);
+      });
+
+      it("names the spent hourly quota and its UTC reset, read from the headers (#939)", () => {
+        const t = trial();
+        push(t);
+        ok(t, ["pr", "create", "--title", "x"]);
+        const result = reviewThreads(t, ["1"], {
+          FAKE_GH_FAIL: `api graphql:always:${throttled}`,
+          FAKE_GH_FAIL_RESPONSE: refusal(["X-Ratelimit-Remaining: 0", "X-Ratelimit-Reset: 4102444800"]),
+        });
+        expect(result.status).toBe(75);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toContain("hourly quota is spent");
+        expect(result.stderr).toContain("resets at 2100-01-01T00:00:00Z");
+        expect(result.stderr).toContain(throttled);
+        // The response is evidence, not a reason: it stays out of the message.
+        expect(result.stderr).not.toContain("HTTP/2.0");
+      });
+
+      it("exits 75 without a reset time when the headers give no usable one", () => {
+        const t = trial();
+        push(t);
+        ok(t, ["pr", "create", "--title", "x"]);
+        const spent = "X-Ratelimit-Remaining: 0";
+        const cases: [name: string, response: string, quota: boolean][] = [
+          ["no headers", "", false],
+          ["missing reset", refusal([spent]), true],
+          ["malformed reset", refusal([spent, "X-Ratelimit-Reset: soon"]), true],
+          ["out-of-range reset", refusal([spent, "X-Ratelimit-Reset: 99999999999999999"]), true],
+          // GitHub's own Retry-After is the answer then, not the quota.
+          ["retry-after", refusal([spent, "X-Ratelimit-Reset: 4102444800", "Retry-After: 120"]), false],
+        ];
+        for (const [name, response, quota] of cases) {
+          const result = reviewThreads(t, ["1"], {
+            FAKE_GH_FAIL: `api graphql:always:${throttled}`,
+            FAKE_GH_FAIL_RESPONSE: response,
+            RALPH_FRONTIER_RATE_LIMIT_BUDGET_SECONDS: "0",
+          });
+          expect(result.status, name).toBe(75);
+          expect(result.stderr, name).not.toContain("resets at");
+          expect(result.stderr, name).not.toMatch(/\d{4}-\d\d-\d\dT/);
+          expect(result.stderr.includes("hourly quota is spent"), name).toBe(quota);
+        }
+      });
+
+      it("does not explain a later refusal with an earlier one's reset", () => {
+        const t = trial();
+        push(t);
+        ok(t, ["pr", "create", "--title", "x"]);
+        const calls = join(t.root, "calls");
+        // The first refusal is a spent quota, the second carries no headers.
+        shimGh(t, `[ -e "${calls}" ] && unset FAKE_GH_FAIL_RESPONSE\necho x >> "${calls}"\nexec "$REAL_FAKE" "$@"`);
+        const result = reviewThreads(t, ["1"], {
+          FAKE_GH_FAIL: `api graphql:always:${throttled}`,
+          // Already past, so the first wait is only the jitter and fits the budget.
+          FAKE_GH_FAIL_RESPONSE: refusal(["X-Ratelimit-Remaining: 0", "X-Ratelimit-Reset: 1700000000"]),
+          RALPH_FRONTIER_RATE_LIMIT_BUDGET_SECONDS: "1",
+          RALPH_FRONTIER_RATE_LIMIT_BASE_SECONDS: "1",
+        });
+        expect(result.status).toBe(75);
+        expect(lines(calls).length).toBeGreaterThanOrEqual(2);
+        expect(result.stderr).not.toContain("quota is spent");
+        expect(result.stderr).not.toContain("resets at");
+      });
+
+      it("reads a failed answer whose comments mention a rate limit as unreadable, not throttled", () => {
+        const t = trial();
+        const answer = join(t.root, "partial.txt");
+        writeFileSync(answer, 'HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: 4000\r\n\r\n{"data":{"body":"API rate limit exceeded is not handled"}}');
+        shimGh(t, `cat "${answer}"\necho "GraphQL: Something went wrong" >&2\nexit 1`);
+        const result = reviewThreads(t, ["1"], { RALPH_FRONTIER_RATE_LIMIT_BUDGET_SECONDS: "0" });
+        expect(result.status).toBe(5);
+        expect(result.stderr).toContain("Something went wrong");
       });
 
       it("caps its wait below the model's Bash timeout, whatever the frontier budget says", () => {
@@ -870,6 +1012,19 @@ describe("fake gh", () => {
       }
       // A REST endpoint under `api` is not the one named.
       expect(ok(t, ["api", "repos/trial/sandbox/issues/1/comments"]).trim()).toBe("[]");
+    });
+
+    it("prints FAKE_GH_FAIL_RESPONSE only for a failed call that asked for --include", () => {
+      const t = trial();
+      push(t);
+      ok(t, ["pr", "create", "--title", "x"]);
+      const response = refusal(["X-Ratelimit-Remaining: 0"]);
+      const endpoint = "repos/trial/sandbox/issues/1/comments";
+      t.env.FAKE_GH_FAIL_RESPONSE = response;
+      expect(ok(t, ["api", "--include", endpoint])).toContain("HTTP/2.0 200 OK");
+      t.env.FAKE_GH_FAIL = `api ${endpoint}:always:${throttled}`;
+      expect(gh(t, ["api", "--include", endpoint])).toEqual({ status: 1, stdout: response, stderr: `${throttled}\n` });
+      expect(gh(t, ["api", endpoint])).toEqual({ status: 1, stdout: "", stderr: `${throttled}\n` });
     });
 
     it("refuses a malformed FAKE_GH_FAIL", () => {

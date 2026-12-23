@@ -106,6 +106,13 @@ describe("parsePage", () => {
     expect(read.threads[0]).toMatchObject({ line: 4, comments: 2, first: { author: CODEX }, latest: { author: SELF } });
   });
 
+  it("reads the repository's name, and says null when the answer has none", () => {
+    const answer = JSON.parse(page([])) as { data: { repository: Record<string, unknown> } };
+    expect(parsePage(JSON.stringify(answer)).repo).toBeNull();
+    answer.data.repository.nameWithOwner = "o/n";
+    expect(parsePage(JSON.stringify(answer)).repo).toBe("o/n");
+  });
+
   it("refuses an answer with no threads in it rather than reading it as none", () => {
     expect(() => parsePage(JSON.stringify({ data: { viewer: { login: SELF }, repository: { pullRequest: null } } }))).toThrow(
       /reviewThreads/,

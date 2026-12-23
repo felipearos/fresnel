@@ -24,7 +24,9 @@
  *   [FAKE_GH_ORIGIN=<bare repo dir>] [FAKE_GH_CHECKS_CMD=<sh command>]
  *   [FAKE_GH_FINDINGS_CMD=<sh command>] [FAKE_GH_HOOKS_SYNC=1]
  *   [FAKE_GH_REVIEW_ROUNDS=<n>] [FAKE_GH_REVIEWER=login]
- *   [FAKE_GH_FAIL=<subcommand>:<times>:<stderr>] fake-gh/gh <args...>
+ *   [FAKE_GH_FAIL=<subcommand>:<times>:<stderr>]
+ *   [FAKE_GH_FAIL_RESPONSE=<status line, headers, blank line, body>]
+ *   fake-gh/gh <args...>
  *
  * Each new head of a PR's branch runs the two optional hook commands once:
  * one prints the head's checks, the other review findings. They run in a
@@ -58,6 +60,11 @@
  * nothing, so a test can switch the setting off without unsetting it. A
  * malformed value is refused, as a bad FAKE_GH_ORIGIN is: a trial that
  * silently never failed would test nothing.
+ *
+ * FAKE_GH_FAIL_RESPONSE is the HTTP response behind that failure, headers and
+ * all (`x-ratelimit-remaining: 0`, #939). A call FAKE_GH_FAIL fails prints it
+ * verbatim to stdout beside the stderr, but only when the call asked for
+ * `--include`, as the real gh shows headers to nobody else. Alone it does nothing.
  *
  * A head is noticed when a gh call reads its PR, so two pushes between reads
  * run the hooks only for the latter. That is CI-like: the latest head is the
@@ -1515,10 +1522,18 @@ interface ApiRequest {
   method: "GET" | "POST";
   fields: Map<string, unknown>;
   paginate: boolean;
+  /** `--include`: print the response's status line and headers before the body. */
+  include: boolean;
   jq: string | undefined;
 }
 
-/** A `key=value` field; `-F` types it like gh: integers, booleans, null and `@file`. */
+/** gh's `{owner}` and `{repo}`, which it fills from the checkout's repository. */
+function fillPlaceholders(ctx: Context, text: string): string {
+  const [owner, name] = ctx.repo.split("/");
+  return text.replaceAll("{owner}", owner ?? "").replaceAll("{repo}", name ?? "");
+}
+
+/** A `key=value` field; `-F` types it like gh: integers, booleans, null, `@file` and placeholders. */
 function apiField(ctx: Context, raw: string, typed: boolean): [string, unknown] {
   const eq = raw.indexOf("=");
   if (eq <= 0) throw new Refusal(`field "${raw}" requires a value separated by an '=' sign`);
@@ -1532,7 +1547,7 @@ function apiField(ctx: Context, raw: string, typed: boolean): [string, unknown] 
   if (/^-?\d+$/.test(value)) return [key, Number(value)];
   if (value === "true" || value === "false") return [key, value === "true"];
   if (value === "null") return [key, null];
-  return [key, value];
+  return [key, fillPlaceholders(ctx, value)];
 }
 
 function parseApi(ctx: Context, args: string[]): ApiRequest {
@@ -1540,6 +1555,7 @@ function parseApi(ctx: Context, args: string[]): ApiRequest {
   const fields = new Map<string, unknown>();
   let method: string | undefined;
   let paginate = false;
+  let include = false;
   let jq: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? "";
@@ -1558,6 +1574,10 @@ function parseApi(ctx: Context, args: string[]): ApiRequest {
       paginate = true;
       continue;
     }
+    if ((key === "--include" || key === "-i") && inline === undefined) {
+      include = true;
+      continue;
+    }
     const value = inline ?? args[++i];
     if (value === undefined) throw new Refusal(`flag needs an argument: ${key}`);
     if (key === "-f" || key === "--raw-field" || key === "-F" || key === "--field") {
@@ -1570,11 +1590,10 @@ function parseApi(ctx: Context, args: string[]): ApiRequest {
   if (positional.length !== 1) throw unsupported(ctx);
   // Any other method would pretend to have patched or deleted something.
   if (method !== undefined && method !== "GET" && method !== "POST") throw unsupported(ctx);
-  const [owner, name] = ctx.repo.split("/");
-  const endpoint = (positional[0] as string).replace(/^\//, "").replaceAll("{owner}", owner ?? "").replaceAll("{repo}", name ?? "");
+  const endpoint = fillPlaceholders(ctx, (positional[0] as string).replace(/^\//, ""));
   // gh's rule: fields without an explicit method make it a POST.
   const resolved = endpoint === "graphql" ? "POST" : ((method ?? (fields.size > 0 ? "POST" : "GET")) as "GET" | "POST");
-  return { endpoint, method: resolved, fields, paginate, jq };
+  return { endpoint, method: resolved, fields, paginate, include, jq };
 }
 
 const THREADS_PAGE = 100;
@@ -1644,6 +1663,7 @@ function apiGraphql(ctx: Context, req: ApiRequest): void {
       data: {
         viewer,
         repository: {
+          nameWithOwner: ctx.repo,
           pullRequest: {
             reviewThreads: {
               pageInfo: { hasNextPage: end < threads.length, endCursor: end > offset ? encodeCursor(end) : null },
@@ -1732,8 +1752,32 @@ function apiIssueComments(ctx: Context, req: ApiRequest, repo: string, number: n
   emitJson(ctx, rest(created), req.jq);
 }
 
+/** What `--include` prints before the body, in gh's shape; the caller's newline ends the blank line. */
+function responseHead(req: ApiRequest): string {
+  const created = req.method === "POST" && req.endpoint !== "graphql";
+  return [
+    `HTTP/2.0 ${created ? "201 Created" : "200 OK"}`,
+    "Content-Type: application/json; charset=utf-8",
+    "X-Ratelimit-Limit: 5000",
+    "X-Ratelimit-Remaining: 4999",
+    `X-Ratelimit-Reset: ${Math.floor(Date.now() / 1000) + 3600}`,
+    "\r",
+  ].join("\r\n");
+}
+
 function api(ctx: Context, args: string[]): void {
   const req = parseApi(ctx, args);
+  try {
+    apiRoute(ctx, req);
+  } catch (error) {
+    // A GraphQL miss is still a 200 with a body, so real gh shows its headers too.
+    if (req.include && ctx.out.length > 0) ctx.out.unshift(responseHead(req));
+    throw error;
+  }
+  if (req.include) ctx.out.unshift(responseHead(req));
+}
+
+function apiRoute(ctx: Context, req: ApiRequest): void {
   if (req.endpoint === "graphql") {
     apiGraphql(ctx, req);
     return;
@@ -1766,18 +1810,18 @@ function failSetting(env: NodeJS.ProcessEnv): FailSetting | null {
   return { group: match[1] as string, sub: match[2] as string, times, stderr: match[4] as string };
 }
 
-/** Whether this call is the subcommand FAKE_GH_FAIL names. */
-function failMatches(ctx: Context, fail: FailSetting, argv: string[]): boolean {
-  if (argv[0] !== fail.group) return false;
-  if (fail.group !== "api") return argv[1] === fail.sub;
-  let endpoint: string;
+/** Whether this call is the subcommand FAKE_GH_FAIL names, and asked for headers; null when it is another. */
+function failMatches(ctx: Context, fail: FailSetting, argv: string[]): { include: boolean } | null {
+  if (argv[0] !== fail.group) return null;
+  if (fail.group !== "api") return argv[1] === fail.sub ? { include: false } : null;
+  let req: ApiRequest;
   try {
-    endpoint = parseApi(ctx, argv.slice(1)).endpoint;
+    req = parseApi(ctx, argv.slice(1));
   } catch {
     // A call the fake would refuse anyway is not the one being failed.
-    return false;
+    return null;
   }
-  return endpoint === fail.sub.replace(/^\//, "");
+  return req.endpoint === fail.sub.replace(/^\//, "") ? { include: req.include } : null;
 }
 
 /**
@@ -1857,7 +1901,9 @@ export function main(argv: string[], env: NodeJS.ProcessEnv = process.env, cwd: 
     if (statePath === undefined || statePath === "") throw new Refusal("FAKE_GH_STATE is not set: it names the trial's state file");
     ctx.statePath = resolve(cwd, statePath);
     const fail = failSetting(env);
-    if (fail !== null && failMatches(ctx, fail, argv) && failThisCall(ctx, fail)) {
+    const failing = fail === null ? null : failMatches(ctx, fail, argv);
+    if (fail !== null && failing !== null && failThisCall(ctx, fail)) {
+      if (failing.include) process.stdout.write(env.FAKE_GH_FAIL_RESPONSE ?? "");
       process.stderr.write(`${fail.stderr}\n`);
       return 1;
     }
