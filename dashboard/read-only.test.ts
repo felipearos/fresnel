@@ -290,9 +290,10 @@ const ALLOWED: Record<string, string[]> = {
   // given, the remote dashboard's static output; the server only ever calls
   // the in-memory `buildShell`. Vite builds it with the config next door.
   "build.ts": ["node:fs/promises", "node:path", "vite", "./app-install", "./vite-config"],
-  // The installed app's manifest, icons and head tags (#857): it reads the
-  // committed icons, and names Vite for its types only.
-  "app-install.ts": ["node:fs/promises", "node:url", "vite"],
+  // The installed app's manifest, icons and head tags (#857), and its service
+  // worker (#858): it reads the committed icons and the worker's source, hashes
+  // the build for its id, and loads Vite only inside a build.
+  "app-install.ts": ["node:crypto", "node:fs/promises", "node:url", "vite"],
   // Response compression (#69): node's zlib and nothing else, no loop state.
   "compression.ts": ["node:util", "node:zlib"],
   // That Vite config: the UI root, its plugins and the `@/` alias, nothing of ralph's.

@@ -1,11 +1,12 @@
 /**
- * What makes the dashboard installable as an app: the web manifest, its icons
- * and the head tags that point at them, added to the shell's build by the
- * Vite plugin below.
+ * What makes the dashboard installable as an app: the web manifest, its icons,
+ * the head tags that point at them and the service worker, added to the
+ * shell's build by the Vite plugin below.
  *
- * Only Vite's types are imported: `server.ts` imports `build.ts`, which reads
- * the file list from here and must load without Vite.
+ * Only Vite's types are imported at the top: `server.ts` imports `build.ts`,
+ * which reads the file list from here and must load without Vite.
  */
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
@@ -53,13 +54,19 @@ const FILES: Record<string, () => string | Promise<Uint8Array>> = {
   "favicon.svg": fromDisk("./site/public/favicon.svg"),
 };
 
-/** The names in {@link FILES}: not content-hashed, so never cached as immutable. */
-export const FIXED_NAME_FILES: readonly string[] = Object.keys(FILES);
+/**
+ * The service worker's name. Fixed, as the browser asks for the same address
+ * to find out whether there is a newer one.
+ */
+const WORKER_FILE = "sw.js";
+
+/** The names in {@link FILES}, and the worker's: not content-hashed, so never cached as immutable. */
+export const FIXED_NAME_FILES: readonly string[] = [...Object.keys(FILES), WORKER_FILE];
 
 /**
- * Flags the document as one that can be installed. Nothing reads it yet: it is
- * for the service worker (#858), which only a flagged page may register. The
- * intake build and the demo have no flag.
+ * Flags the document as one that can be installed: the page registers the
+ * service worker (#858) only when this is there. The intake build and the demo
+ * have no flag.
  */
 export const INSTALLABLE_META = '<meta name="ralph-installable" content="1">';
 
@@ -75,14 +82,58 @@ const HEAD_TAGS = [
   INSTALLABLE_META,
 ].join("\n    ");
 
-/** Adds the files and the head tags to a build. */
+/** `worker.ts` as the plain script a browser runs, still without its `BUILD_ID`. */
+async function compileWorker(): Promise<string> {
+  const path = fileURLToPath(new URL("./app-worker/worker.ts", import.meta.url));
+  // Imported here for the reason at the top: only a build may load Vite.
+  const { transformWithOxc } = await import("vite");
+  return (await transformWithOxc(await readFile(path, "utf8"), path, { sourcemap: false })).code;
+}
+
+/**
+ * One id for a whole build: a hash of every file's name and bytes, so the same
+ * source always gives the same id and any changed file another one.
+ */
+function buildId(files: ReadonlyMap<string, string | Uint8Array>): string {
+  const hash = createHash("sha256");
+  for (const name of [...files.keys()].sort()) {
+    const body = Buffer.from(files.get(name) ?? "");
+    // The lengths keep one file's end from reading as the next one's start.
+    hash.update(`${Buffer.byteLength(name)}:${name}:${body.length}:`).update(body);
+  }
+  return hash.digest("hex").slice(0, 16);
+}
+
+/** Adds the files, the head tags and the service worker to a build. */
 export function appInstall(): Plugin {
   return {
     name: "ralph-app-install",
     // Emitted, not put in a `public` folder: Vite copies that folder to disk
     // itself, and the shell's build writes nothing (`write: false`).
-    async generateBundle() {
-      for (const [fileName, read] of Object.entries(FILES)) this.emitFile({ type: "asset", fileName, source: await read() });
+    generateBundle: {
+      // After Vite's own hook, which is what puts `index.html` in the bundle.
+      order: "post",
+      async handler(_options, bundle) {
+        const document = bundle["index.html"];
+        if (document?.type !== "asset") throw new Error("dashboard shell build has no index.html to put the build id in");
+        const files = new Map(Object.values(bundle).map((file) => [file.fileName, file.type === "chunk" ? file.code : file.source]));
+        for (const [fileName, read] of Object.entries(FILES)) {
+          const source = await read();
+          this.emitFile({ type: "asset", fileName, source });
+          // Added by hand: a file emitted in this hook is not in `bundle` yet.
+          files.set(fileName, source);
+        }
+        const worker = await compileWorker();
+        files.set(WORKER_FILE, worker);
+
+        // The id is of the document and the worker as they are before they
+        // carry it: neither can hold a hash of itself.
+        const id = buildId(files);
+        const html = typeof document.source === "string" ? document.source : new TextDecoder().decode(document.source);
+        if (!html.includes("</head>")) throw new Error("dashboard shell has no </head> to add the build id to");
+        document.source = html.replace("</head>", `  <meta name="ralph-build" content="${id}">\n  </head>`);
+        this.emitFile({ type: "asset", fileName: WORKER_FILE, source: `const BUILD_ID = ${JSON.stringify(id)};\n${worker}` });
+      },
     },
     transformIndexHtml: {
       // After Vite has handled the document's own links, so it does not try to

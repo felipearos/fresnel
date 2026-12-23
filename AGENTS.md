@@ -15,7 +15,7 @@ and commit messages refer to the private repository this public one replaced on
 | Purpose | Command | Notes |
 | --- | --- | --- |
 | Install | `bun install --frozen-lockfile` | Bun >= 1.4 |
-| Typecheck | `bun run typecheck` | root `tsconfig.json` plus `dashboard/ui` and `dashboard/site`, at once and incrementally (`ci/typecheck.sh`) |
+| Typecheck | `bun run typecheck` | root `tsconfig.json` plus `dashboard/ui`, `dashboard/site` and `dashboard/app-worker`, at once and incrementally (`ci/typecheck.sh`) |
 | Lint | `bun run lint` | oxlint; a warning fails it (`--deny-warnings`) |
 | Tests | `bun run test` | vitest, ~200 files, ~2.5 min on an idle host |
 | One suite | `bun x vitest run <file>.test.ts` | |

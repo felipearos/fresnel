@@ -12,5 +12,5 @@
     "types": ["bun", "node"]
   },
   "include": ["**/*.ts"],
-  "exclude": ["node_modules", "journal", "logs"]
+  "exclude": ["node_modules", "journal", "logs", "dashboard/app-worker"]
 }

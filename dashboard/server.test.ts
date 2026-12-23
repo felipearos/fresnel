@@ -108,6 +108,11 @@ async function expectInstallable(base: string, html: string): Promise<void> {
   expect(answer.status).toBe(200);
   expect(answer.headers.get("content-type")).toBe("application/manifest+json");
   expect(answer.headers.get("cache-control")).toBe("no-cache");
+  // The service worker (#858): a cached one would hide a newer build for good.
+  const worker = await fetch(`${base}/sw.js`);
+  expect(worker.status).toBe(200);
+  expect(worker.headers.get("content-type")).toMatch(/^text\/javascript/);
+  expect(worker.headers.get("cache-control")).toBe("no-cache");
   const manifest = (await answer.json()) as { icons: { src: string; sizes: string; type: string; purpose: string }[] };
   expect(manifest).toMatchObject({
     name: "Fresnel",

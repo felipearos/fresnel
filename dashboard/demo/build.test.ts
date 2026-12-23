@@ -52,7 +52,9 @@ describe("bun dashboard/demo/build.ts", () => {
     const html = readFileSync(join(out, "index.html"), "utf8");
     expect(html).not.toContain('rel="manifest"');
     expect(html).not.toContain("ralph-installable");
+    expect(html).not.toContain("ralph-build");
     expect(existsSync(join(out, "manifest.webmanifest"))).toBe(false);
+    expect(existsSync(join(out, "sw.js"))).toBe(false);
   });
 
   it("bundles the router and the shell's styles", () => {

@@ -71,7 +71,7 @@ function bytes(source: string | Uint8Array): Uint8Array<ArrayBuffer> {
  */
 let building: Promise<unknown> = Promise.resolve();
 
-/** Build the shell; without `installable`, it has no manifest, icons or install flag. */
+/** Build the shell; without `installable`, it has no manifest, icons, install flag or service worker. */
 export function buildShell({ installable = true }: { installable?: boolean } = {}): Promise<Shell> {
   const run = () => buildOnce(installable);
   const next = building.then(run, run);
