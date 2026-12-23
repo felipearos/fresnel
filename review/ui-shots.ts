@@ -32,7 +32,10 @@
  *       `.ralph/logs/shots/<side>/`, with a `manifest.json`. Prints, per
  *       route, the file and where the page actually landed: a route that
  *       redirected (to the login, to the home), or that shows a sign-in form,
- *       is not a picture of the route.
+ *       is not a picture of the route. Each page is given time to draw and to
+ *       lose its loading skeletons, before the steps and again before the shot;
+ *       one that is still loading is photographed as it stands, and its line
+ *       says so.
  *
  *       A route may carry steps run before its shot, `|`-separated, for a
  *       state no URL reaches — a dialog, a picked date, a toast:
@@ -379,6 +382,41 @@ export async function runStep(page: PageLike, step: Step): Promise<string | null
   }
 }
 
+/**
+ * `networkidle` is half a second of quiet, which a page can reach before its
+ * script has drawn anything, or between two requests. Vite starts cold on each
+ * capture (its cache is left out of the checkout), so a first page can take
+ * many seconds to compile on a loaded host.
+ */
+const DRAWN_TIMEOUT_MS = 30_000;
+
+/**
+ * Waits until the page has drawn: text in its `#root`, when it has one, and no
+ * visible skeleton anywhere (a dialog's portal sits outside `#root`). False
+ * when it had not within the limit; never throws.
+ */
+async function waitUntilDrawn(page: PageLike, timeoutMs: number): Promise<boolean> {
+  try {
+    await page.waitForFunction(
+      () => {
+        const root = document.getElementById("root");
+        if (root !== null && root.innerText.trim() === "") return false;
+        return ![...document.querySelectorAll('[data-slot="skeleton"]')].some((skeleton) => {
+          const { width, height } = skeleton.getBoundingClientRect();
+          // Opacity is left out on purpose: a skeleton pulses, and is still there at 0.
+          return width > 0 && height > 0 && skeleton.checkVisibility({ visibilityProperty: true });
+        });
+      },
+      undefined,
+      // Playwright reads a timeout of 0 as "no limit".
+      { timeout: Math.max(1, timeoutMs), polling: 100 },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface CaptureOptions {
   root: string;
   side: Side;
@@ -389,6 +427,8 @@ export interface CaptureOptions {
   chromium: string;
   /** How long the app may take to come up. */
   serveTimeoutMs?: number;
+  /** How long each wait for a page to draw may take (`DRAWN_TIMEOUT_MS`). */
+  drawnTimeoutMs?: number;
   log?: (line: string) => void;
 }
 
@@ -510,6 +550,7 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
     });
     page.on("pageerror", (error) => errors.push(error.message.slice(0, 300)));
 
+    const drawnTimeoutMs = options.drawnTimeoutMs ?? DRAWN_TIMEOUT_MS;
     const shots: Shot[] = [];
     for (const [index, { spec, parsed }] of routes.entries()) {
       if (!parsed.ok) continue;
@@ -519,6 +560,8 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
       // Realtime sockets do not hold `networkidle`; a page that keeps polling
       // past the bound is photographed as it stands.
       await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
+      // Not reported here: only what the shot shows matters, and that is asked again below.
+      await waitUntilDrawn(page, drawnTimeoutMs);
       for (const name of options.config.dismiss) {
         const button = page.getByRole("button", { name, exact: true }).first();
         if (await button.isVisible().catch(() => false)) {
@@ -531,6 +574,8 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
         const failed = await runStep(page, step);
         if (failed) stepErrors.push(`step ${number + 1} ${failed}`);
       }
+      // Before the fonts: what a step brought up may ask for its own.
+      const drawn = await waitUntilDrawn(page, drawnTimeoutMs);
       await page.evaluate(() => document.fonts.ready.then(() => undefined)).catch(() => {});
       // A login page that keeps the route's URL is still a login page.
       const signIn = await page.locator('input[type="password"]').first().isVisible().catch(() => false);
@@ -542,9 +587,10 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
       shots.push({ route: spec, file, landed, ...(signIn ? { signIn } : {}), ...(stepErrors.length > 0 ? { stepErrors } : {}), consoleErrors: [...errors] });
       const where = landed === path.split(/[?#]/)[0] ? "" : ` — REDIRECTED to ${landed}, so this is not a picture of ${path}`;
       const wall = signIn ? " — SHOWS A SIGN-IN FORM: the session did not hold, so this is not a picture of the route" : "";
+      const loading = drawn ? "" : ` — STILL LOADING: the page was empty or showed a skeleton after ${drawnTimeoutMs / 1_000}s, so this may not be the finished page`;
       const failedSteps = stepErrors.length > 0 ? ` — ${stepErrors.join("; ")}` : "";
       const noise = errors.length > 0 ? ` — ${errors.length} console error(s), first: ${errors[0]}` : "";
-      log(`${options.side} ${spec} → ${relative(options.root, join(outDir, file))}${where}${wall}${failedSteps}${noise}`);
+      log(`${options.side} ${spec} → ${relative(options.root, join(outDir, file))}${where}${wall}${loading}${failedSteps}${noise}`);
     }
     const manifest: Manifest = {
       side: options.side,

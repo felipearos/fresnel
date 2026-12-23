@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * Before-and-after screenshots (`review/ui-shots.ts`): the pieces a PR body is built
- * from, the sign-in, the publish through a fake `gh`, and one real capture —
+ * from, the sign-in, the publish through a fake `gh`, and real captures —
  * a throwaway git repository served by bun and photographed by chromium on
  * both sides of a change.
  */
@@ -288,6 +288,40 @@ const git = (cwd: string, ...args: string[]) => {
   return result.stdout.trim();
 };
 
+/** What a loading page ends as: one solid colour a PNG can be asked for, under skeletons nobody sees. */
+const CONTENT_RGB = [0, 128, 64];
+const CONTENT = `<div id="content" style="position: fixed; inset: 0; background: rgb(${CONTENT_RGB.join(", ")})">Listo</div>
+<div data-slot="skeleton" style="display: none; width: 50px; height: 50px"></div>
+<div data-slot="skeleton" style="visibility: hidden; width: 50px; height: 50px"></div>
+<div data-slot="skeleton" style="width: 0; height: 0"></div>`;
+// At opacity 0, the bottom of a skeleton's pulse: still a page that is loading.
+const SKELETON = '<div data-slot="skeleton" style="width: 200px; height: 20px; opacity: 0"></div>';
+const loadingPage = (body: string, script = "") =>
+  `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">${body}<script>
+const put = (id, html) => { document.getElementById(id).innerHTML = html; };
+const content = ${JSON.stringify(CONTENT)};
+const skeleton = ${JSON.stringify(SKELETON)};
+${script}
+</script>`;
+
+/** Pages that are still loading once the network has gone quiet (500 ms). */
+const LOADING_PAGES: Record<string, string> = {
+  "/slow": loadingPage(
+    '<div id="root"></div>',
+    `setTimeout(() => put("root", "Tareas" + skeleton), 1000);
+setTimeout(() => put("root", content), 2000);`,
+  ),
+  // The dialog is a portal: its skeleton is outside `#root`.
+  "/dialog": loadingPage(
+    '<div id="root"><button onclick="open_()">Abrir</button></div><div id="portal"></div>',
+    `function open_() {
+  put("portal", skeleton);
+  setTimeout(() => put("portal", content), 2000);
+}`,
+  ),
+  "/stuck": loadingPage(`<div id="root">Tareas</div>${SKELETON}`),
+};
+
 /** A repository whose base says "Antes" and whose head says "Después", with a remote to diff against. */
 function appRepo(): string {
   const dir = scratchDir("ralph-shots-app-");
@@ -301,14 +335,17 @@ function appRepo(): string {
   writeFileSync(
     join(root, "server.ts"),
     `const page = await Bun.file("index.html").text();
+const loading = await Bun.file("loading-pages.json").json();
 Bun.serve({ hostname: "127.0.0.1", port: Number(process.argv[2]), fetch(request) {
   const path = new URL(request.url).pathname;
   if (path === "/old") return Response.redirect("/", 302);
   if (path === "/wall") return new Response('<form><input type="password" aria-label="Clave"></form>', { headers: { "content-type": "text/html" } });
+  if (path in loading) return new Response(loading[path], { headers: { "content-type": "text/html" } });
   return new Response(page.replace("PATH", path), { headers: { "content-type": "text/html" } });
 } });
 `,
   );
+  writeFileSync(join(root, "loading-pages.json"), JSON.stringify(LOADING_PAGES));
   const head = '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><div id="inset" style="padding-top: env(safe-area-inset-top, 0px)"></div>';
   writeFileSync(join(root, "index.html"), `${head}<h1>Antes PATH</h1>`);
   git(root, "add", ".");
@@ -332,6 +369,34 @@ const CONFIG: ScreenshotsConfig = {
   dismiss: ["Más tarde"],
   locale: "en",
 };
+
+/** The colour in the middle of each PNG, decoded by the browser that took it. */
+async function middlePixels(files: string[]): Promise<number[][]> {
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ executablePath: CHROMIUM! });
+  try {
+    const page = await browser.newPage();
+    const pixels: number[][] = [];
+    for (const file of files) {
+      pixels.push(
+        await page.evaluate(async (base64) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${base64}`;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const context = canvas.getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          return [...context.getImageData(image.width >> 1, image.height >> 1, 1, 1).data].slice(0, 3);
+        }, readFileSync(file).toString("base64")),
+      );
+    }
+    return pixels;
+  } finally {
+    await browser.close();
+  }
+}
 
 describe.skipIf(CHROMIUM === null)("a capture", () => {
   it("photographs the base and the head in throwaway worktrees, and reports a redirect", async () => {
@@ -381,6 +446,55 @@ describe.skipIf(CHROMIUM === null)("a capture", () => {
     expect(git(root, "worktree", "list").split("\n")).toHaveLength(1);
     const cache = join(root, "..", "cache", "ralph", "shots");
     expect(existsSync(cache) ? readdirSync(cache) : []).toEqual([]);
+  });
+
+  it("waits for a page to draw, before its steps and before its shot", async () => {
+    const root = appRepo();
+    process.env.XDG_CACHE_HOME = join(root, "..", "cache");
+    const lines: string[] = [];
+    const result = await capture({
+      root,
+      side: "after",
+      routes: ["/slow", "/slow|eval:if (!document.getElementById('content')) throw new Error('not drawn')", "/dialog|click:Abrir"],
+      config: CONFIG,
+      baseBranch: "main",
+      credential: {},
+      chromium: CHROMIUM!,
+      log: (line) => lines.push(line),
+    });
+    expect(result.ok ? "ok" : result.error).toBe("ok");
+    if (!result.ok) return;
+    for (const shot of result.manifest.shots) expect(shot).not.toHaveProperty("stepErrors");
+    expect(lines).toHaveLength(3);
+    expect(lines.join("\n")).not.toContain("STILL LOADING");
+    const files = result.manifest.shots.map((shot) => join(root, SHOTS_RELATIVE_DIR, "after", shot.file));
+    expect(await middlePixels(files)).toEqual([CONTENT_RGB, CONTENT_RGB, CONTENT_RGB]);
+  });
+
+  it("photographs a page that never finishes loading, and says so", async () => {
+    const root = appRepo();
+    process.env.XDG_CACHE_HOME = join(root, "..", "cache");
+    const lines: string[] = [];
+    const result = await capture({
+      root,
+      side: "after",
+      // The second runs out of the first wait only: its own step ends the loading.
+      routes: ["/stuck", `/stuck|eval:document.querySelector('[data-slot="skeleton"]').remove()`],
+      config: CONFIG,
+      baseBranch: "main",
+      credential: {},
+      chromium: CHROMIUM!,
+      // Room for a loaded host to answer the wait that must succeed.
+      drawnTimeoutMs: 2_000,
+      log: (line) => lines.push(line),
+    });
+    expect(result.ok ? "ok" : result.error).toBe("ok");
+    if (!result.ok) return;
+    const png = readFileSync(join(root, SHOTS_RELATIVE_DIR, "after", result.manifest.shots[0]!.file));
+    expect(png.subarray(1, 4).toString()).toBe("PNG");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain(" — STILL LOADING: the page was empty or showed a skeleton after 2s");
+    expect(lines[1]).not.toContain("STILL LOADING");
   });
 
   it("says so when the app never comes up, and still cleans up", async () => {

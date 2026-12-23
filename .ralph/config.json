@@ -15,6 +15,12 @@
     "test"
   ],
   "mergeMethod": "mergify",
+  "screenshots": {
+    "viewport": "phone",
+    "serve": "RALPH_DEMO_HOST=127.0.0.1 RALPH_DEMO_PORT={port} bun dashboard/demo/serve.ts",
+    "login": "none",
+    "locale": "en"
+  },
   "gates": {
     "test": "bun run test",
     "typecheck": "bun run typecheck",
