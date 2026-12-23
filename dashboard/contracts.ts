@@ -2986,7 +2986,7 @@ export type ConnectorRemoveResult = { removed: boolean } | { ok: false; message:
  * How one channel took an alert. `delivered` — it said it had it;
  * `failed` — it answered, and did not deliver it (`why` says why);
  * `skipped` — it was never asked (a plugin being backed off from, one not
- * installed); `unconfirmed` — no answer was recorded, so nobody can say it
+ * installed), or it had nobody to send it to (no push device wants it); `unconfirmed` — no answer was recorded, so nobody can say it
  * arrived.
  */
 export type DeliveryState = "delivered" | "failed" | "skipped" | "unconfirmed";

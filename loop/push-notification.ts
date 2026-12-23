@@ -220,6 +220,8 @@ export type FeedLine =
       ran?: boolean;
       /** Why it did not arrive, redacted; null when it did. */
       why: string | null;
+      /** For a plugin that failed at nothing and sent it to nobody: why, redacted. */
+      unsent?: string;
       /** For the ticket comment: how the comment ended. */
       outcome?: CommentFeedOutcome;
     };
@@ -820,6 +822,7 @@ export function push(root: string, input: PushInput, soleSender = false): boolea
         ok: answer.ok,
         ran: answer.ran,
         why: answer.ok ? null : clean(answer.why ?? "the plugin gave no reason"),
+        ...(answer.unsent === undefined ? {} : { unsent: clean(answer.unsent) }),
       });
     }
   }

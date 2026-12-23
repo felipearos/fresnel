@@ -71,6 +71,17 @@ describe("the notification feed", () => {
     ]);
   });
 
+  it("shows an alert no push device asked for as not sent, with the plugin's word for it, and not as failed", () => {
+    const feed = notificationFeed("ralph", {
+      feed: lines(
+        raised("r:a", "2026-09-22T10:00:00.000Z", { plugins: ["webpush"] }),
+        { version: 1, event: "delivery", id: "r:a", at: "2026-09-22T10:00:01.000Z", channel: "plugin", name: "webpush", ok: true, ran: true, why: null, unsent: "no device asked for it" },
+      ),
+      readMark: missing,
+    });
+    expect(feed.notifications[0]!.deliveries).toEqual([{ channel: "plugin", name: "webpush", state: "skipped", why: "no device asked for it", at: "2026-09-22T10:00:01.000Z" }]);
+  });
+
   it("says why a ticket comment was not posted", () => {
     const feed = notificationFeed("ralph", {
       feed: lines(

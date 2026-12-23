@@ -107,6 +107,8 @@ const deliveryKey = (id: string, channel: string, name: string): string => `${id
 /** How a plugin took an alert, from its last recorded answer. */
 function pluginDelivery(name: string, answer: Row | undefined): DeliveryView {
   if (answer === undefined) return { channel: "plugin", name, state: "unconfirmed", why: NOT_ANSWERED, at: null };
+  const unsent = answer.ok === true ? text(answer.unsent) : null;
+  if (unsent !== null) return { channel: "plugin", name, state: "skipped", why: unsent, at: text(answer.at) };
   const state = answer.ok === true ? "delivered" : answer.ran === false ? "skipped" : "failed";
   return { channel: "plugin", name, state, why: state === "delivered" ? null : (text(answer.why) ?? "the plugin gave no reason"), at: text(answer.at) };
 }

@@ -1,5 +1,5 @@
 /**
- * Send one message to every device of this host (#869), encrypted for each and
+ * Send one message to the devices of this host that want it (#869), encrypted for each and
  * signed with the host's keys (`push/store.ts`).
  *
  * A push must never hold a loop: all devices at once, one budget for the whole
@@ -103,17 +103,22 @@ function failure(status: number): string | null {
 }
 
 /**
- * Send to all devices and record what happened to each. `message` is asked per
+ * Send to the devices and record what happened to each. `message` is asked per
  * device, because the address a tap opens is on the origin the device was
- * registered from. Throws only when the devices or the signing keys cannot be read.
+ * registered from; null leaves the device out. Throws only when the devices or the signing keys cannot be read.
  */
 export async function sendToDevices(
-  message: (device: Device) => PushMessage,
+  message: (device: Device) => PushMessage | null,
   { env = process.env, fetcher = fetch, budgetMs = SEND_BUDGET_MS, now = () => new Date() }: SendDeps = {},
 ): Promise<{ sent: DeviceOutcome[]; skipped: DeviceList["malformed"] }> {
   const deadline = Date.now() + budgetMs;
   const { devices, malformed } = listDevices(env);
-  if (devices.length === 0) return { sent: [], skipped: malformed };
+  const wanted = devices.flatMap((device) => {
+    const asked = message(device);
+    return asked === null ? [] : [{ device, asked }];
+  });
+  // Before the keys are read: with nobody to send to, broken ones cost nothing.
+  if (wanted.length === 0) return { sent: [], skipped: malformed };
   const keys = vapidKeys(env);
 
   const abort = new AbortController();
@@ -126,9 +131,9 @@ export async function sendToDevices(
     }, budgetMs);
   });
 
-  const sendOne = async (device: Device): Promise<DeviceOutcome> => {
+  const sendOne = async ({ device, asked }: (typeof wanted)[number]): Promise<DeviceOutcome> => {
     const { id, name } = device;
-    const answer = await Promise.race([post(device, message(device), keys, fetcher, abort.signal), expired]);
+    const answer = await Promise.race([post(device, asked, keys, fetcher, abort.signal), expired]);
     let why = "why" in answer ? answer.why : failure(answer.status);
     const gone = "status" in answer && (answer.status === 404 || answer.status === 410);
     if (gone) {
@@ -150,7 +155,7 @@ export async function sendToDevices(
   };
 
   try {
-    return { sent: await Promise.all(devices.map(sendOne)), skipped: malformed };
+    return { sent: await Promise.all(wanted.map(sendOne)), skipped: malformed };
   } finally {
     clearTimeout(timer);
   }

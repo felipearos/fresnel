@@ -4,12 +4,12 @@
  *
  *   $XDG_CONFIG_HOME/ralph/push/   (else ~/.config/ralph/push/, mode 0700)
  *     vapid.json                   the signing keys, made when first needed
- *     devices/<id>.json            one device: its endpoint, keys, name, origin, dates
+ *     devices/<id>.json            one device: its endpoint, keys, name, origin, dates and choices
  *     results/<id>.json            what happened on its last send
  *     lock                         held for the few ms a device is changed
  *
  * A device belongs to the host and not to a project: it is one person's phone,
- * and it hears of every project. One file each, so the loops can send at the
+ * and it hears of every project unless it chose some. One file each, so the loops can send at the
  * same time with no lock; the result is a file apart, so a sender never
  * rewrites a device.
  *
@@ -26,6 +26,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { generateVAPIDKeys } from "web-push";
 
 import { readHostPlugins, setHostPlugin } from "../plugins/plugins";
+import { type Choices, changed, hostProjects, parseChange, storedChoices } from "./choices";
 
 export type Env = Record<string, string | undefined>;
 
@@ -50,6 +51,7 @@ export interface Device extends DeviceInput {
   id: string;
   addedAt: string;
   updatedAt: string;
+  choices: Choices;
 }
 
 export interface SendResult {
@@ -345,7 +347,7 @@ function readDevice(id: string, env: Env): Device | { why: string } | null {
     if (deviceId(input.endpoint) !== id) return { why: "its file holds another device's endpoint" };
     const { addedAt, updatedAt } = file.value;
     if (!isDate(addedAt) || !isDate(updatedAt)) return { why: "its file has no valid dates" };
-    return { ...input, id, addedAt, updatedAt };
+    return { ...input, id, addedAt, updatedAt, choices: storedChoices(file.value.choices) };
   } catch (error) {
     if (error instanceof PushError) return { why: error.message };
     throw error;
@@ -406,6 +408,7 @@ function switchAlerts(on: boolean, env: Env): AlertsState {
 /**
  * Add a device, or update the one with this endpoint. Either turns the alerts
  * on: the operator asked for them, and a switch that failed before is repaired.
+ * What a known device had chosen stays.
  */
 export async function registerDevice(
   value: unknown,
@@ -422,11 +425,11 @@ export async function registerDevice(
     if (created && ids.length >= MAX_DEVICES) throw new PushError(`there are already ${MAX_DEVICES} devices; remove one first`);
     const known = created ? null : readDevice(id, env);
     const at = now.toISOString();
-    const addedAt = known !== null && "addedAt" in known ? known.addedAt : at;
+    const kept = known !== null && "addedAt" in known ? { addedAt: known.addedAt, choices: known.choices } : { addedAt: at };
     ensureDir(devicesDir(env));
     // What an earlier registration of this address left is not this one's.
     if (created) rmSync(resultPath(id, env), { force: true });
-    writePrivate(devicePath(id, env), { ...input, addedAt, updatedAt: at });
+    writePrivate(devicePath(id, env), { ...input, ...kept, updatedAt: at });
     return { id, created, alerts: switchAlerts(true, env) };
   });
 }
@@ -438,8 +441,23 @@ export function renameDevice(id: string, name: unknown, env: Env = process.env, 
     if (device === null) return false;
     if ("why" in device) throw new PushError(`device ${id} cannot be renamed: ${device.why}`);
     const input = parseDevice({ ...device, name });
-    writePrivate(devicePath(id, env), { ...input, addedAt: device.addedAt, updatedAt: now.toISOString() });
+    writePrivate(devicePath(id, env), { ...input, addedAt: device.addedAt, choices: device.choices, updatedAt: now.toISOString() });
     return true;
+  });
+}
+
+/** Change which alerts a device gets. Null when there is no such device. */
+export async function chooseAlerts(id: string, value: unknown, env: Env = process.env, now = new Date()): Promise<Choices | null> {
+  const change = parseChange(value, hostProjects(env));
+  if ("problem" in change) throw new PushError(change.problem);
+  return withLock(env, LOCK_WAIT_MS, () => {
+    const device = readDevice(id, env);
+    if (device === null) return null;
+    if ("why" in device) throw new PushError(`device ${id} cannot be changed: ${device.why}`);
+    const { id: _id, ...file } = device;
+    const choices = changed(device.choices, change);
+    writePrivate(devicePath(id, env), { ...file, choices, updatedAt: now.toISOString() });
+    return choices;
   });
 }
 

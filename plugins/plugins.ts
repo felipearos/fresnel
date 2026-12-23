@@ -30,8 +30,9 @@
  *   control commands are still offered inside the window: there is no later
  *   event to recover either into.
  * - **Output discarded.** A hook answers with one JSON line on stdout,
- *   `{"ok":true}` or `{"ok":false,"why":"…"}`; the host reads that and throws
- *   the rest away. Nothing a plugin prints reaches the loop's log.
+ *   `{"ok":true}` or `{"ok":false,"why":"…"}`; `{"ok":true,"unsent":"…"}` is a
+ *   `notify` with nobody to tell, which is no failure. The host reads that and
+ *   throws the rest away. Nothing a plugin prints reaches the loop's log.
  * - **Failures are the plugin's health, never the loop's.** A crash, a
  *   timeout, garbage, or a plugin's own `ok:false` is written to
  *   `.ralph/logs/plugins.json` under that plugin's name. The host never throws
@@ -372,6 +373,8 @@ export function healthLine(record: PluginHealthRecord | null, enabled: string[],
 interface Answer {
   ok: boolean;
   why: string;
+  /** With `ok`: why there was nobody to send it to. */
+  unsent?: string;
   /** It cost the caller its timeout; back off from it. */
   slow: boolean;
 }
@@ -458,8 +461,9 @@ export function runPlugin(
 
 function runHook(root: string, plugin: string, hook: PluginHook, payload: unknown, env: Env): Answer {
   const timeoutMs = seconds(env.RALPH_PLUGIN_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_SECONDS) * 1000;
-  const { ok, why, slow } = runPlugin(root, plugin, hook, payload, env, timeoutMs);
-  return { ok, why, slow };
+  const { ok, why, slow, value } = runPlugin(root, plugin, hook, payload, env, timeoutMs);
+  const unsent = ok ? text(value?.unsent) : null;
+  return { ok, why, slow, ...(unsent === null ? {} : { unsent }) };
 }
 
 export interface HookResult {
@@ -468,6 +472,8 @@ export interface HookResult {
   ran: boolean;
   ok: boolean;
   why: string | null;
+  /** With `ok`: why the plugin sent it to nobody, when it said so. */
+  unsent?: string;
 }
 
 export interface OfferOptions {
@@ -511,7 +517,7 @@ export function offer(root: string, hook: PluginHook, payload: unknown, options:
       }
       const answer = runHook(root, plugin, hook, payload, env);
       recordHealth(root, plugin, hook, answer, nowIso(), env);
-      results.push({ plugin, ran: true, ok: answer.ok, why: answer.ok ? null : answer.why });
+      results.push({ plugin, ran: true, ok: answer.ok, why: answer.ok ? null : answer.why, ...(answer.unsent === undefined ? {} : { unsent: answer.unsent }) });
     } catch (error) {
       results.push({ plugin, ran: false, ok: false, why: error instanceof Error ? error.message : String(error) });
     }

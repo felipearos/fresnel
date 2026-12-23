@@ -178,6 +178,96 @@ describe("a device", () => {
   });
 });
 
+describe("a device's choices", () => {
+  /** A host with these projects, as the dashboard registers them. */
+  const setProjects = (env: Env, ...ids: string[]): void => {
+    mkdirSync(join(env.XDG_CONFIG_HOME, "ralph"), { recursive: true });
+    writeFileSync(join(env.XDG_CONFIG_HOME, "ralph", "projects.json"), JSON.stringify(ids.map((id) => ({ id, path: `/work/${id}`, addedAt: "2026-12-01T00:00:00.000Z", source: "local" }))));
+  };
+  const everything = { kinds: {}, projects: null };
+  const chosen = async (env: Env): Promise<unknown> => (await run(env, ["view"])).json.devices[0].choices;
+  const setup = async (...projects: string[]) => {
+    const env = scratchEnv();
+    if (projects.length > 0) setProjects(env, ...projects);
+    const phone = browser("phone");
+    await register(env, phone);
+    return { env, phone };
+  };
+
+  it("start as every default, and are listed with the kinds and the host's projects", async () => {
+    const { env } = await setup("acme-shop", "acme-blog");
+    const { json } = await run(env, ["view"]);
+    expect(json.devices[0].choices).toEqual(everything);
+    expect(json.projects).toEqual(["acme-shop", "acme-blog"]);
+    expect(json.kinds).toContainEqual({ id: "ticket-blocked", name: "Ticket blocked", on: true });
+    expect(json.kinds).toContainEqual({ id: "pr-merged", name: "PR merged", on: false });
+  });
+
+  it("change only what is named, keep only what differs, and outlive a rename and a new registration", async () => {
+    const { env, phone } = await setup("acme-shop", "acme-blog");
+    const first = await cli(env, ["choose", phone.id], JSON.stringify({ kinds: { "ticket-blocked": false, "gate-failure": true, "pr-merged": true } }));
+    const kinds = { "ticket-blocked": false, "pr-merged": true };
+    expect(JSON.parse(first.stdout)).toEqual({ ok: true, id: phone.id, choices: { kinds, projects: null } });
+    await run(env, ["choose", phone.id], { projects: ["acme-blog"] });
+    await run(env, ["rename", phone.id], { name: "Pocket" });
+    await register(env, phone);
+    expect(await chosen(env)).toEqual({ kinds, projects: ["acme-blog"] });
+    expect(JSON.parse(readFileSync(deviceFile(env, phone.id), "utf8")).choices).toEqual({ kinds, projects: ["acme-blog"] });
+    expect(modeOf(deviceFile(env, phone.id))).toBe("600");
+
+    await run(env, ["choose", phone.id], { kinds: { "ticket-blocked": true, "pr-merged": false }, projects: null });
+    expect(await chosen(env)).toEqual(everything);
+  });
+
+  it.each([
+    ["an unknown kind", { kinds: { "planted-kind": true } }, "names a kind of alert that does not exist"],
+    ["a name every object has", { kinds: { toString: true } }, "names a kind of alert that does not exist"],
+    ["a kind that is neither on nor off", { kinds: { "pr-merged": "yes" } }, "true or false"],
+    ["an unknown project", { projects: ["acme-shop", "planted-project"] }, "names a project this host does not have"],
+    ["no project at all", { projects: [] }, "at least one project"],
+    ["nothing", {}, "needs 'kinds' or 'projects'"],
+    ["another field", { projects: null, planted: 1 }, "takes only"],
+  ])("refuse %s, quote nothing and change nothing", async (_what, change, message) => {
+    const { env, phone } = await setup("acme-shop");
+    const { code, stdout, json } = await run(env, ["choose", phone.id], change);
+    expect({ code, ok: json.ok }).toEqual({ code: 1, ok: false });
+    expect(json.message).toContain(message);
+    expect(stdout).not.toContain("planted");
+    expect(await chosen(env)).toEqual(everything);
+  });
+
+  it("are refused for a device that is not there, and for a project when the host's list cannot be read", async () => {
+    const { env, phone } = await setup();
+    expect((await run(env, ["choose", "0".repeat(16)], { projects: null })).json.message).toContain("there is no device");
+    expect((await run(env, ["choose", phone.id], { projects: ["acme-shop"] })).json.message).toContain("cannot be read");
+    expect((await run(env, ["choose", phone.id], { kinds: { "pr-merged": true } })).code).toBe(0);
+    expect((await run(env, ["view"])).json.projects).toBeNull();
+  });
+
+  it("are the default where the file cannot be understood, and leave out a kind or project that is gone", async () => {
+    const { env, phone } = await setup("acme-shop");
+    const file = JSON.parse(readFileSync(deviceFile(env, phone.id), "utf8"));
+    const store = (choices: unknown): void => writeFileSync(deviceFile(env, phone.id), JSON.stringify({ ...file, choices }));
+    for (const broken of [undefined, null, 7, [], { kinds: 1, projects: "acme-shop" }, { kinds: { "pr-merged": "yes" }, projects: [3, ""] }]) {
+      store(broken);
+      expect(await chosen(env), JSON.stringify(broken)).toEqual(everything);
+    }
+    store({ kinds: { "no-such-kind": true, "pr-merged": true }, projects: ["gone", "acme-shop"] });
+    expect(await chosen(env)).toEqual({ kinds: { "pr-merged": true }, projects: ["acme-shop"] });
+    // Not widened to all: the operator had limited it.
+    store({ projects: ["gone"] });
+    expect(await chosen(env)).toEqual({ kinds: {}, projects: [] });
+  });
+
+  it("do not hold back a test", async () => {
+    const { env, phone } = await setup("acme-shop");
+    const kinds = Object.fromEntries((await run(env, ["view"])).json.kinds.map(({ id }: { id: string }) => [id, false]));
+    await run(env, ["choose", phone.id], { kinds });
+    const { fetcher } = await pushService();
+    expect((await run(env, ["test"], "", { fetcher })).json.sent).toMatchObject([{ id: phone.id, outcome: "delivered" }]);
+  });
+});
+
 describe("several processes at once", () => {
   it("end with one key pair, all devices and no leftovers", async () => {
     const env = scratchEnv();

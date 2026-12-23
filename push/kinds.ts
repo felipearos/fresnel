@@ -1,7 +1,7 @@
 /**
  * What the push devices are told of (#870): every kind of alert a loop raises,
- * in a name short enough for a phone, and whether it is sent. Until a device can
- * choose for itself (#873), that default decides for all of them.
+ * in a name short enough for a phone, and whether a device gets it until it
+ * chooses for itself (`push/choices.ts`, #873).
  *
  * On is what needs a person: work has stopped, or production may be hurting,
  * and no loop will fix it. The rest is news, or something the loop recovers
@@ -11,7 +11,7 @@ import type { NotificationKind } from "../loop/push-notification";
 
 export interface AlertKind {
   name: string;
-  /** Whether the devices get it. */
+  /** Whether a device that has not chosen gets it. */
   on: boolean;
 }
 
