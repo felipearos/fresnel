@@ -4983,17 +4983,32 @@ export type SnapshotKey =
  * The host's settings: one value per machine rather than per project, because
  * every browser on the local page and the remote page read the same answer.
  * `timeZone` is an IANA zone (`America/Santiago`); null is Automatic, each
- * viewer's own browser zone. Stored at `ralph/host-settings.json` under the
- * XDG config home.
+ * viewer's own browser zone. `loopMemory` is the memory limit all loops of the
+ * host share; null is the default (`DEFAULT_LOOP_MEMORY`, `loop-memory.ts`).
+ * Stored at `ralph/host-settings.json` under the XDG config home.
  */
 export interface HostSettingsView {
   version: 1;
   timeZone: string | null;
+  loopMemory: LoopMemory | null;
 }
 
-/** `POST /api/host-settings`: the whole setting, so a write never merges with a stale read. */
+/**
+ * The loops' shared memory limit: "off" for none, else how much memory and
+ * swap they may use, each a whole percentage of the host's (`50%`) or a number
+ * of gigabytes (`12G`). `loop-memory.ts` holds the accepted ranges.
+ */
+export type LoopMemory = "off" | { high: string; swap: string };
+
+/**
+ * `POST /api/host-settings`: the settings to change. An absent field means
+ * "unchanged" and null means "back to the default". Two sections of one page
+ * save separately, so each sends only its own field and the server merges it
+ * over what is stored: a section never writes back a stale copy of the other's.
+ */
 export interface HostSettingsRequest {
-  timeZone: string | null;
+  timeZone?: string | null;
+  loopMemory?: LoopMemory | null;
 }
 
 /** One harness checkout that loops run from, and whether it is missing merged changes (#941). */

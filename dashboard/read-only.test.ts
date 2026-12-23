@@ -297,7 +297,9 @@ const ALLOWED: Record<string, string[]> = {
   "projects.ts": ["node:fs", "node:path", "../loop/project-id", "./contracts"],
   // The host's settings: the one module that writes `ralph/host-settings.json`
   // under the config home, and nothing else; no subprocess, no loop state.
-  "host-settings.ts": ["node:fs", "node:path", "./contracts"],
+  "host-settings.ts": ["node:fs", "node:path", "./contracts", "./loop-memory"],
+  // The rule for the loops' memory limit, for the store and the page: types only, so a browser can load it.
+  "loop-memory.ts": ["./contracts"],
   // The shell build. `writeShell` writes the bundle into the directory it is
   // given, the remote dashboard's static output; the server only ever calls
   // the in-memory `buildShell`. Vite builds it with the config next door.

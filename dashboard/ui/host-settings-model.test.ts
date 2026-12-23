@@ -104,8 +104,8 @@ const named = (typed: string): TimeZoneForm => ({ mode: "named", typed });
 
 describe("timeZoneFormFromView", () => {
   it("seeds Automatic from a null zone and a named form from a stored one", () => {
-    expect(timeZoneFormFromView({ version: 1, timeZone: null })).toEqual({ mode: "automatic", typed: "" });
-    expect(timeZoneFormFromView({ version: 1, timeZone: "America/Santiago" })).toEqual({ mode: "named", typed: "America/Santiago" });
+    expect(timeZoneFormFromView({ version: 1, timeZone: null, loopMemory: null })).toEqual({ mode: "automatic", typed: "" });
+    expect(timeZoneFormFromView({ version: 1, timeZone: "America/Santiago", loopMemory: null })).toEqual({ mode: "named", typed: "America/Santiago" });
   });
 });
 
@@ -173,7 +173,7 @@ describe("hostTimeZoneFields", () => {
   });
 
   it("settles a read answer as a landed save", () => {
-    expect(hostTimeZoneFields.settle({ version: 1, timeZone: "UTC" })).toEqual({ landed: true, notice: { tone: "neutral", text: "Saved" } });
+    expect(hostTimeZoneFields.settle({ version: 1, timeZone: "UTC", loopMemory: null })).toEqual({ landed: true, notice: { tone: "neutral", text: "Saved" } });
   });
 
   it("has no always-follow field", () => {
@@ -190,7 +190,7 @@ describe("hostTimeZoneFields", () => {
       },
       now: () => 0,
     });
-    session.read({ version: 1, timeZone: null });
+    session.read({ version: 1, timeZone: null, loopMemory: null });
     session.edit(named("Europe/Lisbon"));
     await session.save();
     expect(session.snapshot().outcome?.kind).toBe("refused");

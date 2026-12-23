@@ -107,7 +107,10 @@ units live in [`remote/systemd/`](remote/systemd/):
   (the server on `127.0.0.1:8791` plus its `tailscale serve` mapping) from
   the harness checkout, with `Restart=always`. Loops started from the dashboard do not
   live in its cgroup: `start.sh` runs each in a transient user scope of its
-  own, `ralph-loop-<project>-<loop>.scope`, so an oomd kill or a
+  own, `ralph-loop-<project>-<loop>.scope` (with a hash of the worktree's path
+  at the end when another worktree's loop holds that name), inside
+  `ralphloops.slice`, which carries the memory limit all loops share
+  (`docs/operations.md`, "The memory limit all loops share"). So an oomd kill or a
   `systemctl --user kill` of the dashboard leaves them running. It still uses
   `KillMode=process`, because on a host without `systemd-run --user` `start.sh`
   falls back to `nohup setsid`, those loops do sit in its cgroup, and a restart
@@ -611,7 +614,7 @@ every file back as it was, ignored files included.
 Settings has two scopes, listed side by side in the sidebar it switches to
 (`ui/settings-nav.tsx`, sections in `ui/settings-sections.ts`). **Factory**,
 at `/settings/<section>`, is what applies to the whole factory on this
-machine: General (the time zone), Claude accounts (the logins every project's
+machine: General (the time zone and the loops' memory limit), Claude accounts (the logins every project's
 agents pick from), Automations and Notifications (the phones and desktops that
 [get the host's alerts](#alerts-on-a-phone-or-desktop)). **Projects** lists every project, each
 opening to its own pages at `/p/:project/settings/<section>`: General, Gates,
@@ -629,11 +632,24 @@ Factory General's first setting is **Time zone**: Automatic (each viewer's brows
 zone, the default) or a named IANA zone picked from a searchable list, with
 the current time and UTC offset in that zone beside it.
 
-The value is stored once for the host in
+Its second is **Loop memory**, the limit all loops of the machine share on
+`ralphloops.slice`: Default (50% of the memory, 25% of the swap), Off, or
+Custom with a size for each, in whole percentages of the machine's or gigabytes
+(`12G`). Memory takes 10% to 100% or at least 4G, swap 0% to 100% or 0G and up;
+a size out of range is refused with the reason. It applies when a loop next
+starts, and every running loop in the slice then shares it. The rule for a size
+is `loop-memory.ts`, which the page and the server both use, and `start.sh`
+reads the setting through `loop/loop-memory.ts`. What the limit does, its kill
+of last resort, what does not count towards it and how to read it are in
+`docs/operations.md`, "The memory limit all loops share".
+
+Both values are stored once for the host in
 `$XDG_CONFIG_HOME/ralph/host-settings.json` (default
-`~/.config/ralph/host-settings.json`) as `{ "version": 1, "timeZone": … }`,
-so every browser and the remote page read the same one (`/api/host-settings`
-below). The page's hook `useTimeZone()` (`ui/use-reads.ts`) gives the
+`~/.config/ralph/host-settings.json`) as
+`{ "version": 1, "timeZone": …, "loopMemory": … }`,
+so every browser and the remote page read the same ones (`/api/host-settings`
+below). Each section saves only its own field and the server keeps the other.
+The page's hook `useTimeZone()` (`ui/use-reads.ts`) gives the
 effective zone, the stored one or the browser's under Automatic.
 
 Every absolute time a page shows (loop panes, trails, notifications,
@@ -801,15 +817,17 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   never touched. Refused while any of the project's supervisors is alive or
   cannot be seen (`running` lists them), and when `RALPH_DASHBOARD_ROOTS`
   makes the registry read-only. Served at the top level, not per project.
-- `GET /api/host-settings` — `{ version: 1, timeZone }`: the host's own
+- `GET /api/host-settings` — `{ version: 1, timeZone, loopMemory }`: the host's own
   settings, read from `$XDG_CONFIG_HOME/ralph/host-settings.json` (default
   `~/.config/ralph/host-settings.json`). `timeZone` is an IANA zone, or `null`
-  for Automatic (each viewer's browser zone); a missing, unreadable or
-  malformed file reads as Automatic. Served at the top level, and relayed to
+  for Automatic (each viewer's browser zone). `loopMemory` is `"off"`,
+  `{ high, swap }`, or `null` for the default limit. A missing, unreadable or
+  malformed file, or a bad value, reads as `null`. Served at the top level, and relayed to
   the remote page as the global snapshot `_/host-settings`.
-- `POST /api/host-settings` `{ timeZone }` — replace them (temp file and
-  rename): the new view, or 400 for a body of another shape or a zone the
-  runtime does not know. Local only, like the other Settings actions.
+- `POST /api/host-settings` `{ timeZone?, loopMemory? }` — change the fields
+  the body carries and keep the rest (temp file and rename): the new view, or
+  400 for a body with neither field or of another shape, a zone the runtime
+  does not know, or a limit out of range. Local only, like the other Settings actions.
 - `GET /api/harness-version` — `HarnessVersionView`: the server's last reading of
   the harness the loops run (#941), taken in the background, so it answers at
   once; `readAt` is null before the first one. About the host, so it is served

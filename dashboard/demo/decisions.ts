@@ -221,7 +221,7 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "GET /api/settings/worktrees/check": DEMO_PAGE_READS["GET /api/settings/worktrees/check"],
   "POST /api/settings/worktrees/cleanup": refuse("It would remove git worktrees on the machine, and the demo's projects have no worktrees."),
   "GET /api/host-settings": DEMO_WORLD_READS["GET /api/host-settings"],
-  "POST /api/host-settings": refuse("It would change the time zone the machine shows; the demo's times follow your browser."),
+  "POST /api/host-settings": refuse("It would change the machine's own settings, its time zone or its loops' memory limit; the demo's times follow your browser and its loops use no memory."),
   "GET /api/harness-version": DEMO_WORLD_READS["GET /api/harness-version"],
   "GET /api/push": DEMO_PUSH["GET /api/push"],
   "POST /api/push/devices": DEMO_PUSH["POST /api/push/devices"],
