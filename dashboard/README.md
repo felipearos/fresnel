@@ -2634,6 +2634,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   build id.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
   simulated factory that runs entirely in the browser, with no server.
+  It is what the loops photograph for a pull request that changes a screen:
+  `review/ui-shots.ts` serves `demo/serve.ts` at both commits, as the
+  `screenshots` block of `.ralph/config.json` says, and the routes are
+  `kitchen-sink`'s (`/p/kitchen-sink/notifications`).
   `world.ts` is the simulation: its seed and elapsed simulated time, replayed
   into raw facts in the live CLIs' shapes, for ten projects — four run by the
   crew engine `crew.ts`, one `CrewSpec` each (one or more coders sharing one

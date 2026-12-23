@@ -361,11 +361,19 @@ server at production. `dismiss` names buttons clicked when showing, before each
 shot: a welcome tour that covers the page. `locale` is the PR section's
 language.
 
+Each page is given time to draw, once after it loads and again before its shot:
+until its `#root`, when it has one, holds text, and no visible
+`[data-slot="skeleton"]` is left. Each of the two waits ends after 30 seconds. A page still loading
+at its shot is photographed as it stands, and its output line says
+`STILL LOADING`.
+
 **The credential** is `$XDG_CONFIG_HOME/ralph/screenshots/<project-id>.env`
 (else `~/.config/ralph/screenshots/…`), mode 0600, never in the repo:
 `SHOTS_EMAIL` and `SHOTS_PASSWORD` are the test account, every
 other `KEY=value` line goes to the dev server's environment. The orchestrator's
-rails deny the directory. Without the file, or without a chromium in
+rails deny the directory. A project with `login: "none"` needs no credential
+file: this repository's own block is one, and photographs the dashboard's demo
+at phone size. Without a file the project needs, or without a chromium in
 Playwright's cache, `review/ui-shots.ts status` says why and the loop notes in the PR
 that it took none; it never blocks a ticket over it.
 
