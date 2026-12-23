@@ -21,9 +21,9 @@
  *
  * `notePoll` works on a Store value alone: no file, no clock.
  */
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+
+import { changeLocked, hostStatePath } from "./locked-file";
 
 /** What a poll says when it could not read its source. */
 export interface Unread {
@@ -222,9 +222,8 @@ export function notePoll(store: Store, poll: Poll): Alert | null {
  * The file and its lock.
  * ----------------------------------------------------------------------- */
 
-/** Beside the runner usage-limit marks, which are per host for the same reason. */
 export function blindStorePath(env: NodeJS.ProcessEnv): string {
-  return join(env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local", "state"), "ralph", "gate-blind.json");
+  return hostStatePath(env, "gate-blind.json");
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -252,9 +251,6 @@ export function readStore(path: string): Store {
   return store;
 }
 
-const LOCK_TRIES = 100;
-const LOCK_STALE_MS = 30_000;
-
 /**
  * Note one poll in the file, under a lock file, since the loops of a host poll
  * at the same time. Throws when it cannot; the runner logs that and waits on.
@@ -262,37 +258,8 @@ const LOCK_STALE_MS = 30_000;
 export async function notePollInFile(path: string, poll: Poll): Promise<Alert | null> {
   // The usual poll: it did not fail, and nothing is recorded about it.
   if ((poll.unread === null || poll.unread === "not-asked") && readStore(path).loops[poll.id] === undefined) return null;
-  mkdirSync(dirname(path), { recursive: true });
-  const lock = `${path}.lock`;
-  for (let attempt = 0; ; attempt++) {
-    let fd: number;
-    try {
-      fd = openSync(lock, "wx");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= LOCK_TRIES) throw error;
-      try {
-        // Held for milliseconds, so an old one is a process that died in it.
-        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
-      } catch {
-        // Released in between.
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      continue;
-    }
-    try {
-      const store = readStore(path);
-      const alert = notePoll(store, poll);
-      const temp = `${path}.${process.pid}.tmp`;
-      writeFileSync(temp, `${JSON.stringify(store, null, 2)}\n`);
-      renameSync(temp, path);
-      return alert;
-    } finally {
-      closeSync(fd);
-      try {
-        unlinkSync(lock);
-      } catch {
-        // Broken as stale by another loop.
-      }
-    }
-  }
+  return changeLocked(path, () => {
+    const store = readStore(path);
+    return { result: notePoll(store, poll), store };
+  });
 }

@@ -667,7 +667,7 @@ export function classifyLoop(observation: LoopObservation, clock: Clock): LoopSt
  * ----------------------------------------------------------------------- */
 
 /** What one `/proc` entry is, judged once and compared against any worktree. */
-type ProcessJudgement = { kind: "supervisor"; cwd: string } | "not-supervisor" | "dead" | "unknown";
+type ProcessJudgement = { kind: "supervisor"; cwd: string; script: string } | "not-supervisor" | "dead" | "unknown";
 
 /**
  * Whether a failed `/proc/<pid>` read means the process is gone. ENOENT is a
@@ -682,8 +682,9 @@ const processGone = (error: unknown): boolean => {
 };
 
 /**
- * Judge one pid: a Ralph supervisor (with its resolved cwd), something else,
- * gone, or unreadable. Shared by `supervisorPidMatches` and `scanSupervisors`
+ * Judge one pid: a Ralph supervisor (with its resolved cwd and the path of its
+ * script), something else, gone, or unreadable. Shared by
+ * `supervisorPidMatches` and `listSupervisors`
  * so a recorded pid and a `/proc` scan can never disagree about a process.
  */
 function judgeProcess(pid: number, proc: string): ProcessJudgement {
@@ -706,9 +707,11 @@ function judgeProcess(pid: number, proc: string): ProcessJudgement {
   // basename is matched rather than the exact harness path so a supervisor
   // started from an older in-repo copy (`<worktree>/ralph/ralph.sh`) still
   // reads as the live loop it is.
-  if (!args.some((arg) => arg === "ralph.sh" || arg.endsWith("/ralph.sh"))) return "not-supervisor";
+  const script = args.find((arg) => arg === "ralph.sh" || arg.endsWith("/ralph.sh"));
+  if (script === undefined) return "not-supervisor";
   try {
-    return { kind: "supervisor", cwd: realpathSync(join(procDir, "cwd")) };
+    const cwd = realpathSync(join(procDir, "cwd"));
+    return { kind: "supervisor", cwd, script: resolve(cwd, script) };
   } catch (error) {
     // ENOENT is the process exiting between the two reads — routine on a host
     // with live loops, whose `$(…)` subshells carry `ralph.sh` in argv and
@@ -736,11 +739,35 @@ export function supervisorPidMatches(pid: number, worktree: string, proc = "/pro
   return judgement.cwd === resolved(worktree) ? "alive" : "dead";
 }
 
+/** One supervisor process; `script` is the `ralph.sh` it was started with, symlinks unresolved. */
+export interface SupervisorProcess {
+  pid: number;
+  cwd: string;
+  script: string;
+}
+
 /**
- * Every supervisor on the host, from one pass over `/proc`: the resolved cwds
- * they run in, and whether any process could not be judged. `null` is a
- * `/proc` that cannot be listed at all.
+ * Every supervisor process on the host, from one pass over `/proc`, and whether
+ * any process could not be judged. `null` is a `/proc` that cannot be listed.
  */
+export function listSupervisors(proc = "/proc"): { supervisors: SupervisorProcess[]; sawUnknown: boolean } | null {
+  let pids: string[];
+  try {
+    pids = readdirSync(proc).filter((name) => /^\d+$/.test(name));
+  } catch {
+    return null;
+  }
+  const supervisors: SupervisorProcess[] = [];
+  let sawUnknown = false;
+  for (const pid of pids.map(Number)) {
+    const judgement = judgeProcess(pid, proc);
+    if (judgement === "unknown") sawUnknown = true;
+    else if (typeof judgement === "object") supervisors.push({ pid, cwd: judgement.cwd, script: judgement.script });
+  }
+  return { supervisors, sawUnknown };
+}
+
+/** The same pass, down to the resolved cwds the supervisors run in. */
 export type SupervisorScan = { cwds: ReadonlySet<string>; sawUnknown: boolean } | null;
 
 /**
@@ -748,20 +775,8 @@ export type SupervisorScan = { cwds: ReadonlySet<string>; sawUnknown: boolean } 
  * process table once per worktree (#64); one scan answers them all.
  */
 export function scanSupervisors(proc = "/proc"): SupervisorScan {
-  let pids: string[];
-  try {
-    pids = readdirSync(proc).filter((name) => /^\d+$/.test(name));
-  } catch {
-    return null;
-  }
-  const cwds = new Set<string>();
-  let sawUnknown = false;
-  for (const pid of pids) {
-    const judgement = judgeProcess(Number(pid), proc);
-    if (judgement === "unknown") sawUnknown = true;
-    else if (typeof judgement === "object") cwds.add(judgement.cwd);
-  }
-  return { cwds, sawUnknown };
+  const listed = listSupervisors(proc);
+  return listed && { cwds: new Set(listed.supervisors.map(({ cwd }) => cwd)), sawUnknown: listed.sawUnknown };
 }
 
 /**
