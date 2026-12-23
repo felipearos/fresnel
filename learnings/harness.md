@@ -5,12 +5,6 @@ how learnings are split.
 
 ## Open: fix these
 
-### A loop's command to start the Android emulator was refused by its permission rail (2026-12-23)
-<!-- learning: loop-emulator-launch-denied -->
-- **Seen:** rico #5839 (PR #5940), 2026-12-23: one Bash call that started `emulator -avd Pixel_9_Power -read-only`, a local mock API and `bun run dev:prod` was denied. It also held an `rm` and a `pkill`, and the denial does not say which part was refused. `adb devices` alone was allowed. The journal of #5790 says remo used an emulator under a host lease the day before. Specs #5779 to #5786 hold app tickets, and "Seen on an Android emulator or device" is a hard criterion on #5839.
-- **Workaround:** do not reword a denied launch to get it through. Finish the code and the tests, open the PR as a draft, say the criterion is open, and block for a person to look at it with the steps written out.
-- **Fix:** https://github.com/felipearos/fresnel/issues/910
-
 ### Journal pushes to main keep restarting the merge queue's test (2026-12-22)
 <!-- learning: merge-queue-reset-by-journal-pushes -->
 - **Seen:** PR #681, green and queued since 06:28Z on 2026-12-22, was still unmerged at 08:31Z after two 3600 s merge waits. Nothing was red: each direct push to `main` (journals, learnings) closed the queue draft and opened a new one, up to draft #727. PR #696 records the same for #648.
@@ -138,6 +132,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -179,6 +175,7 @@ how learnings are split.
 | The delegate executor refuses to start: /tmp/claude-1000 owned by root | #572 |
 | A host lease pauses CI under a merge-queue build and Mergify times it out | #838 |
 | The merge queue's 30-minute timeout is shorter than its own test job may take | #848 |
+| A loop's command to start the Android emulator was refused by its permission rail | #911 |
 
 ## Operator notes
 
