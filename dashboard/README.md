@@ -2002,12 +2002,31 @@ them, and refuses the writes.
   tracker's or GitHub's page, and a right click offers both with their keys.
   A closed ticket or a merged PR opens a full tab too, read on demand. On a page
   without the panel the number is a plain link out.
+  **A project of several repositories** (#925, `repositories.ts`): when the
+  checkout's git common directory holds the project marker, the adapter reads
+  the project file itself (`projectFileOf`, held to the harness's own reader by
+  `contract-parity.test.ts`), runs the frontier and both `gh pr list` reads in
+  every repository's clone, and joins them (`joinFrontiers`). Every report counts
+  the whole backlog, so a ticket is drawn once, with the standing its own
+  repository's report gives it (its `repo` key); one with no clear repository is
+  under For you, with what to do on its row. `prs` and `pulls` rows carry `repo` unless
+  they are the home repository's, and so do `GET /api/pull` and
+  `/api/pull/diff` (`&repo=web`; 404 for a key the project does not have).
+  `frontier.repos` lists the repositories, home first, each with the `problem` of
+  its latest read and `staleSince` while an earlier one is shown: one that cannot
+  be read is named above the backlog and costs only its own rows. `ciHealthOf` is
+  each other repository's CI health, which the CI page shows one at a time. The
+  backlog's rows wear their repository and can be filtered by it, and the project
+  goes by the name in its file. The agents listed are the home repository's until
+  #927. With one repository none of these fields is sent and nothing here is drawn.
   **A ticket and a PR have an address** (#862): every page that carries the
   panel takes `?ticket=<number>` or `?pull=<number>`, such as
   `/p/loggd/?ticket=184` or `/p/loggd/loops/rafa?pull=1407`, cold or from inside
   the app. A number that is not a positive whole one is ignored; with both, the
   ticket wins. Beside the page it opens that tab in front, and the query goes
-  once that tab is closed, another is shown, or the panel loses its room. Where the panel does not fit, as
+  once that tab is closed, another is shown, or the panel loses its room. In a
+  project of several repositories `?pull=12&repo=web` names the repository by its
+  key, and without `repo` it is the home one's. Where the panel does not fit, as
   on a phone, it is a full-screen sheet with a Close button instead, and the
   numbers on the page open that sheet too. A tapped number adds a history entry,
   so Back closes the sheet; what the sheet itself links to takes its place. On
@@ -2874,8 +2893,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   status (each phase, paused, held at a decision gate, failed with a runner
   failure and a retry schedule, completed, interrupted, stale, orphaned,
   unreadable, never started), every control record, a backlog with every
-  bucket, tree state, park condition and block kind, a PR in every state, a
-  CI store with every case kind and state, reverts and a 14-day trend, a
+  bucket, tree state, park condition and block kind, a PR in every state, two
+  more repositories (`demo/repositories.ts`: one shown from an earlier read, one
+  unreadable, a PR number two of them share), a CI store with every case kind and state, reverts and a 14-day trend, a
   sentinel issue and a verifier watch in every state and mode, learnings, an
   alert of every kind the harness pages delivered every way, a History from
   every source and the dirty, unpushed and unreadable checkouts
@@ -3117,7 +3137,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `ui/panel-link.tsx` — a ticket or PR number that opens in the side panel,
   or the full-screen sheet, with the right-click menu; `PanelOpenerContext` is
   provided by the project shell.
-- `ui/panel-address.ts` — the `?ticket=` and `?pull=` of an address, read and
+- `ui/repositories.ts` — the project's repositories, set from the snapshot, and
+  what a pull request's link, tab and row say of the one it is in.
+- `ui/panel-address.ts` — the `?ticket=` and `?pull=` (with `&repo=`) of an address, read and
   written; `usePanelAddress` in `ui/app.tsx` ties it to the router's history.
 - `ui/in-app-link.tsx` — an anchor the router follows in place, for the
   floor's links, whose hrefs are strings its models build.

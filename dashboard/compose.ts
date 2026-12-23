@@ -12,7 +12,7 @@
  * rest named directly — so a test answers the whole server's commands through
  * that one factory. `deps.factories` holds only what runs no executor.
  */
-import { createRalphAdapter, defaultBunPath } from "./adapter";
+import { commonGitDir, createRalphAdapter, defaultBunPath } from "./adapter";
 import type { AgentsDeps, RosterPrCache, RulesPrCache } from "./agents";
 import { createAgentsAdapter } from "./agents-adapter";
 import type { Asset } from "./build";
@@ -30,7 +30,7 @@ import { createDoctorAdapter } from "./doctor-adapter";
 import type { DoctorFactory } from "./doctor-group";
 import { cachedRead, HEALTH_TTL_MS, liveHealth } from "./health";
 import { createIntakeAdapter } from "./intake-adapter";
-import { createPullDetailAdapter } from "./pull-detail-adapter";
+import { createPullDetailAdapter, type PullDetailAdapter } from "./pull-detail-adapter";
 import { createTicketDetailAdapter } from "./ticket-detail-adapter";
 import { createInterruptAdapter } from "./interrupt-adapter";
 import { createRedactor, followIterationOutput, type Emit, type Follower } from "./iteration-output";
@@ -50,6 +50,7 @@ import { createEvalsAdapter } from "./evals-adapter";
 import type { createLearningsFileAdapter } from "./learnings-file-adapter";
 import type { ProjectEntry, ProjectRegistry, RegisteredProject } from "./projects";
 import { createRecordsAdapter } from "./records-adapter";
+import { projectFileOf } from "./repositories";
 import {
   createReconcileAdapter,
   reconcile,
@@ -293,6 +294,15 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     }, HEALTH_TTL_MS);
     const plan = async () => (await summary()).plan;
     const spend = async () => (await summary()).spend;
+    // Kept while the scope is, like the home repository's, so tabs on one PR share a read.
+    const pullAdapters = new Map<string, PullDetailAdapter>();
+    const pullsOf = (key: string): PullDetailAdapter | null => {
+      const repo = projectFileOf(commonGitDir(project.path))?.repos.find((each) => each.key === key);
+      if (repo === undefined) return null;
+      const adapter = pullAdapters.get(repo.path) ?? createPullDetailAdapter({ root: repo.path, exec: pullsExecutor });
+      pullAdapters.set(repo.path, adapter);
+      return adapter;
+    };
     // Lineup and Jav are harness-wide files keyed by project: each project's
     // pages edit that project's keys and no other's.
     const scope = {
@@ -319,6 +329,8 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       }),
       // The side panel's PR tab: `gh` in the registered checkout, read on demand.
       pulls: createPullDetailAdapter({ root: project.path, exec: pullsExecutor }),
+      // Another repository's of the project (#925), from its own clone.
+      pullsOf,
       // Its ticket tab: one ticket, open or closed, through the project's tracker.
       tickets: createTicketDetailAdapter({
         cliDir: harness,

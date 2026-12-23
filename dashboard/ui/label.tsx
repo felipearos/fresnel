@@ -13,6 +13,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { issueHref, issueRef } from "./issue-link";
 import { PanelLink } from "./panel-link";
+import { pullHref, pullTab } from "./repositories";
 
 import { segments, type PathPiece } from "./activity-model";
 
@@ -103,11 +104,29 @@ export function IssueLink({ repoUrl, issue }: { repoUrl: string | null; issue: n
 }
 
 /** A pull request number, linked the same way. Beside `IssueLink` so the two cannot drift apart. */
-export function PullLink({ repoUrl, pr }: { repoUrl: string | null; pr: number }) {
-  if (repoUrl === null) return <>PR #{pr}</>;
+export function PullLink({ repoUrl, pr, repo }: { repoUrl: string | null; pr: number; /** Its repository's key; absent for the home one. */ repo?: string }) {
+  const href = pullHref(repoUrl, pr, repo);
+  if (href === null) return <>PR #{pr}</>;
   return (
-    <PanelLink href={`${repoUrl}/pull/${pr}`} tab={{ kind: "pull", number: pr }} className="underline-offset-4 hover:underline">
+    <PanelLink href={href} tab={pullTab(pr, repo)} className="underline-offset-4 hover:underline">
       PR #{pr}
     </PanelLink>
+  );
+}
+
+/**
+ * The repository a ticket or a pull request is in, where a project has several
+ * (`ticketRepo`, `pullRepo` say which, and null draws nothing).
+ */
+export function RepoChip({ repo }: { repo: string | null }) {
+  if (repo === null) return null;
+  return (
+    <span
+      data-repo-chip={repo}
+      title={`In the ${repo} repository`}
+      className="inline-block max-w-28 shrink-0 truncate rounded border border-border bg-muted/40 px-1 align-baseline font-mono text-[10px] leading-4 text-muted-foreground"
+    >
+      {repo}
+    </span>
   );
 }

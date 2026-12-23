@@ -11,6 +11,11 @@ import type {
 } from "../contracts";
 import {
   type BacklogLoop,
+  EVERY_REPO,
+  inRepository,
+  NO_REPO,
+  repoChoices,
+  repositoryNotes,
   droppedByNumber,
   droppedTip,
   drawnIssues,
@@ -494,5 +499,80 @@ describe("standaloneRoots and rootIndexOf", () => {
     expect(roots.map((root) => root.number)).toEqual([5, 6]);
     expect(rootIndexOf(roots, 7)).toBe(1);
     expect(rootIndexOf(roots, 2)).toBe(-1);
+  });
+});
+
+describe("a project of several repositories (#925)", () => {
+  const node = (number: number, repo?: string, children: FrontierTreeNode[] = [], over: Partial<FrontierTreeNode> = {}): FrontierTreeNode => ({
+    number, title: `#${number}`, state: "open", stuck: null, detail: null, otherBlockers: [], heldBy: null, frees: 0, human: null, children, ...(repo === undefined ? {} : { repo }), ...over,
+  });
+  const whole = view({
+    ready: [
+      { spec: { number: 10, title: "spec" }, staffingGroup: null, waiting: 0, tickets: [{ number: 1, title: "a", repo: "api", frees: 0, stuck: null }] },
+      { spec: { number: 10, title: "spec" }, staffingGroup: null, waiting: 0, tickets: [{ number: 2, title: "b", repo: "web", frees: 0, stuck: null }] },
+    ],
+    specs: [{ number: 10, title: "spec", children: 3 }, { number: 11, title: "other", children: 1 }],
+    inFlight: [{ ...inFlight(4, "ada"), repo: "api" }],
+    human: [{ number: 5, title: "c", reason: "no-repository", detail: "no repository label: add repo:api or repo:web" }, { number: 6, title: "d", reason: "untriaged" }],
+    tree: [
+      { spec: { number: 10, title: "spec", state: "open", detail: null, stuck: null, blockers: [] }, under: null, subSpecs: [], total: 4, complete: false, specStillOpen: true, roots: [node(1, "api", [node(3, "web")]), node(2, "web")] },
+      { spec: null, under: null, subSpecs: [], total: 1, complete: false, specStillOpen: false, roots: [node(4, "api")] },
+      { spec: null, under: null, subSpecs: [], total: 1, complete: false, specStillOpen: false, roots: [node(5)] },
+    ],
+  });
+  const read = (over: Partial<FrontierRead> = {}): FrontierRead => ({
+    readAt: "2026-10-13T13:59:00Z",
+    view: whole,
+    problem: null,
+    repos: ["api", "web"].map((key) => ({ key, slug: `example-org/${key}`, home: key === "api", url: null, problem: null, staleSince: null })),
+    ...over,
+  });
+
+  it("offers no filter and no notes in a project of one", () => {
+    const { repos: _repos, ...one } = read();
+    expect(repoChoices(one)).toEqual([]);
+    expect(repositoryNotes(one, String)).toEqual([]);
+    expect(inRepository(whole, EVERY_REPO)).toBe(whole);
+  });
+
+  it("offers each repository, and the unplaced tickets while there are any", () => {
+    expect(repoChoices(read())).toEqual([EVERY_REPO, "api", "web", NO_REPO]);
+    expect(repoChoices(read({ view: { ...whole, human: [] } }))).toEqual([EVERY_REPO, "api", "web"]);
+  });
+
+  it("shows one repository's tickets, under the blockers they wait on", () => {
+    const web = inRepository(whole, "web");
+    expect(web.ready.flatMap((group) => group.tickets.map((ticket) => ticket.number))).toEqual([2]);
+    expect(web.inFlight).toEqual([]);
+    expect(web.human).toEqual([]);
+    expect(web.specs.map((spec) => spec.number)).toEqual([10]);
+    expect(web.tree).toHaveLength(1);
+    expect(web.tree[0]!.roots.map((root) => [root.number, root.children.map((child) => child.number)])).toEqual([[1, [3]], [2, []]]);
+    // The closed ones it counted stay counted: a filter is not progress.
+    expect(web.tree[0]!.total).toBe(4);
+    expect(inRepository(whole, "api").tree[0]!.total).toBe(2);
+  });
+
+  it("shows the tickets nobody can place, and not the untriaged ones", () => {
+    const none = inRepository(whole, NO_REPO);
+    expect(none.human.map((ticket) => ticket.number)).toEqual([5]);
+    expect(none.tree.flatMap((group) => group.roots.map((root) => root.number))).toEqual([5]);
+  });
+
+  it("keeps a row's repository and what to do about it in For you", () => {
+    const rows = forYouRows(ticketActors({ ...whole, stuckReasons: [{ ...stuck(9, "blocked: needs a human"), repo: "web" }] }, null, [], NOW));
+    expect(rows[0]).toMatchObject({ number: 5, detail: "no repository label: add repo:api or repo:web" });
+    expect(rows.find((row) => row.number === 9)?.repo).toBe("web");
+  });
+
+  it("names the repository that is stale and the one that could not be read", () => {
+    const [api, web] = read().repos!;
+    const notes = repositoryNotes(read({ repos: [{ ...api!, problem: "gone" }, { ...web!, problem: "GitHub rate limit reached", staleSince: "13:40" }] }), String);
+    expect(notes.map((note) => note.text)).toEqual([
+      "api could not be read, so what is ready or in flight there is missing. Retrying every minute.",
+      "web is stale since 13:40: GitHub is rate-limiting the read, retrying every minute.",
+    ]);
+    // With nothing read at all the page says so itself, with every reason.
+    expect(repositoryNotes(read({ view: null }), String)).toEqual([]);
   });
 });
