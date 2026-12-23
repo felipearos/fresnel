@@ -663,7 +663,10 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
 
       async function expectStripGone(page: Page): Promise<void> {
         await banner(page).getByText(/^Live, machine seen /).waitFor();
-        expect(await page.getByText(ENDED).count()).toBe(0);
+        expect(await banner(page).getByText(ENDED).count()).toBe(0);
+        // The strip goes at once, but a read the ended session refused says so ("Unavailable: your
+        // session has ended") until it is answered again, which a loaded host takes its time over.
+        await expect.poll(() => page.getByText(ENDED).count(), { timeout: 15_000 }).toBe(0);
       }
 
       const apiRequests = async (): Promise<number> => (await requests()).filter((request) => request.path.startsWith("/api/")).length;
