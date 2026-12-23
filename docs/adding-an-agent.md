@@ -719,7 +719,8 @@ dashboard config change is needed.
 | `loop-labels — the repository has no <name>-wip…` | step 6 skipped | create the labels |
 | `loop-identity` denied | no `.ralph/loop-name` and no `RALPH_LOOP_NAME` | step 4 |
 | `ralph.sh` refuses the name / dashboard shows `pending-merge` | roster PR not merged, or worktree not refreshed since | steps 3 and 5 |
-| `the harness at <RALPH_HOME> is behind its origin/main` (warning) | harness checkout stale | `git -C ~/ralph pull --ff-only` when no loop is mid-iteration |
+| `the harness at <RALPH_HOME> is missing changes merged to its origin/main: <n>` (warning) | harness checkout stale | the command the warning prints, when no loop is mid-iteration; then restart the running loops |
+| `could not check whether the harness at <RALPH_HOME> is missing merged changes` (warning) | `git fetch` failed twice, or the check did not answer | nothing for the loop, which starts anyway; check the network or `loop/harness-version.ts --home <RALPH_HOME> --line` |
 | `repository-state` denied | worktree behind base, dirty, or `.env.local` present | step 5 / step 10 |
 | `doppler-scope` denied | secrets CLI not logged in to the scope | step 10 |
 | gate always "no work" while other loops are busy | Jav on with no route, or one ready tree only | step 8 / `frontier/next.ts --dry-run` |

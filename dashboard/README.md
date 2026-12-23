@@ -175,6 +175,10 @@ below). Then:
 systemctl --user restart ralph-dashboard ralph-bridge
 ```
 
+Running loops keep the `ralph.sh` they were started with, so restart them too
+(Restart on each loop's page, which waits for the iteration to end). The page
+names the ones still to do: see "The harness notice" below.
+
 ## Remote dashboard
 
 The hosted copy of this dashboard (spec #165, go-live #176) is a Vercel app
@@ -366,8 +370,8 @@ desktop.
 - **Projects.** "All projects, including new ones" is the default. The other
   choice is a list of projects. If all of them leave the host, the device stays
   in the list and gets no project's alerts until it is set again; its row says
-  so. "Gate cannot see" is raised once for the whole host, so a project list
-  does not hold it back.
+  so. "Gate cannot see" and "Harness out of date" are raised once for the whole
+  host, so a project list does not hold them back.
 
 The host applies the choice before it sends. The CLI verb is
 `push/push.ts choose <id>`, in `docs/operations.md` with every kind. **Send
@@ -803,6 +807,11 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 - `POST /api/host-settings` `{ timeZone }` — replace them (temp file and
   rename): the new view, or 400 for a body of another shape or a zone the
   runtime does not know. Local only, like the other Settings actions.
+- `GET /api/harness-version` — `HarnessVersionView`: the server's last reading of
+  the harness the loops run (#941), taken in the background, so it answers at
+  once; `readAt` is null before the first one. About the host, so it is served
+  at the top level and published once, as the global snapshot
+  `_/harness-version`.
 - `GET /api/push` — `PushView`: the operator's phones and desktops, as
   `push/push.ts view` lists them (#871): the public key a browser subscribes
   with, whether alerts are on, every kind of alert with its default, the ids of
@@ -3817,6 +3826,29 @@ tick. The watchdog follows the reconciler's off switch:
 `RALPH_DASHBOARD_RECONCILE_MS=0` stops both. `migration-watchdog.test.ts`
 proves the restart dedupe and the plugin delivery with the real
 `loop/push-notification.ts`.
+
+#### The harness notice: when the loops run a harness that is out of date
+
+Fixes merged to this repository reach the loops only when somebody updates the
+checkout they run from (#941). The server runs `loop/harness-version.ts --json`
+with every registered project's loop worktrees (`harness-version-adapter.ts`)
+and keeps the last answer (`harness-version.ts`). A page read or a reconcile
+pass takes that answer at once, and starts the next reading when the last one
+began ten minutes ago or more. So a slow network delays neither, and the notice
+can stay up to ten minutes after an update or a restart.
+
+The strip under the top bar (`ui/harness-notice.tsx`) shows when a checkout is
+missing merged changes, when a running loop started before its checkout's last
+update, or when the check could not be made. It opens to the changes, the update
+command and the loops that need a restart. The page never updates anything.
+
+After each reconcile pass `watchHarness` raises one `harness-behind` alert for the
+host when a checkout with a running loop has been missing a change for more than
+24 hours. It goes out at the root of the project whose repository is the
+harness's own, else at the first project with a loop worktree. It is recorded
+with `harness-version.ts told` once the push says `raised`, so neither a restart
+nor a changed root repeats it. `RALPH_DASHBOARD_RECONCILE_MS=0` stops the alert,
+not the notice.
 
 ### The route registry
 

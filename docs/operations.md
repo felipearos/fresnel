@@ -26,9 +26,33 @@ cd ~/ralph && bun install
 Every command below is run from **inside a project worktree** and names the
 harness by path; with the harness cloned elsewhere, put its root in place of
 `~/ralph`. Update the harness with `git -C ~/ralph pull --ff-only` when no
-loop is mid-iteration; a supervisor warns (but still starts) when the harness is
-behind its `origin/main`, and refuses when the project worktree is behind its
-base branch.
+loop is mid-iteration, then restart the running loops: a supervisor keeps the
+`ralph.sh` it was started with. A supervisor warns (but still starts) when the
+harness is missing changes merged to its `origin/main`, and refuses when the
+project worktree is behind its base branch.
+
+`loop/harness-version.ts` makes that reading (#941), for the start-up warning and
+for the dashboard's notice alike:
+
+```bash
+bun ~/ralph/loop/harness-version.ts --home ~/ralph --line    # what ralph.sh asks
+bun ~/ralph/loop/harness-version.ts --json --start ~/ralph/start.sh --worktree <loop worktree>
+```
+
+It fetches `origin main` (`RALPH_FETCH_TIMEOUT` seconds, default 30, tried twice)
+and counts the changes that touch anything outside `journal/` and `learnings/`.
+The answer is `current`, `behind` or `unknown`; a failed fetch is `unknown`. The
+second form reads the checkout each running loop was started from, and says
+which loops started before that checkout's last update. A reading takes at most
+90 seconds. `ralph.sh` stops waiting for it after `RALPH_HARNESS_CHECK_TIMEOUT`
+seconds (default 100), says the check could not be made, and starts the loop.
+
+When a checkout that running loops use has been missing a change for more than
+24 hours, the dashboard raises one `harness-behind` alert for the whole host,
+through the harness's own project when it is registered. The ones already told
+are in `$XDG_STATE_HOME/ralph/harness-behind.json` (default `~/.local/state/…`),
+by checkout and oldest missing commit, so more merges do not raise it again. An
+update that leaves another change missing for a day does.
 
 ## Per-project setup
 
@@ -5417,7 +5441,7 @@ device gets it by default. On are the ones that need a person: `ticket-blocked`,
 `gate-failure`, `credential-expiry`, `ci-incident`, `loop-restart-capped`,
 `loop-retry-capped`, `preflight-stalled`, `migration-applied-stalled`,
 `shared-blocker`, `verifier-alert`, `sentinel-alert`, `gate-hold-exhausted`,
-`gate-blind` and `control-blind`. The rest are off. A new kind that is missing
+`gate-blind`, `control-blind` and `harness-behind`. The rest are off. A new kind that is missing
 from the list fails a test.
 
 Each device can choose otherwise (#873), on the Notifications page or with the
@@ -5437,9 +5461,9 @@ added later included. A project is named by its id in
 `~/.config/ralph/projects.json`. An unknown kind or project is refused; in a
 stored file it is ignored, and a choice that cannot be read counts as the
 default. A device whose chosen projects have all left the host stays registered
-and gets no project's alerts until it is set again. `gate-blind` is raised once
-for the whole host, about the loops of every project, so a project list does not
-hold it back. Renaming a device or registering it
+and gets no project's alerts until it is set again. `gate-blind` and `harness-behind` are raised
+once for the whole host, about the loops of every project, so a project list does
+not hold them back. Renaming a device or registering it
 again keeps its choices, and `test` goes to every device whatever it chose.
 
 An alert counts as delivered when at least one device took it. When no device
