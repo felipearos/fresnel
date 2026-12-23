@@ -108,7 +108,8 @@ import { compactTokens, usd } from "./usage-format";
 import { copyText } from "./copy-text";
 import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
-import { BridgeBanner, BridgeContext } from "./remote";
+import { BridgeBanner, BridgeContext, SessionEndedStrip, SignInButton } from "./remote";
+import { useSessionEnded } from "./session";
 import { snapshotStamp } from "./remote-model";
 import { ReviewerPanel } from "./reviewer-panel";
 import type { LiveStatus } from "./live-stream";
@@ -2356,6 +2357,7 @@ function NoProjectYet({
 }) {
   const [adding, setAdding] = useState<AddTab | null>(null);
   const addLock = useCommandAvailability("/api/projects");
+  const sessionEnded = useSessionEnded();
   const list = projects.state === "loading" ? null : (projects.data?.projects ?? null);
   return (
     <div className="mx-auto flex min-h-svh max-w-md flex-col justify-center gap-4 px-6">
@@ -2387,7 +2389,10 @@ function NoProjectYet({
       ) : projects.state === "error" && list === null ? (
         <Alert variant="destructive">
           <AlertTitle>Could not load the projects</AlertTitle>
-          <AlertDescription>{projects.message}</AlertDescription>
+          <AlertDescription>
+            {projects.message}
+            {sessionEnded && <SignInButton />}
+          </AlertDescription>
         </Alert>
       ) : (
         // Still reading the list, or about to open the project it names: say
@@ -2556,6 +2561,7 @@ function ProjectApp({
   // Remote only: whether the machine is there, for the banner and the control lock.
   const bridge = useBridgeStatus(project).read;
   const bridgeStatus = bridge.state === "loading" ? null : bridge.data;
+  const sessionEnded = useSessionEnded();
   const page: ProjectPage = { project, feed, setup, refresh, refreshSetup, navigate, projects };
   // One rail for the sidebar and the header's switcher. In Settings a tile
   // stays in Settings: on a Factory page it opens that project's General
@@ -2689,7 +2695,9 @@ function ProjectApp({
             </header>
             {/* Shown on every page of the project, the floor included: a sleeping project explains its idle agents. */}
             <ProjectSleepBanner project={project} />
-            {isRemote() && (
+            {sessionEnded ? (
+              <SessionEndedStrip status={bridgeStatus} readAt={feed.state === "loading" || feed.data === null ? null : (feed.at ?? null)} />
+            ) : isRemote() && (
               <BridgeBanner
                 status={bridgeStatus}
                 error={bridge.state === "error" ? bridge.message : null}

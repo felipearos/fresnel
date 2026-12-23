@@ -22,6 +22,10 @@
  * page shows again every polling read re-reads at once, keeping its data on
  * screen, so what it shows is never stale.
  *
+ * Nor does a page whose session has ended (#860): every polling read is marked
+ * failed, keeping its data, and nothing is polled until the session is back.
+ * Then those reads, and any other the ended session refused, go again.
+ *
  * Query is only the cache and the request dedupe. Nothing in it polls or
  * fetches on its own: every read is started here, under the rules above (one
  * read in flight per URL, the next poll armed after a settle), so the adapter
@@ -33,6 +37,7 @@
 import { QueryClient, QueryObserver, type Query, type QueryCacheNotifyEvent } from "@tanstack/query-core";
 
 import { snapshotAtOf, snapshotProblemOf, STALE_AFTER_MS } from "./remote-model";
+import { SessionEndedError, type PageSession } from "./session-model";
 
 /** How long a URL nobody reads keeps its data: as long as the page would still call it fresh. */
 export const KEEP_ALIVE_MS = STALE_AFTER_MS;
@@ -71,6 +76,8 @@ export interface ReadStoreDeps {
   clock: ReadClock;
   /** Absent = always visible. While hidden nothing polls; shown again, every polling read catches up at once. */
   visibility?: ReadVisibility;
+  /** The session `fetch` goes through, which refuses every read once ended. Absent = one that never ends. */
+  session?: Pick<PageSession, "ended" | "onChange">;
 }
 
 export interface ReadStore {
@@ -146,10 +153,13 @@ interface Snapshot {
 /** A failed read, as the query function throws it: the state carries it to the `error` snapshot. */
 class ReadError extends Error {
   readonly status: number | null;
+  /** The session had ended: the read reached no route. */
+  readonly signedOut: boolean;
 
-  constructor(message: string, status: number | null) {
+  constructor(message: string, status: number | null, signedOut = false) {
     super(message);
     this.status = status;
+    this.signedOut = signedOut;
   }
 }
 
@@ -184,6 +194,8 @@ interface Entry {
   liveIntervalMs: number | null;
   /** When the last read settled, by the layer's clock; null before the first. */
   settledAt: number | null;
+  /** The last read failed because the session had ended. */
+  signedOut: boolean;
   /** Drops the observer that holds the query in the cache while anyone reads it; null with no subscriber. */
   release: (() => void) | null;
 }
@@ -225,10 +237,12 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
     return deps.visibility?.hidden() ?? false;
   }
 
+  const sessionEnded = (): boolean => deps.session?.ended() ?? false;
+
   function entryOf(url: string): Entry {
     let entry = entries.get(url);
     if (entry === undefined) {
-      entry = { read: LOADING, subscribers: new Set(), timer: undefined, hasTimer: false, verifying: false, inFlight: false, queued: false, liveIntervalMs: null, settledAt: null, release: null };
+      entry = { read: LOADING, subscribers: new Set(), timer: undefined, hasTimer: false, verifying: false, inFlight: false, queued: false, liveIntervalMs: null, settledAt: null, signedOut: false, release: null };
       entries.set(url, entry);
     }
     return entry;
@@ -269,7 +283,8 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
 
   function arm(url: string, entry: Entry, interval: number): void {
     // Hidden: no poll at all; showing the page again catches every poll up.
-    if (isHidden()) return;
+    // Signed out: none either, until the session is back.
+    if (isHidden() || sessionEnded()) return;
     entry.hasTimer = true;
     entry.timer = deps.clock.setTimeout(() => {
       entry.timer = undefined;
@@ -336,8 +351,9 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
   }
 
   /** A read settled (success or error): publish it, then the store's settle rules. */
-  function settle(url: string, entry: Entry, read: Read<unknown>): void {
+  function settle(url: string, entry: Entry, read: Read<unknown>, signedOut = false): void {
     entry.inFlight = false;
+    entry.signedOut = signedOut;
     entry.settledAt = deps.clock.now();
     entry.read = read;
     notify(entry);
@@ -350,7 +366,11 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
       entry.queued = false;
       return;
     }
-    if (entry.queued) {
+    // Settled on the other side of a change of session: an answer from before
+    // it ended must be marked old, and a refusal from before it was back asked
+    // again. Not a one-shot's good answer, which may already hold a draft.
+    const overtaken = signedOut ? !sessionEnded() : sessionEnded() && intervalOf(entry) !== null;
+    if (entry.queued || overtaken) {
       entry.queued = false;
       // A listener's refresh during publish may already have started one.
       if (!entry.inFlight) start(url, entry);
@@ -403,14 +423,15 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
       case "error": {
         const error = query.state.error;
         const last = query.state.data;
-        settle(url, entry, {
+        const failed: Read<unknown> = {
           state: "error",
           message: error?.message ?? "read failed",
           status: error instanceof ReadError ? error.status : null,
           data: last === undefined ? null : last.data,
           answered: last !== undefined,
           ...(last === undefined ? {} : keptSince(last)),
-        });
+        };
+        settle(url, entry, failed, error instanceof ReadError && error.signedOut);
         return;
       }
       default:
@@ -439,6 +460,8 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
       for (const entry of entries.values()) cancelTimer(entry);
       return;
     }
+    // Signed out, the session asks whether it is back; the reads follow if it is.
+    if (sessionEnded()) return;
     for (const [url, entry] of entries) {
       // Only polling reads catch up. A one-shot read feeds things like a form
       // built from it, which must not reload under the operator merely
@@ -451,6 +474,24 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
   // Once, for the layer's life: the page's client lives as long as the page.
   deps.visibility?.onChange(onVisibilityChange);
 
+  /**
+   * Ended: each polling read goes once more, is refused unsent, and so is
+   * marked failed over the data it keeps. Back: they go for real, with every
+   * one-shot that was refused. A one-shot that has its answer is left alone
+   * both times, for the form that may be drawn from it.
+   */
+  function onSessionChange(): void {
+    for (const [url, entry] of entries) {
+      if (entry.subscribers.size === 0) continue;
+      if (intervalOf(entry) === null && !entry.signedOut) continue;
+      // On the wire: how it settles says whether it must go again.
+      if (entry.inFlight) continue;
+      refreshEntry(url, entry);
+    }
+  }
+
+  deps.session?.onChange(onSessionChange);
+
   /** The read itself; a failure throws a ReadError. */
   async function read(url: string): Promise<Snapshot> {
     let response: Response;
@@ -461,7 +502,7 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
         headers: { accept: "application/json" },
       });
     } catch (error) {
-      throw new ReadError(error instanceof Error ? error.message : String(error), null);
+      throw new ReadError(error instanceof Error ? error.message : String(error), null, error instanceof SessionEndedError);
     }
     if (!response.ok) throw new ReadError(await readFailureMessage(response), response.status);
     let data: unknown;
@@ -528,7 +569,8 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
           // poll, and the stream opening meanwhile does not push that back.
           const interval = intervalMs === null ? null : subscribedInterval(entry);
           const since = entry.settledAt === null ? null : deps.clock.now() - entry.settledAt;
-          if (interval !== null && since !== null && entry.read.state === "ready" && since >= 0 && since < interval) {
+          // Signed out, no timer would ever mark that data old: go, and be refused.
+          if (interval !== null && !sessionEnded() && since !== null && entry.read.state === "ready" && since >= 0 && since < interval) {
             arm(url, entry, interval - since);
             entry.verifying = entry.hasTimer;
           } else start(url, entry, false);

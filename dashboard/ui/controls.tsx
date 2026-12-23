@@ -87,6 +87,7 @@ import { CommandNotice as CommandErrorNotice, useCommand } from "./command";
 import { decodeAnswer, noticeText } from "./command-model";
 import { readAnswer, settleCommand, settleResult } from "./form-draft-session";
 import { RELAY_QUEUED } from "./remote-model";
+import { pageFetch } from "./session";
 import { LineupLoading } from "./split-loading";
 import { useTimeFormat } from "./use-reads";
 import {
@@ -472,7 +473,7 @@ export function CheckoutWarnings({ checkout }: { checkout: CheckoutReport }) {
 
 /** What the loop's worktree holds now: read for an armed restart and for an interrupted loop's recovery panel. */
 async function readCheckout(loop: string): Promise<CheckoutReport> {
-  const response = await fetch(api(`/api/loops/${encodeURIComponent(loop)}/checkout`), { cache: "no-store" });
+  const response = await pageFetch(api(`/api/loops/${encodeURIComponent(loop)}/checkout`), { cache: "no-store" });
   // Decoded by the command module, so a refused read says what a refused command does.
   const answer = settleCommand(await decodeAnswer<{ checkout: CheckoutReport }>(response));
   // Nothing aborts this read, so a cancel is just another failure here.

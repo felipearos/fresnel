@@ -1,6 +1,7 @@
 /**
  * The remote dashboard's addition to the page (spec #165 §8): the bridge
- * banner, and the context carrying the bridge's status to the command module.
+ * banner, the strip that takes its place once the session has ended (#860), and
+ * the context carrying the bridge's status to the command module.
  *
  * It is inert on the local dashboard: `isRemote()` is false there and the
  * banner is never mounted. The rules are `remote-model.ts`.
@@ -12,8 +13,10 @@
 import { createContext } from "react";
 
 import type { BridgeStatusView } from "../contracts";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { bridgeBanner, type BannerTone } from "./remote-model";
+import { bridgeBanner, sessionEndedText, type BannerTone } from "./remote-model";
+import { signIn } from "./session";
 import { useTimeFormat } from "./use-reads";
 
 /** The bridge's last status, read once per project page; null locally and until the first read. */
@@ -39,6 +42,32 @@ const TONE_TEXT: Record<BannerTone, string> = {
   warn: "text-status-warn",
   bad: "text-status-bad",
 };
+
+const STRIP = "sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-1.5 text-xs backdrop-blur";
+
+/** One tap to the login and back to this address; 44px high where a finger presses it. */
+export function SignInButton() {
+  return (
+    <Button size="sm" className="max-sm:h-11 max-sm:px-4 pointer-coarse:h-11 pointer-coarse:px-4" onClick={signIn}>
+      Sign in
+    </Button>
+  );
+}
+
+/** In place of the machine's status, which nobody can read once the session has ended. */
+export function SessionEndedStrip({ status, readAt }: { status: BridgeStatusView | null; readAt: Date | null }) {
+  const tf = useTimeFormat();
+  return (
+    <div data-bridge-banner className={cn(STRIP, TONE_STRIP.warn)}>
+      {/* The day too: a page left open overnight shows yesterday's data. */}
+      <span role="status" aria-label="Session" className={cn("inline-flex items-center gap-2", TONE_TEXT.warn)}>
+        <span className={cn("inline-flex size-2 shrink-0 rounded-full", TONE_DOT.warn)} />
+        {sessionEndedText({ readAt, bridge: status, time: (at) => tf.dayTime(at) })}
+      </span>
+      <SignInButton />
+    </div>
+  );
+}
 
 /**
  * The strip under the header: is the machine there, and how old is what the
@@ -66,10 +95,7 @@ export function BridgeBanner({
       role="status"
       aria-label="Machine status"
       data-bridge-banner
-      className={cn(
-        "sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-1.5 text-xs backdrop-blur",
-        TONE_STRIP[lines[0]!.tone],
-      )}
+      className={cn(STRIP, TONE_STRIP[lines[0]!.tone])}
     >
       {lines.map((line) => (
         <span key={line.text} data-tone={line.tone} className={cn("inline-flex items-center gap-2", TONE_TEXT[line.tone])}>
