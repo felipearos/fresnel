@@ -76,6 +76,7 @@ import {
   type GuideView,
   type HandbackResult,
   type HistoryView,
+  type HarnessVersionView,
   type HostSettingsView,
   type IntakeMetricsView,
   type IntakeSessionView,
@@ -695,6 +696,9 @@ const ROWS = [
   // store once the command has ended.
   answers<PushView>()(snapshot("global", "/api/push", "_/push")),
   answers<PushDeviceResult>()(command("/api/push/devices", "push-device", { scope: "global" })),
+  // Whether the harness the loops run is missing merged changes
+  // (harness-version-group.ts, #941): one reading for the host, taken in the background.
+  answers<HarnessVersionView>()(snapshot("global", "/api/harness-version", "_/harness-version")),
   // Automations are the machine's, not a project's: one may reach every
   // project. Local-only, since a run starts and stops loops and agents on it.
   answers<AutomationsView>()(localOnly("global", "GET", "/api/automations")),

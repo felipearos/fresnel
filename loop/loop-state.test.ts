@@ -42,6 +42,7 @@ import {
   DEFAULT_UNATTENDED_AFTER_MS,
   findSupervisor,
   lazyScan,
+  listSupervisors,
   lastLedgerStep,
   LEDGER_RELATIVE_PATH,
   parseLoopState,
@@ -1519,6 +1520,25 @@ describe("one /proc scan answers every worktree (#64)", () => {
     const host = fakeHost();
     expect(scanSupervisors(join(host.proc, "missing"))).toBeNull();
     expect(findSupervisor(host.a, null)).toBe("unknown");
+  });
+
+  it("lists each supervisor process with the script it was started with (#941)", () => {
+    const host = fakeHost();
+    host.addProcess(100, ["bash", "/home/x/ralph/ralph.sh", "50"], host.a);
+    host.addProcess(101, ["bash", "../harness/ralph.sh"], host.b);
+    host.addProcess(102, ["bash", "ralph.sh"], host.b);
+    host.addProcess(103, ["bash", "-c", "/home/x/ralph/ralph.sh"], host.a);
+    const [a, b] = [realpathSync(host.a), realpathSync(host.b)];
+    const listed = listSupervisors(host.proc);
+    expect(listed?.sawUnknown).toBe(false);
+    expect(listed?.supervisors.sort((x, y) => x.pid - y.pid)).toEqual([
+      { pid: 100, cwd: a, script: "/home/x/ralph/ralph.sh" },
+      { pid: 101, cwd: b, script: join(dirname(b), "harness", "ralph.sh") },
+      { pid: 102, cwd: b, script: join(b, "ralph.sh") },
+    ]);
+    mkdirSync(join(host.proc, "104", "cmdline"), { recursive: true });
+    expect(listSupervisors(host.proc)).toMatchObject({ sawUnknown: true, supervisors: { length: 3 } });
+    expect(listSupervisors(join(host.proc, "missing"))).toBeNull();
   });
 
   it("agrees with the per-pid check for each single process", () => {

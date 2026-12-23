@@ -26,6 +26,7 @@ import {
   type FrontierForeignBlocker,
   type FrontierTreeNode,
   type FrontierView,
+  type HarnessVersionView,
   type IssueHistoryView,
   type JournalEntryView,
   type LearningsRead,
@@ -1194,6 +1195,43 @@ function reviewerOf(nowMs: number, ago: (ms: number) => string): NonNullable<Dem
     row(7114, "Bump the lockfile", "deps-bot", "skipped", 400, { skipped: "lockfile-only diff" }),
   ];
   return { rules, pulls: { version: 1, pulls, today: { day: new Date(nowMs).toISOString().slice(0, 10), reviews: 6 } } }; // time-format: utc-day key — the reviewer store's day
+}
+
+/* --------------------------------------------------------------- harness */
+
+/**
+ * The harness this project's loops run, a checkout at `path`: three merged
+ * changes behind, with `ada` started before its last update and `bo` after it.
+ */
+export function showcaseHarnessVersion(nowMs: number, path: string): HarnessVersionView {
+  const ago = (ms: number): string => new Date(nowMs - ms).toISOString();
+  return {
+    readAt: ago(3 * MINUTE),
+    problem: null,
+    loops: "found",
+    checkouts: [
+      {
+        path,
+        state: "behind",
+        reason: null,
+        missing: {
+          count: 3,
+          oldestAt: ago(2 * DAY),
+          subjects: [
+            "claims: one lane for the migrations of a project (#853)",
+            "gates: read a cancelled build as cancelled, not as red (#846)",
+            "dashboard: keep a draft when its sheet is closed (#839)",
+          ],
+          more: 0,
+        },
+        update: { command: `git -C ${path} pull --ff-only` },
+        loops: [
+          { project: SHOWCASE_ID, loop: "ada", harness: "old" },
+          { project: SHOWCASE_ID, loop: "bo", harness: "current" },
+        ],
+      },
+    ],
+  };
 }
 
 /* ------------------------------------------------------------- learnings */

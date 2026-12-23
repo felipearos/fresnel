@@ -37,7 +37,8 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
-import { CopyButton, Message, MessageActions, MessageContent, MessageMeta, MessageResponse } from "@/components/ai-elements/message";
+import { CopyButton } from "@/components/copy-button";
+import { Message, MessageActions, MessageContent, MessageMeta, MessageResponse } from "@/components/ai-elements/message";
 import { PromptInput, PromptInputSubmit, PromptInputTextarea, PromptInputToolbar, PromptInputTools } from "@/components/ai-elements/prompt-input";
 import { cn } from "@/lib/utils";
 import { page } from "./api";

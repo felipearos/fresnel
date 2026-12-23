@@ -395,7 +395,7 @@ describe("the catalogue", () => {
     expect(on.sort()).toEqual(
       [
         "ticket-blocked", "gate-failure", "credential-expiry", "ci-incident", "loop-restart-capped", "loop-retry-capped", "preflight-stalled",
-        "migration-applied-stalled", "shared-blocker", "verifier-alert", "sentinel-alert", "gate-hold-exhausted", "gate-blind", "control-blind",
+        "migration-applied-stalled", "shared-blocker", "verifier-alert", "sentinel-alert", "gate-hold-exhausted", "gate-blind", "control-blind", "harness-behind",
       ].sort(),
     );
   });

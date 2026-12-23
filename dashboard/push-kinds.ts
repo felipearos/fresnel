@@ -24,6 +24,7 @@ export const PUSH_KINDS: readonly PushKindView[] = [
   { id: "gate-hold-exhausted", name: "Gate held too long", on: true },
   { id: "gate-blind", name: "Gate cannot see", on: true },
   { id: "control-blind", name: "Controls unreachable", on: true },
+  { id: "harness-behind", name: "Harness out of date", on: true },
   { id: "usage-stop", name: "Usage stop", on: false },
   { id: "permission-denial", name: "Permission denied", on: false },
   { id: "rate-limit", name: "Rate limit", on: false },

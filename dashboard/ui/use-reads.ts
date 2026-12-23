@@ -32,6 +32,7 @@ import type {
   ProjectSourcesView,
   GuideView,
   HistoryView,
+  HarnessVersionView,
   HostSettingsView,
   IntakeMetricsView,
   IntakeSessionView,
@@ -122,6 +123,7 @@ import {
   claudeAccountsRead,
   projectsHealthRead,
   projectsRead,
+  harnessVersionRead,
   hostSettingsRead,
   pushRead,
   type ReadTarget,
@@ -497,6 +499,8 @@ export const useProjects = (): Polled<ProjectsView> => usePolled(projectsRead())
  * After a write, call `refresh` so the page sees the new value at once.
  */
 export const useHostSettings = (): Polled<HostSettingsView> => usePolled(hostSettingsRead());
+/** The harness the loops run (#941); relayed, so the remote page reads it too. */
+export const useHarnessVersion = (): Polled<HarnessVersionView> => usePolled(harnessVersionRead());
 /** The host's push devices (#872); published, so the remote page reads them too. */
 export const usePush = (): Polled<PushView> => usePolled(pushRead());
 

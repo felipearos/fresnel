@@ -41,10 +41,12 @@ import {
   RECONCILE_ENV,
   RECONCILE_SURFACE,
   schedule,
+  watchHarness,
   watchMigrations,
   watchProjectsFrom,
   watchRoot,
   WINDOW_MS,
+  type HarnessWatchDeps,
   type MigrationWatchDeps,
   type PushInput,
   type ReconcileDeps,
@@ -1687,7 +1689,7 @@ describe("the server starts it once", () => {
     const main = server.slice(server.indexOf("async function main("));
     expect(main.match(/schedule\(/g)).toHaveLength(1);
     // The migration watchdog (#434) rides the same callback, after the pass.
-    expect(main).toMatch(/schedule\(\s*async \(\) => \{\s*await composed\.reconcile\(\);\s*await composed\.watchMigrations\(\);/);
+    expect(main).toMatch(/schedule\(\s*async \(\) => \{\s*await composed\.reconcile\(\);\s*await composed\.watchMigrations\(\);\s*await composed\.watchHarness\(\);/);
     expect(main).toContain("intervalMs: reconciling.intervalMs");
     // The pass itself is the composition's (#624): one per process, so the
     // state below lives as long as the server does.
@@ -1927,6 +1929,148 @@ describe("the migration-applied stall watchdog", () => {
     expect(lines).toHaveLength(4);
     expect(lines[0]).toContain(RECONCILE_ENV.migrationAlert);
     expect(lines[0]).not.toContain("switch the reconciler off");
+  });
+});
+
+describe("the harness watchdog (#941)", () => {
+  const EPISODE = {
+    checkout: "/h/ralph",
+    commit: "a".repeat(40),
+    oldestAt: "2026-12-21T09:00:00.000Z",
+    count: 3,
+    update: { command: "git -C /h/ralph pull --ff-only" },
+    ownProjects: ["factory"],
+  };
+  const SHOP = { project: "shop", root: { loop: "ada", worktree: "/w/ada" } };
+  const FACTORY = { project: "factory", root: { loop: "ralph", worktree: "/w/ralph" } };
+  const RAISED: ExecResult = { status: 0, stdout: "raised\n", stderr: "" };
+
+  /** One dashboard process: its pushes, what it recorded, and its two sets. */
+  function rig(over: Partial<HarnessWatchDeps> = {}) {
+    const script = { push: RAISED, told: true };
+    const recorder = createRecordingExecutor().on({ command: "bun" }, () => script.push);
+    const told: [string, string][] = [];
+    const lines: string[] = [];
+    let projectReads = 0;
+    const deps: HarnessWatchDeps = {
+      owed: [EPISODE],
+      projects: async () => [SHOP, FACTORY],
+      adapter: createReconcileAdapter({ cliDir: HARNESS, bunPath: "bun", env: {}, exec: recorder.exec }),
+      told: async (checkout, commit) => {
+        told.push([checkout, commit]);
+        return script.told;
+      },
+      raised: new Set(),
+      recorded: new Set(),
+      log: (line) => lines.push(line),
+      ...over,
+    };
+    const { projects } = deps;
+    deps.projects = () => {
+      projectReads += 1;
+      return projects();
+    };
+    return { deps, script, told, lines, pushes: () => recorder.calls.map(({ invocation }) => invocation), projectReads: () => projectReads };
+  }
+  const flag = (call: Invocation | undefined, name: string): string | undefined => call?.args[call.args.indexOf(name) + 1];
+
+  it("sends one push for the host, from the harness's own project though it is registered last, and records it", async () => {
+    const r = rig();
+    await watchHarness(r.deps);
+    await watchHarness(r.deps);
+    const [call, ...rest] = r.pushes();
+    expect(rest).toEqual([]);
+    expect(call?.cwd).toBe("/w/ralph");
+    expect(call?.env).toMatchObject({
+      RALPH_STATE_ROOT: "/w/ralph",
+      RALPH_PROJECT_ID: "factory",
+      RALPH_LOOP_NAME: "ralph",
+      RALPH_RUN_ID: "harness-version",
+    });
+    expect(call?.args).toContain("--sole-sender");
+    expect(flag(call, "--kind")).toBe("harness-behind");
+    expect(flag(call, "--priority")).toBe("normal");
+    expect(flag(call, "--occurrence")).toBe(`harness-behind:${EPISODE.commit}:/h/ralph`);
+    const body = flag(call, "--body");
+    for (const said of ["/h/ralph", "3 merged changes", EPISODE.oldestAt, EPISODE.update.command, "restart"]) expect(body).toContain(said);
+    expect(r.told).toEqual([["/h/ralph", EPISODE.commit]]);
+    // The recorded episode asks for nothing on the second pass.
+    expect(r.projectReads()).toBe(1);
+  });
+
+  it("falls to the first project with a root when its own is unreadable, has none or is not known", async () => {
+    const rootless = { project: "docs", root: null };
+    for (const over of [
+      { projects: async () => [rootless, SHOP] },
+      { projects: async () => [rootless, SHOP, { ...FACTORY, root: null }] },
+      { owed: [{ ...EPISODE, ownProjects: [] }] },
+    ]) {
+      const r = rig(over);
+      await watchHarness(r.deps);
+      expect(r.pushes().map(({ cwd }) => cwd)).toEqual(["/w/ada"]);
+    }
+  });
+
+  it("says why a pull cannot update the checkout in place of the command", async () => {
+    const r = rig({ owed: [{ ...EPISODE, count: 1, update: { why: "its branch does not track origin/main" } }] });
+    await watchHarness(r.deps);
+    const body = flag(r.pushes()[0], "--body");
+    expect(body).toContain("its branch does not track origin/main");
+    expect(body).toContain("1 merged change,");
+  });
+
+  it("records nothing for a push that was not raised, whatever it exits with, and tries again", async () => {
+    for (const failed of [
+      { status: 0, stdout: "", stderr: "" },
+      { status: 1, stdout: "raised\n", stderr: "disk full" },
+      { status: null, stdout: "", stderr: "timed out" },
+    ]) {
+      const r = rig();
+      r.script.push = failed;
+      await watchHarness(r.deps);
+      expect(r.told).toEqual([]);
+      expect(r.lines.join("\n")).toContain("was not recorded");
+      r.script.push = RAISED;
+      await watchHarness(r.deps);
+      expect(r.pushes()).toHaveLength(2);
+      expect(r.told).toHaveLength(1);
+    }
+  });
+
+  it("tries a failed record again without a second push", async () => {
+    const r = rig();
+    r.script.told = false;
+    await watchHarness(r.deps);
+    expect(r.lines.join("\n")).toContain("could not be recorded");
+    r.script.told = true;
+    await watchHarness(r.deps);
+    await watchHarness(r.deps);
+    expect(r.pushes()).toHaveLength(1);
+    expect(r.told).toHaveLength(2);
+  });
+
+  it("tells two checkouts apart, and an update that leaves another change missing", async () => {
+    const r = rig({ owed: [EPISODE, { ...EPISODE, checkout: "/h/other" }] });
+    await watchHarness(r.deps);
+    await watchHarness({ ...r.deps, owed: [{ ...EPISODE, commit: "b".repeat(40) }] });
+    expect(r.pushes()).toHaveLength(3);
+    // One read of the projects per pass, however many episodes.
+    expect(r.projectReads()).toBe(2);
+  });
+
+  it("logs that nobody can send it, and tries again", async () => {
+    const r = rig({ projects: async () => [{ project: "shop", root: null }] });
+    await watchHarness(r.deps);
+    expect([r.pushes(), r.told]).toEqual([[], []]);
+    expect(r.lines.join("\n")).toContain("no project has a loop worktree");
+    await watchHarness({ ...r.deps, projects: async () => [SHOP] });
+    expect(r.pushes()).toHaveLength(1);
+  });
+
+  it("reads no project when nothing is owed", async () => {
+    const r = rig({ owed: [] });
+    await watchHarness(r.deps);
+    expect([r.projectReads(), r.pushes()]).toEqual([0, []]);
   });
 });
 

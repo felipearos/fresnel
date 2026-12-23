@@ -15,11 +15,11 @@ import { readFileSync } from "node:fs";
  * may itself hold spaces or parentheses, so fields are counted after its
  * closing parenthesis, where field 3 starts.
  */
-function processStartedAtMs(pid: number): number | null {
+export function processStartedAtMs(pid: number, proc = "/proc"): number | null {
   try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const stat = readFileSync(`${proc}/${pid}/stat`, "utf8");
     const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[22 - 3]);
-    const btime = Number(/^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf8"))?.[1]);
+    const btime = Number(/^btime (\d+)$/m.exec(readFileSync(`${proc}/stat`, "utf8"))?.[1]);
     return Number.isFinite(ticks) && Number.isFinite(btime) ? btime * 1000 + ticks * 10 : null;
   } catch {
     return null;

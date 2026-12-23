@@ -129,6 +129,14 @@ export function hostSettingsRead(): ReadTarget<RouteResponse<"GET /api/host-sett
 }
 
 /**
+ * The harness the loops run (#941): one reading per machine, so a bare path
+ * too. Slow: the server takes a new one at most every ten minutes.
+ */
+export function harnessVersionRead(): ReadTarget<RouteResponse<"GET /api/harness-version">> {
+  return slow("/api/harness-version");
+}
+
+/**
  * The host's push devices (#872): one answer per machine, like its settings
  * above. Not slow: the hosted store catches up a moment after a change is
  * answered, too late for the read made right after it.

@@ -248,7 +248,7 @@ describe.skipIf(CHROMIUM === null)("push alerts", () => {
       await expect.poll(async () => (await chosen()).projects?.length, SOON).toBe(1);
       const { kinds, projects: only } = await chosen();
       expect(kinds).toEqual({ "gate-failure": false, "pr-merged": true });
-      await row.getByText(`Gets 14 of 25 kinds of alert, from ${only![0]!}`).waitFor();
+      await row.getByText(`Gets 15 of 26 kinds of alert, from ${only![0]!}`).waitFor();
       await context.close();
     });
 

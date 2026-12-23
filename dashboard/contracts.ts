@@ -4939,6 +4939,7 @@ export type SnapshotKey =
   | "_/health"
   | "_/host-settings"
   | "_/push"
+  | "_/harness-version"
   | "dashboard"
   | "notifications"
   | "usage"
@@ -4979,6 +4980,35 @@ export interface HostSettingsView {
 /** `POST /api/host-settings`: the whole setting, so a write never merges with a stale read. */
 export interface HostSettingsRequest {
   timeZone: string | null;
+}
+
+/** One harness checkout that loops run from, and whether it is missing merged changes (#941). */
+export interface HarnessCheckoutView {
+  /** The real path. */
+  path: string;
+  state: "current" | "behind" | "unknown";
+  /** Why it is unknown; null otherwise. */
+  reason: string | null;
+  /** Only when behind: the subjects newest first, and how many more there are than are listed. */
+  missing: { count: number; oldestAt: string; subjects: string[]; more: number } | null;
+  /** The pull that updates it, or why one cannot; only when behind. */
+  update: { command: string } | { why: string } | null;
+  /** The loops running from it; `old` is one that started before the checkout's code last changed. */
+  loops: { project: string; loop: string; harness: "current" | "old" | "unknown" }[];
+}
+
+/**
+ * `GET /api/harness-version`: the server's last reading of the harness the
+ * loops run, taken in the background at most every ten minutes.
+ */
+export interface HarnessVersionView {
+  /** ISO; null before the first reading. */
+  readAt: string | null;
+  /** The reading failed: why, in the dashboard's own words. Null otherwise. */
+  problem: string | null;
+  /** Whether a running loop was found; `unreadable` when that could not be told. */
+  loops: "found" | "none" | "unreadable";
+  checkouts: HarnessCheckoutView[];
 }
 
 /**

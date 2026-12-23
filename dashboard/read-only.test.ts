@@ -56,6 +56,7 @@ import { JAV_SURFACE } from "./jav-adapter";
 import { PROJECT_SLEEP_FLAGS, PROJECT_SLEEP_SURFACE } from "./project-sleep-adapter";
 import { CLAUDE_ACCOUNTS_SURFACE } from "./claude-accounts-adapter";
 import { PUSH_SURFACE } from "./push-adapter";
+import { HARNESS_VERSION_SURFACE } from "./harness-version-adapter";
 import { AUTOMATIONS_ID_FLAG, AUTOMATIONS_SURFACE } from "./automations-adapter";
 import { CONNECTOR_STORE_PROJECT_FLAG, CONNECTORS_SURFACE } from "./connectors-adapter";
 import { LEARNINGS_FILE_FLAGS, LEARNINGS_FILE_SURFACE } from "./learnings-file-adapter";
@@ -92,7 +93,7 @@ const ALLOWED: Record<string, string[]> = {
   // The local route world (#350) and its feature groups: decisions over the
   // route table only; a group that answers its rows (#351, #354, #306) holds the
   // one adapter, read or sequence it calls, and the world names each adapter's type to hand it on.
-  "local-world.ts": ["./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./contracts", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./host-settings-group", "./intake-adapter", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./push-adapter", "./push-group", "./records-group", "./remote-only-group", "./settings-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
+  "local-world.ts": ["./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./contracts", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./harness-version", "./harness-version-group", "./host-settings-group", "./intake-adapter", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./push-adapter", "./push-group", "./records-group", "./remote-only-group", "./settings-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
   // The Agents roster rows and project removal (#359): decisions over the
   // agents adapter's dispatch, like `settings-group.ts`, answered through the route table.
   "agents-roster-group.ts": ["./contracts", "./command-requests", "./agents", "./lifecycle-group", "./route-table"],
@@ -115,6 +116,8 @@ const ALLOWED: Record<string, string[]> = {
   "usage-group.ts": ["./contracts", "./local-world", "./route-table"],
   "evals-group.ts": ["./command-requests", "./evals-adapter", "./local-world", "./route-table"],
   "host-settings-group.ts": ["./command-requests", "./contracts", "./host-settings", "./local-world", "./route-table"],
+  // The harness reading (#941): the keeper's last view, and nothing else.
+  "harness-version-group.ts": ["./harness-version", "./local-world", "./route-table"],
   "push-group.ts": ["./command-requests", "./local-world", "./push-adapter", "./route-table"],
   "intake-group.ts": ["./contracts", "./intake-adapter", "./local-world", "./route-table"],
   "jav-group.ts": ["./jav-adapter", "./local-world", "./route-table"],
@@ -206,6 +209,7 @@ const ALLOWED: Record<string, string[]> = {
     "./doctor-group",
     "./evals-adapter",
     "./gate-run",
+    "./harness-version",
     "./health",
     "./intake-adapter",
     "./iteration-output",
@@ -255,6 +259,8 @@ const ALLOWED: Record<string, string[]> = {
     "./evals-adapter",
     "./gate-run",
     "./executor",
+    "./harness-version",
+    "./harness-version-adapter",
     "./health",
     "./intake-adapter",
     "./interrupt-adapter",
@@ -378,6 +384,11 @@ const ALLOWED: Record<string, string[]> = {
   "claude-accounts-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   // The push devices' CLI (#871): one script, whose verbs `PUSH_SURFACE` lists.
   "push-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
+  // The harness reading (#941): reaches `loop/harness-version.ts` by CLI only,
+  // one read and one write; `./lifecycle-adapter` names the starter it asks
+  // about. The keeper holds the last answer in memory, with no process or file.
+  "harness-version-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor", "./lifecycle-adapter"],
+  "harness-version.ts": ["node:path", "./contracts", "./harness-version-adapter"],
   // The machine's automations: reaches `automations.ts` by CLI only, one read
   // and five writes, and its route validates a body and calls one. The CLI
   // owns the store and the timer; the page never writes either itself.
@@ -415,6 +426,7 @@ const ALLOWED: Record<string, string[]> = {
     "./agents",
     "./contracts",
     "./control-adapter",
+    "./harness-version",
     "./lifecycle",
     "./lifecycle-adapter",
     "./records",
@@ -735,6 +747,7 @@ describe("the declared read surfaces are a closed list", () => {
     ...Object.entries(LEARNINGS_FILE_SURFACE).map(([key, value]) => [`findings.${key}`, value] as const),
     ...Object.entries(CLAUDE_ACCOUNTS_SURFACE).map(([key, value]) => [`accounts.${key}`, value] as const),
     ...Object.entries(PUSH_SURFACE).map(([key, value]) => [`push.${key}`, value] as const),
+    ...Object.entries(HARNESS_VERSION_SURFACE).map(([key, value]) => [`harness.${key}`, value] as const),
     ...Object.entries(AUTOMATIONS_SURFACE).map(([key, value]) => [`automations.${key}`, value] as const),
     ...Object.entries(CONNECTORS_SURFACE).map(([key, value]) => [`connectors.${key}`, value] as const),
     ...Object.entries(PULL_DETAIL_SURFACE).map(([key, value]) => [`pull.${key}`, value] as const),
@@ -758,7 +771,9 @@ describe("the declared read surfaces are a closed list", () => {
   // connector store's save and remove write or delete a Connector's token in
   // the host store through `connectors/store.ts` (#160). The push devices'
   // four edit the host's device files through `push/push.ts` (#871); its `test`
-  // sends one push to each and records how it went.
+  // sends one push to each and records how it went. The harness reading's
+  // `told` adds one episode to the host's file of what the operator was told
+  // (#941), through `loop/harness-version.ts`.
   const WRITES = [
     "jav.save",
     "sleep.sleep",
@@ -775,6 +790,7 @@ describe("the declared read surfaces are a closed list", () => {
     "push.choose",
     "push.remove",
     "push.test",
+    "harness.told",
     "automations.save",
     "automations.remove",
     "automations.enable",
@@ -804,6 +820,8 @@ describe("the declared read surfaces are a closed list", () => {
       "connectors.test",
       "connectors.view",
       "findings.file",
+      "harness.read",
+      "harness.told",
       "intake.metrics",
       "intake.tickets",
       "jav.read",
@@ -887,6 +905,10 @@ describe("the declared read surfaces are a closed list", () => {
       "push.choose": { script: "push/push.ts", args: ["choose"] },
       "push.remove": { script: "push/push.ts", args: ["remove"] },
       "push.test": { script: "push/push.ts", args: ["test"] },
+      // The read adds only `--start <start.sh>` and one `--worktree <dir>` per loop.
+      "harness.read": { script: "loop/harness-version.ts", args: ["--json"] },
+      // The one write: it adds only `--checkout <path> --commit <sha>`.
+      "harness.told": { script: "loop/harness-version.ts", args: ["told"] },
       "sleep.status": { script: "loop/project-sleep.ts", args: ["status", "--json"] },
       // The two writes, each one verb; a sleep adds only `--why` and `--by dashboard`.
       "sleep.sleep": { script: "loop/project-sleep.ts", args: ["sleep", "--json"] },
@@ -942,7 +964,7 @@ describe("the declared read surfaces are a closed list", () => {
     const writes = Object.keys(declared).filter(
       (name) =>
         declared[name]!.args.includes("--save") ||
-        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign", "save", "enable", "disable", "run", "register", "rename", "choose"].includes(
+        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign", "save", "enable", "disable", "run", "register", "rename", "choose", "told"].includes(
           declared[name]!.args[0]!,
         ) ||
         // By name: a Connector's `test` only reads.
@@ -1028,7 +1050,7 @@ describe("the adapter's command surface is read-only", () => {
     // still matched by name. The executor is the one module of the read path
     // that may reach `node:child_process`; the CLI reader only drives the port
     // it is handed.
-    for (const file of ["adapter.ts", "jav-adapter.ts", "intake-adapter.ts", "project-sleep-adapter.ts", "claude-accounts-adapter.ts", "push-adapter.ts", "connectors-adapter.ts", "pull-detail-adapter.ts", "ticket-detail-adapter.ts"]) {
+    for (const file of ["adapter.ts", "jav-adapter.ts", "intake-adapter.ts", "project-sleep-adapter.ts", "claude-accounts-adapter.ts", "push-adapter.ts", "harness-version-adapter.ts", "harness-version.ts", "connectors-adapter.ts", "pull-detail-adapter.ts", "ticket-detail-adapter.ts"]) {
       expect(importsOf(source(file)), file).not.toContain("node:child_process");
       expect(source(file), file).not.toMatch(/Bun\.(spawn|spawnSync|\$)/);
     }
@@ -1295,6 +1317,7 @@ describe("the loop reconciler's command surface", () => {
           retried: "loop-retried",
           retryCapped: "loop-retry-capped",
           migrationStalled: "migration-applied-stalled",
+          harnessBehind: "harness-behind",
         },
         env: { root: "RALPH_STATE_ROOT", project: "RALPH_PROJECT_ID", loop: "RALPH_LOOP_NAME", run: "RALPH_RUN_ID" },
       },
@@ -1312,6 +1335,7 @@ describe("the loop reconciler's command surface", () => {
         ],
       },
       watchdog: { run: "migration-watchdog" },
+      harness: { run: "harness-version" },
     });
     expect(NOTIFICATION_KINDS as readonly string[]).toContain("migration-applied-stalled");
     // Every kind is the harness's own, so the feed and the page know them.

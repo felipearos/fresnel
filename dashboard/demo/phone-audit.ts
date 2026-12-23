@@ -45,6 +45,7 @@ export function auditPage(): Finding[] {
   const FRAME = [
     "[data-frame-header]",
     "[data-sleep-banner]",
+    "[data-harness-notice]",
     "[data-bridge-banner]",
     '[data-slot="sidebar"]',
     '[data-slot="dialog-content"]',

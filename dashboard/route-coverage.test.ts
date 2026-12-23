@@ -125,6 +125,7 @@ function machine() {
     registry: stub(),
     hostSettingsEnv: { XDG_CONFIG_HOME: CONFIG_HOME },
     push: stub(),
+    harnessVersion: stub({ latest: () => ({}) }),
     automations: stub(),
   });
 }

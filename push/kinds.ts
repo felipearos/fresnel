@@ -16,11 +16,12 @@ export interface AlertKind {
 }
 
 /**
- * Raised once for the whole host, by whichever loop came first
- * (`loop/gate-blind.ts`), and about the loops of every project. So a device's
- * project list does not hold one back.
+ * Raised once for the whole host, and about the loops of every project: by
+ * whichever loop came first (`loop/gate-blind.ts`), or by the dashboard for the
+ * checkout they share (`loop/harness-version.ts`). So a device's project list
+ * does not hold one back.
  */
-export const HOST_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(["gate-blind"]);
+export const HOST_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(["gate-blind", "harness-behind"]);
 
 export const ALERT_KINDS = {
   "ticket-blocked": { name: "Ticket blocked", on: true },
@@ -37,6 +38,7 @@ export const ALERT_KINDS = {
   "gate-hold-exhausted": { name: "Gate held too long", on: true },
   "gate-blind": { name: "Gate cannot see", on: true },
   "control-blind": { name: "Controls unreachable", on: true },
+  "harness-behind": { name: "Harness out of date", on: true },
   "usage-stop": { name: "Usage stop", on: false },
   "permission-denial": { name: "Permission denied", on: false },
   "rate-limit": { name: "Rate limit", on: false },
