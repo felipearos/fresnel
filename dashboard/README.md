@@ -613,8 +613,11 @@ agents pick from), Automations and Notifications (the phones and desktops that
 opening to its own pages at `/p/:project/settings/<section>`: General, Gates,
 Worktrees, Agents (which account each agent runs on, tagged Factory default,
 Project default or Override), Connectors, Prompts and the Danger zone. The
-sidebar footer's **Settings** opens the project's General page; with no
-project registered yet the Factory pages draw in a bare shell. `/settings`,
+sidebar footer's **Settings** opens the project's General page, and the gear in
+the header of All projects opens the Factory's; with no
+project registered yet the Factory pages draw in a bare shell. On a phone both
+show the list of sections right away, and on a Settings page a tap on the title
+opens it again. `/settings`,
 `/p/:project/settings`, and the old `/p/:project/automations` and
 `/p/:project/connectors` redirect to their new pages.
 

@@ -12,6 +12,7 @@ import {
   ChevronRight,
   CircleAlert,
   CircleCheck,
+  ChevronsUpDown,
   CircleDot,
   CircleSlash,
   CircleX,
@@ -1993,21 +1994,48 @@ function PageNavLink({
   );
 }
 
-/** The sidebar's link into Settings: the project's own General page, where the Factory's pages are one click away. */
+/**
+ * The sidebar's link into Settings: the project's own General page, where the
+ * Factory's pages are one click away. On a phone the sheet stays open, because
+ * it turns into the Settings menu: closed, only General would show, with
+ * nothing on the page to say that there are other sections.
+ */
 function SettingsLink({ project, children, ...props }: Omit<React.ComponentProps<"a">, "href" | "onClick"> & { project: string }) {
-  const { isMobile, setOpenMobile } = useSidebar();
   return (
     <RouterLink
       {...props}
       to="/p/$project/settings/$section"
       params={{ project, section: "general" }}
-      onClick={(event) => {
-        scrollTopOnPlainClick(event);
-        if (isMobile) setOpenMobile(false);
-      }}
+      onClick={scrollTopOnPlainClick}
     >
       {children}
     </RouterLink>
+  );
+}
+
+/**
+ * The way into Settings from All projects, whose sidebar is the rail alone. On
+ * a phone the rail is not drawn there either, so without this there is none.
+ */
+function FloorSettingsLink() {
+  const { isMobile, setOpenMobile } = useSidebar();
+  return (
+    <Tip content={SETTINGS_TITLE}>
+      <Button asChild variant="ghost" size="icon" className="size-8 text-muted-foreground">
+        <RouterLink
+          to="/settings/$section"
+          params={{ section: "general" }}
+          aria-label={SETTINGS_TITLE}
+          onClick={(event) => {
+            scrollTopOnPlainClick(event);
+            // The Settings menu, as from a project's sidebar.
+            if (isMobile) setOpenMobile(true);
+          }}
+        >
+          <SettingsIcon className="size-4" />
+        </RouterLink>
+      </Button>
+    </Tip>
   );
 }
 
@@ -2487,15 +2515,28 @@ function usePanelAddress(): { tab: AddressTab | null; open: (tab: AddressTab) =>
 function SettingsCrumb({ screen, project }: { screen: Extract<Screen, { page: "settings" | "host-settings" }>; project: string }) {
   const factory = screen.page === "host-settings";
   const section = factory ? factorySection(screen.section).title : projectSection(screen.section).title;
-  return (
-    <h1 className="flex min-w-0 items-center gap-1.5 truncate text-sm">
+  const { isMobile, setOpenMobile } = useSidebar();
+  const crumb = (
+    <>
       <span className="text-muted-foreground">{SETTINGS_TITLE}</span>
       <span className="text-muted-foreground/60">/</span>
-      <span className="text-muted-foreground">{factory ? "Factory" : project}</span>
+      <span className="truncate text-muted-foreground">{factory ? "Factory" : project}</span>
       <span className="text-muted-foreground/60">/</span>
-      <span className="font-medium">{section}</span>
-    </h1>
+      <span className="shrink-0 font-medium">{section}</span>
+    </>
   );
+  // On a phone the menu of sections is in a closed sheet, so the title opens it, as the project's name opens the switcher.
+  if (isMobile) {
+    return (
+      <h1 className="min-w-0 text-sm">
+        <button type="button" className="flex h-9 max-w-full items-center gap-1.5" aria-haspopup="dialog" onClick={() => setOpenMobile(true)}>
+          {crumb}
+          <ChevronsUpDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+      </h1>
+    );
+  }
+  return <h1 className="flex min-w-0 items-center gap-1.5 truncate text-sm">{crumb}</h1>;
 }
 
 function ProjectApp({
@@ -2664,7 +2705,8 @@ function ProjectApp({
                 </>
               )}
               {screen.page === "factory" && (
-                <div className="ml-auto">
+                <div className="ml-auto flex items-center gap-1">
+                  <FloorSettingsLink />
                   <AddProjectButton go={go} />
                 </div>
               )}

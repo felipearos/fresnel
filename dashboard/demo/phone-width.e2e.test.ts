@@ -1071,6 +1071,38 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       }
     });
 
+    // An installed app has no address bar: a page no tap leads to is a page the phone does not have.
+    it.each([
+      { from: "All projects", path: "/factory" },
+      { from: "a project's page", path: ofProject("/backlog") },
+    ])("the alerts of this device are reached by taps alone from $from", async ({ from, path }) => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${path}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        const menu = page.locator('[data-sidebar="sidebar"][data-mobile="true"]');
+        if (from === "All projects") {
+          await page.locator("[data-frame-header]").getByRole("link", { name: "Settings" }).tap();
+        } else {
+          await page.locator("[data-frame-header]").getByRole("button", { name: "Toggle Sidebar" }).tap();
+          await menu.getByRole("link", { name: "Settings", exact: true }).tap();
+        }
+        // The one tap on Settings shows every section, not only the page it opens on.
+        await menu.getByRole("link", { name: "Claude accounts" }).waitFor();
+        await menu.getByRole("link", { name: "Notifications", exact: true }).tap();
+        await page.getByRole("heading", { name: "This device" }).waitFor();
+        expect(new URL(page.url()).pathname).toBe("/settings/notifications");
+        await menu.waitFor({ state: "hidden" });
+        // And from a section, its title opens the menu again.
+        await page.locator("[data-frame-header] h1").getByRole("button").tap();
+        await menu.getByRole("link", { name: "Automations" }).waitFor();
+      } finally {
+        await context.close();
+      }
+    });
+
     it("the bar that saves a settings change has no fault", async () => {
       const context = await phone();
       try {
