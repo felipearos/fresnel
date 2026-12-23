@@ -19,13 +19,7 @@ split.
 - **Change:** Add one shared end-reached guard beside `mobile/hooks/useNextPageRetry.ts` that checks the query cache at call time and passes `cancelRefetch: false`. Use it in the seven list screens that still guard on render state only: `MediaListsScreen`, `activity/OwnActivityList`, `books/BookListsScreen`, `books/BookReviewsScreen`, `home/ReviewsTab`, `lists/ListsTab` and `reviews/MediaReviewsScreen`, all under `mobile/components/`. Move `mobile/app/list/[id]/discussion.tsx` onto it too.
 - **Verify:** With a slowed notify scheduler, as in the two `it.each` cases of `mobile/__tests__/list-discussion.test.tsx`, a second end-reached call sends no second request, both while the page is in flight and just after it failed. Removing either half of the guard makes its case fail.
 
-### Unit tests that scan the source tree time out at 5000ms when the host is busy (2026-12-22)
-<!-- learning: unit-tree-scans-time-out-under-host-load -->
-- **Seen:** PR #5702 (#5535, rico), Buildkite build 7633, job `quality`: 4 failed, 2709 passed, every failure "Test timed out in 5000ms" with no assertion error. The diff touches only `e2e/`. The tests are `scripts/dependency-policy.test.ts` ("is imported by no module"), `src/lib/analytics-consent-conformance.test.ts` ("live only in the two consent-gate owners"), `src/lib/api/adult-preference-seam-conformance.test.ts` ("only the seam and the allowlisted reader name profiles.show_adult_content") and `src/lib/supabase/profile-projection.conformance.test.ts` ("has no source reference to a removed profile column"). Host load average read 106/93/97 on 16 threads minutes after the job ended. #4535 fixed the same symptom, but only for four subprocess tests in the `sentinel` job.
-- **Workaround:** a `quality` red that is only these timeouts is a flake, not a strike. Re-run once if this iteration has not; otherwise end RETRY_LATER with the claim kept and re-run when `uptime` is down.
-- **Fix:** https://github.com/felipearos/loggd/issues/5715
-- **Change:** in those four files, declare a named timeout constant of at least 30_000 ms and pass it to each `it` (or its `describe`) that walks the source tree and reads its files, as `scripts/unit-test-always-run.test.ts` does with `LIST_TIMEOUT_MS`. Leave `vitest.config.ts` and the assertions as they are.
-- **Verify:** a read-from-disk check, like the one #4535 added in `scripts/unit-test-selection.test.ts`, fails when any of the four tests loses its explicit timeout; `bun run test` on the four files passes.
+
 
 
 
@@ -353,6 +347,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -385,6 +381,7 @@ split.
 | Buildkite quality job loses test workers to crashes on untouched suites | #5137 |
 | Review-visibility migrate batches demand production EXPLAIN plans the loops cannot run | #444 |
 | Loggd E2E goes red on unrelated specs when the host is overloaded | #5764 |
+| Unit tests that scan the source tree time out at 5000ms when the host is busy | #5773 |
 
 ## Host hygiene: check these first when loops go slow or red
 
