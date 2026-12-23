@@ -520,6 +520,52 @@ describe("sweep: escalation", () => {
     expect(writes(h.calls)).toEqual([]);
   });
 
+  it("moves a park whose blocker merged to the migration lane while another PR's migration goes first, then wakes it on its turn", async () => {
+    const path = storeFile();
+    await seed(path, [parkInput(42, { kind: "reference", ref: "#10" }, { pr: 7 })]);
+    let ahead = [5];
+    const h = harness(path, {
+      issueLive: async () => open(), prState: async () => "merged",
+      prDraft: async () => ({ state: "open", isDraft: true, labels: [] }), migrationAhead: async () => ahead,
+    });
+    expect(await sweep(h.deps({ now: () => LATE }))).toMatchObject({ relaned: 1, woke: 0, escalated: 0 });
+    expect(writes(h.calls)).toEqual([]);
+    // A new wait, so its budget starts again.
+    expect(listStore(path, LATE)).toMatchObject([{ ticket: 42, pr: 7, condition: { kind: "migration-lane" }, since: LATE, expired: false, summary: "PR #7 waits for PR #5, whose migration goes first" }]);
+
+    expect(await sweep(h.deps({ now: () => "2026-11-14T01:00:00.000Z" }))).toMatchObject({ relaned: 0, waiting: 1, woke: 0 });
+    ahead = [];
+    expect(await sweep(h.deps({ now: () => "2026-11-14T02:00:00.000Z" }))).toMatchObject({ relaned: 0, woke: 1 });
+    expect(listStore(path)).toEqual([]);
+  });
+
+  it("wakes as it would without a lane when the lane cannot be read, but keeps waiting in one it is in", async () => {
+    const path = storeFile();
+    await seed(path, [parkInput(42, { kind: "reference", ref: "#10" }, { pr: 7 }), parkInput(43, { kind: "migration-lane" }, { pr: 8 })]);
+    const h = harness(path, {
+      issueLive: async () => open(), prState: async () => "merged",
+      prDraft: async () => ({ state: "open", isDraft: true, labels: [] }), migrationAhead: boom,
+    });
+    expect(await sweep(h.deps())).toMatchObject({ relaned: 0, woke: 1, waiting: 1 });
+    expect(listStore(path).map((each) => each.ticket)).toEqual([43]);
+  });
+
+  it("wakes a park whose own label a person took off, whoever is ahead: with no label the next sweep would drop it", async () => {
+    const path = storeFile();
+    await seed(path, [parkInput(42, { kind: "label-removed", label: "rita-blocked" }, { pr: 7 })]);
+    const h = harness(path, {
+      issueLive: async () => open({ labels: [] }),
+      prDraft: async () => ({ state: "open", isDraft: true, labels: [] }), migrationAhead: async () => [5],
+    });
+    expect(await sweep(h.deps())).toMatchObject({ relaned: 0, woke: 1, dropped: 0 });
+    expect(writes(h.calls).some((call) => call.toLowerCase().includes("ready"))).toBe(true);
+  });
+
+  it("wakes a park in the lane once the project has no lane", async () => {
+    expect(await evaluatePark(park({ kind: "migration-lane" }), reader(), REPO)).toBe("woke");
+    expect(await evaluatePark(park({ kind: "migration-lane" }, { pr: null }), reader(), REPO)).toBe("error");
+  });
+
   it("pushes exactly the ticket-blocked page", () => {
     const record = { ...park({ kind: "reference", ref: "#10" }), summary: "waits on #10" };
     expect(escalationArgv(record)).toEqual([

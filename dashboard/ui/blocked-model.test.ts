@@ -168,6 +168,7 @@ describe("parks", () => {
       [{ kind: "step", check: "buildkite", step: "e2e" }, "buildkite step e2e green"],
       [{ kind: "label-removed", label: "needs-design" }, "label needs-design removed"],
       [{ kind: "hold-lifted" }, "a person to take `hold` off the PR"],
+      [{ kind: "migration-lane" }, "the PR whose migration goes first to land"],
     ];
     for (const [condition, text] of cases) expect(conditionText(condition)).toBe(text);
   });

@@ -110,6 +110,8 @@ export function conditionText(condition: ParkCondition): string {
       return `label ${condition.label} removed`;
     case "hold-lifted":
       return "a person to take `hold` off the PR";
+    case "migration-lane":
+      return "the PR whose migration goes first to land";
   }
 }
 

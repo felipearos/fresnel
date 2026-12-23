@@ -48,7 +48,8 @@ export type Condition =
   | { kind: "check"; name: string; on: "pr" | "main" }
   | { kind: "step"; check: string; step: string }
   | { kind: "label-removed"; label: string }
-  | { kind: "hold-lifted" };
+  | { kind: "hold-lifted" }
+  | { kind: "migration-lane" };
 
 /**
  * The label a person puts on a pull request to stop its merge. Never taken off
@@ -62,7 +63,7 @@ export const HOLD_LABEL = "hold";
  * `dashboard/contract-parity.test.ts` pins that copy to this one; the
  * `satisfies` keeps this list from naming a kind the union lacks.
  */
-export const CONDITION_KINDS = ["reference", "check", "step", "label-removed", "hold-lifted"] as const satisfies readonly Condition["kind"][];
+export const CONDITION_KINDS = ["reference", "check", "step", "label-removed", "hold-lifted", "migration-lane"] as const satisfies readonly Condition["kind"][];
 
 export interface Park {
   ticket: number;
@@ -131,6 +132,7 @@ const FIELDS: Record<Condition["kind"], string[]> = {
   step: ["kind", "check", "step"],
   "label-removed": ["kind", "label"],
   "hold-lifted": ["kind"],
+  "migration-lane": ["kind"],
 };
 
 /**
@@ -143,7 +145,7 @@ export function validateCondition(raw: unknown, pr: number | null): Condition | 
   if (!isRecord(raw)) return "the condition must be a JSON object";
   const kind = raw.kind;
   if (typeof kind !== "string" || !Object.hasOwn(FIELDS, kind)) {
-    return `unknown condition kind ${JSON.stringify(kind)}: expected reference, check, step, label-removed or hold-lifted`;
+    return `unknown condition kind ${JSON.stringify(kind)}: expected reference, check, step, label-removed, hold-lifted or migration-lane`;
   }
   const allowed = FIELDS[kind as Condition["kind"]];
   const extra = Object.keys(raw).filter((key) => !allowed.includes(key));
@@ -179,6 +181,8 @@ export function validateCondition(raw: unknown, pr: number | null): Condition | 
     }
     case "hold-lifted":
       return pr === null ? "a hold-lifted condition needs the park's PR: pass --pr" : { kind: "hold-lifted" };
+    case "migration-lane":
+      return pr === null ? "a migration-lane condition needs the park's PR: pass --pr" : { kind: "migration-lane" };
   }
 }
 
@@ -301,6 +305,17 @@ export function claimCheck(store: Store, ticket: number, since: string, now: str
 export function unparkIf(store: Store, ticket: number, since: string): boolean {
   if (current(store, ticket, since) === null) return false;
   return unpark(store, ticket);
+}
+
+/**
+ * The park read at `since` waits on `condition` from now on: a new park of the
+ * same ticket, loop and PR. False when it was replaced meanwhile.
+ */
+export function repark(store: Store, ticket: number, since: string, condition: Condition, summary: string, now: string, hours = DEFAULT_BUDGET_HOURS): boolean {
+  const record = current(store, ticket, since);
+  if (record === null) return false;
+  park(store, { ticket, loop: record.loop, label: record.label, pr: record.pr, condition, summary }, now, hours);
+  return true;
 }
 
 /* --------------------------------------------------------------------------

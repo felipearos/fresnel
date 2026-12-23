@@ -18,6 +18,12 @@
  *   reference  the blocker's `clearedBy` (or its `ref:` key) names an issue or
  *              PR that is open now. The park wakes when it closes.
  *
+ *   lane       it adds a migration and another open PR's goes first
+ *              (`claims/migration-lane.ts`). The park wakes on its turn. This
+ *              when nothing else is named, or the blocker named is one of the
+ *              PRs ahead: the order can change, so a reference to it is not
+ *              the wait.
+ *
  * Parking drafts the PR, so neither the gate nor a merge queue picks it up,
  * detaches the checkout from its branch, and runs `tracker.ts blocked`, which
  * swaps the claim for `<loop>-blocked` and records the park. The open PR keeps
@@ -61,7 +67,7 @@ export interface ParkBlockedDeps {
   parks: () => ListedPark[];
   /** The open pull requests, or null when they cannot be read. */
   prs: () => PullRequest[] | null;
-  reader: Pick<ParkReader, "issueLive" | "prState" | "issueState">;
+  reader: Pick<ParkReader, "issueLive" | "prState" | "issueState" | "migrationAhead">;
   /** Whether the checkout has no tracked change and no commit missing from every remote. */
   checkoutSafe: () => boolean;
   /** Leave the PR's branch for the base branch. Throws on failure, like every write here. */
@@ -84,8 +90,8 @@ function ticketOf(pr: PullRequest, loop: string): number | null {
   return found === null ? null : Number(found[1]);
 }
 
-/** What `pr` waits on that a probe can see end, or why there is no such thing. */
-async function waitOf(
+/** What the PR or its blocker names that a probe can see end, or why there is no such thing. */
+async function namedWait(
   pr: PullRequest,
   ticket: number,
   blocker: BackoffState["blocker"],
@@ -104,6 +110,33 @@ async function waitOf(
   // session would end the same way: park and wake, for ever.
   const state = (await deps.reader.prState(target.repo, target.number)) ?? (await deps.reader.issueState(target.repo, target.number));
   return state === "open" ? { condition: { kind: "reference", ref }, on: ref } : `its blocker ${ref} is not known to be open`;
+}
+
+/** `namedWait`, unless what the PR waits on is its turn in the migration lane. */
+async function waitOf(
+  pr: PullRequest,
+  ticket: number,
+  blocker: BackoffState["blocker"],
+  deps: ParkBlockedDeps,
+): Promise<{ condition: Condition; on: string } | string> {
+  const named = await namedWait(pr, ticket, blocker, deps);
+  const reference = typeof named !== "string" && named.condition.kind === "reference" ? named.condition.ref.toLowerCase() : null;
+  if ((typeof named !== "string" && reference === null) || deps.reader.migrationAhead === undefined) return named;
+  try {
+    const ahead = await deps.reader.migrationAhead(pr.number);
+    const names = (prs: number[]): boolean => prs.some((each) => `${deps.repo}#${each}`.toLowerCase() === reference);
+    if (ahead.length === 0 || (reference !== null && !names(ahead))) {
+      // In the lane but not ahead: this PR's turn came, or it has pushed no
+      // migration to be placed by. A reference could outlast either, so the
+      // next session asks again.
+      if (reference !== null && names(await deps.reader.migrationAhead(null))) return "its blocker is in the migration lane, and not ahead of it";
+      return named;
+    }
+    return { condition: { kind: "migration-lane" }, on: `PR #${ahead.at(-1)}, whose migration goes first` };
+  } catch (error) {
+    if (typeof named !== "string") return named;
+    return `${named}, and the migration lane could not be read: ${message(error)}`;
+  }
 }
 
 /** Park the stuck PR's ticket. Never throws: every failure is `parked: false` and the backoff stands. */

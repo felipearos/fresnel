@@ -138,6 +138,12 @@ export interface ProjectConfig {
    */
   mergeHandoff?: MergeHandoffConfig;
   /**
+   * Where the project keeps its numbered migrations (`<n>_<name>.sql`), as a
+   * path from the repository root. Named, the open pull requests that add one
+   * go one at a time (`claims/migration-lane.ts`). Absent: nothing looks.
+   */
+  migrationsDir?: string;
+  /**
    * How the dashboard saves a sentinel or verifier rules edit (#787).
    * `commit` (the default, read as absent): the validated config is committed
    * straight onto the base branch as a fast-forward, falling back to a config
@@ -956,7 +962,7 @@ export const DEFAULT_MERGE_HANDOFF_MAX = 2;
  */
 export const RETIRED_QODO_KEY = "qodo";
 
-export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "reviewer", "triage", "learnings", "tracker", "merge", "mergeMethod", "mergeHandoff", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", "prodExplain", RETIRED_QODO_KEY] as const;
+export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "reviewer", "triage", "learnings", "tracker", "merge", "mergeMethod", "mergeHandoff", "migrationsDir", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", "prodExplain", RETIRED_QODO_KEY] as const;
 
 /**
  * A loop name: one lowercase word. It becomes a label (`<loop>-wip`), a branch
@@ -1261,6 +1267,11 @@ export function validateProjectConfig(raw: unknown): string[] {
   }
 
   if ("mergeHandoff" in raw) problems.push(...mergeHandoffProblems(raw.mergeHandoff, raw));
+
+  // It goes into a `gh api` path as it is, so only plain path segments pass.
+  if ("migrationsDir" in raw && !(isText(raw.migrationsDir) && /^[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/.test(raw.migrationsDir))) {
+    problems.push("'migrationsDir' must be a path from the repository root, such as 'db/migrations'");
+  }
 
   if ("configChanges" in raw && raw.configChanges !== "commit" && raw.configChanges !== "pr") {
     problems.push("'configChanges' must be 'commit' or 'pr'");

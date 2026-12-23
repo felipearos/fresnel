@@ -227,7 +227,7 @@ describe('parking a blocked ticket (#776)', () => {
 
   it('names only park-store.ts condition kinds', () => {
     const kinds = [...stuck.matchAll(/\{"kind":"([a-z-]+)"/g)].map((m) => m[1]);
-    expect(new Set(kinds)).toEqual(new Set(['reference', 'check', 'step', 'label-removed', 'hold-lifted']));
+    expect(new Set(kinds)).toEqual(new Set(['reference', 'check', 'step', 'label-removed', 'hold-lifted', 'migration-lane']));
   });
 
   it('treats every hold as a person\'s stop: never added, never taken off', () => {
@@ -236,7 +236,7 @@ describe('parking a blocked ticket (#776)', () => {
 
   it('validates the condition before writing the file, and needs --pr for a check on the PR', () => {
     expect(stuck.indexOf('park-store.ts" check --condition')).toBeLessThan(stuck.indexOf('write `.ralph/logs/block-park.json`'));
-    expect(stuck).toContain('`--pr` is required for `"on":"pr"` and `hold-lifted`');
+    expect(stuck).toContain('`--pr` is required for `"on":"pr"`, `hold-lifted` and `migration-lane`');
   });
 
   it('downgrades the push only with a checked condition, and keeps it high otherwise', () => {
