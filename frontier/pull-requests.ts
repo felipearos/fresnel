@@ -20,6 +20,9 @@ export const MERGE_HANDOFF_LABEL = "merge-handoff";
 /** Beside `merge-handoff`: the queue gave it back, and a pr-medic may take it whoever's branch it is on. */
 export const MERGE_RESCUE_LABEL = "merge-rescue";
 
+/** A pr-medic put it down until another open pull request closes; the marker comment says which (`pr-medic/waiting.ts`). */
+export const WAITS_ON_PR_LABEL = "waits-on-pr";
+
 /**
  * The marker `prompt.md` §5.3 writes into every pull request body this loop
  * opens. It is the only evidence a pull request belongs to one of the loops —

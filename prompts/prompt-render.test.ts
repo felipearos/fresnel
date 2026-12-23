@@ -1858,6 +1858,22 @@ describe("the pr-medic's prompt", () => {
     expect(finish).toContain('Its first line starts `blocked:`');
   });
 
+  it('puts down a PR that only waits on another open PR, and keeps the claim for every other wait (#931)', () => {
+    const act = flat(section(medic(), '2. Act'));
+    for (const line of [
+      '**one named open pull request of this repository**',
+      'bun "$RALPH_HOME/pr-medic/case.ts" wait <pr> --on <n> --comment-file .ralph/logs/pr-wait-<pr>.md',
+      'On exit 0, journal it and end with `<ralph>DONE</ralph>`',
+      '**`#<n>` has already merged or closed**: there is nothing to wait for. Go on with the case.',
+      '**`wait` refused (exit 3) and the case still cannot go on**',
+      '`wait` is not for it. Keep the claim and end with `<ralph>RETRY_LATER</ralph>`',
+    ]) {
+      expect(act, `rendered pr-medic prompt lost: ${line}`).toContain(line);
+    }
+    expect(flat(section(medic(), '0. Orient'))).toContain('**waited: #<m>**');
+    expect(roleDescriptor('pr-medic').recoveryPrompt).toContain('pr-medic/case.ts wait <pr> --on <n>');
+  });
+
   it('never tells the session to merge, enqueue, draft or wait on a merge', () => {
     // Every line that so much as names one of those acts must be a prohibition.
     const out = medic();
