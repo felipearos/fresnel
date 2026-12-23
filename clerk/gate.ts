@@ -60,7 +60,7 @@ import { basename, join } from "node:path";
 import { writeInboxCommand } from "../loop/control-inbox";
 import { unreadOf } from "../frontier/github-rate-limit";
 import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
-import { finishGate, gateMain, outcomeLine, realWorld, runGate, runnerWaitingLine, type GateDefinition, type GateWorld, type PollAnswer, type PollContext } from "../loop/gate-runner";
+import { finishGate, gateMain, outcomeLine, projectHeld, realWorld, runGate, runnerWaitingLine, type GateDefinition, type GateWorld, type PollAnswer, type PollContext } from "../loop/gate-runner";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { clerkCodeContext, clerkJira, clerkRules, holdsOaMove, loadProjectConfig, writesJira, type ClerkMode, type ClerkRules } from "../loop/project-config";
 import { push, type NotificationKind } from "../loop/push-notification";
@@ -1700,6 +1700,7 @@ async function main(): Promise<void> {
   // worktree root wherever this was invoked from.
   process.chdir(projectRoot());
   const root = process.cwd();
+  if (await projectHeld(PREFIX, process.argv.slice(2), root, DEFAULT_POLL_SECONDS)) return;
   const deps = wire(root, process.env);
   // Malformed, code context is off and the clerk runs as it did without it;
   // said once per gate run, so the operator learns why no comment appears.

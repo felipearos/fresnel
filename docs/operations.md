@@ -195,6 +195,42 @@ question: the provenance list wraps, so a long enough roster spills it onto
 further lines and shifts the paragraphs after it down.
 
 
+### A project with several repositories
+
+**Not usable yet.** The harness can read such a project; nothing creates one
+until the CLI that writes these files lands (#923). What is here is what the
+later parts build on ([ADR 0003](adr/0003-a-project-file-groups-repositories.md)).
+
+A project may hold several repositories, worked by one crew from one tracker.
+Two files on the host say so, and a checkout with neither is a project of its
+own, exactly as before:
+
+- `~/.config/ralph/projects/<id>.json` (`$XDG_CONFIG_HOME/ralph/…` when set), the
+  **project file**: `version`, `id`, `name`, `home` (the key of the home
+  repository), `repos` (each a `key`, an absolute `path`, a `slug` and
+  optionally a `label`, `repo:<key>` by default), `tracker`, `loops` and
+  optionally `maxOpenPullRequests`. `tracker` and `loops` are spelled as in
+  `.ralph/config.json`, and are required with more than one repository.
+- `ralph-project.json` in the clone's git common directory, the **marker**: the
+  project, this repository's key, and the home repository's common directory.
+
+In a marked checkout the tracker and the roster are the project's. Everything
+else is the repository's own `.ralph/config.json`, which must still be valid by
+itself. The project id is the project's in every one of its repositories, also
+over a `RALPH_PROJECT_ID` left in the environment, so they share one tracker
+credential and one lineup. What belongs to one app stays apart: the home
+repository's screenshot login is under the project's id, another's under its
+folder's name.
+
+`bun projects/projects.ts show`, run in a checkout, prints its project.
+
+**When the project file cannot be read** (missing, malformed, from a newer
+harness, or not listing this checkout), nothing falls back to a project of one
+repository. Every role's gate waits, printing the reason, and asks again at its
+interval, and the operator gets the `gate-blind` alert if that lasts. It goes on
+by itself once the file is mended. A supervisor *started* in that state refuses,
+as it does for an invalid `.ralph/config.json`.
+
 ### Linear and Jira projects
 
 A project's tickets may live in GitHub issues (the default), one Linear team, or
@@ -488,7 +524,9 @@ when the supervisor is gone (`<gate>: supervisor <pid> is gone — stopping.`),
 and the secret re-read hand-back (polls 1, 2, 4, 8, then every 12th from 24,
 only with `RALPH_SECRET_REREAD=1` and an unread secret the gate uses). A poll
 that throws during a blocking wait is one idle poll, logged as
-`the poll failed: …`, and the wait goes on.
+`the poll failed: …`, and the wait goes on. Before each poll the runner asks
+whether the checkout can say which project it is, and while it cannot the poll is
+idle with that reason ([above](#a-project-with-several-repositories)).
 
 **A gate that cannot read its source.** A gate that fails to read what it polls
 waits and asks again, for as long as that takes. An idle answer therefore says
@@ -3665,7 +3703,8 @@ label, whatever the loop's role.
 A loop's labels resolve `routes.<loop>`, then `routes.default`, in its
 project's block, else in the `default` block. The project id is
 `RALPH_PROJECT_ID` (the supervisor exports it), else the directory name of the
-repo's main checkout (`loggd`). A file from before project keys (one unkeyed
+repo's main checkout (`loggd`); one of a project's several repositories always
+uses the project's. A file from before project keys (one unkeyed
 block) is moved under `loggd` on its first read. When it is on, `--take-one` offers a loop only the tickets that carry one of
 its labels. A ticket with none of the configured labels is untriaged, and no
 loop picks it. A loop with no route picks nothing, so its gate waits.

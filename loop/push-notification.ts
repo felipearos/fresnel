@@ -491,7 +491,12 @@ function comment(
   const fullBody = [`### ${subject}`, "", body, "", footer].join("\n");
   // A Linear or Jira ticket is commented on its own tracker (#334), the body on
   // stdin; GitHub keeps its `gh issue comment`.
-  const tracker = projectTrackerConfig(root);
+  let tracker: ReturnType<typeof projectTrackerConfig>;
+  try {
+    tracker = projectTrackerConfig(root);
+  } catch {
+    return "failed"; // Its project cannot be read, so nobody knows whose ticket this number is.
+  }
   if (tracker !== null && tracker.kind !== "github") {
     const trackerArgs = ["comment", String(ticket), "--body-file", "-"];
     assertAllowedPushCommand("tracker", trackerArgs);

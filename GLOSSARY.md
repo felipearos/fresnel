@@ -3,6 +3,33 @@
 A crew of AI coding agents that works a project's backlog on its own. These
 are the words the harness, the dashboard and their docs use for its parts.
 
+## Projects
+
+**Project**:
+What one crew works: a name, one tracker with one backlog, and one or more
+Repositories. Most projects have one.
+_Avoid_: workspace, product, group
+
+**Repository**:
+One GitHub repository of a Project, with its own checkout, base branch, gates,
+prompts and merge rule. A ticket is built in exactly one.
+_Avoid_: app, package, subproject
+
+**Home repository**:
+The first Repository of a Project. The Project's id and its shared state are
+the ones this repository had before it had siblings.
+_Avoid_: main repo, primary
+
+**Repo label**:
+The tracker label that says which Repository a ticket is built in, `repo:<key>`
+unless the project names another. Only a Project with several needs it.
+_Avoid_: scope label (which narrows a shared team to one Project)
+
+**Loop turn**:
+A loop's right to work in one of its Project's Repositories, held by one of its
+supervisors at a time.
+_Avoid_: lock, lease
+
 ## Connectors
 
 **Connector**:

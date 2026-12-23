@@ -46,10 +46,10 @@ import { readFileSync } from "node:fs";
 import { buildkiteCancelReader } from "../ci/ci-queue-probe";
 import { unreadOf } from "../frontier/github-rate-limit";
 import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
-import { gateMain, pollSeconds, realWorld, type PollAnswer } from "../loop/gate-runner";
+import { gateMain, pollSeconds, projectHeld, realWorld, type PollAnswer } from "../loop/gate-runner";
 import { push, type PushInput } from "../loop/push-notification";
 import { projectRoot } from "../loop/paths";
-import { currentProjectId } from "../loop/project-id";
+import { currentProjectId, currentRepoId } from "../loop/project-id";
 import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
 import {
   loadProjectConfig,
@@ -592,7 +592,7 @@ export const SENTRY_API_ENV = "RALPH_VERIFIER_SENTRY_API";
  */
 function shotsEmail(root: string, env: NodeJS.ProcessEnv): string | null {
   try {
-    const email = parseEnvFile(readFileSync(credentialPath(currentProjectId(root, env), env), "utf8")).SHOTS_EMAIL?.trim();
+    const email = parseEnvFile(readFileSync(credentialPath(currentRepoId(root, env), env), "utf8")).SHOTS_EMAIL?.trim();
     return email ? email : null;
   } catch {
     return null;
@@ -693,6 +693,7 @@ async function main(): Promise<void> {
   process.chdir(projectRoot());
   const root = process.cwd();
   const argv = process.argv.slice(2);
+  if (await projectHeld(PREFIX, argv, root, DEFAULT_POLL_SECONDS)) return;
   // The freshest config the last gate held, when it is newer than the
   // worktree: a restart after a hand-over must not fall back to old rules.
   const start = freshestConfig(root, "verifier");

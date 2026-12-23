@@ -36,7 +36,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { LOGS_RELATIVE_DIR, projectRoot } from "../loop/paths";
-import { currentProjectId } from "../loop/project-id";
+import { currentRepoId } from "../loop/project-id";
 import { freshestConfig } from "../loop/live-rules";
 import { verifierRules, type VerifierRules } from "../loop/project-config";
 import { contextOptions, findChromium, parseRoute, readCredential, runStep, shotFileName, supabaseLogin, type Step } from "../review/ui-shots";
@@ -142,7 +142,7 @@ type Credential = { ok: true; values: Record<string, string> } | { ok: false; ra
 
 function credential(deps: AcceptanceDeps, login: "supabase" | "none"): Credential {
   try {
-    const read = readCredential(currentProjectId(deps.root, deps.env), { login }, deps.env);
+    const read = readCredential(currentRepoId(deps.root, deps.env), { login }, deps.env);
     if (!read.ok) return { ok: false, ran: fail(EXIT.inconclusive, `inconclusive: ${read.error}`) };
     return { ok: true, values: read.values };
   } catch (error) {

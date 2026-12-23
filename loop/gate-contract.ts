@@ -6,15 +6,15 @@
  * #325); the gate's last line is for the operator, and for supervisors from
  * before #325 that may still be running. So this asserts all three: a single
  * ask that finds nothing, a supervisor that is gone, a command waiting in the
- * inbox, each with and without the file — and that a gate given no outcome
- * path writes nothing.
+ * inbox, each with and without the file — that a gate given no outcome path
+ * writes nothing, and that one whose project cannot be read waits (#916).
  *
  * It SPAWNS PROCESSES: every case runs the gate with `bun` as a child. The
  * calling test file must call `subprocessSuite(...)` from
  * `test-support/test-timeouts.ts` at its top (house rule 4).
  */
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -99,6 +99,8 @@ export function gateContract(setup: GateContractSetup): void {
     HOME: process.env.HOME ?? root,
     // The suite's scratch one: a gate records an unreadable poll per host (#634).
     ...(process.env.XDG_STATE_HOME === undefined ? {} : { XDG_STATE_HOME: process.env.XDG_STATE_HOME }),
+    // And the host's project files (#916), which a gate reads for a marked checkout.
+    ...(process.env.XDG_CONFIG_HOME === undefined ? {} : { XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME }),
     RALPH_PROJECT: root,
     ...setup.env?.(root),
     ...extra,
@@ -181,6 +183,30 @@ export function gateContract(setup: GateContractSetup): void {
       expect(result.code, result.err).toBe(0);
       expect(lastLine(result.out)).toBe(`${setup.name}: control command waiting — handing back to the supervisor`);
       expect(outcomeFilesUnder(root)).toEqual([]);
+    });
+
+    /** A checkout marked as one of a project's repositories, whose project file is not there (#916). */
+    const orphaned = (): string => {
+      const root = setup.project();
+      const git = join(root, ".git");
+      mkdirSync(git, { recursive: true });
+      writeFileSync(join(git, "ralph-project.json"), JSON.stringify({ version: 1, project: "acme-gone", repo: "web", homeGitDir: git }));
+      return root;
+    };
+
+    it("finds nothing, and says why, while its project cannot be read", async () => {
+      const result = await run(orphaned(), ["--once"]);
+      expect(result.code, result.err).toBe(1);
+      expect(lastLine(result.out)).toMatch(new RegExp(`^${setup.name}: nothing to do — .*project 'acme-gone'.*cannot be read`));
+    });
+
+    it("waits, rather than stops, while its project cannot be read", async () => {
+      const root = orphaned();
+      writeInboxCommand(root, { id: "contract-stop", command: "stop", at: new Date().toISOString() });
+      const result = await run(root, ["300"], blockingEnv(process.pid));
+      expect(result.code, result.err).toBe(0);
+      expect(result.out).toMatch(/project 'acme-gone'.* — waiting 300s \(poll 1,/);
+      expect(lastLine(result.out)).toBe(`${setup.name}: control command waiting — handing back to the supervisor`);
     });
 
     it("writes the outcome file of a single ask that finds nothing, agreeing with its last line", async () => {
