@@ -203,6 +203,31 @@ any change to the accounts:
   exposed schemas. The only Auth user is `bridge@ralph.invalid`.
 - 2FA on the Supabase, Vercel and Doppler accounts.
 
+**The installed app behind the login.** Vercel Authentication covers every
+address, the app's own files included, and none may be exempted from it. They
+load all the same, because the browser asks for each with the session cookie:
+
+- the manifest, because its link says `crossorigin="use-credentials"`. Without
+  that a browser asks with no cookie and gets the login's redirect;
+- the icons the manifest names and `/sw.js`, because Chromium sends the cookie
+  for them by itself. So the icons are plain files, not data URIs inside the
+  manifest.
+
+When the session has ended:
+
+- **Opening the app, or any page in it,** shows Vercel's login in the app's
+  window, never a stored page and not the "No connection" page. Signing in
+  returns to the address first asked for, query included.
+- **A page already open** stays, but its reads fail, which looks the same as
+  having no connection. Reload it to get the login.
+- **The service worker** cannot be updated, since its script answers with the
+  redirect too. The installed one stays and goes on working after the sign-in.
+
+`remote/remote-ui.e2e.test.ts` drives Chromium through this, all but what an
+open page shows when its reads fail, against a login in `remote/preview.ts` that
+answers as Vercel's does. It says nothing of Safari or of a real phone. The
+preview's login is another port of the same host, where Vercel's is another site.
+
 **Provisioning from nothing.** Create the Supabase project, apply
 `remote/schema.sql`, create the Auth user `bridge@ralph.invalid` (email
 confirmed), then apply `remote/roles.sql` with generated `web_password` and
@@ -2602,7 +2627,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   as the collector pushed them, with a stand-in bridge that applies queued
   commands. `remote-ui.e2e.test.ts` drives it in chromium: each bridge banner
   state, the stale snapshot stamp, the control lock, a relayed command's
-  queued answer, and the local-only affordances. `app-worker.e2e.test.ts`
+  queued answer, and the local-only affordances. It also drives the installed
+  app behind the preview's sign-in gate, which is off until a hook turns it on:
+  `curl -d '{"on":true}' <preview>/__remote-preview/login`. `app-worker.e2e.test.ts`
   drives it too, through the hooks that answer a redirect and change the
   build id.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
