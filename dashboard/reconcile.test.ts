@@ -553,6 +553,7 @@ describe("every attempt reaches the loop's own feed", () => {
     // Unset, `push()` would record `run: "adhoc"` and `loop: null`, and the
     // record would name nothing an operator could act on.
     expect(push.env[RECONCILE_SURFACE.push.env.root]).toBe(h.worktree);
+    expect(push.env[RECONCILE_SURFACE.push.env.project]).toBe("software-factory");
     expect(push.env[RECONCILE_SURFACE.push.env.loop]).toBe("ralph");
     expect(push.env[RECONCILE_SURFACE.push.env.run]).toBe("ralph-run-dead");
     const occurrence = push.args[push.args.indexOf("--occurrence") + 1]!;
@@ -1644,6 +1645,7 @@ describe("a retry's push carries its attempt, the schedule's length and its caus
     body: "b",
     priority: "normal" as const,
     worktree: "/w/loop",
+    project: "acme-shop",
     loop: "ralph",
     run: "ralph-run-dead",
   };
@@ -1760,6 +1762,7 @@ describe("the migration-applied stall watchdog", () => {
     expect(flag(call, "--body")).toContain(APPLIED);
     expect(call?.cwd).toBe(ROOT.worktree);
     expect(call?.env[RECONCILE_SURFACE.push.env.root]).toBe(ROOT.worktree);
+    expect(call?.env[RECONCILE_SURFACE.push.env.project]).toBe("loggd");
     expect(call?.env[RECONCILE_SURFACE.push.env.loop]).toBe("ralph");
     expect(call?.env[RECONCILE_SURFACE.push.env.run]).toBe(RECONCILE_SURFACE.watchdog.run);
     // Both reads ran in the root checkout, with the PR filled into the events path.

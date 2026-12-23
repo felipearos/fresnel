@@ -37,6 +37,7 @@ const input: PushInput = {
   body: "b",
   priority: "normal",
   worktree: "/w/loop",
+  project: "acme-shop",
   loop: "ralph",
   run: "ralph-run-dead",
 };
@@ -82,6 +83,7 @@ describe("the commands each operation runs", () => {
     expect(invocation.cwd).toBe("/w/loop");
     expect(invocation.env).toMatchObject({
       [RECONCILE_SURFACE.push.env.root]: "/w/loop",
+      [RECONCILE_SURFACE.push.env.project]: input.project,
       [RECONCILE_SURFACE.push.env.loop]: "ralph",
       [RECONCILE_SURFACE.push.env.run]: "ralph-run-dead",
     });
