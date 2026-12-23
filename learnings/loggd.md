@@ -21,12 +21,7 @@ split.
 - **Change:** in those four files, declare a named timeout constant of at least 30_000 ms and pass it to each `it` (or its `describe`) that walks the source tree and reads its files, as `scripts/unit-test-always-run.test.ts` does with `LIST_TIMEOUT_MS`. Leave `vitest.config.ts` and the assertions as they are.
 - **Verify:** a read-from-disk check, like the one #4535 added in `scripts/unit-test-selection.test.ts`, fails when any of the four tests loses its explicit timeout; `bun run test` on the four files passes.
 
-### Loggd E2E goes red on unrelated specs when the host is overloaded (2026-12-22)
-<!-- learning: e2e-timeouts-under-host-load -->
-- **Seen:** PR #5661 (#5527, testo), builds 7544 and 7547, same tree: a different spec failed all 3 attempts each time (`email-confirmation.spec.ts:93`, then `feed-controls.spec.ts:64` on its 45 s timeout). Build 7546, another branch in the same window, passed but had `email-confirmation.spec.ts:93` flaky too. Suite time was 10.7, 13.8 and 12.2 min against 6.6 min for queue build 7542. Host load average read 55/72/70 shortly after 7547.
-- **Workaround:** compare the suite time and flaky list with other branches' builds from the same window, passing ones included: `ci-log.ts <build-url> --job e2e --grep '[0-9]+ (passed|failed|flaky)|spec.ts'`. A suite near twice its usual time, with the same specs flaky elsewhere, points to load. Do not re-run at once; end RETRY_LATER and re-run when `uptime` is down.
-- **Fix:** https://github.com/felipearos/loggd/issues/5667
-- **Seen again:** 2026-12-22
+
 
 ### Production ledger check is red on every web PR while a migration-applied PR is unmerged (2026-12-16)
 <!-- learning: prod-ledger-ahead-unmerged-migration-pr -->
@@ -350,6 +345,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -381,6 +378,7 @@ split.
 | The quality job's vitest run goes red with every test passing | #5137 |
 | Buildkite quality job loses test workers to crashes on untouched suites | #5137 |
 | Review-visibility migrate batches demand production EXPLAIN plans the loops cannot run | #444 |
+| Loggd E2E goes red on unrelated specs when the host is overloaded | #5764 |
 
 ## Host hygiene: check these first when loops go slow or red
 
