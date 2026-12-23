@@ -36,7 +36,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { ADAPTER_ENV, COMMAND_SURFACE, configCheckout, defaultBunPath, isRecord, narrowRoster, narrowSnapshot } from "./adapter";
-import { readCheck } from "./check-reading";
+import { readStanding } from "./check-reading";
 import { REVIEWER_MODES, REVIEWER_PULL_STATES, SENTINEL_ISSUE_STATES, SENTINEL_MODES, VERIFIER_MODES } from "./contracts";
 import type {
   ConfigChanges,
@@ -1017,13 +1017,13 @@ export function parseWorktreeList(result: ExecResult): Read<WorktreeEntry[]> {
 }
 
 /**
- * `statusCheckRollup` as one word, each check read by `readCheck`. Any failure
+ * `statusCheckRollup` as one word, read by `readStanding`. Any failure
  * wins over anything still running, which wins over success: a red check is
  * the answer whatever else is pending. A rollup that is not a list reads `none`.
  */
 export function rollUpChecks(rollup: unknown): PrChecksState {
   if (!Array.isArray(rollup) || rollup.length === 0) return "none";
-  const readings = (rollup as unknown[]).filter(isRecord).map(readCheck);
+  const readings = readStanding(rollup).map((check) => check.reading);
   if (readings.includes("fail")) return "failing";
   return readings.includes("pending") ? "pending" : "passing";
 }
