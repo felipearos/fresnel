@@ -815,13 +815,18 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const search = page.getByRole("searchbox", { name: "Search alerts" });
         await search.tap();
         await page.keyboard.type("preflight");
-        await expect.poll(async () => (await rows.allInnerTexts()).every((text) => text.includes("preflight")), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+        const found = async () => {
+          const texts = await rows.allInnerTexts();
+          return { some: texts.length > 0, all: texts.every((text) => text.includes("preflight")) };
+        };
+        await expect.poll(found, { timeout: RENDER_TIMEOUT_MS }).toEqual({ some: true, all: true });
         await page.getByRole("button", { name: "Clear search" }).tap();
-        await expect.poll(() => search.inputValue()).toBe("");
+        await expect.poll(found, { timeout: RENDER_TIMEOUT_MS }).toEqual({ some: true, all: false });
+        expect(await search.inputValue()).toBe("");
 
         const unread = page.getByRole("button", { name: /^Unread/ });
         await unread.tap();
-        await expect.poll(() => unread.getAttribute("aria-pressed")).toBe("true");
+        await expect.poll(() => unread.getAttribute("aria-pressed"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
         // Fewer, not none: the showcase leaves some loops' alerts unread, which is not this suite's to judge.
         const left = async () => Number(/\d+/.exec(await unread.innerText())![0]);
         const before = await left();
@@ -858,7 +863,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const cut = () => title.evaluate((element) => element.scrollHeight > element.clientHeight + 1);
         expect(await cut()).toBe(true);
         await title.tap();
-        await expect.poll(cut).toBe(false);
+        await expect.poll(cut, { timeout: RENDER_TIMEOUT_MS }).toBe(false);
       });
     });
 
@@ -867,7 +872,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.getByRole("button", { name: "By state" }).tap();
         // The later sections start closed: a tap opens each.
         const closed = page.locator('[data-slot="collapsible-trigger"][data-state="closed"]');
-        while ((await closed.count()) > 0) await closed.first().tap();
+        for (let left = await closed.count(); left > 0; left -= 1) {
+          await closed.first().tap();
+          await expect.poll(() => closed.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(left - 1);
+        }
         await settled(page, screen.width);
         const faults = await page.evaluate(auditPage);
         expect(faults.map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);

@@ -2,11 +2,11 @@
  * The small shared pieces of text the panels draw: a label's words (URLs as
  * links, file paths as a short chip that leads with the file name), an issue
  * number as a link to the tracker, and the quiet prose that stands in for an
- * absence.
+ * absence. And `CutText`, a text that a phone cuts short and a tap opens.
  *
- * The last two live here because three panels had grown their own identical
- * copy, and a panel's "no entries" line and its issue links are the two things
- * every panel needs to read the same way.
+ * The links and the quiet prose live here because three panels had grown their
+ * own identical copy, and a panel's "no entries" line and its issue links are
+ * the two things every panel needs to read the same way.
  */
 import { useState } from "react";
 

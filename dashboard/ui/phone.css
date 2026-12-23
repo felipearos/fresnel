@@ -1,7 +1,7 @@
 /*
  * The frame of the dashboard on a phone (#863): the header, the sidebar sheet,
  * the banners, the toasts, the dialogs and the side sheets. Then the tap size of
- * the ticket and pull request links every page draws (#865) and, at the end,
+ * the ticket and pull request links on the pages that ask for it (#865) and, at the end,
  * what the report pages share (#866).
  *
  * Every rule here sits inside a media query for phones, so nothing in this

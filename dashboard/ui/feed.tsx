@@ -171,7 +171,7 @@ function AlertRow({
           aria-label={alert.read ? "read" : "unread"}
           className={cn("size-2 shrink-0 rounded-full max-md:absolute max-md:top-3 max-md:left-0", alert.read ? "bg-transparent" : "bg-status-info")}
         />
-        <Badge variant="outline" className={cn("font-mono text-[11px]", TONE_TINT[alert.priority === "high" ? "warn" : "neutral"])}>
+        <Badge variant="outline" className={cn("font-mono text-[11px] max-md:my-1.5", TONE_TINT[alert.priority === "high" ? "warn" : "neutral"])}>
           {alert.kind}
         </Badge>
         {onLoop !== undefined && (

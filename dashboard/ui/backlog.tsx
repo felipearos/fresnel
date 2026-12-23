@@ -1011,7 +1011,8 @@ function TreeRow({
               )}
             </span>
           </Tip>
-          <span className="shrink-0 font-mono text-xs text-muted-foreground">
+          {/* 32px on a phone even where the number is no link: the guides' elbow counts on it. */}
+          <span className="shrink-0 font-mono text-xs text-muted-foreground max-md:leading-8">
             <IssueLink repoUrl={repoUrl} issue={node.number} />
           </span>
           <RowTitle title={node.title} />

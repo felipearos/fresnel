@@ -186,14 +186,14 @@ function Cases({ cases, repoUrl }: { cases: CiCaseView[]; repoUrl: string | null
               <TableRow key={entry.key}>
                 <TableCell
                   className={cn(
-                    "max-w-[24rem]",
+                    "max-w-[24rem] max-md:min-w-48",
                     caseTone(entry) === "bad" && "shadow-[inset_2px_0_0_var(--status-bad)]",
                   )}
                   title={entry.subject}
                 >
-                  <p className="truncate text-sm font-medium">{test.name}</p>
+                  <p className={cn("truncate text-sm font-medium", WHOLE_ON_PHONE)}>{test.name}</p>
                   {test.path !== null && (
-                    <p className="truncate font-mono text-xs text-muted-foreground">{test.path}</p>
+                    <p className={cn("truncate font-mono text-xs text-muted-foreground", WHOLE_ON_PHONE)}>{test.path}</p>
                   )}
                 </TableCell>
                 <TableCell>
