@@ -1024,6 +1024,9 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // durable record, makes no call to it at all when no plugin is enabled,
     // and that a host which cannot run never reaches the loop.
     '  *plugins.ts)',
+    // Which list the loop's children are handed: a set RALPH_PLUGINS would shut
+    // the host's own list out (#868), so "unset" has to be told from "empty".
+    `    [ "$2" = "status" ] && printf 'plugin env run=%s project=%s\\n' "\${RALPH_PLUGINS-unset}" "\${RALPH_PROJECT_PLUGINS-unset}" >> ${JSON.stringify(argvFile)}`,
     '    [ "$2" = "status" ] && printf \'%s\\n\' "${FAKE_PLUGIN_LINE:-Plugins: none}"',
     '    exit ${FAKE_PLUGIN_STATUS:-0} ;;',
     // The real lease tool only when a test asks for it: every `record` pulses

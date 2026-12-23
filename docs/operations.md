@@ -5205,9 +5205,40 @@ plugin prints, and records every failure as that plugin's health in
 slow or fail a loop.
 
 Plugins are off by default. A project turns one on with `"plugins": ["orca"]`
-in `.ralph/config.json`; `RALPH_PLUGINS` overrides that for one run
-(`RALPH_PLUGINS=orca` to turn it on, `RALPH_PLUGINS=` to turn every plugin
-off). With none enabled, no plugin subprocess is made at all.
+in `.ralph/config.json`, and it gets all three hooks. With none enabled, no
+plugin subprocess is made at all.
+
+A plugin that only sends alerts can also be turned on once for the whole host,
+in `~/.config/ralph/plugins.json` (under `$XDG_CONFIG_HOME/ralph/` when that is
+set), because a phone belongs to a person and not to a project (#868):
+
+```json
+{ "version": 1, "plugins": ["discord"] }
+```
+
+Which plugins a run has on is decided in this order:
+
+1. `RALPH_PLUGINS`, when it is set for a run, decides alone: `RALPH_PLUGINS=orca`
+   turns on that one, `RALPH_PLUGINS=` turns every plugin off. Neither list
+   below counts.
+2. Otherwise the project's `plugins`, as they were when the loop started, plus
+   the names in the host's file that the project does not list already.
+
+A plugin on only through the host's file is offered `notify` and nothing else:
+no `on-event`, no pulse, no `inbox`. One in both lists runs once per alert and
+keeps every hook. Its settings are still its own, so a plugin that keeps them
+per project, as `slack` and `discord` do, reports an alert it could not send
+in a project that has none. The Connectors page and the connector store read
+the project's list only.
+
+Edit the file with `plugins.ts host-add <name>` and `host-remove <name>`. Both
+exit 0 when there was nothing to change, and exit 1, saying why, when the
+plugin to add is not installed or the file cannot be read as a list; they never
+overwrite such a file. A running loop reads the file at each alert, so an edit
+needs no restart, but a loop started before this feature was deployed does. A file that is
+missing, unreadable or malformed turns on no host-wide plugin, the project's
+own plugins keep delivering, and `plugins.ts status` says which of the three
+it is.
 
 The `slack` plugin posts alerts to a channel, `pr-opened` by default, so a
 team that merges by hand (`merge: "human"`) hears of each PR where it works.
@@ -5238,7 +5269,8 @@ is offered to both; one failing is that plugin's health, never the other's
 post or the loop.
 
 ```bash
-bun ~/ralph/plugins/plugins.ts status        # which plugins are on, their health and panel lines
+bun ~/ralph/plugins/plugins.ts status        # which plugins are on, their health and panel lines, and where the list came from
+bun ~/ralph/plugins/plugins.ts host-add discord      # its alerts from every project on this host; host-remove undoes it
 bun ~/ralph/plugins/plugin-doctor.ts         # diagnose each enabled plugin: its checks, and the repair for each failure
 bun ~/ralph/plugins/plugin-doctor.ts --plugin orca --fix-all
 ```
@@ -5251,6 +5283,8 @@ failed or not checked, with the repairs that fit a failed one; `--repair
 check's default repair in turn, stopping at the first that cannot be repaired
 and saying why. Turning a plugin off for the project (`disable-plugin`, which
 edits `.ralph/config.json`) is carried out by the doctor host, not the plugin.
+It never edits the host's list: for a plugin that is on there, it names the
+`host-remove` command instead.
 Every diagnosis and repair is appended to `.ralph/logs/plugin-doctor.jsonl`, the
 loop's repair history. The doctor reads and writes none of the loop's own
 records, so no repair can hold, stop or slow a loop.

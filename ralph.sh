@@ -206,11 +206,15 @@ eval "$RALPH_ROLE_EXPORTS"
 LOOP_DISPLAY="$(loop_display "$RALPH_LOOP_NAME")"
 RALPH_BASE_REF="origin/${RALPH_BASE_BRANCH}"
 # Plugins: the project's `plugins` list, unless this run says otherwise with
-# `RALPH_PLUGINS` (empty for none). Resolved once and exported, so every child
-# — the control poll, the stage scripts' notifications — agrees on it for the
-# whole run. Off by default: the loop needs no plugin to run, be controlled,
-# or report its state. See `plugins/plugins.ts`.
-export RALPH_PLUGINS="${RALPH_PLUGINS-${RALPH_PROJECT_PLUGINS:-}}"
+# `RALPH_PLUGINS` (empty for none). The project's list was exported above as
+# RALPH_PROJECT_PLUGINS, once, so every child — the control poll, the stage
+# scripts' notifications — agrees on it for the whole run. RALPH_PLUGINS itself
+# is never filled in from it: a set RALPH_PLUGINS decides alone, so that would
+# shut the host's own list of notify plugins (#868) out of every loop.
+# LOOP_PLUGINS is the names that hear events, which a host-wide plugin never
+# does. Off by default: the loop needs no plugin to run, be controlled, or
+# report its state. See `plugins/plugins.ts`.
+LOOP_PLUGINS="${RALPH_PLUGINS-${RALPH_PROJECT_PLUGINS:-}}"
 
 # --- Harness freshness ------------------------------------------------------
 # The harness is a shared checkout that updates only when somebody pulls it.
@@ -779,7 +783,7 @@ trap 'stop_lease_heartbeat; stop_plugin_pulse; stop_budget_guard; rm -f "$RALPH_
 # for them at all.
 record() {
   bun "${RALPH_HOME}/loop/loop-state.ts" record "$@" >/dev/null 2>&1 || true
-  [ -n "$RALPH_PLUGINS" ] && { bun "${RALPH_HOME}/plugins/plugins.ts" event "$@" >/dev/null 2>&1 || true; }
+  [ -n "$LOOP_PLUGINS" ] && { bun "${RALPH_HOME}/plugins/plugins.ts" event "$@" >/dev/null 2>&1 || true; }
   bun "${RALPH_HOME}/loop/push-notification.ts" record "$@" >/dev/null 2>&1 || true
   renew_leases
 }
@@ -2532,7 +2536,7 @@ say "${LOOP_DISPLAY}: $(bun "${RALPH_HOME}/loop/controls.ts" status --line 2>/de
 # Started after the first record, so a plugin has something to pulse about.
 # It ends with the supervisor: the trap kills it, and it checks the
 # supervisor's pid on every pulse for the kill that never runs one.
-if [ -n "$RALPH_PLUGINS" ]; then
+if [ -n "$LOOP_PLUGINS" ]; then
   bun "${RALPH_HOME}/plugins/plugins.ts" pulse --watch >/dev/null 2>&1 &
   PLUGIN_PULSE_PID=$!
 fi
