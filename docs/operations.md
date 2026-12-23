@@ -45,7 +45,7 @@ The answer is `current`, `behind` or `unknown`; a failed fetch is `unknown`. The
 second form reads the checkout each running loop was started from, and says
 which loops started before that checkout's last update. A reading takes at most
 90 seconds. `ralph.sh` stops waiting for it after `RALPH_HARNESS_CHECK_TIMEOUT`
-seconds (default 100), says the check could not be made, and starts the loop.
+seconds (default 100; anything but a positive whole number is the default), says the check could not be made, and starts the loop.
 
 When a checkout that running loops use has been missing a change for more than
 24 hours, the dashboard raises one `harness-behind` alert for the whole host,

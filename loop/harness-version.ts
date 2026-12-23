@@ -286,21 +286,24 @@ async function readCheckout(
   if (top.code === 0 ? realOrNull(top.out.replace(/\n$/, "")) !== path : !existsSync(join(path, ".git"))) return null;
   try {
     if (top.code !== 0) throw new Unknown("git could not read the checkout");
+    const commit = async (ref: string, name: string): Promise<string> => {
+      const { code, out } = await git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+      if (code !== 0) throw new Unknown(`${name} could not be read`);
+      return out.trim();
+    };
+    const headNow = (): Promise<string> => commit("HEAD", "the checkout's HEAD");
+    // Before the fetch, which may use up the whole limit.
+    checkout.loops = await judgeLoops(git, await headNow(), loops);
+
     // Capped at the limit: a longer timer than 2^31 ms would fire at once.
     const timeoutMs = Math.min(fetchSeconds(world.env.RALPH_FETCH_TIMEOUT) * 1000, world.limitMs);
     const fetch = async (): Promise<boolean> => (await git(["fetch", "--quiet", "origin", "main"], timeoutMs)).code === 0;
     // Twice: a publish at the same moment can hold the ref lock.
     const fetched = (await fetch()) || (await fetch());
 
-    // Once, so that a pull meanwhile cannot mix two answers.
-    const commit = async (ref: string, name: string): Promise<string> => {
-      const { code, out } = await git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
-      if (code !== 0) throw new Unknown(`${name} could not be read`);
-      return out.trim();
-    };
-    const head = await commit("HEAD", "the checkout's HEAD");
-    checkout.loops = await judgeLoops(git, head, loops);
     if (!fetched) throw new Unknown("origin/main could not be fetched, tried twice");
+    // Shas from here on, so that a pull meanwhile cannot mix two answers.
+    const head = await headNow();
     const main = await commit("refs/remotes/origin/main", "origin/main");
 
     const missing = await readMissing(git, head, main);
@@ -361,13 +364,19 @@ export async function readLoops(worktrees: readonly string[], start: string, wor
   const listed = listSupervisors(world.proc);
   const checkouts = new Map<string, StartedLoop[]>();
   let found = false;
+  let lost = false;
   for (const worktree of new Set(worktrees)) {
     const cwd = realOrNull(worktree);
     const oldest = oldestOf(listed?.supervisors.filter((supervisor) => supervisor.cwd === cwd) ?? [], world.proc);
     if (oldest === null) continue;
-    found = true;
     const script = realOrNull(oldest.script);
-    if (script === null) continue;
+    // A symlink since removed, or a path relative to where the loop was started
+    // and not to where it runs: a loop whose checkout cannot be told.
+    if (script === null) {
+      lost = true;
+      continue;
+    }
+    found = true;
     const path = dirname(script);
     checkouts.set(path, [...(checkouts.get(path) ?? []), { worktree, startedAt: oldest.startedAt }]);
   }
@@ -375,7 +384,7 @@ export async function readLoops(worktrees: readonly string[], start: string, wor
     const script = realOrNull(start);
     if (script !== null) checkouts.set(dirname(script), []);
   }
-  const loops = found ? "found" : listed === null || listed.sawUnknown ? "unreadable" : "none";
+  const loops = found ? "found" : lost || listed === null || listed.sawUnknown ? "unreadable" : "none";
   return { version: 1, loops, checkouts: await readCheckouts(checkouts, worktrees, world) };
 }
 

@@ -575,6 +575,12 @@ describe('the project seam', () => {
     expect(said[0]).toContain(why);
   });
 
+  it('keeps its bound on the check when RALPH_HARNESS_CHECK_TIMEOUT is not one', () => {
+    const run = startsOn({ RALPH_HARNESS_CHECK_TIMEOUT: '0', FAKE_HARNESS_LINE: 'unknown\\tthe reason' });
+    expect(run.stderr).toContain('the reason');
+    expect(startsOn({ RALPH_HARNESS_CHECK_TIMEOUT: 'soon' }).stderr).not.toContain('the harness at');
+  });
+
   it.each(['current', 'none'])('says nothing about the harness when the check answers %s', (line) => {
     expect(startsOn({ FAKE_HARNESS_LINE: line }).stderr).not.toContain('the harness at');
   });

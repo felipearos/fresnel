@@ -254,10 +254,12 @@ describe("a fetch that fails", () => {
     const pidFile = join(h.root, "pid");
     h.uploadPack(home, `echo $$ > ${pidFile}\nexec sleep 600\n`);
     // Longer than a timer can hold, which would fire at once.
-    const world = h.world({ limitMs: 1_500, env: { ...h.env, RALPH_FETCH_TIMEOUT: "99999999999" } });
+    const world = h.world({ limitMs: 5_000, env: { ...h.env, RALPH_FETCH_TIMEOUT: "99999999999" } });
     const reading = await readLoops([loop], join(home, "start.sh"), world);
     expect(only(reading)).toMatchObject({
-      path: home, state: "unknown", reason: "the check did not finish within 1.5 seconds", loops: [{ worktree: loop, harness: "unknown" }],
+      path: home, state: "unknown", reason: "the check did not finish within 5 seconds",
+      // Judged before the fetch, which used the limit up.
+      loops: [{ worktree: loop, harness: "current" }],
     });
     if (existsSync(pidFile)) await gone(Number(readFileSync(pidFile, "utf8")));
   });
@@ -323,6 +325,15 @@ describe("which checkout", () => {
     expect(await read()).toMatchObject({ loops: "unreadable", ...fallback });
     h.supervisor(loop, join(home, "ralph.sh"), T0 + MINUTE);
     expect((await read()).loops).toBe("found");
+  });
+
+  it("is not read as fine when a running loop's script is not where its command line says", async () => {
+    const h = host();
+    const home = h.clone("ralph");
+    const loop = h.worktree("loop-a");
+    // As typed in a subfolder: ralph.sh then runs in the worktree's root.
+    h.supervisor(loop, "../../ralph/ralph.sh", T0 + MINUTE);
+    expect(await readLoops([loop], join(home, "start.sh"), h.world())).toMatchObject({ loops: "unreadable", checkouts: [{ path: home, loops: [] }] });
   });
 
   it("reads the repository out of origin's URL", () => {

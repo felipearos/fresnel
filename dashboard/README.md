@@ -431,7 +431,7 @@ chromium, and `push-alerts.e2e.test.ts` the alerts and their page.
 | `RALPH_LINEUP_ROOTS` | the harness checkout (`RALPH_HOME`) | Comma-separated **absolute** checkout roots whose `models.json` the lineup editor edits. Point it at the harness the loops actually run from. |
 | `RALPH_DASHBOARD_START` | `start.sh` in the harness | **Absolute** starter the start and restart routes run in a loop's checkout. |
 | `RALPH_JOURNAL_DIR` | the project's `journal.dir` | Journal directory in the harness repo, as the loops honour it. |
-| `RALPH_DASHBOARD_RECONCILE_MS` | `60000` | How often the [loop reconciler](#the-loop-reconciler-restarting-a-loop-whose-supervisor-died) passes over the registry's worktrees. **`0` switches it off** — no pass runs, not even the startup one, and a loop whose supervisor dies stays down; the log says so at startup. Set it for a second dashboard beside the live one, or for anything that boots the server without wanting it to start loops. Any other non-positive-integer value is logged and ignored. |
+| `RALPH_DASHBOARD_RECONCILE_MS` | `60000` | How often the [loop reconciler](#the-loop-reconciler-restarting-a-loop-whose-supervisor-died) passes over the registry's worktrees. **`0` switches it off** — no pass runs, not even the startup one, and a loop whose supervisor dies stays down; the migration watchdog and the `harness-behind` alert stop with it, and the log says so at startup. Set it for a second dashboard beside the live one, or for anything that boots the server without wanting it to start loops. Any other non-positive-integer value is logged and ignored. |
 | `RALPH_MIGRATION_ALERT_SECONDS` | `3600` | How long a PR may carry `migration-applied` before the [migration watchdog](#the-migration-watchdog-paging-for-a-stalled-migration-applied-pr) raises one `migration-applied-stalled` alert. Not an off switch: `0` or any other non-positive-integer value is logged and falls back to the default. The watchdog runs on the reconciler's timer, so `RALPH_DASHBOARD_RECONCILE_MS=0` turns it off too. |
 | `RALPH_DASHBOARD_RESTART_ATTEMPTS` | `3` | How many restart **attempts** the reconciler may make for one loop per hour. Attempts, not successes: a refused start counts, so a loop the start gate keeps refusing stops being re-attempted. |
 | `RALPH_DASHBOARD_RETRY_SCHEDULE` | `5,15,45,60,60,60,60` | The gaps, in minutes, before each [retry](#the-loop-reconciler-restarting-a-loop-whose-supervisor-died) of a loop that stopped itself on a transient fault. One gap before each attempt, so its length is the attempt count. A malformed value (anything but comma-separated positive integers) is logged and falls back to the default. |
@@ -2613,8 +2613,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   subprocess. Its `main()` only reads the environment, builds the shell and
   the real dependencies, serves, and schedules the reconcile pass.
 - `compose.ts` — `composeServer(deps)`, the server's wiring (#624): every
-  adapter, the per-project scopes, and the guarded reconcile and
-  migration-watchdog passes. Its deps are the config, the registry, the shell,
+  adapter, the per-project scopes, and the guarded reconcile,
+  migration-watchdog and harness-watchdog passes. Its deps are the config, the registry, the shell,
   one Executor factory keyed by timeout, the RalphAdapter, project sleep and
   learnings-filing factories (deps of their own so the design preview can
   answer them from canned state, #302), and the factories that run no executor (records, chat runner, redactor, follower,
@@ -3632,7 +3632,7 @@ comes back by itself — `Restart=always` after an oomd kill, `WantedBy` plus
 linger after a reboot — but the loops it was supervising do not, and on
 2026-10-19 one oomd kill left every loop dead until an operator looked.
 `main()` calls `schedule(…, { intervalMs })` once, over the composition's
-reconcile and migration-watchdog passes (`compose.ts`): the pass
+reconcile, migration-watchdog and harness-watchdog passes (`compose.ts`): the pass
 runs immediately, which is what covers both of those, and then every
 `RALPH_DASHBOARD_RECONCILE_MS`.
 
@@ -3823,7 +3823,7 @@ dedupes on `<run>:<occurrence>` at that root, so a dashboard restart does not
 page the same stall twice, and the alert goes out through that project's
 enabled plugins. An apply time that cannot be read is logged and retried next
 tick. The watchdog follows the reconciler's off switch:
-`RALPH_DASHBOARD_RECONCILE_MS=0` stops both. `migration-watchdog.test.ts`
+`RALPH_DASHBOARD_RECONCILE_MS=0` stops it too. `migration-watchdog.test.ts`
 proves the restart dedupe and the plugin delivery with the real
 `loop/push-notification.ts`.
 

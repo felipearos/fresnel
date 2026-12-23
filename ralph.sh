@@ -226,8 +226,11 @@ LOOP_PLUGINS="${RALPH_PLUGINS-${RALPH_PROJECT_PLUGINS:-}}"
 # bounds itself; the outer `timeout` is for a CLI that hangs, and nothing it
 # answers, or fails to, stops the loop from starting.
 if git -C "$RALPH_HOME" rev-parse --git-dir >/dev/null 2>&1; then
+  # `timeout 0` would wait for ever.
+  HARNESS_CHECK_SECONDS="${RALPH_HARNESS_CHECK_TIMEOUT:-100}"
+  [ "$HARNESS_CHECK_SECONDS" -gt 0 ] 2>/dev/null || HARNESS_CHECK_SECONDS=100
   IFS=$'\t' read -r HARNESS_STATE HARNESS_DETAIL HARNESS_HOW HARNESS_UPDATE < <(
-    timeout -k 5 "${RALPH_HARNESS_CHECK_TIMEOUT:-100}" bun "$RALPH_HOME/loop/harness-version.ts" --home "$RALPH_HOME" --line 2>/dev/null
+    timeout -k 5 "$HARNESS_CHECK_SECONDS" bun "$RALPH_HOME/loop/harness-version.ts" --home "$RALPH_HOME" --line 2>/dev/null
   ) || true
   case "$HARNESS_STATE" in
     current | none) ;;
