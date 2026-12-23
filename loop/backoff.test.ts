@@ -539,6 +539,75 @@ describe('waiting on a shared blocker (#431)', () => {
     await backoffWait(waiting({ prFailing }), config, d);
     expect(shared.cleared).toHaveBeenCalledWith(expect.objectContaining({ key: KEY, pr: 12, prFailing: asked }));
   });
+
+  describe('a loop that waits its own budget on an episode already spent (#940)', () => {
+    const own = { ownBudgetWhenAlreadySpent: true };
+    const HOUR = 3600 * 1000;
+    const OWN_DELAYS = [300, 600, 1200, 2400, 3600, 3600, 3600, 3600, 2700];
+    const since = at(T0);
+    const escalated = view({ first: at(T0 - HOUR), exhaustedNotified: at(T0 - 60 * 1000) });
+    const aged = view({ first: at(T0 - 7 * HOUR) });
+
+    it('waits its own doubling delays and full budget, escalated or only aged, with one waiter or two', async () => {
+      for (const episode of [escalated, aged]) {
+        for (const waiters of [['medi', 'ralph'], ['medi']]) {
+          vi.setSystemTime(T0);
+          const shared = seam(async () => ({ ...episode, waiters }));
+          const walked = await walk(waiting({ since }), { shared, ...own });
+          expect(walked.delays).toEqual(OWN_DELAYS);
+          expect(walked.state.waitedSeconds).toBe(21600);
+        }
+      }
+    });
+
+    it('counts an episode spent at the very moment the backoff began', async () => {
+      for (const episode of [view({ exhaustedNotified: since }), view({ first: at(T0 - 6 * HOUR) })]) {
+        vi.setSystemTime(T0);
+        const { slept, d } = deps({ shared: seam(async () => episode), ...own });
+        expect((await backoffWait(waiting({ since }), config, d)).outcome).toBe('elapsed');
+        expect(total(slept)).toBe(300);
+      }
+    });
+
+    it('is exhausted at once without the field', async () => {
+      for (const episode of [escalated, aged]) {
+        const { slept, d } = deps({ shared: seam(async () => episode) });
+        expect((await backoffWait(waiting({ since }), config, d)).outcome).toBe('exhausted');
+        expect(slept).toEqual([]);
+      }
+    });
+
+    it('is exhausted at once when the episode was spent after the backoff began, or a date does not parse', async () => {
+      const cases: [string, SharedBlockerView][] = [
+        [at(T0 - 120 * 1000), escalated],
+        [at(T0 - 2 * HOUR), aged],
+        ['not a date', escalated],
+        [since, view({ exhaustedNotified: 'not a date' })],
+      ];
+      for (const [began, episode] of cases) {
+        const { slept, d } = deps({ shared: seam(async () => episode), ...own });
+        expect((await backoffWait(waiting({ since: began }), config, d)).outcome).toBe('exhausted');
+        expect(slept).toEqual([]);
+      }
+    });
+
+    it('wakes when the episode clears, by its own probe or by another loop', async () => {
+      const probed = seam(async () => escalated, async () => true);
+      const mine = deps({ shared: probed, ...own });
+      expect((await backoffWait(waiting({ since }), config, mine.d)).outcome).toBe('changed');
+      expect(mine.slept).toEqual([60]);
+      expect(probed.markCleared).toHaveBeenCalledTimes(1);
+
+      const other = seam(seq<SharedBlockerView | null>(escalated, escalated, { ...escalated, clearedAt: at(T0) }));
+      const theirs = deps({ shared: other, ...own });
+      expect((await backoffWait(waiting({ since }), config, theirs.d)).outcome).toBe('changed');
+      expect(theirs.slept).toEqual([60, 60]);
+
+      const before = deps({ shared: seam(async () => ({ ...escalated, clearedAt: at(T0) })), ...own });
+      expect((await backoffWait(waiting({ since }), config, before.d)).outcome).toBe('changed');
+      expect(before.slept).toEqual([]);
+    });
+  });
 });
 
 describe('the state file', () => {
@@ -1404,7 +1473,7 @@ describe('the wait CLI on a shared blocker (#431)', () => {
     prState: async () => null,
     issueState: async () => null,
   };
-  const project = (blocker: BackoffState['blocker'], waitedSeconds = 0) => {
+  const project = (blocker: BackoffState['blocker'], waitedSeconds = 0, since = NOW) => {
     const cwd = join(dir, `project-${++n}`);
     mkdirSync(join(cwd, '.ralph/logs'), { recursive: true });
     writeState(join(cwd, '.ralph/logs/backoff.json'), {
@@ -1414,7 +1483,7 @@ describe('the wait CLI on a shared blocker (#431)', () => {
       fingerprint: null,
       strikes: 1,
       waitedSeconds,
-      since: NOW,
+      since,
       blocker,
     });
     return { cwd, storePath: join(cwd, 'store', 'ralph-blockers.json'), file: join(cwd, EXHAUSTED_RELATIVE_PATH) };
@@ -1543,6 +1612,27 @@ describe('the wait CLI on a shared blocker (#431)', () => {
     const { code } = await wait(p.cwd, env(), { storePath: p.storePath });
     expect(code).toBe(3);
     expect(existsSync(p.file)).toBe(false);
+  });
+
+  it('waits a pr-medic\'s own budget on an episode already spent, and no other role\'s (#940)', async () => {
+    // The one real wait of this suite: the CLI's own sleep, at its one-second minimum.
+    const tiny = { RALPH_BACKOFF_BASE_SECONDS: '1', RALPH_BACKOFF_POLL_SECONDS: '1' };
+    const run = async (role: string, waitedSeconds: number) => {
+      const p = project(ref(), waitedSeconds, RECENT);
+      seed(p.storePath, KEY, { exhaustedNotified: OLD });
+      const { code } = await wait(p.cwd, env({ ...tiny, RALPH_LOOP_ROLE: role }), { storePath: p.storePath });
+      return { code, p };
+    };
+    const medic = await run('pr-medic', 0);
+    expect(medic.code).toBe(0);
+    expect(existsSync(medic.p.file)).toBe(false);
+    expect(readState(join(medic.p.cwd, '.ralph/logs/backoff.json'))?.waitedSeconds).toBe(1);
+
+    expect((await run('coder', 0)).code).toBe(3);
+
+    const spent = await run('pr-medic', BUDGET);
+    expect(spent.code).toBe(3);
+    expect(record(spent.p.file)).toMatchObject({ event: 'backoff-exhausted-shared' });
   });
 
   it('degrades to the per-loop record when the store cannot be read', async () => {
