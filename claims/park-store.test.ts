@@ -125,6 +125,7 @@ describe("validateCondition", () => {
     [{ kind: "step", check: "buildkite", step: "test" }, null, { kind: "step", check: "buildkite", step: "test" }],
     [{ kind: "label-removed", label: "rafa-blocked" }, null, { kind: "label-removed", label: "rafa-blocked" }],
     [{ kind: "hold-lifted" }, 3, { kind: "hold-lifted" }],
+    [{ kind: "migration-lane" }, 3, { kind: "migration-lane" }],
   ];
   it.each(ok)("accepts %j (pr %s)", (raw, pr, expected) => {
     expect(validateCondition(raw, pr)).toEqual(expected);
@@ -153,6 +154,8 @@ describe("validateCondition", () => {
     [{ kind: "label-removed", label: "rafa-wip" }, null],
     [{ kind: "label-removed" }, null],
     [{ kind: "hold-lifted" }, null],
+    [{ kind: "migration-lane" }, null],
+    [{ kind: "migration-lane", ref: "#7" }, 3],
     [{ kind: "hold-lifted", label: "hold" }, 3],
   ];
   it.each(refused)("refuses %j (pr %s) with a reason", (raw, pr) => {

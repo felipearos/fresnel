@@ -282,6 +282,14 @@ If the done label is absent, resume step 7's post-merge cleanup before detaching
    `<ralph>RETRY_LATER</ralph>`; the supervisor parks the PR until the label
    is gone.
 
+   A migration that is not next is the same case too. Before you number or
+   renumber one, run `bun "$RALPH_HOME/claims/migration-lane.ts"`, with
+   `--pr <pr>` once the PR exists. Exit 3 prints the open PR whose migration
+   goes first, as `#<n>`: do not push a new number or re-run CI for it. With no
+   PR yet, finish the work and open it as usual. Then name `#<n>` as the
+   blocker and end with `<ralph>RETRY_LATER</ralph>`; the PR is woken on its
+   turn, and you renumber then. Any other exit means go on.
+
    Naming the blocker is one file, `.ralph/logs/retry-blocker.json`:
    `{"key": "…", "summary": "…", "clearedBy": "…"}`. `summary` is the one
    line a human reads. `clearedBy` is the PR or ticket that will clear it, as
@@ -1386,7 +1394,7 @@ before clearing the claim.
 ticket waits on something a probe can read without a model, name it as a wake
 condition and the ticket is **parked**: a model-free sweep watches it, wakes it
 when the condition holds, and pages a person only if it has not after its
-budget (48h by default). The five kinds, and nothing else:
+budget (48h by default). The six kinds, and nothing else:
 
 - `{"kind":"reference","ref":"#<m>"}` (or `"owner/repo#<m>"`) — a PR or issue
   that closes or merges, e.g. the PR whose merge this ticket needs;
@@ -1399,14 +1407,16 @@ budget (48h by default). The five kinds, and nothing else:
 - `{"kind":"label-removed","label":"<loop>-blocked"}` — a person taking a
   `-blocked` label off, the one way to wait on a person's decision;
 - `{"kind":"hold-lifted"}` — a person taking `hold` off this ticket's PR. It
-  has no budget and pages nobody.
+  has no budget and pages nobody;
+- `{"kind":"migration-lane"}` — this ticket's PR adds a migration and another
+  open PR's goes first (`claims/migration-lane.ts --pr <pr>` exits 3).
 
 **"No condition I can name" is an allowed answer, and the usual one** — an
 ambiguous spec, a red you cannot explain, anything only a person can judge.
 Then write no file, push `high` below, and the ticket blocks exactly as it
 always has. Never invent a condition to downgrade the page.
 
-With a condition, validate it first (`--pr` is required for `"on":"pr"` and `hold-lifted`):
+With a condition, validate it first (`--pr` is required for `"on":"pr"`, `hold-lifted` and `migration-lane`):
 
 ```bash
 bun "$RALPH_HOME/claims/park-store.ts" check --condition '<condition json>' [--pr <pr>]

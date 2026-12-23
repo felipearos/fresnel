@@ -650,6 +650,12 @@ describe("the exports ralph.sh evals", () => {
     }
   });
 
+  it("takes a plain path for migrationsDir and refuses anything else", () => {
+    const parse = (migrationsDir: unknown) => parseProjectConfig(JSON.stringify({ ...LOGGD, migrationsDir }));
+    for (const good of ["drizzle", "db/migrations"]) expect(parse(good).migrationsDir).toBe(good);
+    for (const bad of ["", "/db", "db/", "../db", "db/../x", "db?x=1", "a b", 1, null]) expect(() => parse(bad)).toThrow("'migrationsDir' must be a path");
+  });
+
   it("reads mergeHandoff's bound, defaults it, and leaves a project without the block off", () => {
     const max = (extra: object) => evalIn(exportLines(parseProjectConfig(JSON.stringify({ ...LOGGD, ...extra })), "/work/loggd"), 'printf "%s" "$RALPH_MERGE_HANDOFF_MAX"');
     expect(max({})).toBe("");
