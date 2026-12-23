@@ -200,6 +200,7 @@ const PULL_ASK = "a pull request needs a person";
 const ASK_ORDER = [
   HUMAN_WHY["ready-for-human"],
   HUMAN_WHY["needs-info"],
+  HUMAN_WHY["no-repository"],
   MIGRATION_ASK,
   STUCK_ASK,
   PULL_ASK,
@@ -244,7 +245,7 @@ export function ticketAsks(reads: readonly ProjectRead[], nowMs: number): Ticket
       const why = askWhy(ticket);
       if (why === null) continue;
       const ask = byWhy.get(why) ?? { key: `${id}:${why}`, project: id, why, tickets: [], href: `/p/${encodeURIComponent(id)}/backlog` };
-      const detail = ticket.actor.because === "human" ? null : ticket.actor.line;
+      const detail = ticket.actor.because === "human" ? ticket.detail : ticket.actor.line;
       ask.tickets.push({ number: ticket.number, title: ticket.title, url: issueHref(repoUrl, ticket.number), detail });
       byWhy.set(why, ask);
     }

@@ -98,6 +98,7 @@ import { loadProjectConfig, projectProblem } from "../loop/project-config";
 import { sharedStateDir } from "../projects/project-file";
 import { sectionIfPresent } from "../prompts/sections";
 import { recordSpeedEvent } from "../loop/speed";
+import { claimedRouteOf, frontierRouteOf, parentsHere, repoRouteOf, repoScopeOf, routeObstruction, type RepoRoute, type RepoScope } from "./repo-route";
 import { currentProjectId, loopsWithRole, projectRosterEntries, type RosterEntry } from "../models/roster";
 import { DEFAULT_ROLE, isRole, ROLES, roleDescriptor, type Role } from "../roles/roles";
 import {
@@ -444,6 +445,8 @@ export interface Ticket {
    * children were offered to loops as free.
    */
   openPullRequest: number | null;
+  /** Which of the project's repositories it is built in (`repo-route.ts`, #918). Absent is here: a project of one. */
+  route?: RepoRoute;
   /**
    * A recent `<loop>/<n>-*` branch with commits ahead of the base, if any:
    * the claim that survives a lost `<loop>-wip` label (#480). A rate-limit
@@ -570,7 +573,7 @@ export function triageKeyed(): TriageKeyed | null {
  */
 export function useFrontierTracker(
   tracker: Tracker | null,
-  pullRequestHeads: (() => Promise<OpenPullRequestHead[]>) | null = null,
+  pullRequestHeads: ((repo?: string) => Promise<OpenPullRequestHead[]>) | null = null,
   scopeLabel: string | null = null,
 ): void {
   cachedTracker = tracker;
@@ -879,6 +882,7 @@ function buildTickets(census: Census): Map<number, Ticket> {
       ),
       droppedReferences: relations.dropped,
       foreignBlockers,
+      ...(census.repos === null ? {} : { route: frontierRouteOf(labels, census.repos, issue.lease, Date.now()) }),
     });
   }
 
@@ -1009,7 +1013,18 @@ export interface Frontier {
   collapsedTrees: Map<number, number[]>;
   /** Open tickets whose metadata cannot be read (`Ticket.malformed`): never offered. */
   malformed: Ticket[];
+  /**
+   * Queued or claimed tickets that do not say which of the project's
+   * repositories they are built in: never offered (#918). Specs are not here,
+   * since nothing builds one. Always empty in a project of one repository.
+   */
+  unrouted: Ticket[];
 }
+
+/** Whether another of the project's repositories builds this ticket: it still blocks, but it is no work or collision here. */
+const isElsewhere = (t: Ticket): boolean => t.route?.kind === "elsewhere";
+/** Why nobody can tell which repository builds this ticket, or null. */
+const unclearRepo = (t: Ticket): string | null => (t.route?.kind === "unclear" ? t.route.why : null);
 
 /** A ticket with no parent is its own tree, not a member of a shared bucket. */
 export const treeOf = (t: Ticket): number => t.parent ?? t.number;
@@ -1105,27 +1120,6 @@ export function classify(
     t.openPullRequest !== null ||
     t.liveBranch !== null;
 
-  // Computed over EVERY open issue, not just the queue: a ticket whose queue
-  // label is dropped on claim must still show rather than disappear.
-  // Claimed AND actually startable. A claimed ticket with open blockers is not
-  // in flight, it is blocked — and it belongs in BLOCKED, where the chain that
-  // depends on it stays legible.
-  const inFlight = all.filter((t) => isClaimed(t) && !isBlocked(t));
-  // `<loop>-blocked` keeps `ready-for-agent` (ralph/prompt.md), so a stuck
-  // ticket would otherwise be advertised as ready with only a tag to say
-  // otherwise. Known-stuck is not ready.
-  const queued = all.filter(
-    (t) => t.labels.has(READY_LABEL) && stuckLabelOf(t.labels) === null && t.malformed === null,
-  );
-  // Held out of the queue rather than read as best we can: a ticket whose
-  // collision domain cannot be read could overlap any sibling. Published so
-  // every view names it, which is what gets it fixed.
-  const malformed = all.filter((t) => t.malformed !== null).sort((a, b) => a.number - b.number);
-  const readyQueued = queued.filter((t) => !isClaimed(t) && !isBlocked(t));
-  // Claimed tickets stay here: a claim does not close a blocking edge, and
-  // dropping them would hide the middle of a chain.
-  const blocked = queued.filter((t) => isBlocked(t));
-
   // Closed children count. A spec whose slices have all merged still is not
   // work — and inferring only from OPEN children would let it silently become
   // staffable again at exactly the moment it looks finished.
@@ -1144,6 +1138,34 @@ export function classify(
   const isSpec = (t: Ticket): boolean =>
     (childCensus.get(t.number) ?? 0) > 0 || t.labels.has(SPEC_LABEL);
 
+  // Computed over EVERY open issue, not just the queue: a ticket whose queue
+  // label is dropped on claim must still show rather than disappear.
+  // Claimed AND actually startable. A claimed ticket with open blockers is not
+  // in flight, it is blocked — and it belongs in BLOCKED, where the chain that
+  // depends on it stays legible.
+  // One claimed in another repository is in flight there, in that one's report.
+  const inFlight = all.filter((t) => isClaimed(t) && !isBlocked(t) && !isElsewhere(t));
+  // `<loop>-blocked` keeps `ready-for-agent` (ralph/prompt.md), so a stuck
+  // ticket would otherwise be advertised as ready with only a tag to say
+  // otherwise. Known-stuck is not ready.
+  // Nor is a ticket ready here that another repository builds, or that does not
+  // say which one does. A spec is built nowhere, so it needs no repository.
+  const builtHere = (t: Ticket): boolean => isSpec(t) || (!isElsewhere(t) && unclearRepo(t) === null);
+  const queued = all.filter(
+    (t) => t.labels.has(READY_LABEL) && stuckLabelOf(t.labels) === null && t.malformed === null && builtHere(t),
+  );
+  const unrouted = all
+    .filter((t) => !isSpec(t) && unclearRepo(t) !== null && (t.labels.has(READY_LABEL) || wipLabelOf(t.labels) !== null))
+    .sort((a, b) => a.number - b.number);
+  // Held out of the queue rather than read as best we can: a ticket whose
+  // collision domain cannot be read could overlap any sibling. Published so
+  // every view names it, which is what gets it fixed.
+  const malformed = all.filter((t) => t.malformed !== null).sort((a, b) => a.number - b.number);
+  const readyQueued = queued.filter((t) => !isClaimed(t) && !isBlocked(t));
+  // Claimed tickets stay here: a claim does not close a blocking edge, and
+  // dropping them would hide the middle of a chain.
+  const blocked = queued.filter((t) => isBlocked(t));
+
   // A partially annotated tree is more dangerous than an entirely legacy one:
   // treating its named children as independent could overlap them with a child
   // whose collision domain remains unknown. Keep the whole tree conservative
@@ -1157,7 +1179,8 @@ export function classify(
   );
   const collapsedTrees = new Map<number, number[]>();
   for (const ticket of ungrouped) {
-    if (isOutOfLoopsReach(ticket, isClaimed(ticket))) continue;
+    // Two repositories have no file in common to collide on.
+    if (isElsewhere(ticket) || isOutOfLoopsReach(ticket, isClaimed(ticket))) continue;
     const tree = treeOf(ticket);
     collapsedTrees.set(tree, [...(collapsedTrees.get(tree) ?? []), ticket.number]);
   }
@@ -1172,7 +1195,7 @@ export function classify(
   const claimedGroups = new Map<string, Ticket>();
   for (const ticket of all.filter(isClaimed)) {
     if (isSpec(ticket)) claimedSpecs.set(ticket.number, ticket);
-    else claimedGroups.set(staffingKeyFor(ticket), ticket);
+    else if (!isElsewhere(ticket)) claimedGroups.set(staffingKeyFor(ticket), ticket);
   }
 
   // Kept and rendered rather than dropped: a queued spec that silently vanished
@@ -1300,6 +1323,7 @@ export function classify(
     ungroupedTrees: new Set(ungrouped.map(treeOf)),
     collapsedTrees,
     malformed,
+    unrouted,
   };
 }
 
@@ -1378,8 +1402,10 @@ export const TRIAGE_STATE_LABELS = [
  *   operator's call.
  * - `untriaged` — no triage state yet, and no triager on the roster to give it
  *   one, so it waits for a person to label it.
+ * - `no-repository` — queued, or left claimed, without saying which of the
+ *   project's repositories it is built in (`repo-route.ts`), so no loop takes it.
  */
-export const HUMAN_REASONS = ["ready-for-human", "needs-info", "held", "untriaged"] as const;
+export const HUMAN_REASONS = ["ready-for-human", "needs-info", "held", "untriaged", "no-repository"] as const;
 export type HumanReason = (typeof HUMAN_REASONS)[number];
 
 /**
@@ -1397,10 +1423,14 @@ export function humanReason(
     ticket.assignees.length > 0 ||
     ticket.openPullRequest !== null ||
     ticket.liveBranch !== null;
+  // Before the claim is honoured: a `-wip` that neither a lease nor a label ties
+  // to a repository is work no loop will resume (#918).
+  if (!options.container && wipLabelOf(ticket.labels) !== null && unclearRepo(ticket) !== null) return "no-repository";
   if (options.container || claimed || stuckLabelOf(ticket.labels) !== null) return null;
   if (ticket.labels.has("ready-for-human")) return "ready-for-human";
   if (ticket.labels.has("needs-info")) return "needs-info";
   if (options.held.has(ticket.number)) return "held";
+  if (ticket.labels.has(READY_LABEL) && unclearRepo(ticket) !== null) return "no-repository";
   const untriaged =
     ticket.labels.has(NEEDS_TRIAGE_LABEL) || !TRIAGE_STATE_LABELS.some((label) => ticket.labels.has(label));
   return untriaged && !options.triager ? "untriaged" : null;
@@ -1880,6 +1910,8 @@ export interface ReportTicket {
   title: string;
   /** Present only on a ticket that names a blocker in another repository (#577). */
   foreignBlockers?: ForeignBlockerState[];
+  /** The repository that builds it, in a project with several; absent when that is unclear. */
+  repo?: string;
 }
 
 /** One READY NOW staffing group: its spec header and the ticket it offers. */
@@ -1949,7 +1981,7 @@ export interface FrontierReport {
    * same `human` the tree's nodes carry, flat, so a reader can list "what is
    * mine" without walking the tree. Specs are never in it.
    */
-  human: (ReportTicket & { reason: HumanReason })[];
+  human: (ReportTicket & { reason: HumanReason; /** What to do about it, for `no-repository` only. */ detail?: string })[];
   /**
    * Open tickets with a reference the parser dropped under `## Blocked by` or
    * `## Parent` (`Ticket.droppedReferences`), by number. A dropped blocker
@@ -2066,6 +2098,7 @@ export function frontierReport(
     number: t.number,
     title: t.title,
     ...(t.foreignBlockers?.length ? { foreignBlockers: t.foreignBlockers } : {}),
+    ...(t.route !== undefined && t.route.kind !== "unclear" && t.route.repo !== null ? { repo: t.route.repo } : {}),
   });
 
   const ready = orderedGroups.map(({ parent, staffingGroup, members }): ReportGroup => {
@@ -2134,7 +2167,11 @@ export function frontierReport(
       TriageBucket,
       number
     >,
-    human: humanTickets(tickets, frontier, ownership).map(({ ticket, reason }) => ({ ...brief(ticket), reason })),
+    human: humanTickets(tickets, frontier, ownership).map(({ ticket, reason }) => ({
+      ...brief(ticket),
+      reason,
+      ...(reason === "no-repository" ? { detail: unclearRepo(ticket)! } : {}),
+    })),
     dropped: all
       .filter((t) => t.droppedReferences.length > 0)
       .sort(byNumber)
@@ -2163,7 +2200,7 @@ function humanTickets(
 
 /**
  * How many open tickets wait on the operator, per reason (#811). Every key of
- * `HUMAN_REASONS` is present, zero included, so a reader can tell "none" from
+ * `HUMAN_REASONS` but `no-repository` is present, zero included, so a reader can tell "none" from
  * "not reported". Pure: the caller supplies the ownership it read.
  */
 export function waitingOnOperator(
@@ -2171,8 +2208,12 @@ export function waitingOnOperator(
   frontier: Frontier,
   ownership: Ownership,
 ): Record<HumanReason, number> {
-  const counts = Object.fromEntries(HUMAN_REASONS.map((reason) => [reason, 0])) as Record<HumanReason, number>;
-  for (const { reason } of humanTickets(tickets, frontier, ownership)) counts[reason] += 1;
+  // `no-repository` only when there is one: in a project of one repository it
+  // cannot happen, and a gate from before it reads no count beside a key it does not know.
+  const counts = Object.fromEntries(
+    HUMAN_REASONS.filter((reason) => reason !== "no-repository").map((reason) => [reason, 0]),
+  ) as Record<HumanReason, number>;
+  for (const { reason } of humanTickets(tickets, frontier, ownership)) counts[reason] = (counts[reason] ?? 0) + 1;
   return counts;
 }
 
@@ -2314,6 +2355,14 @@ export function render(
       }
       lines.push("");
     }
+  }
+
+  if (frontier.unrouted.length > 0) {
+    lines.push(bold("NO CLEAR REPOSITORY — no loop takes these until their label says where they are built"));
+    for (const ticket of frontier.unrouted) {
+      lines.push(`  ${yellow(`#${ticket.number}`)}  ${truncate(ticket.title, TITLE_WIDTH)} ` + dim(`— ${unclearRepo(ticket)}`));
+    }
+    lines.push("");
   }
 
   if (occluded.length > 0) {
@@ -2709,7 +2758,7 @@ export function buildTree(
       const holder = frontier.occupiedByTicket.get(ticket.number);
       return holder ? `staffing group held by #${holder.number}` : null;
     }
-    return null;
+    return state === "open" ? routeObstruction(ticket.route) : null;
   };
 
   const nodeFor = (ticket: Ticket, otherBlockers: number[]): TreeNode => {
@@ -3198,6 +3247,10 @@ export interface LiveIssue {
   state?: "open" | "closed";
   /** The tracker's workflow status name, "" or absent when it has none. */
   status?: string;
+  /** Which repository its labels send it to now (#918); absent is a project of one, where that is never asked. */
+  route?: RepoRoute;
+  /** Open pull requests for it in the project's other repositories, as `owner/name#n`: work that a new label does not move. */
+  siblingPullRequests?: string[];
 }
 
 /**
@@ -3221,6 +3274,7 @@ export type IsOpenPr = (n: number) => Promise<boolean>;
  * probe reports open does.
  */
 async function openPrObstruction(live: LiveIssue, isOpenPr: IsOpenPr): Promise<string | null> {
+  if (live.siblingPullRequests?.length) return `open PR ${live.siblingPullRequests[0]}`;
   const open: number[] = [];
   for (const ref of live.closedByPullRequestsReferences ?? []) {
     if (await isOpenPr(ref.number)) open.push(ref.number);
@@ -3243,7 +3297,7 @@ export async function claimObstruction(
   live: LiveIssue,
   isOpenPr?: IsOpenPr,
 ): Promise<string | null> {
-  const closed = closedObstruction(live);
+  const closed = closedObstruction(live) ?? routeObstruction(live.route);
   if (closed !== null) return closed;
   const others = live.assignees.map((a) => a.login).filter((login) => login !== owner());
   if (others.length > 0) return `assigned to ${others.join(", ")}`;
@@ -3273,13 +3327,32 @@ export async function readLiveIssue(number: number): Promise<LiveIssue> {
       : linkKeyedPullRequests(await readHeads(), tracker.ref(number).replace(/-\d+$/, ""), loopRoster())
           .filter((pr) => pr.closingIssuesReferences.some((ref) => ref.number === number))
           .map((pr) => pr.number);
+  const scope = repoScopeOf(projectRoot());
   return {
     assignees: live.assignees.map((login) => ({ login })),
     labels: live.labels.map((name) => ({ name })),
     closedByPullRequestsReferences: linked.map((pr) => ({ number: pr })),
     state: live.state,
     status: live.status,
+    ...(scope === null
+      ? {}
+      : { route: repoRouteOf(live.labels, scope), siblingPullRequests: await siblingPullRequests(number, tracker, scope) }),
   };
+}
+
+/** The open pull requests for `number` in the project's other repositories. A repository that cannot be read throws: no claim on a guess. */
+async function siblingPullRequests(number: number, tracker: Tracker, scope: RepoScope): Promise<string[]> {
+  if (tracker.kind === "github") return []; // Not a project with several repositories yet (#924).
+  const key = tracker.ref(number).replace(/-\d+$/, "");
+  const siblings = scope.repos.filter((repo) => repo.key !== scope.own);
+  const found = await Promise.all(
+    siblings.map(async ({ slug }) =>
+      linkKeyedPullRequests(await readHeads(slug), key, loopRoster())
+        .filter((pr) => pr.closingIssuesReferences.some((ref) => ref.number === number))
+        .map((pr) => `${slug}#${pr.number}`),
+    ),
+  );
+  return found.flat();
 }
 
 /** An open PR's head branch and body: what a keyed tracker's PR fence reads. */
@@ -3289,12 +3362,12 @@ export interface OpenPullRequestHead {
   body: string;
 }
 
-async function readOpenPullRequestHeads(): Promise<OpenPullRequestHead[]> {
+async function readOpenPullRequestHeads(repo?: string): Promise<OpenPullRequestHead[]> {
   return JSON.parse(
-    await readGh(["pr", "list", "--state", "open", "--limit", String(OPEN_PR_CENSUS_LIMIT), "--json", "number,headRefName,body"]),
+    await readGh(["pr", "list", ...(repo === undefined ? [] : ["--repo", repo]), "--state", "open", "--limit", String(OPEN_PR_CENSUS_LIMIT), "--json", "number,headRefName,body"]),
   ) as OpenPullRequestHead[];
 }
-let readHeads: () => Promise<OpenPullRequestHead[]> = readOpenPullRequestHeads;
+let readHeads: (repo?: string) => Promise<OpenPullRequestHead[]> = readOpenPullRequestHeads;
 
 /**
  * Which tickets each open PR carries, on a tracker that cannot see GitHub
@@ -3367,6 +3440,8 @@ export function claimLeaseIo(options: {
   path: string;
   identity: { run: string; loop: string };
   clock?: () => LeaseClock;
+  /** See `loopClaimObstruction`. */
+  anyRepo?: boolean;
 }): {
   isExpired(n: number): boolean;
   canReclaimExpired(n: number, live: LiveIssue): boolean;
@@ -3385,6 +3460,9 @@ export function claimLeaseIo(options: {
       // the closed refusal is the one obstruction no reclaim may override.
       if (live.state === "closed") return false;
       if (live.assignees.length > 0) return false;
+      // Nor one another repository builds, or that has work open there.
+      if (options.anyRepo !== true && routeObstruction(live.route) !== null) return false;
+      if (live.siblingPullRequests?.length) return false;
       const lease = leaseOf(n);
       return lease !== undefined && live.labels.some((label) => label.name === lease.claim);
     },
@@ -3551,7 +3629,8 @@ async function claimTickets(tickets: Ticket[], isOpenPr?: IsOpenPr): Promise<Cla
           live.labels.some((label) => label.name === lease.claim) &&
           leaseStatus(lease, { nowMs: Date.now() }) === "expired";
         // A closed ticket stays refused even past an expired lease, as in takeOne.
-        if (live.state === "closed" || externalAssignee || !matchingExpiredLabel) {
+        const misrouted = routeObstruction(live.route) !== null || (live.siblingPullRequests ?? []).length > 0;
+        if (live.state === "closed" || misrouted || externalAssignee || !matchingExpiredLabel) {
           return { number: ticket.number, status: "skipped", detail: obstruction };
         }
         await removeClaimLabel(ticket.number, lease);
@@ -3633,9 +3712,11 @@ export function renderClaims(results: ClaimResult[]): string {
 export async function loopClaimObstruction(
   live: LiveIssue,
   isOpenPr?: IsOpenPr,
-  options: { rescuable?: readonly string[] } = {},
+  // `anyRepo`: the triager's claim, which sorts a ticket and builds nothing. It
+  // has to reach one with no repository label to say that it has none.
+  options: { rescuable?: readonly string[]; anyRepo?: boolean } = {},
 ): Promise<string | null> {
-  const closed = closedObstruction(live);
+  const closed = closedObstruction(live) ?? (options.anyRepo === true ? null : routeObstruction(live.route));
   if (closed !== null) return closed;
   const holders = live.assignees.map((a) => a.login);
   if (holders.length > 0) return `assigned to ${holders.join(", ")}`;
@@ -3863,6 +3944,7 @@ export async function takeOne(
         const live = await io.readLive(candidate.number);
         const obstruction = await loopClaimObstruction(live, io.isOpenPr, {
           rescuable: unit.bucket === "rescue" ? rescuableBlocks() : [],
+          anyRepo: unit.bucket !== "ready",
         });
         if (obstruction !== null) {
           const expiredLease =
@@ -4076,6 +4158,8 @@ export interface RecoverOwnClaimIo {
   /** Write this run's lease for `n`, over whatever lease of this loop is there. */
   takeLease(n: number, label: string): void;
   clock?: () => LeaseClock;
+  /** The project's repositories (#918); absent or null is a project of one. */
+  repos?: RepoScope | null;
 }
 
 /**
@@ -4117,6 +4201,10 @@ export async function recoverOwnClaim(
     const status = leaseStatus(lease, clock());
     if (status !== "expired") return refused(leaseHeldReason(status, number));
   }
+  // The work lies where it was claimed, and this checkout may not be there.
+  const route = claimedRouteOf(new Set(live.labels.map((l) => l.name)), io.repos ?? null, lease?.loop === io.identity.loop ? lease : null);
+  const elsewhere = routeObstruction(route);
+  if (elsewhere !== null) return refused(elsewhere);
   io.takeLease(number, label);
   return { number, label, recovered: true, refusal: null };
 }
@@ -4191,6 +4279,7 @@ export async function recoverOwnClaimWithLock(
   const io: RecoverOwnClaimIo = {
     readLive: readLiveIssue,
     ...recoverLeaseIo({ path: leasePathFromGit(), identity: leaseIdentity() }),
+    repos: repoScopeOf(projectRoot()),
   };
   return withClaimLock(await claimLockPath(), async () => {
     try {
@@ -4723,6 +4812,7 @@ export async function readGithubCensus(
     openPrs,
     foreignStates,
     openCut: truncated,
+    repos: repoScopeOf(projectRoot()),
   };
 }
 
@@ -4821,6 +4911,7 @@ export async function readKeyedCensus(
     // #577: there is no foreign read to make.
     foreignStates: new Map(),
     openCut: cut,
+    repos: repoScopeOf(projectRoot()),
   };
 }
 
@@ -5001,7 +5092,7 @@ async function main(): Promise<void> {
       const io = {
         readLive: readLiveIssue,
         isOpenPr,
-        ...claimLeaseIo({ path: leasePathFromGit(), identity: leaseIdentity() }),
+        ...claimLeaseIo({ path: leasePathFromGit(), identity: leaseIdentity(), anyRepo: role === "triager" }),
         // A triager claims by label only: see `writeClaim`.
         claim: (n: number, unit: number): Promise<void> => writeClaim(n, claimLabel, { move: role !== "triager", unit }),
       };
@@ -5026,7 +5117,8 @@ async function main(): Promise<void> {
                     assignees: t.assignees,
                   }));
                   const n = closableParent(
-                    fences.closureParents.filter((p) => !skip.has(p)),
+                    // Closing a spec is a claim too: only the repository its label names may.
+                    parentsHere(fences.closureParents, open, census.repos).filter((p) => !skip.has(p)),
                     open,
                     census.identity,
                   );

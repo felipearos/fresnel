@@ -858,6 +858,7 @@ const TITLES: Record<number, string> = {
   4166: "Flaky: e2e/search.spec.ts > keeps the filter",
   4167: "Show the plan's renewal date",
   4168: "Replace the date picker",
+  4153: "Show the plan's price in the app and the API",
   4094: "Add the audit_log table",
   4095: "Sync the billing plan from the provider",
   4096: "Rate-limit the public search endpoint",
@@ -866,6 +867,7 @@ const TITLES: Record<number, string> = {
   4099: "Show the row count under the table",
   4100: "Draw the report's first chart",
 };
+const TWO_REPOSITORIES = "more than one repository label: repo:api and repo:web";
 /** Blockers in other repositories, as the frontier reads them (#577). */
 const FOREIGN_OPEN: FrontierForeignBlocker[] = [{ reference: "example-org/infra#21", state: "open" }];
 const FOREIGN_UNREADABLE: FrontierForeignBlocker[] = [
@@ -1066,6 +1068,8 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
       lone(node(4111, "open", { human: "held" })),
       lone(node(4132, "open", { human: "untriaged" })),
       lone(node(4134, "open", { human: "untriaged" })),
+      // A project with several repositories: the ticket names two, so no loop takes it.
+      lone(node(4153, "open", { human: "no-repository", detail: TWO_REPOSITORIES })),
     ],
     stuckReasons: stuckReasonsOf(ago, ahead),
     untriaged: [ticket(4113), ticket(4139), ticket(4136)],
@@ -1076,6 +1080,7 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
       { ...ticket(4111), reason: "held" },
       { ...ticket(4132), reason: "untriaged" },
       { ...ticket(4134), reason: "untriaged" },
+      { ...ticket(4153), reason: "no-repository", detail: TWO_REPOSITORIES },
     ],
     dropped: [
       {

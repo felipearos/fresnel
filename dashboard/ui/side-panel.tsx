@@ -922,10 +922,12 @@ const HUMAN_WORD = {
   "needs-info": "Waiting on its reporter",
   held: "Held out of scope",
   untriaged: "Untriaged",
+  "no-repository": "No clear repository",
 } as const;
 
 /** One short line saying why a ticket no loop is on sits where it does. */
 export function ticketNote(row: TicketRow): string | null {
+  if (row.human === "no-repository" && row.detail !== null) return `${HUMAN_WORD[row.human]}: ${row.detail}`;
   if (row.human !== null) return HUMAN_WORD[row.human];
   if (row.stuck !== null) return `Stuck: ${row.stuck}`;
   if (row.blockers.length > 0) return `Blocked by ${row.blockers.map(issueRef).join(", ")}`;

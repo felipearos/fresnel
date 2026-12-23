@@ -138,7 +138,9 @@ describe("claims from two clones of one project", () => {
   /**
    * The race of `claims/claim-lease.test.ts`, with each loop in a repository of
    * its own: the fake `gh` remembers the labels it was given, and its read is
-   * slow enough for both processes to be inside at once.
+   * slow enough for both processes to be inside at once. Each reads its own
+   * repository's label on the ticket (#918), as if somebody moved it between
+   * the two reads: the one lock and the claim decide, not the label.
    */
   it("hands one ticket to exactly one of two loops, and records where", async () => {
     const bin = join(parent, "bin");
@@ -150,7 +152,8 @@ describe("claims from two clones of one project", () => {
       "case \"$*\" in",
       "  *'issue view'*)",
       "    sleep 0.4",
-      `    names=$(sed 's/.*/{"name":"&"}/' '${labels}' | paste -sd, -)`,
+      '    repo="repo:${RALPH_PROJECT##*/acme-}"',
+      `    names=$({ echo "$repo"; cat '${labels}'; } | sed 's/.*/{"name":"&"}/' | paste -sd, -)`,
       '    printf \'{"assignees":[],"labels":[%s],"closedByPullRequestsReferences":[],"state":"OPEN"}\\n\' "$names" ;;',
       "  *'--add-label'*)",
       `    printf '%s\\n' "$*" | sed -E 's/.*--add-label ([^ ]+).*/\\1/' >> '${labels}' ;;`,

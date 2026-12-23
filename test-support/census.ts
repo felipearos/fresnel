@@ -23,7 +23,7 @@ export interface IssueFixture extends Omit<Partial<RawIssue>, "labels"> {
 }
 
 /** The facts that belong to the read, or to pull requests and foreign issues, rather than to one issue. */
-export type CensusFacts = Partial<Pick<Census, "identity" | "openPrs" | "foreignStates" | "openCut">>;
+export type CensusFacts = Partial<Pick<Census, "identity" | "openPrs" | "foreignStates" | "openCut" | "repos">>;
 
 export function censusOf(issues: readonly IssueFixture[], facts: CensusFacts = {}): Census {
   const closedNumbers = new Set(issues.filter((issue) => issue.state === "closed").map((issue) => issue.number));
@@ -56,6 +56,7 @@ export function censusOf(issues: readonly IssueFixture[], facts: CensusFacts = {
     openPrs: facts.openPrs ?? [],
     foreignStates: facts.foreignStates ?? new Map(),
     openCut: facts.openCut ?? false,
+    repos: facts.repos ?? null,
   };
 }
 

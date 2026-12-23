@@ -1000,7 +1000,12 @@ export function narrowFrontier(value: unknown): FrontierView {
         : list("$.human", raw.human).map((entry, index) => {
             const path = `$.human[${index}]`;
             const t = ticket(path, entry);
-            return { number: t.number, title: t.title, reason: humanReasonOf(contract, `${path}.reason`, t.rest.reason) };
+            return {
+              number: t.number,
+              title: t.title,
+              reason: humanReasonOf(contract, `${path}.reason`, t.rest.reason),
+              ...(t.rest.detail === undefined ? {} : { detail: string(contract, `${path}.detail`, t.rest.detail) }),
+            };
           }),
     // Absent from a frontier that predates it, for the same lag as `human`:
     // missing reads as nothing dropped rather than as a broken read.

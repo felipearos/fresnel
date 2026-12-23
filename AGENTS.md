@@ -98,6 +98,9 @@ folder by what it does; tests sit beside their sources.
   `pull-requests.ts` (the provenance pattern and the shepherdable pull
   request) and `plan.ts` (where the plan lives and whose tickets it names) are
   what other modules read instead of the coder's gate (#314).
+  `repo-route.ts` is the one rule for which of a project's repositories builds
+  a ticket (its repo label, never a guess), which the frontier and every claim
+  path ask (#918).
 - `claims/` — `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,
   the agent pause a lease drains behind, #90), `claim-race.ts`,
   `resume-holder.ts` (whether another loop holds the ticket Resume work

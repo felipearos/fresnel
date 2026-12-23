@@ -4331,6 +4331,8 @@ describe('readGithubCensus', () => {
       openPrs,
       foreignStates: new Map(),
       openCut: false,
+      // This checkout is a project of one repository (#918).
+      repos: null,
     });
     // Four calls for ten tickets, and no per-ticket dependency read at all.
     expect(commands).toHaveLength(4);
