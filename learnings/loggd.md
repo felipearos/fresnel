@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### The merge queue discards a passing batch when its build runs over 60 minutes (2026-12-23)
+<!-- learning: merge-queue-checks-timeout-slow-build -->
+- **Seen:** batch f8f230 (draft #5872: #5773, #5768, #5857, #5858, #5778), 2026-12-23. `.mergify.yml` sets `checks_timeout: 60 min`; Mergify timed the batch out and closed the draft at 04:28Z, and Buildkite build 7774 passed at 04:41Z after 1 h 13 min. The nine queue builds before it took 12 to 40 min. Why this one was slow is not established. Mergify then bisects the batch as if one PR were at fault, which adds more builds.
+- **Workaround:** read the "Mergify Merge Queue" check-run on the PR head. "Checks timed out" with the batch's `buildkite/loggd` running or passed is not a red: do not push, rebase or enqueue while the PR carries `queued`. Hand back the merge wait, and when the waits run out hand off with the claim kept.
+- **Fix:** https://github.com/felipearos/loggd/issues/5887
+
 ### Mobile end-reached guards read render state, so a page that just failed is asked for twice (2026-12-22)
 <!-- learning: next-page-notify-window-race -->
 - **Seen:** PR #5768, Buildkite build 7721, quality job jest: `list-discussion.test.tsx > keeps the comments when the next page fails, and asks again only on Retry` expected 1 request and got 2. The diff did not touch the screen. Reproduced 1 run in 12 locally. It is an app race, not test noise: render state lags the query cache by one notify tick. PR #2235 fixed the same class for #2233. `mobile-diary-tab-end-reached-flake` (#3457) shows the same symptom, but its cause was not re-checked here.
