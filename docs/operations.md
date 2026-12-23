@@ -5226,7 +5226,9 @@ Which plugins a run has on is decided in this order:
 
 A plugin on only through the host's file is offered `notify` and nothing else:
 no `on-event`, no pulse, no `inbox`. One in both lists runs once per alert and
-keeps every hook. Its settings are still its own, so a plugin that keeps them
+keeps every hook. So only a plugin that can send an alert from the alert alone
+belongs in the host's file: `orca` needs the events it is not given there, and
+every alert to it would fail. A plugin's settings are still its own, so a plugin that keeps them
 per project, as `slack` and `discord` do, reports an alert it could not send
 in a project that has none. The Connectors page and the connector store read
 the project's list only.
@@ -5235,10 +5237,10 @@ Edit the file with `plugins.ts host-add <name>` and `host-remove <name>`. Both
 exit 0 when there was nothing to change, and exit 1, saying why, when the
 plugin to add is not installed or the file cannot be read as a list; they never
 overwrite such a file. A running loop reads the file at each alert, so an edit
-needs no restart, but a loop started before this feature was deployed does. A file that is
-missing, unreadable or malformed turns on no host-wide plugin, the project's
-own plugins keep delivering, and `plugins.ts status` says which of the three
-it is.
+needs no restart, but a loop started before this feature was deployed does.
+A file that is missing, unreadable or malformed turns on no host-wide plugin,
+the project's own plugins keep delivering, and `plugins.ts status` says which
+of the three it is.
 
 The `slack` plugin posts alerts to a channel, `pr-opened` by default, so a
 team that merges by hand (`merge: "human"`) hears of each PR where it works.

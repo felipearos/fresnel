@@ -397,6 +397,9 @@ function disablePlugin(root: string, plugin: string, env: Env): DoctorStep {
   const listed = Array.isArray(raw.plugins) ? (raw.plugins as string[]) : [];
   if (!listed.includes(plugin)) {
     if (viaHost) return hostOnly();
+    if (env.RALPH_PLUGINS === undefined && env.RALPH_PROJECT_PLUGINS !== undefined) {
+      return step("not-repairable", `'${plugin}' is not in ${CONFIG_RELATIVE_PATH}'s plugins any more; this loop started with it, and drops it when it restarts`);
+    }
     return step("not-repairable", `'${plugin}' is not in ${CONFIG_RELATIVE_PATH}'s plugins; it is enabled by RALPH_PLUGINS for a run, and is turned off there`);
   }
   const rest = listed.filter((name) => name !== plugin);

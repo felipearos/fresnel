@@ -2000,14 +2000,16 @@ them, and refuses the writes.
 
   `action` is `diagnose` (the default), `repair` (with `plugin`, `check` and
   `repair`) or `fix-all` (with `plugin`). It runs the harness's
-  `plugins/plugin-doctor.ts` in the loop's checkout, with `RALPH_PLUGINS` removed so the
-  project's config says which plugins are on, and answers `{ loop, plugins,
+  `plugins/plugin-doctor.ts` in the loop's checkout, with `RALPH_PLUGINS` and
+  `RALPH_PROJECT_PLUGINS` removed so the project's config and the host's plugin
+  list say which plugins are on, and answers `{ loop, plugins,
   steps, stopped, history, problem }`: each enabled plugin's checks (status,
   detail and the repairs a failed one offers), the repair steps just taken,
   why Fix all stopped short, and the loop's recorded diagnoses and repairs.
   `plugins` is empty when no plugin is enabled, and the page then shows no
   panel. The `disable-plugin` repair edits the project's `.ralph/config.json`
-  and **requires `"confirm": true`**. A POST even to diagnose, because a
+  (for a plugin only the host's list turns on it edits nothing and names the
+  command that does) and **requires `"confirm": true`**. A POST even to diagnose, because a
   diagnosis is recorded and asks the plugin's backend questions. Client errors
   are the control route's kinds. The page names no plugin backend and no verb:
   the checks, their words and their repairs all arrive in the answer.
@@ -2130,7 +2132,7 @@ refused Stop now, the check that failed. The overview's **Notifications** panel
 shows the newest alerts across every loop. With no records, each panel says so;
 a record that cannot be read is a sentence in its panel, never a failed page.
 
-When a plugin is enabled for the project, the loop page shows a **Fix** panel
+When a plugin is enabled for the project or the host, the loop page shows a **Fix** panel
 per plugin: its checks in order, whether each passed and what failed, a button
 for each repair a failed check offers (the default one first, as the primary
 button), **Fix N checks** (Fix all, counting the failing checks it gets

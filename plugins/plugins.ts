@@ -73,9 +73,9 @@
  * commands, not a loop's, so they alone exit 1 when they refuse or fail.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { currentLoop } from "../frontier/next-tasks";
 import { STAGES, STOP_KINDS, writeJsonAtomically, type Stage, type StopKind } from "../loop/loop-state";
@@ -743,6 +743,23 @@ function runStatus(root: string, argv: string[]): void {
 }
 
 /**
+ * Where to write the host's list. The write renames over its target, so a list
+ * kept as a symlink (dotfiles) is written where it points, a target that does
+ * not exist yet included, rather than replaced by a plain file.
+ */
+function writeTarget(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    try {
+      return resolve(dirname(path), readlinkSync(path));
+    } catch {
+      return path;
+    }
+  }
+}
+
+/**
  * Add a name to the host's list, or take one out, and say what happened.
  *
  * Throws its refusal. A list that cannot be read is refused rather than
@@ -769,11 +786,9 @@ function editHostPlugins(command: "host-add" | "host-remove", args: string[], en
     return `'${name}' is not in ${host.path}; nothing changed`;
   }
   const plugins = command === "host-add" ? [...host.names, name] : host.names.filter((other) => other !== name);
-  // The write renames over its target, so a list kept as a symlink (dotfiles)
-  // is written where it points rather than replaced by a plain file.
-  writeJsonAtomically(host.status === "missing" ? host.path : realpathSync(host.path), { version: 1, plugins });
+  writeJsonAtomically(writeTarget(host.path), { version: 1, plugins });
   return command === "host-add"
-    ? `added '${name}' to ${host.path}: it gets the alerts of every project on this host`
+    ? `added '${name}' to ${host.path}: it is offered the alerts of every project on this host, and no other hook`
     : `removed '${name}' from ${host.path}`;
 }
 

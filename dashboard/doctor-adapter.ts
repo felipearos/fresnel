@@ -13,9 +13,10 @@
  * null status; `guarded()` covers an executor that rejects outright, so that
  * too reads as a failed view with a `problem`, never as a 500.
  *
- * The doctor runs with `RALPH_PLUGINS` removed, so the project's own config
- * says which plugins are enabled: a page is not a run, and one started from a
- * loop's shell must not inherit that run's override.
+ * The doctor runs with `RALPH_PLUGINS` and `RALPH_PROJECT_PLUGINS` removed, so
+ * the project's own config and the host's list say which plugins are enabled:
+ * a page is not a run, and one started from a loop's shell must not inherit
+ * that run's override, nor the list that loop's project had when it started.
  */
 import { join, resolve } from "node:path";
 
@@ -39,8 +40,8 @@ import { guarded, type ExecResult, type Executor } from "./control-adapter";
 export const DOCTOR_SURFACE = {
   script: "plugins/plugin-doctor.ts",
   flags: { plugin: "--plugin", repair: "--repair", fixAll: "--fix-all" },
-  /** Cleared, never set: the project's config decides, not an inherited run. */
-  clearedEnv: ["RALPH_PLUGINS"],
+  /** Cleared, never set: the lists on disk decide, not an inherited run. */
+  clearedEnv: ["RALPH_PLUGINS", "RALPH_PROJECT_PLUGINS"],
   /** Turns the plugin off for the project, so the page asks for confirmation. */
   disableRepair: DOCTOR_DISABLE_REPAIR,
 } as const;

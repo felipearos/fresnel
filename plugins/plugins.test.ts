@@ -475,7 +475,8 @@ describe("the host's list (#868)", () => {
     expect(enabledPlugins(h.root, h.env)).toMatchObject({ names: ["board", "pager"], source: "project", hostOnly: ["pager"] });
     offer(h.root, "notify", { alert: {} }, { env: h.env });
     offer(h.root, "on-event", { events: [] }, { env: h.env });
-    expect(h.seen("board").map((line) => line.split(" ")[0])).toEqual(["notify", "on-event"]);
+    offer(h.root, "inbox", {}, { env: h.env });
+    expect(h.seen("board").map((line) => line.split(" ")[0])).toEqual(["notify", "on-event", "inbox"]);
     expect(h.seen("pager").map((line) => line.split(" ")[0])).toEqual(["notify"]);
   });
 
@@ -600,6 +601,12 @@ describe("the host's list (#868)", () => {
     expect(cli(h, ["host-add", "pager"]).status).toBe(0);
     expect(lstatSync(path).isSymbolicLink()).toBe(true);
     expect(JSON.parse(readFileSync(target, "utf8"))).toEqual(list("pager"));
+
+    // A link made before its file: the first add creates the file it names.
+    rmSync(target);
+    expect(cli(h, ["host-add", "pager"]).status).toBe(0);
+    expect(lstatSync(path).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(target, "utf8"))).toEqual(list("pager"));
   });
 
   it("refuses an edit it cannot make safely, says why, and leaves the file alone", () => {
@@ -713,6 +720,9 @@ describe("the host's list (#868)", () => {
       expect(step.why).not.toContain("RALPH_PLUGINS");
     }
     expect(off({ RALPH_PLUGINS: "pager" }).why).toContain("RALPH_PLUGINS");
+    // Out of the config since the loop started, and not the host's either.
+    const started = off({ RALPH_PROJECT_PLUGINS: "pager", XDG_CONFIG_HOME: join(h.root, "no-list") });
+    expect(started).toMatchObject({ result: "not-repairable", why: expect.stringContaining("this loop started with it") });
 
     // In both: out of the project's, and the host's part is said to remain.
     h.project(["pager"]);
