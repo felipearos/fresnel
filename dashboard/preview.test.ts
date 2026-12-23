@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest";
 import type { Shell } from "./build";
 import { COMMAND_PARSERS, ControlRouteError, parseJsonBody } from "./command-requests";
-import type { ControlsView, Dashboard, ProjectsHealthView, ProjectsView } from "./contracts";
+import type { ControlsView, Dashboard, ProjectsHealthView, ProjectsView, PushView } from "./contracts";
 import { createPreviewRouter } from "./preview";
 import { decisionKind, type NotPreviewed } from "./preview-decisions";
 import { ROUTE_TABLE, routeIdOf, type RouteId, type RouteRow } from "./route-table";
@@ -295,8 +295,9 @@ const COMMANDS = ROUTE_TABLE.flatMap((row) =>
   row.kind === "command" && decisionKind(router.decisions[routeIdOf(row)]) === "canned" ? [[row.path, row.command] as const] : [],
 );
 
+/** A command goes where the shell posts it: the push devices are the host's, every other command is a project's. */
 const post = (path: string, body: string): Promise<Response> =>
-  router(new Request(`${BASE}/api/p/preview${path.slice("/api".length)}`, { method: "POST", body }));
+  router(new Request(urlFor(path, ROUTE_TABLE.find((row) => row.method === "POST" && row.path === path)!.scope), { method: "POST", body }));
 
 /** What production answers `raw` with: the shared parsers' error, computed rather than copied. */
 function expected(kind: keyof typeof COMMAND_PARSERS, raw: string): { status: number; error: string; message: string } {
@@ -338,8 +339,8 @@ describe("the preview's command bodies match production", () => {
     "/api/resume-work": {},
   };
 
-  it("has a body for every canned command but the Settings proposal, which names no loop", () => {
-    const naming = COMMANDS.filter(([, kind]) => kind !== "settings-propose").map(([path]) => path);
+  it("has a body for every canned command but the Settings proposal and the push devices, which name no loop", () => {
+    const naming = COMMANDS.filter(([, kind]) => kind !== "settings-propose" && kind !== "push-device").map(([path]) => path);
     expect(Object.keys(wellFormed).sort()).toEqual(naming.sort());
   });
 
@@ -475,5 +476,65 @@ describe("the preview's host settings", () => {
     const refused = await settings({ method: "POST", body: JSON.stringify({ timeZone: "Mars/Olympus" }) });
     expect(refused.status).toBe(400);
     expect(await (await settings()).json()).toEqual({ version: 1, timeZone: "America/Santiago" });
+  });
+});
+
+describe("the preview's push devices", () => {
+  const ENDPOINT = "https://fcm.googleapis.com/fcm/send/secret-address";
+  const KEYS = { p256dh: "secret-p256dh", auth: "secret-auth" };
+  /** A router of its own per case, so one case's devices are not another's. */
+  const devices = () => {
+    const own = createPreviewRouter({ shell: () => current, lineup, setupPreview: false });
+    return {
+      view: async (): Promise<PushView> => (await own(new Request(`${BASE}/api/push`))).json(),
+      act: async (body: unknown): Promise<{ status: number; body: unknown }> => {
+        const response = await own(new Request(`${BASE}/api/push/devices`, { method: "POST", body: JSON.stringify(body) }));
+        return { status: response.status, body: await response.json() };
+      },
+    };
+  };
+
+  it("registers a device once, and keeps neither its address nor its keys", async () => {
+    const { view, act } = devices();
+    expect((await view()).devices.map(({ name }) => name)).toEqual(["Pixel phone", "Work desktop"]);
+    const register = { action: "register", endpoint: ENDPOINT, keys: KEYS, name: "Tablet", origin: "https://dashboard.example.test" };
+    const added = await act(register);
+    expect(added).toMatchObject({ status: 200, body: { action: "register", created: true, alerts: { on: true, why: null } } });
+    const { device } = added.body as { device: string };
+    expect(device).toMatch(/^[0-9a-f]{16}$/);
+    const again = await act(register);
+    expect(again.body).toMatchObject({ device, created: false });
+    const after = await view();
+    expect(after.devices).toHaveLength(3);
+    expect(after.devices[2]).toMatchObject({ id: device, name: "Tablet", last: null });
+    expect(JSON.stringify([added, again, after])).not.toMatch(/secret|fcm\.googleapis/);
+  });
+
+  it("renames, tests and removes, and says so when there is no such device", async () => {
+    const { view, act } = devices();
+    const [phone, desktop] = (await view()).devices;
+    expect(await act({ action: "rename", device: phone!.id, name: "Old phone" })).toEqual({ status: 200, body: { action: "rename", device: phone!.id } });
+    expect((await act({ action: "test" })).body).toEqual({
+      action: "test",
+      sent: [
+        { id: phone!.id, name: "Old phone", outcome: "delivered", why: null },
+        { id: desktop!.id, name: "Work desktop", outcome: "delivered", why: null },
+      ],
+      skipped: [],
+    });
+    expect((await act({ action: "remove", device: phone!.id })).body).toMatchObject({ removed: true, alerts: { on: true } });
+    expect((await view()).devices.map(({ id }) => id)).toEqual([desktop!.id]);
+    expect((await act({ action: "remove", device: phone!.id })).body).toMatchObject({ removed: false });
+    expect(await act({ action: "rename", device: phone!.id, name: "Ghost" })).toEqual({
+      status: 409,
+      body: { error: "PushRefused", message: `there is no device ${phone!.id}` },
+    });
+    expect((await act({ action: "remove", device: desktop!.id })).body).toMatchObject({ removed: true, alerts: { on: false } });
+  });
+
+  it("refuses a malformed body as the server does", async () => {
+    const { act } = devices();
+    expect((await act({ action: "rename", device: "../etc", name: "x" })).status).toBe(400);
+    expect((await act({ action: "reboot" })).status).toBe(400);
   });
 });

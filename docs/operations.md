@@ -5303,7 +5303,11 @@ records, so no repair can hold, stop or slow a loop.
 **Push devices (`push/`, #869).** The host can keep a list of the operator's own
 phones and desktops and send each of them an encrypted push. A device belongs
 to the host, not to a project (`docs/adr/0002-push-devices-belong-to-the-host.md`).
-The `webpush` plugin, below, sends the alerts.
+The `webpush` plugin, below, sends the alerts. The dashboard serves the same
+list and the same four changes, locally and relayed (`GET /api/push`,
+`POST /api/push/devices`, #871; `dashboard/README.md`). A hosted store made
+before that needs `dashboard/remote/migrations/20261223-push-device-command.sql`
+run once.
 
 ```bash
 bun ~/ralph/push/push.ts view            # the public key, whether alerts are on, and each device's id, name, origin, dates and last result

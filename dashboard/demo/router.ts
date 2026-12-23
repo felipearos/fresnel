@@ -54,6 +54,10 @@
  * A saved view is one more `DemoEdit`; the crew ignores it, and the catalogue
  * stays refused.
  *
+ * The push devices are answered too (#871, `push.ts`): a rename or a remove
+ * is one more `DemoEdit`, the only ones that name no project, and registering
+ * this browser is refused.
+ *
  * The world's clock is the visitor's to run (#100): `DEMO_CLOCK_PATH` reads
  * it, pauses and resumes it, and sets its speed from 1x to 60x. The clock is
  * kept in the store beside the origin as an anchor (the real ms and the
@@ -241,8 +245,12 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 /** The stored edit, or null when it is not one: as `commandOf`, a field of the wrong type never reaches the world. */
 function editOf(value: unknown): DemoEdit | null {
   if (typeof value !== "object" || value === null) return null;
-  const { kind, at, project, name, path, repo, loop, through, view } = value as Record<string, unknown>;
-  if (typeof at !== "number" || !Number.isFinite(at) || at < 0 || !isText(project)) return null;
+  const { kind, at, project, name, path, repo, loop, through, view, device } = value as Record<string, unknown>;
+  if (typeof at !== "number" || !Number.isFinite(at) || at < 0) return null;
+  // The push devices are the host's, so their edits are judged before a project is asked for.
+  if (kind === "push-rename") return isText(device) && isText(name) ? { kind, at, device, name } : null;
+  if (kind === "push-remove") return isText(device) ? { kind, at, device } : null;
+  if (!isText(project)) return null;
   switch (kind) {
     case "add-agent":
     case "remove-agent":

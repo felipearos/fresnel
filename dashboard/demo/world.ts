@@ -122,7 +122,14 @@ export type DemoEdit =
    * of `models.json` as the editor sent it. The crew ignores it; the router
    * merges each project's views into the demo's seeded file at every read.
    */
-  | { kind: "lineup"; at: number; project: string; view: Record<string, unknown> };
+  | { kind: "lineup"; at: number; project: string; view: Record<string, unknown> }
+  /**
+   * The operator renamed or removed a push device (#871). The devices are the
+   * host's, so these name no project: the world ignores them, and `push.ts`
+   * replays them over its seeded devices.
+   */
+  | { kind: "push-rename"; at: number; device: string; name: string }
+  | { kind: "push-remove"; at: number; device: string };
 
 export interface DemoProjectFacts {
   project: ProjectView;
@@ -355,7 +362,7 @@ function agentEditsOf(edits: readonly DemoEdit[], projectId: string, from: numbe
   const changes: RosterChange[] = [];
   const pending: string[] = [];
   for (const edit of edits) {
-    if (edit.project !== projectId || edit.at < from || !("name" in edit)) continue;
+    if (!("project" in edit) || edit.project !== projectId || edit.at < from || !("name" in edit)) continue;
     const waiting = pending.indexOf(edit.name);
     switch (edit.kind) {
       case "add-agent":

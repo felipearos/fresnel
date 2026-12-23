@@ -188,6 +188,7 @@ function machine(over: { usage?: () => Promise<unknown>; clock?: () => number; e
       agents: createAgentsAdapter({ cliDir: HARNESS, root: registered.path, project: registered.id, workspaces: f.root, bunPath: "bun", exec: failing }),
     }),
     hostSettingsEnv: { XDG_CONFIG_HOME: join(f.root, "xdg") },
+    push: { view: async () => ({ ok: true, value: { publicKey: null, keyProblem: null, alerts: { on: false, why: null }, devices: [], malformed: [] } }), act: async () => ({ ok: false, refused: true, message: "not in this fixture" }) },
   });
   const fetchLocal = (url: string) => handler(new Request(url));
   return {
@@ -214,6 +215,7 @@ describe("collect over the real handler", () => {
         "_ _/projects",
         "_ _/health",
         "_ _/host-settings",
+        "_ _/push",
         "fixture dashboard",
         "fixture controls",
         "fixture control/ralph",
@@ -245,6 +247,7 @@ describe("collect over the real handler", () => {
       "_/projects": "/api/projects",
       "_/health": "/api/projects/health",
       "_/host-settings": "/api/host-settings",
+      "_/push": "/api/push",
       dashboard: "/api/p/fixture/dashboard",
       controls: "/api/p/fixture/controls",
       "control/ralph": "/api/p/fixture/loops/ralph/control",
@@ -500,6 +503,7 @@ describe("SNAPSHOT_ROUTES", () => {
       { scope: "global", key: "_/projects", path: "/api/projects" },
       { scope: "global", key: "_/health", path: "/api/projects/health" },
       { scope: "global", key: "_/host-settings", path: "/api/host-settings" },
+      { scope: "global", key: "_/push", path: "/api/push" },
       { scope: "project", key: "dashboard", path: "/api/dashboard" },
       { scope: "project", key: "controls", path: "/api/controls" },
       { scope: "loop", key: "control/<loop>", path: "/api/loops/<loop>/control" },

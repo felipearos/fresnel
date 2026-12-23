@@ -12,7 +12,7 @@
  * Pure: the caller hands in `fetch`, the clock and the sleep; nothing here
  * touches the DOM.
  */
-import type { BridgeStatusView } from "../contracts";
+import { GLOBAL_SNAPSHOT_PROJECT, type BridgeStatusView } from "../contracts";
 import { matchRoute, routeFlags } from "../route-table";
 import { apiPath } from "./project-model";
 import { controlLock, LOCAL_ONLY, settleRelay } from "./remote-model";
@@ -98,6 +98,7 @@ const DECLARED = [
   ["POST", "/api/projects/remove"],
   ["POST", "/api/projects/pick-folder"],
   ["POST", "/api/host-settings"],
+  ["POST", "/api/push/devices"],
   ["POST", "/api/automations"],
   ["POST", "/api/automations/remove"],
   ["POST", "/api/automations/enabled"],
@@ -281,7 +282,8 @@ export async function sendCommand<T>(path: CommandPath, body: unknown, deps: Sen
     if (await carriesRelay(response)) {
       // Only the remote function relays, and only these routes; a relay anywhere else is not an answer.
       if (route.remote !== "relay") return fail("Malformed", "HTTP 202: a relay on a route that is not relayed", 202);
-      const scope = deps.project;
+      // A host's command is stored under no project, so it is read back under none.
+      const scope = route.scope === "root" ? GLOBAL_SNAPSHOT_PROJECT : deps.project;
       const { signal } = deps;
       const pause = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
       const settled = await settleRelay(response, {

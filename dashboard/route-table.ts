@@ -103,6 +103,8 @@ import {
   type ProposeVerifierResult,
   type PullDetailView,
   type PullDiffView,
+  type PushDeviceResult,
+  type PushView,
   type RelayedCommandKind,
   type RelayedCommandView,
   type RemoveProjectResult,
@@ -371,9 +373,9 @@ const derived = <const P extends string, N extends ProjectionName>(
 const command = <const P extends string>(
   path: P,
   kind: RelayedCommandKind,
-  extra: Partial<Pick<RouteRow, "needsReadyProject">> = {},
+  extra: Partial<Pick<RouteRow, "needsReadyProject">> & { scope?: "global" } = {},
 ): Draft<`POST ${P}`, never, "command"> =>
-  row({ method: "POST", path, scope: "project" }, { kind: "command", command: kind, parse: COMMAND_PARSERS[kind] }, extra);
+  row({ method: "POST", path, scope: extra.scope ?? "project" }, { kind: "command", command: kind, parse: COMMAND_PARSERS[kind] }, extra);
 
 /** The label is what the 403 names: the method and the unscoped path. */
 const localOnly = <const M extends RouteMethod, const P extends string>(
@@ -687,6 +689,12 @@ const ROWS = [
   // the remote page shows times in the host's zone; the write is the machine's.
   answers<HostSettingsView>()(snapshot("global", "/api/host-settings", "_/host-settings")),
   answers<HostSettingsView>()(localOnly("global", "POST", "/api/host-settings")),
+  // The host's push devices (push-group.ts, #871). The read names no address
+  // and no key; the write is relayed, since a phone away from the desk is
+  // registered from the remote page, and its body is emptied in the hosted
+  // store once the command has ended.
+  answers<PushView>()(snapshot("global", "/api/push", "_/push")),
+  answers<PushDeviceResult>()(command("/api/push/devices", "push-device", { scope: "global" })),
   // Automations are the machine's, not a project's: one may reach every
   // project. Local-only, since a run starts and stops loops and agents on it.
   answers<AutomationsView>()(localOnly("global", "GET", "/api/automations")),
@@ -731,6 +739,11 @@ export const SNAPSHOT_ROUTES: readonly SnapshotRoute[] = (() => {
 export const RELAY_ROUTES: Readonly<Record<RelayedCommandKind, string>> = Object.fromEntries(
   ROUTE_TABLE.flatMap((entry) => (entry.kind === "command" ? [[entry.command, entry.path] as const] : [])),
 ) as Record<RelayedCommandKind, string>;
+
+/** The relayed commands that are the host's and no project's: posted unscoped, and in no loop's queue. */
+export const GLOBAL_COMMANDS: ReadonlySet<RelayedCommandKind> = new Set(
+  ROUTE_TABLE.flatMap((entry) => (entry.kind === "command" && entry.scope === "global" ? [entry.command] : [])),
+);
 
 /** The (method, path) pairs the remote dashboard refuses with a 403. */
 export const LOCAL_ONLY_ROUTES: readonly { method: RouteMethod; path: string }[] = ROUTE_TABLE.filter(

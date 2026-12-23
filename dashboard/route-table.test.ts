@@ -112,6 +112,7 @@ describe("the bridge lists", () => {
       { scope: "global", key: "_/projects", path: "/api/projects" },
       { scope: "global", key: "_/health", path: "/api/projects/health" },
       { scope: "global", key: "_/host-settings", path: "/api/host-settings" },
+      { scope: "global", key: "_/push", path: "/api/push" },
       { scope: "project", key: "dashboard", path: "/api/dashboard" },
       { scope: "project", key: "controls", path: "/api/controls" },
       { scope: "loop", key: "control/<loop>", path: "/api/loops/<loop>/control" },
@@ -181,6 +182,7 @@ describe("the bridge lists", () => {
       "eval-set-calibrate": "/api/evals/set/calibrate",
       "eval-proposal-open-pr": "/api/evals/proposals/open-pr",
       "settings-propose": "/api/settings/project",
+      "push-device": "/api/push/devices",
     });
     expect(Object.keys(RELAY_ROUTES).sort()).toEqual([...RELAYED_COMMAND_KINDS].sort());
     expect(Object.keys(RELAY_ROUTES).sort()).toEqual(Object.keys(COMMAND_PARSERS).sort());

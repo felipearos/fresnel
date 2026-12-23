@@ -42,6 +42,7 @@ import { createAutomationsAdapter } from "./automations-adapter";
 import { createOnboardingAdapter } from "./onboarding-adapter";
 import type { createProjectSleepAdapter } from "./project-sleep-adapter";
 import { createClaudeAccountsAdapter } from "./claude-accounts-adapter";
+import { createPushAdapter } from "./push-adapter";
 import { CONNECTORS_TIMEOUT_MS, createConnectorsAdapter } from "./connectors-adapter";
 import { createEvalsAdapter } from "./evals-adapter";
 import type { createLearningsFileAdapter } from "./learnings-file-adapter";
@@ -449,6 +450,11 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     registry,
     // The host settings live under the XDG config home of the user the server runs as.
     hostSettingsEnv: process.env,
+    push: createPushAdapter({
+      cliDir: config.cliDir,
+      ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
+      exec: defaultExecutor,
+    }),
     hosts: new Set(config.hosts),
     // A failed watch or snapshot read goes to the server's journal; a test's own log wins.
     snapshotStream: { log: (line: string) => log.err(line), ...deps.snapshotStream },

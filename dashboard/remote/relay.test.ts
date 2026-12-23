@@ -411,6 +411,7 @@ describe("a command fired by a wake-up", () => {
       "eval-set-calibrate": "/api/evals/set/calibrate",
       "eval-proposal-open-pr": "/api/evals/proposals/open-pr",
       "settings-propose": "/api/settings/project",
+      "push-device": "/api/push/devices",
     });
   });
 

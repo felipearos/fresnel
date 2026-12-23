@@ -63,6 +63,8 @@ import type {
   ProjectSleepView,
   ProjectHealthView,
   ProjectView,
+  PushAlertsView,
+  PushDeviceView,
   RestartResult,
   ResumeWorkResult,
   RunnerFailureView,
@@ -95,7 +97,7 @@ import type { RecordsAdapter } from "./records-adapter";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import { canonicalTimeZone } from "./host-settings";
 import { RALPH_HOME } from "../loop/paths";
-import { ControlRouteError, invalid, parseHostSettingsRequest, parseProjectEdit, readBody, type DispatchRequest } from "./command-requests";
+import { ControlRouteError, invalid, parseHostSettingsRequest, parseProjectEdit, parsePushDevice, readBody, type DispatchRequest } from "./command-requests";
 import { dispatchRoute, type RouteRefusal, type RouteRequest } from "./route-table";
 import { COMPOSED, notPreviewed, previewWorld, type PreviewDecisions } from "./preview-decisions";
 import { createSnapshotHub, streamResponse, type SnapshotHub } from "./snapshot-stream";
@@ -1999,6 +2001,26 @@ function worldHealth(world: PreviewWorld): ProjectHealthView {
   return projectHealth(world.project.id, loops, new Date().toISOString());
 }
 
+/** Shaped like a real public key, and no key pair's: nothing can subscribe with it. */
+const PUSH_PUBLIC_KEY = `B${"A".repeat(86)}`;
+
+/** Two push devices, one reached by its last send and one not, so the page has both to draw. */
+function cannedPushDevices(nowMs: number): PushDeviceView[] {
+  const ago = (hours: number): string => new Date(nowMs - hours * 3_600_000).toISOString();
+  const origin = "https://dashboard.example.test";
+  return [
+    { id: "5d1e80a7c3f24b96", name: "Pixel phone", origin, addedAt: ago(240), updatedAt: ago(240), last: { at: ago(1), ok: true, why: null } },
+    {
+      id: "e46b09f2d8a7135c",
+      name: "Work desktop",
+      origin,
+      addedAt: ago(72),
+      updatedAt: ago(72),
+      last: { at: ago(1), ok: false, why: "the push service did not answer within 8 s" },
+    },
+  ];
+}
+
 /** The preview's request handler, with nothing built, watched or served behind it; `decisions` is its answer to every registry row. */
 export function createPreviewRouter(
   deps: PreviewRouterDeps,
@@ -2007,6 +2029,10 @@ export function createPreviewRouter(
   // The host settings, held in memory like the sleep: the preview writes no
   // file under the operator's real config home.
   let hostSettings: HostSettingsView = { version: 1, timeZone: null };
+  // The push devices, held in memory for the same reason.
+  let pushDevices = cannedPushDevices(Date.now());
+  let pushRegistered = 0;
+  const pushAlerts = (): PushAlertsView => ({ on: pushDevices.length > 0, why: null });
   // Asked as the project's scoped path on loopback: the page may be opened on
   // a Tailscale address the composed server's Host check does not know, and
   // the preview's own front layer has already checked the scope. A write
@@ -2070,6 +2096,46 @@ export function createPreviewRouter(
         if (asked.timeZone !== null && timeZone === null) throw invalid(`'${asked.timeZone}' is not a known time zone`);
         hostSettings = { version: 1, timeZone };
         return { body: hostSettings };
+      } catch (error) {
+        return refusalOf(error);
+      }
+    },
+    // Held in memory too: nothing is sent, and a registration's address and keys are dropped once parsed.
+    "GET /api/push": () => ({ body: { publicKey: PUSH_PUBLIC_KEY, keyProblem: null, alerts: pushAlerts(), devices: pushDevices, malformed: [] } }),
+    "POST /api/push/devices": async ({ context }) => {
+      try {
+        const asked = parsePushDevice(await readBody(context.request));
+        const at = new Date().toISOString();
+        switch (asked.action) {
+          case "register": {
+            const name = asked.name.trim();
+            const { origin } = asked;
+            // The host knows a device by its address, which is not kept here: the same name on the same page stands in for it.
+            const known = pushDevices.find((device) => device.name === name && device.origin === origin);
+            if (known !== undefined) {
+              pushDevices = pushDevices.map((device) => (device === known ? { ...device, updatedAt: at } : device));
+              return { body: { action: "register", device: known.id, created: false, alerts: pushAlerts() } };
+            }
+            const id = (++pushRegistered).toString(16).padStart(16, "0");
+            pushDevices = [...pushDevices, { id, name, origin, addedAt: at, updatedAt: at, last: null }];
+            return { body: { action: "register", device: id, created: true, alerts: pushAlerts() } };
+          }
+          case "rename": {
+            const { device: id } = asked;
+            if (!pushDevices.some((device) => device.id === id)) return { status: 409, error: "PushRefused", message: `there is no device ${id}` };
+            pushDevices = pushDevices.map((device) => (device.id === id ? { ...device, name: asked.name.trim(), updatedAt: at } : device));
+            return { body: { action: "rename", device: id } };
+          }
+          case "remove": {
+            const { device: id } = asked;
+            const removed = pushDevices.some((device) => device.id === id);
+            pushDevices = pushDevices.filter((device) => device.id !== id);
+            return { body: { action: "remove", device: id, removed, alerts: pushAlerts() } };
+          }
+          case "test":
+            pushDevices = pushDevices.map((device) => ({ ...device, last: { at, ok: true, why: null } }));
+            return { body: { action: "test", sent: pushDevices.map(({ id, name }) => ({ id, name, outcome: "delivered", why: null })), skipped: [] } };
+        }
       } catch (error) {
         return refusalOf(error);
       }

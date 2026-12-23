@@ -51,7 +51,7 @@ create table ralph.viewer (
 create table ralph.command (
   id uuid primary key default gen_random_uuid(),
   project text not null,
-  kind text not null check (kind in ('control','start','restart','stop-now','resume-work','agent-start','mark-read','eval-start','eval-stop','eval-set-add','eval-set-edit','eval-set-retire','eval-set-check','eval-set-keep','eval-inbox-add','eval-inbox-start','eval-inbox-dismiss','eval-improve-propose','eval-set-calibrate','eval-proposal-open-pr','settings-propose')),
+  kind text not null check (kind in ('control','start','restart','stop-now','resume-work','agent-start','mark-read','eval-start','eval-stop','eval-set-add','eval-set-edit','eval-set-retire','eval-set-check','eval-set-keep','eval-inbox-add','eval-inbox-start','eval-inbox-dismiss','eval-improve-propose','eval-set-calibrate','eval-proposal-open-pr','settings-propose','push-device')),
   body jsonb not null check (octet_length(body::text) <= 4096),
   state text not null default 'queued' check (state in ('queued','claimed','done','refused','expired','failed')),
   created_at timestamptz not null default now(),
@@ -113,6 +113,27 @@ create trigger command_web_expire_only
   before update on ralph.command
   for each row when (current_user = 'ralph_web')
   execute function ralph.command_web_expire_only();
+
+-- A `push-device` command's body holds a device's push address and keys, which
+-- are secrets, and a finished row is kept for 30 days. So its body is emptied
+-- by the same update that ends it, whoever makes it. Triggers fire in name
+-- order: this one sorts after `command_web_expire_only`, which compares the
+-- whole row and would refuse an expiry that also changed the body.
+create function ralph.command_wipe_push_body() returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  new.body := '{}'::jsonb;
+  return new;
+end
+$$;
+revoke execute on function ralph.command_wipe_push_body() from public;
+
+create trigger command_wipe_push_body
+  before update on ralph.command
+  for each row when (new.kind = 'push-device' and new.state in ('done', 'refused', 'failed', 'expired'))
+  execute function ralph.command_wipe_push_body();
 
 -- The wake-up: a Realtime Broadcast from the database on the private topic
 -- `ralph:bridge`. The payload is ids only, never `body`; a wake-up is a hint
