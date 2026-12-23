@@ -16,6 +16,9 @@ import type { Page } from "./pager-model";
  */
 const CONTROL = "h-[34px] rounded-lg text-sm";
 
+/** On a phone the chips are 32px for a thumb, and their frame adds 6: the other controls match it. */
+const PHONE_HEIGHT = "max-md:h-[38px]";
+
 /** A compact search box with a clear button. */
 export function SearchBox({
   value,
@@ -45,14 +48,15 @@ export function SearchBox({
         }}
         placeholder={placeholder}
         aria-label={label}
-        className={cn(CONTROL, "pr-7 pl-8 md:text-sm [&::-webkit-search-cancel-button]:hidden")}
+        // Under 16px an iPhone zooms the page in when the field takes focus.
+        className={cn(CONTROL, PHONE_HEIGHT, "pr-7 pl-8 max-md:pr-9 max-md:text-base md:text-sm [&::-webkit-search-cancel-button]:hidden")}
       />
       {value !== "" && (
         <button
           type="button"
           aria-label="Clear search"
           onClick={() => onChange("")}
-          className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+          className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground max-md:right-0.5 max-md:grid max-md:size-8 max-md:place-items-center"
         >
           <X className="size-3" />
         </button>
@@ -74,7 +78,7 @@ export function FilterChips<V extends string>({
   label: string;
 }) {
   return (
-    <div className={cn(CONTROL, "inline-flex items-center gap-0.5 border p-0.5")} role="group" aria-label={label}>
+    <div className={cn(CONTROL, "inline-flex items-center gap-0.5 border p-0.5 max-md:h-auto max-md:flex-wrap")} role="group" aria-label={label}>
       {options.map((option) => (
         <button
           key={option.value}
@@ -82,7 +86,7 @@ export function FilterChips<V extends string>({
           aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           className={cn(
-            "h-full rounded-md px-2.5 text-sm transition-colors",
+            "h-full rounded-md px-2.5 text-sm transition-colors max-md:h-8 max-md:whitespace-nowrap",
             value === option.value ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
           )}
         >
@@ -116,7 +120,7 @@ export function Pager<T>({
         type="button"
         variant="ghost"
         size="icon"
-        className="size-6"
+        className="size-6 max-md:size-8"
         aria-label="Previous page"
         disabled={page.page === 0}
         onClick={() => onPage(page.page - 1)}
@@ -130,7 +134,7 @@ export function Pager<T>({
         type="button"
         variant="ghost"
         size="icon"
-        className="size-6"
+        className="size-6 max-md:size-8"
         aria-label="Next page"
         disabled={page.page >= page.pages - 1}
         onClick={() => onPage(page.page + 1)}
@@ -159,7 +163,7 @@ export function FacetSelect({
 }) {
   return (
     <Select value={value ?? EVERY} onValueChange={(next) => onChange(next === EVERY ? null : next)}>
-      <SelectTrigger size="sm" className={cn(CONTROL, "w-auto min-w-28 data-[size=sm]:h-[34px]")} aria-label={label}>
+      <SelectTrigger size="sm" className={cn(CONTROL, "w-auto min-w-28 data-[size=sm]:h-[34px] max-md:data-[size=sm]:h-[38px]")} aria-label={label}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

@@ -34,7 +34,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { ForeignBlockers } from "./foreign-blockers";
-import { IssueLink, PullLink } from "./label";
+import { CutText, IssueLink, PullLink } from "./label";
 import { SkeletonRows, SkeletonStats } from "./loading";
 import { issueHref, issueRef } from "./issue-link";
 import { isPlainClick } from "./in-app-link";
@@ -71,6 +71,27 @@ import { matchesQuery, pageOf, paginate } from "./pager-model";
 import { FilterChips, Pager, SearchBox } from "./pager";
 
 /* ------------------------------------------------------------- primitives */
+
+/** A row on a phone: its number, chips and note wrap over the first lines, and its `RowTitle` goes below them. */
+const PHONE_ROW = "max-md:flex-wrap max-md:gap-y-0";
+
+/** The note at a row's right-hand end; on a phone it wraps, since one long reference is wider than the screen. */
+const ROW_NOTE =
+  "ml-auto shrink-0 pl-3 text-xs whitespace-nowrap text-muted-foreground max-md:min-w-0 max-md:shrink max-md:pl-0 max-md:break-words max-md:whitespace-normal";
+
+/** A row's title: one line and its hover text, or on a phone two full-width lines that a tap opens. */
+function RowTitle({ title, className, children = title }: { title: string; className?: string; children?: React.ReactNode }) {
+  return (
+    <CutText
+      data-row-title=""
+      cut="max-md:line-clamp-2"
+      title={title}
+      className={cn("truncate max-md:order-last max-md:basis-full max-md:leading-5 max-md:break-words max-md:whitespace-normal", className)}
+    >
+      {children}
+    </CutText>
+  );
+}
 
 /**
  * A stuck ticket's chip. A migration block is a different colour and says what
@@ -163,7 +184,12 @@ function PullChip({ pull, repoUrl }: { pull: PullStatusView; repoUrl: string | n
   }
   return (
     <Tip content={title}>
-      <PanelLink href={`${repoUrl}/pull/${pull.pr}`} tab={{ kind: "pull", number: pull.pr }} className={cn(className, "hover:brightness-125")}>
+      <PanelLink
+        href={`${repoUrl}/pull/${pull.pr}`}
+        tab={{ kind: "pull", number: pull.pr }}
+        data-chip=""
+        className={cn(className, "hover:brightness-125")}
+      >
         {body}
       </PanelLink>
     </Tip>
@@ -331,7 +357,7 @@ function Section({
   return (
     <Collapsible id={id} open={shown} onOpenChange={setShown} className="group scroll-mt-4 rounded-xl border">
       <CollapsibleTrigger className="flex w-full cursor-pointer items-baseline gap-3 px-4 py-3 text-left select-none">
-        <span className="text-sm font-medium">{title}</span>
+        <span className="text-sm font-medium max-md:shrink-0">{title}</span>
         <span className="text-xs tabular-nums text-muted-foreground">{count}</span>
         <span className="text-xs text-muted-foreground">{detail}</span>
         <span className="ml-auto text-xs text-muted-foreground group-data-[state=open]:hidden">show</span>
@@ -384,13 +410,11 @@ function Ready({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }
             </p>
           )}
           {group.tickets.map((ticket) => (
-            <p key={ticket.number} className={cn("flex items-baseline gap-2 text-sm", group.spec && "pl-4")}>
+            <p key={ticket.number} className={cn("flex items-baseline gap-2 text-sm", PHONE_ROW, group.spec && "pl-4")}>
               <span className="font-mono text-xs text-status-good">
                 <IssueLink repoUrl={repoUrl} issue={ticket.number} />
               </span>
-              <span className="truncate" title={ticket.title}>
-                {ticket.title}
-              </span>
+              <RowTitle title={ticket.title} />
               {ticket.frees > 0 && (
                 <span className="text-xs whitespace-nowrap text-muted-foreground">frees {ticket.frees}</span>
               )}
@@ -423,8 +447,10 @@ function InFlight({ view, repoUrl }: { view: FrontierView; repoUrl: string | nul
     );
   }
   return (
-    <Table>
-      <TableHeader>
+    // Five columns leave a phone's title no width, so there each row stacks:
+    // the cells wrap on the first lines and the title goes below them.
+    <Table className="max-md:block">
+      <TableHeader className="max-md:sr-only">
         <TableRow className="hover:bg-transparent">
           <TableHead className="w-20">Issue</TableHead>
           <TableHead className="w-24">Loop</TableHead>
@@ -433,26 +459,30 @@ function InFlight({ view, repoUrl }: { view: FrontierView; repoUrl: string | nul
           <TableHead className="w-full">Title</TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody>
+      <TableBody className="max-md:block">
         {view.inFlight.map((ticket) => (
-          <TableRow key={ticket.number}>
-            <TableCell className="font-mono text-xs">
+          <TableRow
+            key={ticket.number}
+            className="max-md:flex max-md:flex-wrap max-md:items-baseline max-md:gap-x-3 max-md:px-4 max-md:py-2"
+          >
+            <TableCell className="font-mono text-xs max-md:p-0">
               <span className="inline-flex items-center gap-1.5">
                 <InFlightMark ticket={ticket.number} />
                 <IssueLink repoUrl={repoUrl} issue={ticket.number} />
               </span>
             </TableCell>
-            <TableCell>{ticket.loop ?? <span className="text-muted-foreground">—</span>}</TableCell>
-            <TableCell className="text-xs whitespace-nowrap text-muted-foreground">
+            <TableCell className="max-md:p-0">{ticket.loop ?? <span className="text-muted-foreground">—</span>}</TableCell>
+            <TableCell className="text-xs whitespace-nowrap text-muted-foreground max-md:p-0">
               {ticket.claim}
               {!ticket.queued && " · off queue"}
             </TableCell>
-            <TableCell>
+            <TableCell className="max-md:p-0">
               <TicketPull ticket={ticket.number} repoUrl={repoUrl} />
             </TableCell>
-            <TableCell className="max-w-0" title={ticket.title}>
-              <span className="flex items-baseline gap-2">
-                <span className="truncate">{ticket.title}</span>
+            {/* No boxes of their own on a phone, so the chip joins the first line and the title fills its own. */}
+            <TableCell className="max-w-0 max-md:contents" title={ticket.title}>
+              <span className="flex items-baseline gap-2 max-md:contents">
+                <RowTitle title={ticket.title} />
                 {dropped.has(ticket.number) && <DroppedChip references={dropped.get(ticket.number)!} />}
               </span>
             </TableCell>
@@ -492,18 +522,16 @@ function TicketRows({
       {rows.map((ticket) => (
         <li
           key={ticket.number}
-          className={cn("flex items-baseline gap-2 px-4 py-2 text-sm", tone === "bad" && "bg-status-bad/[0.06]")}
+          className={cn("flex items-baseline gap-2 px-4 py-2 text-sm", PHONE_ROW, tone === "bad" && "bg-status-bad/[0.06]")}
         >
           <span className={cn("font-mono text-xs", tone === "bad" ? "font-bold text-status-bad" : "text-status-warn")}>
             <IssueLink repoUrl={repoUrl} issue={ticket.number} />
           </span>
-          <span className="truncate" title={ticket.title}>
-            {ticket.title}
-          </span>
+          <RowTitle title={ticket.title} />
           {dropped.has(ticket.number) && <DroppedChip references={dropped.get(ticket.number)!} />}
-          <span className="ml-auto inline-flex items-baseline gap-2">
+          <span className="ml-auto inline-flex items-baseline gap-2 max-md:min-w-0 max-md:flex-wrap max-md:justify-end max-md:gap-y-0">
             <TicketPull ticket={ticket.number} repoUrl={repoUrl} />
-            <span className="text-xs whitespace-nowrap text-muted-foreground">{note(ticket)}</span>
+            <span className="text-xs whitespace-nowrap text-muted-foreground max-md:min-w-0 max-md:break-words max-md:whitespace-normal">{note(ticket)}</span>
           </span>
         </li>
       ))}
@@ -583,13 +611,11 @@ function Stuck({
     <ul className="divide-y">
       {reasons.map((reason) => (
         <li key={reason.number} className="space-y-0.5 px-4 py-2 text-sm">
-          <p className="flex items-baseline gap-2">
+          <p className={cn("flex items-baseline gap-2", PHONE_ROW)}>
             <span className={cn("font-mono text-xs", NUMBER_TONE[tone])}>
               <IssueLink repoUrl={repoUrl} issue={reason.number} />
             </span>
-            <span className="truncate" title={reason.title}>
-              {reason.title}
-            </span>
+            <RowTitle title={reason.title} />
             {forPerson(reason, nowMs) && (
               <Tip content="A person has to act on this one; it is listed under For you too.">
                 <span className="shrink-0 rounded border border-foreground/40 bg-foreground/10 px-1 font-mono text-[10px] text-foreground">
@@ -756,7 +782,8 @@ function MergingMark({ ticket }: { ticket: number }) {
  * The tree guides, as borders rather than box characters: a glyph is shorter
  * than its line box, so `│` printed row after row leaves gaps. A border on a
  * column that stretches to the row's full height joins seamlessly with the
- * row above and below.
+ * row above and below. A phone's row is as tall as its title, so there the
+ * elbow points at the first line, where the number is, not at the middle.
  */
 function Guides({ guides, last, held }: { guides: boolean[]; last: boolean; held: boolean }) {
   const line = "border-muted-foreground/40";
@@ -769,8 +796,8 @@ function Guides({ guides, last, held }: { guides: boolean[]; last: boolean; held
         <span key={index} className={cn("block w-4", open && `border-l ${line}`)} />
       ))}
       <span className="relative block w-4">
-        <span className={cn("absolute top-0 left-0 block border-l", line, edge, last ? "h-1/2" : "h-full")} />
-        <span className={cn("absolute top-1/2 left-0 block w-3 border-t", line, edge)} />
+        <span className={cn("absolute top-0 left-0 block border-l", line, edge, last ? "h-1/2 max-md:h-4" : "h-full")} />
+        <span className={cn("absolute top-1/2 left-0 block w-3 border-t max-md:top-4", line, edge)} />
       </span>
     </span>
   );
@@ -839,7 +866,7 @@ function BlockerLink({ issue, repoUrl }: { issue: number; repoUrl: string | null
   if (href === null) {
     return (
       <Tip content={title}>
-        <button type="button" onClick={() => showIssue(issue)} className={look}>
+        <button type="button" onClick={() => showIssue(issue)} className={cn(look, "max-md:min-h-8")}>
           {ref}
         </button>
       </Tip>
@@ -947,7 +974,7 @@ function TreeRow({
         )}
       >
         <Guides guides={guides} last={last} held={node.held} />
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+        <span className={cn("flex min-w-0 flex-1 items-baseline gap-1.5 max-md:pb-1.5", PHONE_ROW)}>
           {/* An in-flight mark carries its own, longer tooltip. */}
           <Tip
             content={
@@ -987,9 +1014,7 @@ function TreeRow({
           <span className="shrink-0 font-mono text-xs text-muted-foreground">
             <IssueLink repoUrl={repoUrl} issue={node.number} />
           </span>
-          <span className="truncate" title={node.title}>
-            {node.title}
-          </span>
+          <RowTitle title={node.title} />
           {node.stuck && (
             <Tip content={stuckTip(reasons.get(node.number), nowMs)}>
               <span className={cn("shrink-0 rounded border px-1 font-mono text-[10px]", stuckTint(reasons.get(node.number), nowMs))}>
@@ -1001,7 +1026,7 @@ function TreeRow({
           {dropped.has(node.number) && <DroppedChip references={dropped.get(node.number)!} />}
           {pull && node.state !== "done" && <PullChip pull={pull} repoUrl={repoUrl} />}
           {(blocked || notes.length > 0) && (
-            <span className="ml-auto shrink-0 pl-3 text-xs whitespace-nowrap text-muted-foreground">
+            <span className={ROW_NOTE}>
               {blocked && (
                 <span className="font-medium text-status-bad">
                   blocked <AllBlockers numbers={node.otherBlockers} foreign={foreignHolding} repoUrl={repoUrl} />
@@ -1061,15 +1086,15 @@ function TreeGroupView({
   if (group.complete) notes.push(group.specStillOpen ? "complete, spec still open" : "complete");
   return (
     <li className="py-1.5">
-      <p data-issue={group.spec?.number} tabIndex={-1} className="flex items-baseline gap-x-2 px-3 text-[13px] leading-5">
+      <p data-issue={group.spec?.number} tabIndex={-1} className={cn("flex items-baseline gap-x-2 px-3 text-[13px] leading-5", PHONE_ROW)}>
         {group.spec && (
           <span className="shrink-0 font-mono text-xs text-muted-foreground">
             <IssueLink repoUrl={repoUrl} issue={group.spec.number} />
           </span>
         )}
-        <span className={cn("truncate font-medium", group.complete && "text-muted-foreground")} title={heading}>
+        <RowTitle title={heading} className={cn("font-medium", group.complete && "text-muted-foreground")}>
           {group.spec ? heading : "Standalone"}
-        </span>
+        </RowTitle>
         {group.spec?.stuck && (
           <Tip content={stuckTip(reasons.get(group.spec.number), nowMs)}>
             <span
@@ -1083,7 +1108,7 @@ function TreeGroupView({
           <DroppedChip references={dropped.get(group.spec.number)!} />
         )}
         {(notes.length > 0 || blockers.length > 0) && (
-          <span className="ml-auto shrink-0 pl-3 text-xs whitespace-nowrap text-muted-foreground">
+          <span className={ROW_NOTE}>
             {notes.join(" · ")}
             {notes.length > 0 && blockers.length > 0 && " · "}
             {blockers.length > 0 && <Blockers numbers={blockers} repoUrl={repoUrl} />}
@@ -1217,7 +1242,7 @@ function Tree({
             No open ticket matches.{" "}
             <button
               type="button"
-              className="underline underline-offset-2 hover:text-foreground"
+              className="underline underline-offset-2 hover:text-foreground max-md:min-h-8"
               onClick={() => {
                 onShow("all");
                 onQuery("");
@@ -1240,9 +1265,9 @@ function Tree({
           ))}
           {standalone.length > 0 && (
             <li className="py-1.5">
-              <p className="flex items-baseline gap-x-2 px-3 text-[13px] leading-5">
+              <p className={cn("flex items-baseline gap-x-2 px-3 text-[13px] leading-5", PHONE_ROW)}>
                 <span className="font-medium">Standalone</span>
-                <span className="ml-auto shrink-0 pl-3 text-xs whitespace-nowrap text-muted-foreground">
+                <span className={ROW_NOTE}>
                   {standalone.length} ticket{standalone.length === 1 ? "" : "s"} with no spec
                 </span>
               </p>
@@ -1459,7 +1484,7 @@ export function Backlog({
   });
   return (
     <Clock.Provider value={clock}>
-      <section className="space-y-3">
+      <section data-thumb-links className="space-y-3">
         <BacklogIntro>
           <div className="flex items-center gap-3">
             {frontier && (
@@ -1515,16 +1540,14 @@ export function Backlog({
               >
                 <ul className="divide-y">
                   {forYou.map((row) => (
-                    <li key={row.number} className="flex items-baseline gap-2 px-4 py-2 text-sm">
+                    <li key={row.number} className={cn("flex items-baseline gap-2 px-4 py-2 text-sm", PHONE_ROW)}>
                       <span className="w-3 shrink-0 self-center">
                         <YouMark />
                       </span>
                       <span className="font-mono text-xs text-muted-foreground">
                         <IssueLink repoUrl={repoUrl} issue={row.number} />
                       </span>
-                      <span className="truncate" title={row.title}>
-                        {row.title}
-                      </span>
+                      <RowTitle title={row.title} />
                       {/* "for you" is the section's own name; only a more specific reason earns a chip. */}
                       {row.kind === "stuck" ? (
                         <span className="ml-auto shrink-0">
@@ -1606,13 +1629,11 @@ export function Backlog({
                       <p className="text-xs text-muted-foreground">Gates work but are not queued for an agent:</p>
                       <ul className="mt-1 space-y-1">
                         {view.gates.map((gate) => (
-                          <li key={gate.number} className="flex items-baseline gap-2 text-sm">
+                          <li key={gate.number} className={cn("flex items-baseline gap-2 text-sm", PHONE_ROW)}>
                             <span className="font-mono text-xs text-status-warn">
                               ⚠ <IssueLink repoUrl={repoUrl} issue={gate.number} />
                             </span>
-                            <span className="truncate" title={gate.title}>
-                              {gate.title}
-                            </span>
+                            <RowTitle title={gate.title} />
                             {droppedRefs.has(gate.number) && <DroppedChip references={droppedRefs.get(gate.number)!} />}
                           </li>
                         ))}

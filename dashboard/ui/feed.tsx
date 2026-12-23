@@ -37,7 +37,7 @@ import { AnswerLine, CommandNotice, useCommand, type Command } from "./command";
 import type { CommandError } from "./command-model";
 import { readAnswer, settleResult } from "./form-draft-session";
 import { RELAY_QUEUED } from "./remote-model";
-import { IssueLink } from "./label";
+import { CutText, IssueLink } from "./label";
 import { SkeletonRows } from "./loading";
 import { FacetSelect, FilterChips, Pager, SearchBox } from "./pager";
 import { dataOf } from "./full-lists-model";
@@ -165,11 +165,11 @@ function AlertRow({
   onLoop?: (loop: string) => void;
 }) {
   return (
-    <li className="space-y-1.5 py-3 first:pt-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+    <li data-thumb-links className="space-y-1.5 py-3 first:pt-0 last:pb-0 max-md:space-y-1 max-md:py-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm max-md:relative max-md:gap-y-0 max-md:pl-4">
         <span
           aria-label={alert.read ? "read" : "unread"}
-          className={cn("size-2 shrink-0 rounded-full", alert.read ? "bg-transparent" : "bg-status-info")}
+          className={cn("size-2 shrink-0 rounded-full max-md:absolute max-md:top-3 max-md:left-0", alert.read ? "bg-transparent" : "bg-status-info")}
         />
         <Badge variant="outline" className={cn("font-mono text-[11px]", TONE_TINT[alert.priority === "high" ? "warn" : "neutral"])}>
           {alert.kind}
@@ -178,21 +178,35 @@ function AlertRow({
           <Button
             type="button"
             variant="link"
-            className="h-auto border-0 p-0 text-sm font-medium tracking-normal text-current no-underline normal-case hover:underline"
+            className="h-auto border-0 p-0 text-sm font-medium tracking-normal text-current no-underline normal-case hover:underline max-md:h-8"
             onClick={() => onLoop(alert.loop)}
           >
             {alert.loop}
           </Button>
         )}
-        <span className={cn("min-w-0 flex-1 break-words", alert.read ? "text-muted-foreground" : "font-medium")}>{alert.subject}</span>
-        <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+        {/* On a phone the subject takes its own line, under what it is about and from when. */}
+        <span
+          data-alert-subject
+          className={cn(
+            "min-w-0 flex-1 break-words max-md:order-last max-md:basis-full",
+            alert.read ? "text-muted-foreground" : "font-medium",
+          )}
+        >
+          {alert.subject}
+        </span>
+        <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground max-md:contents">
           {alert.ticket !== null && <IssueLink repoUrl={repoUrl} issue={alert.ticket} />}
           <span>{alert.iteration === null ? "no iteration" : `iteration ${alert.iteration}`}</span>
           <When iso={alert.at} />
         </span>
       </div>
       {alert.body !== "" && alert.body !== alert.subject && (
-        <p className="line-clamp-3 pl-4 text-xs break-words whitespace-pre-wrap text-muted-foreground">{alert.body}</p>
+        <CutText
+          cut="max-md:line-clamp-3"
+          className="block pl-4 text-xs break-words whitespace-pre-wrap text-muted-foreground md:line-clamp-3"
+        >
+          {alert.body}
+        </CutText>
       )}
       <div className="flex flex-wrap gap-1.5 pl-4">
         {alert.unsent !== null ? (
@@ -272,7 +286,7 @@ function AlertList({
           {view.narrowed && (
             <button
               type="button"
-              className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline max-md:min-h-8"
               onClick={() => change(NO_ALERT_FILTER)}
             >
               Clear filters

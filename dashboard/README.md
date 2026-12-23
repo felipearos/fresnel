@@ -3892,7 +3892,11 @@ not depend on the host's.
 queries for phones (`ui/phone-css.test.ts`), so it cannot change a desktop. The
 page asks for `viewport-fit=cover`, so whatever touches an edge of the screen
 must keep clear of the notch there: a new header takes `data-frame-header`, a
-note fixed in the corner `data-corner-note`.
+note fixed in the corner `data-corner-note`. A page whose ticket and pull
+request numbers stand alone in rows takes `data-thumb-links`, which makes each
+32 px high (#865). A page's own phone layout is `max-md:` classes beside its
+markup, and a text cut short there is a `CutText` (`ui/label.tsx`), which a tap
+opens.
 
 It also holds what the report pages share (Usage, Learnings, Evals, Ownership,
 Reconciliation and Labels: `REPORT_PAGES` in `ui/app.tsx`, marked
