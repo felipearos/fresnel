@@ -15,6 +15,7 @@ import {
   claimLease,
   currentLeaseOf,
   leaseBlocksClaim,
+  leaseRepo,
   leaseStatus,
   readLeaseStore,
   releaseLease,
@@ -164,7 +165,7 @@ export function takeAdoptedLease(path: string, input: AdoptInput): AdoptResult {
       if (current !== null && current.issue !== issue) {
         return { ok: false, why: `${identity.loop} already holds the adopted lease on #${current.issue}` };
       }
-      const claimed = claimLease(store, { issue, run: identity.run, loop: identity.loop, pid: identity.pid, worktree, branch, nowMs });
+      const claimed = claimLease(store, { issue, run: identity.run, loop: identity.loop, pid: identity.pid, worktree, branch, repo: leaseRepo(worktree), nowMs });
       if (claimed.outcome === "held") {
         return { ok: false, why: `#${issue} is held by ${claimed.lease.loop} (${claimed.status})`, heldBy: claimed.lease.loop };
       }

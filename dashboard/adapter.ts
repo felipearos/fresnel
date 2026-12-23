@@ -27,7 +27,7 @@
  * decided there once rather than at each call site.
  */
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { readStanding } from "./check-reading";
 import { readCiHealth, readMedicWaits, type MedicWaitEntry } from "./ci-health";
@@ -1589,6 +1589,22 @@ export function commonGitDir(worktree: string): string | null {
   }
 }
 
+/**
+ * Where a project's repositories keep what they share, claims above all, given
+ * one's own git common directory: the home repository's, which the clone's
+ * marker names (#917). A copy of the harness's rule, as the dashboard imports
+ * none of its code; `contract-parity.test.ts` holds the two together.
+ */
+export function sharedStateDir(gitDir: string): string {
+  try {
+    const marker: unknown = JSON.parse(readFileSync(join(gitDir, "ralph-project.json"), "utf8"));
+    if (isRecord(marker) && marker.version === 1 && typeof marker.homeGitDir === "string" && isAbsolute(marker.homeGitDir)) return marker.homeGitDir;
+  } catch {
+    // No marker, or one that cannot be read: the clone's own.
+  }
+  return gitDir;
+}
+
 /** The GitHub repo a checkout publishes to, from its git config. */
 /** The tracker kind a `project-config --json` answer names; GitHub when it names none or is unreadable. */
 export function trackerKindOf(config: unknown): "github" | "linear" | "jira" | "local" {
@@ -2565,7 +2581,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       entriesStamp(logs, (name) => TIMELINE_EVENTS.test(name)),
       statStamp(join(logs, "runner-failures.jsonl")),
       runLeaseStamp(
-        gitDir === null ? join(worktree, ".ralph-claim-leases.json") : join(gitDir, "ralph-claim-leases.json"),
+        gitDir === null ? join(worktree, ".ralph-claim-leases.json") : join(sharedStateDir(gitDir), "ralph-claim-leases.json"),
         report.state?.run ?? null,
       ),
     ].join("|");

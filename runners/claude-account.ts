@@ -98,6 +98,7 @@ import {
   type ClaudeOnLimit,
   type ProjectConfig,
 } from "../loop/project-config";
+import { sharedStateDir } from "../projects/project-file";
 
 /** The mark a loop leaves in an account's directory when its limit rejects a turn. */
 export const LIMIT_FILE = ".ralph-limit.json";
@@ -278,7 +279,7 @@ export function parseOverride(text: string): { override: Override | null; proble
   return { override: { entries }, problem: problems.length > 0 ? problems.join("; ") : null };
 }
 
-/** Where the override lives: git's common directory, so every worktree of the repo shares it. */
+/** Where the override lives: git's common directory, so every worktree of the repo shares it, and every repository of the project. */
 export function overridePath(root: string = process.cwd()): string {
   const pinned = process.env.RALPH_CLAUDE_ACCOUNTS_OVERRIDE_FILE?.trim();
   if (pinned) return pinned;
@@ -289,7 +290,7 @@ export function overridePath(root: string = process.cwd()): string {
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 10_000,
     }).trim();
-    if (common) return join(common, OVERRIDE_FILE);
+    if (common) return join(sharedStateDir(common), OVERRIDE_FILE);
   } catch {
     // Not a git checkout: the worktree's own state directory.
   }

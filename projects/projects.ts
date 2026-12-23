@@ -3,7 +3,9 @@
  * Projects with several repositories, by command (#914). Read-only for now:
  * nothing creates one yet (#923).
  *
- *   bun projects/projects.ts show     the project of the checkout it is run in, as JSON
+ *   bun projects/projects.ts show        the project of the checkout it is run in, as JSON
+ *   bun projects/projects.ts state-dir   the directory its repositories share state in
+ *                                        (claims, sleep), for the scripts that are not TypeScript
  *
  * Exit 0 with the answer, 1 when the checkout belongs to a project that cannot
  * be read (the reason on stderr), 2 on a usage error.
@@ -11,7 +13,7 @@
 import { projectRoot } from "../loop/paths";
 import { projectProblem } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
-import { membershipOf } from "./project-file";
+import { gitCommonDir, membershipOf, sharedStateDir } from "./project-file";
 
 function show(root: string): number {
   const problem = projectProblem(root);
@@ -28,12 +30,25 @@ function show(root: string): number {
   return 0;
 }
 
+function stateDir(root: string): number {
+  const common = gitCommonDir(root);
+  if (common === null) {
+    console.error(`projects: ${root} is not a git checkout`);
+    return 1;
+  }
+  console.log(sharedStateDir(common));
+  return 0;
+}
+
+const COMMANDS: Record<string, (root: string) => number> = { show, "state-dir": stateDir };
+
 if (import.meta.main) {
   const argv = process.argv.slice(2);
-  if (argv.length === 1 && argv[0] === "show") {
-    process.exitCode = show(projectRoot());
-  } else {
-    console.error("usage: bun projects/projects.ts show");
+  const command = argv.length === 1 ? COMMANDS[argv[0]!] : undefined;
+  if (command === undefined) {
+    console.error("usage: bun projects/projects.ts show | state-dir");
     process.exitCode = 2;
+  } else {
+    process.exitCode = command(projectRoot());
   }
 }

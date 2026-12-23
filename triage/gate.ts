@@ -30,7 +30,7 @@
  */
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 
-import { commonStatePath } from "../claims/claim-lease";
+import { projectStatePath } from "../claims/claim-lease";
 import { jiraClient, parseJiraToken, type JiraClient } from "../clerk/jira";
 import { writeInboxCommand } from "../loop/control-inbox";
 import { runFrontierGate } from "../frontier/frontier-gate";
@@ -305,12 +305,12 @@ export async function splitSpecGatePass(deps: SplitSpecGateDeps): Promise<void> 
 /** The real I/O for the split-spec pass. The tracker is built inside `run`, so a not-due poll builds nothing. */
 function wireSplitSpecs(root: string, config: ProjectConfig, env: NodeJS.ProcessEnv): SplitSpecGateDeps {
   const stateRoot = env.RALPH_STATE_ROOT ?? root;
-  const lastRun = commonStatePath(SPLIT_SPECS_LAST_RUN, stateRoot);
+  const lastRun = projectStatePath(SPLIT_SPECS_LAST_RUN, stateRoot);
   const log = (line: string): void => console.log(line);
   return {
     due: () => splitSpecsDue(lastRun),
     markRun: () => markSplitSpecsRun(lastRun),
-    lock: () => acquireHandoffLock(commonStatePath(SPLIT_SPECS_LOCK, stateRoot)),
+    lock: () => acquireHandoffLock(projectStatePath(SPLIT_SPECS_LOCK, stateRoot)),
     run: async () => {
       let tracker: Tracker;
       try {
@@ -370,12 +370,12 @@ export function wireRequeueBlocked(
   const triager = env.RALPH_LOOP_NAME?.trim() ?? "";
   if (triager === "") return null;
   const stateRoot = env.RALPH_STATE_ROOT ?? root;
-  const lastRun = commonStatePath(requeueBlockedLastRun(triager), stateRoot);
+  const lastRun = projectStatePath(requeueBlockedLastRun(triager), stateRoot);
   return {
     name: "re-queue",
     due: () => splitSpecsDue(lastRun, Date.now, REQUEUE_BLOCKED_INTERVAL_MS),
     markRun: () => markSplitSpecsRun(lastRun),
-    lock: () => acquireHandoffLock(commonStatePath(requeueBlockedLock(triager), stateRoot)),
+    lock: () => acquireHandoffLock(projectStatePath(requeueBlockedLock(triager), stateRoot)),
     run: async () => {
       let tracker: Tracker;
       try {
@@ -459,7 +459,7 @@ function wire(root: string, config: ProjectConfig, rules: TriageJira, env: NodeJ
         priority: "high",
         ticket: null,
       }),
-    lock: () => acquireHandoffLock(commonStatePath(HANDOFF_LOCK, env.RALPH_STATE_ROOT ?? root)),
+    lock: () => acquireHandoffLock(projectStatePath(HANDOFF_LOCK, env.RALPH_STATE_ROOT ?? root)),
     sleep: realSleep,
     spacingMs: writeSpacingMs(env),
   };

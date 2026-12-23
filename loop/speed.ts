@@ -29,6 +29,8 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { sharedStateDir } from "../projects/project-file";
+
 export const SPEED_KINDS = [
   "claimed",
   "iteration-start",
@@ -62,7 +64,7 @@ type Env = Record<string, string | undefined>;
 
 export const EXIT = { ok: 0, failed: 1, usage: 2 } as const;
 
-/** The ledger directory: RALPH_SPEED_DIR, else the git common dir so every worktree of a project shares it. Throws outside a git repository. */
+/** The ledger directory: RALPH_SPEED_DIR, else the git common dir so every worktree of a project shares it, the home repository's in a project with several. Throws outside a git repository. */
 export function speedDir(env: Env = process.env, cwd = process.cwd()): string {
   if (env.RALPH_SPEED_DIR) return resolve(cwd, env.RALPH_SPEED_DIR);
   const out = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
@@ -75,7 +77,7 @@ export function speedDir(env: Env = process.env, cwd = process.cwd()): string {
   // No fallback inside the checkout: an untracked directory there could be
   // committed into a PR, or read as a dirty worktree. The caller reports it.
   if (!common) throw new Error(`${resolve(cwd)} is not inside a git repository`);
-  return join(common, "ralph", "speed");
+  return join(sharedStateDir(common), "ralph", "speed");
 }
 
 export function speedPath(loop: string, env: Env = process.env, cwd = process.cwd()): string {

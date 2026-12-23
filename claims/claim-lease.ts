@@ -3,7 +3,8 @@
  *
  * The file lives in Git's common directory, rather than in a worktree.  It is
  * therefore shared by linked worktrees and remains available when the
- * checkout that made a claim is removed.
+ * checkout that made a claim is removed. The repositories of one project share
+ * the home repository's (`projectStatePath`, #917).
  *
  * Subcommands:
  *   status [--json]          print the store and change nothing
@@ -23,6 +24,7 @@ import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { wasRunningAt } from "../loop/process-start";
+import { membershipOf, sharedStateDir } from "../projects/project-file";
 import { renewRoleLeaseStore } from "../roles/role-leases";
 
 export const LEASE_VERSION = 1 as const;
@@ -77,6 +79,10 @@ export interface ClaimLease {
   /** The issue the claiming unit is named by (a routing batch's first ticket).
    *  Absent on a lease claimed alone, and on every lease written before units. */
   unit?: number;
+  /** The key of the repository it was claimed in, for a project with several
+   *  (#917). Absent, it is the home repository's: so is every lease of a
+   *  project of one, and every lease from before that project had a second. */
+  repo?: string;
 }
 
 export interface LeaseStore {
@@ -144,22 +150,38 @@ export function leaseBlocksClaim(lease: ClaimLease, clock: LeaseClock): boolean 
 }
 
 export function leasePathFromGit(gitDir = process.cwd()): string {
-  return commonStatePath("ralph-claim-leases.json", gitDir);
+  return projectStatePath("ralph-claim-leases.json", gitDir);
+}
+
+function commonDirOf(gitDir: string): string | null {
+  try {
+    return execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: gitDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+    }).trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * `name` in git's common directory, which every worktree of the checkout
  * shares, so the loops on one host see one file; outside a git checkout,
- * `.<name>` in `gitDir` itself.
+ * `.<name>` in `gitDir` itself. For what belongs to one repository: its parks,
+ * its pull requests. What a whole project shares is `projectStatePath`.
  */
 export function commonStatePath(name: string, gitDir = process.cwd()): string {
-  try {
-    const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      cwd: gitDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    if (common) return join(common, name);
-  } catch {}
-  return join(resolve(gitDir), `.${name}`);
+  const common = commonDirOf(gitDir);
+  return common === null ? join(resolve(gitDir), `.${name}`) : join(common, name);
+}
+
+/**
+ * `commonStatePath` for what every repository of a project shares (#917): its
+ * claims and its sleep. The same file, unless the checkout is a project's
+ * second or later repository; then it is the home repository's.
+ */
+export function projectStatePath(name: string, gitDir = process.cwd()): string {
+  const common = commonDirOf(gitDir);
+  return common === null ? join(resolve(gitDir), `.${name}`) : join(sharedStateDir(common), name);
 }
 
 export function readLeaseStore(path: string): LeaseStore {
@@ -346,6 +368,14 @@ export interface LeaseClaimInput {
   leaseMs?: number;
   /** The issue the unit this claim belongs to is named by; see `ClaimLease.unit`. */
   unit?: number;
+  /** See `ClaimLease.repo`; `leaseRepo(worktree)` answers it. */
+  repo?: string;
+}
+
+/** The `repo` of a claim made in `worktree`: its repository's key, or undefined in a project of one. */
+export function leaseRepo(worktree: string): string | undefined {
+  const membership = membershipOf(worktree);
+  return membership.kind === "member" ? membership.repo.key : undefined;
 }
 
 export type ClaimLeaseResult =
@@ -395,6 +425,7 @@ export function claimLease(store: LeaseStore, input: LeaseClaimInput): ClaimLeas
     ],
     reconnects: existing?.reconnects ?? [],
     ...(input.unit !== undefined ? { unit: input.unit } : {}),
+    ...(input.repo !== undefined ? { repo: input.repo } : {}),
   };
   store.leases[key] = lease;
   // A run works one unit at a time, so claiming the next one ends every other

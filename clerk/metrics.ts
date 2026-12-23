@@ -21,6 +21,8 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+import { sharedStateDir } from "../projects/project-file";
+
 /** The canvas's time zone (`clerk/canvas.ts`): a week here is the week the team sees. */
 export const METRICS_TIME_ZONE = "America/Santiago";
 
@@ -190,7 +192,7 @@ export function clerkMetricsPath(loop: string, cwd = process.cwd()): string {
     timeout: 10_000,
   });
   const common = out.status === 0 ? out.stdout.trim() : "";
-  return common ? join(common, clerkMetricsRelativePath(loop)) : join(resolve(cwd), ".ralph-clerk", `${loop}.metrics.jsonl`);
+  return common ? join(sharedStateDir(common), clerkMetricsRelativePath(loop)) : join(resolve(cwd), ".ralph-clerk", `${loop}.metrics.jsonl`);
 }
 
 /** Append one event. Never throws: false means the line was lost, and the caller carries on. */
