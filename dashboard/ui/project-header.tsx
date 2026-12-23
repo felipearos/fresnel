@@ -39,7 +39,7 @@ function SwitcherItem({ tile, go }: { tile: RailTile; go: (path: string) => void
   return (
     <DropdownMenuItem onSelect={() => go(tile.href)} className={cn("flex items-center gap-2", tile.active && "bg-accent/60")}>
       <Mark tile={tile} />
-      <span className="truncate">{tile.id}</span>
+      <span className="truncate">{tile.name}</span>
       <span className="ml-auto flex items-center">
         {tile.asleep !== null ? (
           <Moon className="size-3 text-status-info" />
@@ -68,16 +68,17 @@ export function ProjectCrumb({
 }) {
   const tiles = [...rail.live, ...rail.dormant];
   const own = tiles.find((tile) => tile.id === project);
+  const name = own?.name ?? project;
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-sm">
       <DropdownMenu>
         <DropdownMenuTrigger
           className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          aria-label={`Project ${project}, switch project`}
+          aria-label={`Project ${name}, switch project`}
         >
           {own && <Mark tile={own} />}
-          <span className="max-w-56 min-w-[6ch] truncate font-medium" title={project}>
-            {project}
+          <span className="max-w-56 min-w-[6ch] truncate font-medium" title={name}>
+            {name}
           </span>
           <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
         </DropdownMenuTrigger>

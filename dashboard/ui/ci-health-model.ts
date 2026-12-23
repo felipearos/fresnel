@@ -65,12 +65,15 @@ export interface CiHealthPanelView {
  * with no doctor has nobody measuring CI, and a panel of zeroes beside a green
  * main would read as healthy CI rather than as a question nobody is asking.
  *
+ * `repo` asks for another repository of the project, by its key (`awayPanel`).
+ *
  * A project that DOES staff one and has no store on disk gets the empty panel.
  * That is the acceptance criterion, and `dashboard/ci-health-fold.ts` already folds
  * a missing, truncated or wrong-version store to an empty view, so the whole
  * of the work here is not second-guessing it.
  */
-export function ciHealthPanel(data: Dashboard): CiHealthPanelView | null {
+export function ciHealthPanel(data: Dashboard, repo?: string): CiHealthPanelView | null {
+  if (repo !== undefined) return awayPanel(data, repo);
   const rows = doctors(data.loops);
   if (rows.length === 0) return null;
   const read = data.ciHealth ?? null;
@@ -81,6 +84,20 @@ export function ciHealthPanel(data: Dashboard): CiHealthPanelView | null {
     readAt: read?.readAt ?? null,
     doctors: rows.map((entry) => ({ loop: entry.loop, case: entry.case })),
   };
+}
+
+/**
+ * Another repository of the project (#925), by its key. The loops on this page
+ * are the home repository's, so who its doctors are is not known here; whether
+ * it has one shows in its store, which only a doctor writes. A store with no
+ * verdict on its base branch and no case is one no doctor has scanned for.
+ */
+function awayPanel(data: Dashboard, repo: string): CiHealthPanelView | null {
+  const read = data.ciHealthOf?.find((entry) => entry.repo === repo)?.read;
+  if (read === undefined) return null;
+  const { view, problem, readAt } = read;
+  if (view !== null && view.main.state === "unknown" && view.cases.length + view.incidents.length + view.parked.length === 0) return null;
+  return { health: view, problem, readAt, doctors: [] };
 }
 
 /* ----------------------------------------------- the 14-day trend (#163) */

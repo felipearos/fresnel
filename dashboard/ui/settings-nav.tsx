@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import type { ProjectView } from "../contracts";
+import { projectName } from "./project-model";
 import { projectHue, projectMarks } from "./project-rail-model";
 import { FACTORY_SECTIONS, PROJECT_SECTIONS, type FactorySectionId, type ProjectSectionId } from "./settings-sections";
 import { Tip } from "./tip";
@@ -107,7 +108,7 @@ export function SettingsNav({
             <SidebarMenuButton asChild className="text-muted-foreground">
               <RouterLink to="/p/$project/" params={{ project }} onClick={closeOnPick}>
                 <ArrowLeft />
-                <span>Back to {project}</span>
+                <span>Back to {projectName(projects, project)}</span>
               </RouterLink>
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -158,7 +159,7 @@ export function SettingsNav({
                       >
                         {marks.get(id) ?? id.slice(0, 2).toUpperCase()}
                       </span>
-                      <span className="truncate">{id}</span>
+                      <span className="truncate">{projectName(projects, id)}</span>
                       <ChevronRight className={cn("ml-auto text-muted-foreground transition-transform", expanded && "rotate-90")} />
                     </SidebarMenuButton>
                     {expanded && (

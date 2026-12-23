@@ -266,7 +266,8 @@ further lines and shifts the paragraphs after it down.
 
 Why it is built this way: [ADR 0003](adr/0003-a-project-file-groups-repositories.md).
 For now the tickets of such a project must be in Linear or Jira; GitHub issues
-come with #924. The dashboard does not create one yet (#926): use the CLI below.
+come with #924. The dashboard shows one as a single project, with each ticket's
+repository on its row (#925), but does not create one yet (#926): use the CLI below.
 
 A project may hold several repositories, worked by one crew from one tracker.
 Two files on the host say so, and a checkout with neither is a project of its

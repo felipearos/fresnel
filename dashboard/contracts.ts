@@ -595,6 +595,8 @@ export interface RuntimeSnapshot {
    * the project shares one. Optional for the same reason as `claims`.
    */
   ciHealth?: CiHealthRead;
+  /** In a project of several repositories, the CI health of each but the home one, which is `ciHealth` (#925). */
+  ciHealthOf?: RepositoryCiHealth[];
   /**
    * The open learnings for this project and for the harness. Per PROJECT, and
    * read out of the HARNESS repository's `origin/main` — that is where every
@@ -870,6 +872,8 @@ export interface TriageActivityView {
 export interface FrontierTicket {
   number: number;
   title: string;
+  /** The key of the repository that builds it, in a project of several; absent in a project of one, and when no label says. */
+  repo?: string;
 }
 
 /** One READY NOW staffing group: the spec it belongs to and the ticket it offers. */
@@ -912,6 +916,8 @@ export interface FrontierTreeNode {
   frees: number;
   /** Why it waits on the operator; null for agent work. */
   human: HumanReason | null;
+  /** As `FrontierTicket.repo`. */
+  repo?: string;
   children: FrontierTreeNode[];
 }
 
@@ -1057,6 +1063,27 @@ export interface FrontierRead {
    * pipeline then draws no iteration count.
    */
   trails?: TicketTrailView[] | null;
+  /**
+   * The project's repositories, home first (#925): `view`, `prs` and `pulls`
+   * are then all of theirs together, and `readAt` is the oldest of their reads.
+   * Absent in a project of one.
+   */
+  repos?: RepositoryView[];
+}
+
+/** One of a project's repositories, and how its part of the backlog was read. */
+export interface RepositoryView {
+  key: string;
+  /** Its `owner/name`. */
+  slug: string;
+  /** The repository the project started from. An address or a link that names no repository means this one. */
+  home: boolean;
+  /** Its page on GitHub, or null when its clone names no GitHub address. */
+  url: string | null;
+  /** Why its latest read failed, or null. */
+  problem: string | null;
+  /** Its earlier read is still shown, from this time; null when it is fresh, or when nothing of it could be read. */
+  staleSince: string | null;
 }
 
 /** One iteration a loop ran on a ticket, as the speed ledger records it. */
@@ -1110,6 +1137,8 @@ export type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
 /** One open pull request, as the side panel lists it. */
 export interface PullRowView {
   number: number;
+  /** The key of the repository it is in; absent for the project's home one, and in a project of one. */
+  repo?: string;
   title: string;
   state: PullState;
   draft: boolean;
@@ -1356,6 +1385,8 @@ export type PullState = (typeof PULL_STATES)[number];
 export interface PullStatusView {
   issue: number;
   pr: number;
+  /** As `PullRowView.repo`: absent for the home repository's. */
+  repo?: string;
   state: PullState;
   draft: boolean;
   /** When a merged PR landed; null for an open one, or when GitHub did not say. */
@@ -1487,6 +1518,8 @@ export interface Dashboard {
   frontier: FrontierRead | null;
   /** The project's CI health, or null when no adapter supplied it. */
   ciHealth: CiHealthRead | null;
+  /** As `RuntimeSnapshot.ciHealthOf`; absent in a project of one repository. */
+  ciHealthOf?: RepositoryCiHealth[];
   /** The open learnings, or null when no adapter supplied them. */
   learnings: LearningsRead | null;
   /** What the verifier is following, or null when the roster names no verifier or no adapter supplied it. */
@@ -1550,7 +1583,7 @@ export interface FrontierOverviewRead extends Omit<FrontierRead, "prs" | "pulls"
  * (each read by its own view from `GET /api/dashboard`), with capped loops and
  * a tree-less frontier.
  */
-export interface DashboardOverview extends Omit<Dashboard, "learnings" | "ciHealth" | "loops" | "frontier"> {
+export interface DashboardOverview extends Omit<Dashboard, "learnings" | "ciHealth" | "ciHealthOf" | "loops" | "frontier"> {
   loops: OverviewLoop[];
   frontier: FrontierOverviewRead | null;
 }
@@ -1977,6 +2010,12 @@ export interface CiHealthView {
    * was demonstrably working one.
    */
   held: CiCaseView[];
+}
+
+/** The CI health of one repository of several, by its key. */
+export interface RepositoryCiHealth {
+  repo: string;
+  read: CiHealthRead;
 }
 
 /**
@@ -3199,6 +3238,8 @@ export type ProjectSource = (typeof PROJECT_SOURCES)[number];
 export interface ProjectView {
   /** A short slug, unique in the registry, that names the project in URLs. */
   id: string;
+  /** The name its project file gives it (#925); absent, it goes by its id. */
+  name?: string;
   /** Absolute path of the repo's main checkout. */
   path: string;
   addedAt: string;

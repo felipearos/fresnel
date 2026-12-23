@@ -10,6 +10,7 @@ import type {
   FrontierDroppedReference,
   FrontierForeignBlocker,
   FrontierRead,
+  FrontierTicket,
   FrontierTreeGroup,
   FrontierTreeNode,
   FrontierView,
@@ -123,8 +124,77 @@ const RATE_LIMITED = /^GitHub rate limit\b/m;
  */
 export function staleNote(frontier: FrontierRead, time: (iso: string) => string): string | null {
   if (frontier.view === null || !frontier.failedAt) return null;
-  const cause = RATE_LIMITED.test(frontier.problem ?? "") ? "GitHub is rate-limiting the read" : "the latest read failed";
-  return `Stale since ${time(frontier.readAt)}: ${cause}, retrying every minute.`;
+  return `Stale since ${time(frontier.readAt)}: ${staleCause(frontier.problem)}, retrying every minute.`;
+}
+
+const staleCause = (problem: string | null): string => (RATE_LIMITED.test(problem ?? "") ? "GitHub is rate-limiting the read" : "the latest read failed");
+
+/** The same for each of a project's repositories (#925): one that did not read costs its own rows, and says so. */
+export function repositoryNotes(frontier: FrontierRead, time: (iso: string) => string): { repo: string; text: string; problem: string }[] {
+  if (frontier.view === null) return [];
+  return (frontier.repos ?? []).flatMap(({ key, problem, staleSince }) => {
+    if (problem === null) return [];
+    const text =
+      staleSince === null
+        ? `${key} could not be read, so what is ready or in flight there is missing. Retrying every minute.`
+        : `${key} is stale since ${time(staleSince)}: ${staleCause(problem)}, retrying every minute.`;
+    return [{ repo: key, text, problem }];
+  });
+}
+
+/* ----------------------------------------------------- repository filter */
+
+/** Every repository, and the tickets no label places: neither can be a repository's key. */
+export const EVERY_REPO = "*";
+export const NO_REPO = "?";
+
+/** What the repository filter offers; empty in a project of one repository, which has nothing to choose. */
+export function repoChoices(frontier: FrontierRead): string[] {
+  const keys = (frontier.repos ?? []).map((repo) => repo.key);
+  if (keys.length < 2) return [];
+  const unplaced = frontier.view?.human.some((ticket) => ticket.reason === "no-repository") ?? false;
+  return [EVERY_REPO, ...keys, ...(unplaced ? [NO_REPO] : [])];
+}
+
+/**
+ * The backlog cut to one repository's tickets. In the tree a ticket stays when
+ * one nested under it does, as in `filterTree`: a blocker in another repository
+ * is still what the match waits for. A spec stays while any of its tickets does.
+ */
+export function inRepository(view: FrontierView, choice: string): FrontierView {
+  if (choice === EVERY_REPO) return view;
+  const unplaced = new Set(view.human.filter((ticket) => ticket.reason === "no-repository").map((ticket) => ticket.number));
+  // A closed or untriaged ticket with no label is no question to anybody, so only the ones asked about are listed.
+  const kept = (ticket: FrontierTicket): boolean => (choice === NO_REPO ? unplaced.has(ticket.number) : ticket.repo === choice);
+  const prune = (nodes: readonly FrontierTreeNode[]): FrontierTreeNode[] =>
+    nodes.flatMap((node) => {
+      const children = prune(node.children);
+      return kept(node) || children.length > 0 ? [{ ...node, children }] : [];
+    });
+  const tree = view.tree.flatMap((group) => {
+    const roots = prune(group.roots);
+    if (roots.length === 0) return [];
+    const rows = (nodes: readonly FrontierTreeNode[]): number => nodes.reduce((sum, node) => sum + 1 + rows(node.children), 0);
+    return [{ ...group, roots, total: group.total - rows(group.roots) + rows(roots) }];
+  });
+  const specs = new Set(tree.flatMap((group) => (group.spec === null ? [] : [group.spec.number])));
+  return {
+    ...view,
+    ready: view.ready.flatMap((group) => {
+      const tickets = group.tickets.filter(kept);
+      return tickets.length === 0 ? [] : [{ ...group, tickets }];
+    }),
+    occupied: view.occupied.filter(kept),
+    specs: view.specs.filter((spec) => specs.has(spec.number)),
+    inFlight: view.inFlight.filter(kept),
+    blocked: view.blocked.filter(kept),
+    gates: view.gates.filter(kept),
+    stuck: view.stuck.filter(kept),
+    tree,
+    stuckReasons: view.stuckReasons.filter(kept),
+    untriaged: view.untriaged.filter(kept),
+    human: view.human.filter(kept),
+  };
 }
 
 /**
