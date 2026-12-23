@@ -21,10 +21,11 @@ import { leasePathFromGit, leaseStatus, readLeaseStore } from "../claims/claim-l
 import { withClaimLock } from "../frontier/next-tasks";
 import { currentProjectId, projectIdFor } from "../loop/project-id";
 import { findSupervisor, parseLoopState, parseWorktreeRegistry, scanSupervisors, STATE_RELATIVE_PATH, writeJsonAtomically, type SupervisorScan } from "../loop/loop-state";
-import { parseProjectConfig, projectBlockProblems, resolveTracker, type ProjectConfig } from "../loop/project-config";
+import { parseProjectConfig, projectBlockProblems, resolveTracker, rosterEntries, type LoopEntry, type ProjectConfig } from "../loop/project-config";
 import { CONFIG_RELATIVE_PATH } from "../loop/paths";
 import { addressProblem, originSlug } from "../loop/push-fence";
 import { registeredProject } from "../push/choices";
+import { DEFAULT_ROLE, type Role } from "../roles/roles";
 import { boundedGh } from "../tracker/command";
 import { createTracker } from "../tracker/index";
 import type { Tracker } from "../tracker/types";
@@ -487,6 +488,42 @@ export async function planRemove(root: string, key: string, world: StoreWorld): 
     notes.push(`${repo.path} is a project of its own again${own}: add it to the dashboard to run loops there`);
   }
   return { refusals, steps, notes, project: after };
+}
+
+/** A project file holds the roster of several repositories. Without one, the one repository's config does, and a pull request changes it. */
+const CONFIG_ROSTER = "this project's loops are in its .ralph/config.json, and change there";
+
+/**
+ * Put a loop on the project's roster. Its supervisors start in each repository
+ * whose worktree is there; the roster comes last, so a loop that is on it has
+ * somewhere to run.
+ */
+export function planAddLoop(root: string, name: string, role: Role, world: StoreWorld): Plan {
+  if (baseOf(root, world.env).project.loops === undefined) return refused(CONFIG_ROSTER);
+  return edited(root, world.env, (project) => {
+    const loops = project.loops as LoopEntry[];
+    const there = rosterEntries(loops).find((entry) => entry.name === name);
+    // The same add again is no change; another role is a repeated name, which the roster's own rules refuse.
+    if (there?.role === role) return project;
+    return { ...project, loops: [...loops, role === DEFAULT_ROLE ? name : { name, role }] };
+  });
+}
+
+/** Take a loop off the project's roster: refused while any repository has work of it in flight. */
+export function planRemoveLoop(root: string, name: string, world: StoreWorld): Plan {
+  const { project } = baseOf(root, world.env);
+  if (project.loops === undefined) return refused(CONFIG_ROSTER);
+  const refusals: string[] = [];
+  for (const repo of project.repos) {
+    if (cloneOf(repo.path) === null) continue;
+    for (const { loop, worktree } of supervisorsOf(repo.path, world)) if (loop === name) refusals.push(`${repo.key}: loop ${name} is running in ${worktree}: stop it first`);
+  }
+  // One store for all of them. A dead loop's lease runs out by itself, and until then its ticket is still its own.
+  for (const lease of Object.values(readLeaseStore(leasePathFromGit(homeOf(project).path)).leases)) {
+    if (lease.loop === name && leaseStatus(lease, { nowMs: world.now() }) !== "expired") refusals.push(`loop ${name} holds ticket ${lease.issue}: let it finish, or release it`);
+  }
+  if (refusals.length > 0) return refused(...refusals);
+  return edited(root, world.env, (now) => ({ ...now, loops: (now.loops as LoopEntry[]).filter((entry) => (typeof entry === "string" ? entry : entry.name) !== name) }));
 }
 
 /**

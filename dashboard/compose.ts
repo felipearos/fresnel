@@ -194,18 +194,46 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   const rulesPrs: RulesPrCache = { now: () => performance.now(), entries: new Map() };
   // The roster-PR lookups the agents poll reuses, for the same two reasons.
   const rosterPrs: RosterPrCache = { now: () => performance.now(), entries: new Map() };
-  const agents = (project: RegisteredProject): AgentsDeps => ({
-    rulesPrs,
-    rosterPrs,
-    agents: createAgentsAdapter({
-      cliDir: config.cliDir,
-      root: project.path,
-      project: project.id,
-      ...(project.worktrees === undefined ? {} : { worktreesDir: project.worktrees }),
-      ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-      exec: agentsExecutor,
-    }),
-  });
+  const agents = (project: RegisteredProject): AgentsDeps => {
+    const adapterAt = (at: { root: string; repo?: string }) =>
+      createAgentsAdapter({
+        cliDir: config.cliDir,
+        ...at,
+        project: project.id,
+        ...(project.worktrees === undefined ? {} : { worktreesDir: project.worktrees }),
+        ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
+        exec: agentsExecutor,
+      });
+    const home = adapterAt({ root: project.path });
+    const file = projectFileOf(commonGitDir(project.path));
+    if (file === null || !file.ownRoster) return { rulesPrs, rosterPrs, agents: home };
+    // Its roster is its own, and its agents run in every repository (#927).
+    const roster = projectRepos(project.path);
+    return {
+      rulesPrs,
+      rosterPrs,
+      agents: home,
+      crew: {
+        repos: file.repos.map(({ key, path, home: isHome }) =>
+          isHome
+            ? { key, home: isHome, agents: home }
+            : {
+                key,
+                home: isHome,
+                agents: adapterAt({ root: path, repo: key }),
+                baseBranch: async () => {
+                  const setup = await onboarding.status({ ...project, path });
+                  return setup.status === "ready" ? setup.baseBranch : null;
+                },
+              },
+        ),
+        roster: async (edit, dryRun) => {
+          const answer = await roster.loop(edit, dryRun);
+          return answer.ok ? { ok: true } : { ok: false, why: "failed" in answer ? answer.failed : answer.refusals.join("; ") };
+        },
+      },
+    };
+  };
   const interrupt: InterruptFactory = ({ worktree }) => ({
     interrupt: factories.interrupt({ root: worktree }),
     control: controlAdapterFor(worktree),

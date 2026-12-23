@@ -61,7 +61,8 @@ folder by what it does; tests sit beside their sources.
   keep the state they share, #917), `project-store.ts` (every write to them, as
   a plan of refusals and steps that can be run again after an interruption,
   #923), `repo-config.ts` (a repository's committed config, or that it is not set up
-  yet, #926) and `projects.ts`, the CLI (`create`, `add`, `remove`, `route`, `cap`, `show`).
+  yet, #926) and `projects.ts`, the CLI (`create`, `add`, `remove`, `route`, `cap`, `show`, and `add-loop` /
+  `remove-loop` for the shared roster, #927).
   `two-repos-end-to-end.test.ts` runs a real `ralph.sh` in each of two
   repositories. A checkout with no marker is a project of its own and reads neither file.
 - `loop/` — the supervisor's TypeScript half: `paths.ts` (where `RALPH_HOME`

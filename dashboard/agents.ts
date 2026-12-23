@@ -90,6 +90,7 @@ import {
   type RosterEdit,
   type WorktreeSetupStepEdit,
 } from "./agents-adapter";
+import type { Crew } from "./crew";
 import { start, type LifecycleDeps } from "./lifecycle";
 
 export interface AgentsDeps {
@@ -102,6 +103,8 @@ export interface AgentsDeps {
   rosterPrs?: RosterPrCache;
   /** Where Add agent reports its progress; the module's own when absent. */
   addProgress?: AddProgressStore;
+  /** Set for a project whose roster is its own: its agents are `crew.ts`'s (#927). */
+  crew?: Crew;
 }
 
 /**
@@ -122,14 +125,14 @@ const moduleAddProgress: AddProgressStore = { now: () => new Date(), runs: new M
 
 const progressKey = (project: string, name: string): string => `${project}\u0000${name}`;
 
-interface AddTracker {
+export interface AddTracker {
   step(key: AddStepKey, state: AddStepState, detail?: string): void;
   /** Every step not yet ended is skipped, and the run is marked finished. */
   finish(): void;
 }
 
 /** Begin a run's record, its first step running. */
-function trackAdd(deps: AgentsDeps, name: string): AddTracker {
+export function trackAdd(deps: AgentsDeps, name: string): AddTracker {
   const store = deps.addProgress ?? moduleAddProgress;
   const view: AddProgressView = {
     name,
@@ -327,7 +330,7 @@ export interface ProjectRegistryWrite {
   checkWorktrees(id: string, folder: string): { problem: string | null; willCreate: boolean };
 }
 
-const baseRef = (config: AgentProjectConfig): string => `origin/${config.baseBranch}`;
+export const baseRef = (config: Pick<AgentProjectConfig, "baseBranch">): string => `origin/${config.baseBranch}`;
 
 const readConfig = (deps: AgentsDeps, options: { at?: string; ref?: string } = {}): Promise<Read<AgentProjectConfig>> =>
   deps.agents.readConfig(options);
@@ -1021,7 +1024,7 @@ export async function listProjectLabels(deps: AgentsDeps): Promise<LabelsView> {
  * will name again with a remedy. Labels the project already has are left alone,
  * which is what makes re-adding a deleted agent work.
  */
-async function createLabels(
+export async function createLabels(
   deps: AgentsDeps,
   config: AgentProjectConfig,
   name: string,
@@ -1048,7 +1051,7 @@ async function createLabels(
  * worktree already carries that `loop-name`. Both paths that make a worktree
  * ask this first, so neither can give one loop a second checkout.
  */
-async function worktreeClash(deps: AgentsDeps, name: string, worktree: string): Promise<Read<null>> {
+export async function worktreeClash(deps: AgentsDeps, name: string, worktree: string): Promise<Read<null>> {
   const { agents } = deps;
   const listed = await agents.listWorktrees();
   if (!listed.ok) return { ok: false, why: `cannot list the project's worktrees: ${listed.why}` };
@@ -1137,7 +1140,7 @@ async function runSetup(deps: AgentsDeps, worktree: string, steps: readonly Work
  * directory. `made` separates a refusal that left nothing behind from a
  * worktree that exists but needs a hand.
  */
-async function makeWorktree(
+export async function makeWorktree(
   deps: AgentsDeps,
   name: string,
   worktree: string,
@@ -2287,7 +2290,7 @@ export async function createCheckout(deps: AgentsDeps, request: { name: string }
 }
 
 /** The worktrees whose supervisor is alive, or cannot be seen, among `worktrees` (all of them when absent). */
-async function runningIn(deps: AgentsDeps, worktrees?: readonly string[]): Promise<Read<string[]>> {
+export async function runningIn(deps: AgentsDeps, worktrees?: readonly string[]): Promise<Read<string[]>> {
   const read = await deps.agents.supervisors();
   if (!read.ok) return read;
   const running = read.value.filter((entry) => entry.liveness !== "dead").map((entry) => entry.worktree);

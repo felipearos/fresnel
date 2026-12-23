@@ -7,6 +7,7 @@
  * asserted directly, and so SPEC B's write paths can never reach them.
  */
 import { ROLE_PANELS, rosterNames } from "./contracts";
+import { reposFor, supervisorShown } from "./crew-view";
 import type {
   ActorView,
   CiCaseView,
@@ -20,6 +21,7 @@ import type {
   JournalEntryView,
   Liveness,
   LoopRole,
+  LoopSupervisorView,
   Ownership,
   OwnershipEntry,
   PresenceProblem,
@@ -29,6 +31,7 @@ import type {
   RuntimeLoop,
   RuntimeSnapshot,
   RolePanels,
+  RosterLoop,
   TimelineActivityView,
   TriageActivityView,
   TriageUnitView,
@@ -116,6 +119,31 @@ function selectRunnerFailure(worktree: RuntimeLoop, loop: string, run: string | 
 function selectWorktree(loops: readonly RuntimeLoop[], loop: string): RuntimeLoop | null {
   const candidates = loops.filter((entry) => entry.identity === loop);
   return candidates.find((entry) => entry.state !== null) ?? candidates[0] ?? null;
+}
+
+/**
+ * The loop's worktree in each repository its role runs in, and which of them
+ * the panel reads; null in a project of one repository (#927).
+ */
+function acrossRepositories(runtime: RuntimeSnapshot, { name, role }: RosterLoop, clock: Clock): { shown: RuntimeLoop | null; supervisors: LoopSupervisorView[] } | null {
+  const repos = runtime.frontier?.repos;
+  if (repos == null || repos.length < 2) return null;
+  const found = reposFor(repos, role).map(({ key }) => ({ repo: key, entry: selectWorktree(runtime.loops.filter((loop) => loop.repo === key), name) }));
+  const active = new Set((runtime.claims?.leases ?? []).flatMap((lease) => (lease.loop === name && claimStatus(lease, clock) === "active" ? [lease.run] : [])));
+  return {
+    shown: supervisorShown(
+      found.flatMap(({ entry }) => (entry === null ? [] : [entry])),
+      (entry) => entry.state !== null && active.has(entry.state.run),
+    ),
+    supervisors: found.map(({ repo, entry }) => ({
+      repo,
+      worktree: entry?.worktree ?? null,
+      supervisor: entry?.supervisor ?? "none",
+      loopStatus: entry?.loopStatus ?? "unknown",
+      run: entry?.state?.run ?? null,
+      stopReason: entry?.state?.stopReason ?? null,
+    })),
+  };
 }
 
 /**
@@ -481,16 +509,21 @@ function unattributedWorktrees(runtime: RuntimeSnapshot): UnattributedWorktree[]
  */
 export function aggregateDashboard(runtime: RuntimeSnapshot, clock: Clock): Dashboard {
   const claims = attributeClaims(runtime, clock);
-  const loops = runtime.roster.map(({ name: loop, role }): DashboardLoop => {
+  const loops = runtime.roster.map((entry): DashboardLoop => {
+    const { name: loop, role } = entry;
     const mine = claims.filter((claim) => claim.loop === loop);
-    const worktree = selectWorktree(runtime.loops, loop);
-    if (!worktree) return absentLoop(loop, role, mine);
+    const across = acrossRepositories(runtime, entry, clock);
+    const worktree = across === null ? selectWorktree(runtime.loops, loop) : across.shown;
+    const supervisors = across === null ? {} : { supervisors: across.supervisors };
+    if (!worktree) return { ...absentLoop(loop, role, mine), ...supervisors };
     const { presence, problem } = attributedPresence(worktree, loop);
     const fromBranch = branchIssue(worktree.branch, loop);
     const issue = presence?.issue ?? fromBranch?.issue ?? null;
     const run = worktree.state?.run ?? presence?.run ?? null;
     return {
       loop,
+      ...(across === null || worktree.repo === undefined ? {} : { repo: worktree.repo }),
+      ...supervisors,
       role,
       present: true,
       worktree: worktree.worktree,

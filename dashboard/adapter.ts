@@ -31,7 +31,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { readStanding } from "./check-reading";
 import { readCiHealth, readMedicWaits, type MedicWaitEntry } from "./ci-health";
-import { joinFrontiers, projectFileOf, type ProjectRepository, type RepositoryRead } from "./repositories";
+import { joinFrontiers, projectFileOf, projectFilePathOf, type ProjectRepository, type RepositoryRead } from "./repositories";
 import { readTicketTrails } from "./ticket-trails";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
 import { createProcessExecutor, type Executor } from "./executor";
@@ -243,7 +243,7 @@ const REF_FLAG = "--at";
 const CONFIG_FALLBACK_RETRY_MS = 60_000;
 
 /** The project config, relative to a checkout. */
-const PROJECT_CONFIG_PATH = join(".ralph", "config.json");
+export const PROJECT_CONFIG_PATH = join(".ralph", "config.json");
 
 /** The environment variables this adapter sets — the second half of the surface. */
 export const ADAPTER_ENV = {
@@ -1965,7 +1965,8 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * tree's config, which is what the dashboard read before.
    *
    * Re-read only when a stamp changes — the working tree's config (which names
-   * the base) and the base's loose and packed refs — so a steady-state read is
+   * the base), the base's loose and packed refs, and the project file, which
+   * holds the roster of a project of several repositories — so a steady-state read is
    * a few `stat`s: the roster and the journal dir both come from here, the
    * snapshot is taken every few seconds and each project's health every 30.
    * A failed read is not kept.
@@ -1974,8 +1975,10 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   const projectConfigFor = (root: string): Promise<unknown> => {
     const gitDir = commonGitDir(root);
     const base = readBaseBranch(root, gitDir);
+    const projectFile = projectFilePathOf(gitDir, baseEnv);
     const stamp = [
       statStamp(join(root, PROJECT_CONFIG_PATH)),
+      projectFile === null ? "no-project-file" : statStamp(projectFile),
       base,
       gitDir === null ? "no-git" : statStamp(join(gitDir, "refs", "remotes", "origin", base)),
       gitDir === null ? "no-git" : statStamp(join(gitDir, "packed-refs")),
@@ -2767,6 +2770,18 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     const repos = projectFileOf(commonGitDir(root), baseEnv)?.repos ?? [];
     return repos.length > 1 ? repos : null;
   };
+  /** Where the project's loops run: its roots, then each other repository's clone (#927). `repo` is absent in a project of one. */
+  const loopPlaces = (repositories: readonly ProjectRepository[] | null): { root: string; repo?: string }[] => {
+    if (repositories === null) return roots.map((root) => ({ root }));
+    const [home, ...others] = repositories;
+    return [...roots.map((root) => ({ root, repo: home!.key })), ...others.map(({ key, path }) => ({ root: path, repo: key }))];
+  };
+  /**
+   * One place's loop state. A repository that cannot be read costs only its own
+   * loops: the frontier's read of it says why. A project of one still fails.
+   */
+  const stateAt = ({ root, repo }: { root: string; repo?: string }) =>
+    repo === undefined || roots.includes(root) ? loopStateFor(root) : loopStateFor(root).catch(() => ({ loops: [], reconciliation: { orphaned: [], prunable: [] } }));
   /** A repository's checkouts, its loops' worktrees included. */
   const checkoutsOf = (path: string): string[] => {
     const gitDir = commonGitDir(path);
@@ -2800,10 +2815,12 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     const [loops, frontier, following] = await Promise.all([
       (async () => {
         const loops: RuntimeLoop[] = [];
-        for (const root of roots) {
+        for (const { root, repo } of loopPlaces(repositories)) {
+          // The claims are the project's, in its first repository's store.
+          const ownsClaims = roots.includes(root);
           const [rootLoops, rootClaims] = await Promise.all([
             (async () => {
-              const snapshot = await loopStateFor(root);
+              const snapshot = await stateAt({ root, ...(repo === undefined ? {} : { repo }) });
               for (const path of snapshot.reconciliation.orphaned) pushUnique(reconciliation.orphaned, path);
               for (const path of snapshot.reconciliation.prunable) pushUnique(reconciliation.prunable, path);
               const reports = snapshot.loops.filter((report) => {
@@ -2824,10 +2841,12 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
                       usageFor(report.worktree, report.state),
                       timelineFor(report.worktree, report.state),
                       runnerFailuresFor(report.worktree, report.state),
-                      journal ??= journalFor(root),
+                      // The project's, wherever the loop worked.
+                      journal ??= journalFor(ownsClaims ? root : roots[0]!),
                     ]);
                 return {
                   worktree: report.worktree,
+                  ...(repo === undefined ? {} : { repo }),
                   identity,
                   loopStatus: report.loopStatus,
                   worktreeStatus: report.worktreeStatus,
@@ -2856,10 +2875,10 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
               }
               return result;
             })(),
-            claimsFor(root, names),
+            ownsClaims ? claimsFor(root, names) : null,
           ]);
           loops.push(...rootLoops);
-          claims.push(rootClaims);
+          if (rootClaims !== null) claims.push(rootClaims);
         }
         return loops;
       })(),
@@ -2894,7 +2913,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       // The ledger is the project's, in the first root's store; the waits are filed by pull request, so by repository.
       trails: readTicketTrails(read, roots[0]!, worktrees),
     });
-    const ownWorktrees = [...roots, ...loops.map((loop) => loop.worktree)];
+    const ownWorktrees = [...roots, ...loops.filter((loop) => loop.repo === undefined || loop.repo === repositories?.[0]!.key).map((loop) => loop.worktree)];
     const backlog = (): FrontierRead | null => {
       if (!Array.isArray(frontier)) return frontier === null ? null : withTrails(frontier, ownWorktrees);
       return joinFrontiers(frontier.map(({ repo, read }) => ({ repo, read: withTrails(read, repo.home ? ownWorktrees : checkoutsOf(repo.path)) })));
@@ -2931,13 +2950,16 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     const names = rosterNames(roster);
     const seen = new Set<string>();
     const loops: LocalSnapshot["loops"] = [];
-    for (const snapshot of await Promise.all(roots.map(loopStateFor))) {
+    const places = loopPlaces(roots.length > 0 ? repositoriesOf(roots[0]!) : null);
+    for (const [at, snapshot] of (await Promise.all(places.map(stateAt))).entries()) {
+      const { repo } = places[at]!;
       for (const report of snapshot.loops) {
         const key = resolve(report.worktree);
         if (seen.has(key)) continue;
         seen.add(key);
         loops.push({
           worktree: report.worktree,
+          ...(repo === undefined ? {} : { repo }),
           identity: identify(report, names),
           loopStatus: report.loopStatus,
           worktreeStatus: report.worktreeStatus,

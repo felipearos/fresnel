@@ -610,3 +610,47 @@ describe("the plugins a project enables", () => {
     expect(aggregateDashboard(runtime(), clock).plugins).toBeNull();
   });
 });
+
+describe("an agent of a project of several repositories (#927)", () => {
+  const REPOS = [{ key: "api", slug: "example-org/api", home: true }, { key: "web", slug: "example-org/web", home: false }];
+  const at = (repo: string, over: Partial<RuntimeLoop> = {}, stage: LoopStateView["stage"] = "gate"): RuntimeLoop => {
+    const worktree = `/ws/acme/${repo}/ralph-loop`;
+    return loop({ repo, worktree, state: state({ run: `run-${repo}`, worktree, stage }), presence: null, ...over });
+  };
+  const across = (over: Partial<RuntimeSnapshot>): RuntimeSnapshot =>
+    runtime({ roster: coderRoster("ralph"), frontier: { readAt: "2026-09-13T11:59:00.000Z", repos: REPOS } as unknown as RuntimeSnapshot["frontier"], ...over });
+
+  it("is one row, read from the supervisor that works, with the other beside it", () => {
+    const { loops } = aggregateDashboard(across({ loops: [at("api"), at("web", {}, "iteration")] }), clock);
+    expect(loops).toHaveLength(1);
+    expect(loops[0]).toMatchObject({
+      loop: "ralph",
+      present: true,
+      repo: "web",
+      worktree: "/ws/acme/web/ralph-loop",
+      supervisors: [
+        { repo: "api", worktree: "/ws/acme/api/ralph-loop", supervisor: "alive", run: "run-api" },
+        { repo: "web", worktree: "/ws/acme/web/ralph-loop", supervisor: "alive", run: "run-web" },
+      ],
+    });
+  });
+
+  it("says where it has no checkout, and is absent only when it has none at all", () => {
+    const [one] = aggregateDashboard(across({ loops: [at("api")] }), clock).loops;
+    expect(one).toMatchObject({ present: true, repo: "api", supervisors: [{ repo: "api", supervisor: "alive" }, { repo: "web", worktree: null, supervisor: "none" }] });
+    const [gone] = aggregateDashboard(across({ loops: [] }), clock).loops;
+    expect(gone).toMatchObject({ present: false, supervisors: [{ repo: "api", supervisor: "none" }, { repo: "web", supervisor: "none" }] });
+    expect(gone).not.toHaveProperty("repo");
+  });
+
+  it("has one supervisor when its role runs at home alone", () => {
+    const [tia] = aggregateDashboard(across({ roster: [{ name: "tia", role: "triager" }], loops: [at("api", { identity: "tia" })] }), clock).loops;
+    expect(tia!.supervisors?.map(({ repo }) => repo)).toEqual(["api"]);
+  });
+
+  it("carries nothing of this in a project of one repository", () => {
+    const [ralph] = aggregateDashboard(runtime({ loops: [loop()] }), clock).loops;
+    expect(ralph).not.toHaveProperty("supervisors");
+    expect(ralph).not.toHaveProperty("repo");
+  });
+});

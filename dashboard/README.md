@@ -659,7 +659,8 @@ one, then shows the harness's own plan, whose short names and labels can be
 changed; **Remove** shows its plan too. The confirm button works only while the
 plan on screen is the answer to what is typed, and a refusal is shown in the
 harness's words. A repository that is not set up has its setup form in its row,
-without the tracker, which is the project's. In the backlog, a ticket in For you
+without the tracker, which is the project's. Where the project's agents have no
+worktree yet, the row has **Create their worktrees** (#927). In the backlog, a ticket in For you
 because no repository is clear has **Send to…**, which labels it.
 
 Every absolute time a page shows (loop panes, trails, notifications,
@@ -1237,6 +1238,13 @@ them, and refuses the writes.
   nothing lands on the base branch. `{ name, worktree, outcome: "added" |
   "pr-failed" | "refused", status, pr, labels, setup, why }`; a refusal
   created nothing.
+  In a project of several repositories (#927, `crew.ts`) this and the next three
+  act on each of them: a worktree in every one the role works in (the triager,
+  the clerk and the sentinel only at home), in
+  `workspaces/<project>/<key>/<name>-loop` outside home, and the roster changed
+  through `projects.ts add-loop` / `remove-loop`, so no PR (`pr: null`). `repos`
+  on the answer has each one's part. Delete looks at every repository before it
+  touches one, and leaves the name on the roster while a worktree is left.
 - `POST /api/agents/checkout` `{ name }` — Create checkout: the worktree for a
   loop `origin/<baseBranch>` ALREADY lists. The mirror of Add agent's roster
   test, and the answer to a project onboarded here, whose `loops` came from the
@@ -2046,8 +2054,12 @@ them, and refuses the writes.
   be read is named above the backlog and costs only its own rows. `ciHealthOf` is
   each other repository's CI health, which the CI page shows one at a time. The
   backlog's rows wear their repository and can be filtered by it, and the project
-  goes by the name in its file. The agents listed are the home repository's until
-  #927. With one repository none of these fields is sent and nothing here is drawn.
+  goes by the name in its file.
+  An agent is one row (#927, `crew-view.ts`): `supervisors` has its supervisor in
+  each repository, and the row is drawn from the one with a ticket in hand, else the
+  one past its gate, else one that stopped and wants a look. Start, stop, restart and the controls go to each
+  supervisor, and their answers carry `repos: [{ repo, ok, outcome, why }]`.
+  With one repository none of these fields is sent and nothing here is drawn.
   **A ticket and a PR have an address** (#862): every page that carries the
   panel takes `?ticket=<number>` or `?pull=<number>`, such as
   `/p/loggd/?ticket=184` or `/p/loggd/loops/rafa?pull=1407`, cold or from inside
@@ -2924,7 +2936,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   unreadable, never started), every control record, a backlog with every
   bucket, tree state, park condition and block kind, a PR in every state, two
   more repositories (`demo/repositories.ts`: one shown from an earlier read, one
-  unreadable, a PR number two of them share), a CI store with every case kind and state, reverts and a 14-day trend, a
+  unreadable, a PR number two of them share; every agent has a supervisor in two
+  of them, one of which is down), a CI store with every case kind and state, reverts and a 14-day trend, a
   sentinel issue and a verifier watch in every state and mode, learnings, an
   alert of every kind the harness pages delivered every way, a History from
   every source and the dirty, unpushed and unreadable checkouts

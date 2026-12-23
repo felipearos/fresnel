@@ -54,6 +54,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { ADD_STEPS, LOOP_ROLES, ROLE_SUMMARIES, type LoopRole } from "../contracts";
+import { reposFor } from "../crew-view";
 import type {
   AddAgentResult,
   AddProgressView,
@@ -77,6 +78,7 @@ import type {
 import { api } from "./api";
 import { AgentGuide } from "./agent-guide";
 import { CommandNotice, LocalOnlyNote, useCommand, useCommandAvailability } from "./command";
+import { anyLive, downBeside, missingCheckouts, namesOf, supervisorLines } from "./crew-model";
 import { decodeAnswer, noticeText, type CommandError, type Result } from "./command-model";
 import { requestFor } from "./control-model";
 import { readAnswer, settleCommand, settleResult, settleWrite, type Settled } from "./form-draft-session";
@@ -94,6 +96,7 @@ import {
   createNeedsHand,
   deleteNotice,
   FLOW_STEP_LABELS,
+  CREW_FLOW_STEPS,
   FLOW_STEPS,
   mergeNotice,
   nextAction,
@@ -536,11 +539,11 @@ function RosterPrCard({
 }
 
 /** The flow's steps as a bar; `done` marks the ones behind `step` with a check. */
-function FlowSteps({ step, compact = false }: { step: FlowStep; compact?: boolean }) {
-  const at = FLOW_STEPS.indexOf(step);
+function FlowSteps({ step, compact = false, steps = FLOW_STEPS }: { step: FlowStep; compact?: boolean; steps?: readonly FlowStep[] }) {
+  const at = steps.indexOf(step);
   return (
     <ol className="flex gap-1" aria-label="Steps">
-      {FLOW_STEPS.map((each, index) => (
+      {steps.map((each, index) => (
         <li
           key={each}
           aria-current={index === at ? "step" : undefined}
@@ -586,8 +589,10 @@ const STEP_ICON: Record<AddStepView["state"], LucideIcon> = {
 function CreateChecklist({
   steps,
   fix,
+  labels = ADD_STEP_LABELS,
 }: {
   steps: AddStepView[];
+  labels?: Record<AddStepKey, string>;
   /** The fix beside a failed step; null while Create still runs, when there is nothing to fix yet. */
   fix: ((key: AddStepKey) => ReactNode | null) | null;
 }) {
@@ -600,7 +605,7 @@ function CreateChecklist({
           <li key={step.key} className="grid grid-cols-[1rem_1fr_auto] items-start gap-2.5 border-b px-3 py-2 text-xs last:border-b-0">
             <Icon aria-hidden className={cn("mt-px size-3.5 shrink-0", TONE_TEXT[tone], step.state === "running" && "animate-spin")} />
             <span className="min-w-0">
-              <span className="block font-semibold">{ADD_STEP_LABELS[step.key]}</span>
+              <span className="block font-semibold">{labels[step.key]}</span>
               {step.detail !== "" && <span className="mt-px block break-words text-muted-foreground">{step.detail}</span>}
             </span>
             {(step.state === "failed" ? fix?.(step.key) : null) ?? (
@@ -667,7 +672,11 @@ function AddAgentFlow({
   const [progress, setProgress] = useState<AddStepView[] | null>(null);
   const [guide, setGuide] = useState(false);
   const adding = useCommand("/api/agents");
-  const starting = useCommand("/api/agents/start");
+  // The repositories of a project whose roster is its own: no PR stands between Create and Start (#927).
+  const crew = view?.repos ?? null;
+  const afterCreate: FlowStep = crew === null ? "merge" : "start";
+  // An agent already on the roster starts as any other does.
+  const starting = useCommand(crew === null ? "/api/agents/start" : "/api/start");
   const merging = useCommand("/api/agents/merge");
   const rerunning = useCommand("/api/agents/setup");
   const relabelling = useCommand("/api/agents/labels");
@@ -763,7 +772,7 @@ function AddAgentFlow({
     setSetup(settled.answer.setup);
     // Every step done: straight on to the roster PR. A step that failed stays
     // up here, with its fix beside it.
-    if (steps === null || !createNeedsHand(steps)) go("merge");
+    if (steps === null || !createNeedsHand(steps)) go(afterCreate);
   };
 
   /** Mark one step of the checklist fixed once its retry went through. */
@@ -826,7 +835,7 @@ function AddAgentFlow({
     setBusy(true);
     setNotice(null);
     // Relayed on the remote page: the module follows it, and `starting.queued` says so meanwhile.
-    const result = await starting.send<StartResult>({ name });
+    const result = await starting.send<StartResult>(crew === null ? { name } : { loop: name });
     setBusy(false);
     // The reads are refreshed whatever the answer: a refused start may still have changed what they show.
     const settled = settleWrite(result, readAnswer<StartResult>, onChanged);
@@ -839,6 +848,15 @@ function AddAgentFlow({
 
   const fixCommands: Partial<Record<AddStepKey, typeof rerunning>> = { setup: rerunning, labels: relabelling, pr: reopening };
   const fixButton = (key: AddStepKey): ReactNode | null => {
+    // Adding again goes on where the first run stopped, and keeps the worktrees there are.
+    if (crew !== null && (key === "pr" || key === "worktree")) {
+      return (
+        <Button size="xs" variant="outline" disabled={busy || adding.disabled} onClick={() => void create()}>
+          <RotateCw className="size-3" />
+          Try again
+        </Button>
+      );
+    }
     const command = fixCommands[key];
     const label = ADD_STEP_FIX[key];
     if (command === undefined || label === undefined) return null;
@@ -875,7 +893,7 @@ function AddAgentFlow({
           <DialogHeader className="pr-10">
             <DialogTitle>{step === "create" && !creating ? `Add an agent to ${view?.project ?? "this project"}` : `Setting up ${name}`}</DialogTitle>
             <DialogDescription className="sr-only">Add a new agent, step by step.</DialogDescription>
-            <FlowSteps step={step} />
+            <FlowSteps step={step} steps={crew === null ? FLOW_STEPS : CREW_FLOW_STEPS} />
           </DialogHeader>
 
           <div className="min-h-56 space-y-3">
@@ -931,7 +949,9 @@ function AddAgentFlow({
                 </div>
                 <div className="space-y-1.5 pt-1">
                   <Label>Role</Label>
-                  <p className="text-xs text-muted-foreground">Hard to undo once the roster PR merges, so each role says what it does.</p>
+                  <p className="text-xs text-muted-foreground">
+                    {crew === null ? "Hard to undo once the roster PR merges, so each role says what it does." : "An agent keeps its role, so each one says what it does."}
+                  </p>
                   <RolePicker role={role} counts={counts} reading={reading} onPick={setRole} />
                 </div>
                 <div className="border px-3 py-2.5 text-xs">
@@ -940,15 +960,24 @@ function AddAgentFlow({
                     <li className="flex gap-2">
                       <FolderPlus aria-hidden className="mt-px size-3.5 shrink-0" />
                       <span>
-                        a worktree <span className="font-mono text-foreground">{name || "<name>"}</span> at{" "}
-                        <span className="font-mono text-foreground">{base}</span>, and runs the project's setup steps in it
+                        a worktree <span className="font-mono text-foreground">{name || "<name>"}</span>{" "}
+                        {crew === null ? (
+                          <>
+                            at <span className="font-mono text-foreground">{base}</span>, and runs the project's setup steps in it
+                          </>
+                        ) : (
+                          <>
+                            in <span className="font-mono text-foreground">{namesOf(reposFor(crew, role).map((repo) => repo.key))}</span>, at the repository's base branch
+                            and with its setup steps
+                          </>
+                        )}
                       </span>
                     </li>
                     <li className="flex gap-2">
                       <GitPullRequest aria-hidden className="mt-px size-3.5 shrink-0" />
                       <span>
-                        a PR adding <span className="font-mono text-foreground">{name || "<name>"}</span> as a{" "}
-                        <span className="font-mono text-foreground">{role}</span> to the roster
+                        {crew === null ? "a PR adding" : "no PR: it puts"} <span className="font-mono text-foreground">{name || "<name>"}</span> as a{" "}
+                        <span className="font-mono text-foreground">{role}</span> {crew === null ? "to the roster" : "on the project's roster"}
                       </span>
                     </li>
                     <li className="flex gap-2">
@@ -963,7 +992,7 @@ function AddAgentFlow({
               </form>
             )}
 
-            {creating && progress !== null && <CreateChecklist steps={progress} fix={busy && adding.pending ? null : fixButton} />}
+            {creating && progress !== null && <CreateChecklist steps={progress} {...(crew === null ? {} : { labels: { ...ADD_STEP_LABELS, worktree: "Worktrees", pr: "Roster" } })} fix={busy && adding.pending ? null : fixButton} />}
 
             {step === "merge" && agent !== null && agent.role === null && target.kind === "resume" && action === "retry-pr" && (
               <div className="space-y-1.5">
@@ -997,7 +1026,11 @@ function AddAgentFlow({
                 />
               ))}
 
+            {step === "start" && crew !== null && (
+              <p className="text-sm text-muted-foreground">{name} is on the project's roster. Start runs it in each repository it has a worktree in, and it works in one of them at a time.</p>
+            )}
             {step === "start" &&
+              crew === null &&
               (agent === null || card === null ? (
                 <p className="text-sm text-muted-foreground">
                   {name} is no longer listed as a new agent; it shows on the Agents page once its supervisor runs.
@@ -1060,7 +1093,7 @@ function AddAgentFlow({
                 </DisabledTip>
               )}
               {creating && (
-                <Button size="sm" variant={busy ? "outline" : "default"} disabled={busy} onClick={() => go("merge")}>
+                <Button size="sm" variant={busy ? "outline" : "default"} disabled={busy} onClick={() => go(afterCreate)}>
                   {busy ? "Creating…" : "Continue"}
                 </Button>
               )}
@@ -1103,10 +1136,10 @@ function AddAgentFlow({
                 </Button>
               )}
               {step === "start" && (
-                <DisabledTip why={starting.why} disabled={busy || agent === null || starting.disabled}>
+                <DisabledTip why={starting.why} disabled={busy || (agent === null && crew === null) || starting.disabled}>
                   <Button
                     size="sm"
-                    disabled={busy || agent === null || starting.disabled}
+                    disabled={busy || (agent === null && crew === null) || starting.disabled}
                     onClick={() => void start()}
                   >
                     <Play className="size-3.5" />
@@ -1501,18 +1534,24 @@ export function AgentsAdmin({ onChanged }: { onChanged: () => void }) {
  *
  * One click, not two: it creates a worktree and removes nothing.
  */
-export function CreateAgentCheckout({ loop, onCreated }: { loop: string; onCreated: () => void }) {
+export function CreateAgentCheckout({ loop, missing = null, onCreated }: { loop: string; /** The repositories it has none in, in a project of several. */ missing?: string[] | null; onCreated: () => void }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Said | null>(null);
   const [setup, setSetup] = useState<WorktreeSetupRecord | null>(null);
   const command = useCommand("/api/agents/checkout");
   return (
     <div className="space-y-2">
-      <p className="text-sm text-muted-foreground">
-        Makes {loop}'s worktree at the workspace path, detached at the project's base branch, with its{" "}
-        <code>.ralph/loop-name</code> and log directory — the same checkout Add agent makes. No roster PR: {loop} is on
-        the roster already.
-      </p>
+      {missing === null ? (
+        <p className="text-sm text-muted-foreground">
+          Makes {loop}'s worktree at the workspace path, detached at the project's base branch, with its{" "}
+          <code>.ralph/loop-name</code> and log directory — the same checkout Add agent makes. No roster PR: {loop} is on
+          the roster already.
+        </p>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {loop} takes no ticket of {namesOf(missing)} until it has a worktree there. This makes it at the repository's base branch.
+        </p>
+      )}
       <DisabledTip why={command.why} disabled={busy || command.disabled}>
         <Button
           size="sm"
@@ -1548,7 +1587,8 @@ export function CreateAgentCheckout({ loop, onCreated }: { loop: string; onCreat
  */
 export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDone: () => void }) {
   const { loop } = entry;
-  const live = entry.supervisor !== "dead";
+  const live = anyLive(entry);
+  const several = entry.supervisors !== undefined;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Said | null>(null);
   const [setup, setSetup] = useState<WorktreeSetupRecord | null>(null);
@@ -1632,7 +1672,9 @@ export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDon
         </span>
       </div>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="text-sm text-muted-foreground">Remove its worktree and open a PR taking {loop} off the roster.</p>
+        <p className="text-sm text-muted-foreground">
+          {several ? <>Remove its worktree in every repository and take {loop} off the project's roster.</> : <>Remove its worktree and open a PR taking {loop} off the roster.</>}
+        </p>
         <span className={cn("flex items-center gap-2", live && "hidden")}>
           <LocalOnlyNote route="/api/agents/delete" />
           <Confirming
@@ -1643,7 +1685,7 @@ export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDon
             why={retire.why ?? (live ? `Stop ${loop} first.` : null)}
             armedDetails={
               <p className="text-xs text-muted-foreground">
-                <code>git worktree remove</code> refuses a worktree with changes in it; the roster PR still has to merge.
+                {several ? "Refused while one of them has changes in it." : <><code>git worktree remove</code> refuses a worktree with changes in it; the roster PR still has to merge.</>}
               </p>
             }
             onConfirm={async () => {
@@ -1658,6 +1700,50 @@ export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDon
       </div>
       {notice && <Answer notice={notice} />}
       <SetupSteps record={setup} />
+    </div>
+  );
+}
+
+/**
+ * An agent of a project with several repositories (#927): how it stands in each,
+ * and the two things its header cannot offer, a checkout where it has none and a
+ * start where it is down while it runs elsewhere.
+ */
+export function AgentRepositories({ entry, onChanged }: { entry: DashboardLoop; onChanged: () => void }) {
+  const missing = missingCheckouts(entry);
+  const down = downBeside(entry);
+  const start = useCommand("/api/start");
+  const [notice, setNotice] = useState<Said | null>(null);
+  return (
+    <div className="space-y-4">
+      <ul className="divide-y" aria-label={`${entry.loop}'s repositories`}>
+        {supervisorLines(entry).map((line) => (
+          <li key={line.repo} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm first:pt-0 last:pb-0" data-supervisor={line.repo}>
+            <span className="w-28 shrink-0 truncate font-mono text-xs" title={line.repo}>
+              {line.repo}
+            </span>
+            <span className={cn("shrink-0", TONE_TEXT[line.tone])}>{line.state}</span>
+            {line.worktree !== null && <span className="min-w-0 flex-1 basis-40 truncate text-right font-mono text-xs text-muted-foreground" title={line.worktree}>{line.worktree}</span>}
+          </li>
+        ))}
+      </ul>
+      {missing.length > 0 && <CreateAgentCheckout loop={entry.loop} missing={missing} onCreated={onChanged} />}
+      {down.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <DisabledTip why={start.why} disabled={start.pending || start.disabled}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={start.pending || start.disabled}
+              onClick={() => void start.send<StartResult>({ loop: entry.loop }).then((result) => setNotice(saidOf(settleWrite(result, readAnswer<StartResult>, onChanged), startNotice)))}
+            >
+              <Play className="size-3.5" />
+              Start in {namesOf(down)}
+            </Button>
+          </DisabledTip>
+        </div>
+      )}
+      {notice && <Answer notice={notice} />}
     </div>
   );
 }
