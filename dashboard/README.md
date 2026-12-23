@@ -1915,10 +1915,7 @@ them, and refuses the writes.
   (commits, comments, reviews, labels, review requests, renames, force-pushes,
   references, merge and close, oldest first) and **Code** (the patch from
   `GET /api/pull/diff?number=N`, read only when that tab opens, file by file
-  with review threads on their lines). A failed Mergify queue rule
-  (`Rule: <name> (queue)`) stays in the list as failed, but never makes a PR
-  red here, on its ticket or in a banner: it is left over from an earlier queue
-  run (`readStandingCheck` in `check-reading.ts`, #930). Both routes are local-only and served
+  with review threads on their lines). Both routes are local-only and served
   through the route registry by the PR feature group, `pull-detail-group.ts`,
   over `pull-detail-adapter.ts`, whose
   `PULL_DETAIL_SURFACE` is four read-only argv: `gh pr view --json …`,
@@ -1939,6 +1936,10 @@ them, and refuses the writes.
   the harness's (`ci/pr-wait.ts`): cancelled, timed out and stale are failed;
   neutral and skipped are not; a value it does not know is still running. A
   cancelled Buildkite build reaches GitHub as a failure, and reads as one.
+  The one exception is a failed Mergify queue rule (`Rule: <name> (queue)`)
+  while `Mergify Merge Queue` runs: it is left over from an earlier queue run,
+  so this tab lists it as failed but nothing counts it (`readStanding`, #930).
+  Once the queue has given the PR back, it counts.
   A ticket's tab reads the ticket in full from `GET /api/ticket?number=N`,
   open or closed: its state (and how it closed), labels, assignees, author,
   description, comments and the PRs tied to it (the open PRs that close it,

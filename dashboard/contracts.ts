@@ -3487,7 +3487,8 @@ export interface RosterPrView {
   /**
    * The PR's checks rolled up, when the read asked for them (the roster PR
    * lookup does; the rules-PR lookups do not): `passing` when every check
-   * succeeded or was skipped, `failing` when any failed, `pending` while any
+   * succeeded or was skipped, `failing` when any failed (but see `readStanding`
+   * for a merge queue's leftover rule), `pending` while any
    * runs, `none` when the PR reports none. Absent where nothing was asked.
    */
   checks?: PrChecksState;

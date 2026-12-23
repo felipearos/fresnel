@@ -9,7 +9,7 @@
  * value GitHub documents, and fails when one side reads one differently (a new
  * GitHub value needs a row there). The harness's single
  * `skip` is split into `neutral` and `skipped`, which the pull request page
- * draws apart.
+ * draws apart. `readStanding` is the one place a page departs from it.
  *
  * A cancelled Buildkite build arrives from GitHub as FAILURE, so it cannot be
  * told apart from a red one here.
@@ -43,17 +43,28 @@ export function readCheck(entry: Record<string, unknown>): CheckReading {
   return FAILED_CONCLUSIONS.has(entry.conclusion) ? "fail" : "pending";
 }
 
-/** Mergify's check for one of its queue rules, `Rule: <name> (queue)`; not its `Mergify Merge Queue`. */
+/** Mergify's check for one of its queue rules, `Rule: <name> (queue)`. */
 const QUEUE_RULE = /^Rule: .+ \(queue\)$/;
+/** Mergify's check for the queue itself: running while the pull request is in it. */
+const MERGE_QUEUE = "Mergify Merge Queue";
 
 /**
- * One entry as it counts toward its pull request's standing: `readCheck`, but
- * a failed Mergify queue rule is `neutral`. After a dequeue that check stays
- * failed on the same head, even once the pull request is queued again, so it
- * says nothing about the code. A failed `Mergify Merge Queue` still counts. A
- * list of the checks reads each with `readCheck`, so the rule's own result shows.
+ * A pull request's checks as they count toward its standing: each by
+ * `readCheck`, but a failed Mergify queue rule is `neutral` while the merge
+ * queue's own check runs. The rule's check stays failed or cancelled after a
+ * dequeue, on the same head, even once the pull request is queued again.
+ *
+ * Out of the queue the failed rule still counts: Mergify then leaves its queue
+ * check neutral, so the rule is the one check that says the queue gave the pull
+ * request back. A list of the checks uses `readCheck`, to show the rule's own
+ * result.
  */
-export function readStandingCheck(entry: Record<string, unknown>): CheckReading {
-  const reading = readCheck(entry);
-  return reading === "fail" && typeof entry.name === "string" && QUEUE_RULE.test(entry.name) ? "neutral" : reading;
+export function readStanding(rollup: readonly unknown[]): { name: string; reading: CheckReading }[] {
+  const checks = rollup.flatMap((entry) => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return [];
+    const check = entry as Record<string, unknown>;
+    return [{ name: String(check.name ?? check.context ?? ""), reading: readCheck(check) }];
+  });
+  if (!checks.some((check) => check.name === MERGE_QUEUE && check.reading === "pending")) return checks;
+  return checks.map((check) => (check.reading === "fail" && QUEUE_RULE.test(check.name) ? { ...check, reading: "neutral" } : check));
 }

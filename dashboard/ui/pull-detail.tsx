@@ -544,7 +544,7 @@ function PullHeader({ number, detail, row, merged, pending }: { number: number; 
 /* --------------------------------------------------------------- summary */
 
 function Summary({ detail, linked, open }: { detail: PullDetailView; linked: boolean; open: (tab: PanelTab) => void }) {
-  const tally = tallyChecks(detail.checks);
+  const tally = tallyChecks(detail.checks, detail.state);
   const check = CHECK_LOOK[detail.state];
   const review = detail.review ? REVIEW_LOOK[detail.review] : null;
   const merge = detail.status === "open" && detail.mergeState ? MERGE_WORD[detail.mergeState] : undefined;

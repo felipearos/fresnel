@@ -5,7 +5,7 @@
  * before or without its read. Pure: the component (`pull-detail.tsx`) reads
  * the PR and its patch and hands them here.
  */
-import type { PullCheckView, PullDetailView, PullRowView, PullThreadView } from "../contracts";
+import type { PullCheckView, PullDetailView, PullRowView, PullState, PullThreadView } from "../contracts";
 
 /* ----------------------------------------------------------------- headers */
 
@@ -200,11 +200,17 @@ export interface CheckTally {
   other: number;
 }
 
-export function tallyChecks(checks: readonly PullCheckView[]): CheckTally {
+/**
+ * The checks counted under the PR's standing. A PR that is queued or testing
+ * has no failed check that counts (`readStanding` in `check-reading.ts`), so
+ * one in its list is a merge queue's leftover and is not called failing here.
+ */
+export function tallyChecks(checks: readonly PullCheckView[], state: PullState): CheckTally {
+  const leftover = state === "queued" || state === "testing";
   const tally: CheckTally = { pass: 0, fail: 0, pending: 0, other: 0 };
   for (const check of checks) {
     if (check.result === "pass") tally.pass++;
-    else if (check.result === "fail") tally.fail++;
+    else if (check.result === "fail" && !leftover) tally.fail++;
     else if (check.result === "pending") tally.pending++;
     else tally.other++;
   }
