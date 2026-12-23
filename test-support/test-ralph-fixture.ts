@@ -310,6 +310,7 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'loop/gate-runner.ts',
     // Its record of gates that cannot read their source (#634).
     'loop/gate-blind.ts',
+    'loop/locked-file.ts',
     // The lease's CI fence (#90), imported at load.
     'claims/buildkite-fence.ts',
     // The exit code its token check shares with the others (#653), imported at load.
