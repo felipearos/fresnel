@@ -669,6 +669,24 @@ export function EvalsPage() {
   const inboxCount = inboxRead.state === "loading" ? 0 : inboxRead.data?.entries.length ?? 0;
   const setCount = attentionCount(setRead.state === "loading" ? null : setRead.data, proposals);
   const prCount = openablePrCount(proposals);
+  const strip = useRef<HTMLDivElement | null>(null);
+  // On a phone the strip scrolls sideways, and a screen can open another's tab,
+  // a count can widen one, a turn of the phone can undo the scroll. Only the
+  // strip moves: `scrollIntoView` would take the page along.
+  useEffect(() => {
+    const list = strip.current;
+    if (list === null) return;
+    const show = (): void => {
+      const chosen = list.querySelector<HTMLElement>('[data-state="active"]')?.getBoundingClientRect();
+      const outer = list.getBoundingClientRect();
+      if (chosen === undefined || (chosen.left >= outer.left && chosen.right <= outer.right)) return;
+      list.scrollLeft += chosen.left + chosen.width / 2 - (outer.left + outer.width / 2);
+    };
+    show();
+    const resized = new ResizeObserver(show);
+    resized.observe(list);
+    return () => resized.disconnect();
+  }, [tab, inboxCount, setCount, prCount]);
   const later = (fn: () => void, ms: number): void => { timers.current.push(window.setTimeout(fn, ms)); };
   const openRun = (id: string): void => {
     clearTimers();
@@ -690,7 +708,7 @@ export function EvalsPage() {
   };
   return (
     <Tabs value={tab} onValueChange={(value) => setTab(value as EvalsTab)} className="gap-4">
-      <TabsList variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="Evals screen">
+      <TabsList ref={strip} data-tab-strip variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="Evals screen">
         <TabsTrigger value="runs" className="h-7 flex-none px-2.5">Runs</TabsTrigger>
         <TabsTrigger value="set" className="h-7 flex-none px-2.5">Test set<TabCount count={setCount} tone="warn" /></TabsTrigger>
         <TabsTrigger value="suggestions" className="h-7 flex-none px-2.5">Suggestions</TabsTrigger>

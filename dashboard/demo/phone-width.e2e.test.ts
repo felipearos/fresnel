@@ -120,14 +120,6 @@ const KNOWN_FAULTS: readonly string[] = [
   "/backlog tap-target",
   "/backlog input-zoom",
   "/ci tap-target",
-  // #866: Usage, Learnings, Evals, Ownership, Reconciliation, Labels
-  "/usage tap-target",
-  "/usage input-zoom",
-  "/learnings tap-target",
-  "/evals covered",
-  "/evals tap-target",
-  "/ownership tap-target",
-  "/labels tap-target",
   // #867: Settings, the Factory's and the project's
   "factory:/settings/general tap-target",
   "factory:/settings/accounts tap-target",
@@ -359,6 +351,171 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     await Promise.all(Array.from({ length: PAGES_AT_ONCE }, worker));
     const all = PHONE_PAGES.flatMap((path) => problems.get(path) ?? [`${path}: not measured`]);
     expect(all, all.join("\n")).toEqual([]);
+  });
+
+  describe("a page of tabs", () => {
+    /** The tabs of a report page, and every scope of its spend: the walk above sees only what a page opens on. */
+    const TABBED = [
+      { page: "/evals", tabs: 5, choices: [] },
+      { page: "/usage", tabs: 4, choices: ["All projects", "This machine"] },
+    ] as const;
+    const TABS = '[data-report-page] [data-slot="tabs-trigger"]';
+
+    /** Opens every fold on the page, and the ones inside them. Clicked in the page: there are dozens. */
+    async function unfold(page: Page): Promise<void> {
+      await page.waitForFunction(
+        () => {
+          const folded = document.querySelectorAll<HTMLElement>('[data-report-page] [data-slot="collapsible-trigger"][data-state="closed"]');
+          for (const trigger of folded) trigger.click();
+          return folded.length === 0;
+        },
+        undefined,
+        { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+      );
+    }
+
+    /** The texts that end in an ellipsis. The audit allows one, since a tap may show the rest; on these pages none does. */
+    const shortened = (): string[] =>
+      [...document.querySelectorAll("[data-report-page] *")]
+        .filter((element) => getComputedStyle(element).textOverflow === "ellipsis" && element.scrollWidth > element.clientWidth)
+        .map((element) => element.textContent ?? "");
+
+    /** The faults behind every tab of one page, each tab drawn once and measured on every screen. */
+    async function walkTabs({ page: path, tabs, choices }: (typeof TABBED)[number]): Promise<string[]> {
+      const problems: string[] = [];
+      const deadline = Date.now() + WALK_DEADLINE_MS;
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${ofProject(path)}`);
+        expect(await rendered(page)).toBe(true);
+        expect(await page.locator(TABS).count()).toBe(tabs);
+        const measureTabs = async (scope: string): Promise<void> => {
+          const count = await page.locator(TABS).count();
+          for (let at = 0; at < count; at += 1) {
+            if (Date.now() > deadline) throw new Error(`the walk's ${WALK_DEADLINE_MS}ms were up at ${scope}tab ${at + 1}`);
+            const tab = page.locator(TABS).nth(at);
+            await tab.tap();
+            await expect.poll(() => tab.getAttribute("aria-selected"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+            expect(await rendered(page)).toBe(true);
+            await unfold(page);
+            for (const screen of SCREENS) {
+              await page.setViewportSize(screen);
+              await settled(page, screen.width);
+              for (const { rule, element, detail, region } of await page.evaluate(auditPage)) {
+                if (region === "page") problems.push(`${path}, ${scope}${await tab.textContent()} at ${screen.width}px: ${rule}: ${element} (${detail})`);
+              }
+              for (const text of await page.evaluate(shortened)) problems.push(`${path}, ${scope}${await tab.textContent()} at ${screen.width}px: ends in dots: ${text}`);
+            }
+          }
+        };
+        await measureTabs("");
+        for (const choice of choices) {
+          await page.getByRole("radio", { name: choice }).tap();
+          await measureTabs(`${choice}, `);
+        }
+      } catch (error) {
+        // Beside what was already found, which a throw would lose.
+        problems.push(`${path}: could not be measured to the end: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        await context.close();
+      }
+      return problems;
+    }
+
+    it("has no fault behind any tab, with every fold open", async () => {
+      const problems = (await Promise.all(TABBED.map(walkTabs))).flat();
+      expect(problems, problems.join("\n")).toEqual([]);
+    });
+
+    it("keeps the chosen tab in view, in one row that scrolls by itself", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(SCREENS[1]);
+        await page.goto(`${demo!.origin}${ofProject("/evals")}`);
+        expect(await rendered(page)).toBe(true);
+        const strip = page.locator("[data-tab-strip]");
+        expect(await strip.evaluate((list) => new Set([...list.children].map((tab) => tab.getBoundingClientRect().top)).size)).toBe(1);
+        expect(await strip.evaluate((list) => list.scrollWidth > list.clientWidth)).toBe(true);
+        const chosenInView = (): Promise<string | null> =>
+          strip.evaluate((list) => {
+            const outer = list.getBoundingClientRect();
+            const tab = list.querySelector('[aria-selected="true"]')!;
+            const box = tab.getBoundingClientRect();
+            return box.left >= outer.left - 1 && box.right <= outer.right + 1 ? tab.textContent : null;
+          });
+        await page.getByRole("tab", { name: "Proposals" }).tap();
+        await expect.poll(chosenInView, { timeout: RENDER_TIMEOUT_MS }).toContain("Proposals");
+        expect(await strip.evaluate((list) => list.scrollLeft)).toBeGreaterThan(0);
+        // A turn of the phone and back: wide, nothing scrolls, and the offset is lost.
+        await page.setViewportSize({ width: 844, height: 390 });
+        await expect.poll(() => strip.evaluate((list) => list.scrollLeft), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+        await page.setViewportSize(SCREENS[1]);
+        await expect.poll(chosenInView, { timeout: RENDER_TIMEOUT_MS }).toContain("Proposals");
+        // Another screen's link opens Runs, with no finger or focus on the strip to scroll it.
+        await page.locator('[data-report-page] td:nth-child(4) button').first().tap();
+        await expect.poll(chosenInView, { timeout: RENDER_TIMEOUT_MS }).toContain("Runs");
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("opens a case's form as wide as the screen, not as the table around it", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(SCREENS[1]);
+        await page.goto(`${demo!.origin}${ofProject("/evals")}`);
+        expect(await rendered(page)).toBe(true);
+        await page.getByRole("tab", { name: "Test set" }).tap();
+        // The button is past the edge: the table is scrolled to it, and the form is in view all the same.
+        await page.getByRole("button", { name: "Edit", exact: true }).first().tap();
+        // Polled as one reading: a poll of the set can redraw the rows between two.
+        const formEdges = (): Promise<number[] | null> =>
+          page.evaluate(() => {
+            const box = document.querySelector('[data-report-page] [data-slot="table-row"] > [colspan] > *')?.getBoundingClientRect();
+            return box === undefined || box.width === 0 ? null : [Math.floor(box.left), Math.ceil(box.right)];
+          });
+        await expect.poll(formEdges, { timeout: RENDER_TIMEOUT_MS }).not.toBeNull();
+        const [left, right] = (await formEdges())!;
+        expect(left).toBeGreaterThanOrEqual(0);
+        expect(right).toBeLessThanOrEqual(SCREENS[1].width);
+        const faults = (await page.evaluate(auditPage)).filter(({ region }) => region === "page");
+        expect(faults).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("scrolls a wide table under its first column, and not the page", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(SCREENS[1]);
+        await page.goto(`${demo!.origin}${ofProject("/ownership")}`);
+        expect(await rendered(page)).toBe(true);
+        const seen = await page.locator('[data-report-page] [data-slot="table-container"]').evaluate((box) => {
+          const first = box.querySelector("tbody td")!;
+          const before = first.getBoundingClientRect().left;
+          box.scrollLeft = box.scrollWidth;
+          window.scrollTo({ left: 100 });
+          return {
+            moved: box.scrollLeft > 0,
+            shift: Math.round(first.getBoundingClientRect().left - before),
+            page: window.scrollX,
+            chained: getComputedStyle(box).overscrollBehaviorX,
+          };
+        });
+        expect(seen).toEqual({ moved: true, shift: 0, page: 0, chained: "contain" });
+      } finally {
+        await context.close();
+      }
+    });
   });
 
   describe("the frame", () => {

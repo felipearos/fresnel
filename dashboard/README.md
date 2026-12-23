@@ -3833,6 +3833,10 @@ opens each of these at both widths, except the bridge banner, which only the
 remote page draws, and also simulates a notch and a home bar. Of the dialogs it
 opens two: Sleep project and the automation editor.
 
+The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
+so the suite also goes through each of them, with every fold open and on every
+spend scope, and there a text that ends in an ellipsis fails too (#866).
+
 The pages come from `PHONE_PAGES`, compared with `ui/route-tree.ts`: a new
 route goes there, or in `NOT_AUDITED` with the reason. The demo's own banner is
 hidden while measuring, and the suite brings its own fonts, so the result does
@@ -3843,3 +3847,10 @@ queries for phones (`ui/phone-css.test.ts`), so it cannot change a desktop. The
 page asks for `viewport-fit=cover`, so whatever touches an edge of the screen
 must keep clear of the notch there: a new header takes `data-frame-header`, a
 note fixed in the corner `data-corner-note`.
+
+It also holds what the report pages share (Usage, Learnings, Evals, Ownership,
+Reconciliation and Labels: `REPORT_PAGES` in `ui/app.tsx`, marked
+`data-report-page`): controls a thumb can hit, 16 px fields, and wide tables
+that scroll under a first column that stays. A tab strip too long for a phone
+takes `data-tab-strip` to scroll in one row, on these pages only; keeping the
+chosen tab in view is the page's own effect (`ui/evals.tsx`).

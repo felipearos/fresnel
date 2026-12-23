@@ -34,9 +34,10 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "ralph-orchestrator.test.ts": 54,
   "dashboard/agents-http.test.ts": 47,
   "ralph-gate-outcome.test.ts": 42,
-  // About 20 s on a loop's host, counted twice as the click-through is: it
-  // measures four pages at once in Chromium. Not yet measured on CI.
-  "dashboard/demo/phone-width.e2e.test.ts": 40,
+  // About 40 s on a loop's host, counted twice as the click-through is: it
+  // measures four pages at once in Chromium, then every tab of two (#866).
+  // Not yet measured on CI.
+  "dashboard/demo/phone-width.e2e.test.ts": 80,
   "dashboard/remote/remote-ui.e2e.test.ts": 39,
   "backtest/backtest-score.test.ts": 36,
   "dashboard/chat-ui.e2e.test.ts": 35,

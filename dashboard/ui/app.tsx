@@ -2695,10 +2695,22 @@ export function AgentsPage(): React.ReactNode {
   return <ProjectOverview page="agents" />;
 }
 
+/** The pages that report on the loops: what a thumb needs of them is said once, in `phone.css` (#866). */
+const REPORT_PAGES: ReadonlySet<Page> = new Set<Page>(["usage", "learnings", "evals", "ownership", "reconciliation", "labels"]);
+
 /** One overview page under its own route, from what the project chrome polls. */
 function ProjectOverview({ page }: { page: Page }): React.ReactNode {
   const { project, feed, setup, refresh, refreshSetup, navigate } = useProjectPage();
-  return <Overview project={project} page={page} feed={feed} setup={setup} refresh={refresh} refreshSetup={refreshSetup} navigate={navigate} />;
+  const overview = (
+    <Overview project={project} page={page} feed={feed} setup={setup} refresh={refresh} refreshSetup={refreshSetup} navigate={navigate} />
+  );
+  if (!REPORT_PAGES.has(page)) return overview;
+  // `contents`: the mark draws no box of its own, so no layout knows it is there.
+  return (
+    <div data-report-page className="contents">
+      {overview}
+    </div>
+  );
 }
 
 /** `/p/$project/notifications` */
