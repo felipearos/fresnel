@@ -674,8 +674,6 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'if [ "$1" = "-C" ]; then',
     '  case "$3 $4" in',
     '    "rev-parse --git-dir") echo .git; exit 0 ;;',
-    '    "rev-parse HEAD") echo "${FAKE_HOME_HEAD:-hhhh111}"; exit 0 ;;',
-    '    "rev-parse origin/main") echo "${FAKE_HOME_MAIN:-hhhh111}"; exit 0 ;;',
     '  esac',
     '  exit 0',
     'fi',
@@ -1049,6 +1047,14 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // The real sleep reader, which `control_pending` asks once a marker is there.
     '  *project-sleep.ts)',
     `    exec ${JSON.stringify(REAL_BUN)} ${JSON.stringify(join(HARNESS, 'loop/project-sleep.ts'))} "\${@:2}" ;;`,
+    // The harness check at start (#941), pinned by its own suite: a current
+    // checkout unless FAKE_HARNESS_LINE says otherwise. FAKE_HARNESS_HANG=<s>
+    // never answers in time, FAKE_HARNESS_EXIT fails with nothing said.
+    '  *harness-version.ts)',
+    '    [ -n "${FAKE_HARNESS_HANG:-}" ] && exec sleep "$FAKE_HARNESS_HANG"',
+    '    [ -n "${FAKE_HARNESS_EXIT:-}" ] && exit "$FAKE_HARNESS_EXIT"',
+    `    printf '%b\\n' "\${FAKE_HARNESS_LINE-current}"`,
+    '    exit 0 ;;',
     // An alert whose sender asks whether it was raised. FAKE_PUSH_MISSES=<n>:
     // the first n reach nobody, and exit 0 all the same, as the real one does.
     '  *push-notification.ts)',

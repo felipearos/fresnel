@@ -221,16 +221,27 @@ LOOP_PLUGINS="${RALPH_PLUGINS-${RALPH_PROJECT_PLUGINS:-}}"
 # Unlike the project worktree below, a stale harness is WARNED about rather
 # than refused: every loop on the machine runs this one checkout, and refusing
 # here would stop all of them over a pull nobody has made yet.
+# `loop/harness-version.ts` counts what is missing, as it does for the dashboard,
+# so the two never disagree; journal and learnings commits are not a change. It
+# bounds itself; the outer `timeout` is for a CLI that hangs, and nothing it
+# answers, or fails to, stops the loop from starting.
 if git -C "$RALPH_HOME" rev-parse --git-dir >/dev/null 2>&1; then
-  GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -oBatchMode=yes' \
-    timeout "${RALPH_FETCH_TIMEOUT:-30}" git -C "$RALPH_HOME" fetch --quiet origin main 2>/dev/null || true
-  RALPH_HOME_HEAD="$(git -C "$RALPH_HOME" rev-parse HEAD 2>/dev/null || true)"
-  RALPH_HOME_BASE="$(git -C "$RALPH_HOME" rev-parse origin/main 2>/dev/null || true)"
-  if [ -n "$RALPH_HOME_HEAD" ] && [ -n "$RALPH_HOME_BASE" ] && [ "$RALPH_HOME_HEAD" != "$RALPH_HOME_BASE" ] &&
-     git -C "$RALPH_HOME" merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
-    echo "${LOOP_DISPLAY}: warning: the harness at ${RALPH_HOME} is behind its origin/main." >&2
-    echo "       Update when no loop is mid-iteration: git -C ${RALPH_HOME} pull --ff-only" >&2
-  fi
+  IFS=$'\t' read -r HARNESS_STATE HARNESS_DETAIL HARNESS_HOW HARNESS_UPDATE < <(
+    timeout -k 5 "${RALPH_HARNESS_CHECK_TIMEOUT:-100}" bun "$RALPH_HOME/loop/harness-version.ts" --home "$RALPH_HOME" --line 2>/dev/null
+  ) || true
+  case "$HARNESS_STATE" in
+    current | none) ;;
+    behind)
+      echo "${LOOP_DISPLAY}: warning: the harness at ${RALPH_HOME} is missing changes merged to its origin/main: ${HARNESS_DETAIL}." >&2
+      if [ "$HARNESS_HOW" = command ]; then
+        echo "       Update when no loop is mid-iteration: ${HARNESS_UPDATE}" >&2
+      else
+        echo "       A pull cannot update it: ${HARNESS_UPDATE}." >&2
+      fi
+      ;;
+    unknown) echo "${LOOP_DISPLAY}: warning: could not check whether the harness at ${RALPH_HOME} is missing merged changes: ${HARNESS_DETAIL}." >&2 ;;
+    *) echo "${LOOP_DISPLAY}: warning: could not check whether the harness at ${RALPH_HOME} is missing merged changes: the check did not answer." >&2 ;;
+  esac
 fi
 
 # --- Worktree freshness -----------------------------------------------------

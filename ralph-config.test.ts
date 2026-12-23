@@ -544,22 +544,39 @@ describe('the project seam', () => {
     expect(run.argv.some((line) => line.startsWith('claude '))).toBe(false);
   });
 
-  it('warns, but starts, when the shared harness is behind its origin/main', () => {
-    const run = runSupervisor(scratchWorktree(), ['1'], {
-      FAKE_HOME_HEAD: 'home-old',
-      FAKE_HOME_MAIN: 'home-new',
-      FAKE_SIGIL: '<ralph>COMPLETE</ralph>',
-    });
+  const startsOn = (env: Record<string, string>) => {
+    const run = runSupervisor(scratchWorktree(), ['1'], { FAKE_SIGIL: '<ralph>COMPLETE</ralph>', ...env });
     expect(run.status).toBe(0);
-    expect(run.stderr).toContain('the harness at');
-    expect(run.stderr).toContain('is behind its origin/main');
     expect(run.argv.filter((line) => line.startsWith('claude run-id='))).toHaveLength(1);
+    return run;
+  };
+
+  it('warns, but starts, when the shared harness is missing merged changes', () => {
+    const run = startsOn({ FAKE_HARNESS_LINE: 'behind\\t57\\tcommand\\tgit -C /h pull --ff-only' });
+    expect(run.stderr).toContain('is missing changes merged to its origin/main: 57.');
+    expect(run.stderr).toContain('Update when no loop is mid-iteration: git -C /h pull --ff-only');
+    expect(run.argv.some((line) => /harness-version\.ts --home \S+ --line$/.test(line))).toBe(true);
   });
 
-  it('says nothing about the harness when it is current', () => {
-    const run = runSupervisor(scratchWorktree(), ['1'], { FAKE_SIGIL: '<ralph>COMPLETE</ralph>' });
-    expect(run.status).toBe(0);
-    expect(run.stderr).not.toContain('the harness at');
+  it('says why when a pull cannot update the harness', () => {
+    const run = startsOn({ FAKE_HARNESS_LINE: 'behind\\t1\\twhy\\tits branch does not track origin/main' });
+    expect(run.stderr).toContain('A pull cannot update it: its branch does not track origin/main.');
+  });
+
+  it.each([
+    ['is unknown', { FAKE_HARNESS_LINE: 'unknown\\torigin/main could not be fetched, tried twice' }, 'could not be fetched, tried twice'],
+    ['fails', { FAKE_HARNESS_EXIT: '1' }, 'did not answer'],
+    ['prints nothing readable', { FAKE_HARNESS_LINE: 'Segmentation fault' }, 'did not answer'],
+    ['hangs', { FAKE_HARNESS_HANG: '600', RALPH_HARNESS_CHECK_TIMEOUT: '1' }, 'did not answer'],
+  ])('starts, and says in one line that the harness could not be checked, when the check %s', (_, env, why) => {
+    const said = startsOn(env as Record<string, string>).stderr.split('\n').filter((line) => line.includes('the harness at'));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('could not check whether the harness at');
+    expect(said[0]).toContain(why);
+  });
+
+  it.each(['current', 'none'])('says nothing about the harness when the check answers %s', (line) => {
+    expect(startsOn({ FAKE_HARNESS_LINE: line }).stderr).not.toContain('the harness at');
   });
 
   it('runs in the project and hands every child RALPH_HOME and RALPH_PROJECT', () => {
