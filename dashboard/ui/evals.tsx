@@ -662,6 +662,15 @@ export function EvalsPage() {
   };
   useEffect(() => clearTimers, []);
   // The counts read the same polled reads the screens do, so a tab says what waits behind it.
+  const strip = useRef<HTMLDivElement | null>(null);
+  // On a phone the strip scrolls sideways, and a screen can open another's tab.
+  // Only the strip moves: `scrollIntoView` would take the page along.
+  useEffect(() => {
+    const list = strip.current;
+    const chosen = list?.querySelector<HTMLElement>('[data-state="active"]');
+    if (list === null || chosen == null) return;
+    list.scrollLeft += chosen.getBoundingClientRect().left + chosen.offsetWidth / 2 - (list.getBoundingClientRect().left + list.clientWidth / 2);
+  }, [tab]);
   const { read: inboxRead } = useEvalInbox();
   const { read: proposalsRead } = useEvalProposals();
   const { read: setRead } = useEvalSet();
@@ -690,7 +699,7 @@ export function EvalsPage() {
   };
   return (
     <Tabs value={tab} onValueChange={(value) => setTab(value as EvalsTab)} className="gap-4">
-      <TabsList variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="Evals screen">
+      <TabsList ref={strip} data-tab-strip variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="Evals screen">
         <TabsTrigger value="runs" className="h-7 flex-none px-2.5">Runs</TabsTrigger>
         <TabsTrigger value="set" className="h-7 flex-none px-2.5">Test set<TabCount count={setCount} tone="warn" /></TabsTrigger>
         <TabsTrigger value="suggestions" className="h-7 flex-none px-2.5">Suggestions</TabsTrigger>

@@ -143,8 +143,8 @@ function KpiStrip({ kpis }: { kpis: SpendKpi[] }) {
           )}
         >
           <dt className="text-xs text-muted-foreground">{kpi.label}</dt>
-          <dd className={cn("mt-0.5 truncate font-semibold tracking-tight tabular-nums", index === 0 ? "text-2xl" : "text-xl")}>{kpi.value}</dd>
-          {kpi.hint !== null && <dd className={cn("mt-0.5 truncate text-xs", TONE_TEXT[kpi.hintTone])}>{kpi.hint}</dd>}
+          <dd className={cn("mt-0.5 font-semibold tracking-tight break-words tabular-nums md:truncate", index === 0 ? "text-2xl" : "text-xl")}>{kpi.value}</dd>
+          {kpi.hint !== null && <dd className={cn("mt-0.5 text-xs break-words md:truncate", TONE_TEXT[kpi.hintTone])}>{kpi.hint}</dd>}
         </div>
       ))}
     </dl>

@@ -120,14 +120,6 @@ const KNOWN_FAULTS: readonly string[] = [
   "/backlog tap-target",
   "/backlog input-zoom",
   "/ci tap-target",
-  // #866: Usage, Learnings, Evals, Ownership, Reconciliation, Labels
-  "/usage tap-target",
-  "/usage input-zoom",
-  "/learnings tap-target",
-  "/evals covered",
-  "/evals tap-target",
-  "/ownership tap-target",
-  "/labels tap-target",
   // #867: Settings, the Factory's and the project's
   "factory:/settings/general tap-target",
   "factory:/settings/accounts tap-target",
@@ -359,6 +351,132 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     await Promise.all(Array.from({ length: PAGES_AT_ONCE }, worker));
     const all = PHONE_PAGES.flatMap((path) => problems.get(path) ?? [`${path}: not measured`]);
     expect(all, all.join("\n")).toEqual([]);
+  });
+
+  describe("a page of tabs", () => {
+    /** The tabs of a report page, and every scope of its spend: the walk above sees only what a page opens on. */
+    const TABBED = [
+      { page: "/evals", tabs: 5, choices: [] },
+      { page: "/usage", tabs: 4, choices: ["All projects", "This machine"] },
+    ] as const;
+    const TABS = '[data-report-page] [data-slot="tabs-trigger"]';
+
+    /** Opens every fold on the page, and the ones inside them. Clicked in the page: there are dozens. */
+    async function unfold(page: Page): Promise<void> {
+      await page.waitForFunction(
+        () => {
+          const folded = document.querySelectorAll<HTMLElement>('[data-report-page] [data-slot="collapsible-trigger"][data-state="closed"]');
+          for (const trigger of folded) trigger.click();
+          return folded.length === 0;
+        },
+        undefined,
+        { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+      );
+    }
+
+    /** The texts that end in an ellipsis. The audit allows one, since a tap may show the rest; on these pages none does. */
+    const shortened = (): string[] =>
+      [...document.querySelectorAll("[data-report-page] *")]
+        .filter((element) => getComputedStyle(element).textOverflow === "ellipsis" && element.scrollWidth > element.clientWidth)
+        .map((element) => element.textContent ?? "");
+
+    /** The faults behind every tab of one page, each tab drawn once and measured on every screen. */
+    async function walkTabs({ page: path, tabs, choices }: (typeof TABBED)[number]): Promise<string[]> {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${ofProject(path)}`);
+        expect(await rendered(page)).toBe(true);
+        expect(await page.locator(TABS).count()).toBe(tabs);
+        const problems: string[] = [];
+        const measureTabs = async (scope: string): Promise<void> => {
+          const count = await page.locator(TABS).count();
+          for (let at = 0; at < count; at += 1) {
+            const tab = page.locator(TABS).nth(at);
+            await tab.tap();
+            await expect.poll(() => tab.getAttribute("aria-selected")).toBe("true");
+            expect(await rendered(page)).toBe(true);
+            await unfold(page);
+            for (const screen of SCREENS) {
+              await page.setViewportSize(screen);
+              await settled(page, screen.width);
+              for (const { rule, element, detail, region } of await page.evaluate(auditPage)) {
+                if (region === "page") problems.push(`${path}, ${scope}${await tab.textContent()} at ${screen.width}px: ${rule}: ${element} (${detail})`);
+              }
+              for (const text of await page.evaluate(shortened)) problems.push(`${path}, ${scope}${await tab.textContent()} at ${screen.width}px: ends in dots: ${text}`);
+            }
+          }
+        };
+        await measureTabs("");
+        for (const choice of choices) {
+          await page.getByRole("radio", { name: choice }).tap();
+          await measureTabs(`${choice}, `);
+        }
+        return problems;
+      } finally {
+        await context.close();
+      }
+    }
+
+    it("has no fault behind any tab, with every fold open", async () => {
+      const problems = (await Promise.all(TABBED.map(walkTabs))).flat();
+      expect(problems, problems.join("\n")).toEqual([]);
+    });
+
+    it("keeps the chosen tab in view, in one row that scrolls by itself", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(SCREENS[1]);
+        await page.goto(`${demo!.origin}${ofProject("/evals")}`);
+        expect(await rendered(page)).toBe(true);
+        const strip = page.locator("[data-tab-strip]");
+        expect(await strip.evaluate((list) => new Set([...list.children].map((tab) => tab.getBoundingClientRect().top)).size)).toBe(1);
+        expect(await strip.evaluate((list) => list.scrollWidth > list.clientWidth)).toBe(true);
+        // Chosen by keyboard, as another screen's link does: no finger has scrolled the strip to it.
+        await page.getByRole("tab", { name: "Runs" }).focus();
+        await page.keyboard.press("End");
+        await expect
+          .poll(() =>
+            strip.evaluate((list) => {
+              const outer = list.getBoundingClientRect();
+              const tab = list.querySelector('[aria-selected="true"]')!.getBoundingClientRect();
+              return list.scrollLeft > 0 && tab.left >= outer.left - 1 && tab.right <= outer.right + 1;
+            }),
+          )
+          .toBe(true);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("scrolls a wide table under its first column, and not the page", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(SCREENS[1]);
+        await page.goto(`${demo!.origin}${ofProject("/ownership")}`);
+        expect(await rendered(page)).toBe(true);
+        const seen = await page.locator('[data-report-page] [data-slot="table-container"]').evaluate((box) => {
+          const first = box.querySelector("tbody td")!;
+          const before = first.getBoundingClientRect().left;
+          box.scrollLeft = box.scrollWidth;
+          window.scrollTo({ left: 100 });
+          return {
+            moved: box.scrollLeft > 0,
+            shift: Math.round(first.getBoundingClientRect().left - before),
+            page: window.scrollX,
+            chained: getComputedStyle(box).overscrollBehaviorX,
+          };
+        });
+        expect(seen).toEqual({ moved: true, shift: 0, page: 0, chained: "contain" });
+      } finally {
+        await context.close();
+      }
+    });
   });
 
   describe("the frame", () => {

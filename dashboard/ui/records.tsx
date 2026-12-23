@@ -173,7 +173,7 @@ export function Ownership({
                     {entry.claims.map((claim) => `${claim.loop} (${claim.status})`).join(", ") || "—"}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">{entry.working.join(", ") || "—"}</TableCell>
-                  <TableCell className="max-w-0 truncate" title={entry.title ?? undefined}>
+                  <TableCell className="max-md:min-w-64 max-md:whitespace-normal md:max-w-0 md:truncate" title={entry.title ?? undefined}>
                     {entry.title ?? <span className="text-muted-foreground">title unknown</span>}
                   </TableCell>
                 </TableRow>
