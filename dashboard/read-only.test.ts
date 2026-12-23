@@ -875,7 +875,7 @@ describe("the declared read surfaces are a closed list", () => {
       "runtime.trackerIssues": { script: "tracker/tracker.ts", args: ["list", "--json", "--limit", "1000"] },
       "runtime.pullsOpen": {
         command: "gh",
-        args: ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,isDraft,headRefName,author,reviewDecision,additions,deletions,updatedAt,closingIssuesReferences,statusCheckRollup"],
+        args: ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,isDraft,headRefName,author,reviewDecision,additions,deletions,updatedAt,closingIssuesReferences,statusCheckRollup,labels,headRefOid"],
       },
       "runtime.pullsMerged": {
         command: "gh",

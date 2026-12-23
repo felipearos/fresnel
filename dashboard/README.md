@@ -1906,7 +1906,9 @@ them, and refuses the writes.
   and whether it has `expired` or been escalated, or `null` when no park names
   the ticket (a frontier older than #776 sends no field, which reads as `null`).
   Beside the census the same read carries `prs`, one PR standing per ticket
-  for the backlog's chips, and `pulls`: every open PR, newest first, with its
+  for the backlog's chips (an open PR's also has its `labels`, `branch` and
+  `waitsOn`, the PR it waits for, from the store's `medicWaits`; an absent one
+  is unknown), and `pulls`: every open PR, newest first, with its
   `title`, check `state`, `draft`, `head` branch, `author`, `review` decision,
   `additions`/`deletions`, the tickets it `closes` and `updatedAt`, from the
   same open `gh pr list` read. Either is null when that read failed. The

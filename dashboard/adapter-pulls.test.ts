@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import type { MedicWaitEntry } from "./ci-health";
 import { COMMAND_SURFACE, RalphContractError, narrowPullRows, narrowPullStatuses, pullState } from "./adapter";
 
 const run = (name: string, status: string, conclusion: string | null = null) => ({ name, status, conclusion });
@@ -69,7 +70,69 @@ describe("narrowing gh pr list to one status per ticket", () => {
     ]);
   });
 
+  describe("whose move an open PR is", () => {
+    const pr = (extra: Record<string, unknown> = {}) => ({
+      number: 50,
+      headRefName: "acme-loop/10-work",
+      headRefOid: "h1",
+      labels: [{ name: "waits-on-pr" }],
+      closingIssuesReferences: [{ number: 10 }],
+      ...extra,
+    });
+    const entry = (extra: Partial<MedicWaitEntry> = {}): MedicWaitEntry => ({ head: "h1", wait: { head: "h1", on: 40 }, closed: false, ...extra });
+    const waitsOn = (known?: MedicWaitEntry, extra: Record<string, unknown> = {}, others: unknown[] = []) =>
+      narrowPullStatuses([pr(extra), ...others], [], new Map(known === undefined ? [] : [[50, known]]))[0]!.waitsOn;
+
+    it("carries the label names and the branch", () => {
+      expect(narrowPullStatuses([pr({ labels: [{ name: "acme-loop-wip" }, { name: "hold" }] })], [])).toStrictEqual([
+        { issue: 10, pr: 50, state: "open", draft: false, mergedAt: null, labels: ["acme-loop-wip", "hold"], branch: "acme-loop/10-work", waitsOn: null },
+      ]);
+    });
+
+    it("waits for nothing without the label, whatever is remembered", () => {
+      expect(waitsOn(entry(), { labels: [] })).toBeNull();
+    });
+
+    it("waits for an unknown PR while nothing was read at this head", () => {
+      expect(waitsOn()).toEqual({ pr: null });
+      expect(waitsOn(entry({ head: "h0" }))).toEqual({ pr: null });
+      expect(waitsOn(entry(), { headRefOid: undefined })).toEqual({ pr: null });
+      expect(waitsOn(entry({ head: "", wait: null }), { headRefOid: "" })).toEqual({ pr: null });
+    });
+
+    it("is over when no marker was found, or the head moved since the marker", () => {
+      expect(waitsOn(entry({ wait: null }))).toBeNull();
+      expect(waitsOn(entry({ wait: { head: "h0", on: 40 } }))).toBeNull();
+    });
+
+    it("waits for the PR while it is open, a remembered close notwithstanding", () => {
+      const awaited = { number: 40, closingIssuesReferences: [] };
+      expect(waitsOn(entry(), {}, [awaited])).toEqual({ pr: 40 });
+      expect(waitsOn(entry({ closed: true }), {}, [awaited])).toEqual({ pr: 40 });
+    });
+
+    it("is over once an unlisted PR was read as closed, and only then", () => {
+      expect(waitsOn(entry({ closed: true }))).toBeNull();
+      expect(waitsOn(entry())).toEqual({ pr: 40 });
+    });
+
+    it("leaves out what it cannot read, and keeps the PR", () => {
+      for (const labels of [undefined, null, "hold", [null], ["hold"], [{ name: "hold" }, { name: 3 }]]) {
+        expect(narrowPullStatuses([pr({ labels, headRefName: null })], [], new Map([[50, entry()]]))).toStrictEqual([
+          { issue: 10, pr: 50, state: "open", draft: false, mergedAt: null },
+        ]);
+      }
+    });
+
+    it("says none of it about a merged PR", () => {
+      expect(narrowPullStatuses([], [pr()], new Map([[50, entry()]]))).toStrictEqual([
+        { issue: 10, pr: 50, state: "merged", draft: false, mergedAt: null },
+      ]);
+    });
+  });
+
   it("throws on a drifted shape rather than drawing a guess", () => {
+    expect(() => narrowPullStatuses([null], [])).toThrow(RalphContractError);
     expect(() => narrowPullStatuses({}, [])).toThrow(RalphContractError);
     expect(() => narrowPullStatuses([{ number: "x" }], [])).toThrow(RalphContractError);
   });
