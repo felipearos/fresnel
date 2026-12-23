@@ -271,7 +271,8 @@ export function ProjectSleepToggle({ project, compact = false }: { project: stri
             }}
           >
             <Sun className="size-3.5" />
-            {waking ? "Waking…" : "Wake project"}
+            {/* On a phone the sun alone: the words crushed the project's name and the page's title beside them. */}
+            <span className="max-md:sr-only">{waking ? "Waking…" : "Wake project"}</span>
           </Button>
         </Tip>
       </DisabledTip>

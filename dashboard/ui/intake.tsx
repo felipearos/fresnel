@@ -1099,7 +1099,7 @@ export function IntakePage({ project }: { project: string }) {
         metricsNeedPassword={metricsLocked(access)}
       />
       <SidebarInset className="h-dvh overflow-hidden">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+        <header data-frame-header="intake" className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
           <SidebarTrigger aria-label="Mostrar u ocultar menú" />
           <Separator orientation="vertical" className="data-[orientation=vertical]:h-4" />
           <nav aria-label="Ubicación" className="flex min-w-0 items-center gap-2 text-sm">
