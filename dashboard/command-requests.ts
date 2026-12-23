@@ -23,6 +23,7 @@ import {
   type ConnectorConfigEdit,
   type EvalAxis,
   type HostSettingsRequest,
+  type LoopMemory,
   type Phase,
   type ProjectEdit,
   type PushDeviceRequest,
@@ -893,16 +894,32 @@ export function parseEvalProposalOpenPr(raw: unknown): { proposal: string } {
 }
 
 /**
- * The host's settings write (`POST /api/host-settings`): the time zone, or
- * null for Automatic. Kept here, not in its feature group, so the design
- * preview parses it as production does without importing a group.
+ * The host's settings write (`POST /api/host-settings`): the time zone (null
+ * for Automatic), the loops' memory limit (null for the default), or both. A
+ * field the body leaves out stays out of the result, because absent means
+ * "unchanged". Only shape is judged: which zones and sizes are good is the
+ * store's to say. Kept here, not in its feature group, so the design preview
+ * parses it as production does without importing a group.
  */
 export function parseHostSettingsRequest(body: unknown): HostSettingsRequest {
   if (!isObject(body)) throw invalid("the request body must be a JSON object");
-  if (!("timeZone" in body)) throw invalid("'timeZone' is required: an IANA zone, or null for Automatic");
-  const timeZone = body.timeZone;
-  if (timeZone !== null && typeof timeZone !== "string") throw invalid("'timeZone' must be a string or null");
-  return { timeZone };
+  if (!("timeZone" in body) && !("loopMemory" in body)) {
+    throw invalid("'timeZone' (an IANA zone, or null for Automatic) or 'loopMemory' (\"off\", a memory and swap limit, or null for the default) is required");
+  }
+  const request: HostSettingsRequest = {};
+  if ("timeZone" in body) {
+    const timeZone = body.timeZone;
+    if (timeZone !== null && typeof timeZone !== "string") throw invalid("'timeZone' must be a string or null");
+    request.timeZone = timeZone;
+  }
+  if ("loopMemory" in body) request.loopMemory = parseLoopMemory(body.loopMemory);
+  return request;
+}
+
+function parseLoopMemory(value: unknown): LoopMemory | null {
+  if (value === null || value === "off") return value;
+  if (isObject(value) && typeof value.high === "string" && typeof value.swap === "string") return { high: value.high, swap: value.swap };
+  throw invalid("'loopMemory' must be null, \"off\", or an object with 'high' and 'swap' as strings");
 }
 
 const PUSH_ACTIONS = ["register", "rename", "choose", "remove", "test"] as const;

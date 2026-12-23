@@ -470,13 +470,25 @@ describe("the preview's host settings", () => {
   const settings = (init?: RequestInit) => own(new Request(`${BASE}/api/host-settings`, init));
 
   it("reads Automatic, saves a known zone in memory and refuses an unknown one as the server does", async () => {
-    expect(await (await settings()).json()).toEqual({ version: 1, timeZone: null });
+    expect(await (await settings()).json()).toEqual({ version: 1, timeZone: null, loopMemory: null });
     const saved = await settings({ method: "POST", body: JSON.stringify({ timeZone: "America/Santiago" }) });
     expect(saved.status).toBe(200);
-    expect(await saved.json()).toEqual({ version: 1, timeZone: "America/Santiago" });
+    expect(await saved.json()).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null });
     const refused = await settings({ method: "POST", body: JSON.stringify({ timeZone: "Mars/Olympus" }) });
     expect(refused.status).toBe(400);
-    expect(await (await settings()).json()).toEqual({ version: 1, timeZone: "America/Santiago" });
+    expect(await (await settings()).json()).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null });
+  });
+
+  it("keeps one field when the other is saved, and refuses a limit out of range", async () => {
+    const save = (body: unknown) => settings({ method: "POST", body: JSON.stringify(body) });
+    const loopMemory = { high: "60%", swap: "10%" };
+    await save({ timeZone: "America/Santiago" });
+    expect(await (await save({ loopMemory })).json()).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory });
+    expect(await (await save({ timeZone: null })).json()).toEqual({ version: 1, timeZone: null, loopMemory });
+    const refused = await save({ loopMemory: { high: "9%", swap: "10%" } });
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { message: string }).message).toContain("Memory must be");
+    expect(await (await settings()).json()).toEqual({ version: 1, timeZone: null, loopMemory });
   });
 });
 

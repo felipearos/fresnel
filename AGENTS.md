@@ -69,6 +69,8 @@ folder by what it does; tests sit beside their sources.
   and the one alert that is owed for it, #634),
   `harness-version.ts` (which merged changes the checkout the loops run from is
   missing, and which loops started before its last update, #941),
+  `loop-memory.ts` (the memory limit all loops share, as `start.sh` asks for it
+  before it sets it on `ralphloops.slice`, #957),
   `locked-file.ts` (one small JSON record per host, changed under a lock),
   `loop-state.ts`, `process-start.ts` (whether a recorded pid is still the
   process that recorded it), `observe.ts`, `timeline.ts`, `speed.ts` (the

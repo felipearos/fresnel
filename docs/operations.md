@@ -2969,10 +2969,15 @@ supervisor in a transient user scope of its own,
 the dashboard's start route sets, else the worktree directory's name), so
 `systemctl --user status ralph-loop-<project>-<loop>.scope` shows it and a kill
 of the dashboard's cgroup leaves it running. A scope still held by a dead
-supervisor's children is stopped before the name is taken again. Without
-`systemd-run --user`, or when it refuses, it falls back to `nohup setsid`;
-`loop.stdout` says which path it took. `RALPH_LOOP_SCOPE=off` forces the
-fallback (the test suite sets it). A reboot is covered by the dashboard's
+supervisor's children is stopped before the name is taken again. When another
+worktree's live loop holds the name (two projects can each have a `rafa-loop`),
+the loop runs as `ralph-loop-<project>-<loop>-<hash>.scope`, where `<hash>` is
+the first 8 hex digits of the SHA-256 of the worktree's real path. It takes that
+name too when a dead supervisor's children cannot be stopped in time. Every start
+looks under both names for a live supervisor of its worktree first. Without
+`systemd-run --user`, when it refuses, or when other worktrees hold both names,
+it falls back to `nohup setsid`; `loop.stdout` says which path it took.
+`RALPH_LOOP_SCOPE=off` forces the fallback (the test suite sets it). A reboot is covered by the dashboard's
 reconciler, which restarts every loop that died without choosing to stop and,
 since #6, every loop the shutdown itself stopped: a supervisor's trap records
 the SIGTERM a reboot sends it and asks systemd whether the host is going down
@@ -2981,6 +2986,56 @@ is restarted unless systemd said the host was running, which makes it a
 `kill`: that stays stopped across a later reboot, as does a Stop now. A record
 with no reading keeps the boot-time rule (`dashboard/README.md`, "A shutdown
 is restarted at the next boot").
+
+**The memory limit all loops share (#957).** Every scope sits in one systemd
+user slice, `ralphloops.slice`, so when the loops together use too much they
+slow each other down and not the whole host. `start.sh` sets the slice again at
+every start, so a changed setting holds for all running loops from the next
+start of any of them; a loop that was started before the slice existed joins it
+only when it next starts. What it sets:
+
+- `MemoryHigh`, 50% of RAM by default. Past it the loops slow down; nothing is
+  killed for passing it, and no `MemoryMax` is set.
+- `MemorySwapMax`, 25% of the host's swap by default, in bytes worked out from
+  `SwapTotal` in `/proc/meminfo`. Without it the first limit would only push
+  the loops into swap.
+- A kill of last resort, so that loops stuck at the limit do not wait all night:
+  when the slice has been under memory pressure above 80% for five minutes,
+  `systemd-oomd` ends one loop's scope and the dashboard's reconciler starts
+  that loop again. The five minutes need systemd 257; on an older one the kill
+  is turned off for the slice. They are not guaranteed: Fedora's default for
+  every user slice kills after 20 seconds and also covers the user manager
+  above this slice, so when little else runs, `systemd-oomd` can still act
+  after 20 seconds, and not always on a loop.
+
+The two sizes are the host setting `loopMemory`, on the dashboard's
+**Settings → General → Loop memory**, stored in
+`~/.config/ralph/host-settings.json`: absent or `null` is the default, `"off"`
+is no limit (the kill of last resort stays set), and
+`{ "high": "60%", "swap": "8G" }` is a custom one. Sizes are whole numbers:
+`high` is `10%` to `100%` or at least `4G`, `swap` is `0%` to `100%` or `0G`
+and up. Anything else reads as the default.
+
+```bash
+bun ~/ralph/loop/loop-memory.ts    # the two sizes the next start will set
+systemctl --user show ralphloops.slice -p MemoryHigh -p MemorySwapMax -p MemoryCurrent
+cat "/sys/fs/cgroup$(systemctl --user show -p ControlGroup --value ralphloops.slice)/memory.pressure"
+```
+
+The loops are held at the limit when `MemoryCurrent` is near `MemoryHigh` and
+the `full` line of `memory.pressure` stays well above 0.
+
+These do not count towards the limit: Docker containers (they belong to the
+Docker daemon), Buildkite builds, eval runs (`evals/eval-runs.ts` gives each a
+scope of its own), a loop on the `nohup setsid` fallback, and a `ralph.sh` run
+by hand. Everything else a loop starts does.
+
+A loop always starts, whatever fails here, and `loop.stdout` says what it got:
+`memory limit not confirmed` when the slice could not be set (the loop still
+runs in it), `no memory limit` on the fallback. When `loop/loop-memory.ts` itself
+fails or takes too long, an active slice keeps its limits and an inactive one
+gets the defaults. All of
+this adds at most 6 seconds to a start.
 
 Waiting does not consume an iteration; the cap counts spawned turns. All loops
 on a machine run the same `~/ralph/ralph.sh`; each is told apart by its working
@@ -3156,11 +3211,13 @@ reading stands: usage only rises until the window resets. See `usage/usage-stop.
 Settings that belong to the host rather than to one project live on the
 dashboard's global **Settings** page (`/settings`, in the sidebar footer;
 the per-project page is **Project settings**). Today that is the **Time
-zone** the dashboard shows times in: Automatic (each viewer's browser zone)
-or a named IANA zone. It is stored once per host in
+zone** the dashboard shows times in, Automatic (each viewer's browser zone)
+or a named IANA zone, and the **Loop memory** limit ("The memory limit all
+loops share" above). They are stored once per host in
 `~/.config/ralph/host-settings.json` (`$XDG_CONFIG_HOME/ralph/` when that is
-set) as `{ "version": 1, "timeZone": "America/Santiago" }`, `null` for
-Automatic; a missing or corrupt file reads as Automatic. Every browser and
+set) as `{ "version": 1, "timeZone": "America/Santiago", "loopMemory": null }`,
+where `null` is Automatic and the default limit; a missing or corrupt file, or
+a bad value, reads the same. Every browser and
 the remote page read the same value; only the local page writes it. See
 `dashboard/README.md`, "Host settings".
 
