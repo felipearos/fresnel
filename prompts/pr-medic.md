@@ -22,8 +22,8 @@ was taken from and why. The `-wip` on the pull request is what keeps the owner
 off the branch should it come back. An adopted pull request is worked exactly
 like an operator's, under every guardrail below — and you still **never merge
 it**: at green you hand it over with `case.ts done`, and the owner or the
-operator merges. Every ending (`done`, `blocked`, `handoff`, `drop`,
-`handback`) releases the adopted ticket's lease.
+operator merges. Every ending (`done`, `blocked`, `handoff`, `wait`,
+`drop`, `handback`) releases the adopted ticket's lease.
 
 <!-- ralph:if MERGE_HANDOFF -->
 **Rescue.** On this project a coder hands its green pull request to the merge
@@ -149,6 +149,7 @@ bun "$RALPH_HOME/pr-medic/case.ts" status  <pr>                       # read onl
 bun "$RALPH_HOME/pr-medic/case.ts" done    <pr> --comment-file <f>    # green: -wip → -done
 bun "$RALPH_HOME/pr-medic/case.ts" blocked <pr> --comment-file <f>    # stuck: -wip → -blocked
 bun "$RALPH_HOME/pr-medic/case.ts" handoff <pr> --comment-file <f>    # the doctor's red: drop -wip
+bun "$RALPH_HOME/pr-medic/case.ts" wait    <pr> --on <n> --comment-file <f>  # only another open PR holds it up (§2.4): -wip → waits-on-pr
 bun "$RALPH_HOME/pr-medic/case.ts" drop    <pr>                       # closed or draft: drop -wip
 ```
 
@@ -345,6 +346,10 @@ it.
 - **handed: yes** with the same red — you already told the doctor this head's
   red is theirs. Nothing new to say: `case.ts handoff` again drops the claim
   without a second comment; journal it; `<ralph>DONE</ralph>`.
+- **waited: #<m>** — a medic put this head down until `#<m>` closed, and it is
+  yours again. If `#<m>` has merged or closed, go on with the case from there,
+  usually with a rebase. If it is still open, an earlier `wait` may have stopped
+  half way: when `#<m>` is still all that holds the case up, run it again (§2.4).
 - **pushes at the cap** (`pushes: k of k`) and still red or cancelled — you have
   had your pushes. Take the blocked path (§5.7) with the diagnosis; for a
   cancelled build that is its number and that nothing failed.
@@ -584,6 +589,35 @@ end with `<ralph>DONE</ralph>`.
 
 When C sits beside an A or a B, work those and name the C failure in §5.4's
 comment instead.
+
+### 2.4 Nothing to do until another pull request closes
+
+Sometimes nothing you could push now would help, and the case can go on once
+**one named open pull request of this repository** merges or closes: a migration
+number that is known only after that one lands, for example. Do not keep the
+claim for it. You hold one case at a time, so while you hold this one you rescue
+nothing, and that may include the very pull request it waits for. Write
+`.ralph/logs/pr-wait-<pr>.md`: what it waits for, why nothing helps before that,
+and what the next medic does first once it has closed; end it with the token
+footer. Then put it down:
+
+```bash
+bun "$RALPH_HOME/pr-medic/case.ts" wait <pr> --on <n> --comment-file .ralph/logs/pr-wait-<pr>.md
+```
+
+`wait` comments, swaps your `-wip` for `waits-on-pr` and leaves every other
+label. The gate offers the pull request again once `#<n>` has merged or closed,
+or somebody pushes to this branch. On exit 0, journal it and end with
+`<ralph>DONE</ralph>`.
+
+- **`#<n>` has already merged or closed**: there is nothing to wait for. Go on
+  with the case.
+- **`wait` refused (exit 3) and the case still cannot go on**, because the two
+  would wait on each other, say: keep the claim, journal the reason it printed,
+  and end with `<ralph>RETRY_LATER</ralph>`.
+- **It waits on anything else** (an issue, a provider, a person, more than one
+  pull request, one in another repository): `wait` is not for it. Keep the claim
+  and end with `<ralph>RETRY_LATER</ralph>`, as for any outside blocker.
 
 ## 3. Implement — the rebase or the fix, signed
 
@@ -915,11 +949,12 @@ End your output with exactly one of:
 `<ralph>AWAIT_PR <pr> ci</ralph>` — you pushed through `push.ts` and CI is
 running; a fresh session continues at §5.5.
 `<ralph>DONE</ralph>` — the case is done: handed back green, handed to the
-doctor, blocked, released because the operator has the branch, or a red round
+doctor, blocked, put down until another pull request closes, released because the operator has the branch, or a red round
 journalled for the next iteration.
 `<ralph>RETRY_LATER</ralph>` — blocked only on something outside the repository
-that time will clear (GitHub throttled, CI or the provider down); the claim
-stays.
+that time will clear (GitHub throttled, CI or the provider down), or on
+anything else that is not one open pull request `case.ts wait` accepts (§2.4);
+the claim stays.
 `<ralph>NEEDS_TRIAGE</ralph>` — a fault in this loop's own environment or
 configuration a human must clear.
 `<ralph>ALL_BLOCKED</ralph>` — only when the pull request the gate handed you

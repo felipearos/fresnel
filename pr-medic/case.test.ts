@@ -679,7 +679,7 @@ describe("wait — another open pull request has to close first", () => {
     for (const labels of [[], names("waits-on-pr")]) {
       const r = reading(view({ comments, labels }), PROJECT, LOOP);
       expect(r.waited).toBe(ON);
-      expect(statusLines(r)).toContain("  waited:  this head was already put down to wait on #12");
+      expect(statusLines(r)).toContain("  waited:  #12 — this head was put down until it closed");
     }
     const moved = reading(view({ comments, headRefOid: "b".repeat(40) }), PROJECT, LOOP);
     expect(moved.waited).toBeNull();

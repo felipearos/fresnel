@@ -232,7 +232,7 @@ export function statusLines(r: Reading): string[] {
     `  pushes:  ${r.pushes} of ${r.maxPushes} medic pushes since the operator's last`,
     `  claim:   ${list(r.claim)}`,
     `  handed:  ${r.handed ? "yes — this head's red was already handed to the ci-doctor" : "no"}`,
-    ...(r.waited === null ? [] : [`  waited:  this head was already put down to wait on #${r.waited}`]),
+    ...(r.waited === null ? [] : [`  waited:  #${r.waited} — this head was put down until it closed`]),
   ];
 }
 
