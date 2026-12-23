@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# `bun run typecheck`: the root project, the dashboard shell and the landing
-# page, at once and incrementally.
+# `bun run typecheck`: the root project, the dashboard shell, the landing
+# page and the service worker, at once and incrementally.
 #
 # They ran one after another, from scratch: 25-31 s of every CI build and of
 # every loop's `typecheck` gate, 20 of them the root project. Each now keeps a
@@ -20,7 +20,7 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
 # name, then the arguments that pick the project.
-projects=("root" "shell -p dashboard/ui" "site -p dashboard/site")
+projects=("root" "shell -p dashboard/ui" "site -p dashboard/site" "worker -p dashboard/app-worker")
 pids=()
 for project in "${projects[@]}"; do
   read -r name args <<<"$project"
