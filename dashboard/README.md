@@ -365,7 +365,9 @@ desktop.
   changed, so a kind added later starts with its own default.
 - **Projects.** "All projects, including new ones" is the default. The other
   choice is a list of projects. If all of them leave the host, the device stays
-  in the list and gets nothing until it is set again; its row says so.
+  in the list and gets no project's alerts until it is set again; its row says
+  so. "Gate cannot see" is raised once for the whole host, so a project list
+  does not hold it back.
 
 The host applies the choice before it sends. The CLI verb is
 `push/push.ts choose <id>`, in `docs/operations.md` with every kind. **Send
@@ -1785,7 +1787,8 @@ them, and refuses the writes.
   `at`, `read`, and `deliveries`: one per plugin it was offered to, then the
   ticket comment when the ticket was eligible, each `delivered`, `failed`
   (answered, not delivered), `skipped` (never asked: backed off from, not
-  installed; or a comment the cap or a lapsed claim stopped) or `unconfirmed`
+  installed; nobody to send it to, marked `unasked`; or a comment the cap or a
+  lapsed claim stopped) or `unconfirmed`
   (no answer recorded), with `why`. An alert no plugin got is shown as such, not
   dropped. A feed with nothing in it says why in `problem`: `missing` (nothing
   raised yet), `unreadable`, or `no-checkout`. Always a 200 for a roster loop.
@@ -4035,7 +4038,8 @@ must keep clear of the notch there: a new header takes `data-frame-header`, a
 note fixed in the corner `data-corner-note`. A page whose ticket and pull
 request numbers stand alone in rows takes `data-thumb-links`, which makes every
 link in it 32 px high; a chip that is a link takes `data-chip`, which keeps its
-small look and gives it a 32 px hit area (#865). A page's own phone layout is `max-md:` classes beside its
+small look and gives it a 32 px hit area (#865). A form with checkboxes on a
+page takes `data-thumb-checks`, which gives each a 32 px hit area (#873). A page's own phone layout is `max-md:` classes beside its
 markup, and a text cut short there is a `CutText` (`ui/label.tsx`), which a tap
 opens.
 

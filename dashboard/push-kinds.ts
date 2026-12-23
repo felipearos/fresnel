@@ -50,7 +50,7 @@ export function pushPatchProblem({ kinds, projects }: PushChoicesPatch, hostProj
 }
 
 /** The choices with the patch applied: what it does not name stays, and only what differs from a default is kept. */
-export function patchPushChoices(choices: PushChoices, patch: PushChoicesPatch): PushChoices {
+export function patchPushChoices(choices: PushChoices = DEFAULT_PUSH_CHOICES, patch: PushChoicesPatch): PushChoices {
   const asked = new Map(Object.entries({ ...choices.kinds, ...patch.kinds }));
   return {
     kinds: Object.fromEntries(PUSH_KINDS.flatMap(({ id, on }) => (asked.get(id) === !on ? [[id, !on]] : []))),

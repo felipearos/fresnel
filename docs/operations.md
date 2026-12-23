@@ -5402,7 +5402,9 @@ added later included. A project is named by its id in
 `~/.config/ralph/projects.json`. An unknown kind or project is refused; in a
 stored file it is ignored, and a choice that cannot be read counts as the
 default. A device whose chosen projects have all left the host stays registered
-and gets nothing until it is set again. Renaming a device or registering it
+and gets no project's alerts until it is set again. `gate-blind` is raised once
+for the whole host, about the loops of every project, so a project list does not
+hold it back. Renaming a device or registering it
 again keeps its choices, and `test` goes to every device whatever it chose.
 
 An alert counts as delivered when at least one device took it. When no device

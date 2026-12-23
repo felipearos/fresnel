@@ -103,14 +103,14 @@ describe("the demo's push devices", () => {
     expect((await reloaded.view()).devices.map(({ name }) => name)).toEqual(["Pixel phone", "Work desktop", "iPhone"]);
   });
 
-  it("shows a device on the defaults and one that is not, with every kind and the demo's own projects", async () => {
+  it("shows a device on the defaults, one that is not and one whose project has left, with every kind and the demo's own projects", async () => {
     const { devices, kinds, projects } = await visit().view();
     expect(kinds).toEqual(PUSH_KINDS);
     expect(projects).toEqual(DEMO_PROJECT_IDS);
     expect(devices.map(({ choices }) => choices)).toEqual([
       { kinds: {}, projects: null },
       { kinds: { "ci-incident": false, "pr-merged": true }, projects: [DEMO_PROJECT_IDS[0]] },
-      { kinds: {}, projects: null },
+      { kinds: {}, projects: [] },
     ]);
   });
 

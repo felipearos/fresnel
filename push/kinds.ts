@@ -15,6 +15,13 @@ export interface AlertKind {
   on: boolean;
 }
 
+/**
+ * Raised once for the whole host, by whichever loop came first
+ * (`loop/gate-blind.ts`), and about the loops of every project. So a device's
+ * project list does not hold one back.
+ */
+export const HOST_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(["gate-blind"]);
+
 export const ALERT_KINDS = {
   "ticket-blocked": { name: "Ticket blocked", on: true },
   "gate-failure": { name: "Gate failed", on: true },

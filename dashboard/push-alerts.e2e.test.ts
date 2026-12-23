@@ -221,7 +221,7 @@ describe.skipIf(CHROMIUM === null)("push alerts", () => {
       await page.goto(`${origin}${PAGE}`);
       const { id, choices } = (await hostDevices()).find(({ name }) => name === "Work desktop")!;
       expect(choices).toEqual({ kinds: {}, projects: null });
-      const chosen = async () => (await hostDevices()).find((device) => device.id === id)!.choices;
+      const chosen = async () => (await hostDevices()).find((device) => device.id === id)!.choices!;
       const row = page.getByRole("listitem").filter({ hasText: "Work desktop" });
       const form = page.getByRole("form", { name: "Alerts for Work desktop" });
       const save = form.getByRole("button", { name: "Save" });

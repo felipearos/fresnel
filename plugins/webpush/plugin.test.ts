@@ -258,6 +258,29 @@ describe("notify", () => {
     expect(await reached(host, "gate-failure", "acme-blog")).toEqual(["laptop", "phone"]);
   });
 
+  it("does not hold back by project the alert that is raised once for the whole host", async () => {
+    const phone = browser("phone");
+    const host = await world(phone);
+    setProjects(host, "acme-shop", "acme-blog");
+    await choose(host, phone, { projects: ["acme-shop"] });
+    expect(await reached(host, "gate-blind", "acme-blog")).toEqual(["phone"]);
+    await choose(host, phone, { kinds: { "gate-blind": false } });
+    expect(await reached(host, "gate-blind", "acme-blog")).toEqual([]);
+  });
+
+  it("knows a project by its id on the host when the loop was not told it", async () => {
+    const phone = browser("phone");
+    const host = await world(phone);
+    // A second repository whose folder has the first one's name.
+    const root = join(host.root, "acme-api");
+    mkdirSync(root);
+    writeFileSync(join(host.env.XDG_CONFIG_HOME, "ralph", "projects.json"), JSON.stringify([{ id: "acme-api", path: "/elsewhere/acme-api" }, { id: "acme-api-2", path: root }]));
+    await choose(host, phone, { projects: ["acme-api-2"] });
+    const { received, fetcher } = await pushService();
+    expect(await notify(root, { kind: "gate-failure", subject: "x" }, { env: host.env, fetcher })).toEqual({ ok: true });
+    expect(JSON.parse(phone.decrypt(received[0]!.body)).notification.navigate).toBe("https://fresnel.example/p/acme-api-2/notifications");
+  });
+
   it("gives a kind added to the catalogue its own default, on a device saved before it", async () => {
     const phone = browser("phone");
     const host = await world(phone);

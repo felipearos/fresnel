@@ -29,11 +29,14 @@ const PUBLIC_KEY = `B${"A".repeat(86)}`;
 /** The desktop's choices: a default kind off, another on, and one project, so the page has a device that is not on the defaults. */
 const CHOSEN: PushChoices = { kinds: { "ci-incident": false, "pr-merged": true }, projects: [DEMO_PROJECT_IDS[0]!] };
 
+/** The new phone's: the one project it was set to is not on the host any more. */
+const STRANDED: PushChoices = { kinds: {}, projects: [] };
+
 /** The seeded devices, oldest first; `why` is why the last send failed, and why a test fails again. */
 const DEVICES = [
   { id: "3f9a1c27d4e80b56", name: "Pixel phone", addedAgo: 12 * DAY, sentAgo: 25 * MINUTE, why: null, choices: DEFAULT_PUSH_CHOICES },
   { id: "b8027e6d15fc394a", name: "Work desktop", addedAgo: 5 * DAY, sentAgo: 25 * MINUTE, why: "the push service did not answer within 8 s", choices: CHOSEN },
-  { id: "c2a95d0e7b1f4386", name: "iPhone", addedAgo: 10 * MINUTE, sentAgo: null, why: null, choices: DEFAULT_PUSH_CHOICES },
+  { id: "c2a95d0e7b1f4386", name: "iPhone", addedAgo: 10 * MINUTE, sentAgo: null, why: null, choices: STRANDED },
 ] as const;
 
 const MALFORMED = [{ id: "70c4d2e9a61b385f", why: "its file is not valid JSON" }] as const;

@@ -18,8 +18,7 @@
  */
 import { readFileSync } from "node:fs";
 import { projectRoot } from "../../loop/paths";
-import { currentProjectId } from "../../loop/project-id";
-import { isAlertKind, wants } from "../../push/choices";
+import { isAlertKind, registeredProject, wants } from "../../push/choices";
 import { ALERT_KINDS } from "../../push/kinds";
 import { reason } from "../../push/push";
 import { type PushMessage, SEND_BUDGET_MS, type SendDeps, sendToDevices } from "../../push/send";
@@ -109,7 +108,7 @@ export async function notify(root: string, alert: Record<string, unknown>, deps:
   try {
     const kind = String(alert.kind ?? "");
     if (!isAlertKind(kind)) return { ok: false, why: `there is no alert kind '${fitSubject(kind)}' in push/kinds.ts` };
-    const project = currentProjectId(root, env);
+    const project = registeredProject(root, env);
     const message = messageFor(root, project, kind, alert, env);
     const asked = (device: Device): PushMessage | null => (wants(device.choices, kind, project) ? message(device) : null);
     const { sent, skipped } = await sendToDevices(asked, { budgetMs: budgetLeft(process.uptime() * 1000), ...deps, env });

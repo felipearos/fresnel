@@ -2998,6 +2998,8 @@ export interface DeliveryView {
   state: DeliveryState;
   why: string | null;
   at: string | null;
+  /** With `skipped`: nobody wanted it, so nothing is wrong. */
+  unasked?: true;
 }
 
 /** One alert a loop raised, as its local feed recorded it. Text arrives redacted. */
@@ -5013,24 +5015,23 @@ export interface PushDeviceView {
   updatedAt: string;
   /** The last send to it, or null when there was none; `why` is why it failed. */
   last: { at: string; ok: boolean; why: string | null } | null;
-  /** Absent from a hosted snapshot an older bridge wrote, whatever the type says; the page allows for it. */
-  choices: PushChoices;
+  /** Absent from a snapshot an older bridge pushed. */
+  choices?: PushChoices;
 }
 
 /**
  * `GET /api/push`: the host's push devices, as `push/push.ts view` prints them
- * (#871). A hosted snapshot written by a bridge from before #873 lacks
- * `kinds`, `projects` and each device's `choices`.
+ * (#871).
  */
 export interface PushView {
   /** What a browser subscribes with; null when the host's keys cannot be used, and `keyProblem` says why. */
   publicKey: string | null;
   keyProblem: string | null;
   alerts: PushAlertsView;
-  /** Every kind of alert a device can choose. */
-  kinds: PushKindView[];
-  /** The ids of the host's projects; null when its list cannot be read, and then no project can be chosen. */
-  projects: string[] | null;
+  /** Every kind of alert a device can choose. Absent from a snapshot an older bridge pushed. */
+  kinds?: PushKindView[];
+  /** The ids of the host's projects; null when its list cannot be read, and then no project can be chosen. Absent like `kinds`. */
+  projects?: string[] | null;
   /** Oldest first. */
   devices: PushDeviceView[];
   /** Device files that hold no usable device, which can still be removed. */

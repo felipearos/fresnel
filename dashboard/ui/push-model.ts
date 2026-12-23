@@ -171,7 +171,7 @@ export type ChoicePatch = Pick<Extract<PushDeviceRequest, { action: "choose" }>,
 const sameIds = (a: string[] | null, b: string[] | null): boolean =>
   a === null || b === null ? a === b : a.length === b.length && a.every((id) => b.includes(id));
 
-/** What changed from `before` to `after` and nothing else, so two pages open on one device do not undo each other; null when nothing did. */
+/** What changed from `before` to `after` and nothing else, so a kind set from another page meanwhile stays set. The project list is sent whole; null when nothing did. */
 export function choicePatch(kinds: readonly PushKindView[], before: PushChoices, after: PushChoices): ChoicePatch | null {
   const moved = kinds.filter((kind) => kindIsOn(kind, before) !== kindIsOn(kind, after));
   const patch: ChoicePatch = {
@@ -190,7 +190,7 @@ export function choicesText(kinds: readonly PushKindView[] | undefined, choices:
   const on = kinds.filter((kind) => kindIsOn(kind, choices)).length;
   if (on === 0) return { text: "Gets no alerts: every kind is turned off", silent: true };
   const { projects } = choices;
-  if (projects?.length === 0) return { text: "Gets no alerts: the projects it was set to have left this host", silent: true };
+  if (projects?.length === 0) return { text: "Gets no project's alerts: the ones it was set to have left this host", silent: true };
   return { text: `Gets ${on} of ${kinds.length} kinds of alert, from ${projects === null ? "all projects" : projects.join(", ")}`, silent: false };
 }
 

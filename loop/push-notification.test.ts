@@ -763,6 +763,16 @@ describe("the local notification feed", () => {
     expect([missed.status, missed.stdout]).toEqual([0, ""]);
     expect(f.feed().at(-1)).toMatchObject({ event: "raised", plugins: ["pager"], unsent: expect.stringContaining("without it") });
 
+    // One that had nobody to send it to told nobody either, but it did not fail.
+    const plugins = join(f.root, "answering");
+    for (const [name, answer] of [["quiet", { ok: true, unsent: "no device asked for it" }], ["broken", { ok: false, why: "down" }]] as const) {
+      mkdirSync(join(plugins, name), { recursive: true });
+      writeFileSync(join(plugins, name, "plugin.ts"), `console.log(${JSON.stringify(JSON.stringify(answer))});\n`);
+    }
+    const answering = { ...unclaimed, RALPH_PLUGINS_DIR: plugins };
+    expect(send("control-blind:run:5", { ...answering, RALPH_PLUGINS: "quiet broken" }).stdout).toBe("");
+    expect(send("control-blind:run:6", { ...answering, RALPH_PLUGINS: "quiet" }).stdout).toBe("raised\n");
+
     // No plugin at all: the feed is the delivery, until it cannot be written.
     expect(send("control-blind:run:2", { ...unclaimed, RALPH_PLUGINS: "" }).stdout).toBe("raised\n");
     const feed = join(f.root, ".ralph", "logs", "notifications.jsonl");

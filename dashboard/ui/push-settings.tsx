@@ -400,8 +400,8 @@ function DeviceRow({
           </Button>
         </form>
       )}
-      {choosing && (
-        <ChoicesForm device={device} kinds={kinds} projects={projects} busy={busy} disabled={disabled} why={why} onSave={onChoose} onClose={() => setChoosing(false)} />
+      {choosing && kinds !== undefined && device.choices !== undefined && (
+        <ChoicesForm device={device} choices={device.choices} kinds={kinds} projects={projects ?? null} busy={busy} disabled={disabled} why={why} onSave={onChoose} onClose={() => setChoosing(false)} />
       )}
       {answer}
     </li>

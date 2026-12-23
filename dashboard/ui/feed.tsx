@@ -17,8 +17,8 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { cn } from "@/lib/utils";
 import type { NotificationsPage, NotificationsView, NotificationView } from "../contracts";
 import {
-  DELIVERY_TONE,
   deliveryLine,
+  deliveryTone,
   ALERTS_PER_PAGE,
   alertListView,
   alertPageQuery,
@@ -220,7 +220,7 @@ function AlertRow({
             <Badge
               key={`${delivery.channel}:${delivery.name}`}
               variant="outline"
-              className={cn("h-auto max-w-full text-[11px] font-normal whitespace-normal", TONE_TINT[DELIVERY_TONE[delivery.state]])}
+              className={cn("h-auto max-w-full text-[11px] font-normal whitespace-normal", TONE_TINT[deliveryTone(delivery)])}
             >
               {deliveryLine(delivery)}
             </Badge>

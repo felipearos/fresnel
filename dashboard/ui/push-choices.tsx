@@ -4,7 +4,7 @@
  */
 import { useEffect, useId, useState } from "react";
 
-import type { PushChoices, PushDeviceView, PushKindView, PushView } from "../contracts";
+import type { PushChoices, PushDeviceView, PushKindView } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { choicePatch, kindIsOn, type ChoicePatch } from "./push-model";
@@ -15,6 +15,7 @@ const ROW = "flex min-h-8 items-center gap-2 text-sm";
 
 export function ChoicesForm({
   device,
+  choices,
   kinds,
   projects,
   busy,
@@ -24,8 +25,9 @@ export function ChoicesForm({
   onClose,
 }: {
   device: PushDeviceView;
+  choices: PushChoices;
   kinds: PushKindView[];
-  projects: PushView["projects"];
+  projects: string[] | null;
   busy: boolean;
   disabled: boolean;
   why: string | null;
@@ -35,7 +37,7 @@ export function ChoicesForm({
 }) {
   const radios = useId();
   // As it was when the form opened: a poll must not undo a tick, and only what was changed here is sent.
-  const [before] = useState<PushChoices>(device.choices);
+  const [before] = useState<PushChoices>(choices);
   const [draft, setDraft] = useState<PushChoices>(before);
   /** The ticked projects, kept while "All projects" is chosen. */
   const [listed, setListed] = useState<string[]>(before.projects ?? []);
@@ -44,7 +46,8 @@ export function ChoicesForm({
   const dirty = patch !== null;
   useEffect(() => (dirty ? holdDraft() : undefined), [dirty]);
 
-  const noProject = draft.projects?.length === 0;
+  // Only a list emptied here: a device whose projects all left the host can still change its kinds.
+  const noProject = patch?.projects?.length === 0;
   const canSave = dirty && !noProject && !busy && !disabled;
   const list = (ids: string[]) => {
     setListed(ids);

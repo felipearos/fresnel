@@ -79,7 +79,7 @@ describe("the notification feed", () => {
       ),
       readMark: missing,
     });
-    expect(feed.notifications[0]!.deliveries).toEqual([{ channel: "plugin", name: "webpush", state: "skipped", why: "no device asked for it", at: "2026-09-22T10:00:01.000Z" }]);
+    expect(feed.notifications[0]!.deliveries).toEqual([{ channel: "plugin", name: "webpush", state: "skipped", why: "no device asked for it", at: "2026-09-22T10:00:01.000Z", unasked: true }]);
   });
 
   it("says why a ticket comment was not posted", () => {
