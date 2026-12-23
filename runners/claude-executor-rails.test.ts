@@ -711,6 +711,8 @@ describe("claude orchestrator rails", () => {
     for (const role of ["pr-medic/orchestrator-settings.json", "clerk/orchestrator-settings.json", "verifier/orchestrator-settings.json",
       "sentinel/orchestrator-settings.json", "reviewer/orchestrator-settings.json", "ci-doctor/orchestrator-settings.json"]) {
       for (const rule of harness) expect(file(role)).toContain(rule);
+      // A leftover would refuse that role's every `export NAME=value` (#910).
+      expect(file(role)).not.toContain("Bash(export)");
     }
   });
 });

@@ -210,6 +210,8 @@ expect_allowed "playwright in a path"     'echo playwright.config.ts' 'playwrigh
 SETTINGS="${RALPH_HOME}/runners/claude-orchestrator-settings.json"
 expect_allowed "orchestrator: export NAME=" 'export PROBE_A=1; echo export-ok' 'export-ok'
 expect_denied  "orchestrator: export"       'export | wc -l' 'The command only prints a count. '
+expect_denied  "orchestrator: ; export"     'true; export | wc -l' 'The command only prints a count. '
+expect_denied  "orchestrator: && export"    'true && export | wc -l' 'The command only prints a count. '
 expect_denied  "orchestrator: export -p"    'export -p | wc -l' 'The command only prints a count. '
 expect_denied  "orchestrator: env"          'env | wc -l' 'The command only prints a count. '
 # The verifier's orchestrator rails (#568): it writes no code in any mode,

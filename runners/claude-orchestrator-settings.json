@@ -43,8 +43,9 @@
     "`export` is the exception (#910): Claude Code applies an exact",
     "`Bash(export)` to `export NAME=value` too, which refused ordinary",
     "assignments, so the rules name an `export` piped into something instead.",
-    "A bare `export` with no pipe, or piped in a spelling they do not list",
-    "(after `||`, on a later line), is left to the prompts, which forbid it."
+    "A bare `export` with no pipe (to a file included), or piped in a spelling",
+    "they do not list (after `||`, on a later line), is left to the prompts,",
+    "which forbid printing the environment."
   ],
   "permissions": {
     "deny": [
