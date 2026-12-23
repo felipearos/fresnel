@@ -112,15 +112,6 @@ const KNOWN_FAULTS: readonly string[] = [
   "factory:/factory tap-target",
   "/ tap-target",
   "/loops/ada tap-target",
-  // #865: Notifications, Backlog, CI
-  "/notifications squeezed",
-  "/notifications tap-target",
-  "/notifications input-zoom",
-  "/backlog sideways",
-  "/backlog cut-off",
-  "/backlog tap-target",
-  "/backlog input-zoom",
-  "/ci tap-target",
   // #867: Settings, the Factory's and the project's
   "factory:/settings/general tap-target",
   "factory:/settings/accounts tap-target",
@@ -767,6 +758,128 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.getByRole("heading", { name: "#999999" }).waitFor();
       }
       expect(crashes).toEqual([]);
+    });
+  });
+
+  describe("Notifications and Backlog (#865)", () => {
+    /** Runs `check` on `path` of the showcase, drawn on `screen`, with touch. */
+    async function onPhone(path: string, screen: (typeof SCREENS)[number], check: (page: Page) => Promise<void>): Promise<void> {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(screen);
+        await page.goto(`${demo!.origin}${ofProject(path)}`);
+        expect(await rendered(page)).toBe(true);
+        await settled(page, screen.width);
+        await check(page);
+      } finally {
+        await context.close();
+      }
+    }
+
+    it("give a long alert at most three lines, and a screen at least three alerts", async () => {
+      await onPhone("/notifications", SCREENS[0], async (page) => {
+        const { lines, whole } = await page.evaluate(() => {
+          const rows = [...document.querySelectorAll("li:has([data-alert-subject])")];
+          const whole = rows.filter((row) => row.getBoundingClientRect().bottom <= window.innerHeight).length;
+          const subject = document.querySelector("[data-alert-subject]")!;
+          subject.textContent = "The nightly import has failed three times on the same record".padEnd(60, ".");
+          const range = document.createRange();
+          range.selectNodeContents(subject);
+          return { lines: new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size, whole };
+        });
+        expect(lines).toBeLessThanOrEqual(3);
+        expect(whole).toBeGreaterThanOrEqual(3);
+      });
+    });
+
+    it.each(SCREENS)("filter, search, mark read and turn the page by touch at $width px", async (screen) => {
+      await onPhone("/notifications", screen, async (page) => {
+        const rows = page.locator("li:has([data-alert-subject])");
+        const pager = page.getByRole("navigation", { name: "alerts pages" });
+
+        const first = await rows.first().innerText();
+        await pager.getByRole("button", { name: "Next page" }).tap();
+        await pager.getByText(/^2 \/ /).waitFor();
+        await expect.poll(() => rows.first().innerText(), { timeout: RENDER_TIMEOUT_MS }).not.toBe(first);
+        await pager.getByRole("button", { name: "Previous page" }).tap();
+        await pager.getByText(/^1 \/ /).waitFor();
+
+        await page.getByRole("combobox", { name: "Kind" }).tap();
+        await page.getByRole("option", { name: /^gate-failure/ }).tap();
+        const kinds = async () => [...new Set(await rows.evaluateAll((all) => all.map((row) => row.querySelector('[data-slot="badge"]')!.textContent)))];
+        await expect.poll(kinds, { timeout: RENDER_TIMEOUT_MS }).toEqual(["gate-failure"]);
+        await page.getByRole("button", { name: "Clear filters" }).tap();
+
+        const search = page.getByRole("searchbox", { name: "Search alerts" });
+        await search.tap();
+        await page.keyboard.type("preflight");
+        const found = async () => {
+          const texts = await rows.allInnerTexts();
+          return { some: texts.length > 0, all: texts.every((text) => text.includes("preflight")) };
+        };
+        await expect.poll(found, { timeout: RENDER_TIMEOUT_MS }).toEqual({ some: true, all: true });
+        await page.getByRole("button", { name: "Clear search" }).tap();
+        await expect.poll(found, { timeout: RENDER_TIMEOUT_MS }).toEqual({ some: true, all: false });
+        expect(await search.inputValue()).toBe("");
+
+        const unread = page.getByRole("button", { name: /^Unread/ });
+        await unread.tap();
+        await expect.poll(() => unread.getAttribute("aria-pressed"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+        // Fewer, not none: the showcase leaves some loops' alerts unread, which is not this suite's to judge.
+        const left = async () => Number(/\d+/.exec(await unread.innerText())![0]);
+        const before = await left();
+        await page.getByRole("button", { name: "Mark read" }).tap();
+        await expect.poll(left, { timeout: RENDER_TIMEOUT_MS }).toBeLessThan(before);
+      });
+    });
+
+    it("show 30 characters of a backlog title beside its chip and button, and the rest on a tap", async () => {
+      await onPhone("/backlog", SCREENS[0], async (page) => {
+        const LONG = "Move every upload of a workspace to the new region without a pause in the service, and tell each member of it when theirs is done";
+        const seen = await page.evaluate((long) => {
+          const rows = [...document.querySelectorAll("[data-row-title]")].map((title) => {
+            title.textContent = long;
+            const bottom = title.getBoundingClientRect().bottom;
+            const range = document.createRange();
+            let shown = 0;
+            // The clamp hides whole lines, so a character is seen when its line ends inside the box.
+            for (; shown < long.length; shown += 1) {
+              range.setStart(title.firstChild!, shown);
+              range.setEnd(title.firstChild!, shown + 1);
+              if (range.getBoundingClientRect().top >= bottom - 1) break;
+            }
+            return { shown, extras: title.parentElement!.querySelectorAll("a[data-chip], [data-talk]").length };
+          });
+          return { fewest: Math.min(...rows.map(({ shown }) => shown)), both: rows.filter(({ extras }) => extras === 2).length };
+        }, LONG);
+        expect(seen.fewest).toBeGreaterThanOrEqual(30);
+        expect(seen.both, "rows with a chip and an Ask button").toBeGreaterThan(0);
+        // With titles this long, nothing else in a row may have been pushed out or covered.
+        expect((await page.evaluate(auditPage)).filter(({ region }) => region === "page")).toEqual([]);
+
+        const title = page.locator("[data-row-title]").first();
+        const cut = () => title.evaluate((element) => element.scrollHeight > element.clientHeight + 1);
+        expect(await cut()).toBe(true);
+        await title.tap();
+        await expect.poll(cut, { timeout: RENDER_TIMEOUT_MS }).toBe(false);
+      });
+    });
+
+    it.each(SCREENS)("have no fault in the backlog's other view at $width px", async (screen) => {
+      await onPhone("/backlog", screen, async (page) => {
+        await page.getByRole("button", { name: "By state" }).tap();
+        // The later sections start closed: a tap opens each.
+        const closed = page.locator('[data-slot="collapsible-trigger"][data-state="closed"]');
+        for (let left = await closed.count(); left > 0; left -= 1) {
+          await closed.first().tap();
+          await expect.poll(() => closed.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(left - 1);
+        }
+        await settled(page, screen.width);
+        const faults = await page.evaluate(auditPage);
+        expect(faults.map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
+      });
     });
   });
 

@@ -1,7 +1,8 @@
 /*
  * The frame of the dashboard on a phone (#863): the header, the sidebar sheet,
- * the banners, the toasts, the dialogs and the side sheets. At the end, what
- * the report pages share (#866).
+ * the banners, the toasts, the dialogs and the side sheets. Then the tap size of
+ * the ticket and pull request links on the pages that ask for it (#865) and, at the end,
+ * what the report pages share (#866).
  *
  * Every rule here sits inside a media query for phones, so nothing in this
  * file can reach a desktop; `phone-css.test.ts` pins that. The rules are
@@ -163,6 +164,30 @@
   /* Opening the sidebar sheet focuses a button, and its tooltip then covered a row. */
   body:has([data-slot="sidebar"][data-mobile="true"]) [data-slot="tooltip-content"] {
     display: none;
+  }
+
+  /* A ticket or pull request number standing alone is a line of text high. */
+  [data-thumb-links] a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2rem;
+  }
+
+  /*
+   * A chip or a Talk button keeps its 18px look and takes the tap around it.
+   * The margin is what that hit area reaches past the border, so two never
+   * overlap; the inset is measured from inside the 1px border, hence a hair more.
+   */
+  [data-thumb-links] :is(a[data-chip], [data-talk]) {
+    position: relative;
+    min-height: 0;
+    margin-block: 0.4375rem;
+  }
+  [data-thumb-links] :is(a[data-chip], [data-talk])::after {
+    content: "";
+    position: absolute;
+    inset-block: calc(-0.4375rem - 1px);
+    inset-inline: 0;
   }
 }
 
