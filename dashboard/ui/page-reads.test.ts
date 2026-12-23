@@ -9,6 +9,7 @@ import {
   dashboardRead,
   frontierRead,
   fullDashboardRead,
+  harnessVersionRead,
   intakeRead,
   labelsRead,
   automationsRead,
@@ -31,8 +32,8 @@ import {
 import type { Screen } from "./route-tree";
 
 const P = "acme-widgets";
-const CHROME_LOCAL = ["/api/p/acme-widgets/loops", "/api/p/acme-widgets/setup", "/api/projects/health?selected=acme-widgets", "/api/p/acme-widgets/sleep", "/api/projects", "/api/p/acme-widgets/controls"];
-const CHROME_REMOTE = ["/api/p/acme-widgets/loops", "/api/p/acme-widgets/setup", "/api/projects/health?selected=acme-widgets", "/api/p/acme-widgets/bridge", "/api/projects", "/api/p/acme-widgets/controls"];
+const CHROME_LOCAL = ["/api/p/acme-widgets/loops", "/api/p/acme-widgets/setup", "/api/projects/health?selected=acme-widgets", "/api/p/acme-widgets/sleep", "/api/harness-version", "/api/projects", "/api/p/acme-widgets/controls"];
+const CHROME_REMOTE = ["/api/p/acme-widgets/loops", "/api/p/acme-widgets/setup", "/api/projects/health?selected=acme-widgets", "/api/p/acme-widgets/bridge", "/api/harness-version", "/api/projects", "/api/p/acme-widgets/controls"];
 
 // Each project screen's body reads, on top of the chrome (literal URLs, so a renamed route shows here);
 // a third entry is what the remote page reads instead.
@@ -96,6 +97,7 @@ describe("pageReads", () => {
         projectsHealthRead(P),
         bridgeStatusRead(P, true),
         projectSleepRead(P, false),
+        harnessVersionRead(),
         projectsRead(),
         controlsRead(P),
         settingsRead(P),

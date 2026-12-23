@@ -21,6 +21,7 @@ import {
   dashboardRead,
   frontierRead,
   fullDashboardRead,
+  harnessVersionRead,
   intakeRead,
   labelsRead,
   loopHistoryRead,
@@ -50,6 +51,7 @@ function chromeReads(project: string, remote: boolean): (ReadTarget<unknown> | n
     projectsHealthRead(project),
     bridgeStatusRead(project, remote),
     projectSleepRead(project, remote),
+    harnessVersionRead(),
     projectsRead(),
     // The sidebar's loop rows, and the loop page's controls, read this batch.
     controlsRead(project),

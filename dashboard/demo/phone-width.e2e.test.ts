@@ -538,7 +538,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       expect(await rendered(page)).toBe(true);
     }
 
-    it.each(SCREENS)("has no fault at $width px: header, sleep banner, sidebar sheet, dialog and toast", async (screen) => {
+    it.each(SCREENS)("has no fault at $width px: header, sleep banner, harness notice, sidebar sheet, dialog and toast", async (screen) => {
       const context = await phone();
       try {
         const page = await context.newPage();
@@ -566,6 +566,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
         await open(page, ofProject("/"));
         problems.push(...(await frameProblems(page, "header", screen.width)));
+
+        // About the host, so every page has it; opened, it holds a path, a command and its copy button.
+        const harness = page.locator("[data-harness-notice]");
+        await harness.getByRole("button", { expanded: false }).click();
+        await harness.getByRole("button", { name: "Copy update command" }).waitFor();
+        problems.push(...(await frameProblems(page, "harness notice", screen.width)));
+        await harness.getByRole("button", { expanded: true }).click();
 
         await page.locator('[data-sidebar="trigger"]').click();
         const sidebar = page.locator('[data-slot="sidebar"][data-mobile="true"]');
