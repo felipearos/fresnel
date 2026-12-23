@@ -146,7 +146,7 @@ describe("the CLI", () => {
   });
 
   it("asks GitHub nothing on a project with no migrationsDir", () => {
-    const out = run({}, "echo asked >&2; exit 1", "--pr", "5637");
+    const out = run({ migrationsDir: undefined }, "echo asked >&2; exit 1", "--pr", "5637");
     expect([out.status, out.stderr]).toEqual([0, ""]);
   });
 

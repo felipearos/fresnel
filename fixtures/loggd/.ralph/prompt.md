@@ -88,7 +88,11 @@ Here: the adult-title gate, `~/` vs `@/`, solid colour
     verdict from main's classifier, or a reason you cannot clear yourself
     takes the unsafe path below, first turning the PR back into a draft
     (`gh pr ready --undo <pr>`). So does a queue build whose `migration-apply`
-    step refuses: never requeue it.
+    step refuses: never requeue it. `migration-apply-check` is a different
+    step, for a queue build Buildkite tagged with a pull-request number: when
+    it fails on an unapplied migration, nothing was applied, so comment
+    `@mergifyio requeue` once on the unchanged head. If it fails that way
+    again, take the stuck path in §6.
   - **unsafe** → finish the code, open the PR as DRAFT, comment
     `needs-migration`, clear the claim and mark the issue blocked exactly as
     the stuck path in §6 does — removing the `-wip` the issue carries, which
@@ -235,9 +239,9 @@ Then read `bk-log.ts`'s `known:` line under each failing test first: it is
    counts as a strike (harness §5.4).
 
 <!-- ralph:section CODEX -->
-5. **No automatic review runs on the PR; never wait for one.** Loggd
-   stopped using the Codex connector's review on 9 Dec 2026, and the next
-   automatic reviewer is non-blocking (#3618). The local three-axis review in
+5. **Never wait for the automatic review, and never answer it.** The `revi`
+   loop's review starts `**Ralph reviewer**`, opens no thread and files its
+   own ticket for a P1 (#3618). The local three-axis review in
    step 1 is the review of record: after the push, go straight to the CI
    wait, then to step 6's review-thread check, which judges whatever threads
    are there when you check. A thread someone does open (a rebase marks it
@@ -301,7 +305,7 @@ The failing Buildkite job maps to one local command, and only this map:
 | quality — a `mobile/` test | `bun run --cwd mobile test -- <file>` (Jest; the path is relative to `mobile/`) |
 | typecheck     | `bun run typecheck` |
 | e2e, when its log shows `next build` failing | `bun run build` (no quality job builds; Playwright's web server does) |
-| lint-full     | `bun lint` (runs on `main` only, uncached, after a merge) |
+| lint-full     | `bun lint` (runs on `main` only, uncached, at most once every 2 hours; a green `main` build may have skipped it) |
 | e2e           | nothing — you never run Playwright (file it, §2.2) |
 
 <!-- ralph:section CI_DOCTOR_KNOWN_FLAKES -->
