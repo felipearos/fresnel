@@ -30,7 +30,9 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { ActorLine } from "./actor-line";
 import { duration } from "./backlog-model";
+import type { ActorLoop } from "./blocked-model";
 import { copyText } from "./copy-text";
 import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead, type ReadOutcome, SHIPPED_WINDOW_MS } from "./factory-model";
 import {
@@ -371,16 +373,19 @@ function AskLine({ ask }: { ask: TicketAsk }) {
         <CollapsibleContent>
           <ul className="space-y-1 pt-1.5 pb-1 pl-5.5 text-sm">
             {ask.tickets.map((ticket) => (
-              <li key={ticket.number} className="truncate max-md:whitespace-normal">
-                {ticket.url ? (
-                  <a href={ticket.url} target="_blank" rel="noreferrer" className="font-mono text-xs text-muted-foreground hover:underline">
-                    #{ticket.number}
-                  </a>
-                ) : (
-                  <span className="font-mono text-xs text-muted-foreground">#{ticket.number}</span>
-                )}{" "}
-                {ticket.title}
-                {ticket.detail && <span className="text-muted-foreground"> · {ticket.detail}</span>}
+              <li key={ticket.number}>
+                <div className="truncate max-md:whitespace-normal">
+                  {ticket.url ? (
+                    <a href={ticket.url} target="_blank" rel="noreferrer" className="font-mono text-xs text-muted-foreground hover:underline">
+                      #{ticket.number}
+                    </a>
+                  ) : (
+                    <span className="font-mono text-xs text-muted-foreground">#{ticket.number}</span>
+                  )}{" "}
+                  {ticket.title}
+                </div>
+                {/* Below the title and whole: the reason is what the operator opened the group for. */}
+                {ticket.detail && <p className="text-xs leading-5 [overflow-wrap:anywhere] text-muted-foreground">{ticket.detail}</p>}
               </li>
             ))}
           </ul>
@@ -896,7 +901,8 @@ function ChipCard({ chip }: { chip: TicketChip }) {
       </span>,
     ]);
   }
-  if (chip.held) rows.push(["Held", chip.held]);
+  if (chip.act) rows.push(["Who acts", <ActorLine actor={chip.act} full className="text-[11px] leading-4" />]);
+  else if (chip.held) rows.push(["Held", chip.held]);
   if (trail !== null && trail.iterations > 0) {
     rows.push([
       "Iteration",
@@ -1386,7 +1392,12 @@ function TicketCard({ chip, project }: { chip: TicketChip; project: string }) {
             {trail?.ms != null && <span className="ml-auto text-[10.5px] text-muted-foreground tabular-nums">{duration(trail.ms)}</span>}
           </div>
           <div className={cn("mt-0.5 truncate", held && "text-muted-foreground")}>{chip.title}</div>
-          {chip.held !== null && <div className="mt-0.5 truncate text-[10.5px] text-status-warn">{chip.held}</div>}
+          {/* Cut to one line; the drawer this card opens has the whole of it. */}
+          {chip.act !== null ? (
+            <ActorLine actor={chip.act} className="mt-0.5 text-[10.5px]" />
+          ) : (
+            chip.held !== null && <div className="mt-0.5 truncate text-[10.5px] text-status-warn">{chip.held}</div>
+          )}
           {(chip.agent || (chip.pr && chip.pr.state !== "merged")) && (
             <div className="mt-1 flex min-w-0 items-center gap-1 overflow-hidden text-[10.5px] whitespace-nowrap text-muted-foreground">
               {chip.agent ? (
@@ -1706,19 +1717,23 @@ function ChipDrawer({
   column,
   project,
   frontier,
+  loops,
+  nowMs,
   repoUrl,
 }: {
   chip: TicketChip;
   column: StageColumn;
   project: string;
   frontier: FrontierRead | null;
+  loops: readonly ActorLoop[];
+  nowMs: number;
   repoUrl: string | null;
 }) {
   const [view, setView] = useState<DrawerView>({ kind: "ticket", number: chip.number });
   const base = useId();
   const panelId = `${base}-panel`;
   const linked = trackerKind() === "github";
-  const tickets = frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null) : null;
+  const tickets = frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null, loops, nowMs) : null;
   // The panel's lists are not in the drawer: its back arrow returns to the ticket.
   const open = (tab: PanelTab) => setView(tab.kind === "tickets" || tab.kind === "pulls" ? { kind: "ticket", number: chip.number } : tab);
   const ticketNumber = view.kind === "ticket" ? view.number : chip.number;
@@ -1752,6 +1767,8 @@ function ChipDrawer({
     className: DRAWER_TAB,
     onKeyDown: onTabKey,
   });
+  // The chip's own answer for its ticket, so the card and its drawer say the same; the row's for a ticket it links.
+  const act = ticketNumber === chip.number ? chip.act : (tickets?.find((row) => row.number === ticketNumber)?.act ?? null);
   let body: ReactNode;
   if (view.kind === "trail") body = <PipelineFacts chip={chip} column={column} project={project} />;
   else if (view.kind === "pull")
@@ -1768,16 +1785,23 @@ function ChipDrawer({
     );
   else
     body = (
-      <TicketDetailPanel
-        key={`ticket:${ticketNumber}`}
-        project={project}
-        number={ticketNumber}
-        row={tickets?.find((row) => row.number === ticketNumber) ?? null}
-        repoUrl={repoUrl}
-        pulls={linked ? (frontier?.pulls ?? null) : null}
-        status={linked ? (frontier?.prs?.find((pull) => pull.issue === ticketNumber) ?? null) : null}
-        open={open}
-      />
+      <>
+        {act !== null && (
+          <div className="shrink-0 border-b px-4 py-2">
+            <ActorLine actor={act} full />
+          </div>
+        )}
+        <TicketDetailPanel
+          key={`ticket:${ticketNumber}`}
+          project={project}
+          number={ticketNumber}
+          row={tickets?.find((row) => row.number === ticketNumber) ?? null}
+          repoUrl={repoUrl}
+          pulls={linked ? (frontier?.pulls ?? null) : null}
+          status={linked ? (frontier?.prs?.find((pull) => pull.issue === ticketNumber) ?? null) : null}
+          open={open}
+        />
+      </>
     );
   return (
     <>
@@ -1858,10 +1882,16 @@ function PipelineFacts({ chip, column, project }: { chip: TicketChip; column: St
               </span>
             </DrawerRow>
           )}
-          {chip.held !== null && (
-            <DrawerRow label="Held">
-              <span className="text-status-warn">{chip.held}</span>
+          {chip.act !== null ? (
+            <DrawerRow label="Who acts">
+              <ActorLine actor={chip.act} full />
             </DrawerRow>
+          ) : (
+            chip.held !== null && (
+              <DrawerRow label="Held">
+                <span className="text-status-warn">{chip.held}</span>
+              </DrawerRow>
+            )
           )}
           {trail !== null && trail.iterations > 0 && (
             <DrawerRow label="Iterations">
@@ -2067,6 +2097,8 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
               column={shown.column}
               project={drawer.project}
               frontier={reads.find((read) => read.id === drawer.project)?.frontier ?? null}
+              loops={reads.find((read) => read.id === drawer.project)?.dashboard?.loops ?? []}
+              nowMs={nowMs}
               repoUrl={reads.find((read) => read.id === drawer.project)?.dashboard?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null}
             />
           )}

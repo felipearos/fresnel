@@ -1057,8 +1057,10 @@ function frontierRead(now: string): FrontierRead {
   return {
     readAt: now,
     prs: [
-      { issue: 1081, pr: 1401, state: "testing", draft: false, mergedAt: null },
-      { issue: 1050, pr: 1052, state: "failing", draft: true, mergedAt: null },
+      { issue: 1081, pr: 1401, state: "testing", draft: false, mergedAt: null, labels: [], branch: "rulo/1081-log-sheet-tags", waitsOn: null },
+      { issue: 1050, pr: 1052, state: "failing", draft: true, mergedAt: null, labels: [], branch: "mfa-step-up", waitsOn: null },
+      // A block with its PR open: the card is the operator's, not an ordinary red one (#942).
+      { issue: 1219, pr: 1242, state: "failing", draft: true, mergedAt: null, labels: [], branch: "rafa/1219-streaming-region", waitsOn: null },
       { issue: 1086, pr: 1398, state: "merged", draft: false, mergedAt: now },
     ],
     // One a loop has in hand, one a person drafted: what `?pull=<number>` shows of each on the hosted page.
@@ -1096,6 +1098,7 @@ function frontierRead(now: string): FrontierRead {
         { number: 975, title: "Dashboard loop controls", loop: "ralph", claim: "ralph-wip", queued: true },
         { number: 1081, title: "Tags in the mobile log sheet with autocomplete", loop: "rulo", claim: "rulo-wip", queued: true },
         { number: 1050, title: "MFA step-up on credential change", loop: null, claim: "PR #1052", queued: false },
+        { number: 1219, title: "Streaming region preference", loop: null, claim: "PR #1242", queued: true },
       ],
       blocked: [
         { number: 1077, title: "Watched indicators on posters", blockers: [1076], stuck: null },
@@ -1120,7 +1123,6 @@ function frontierRead(now: string): FrontierRead {
       stuck: [
         { number: 1040, title: "Import CSV from Letterboxd", label: "remo-blocked" },
         { number: 1109, title: "Episode progress sync", label: "ralph-blocked" },
-        { number: 1219, title: "Streaming region preference", label: "rafa-blocked" },
       ],
       tree: [
         {
@@ -1156,7 +1158,7 @@ function frontierRead(now: string): FrontierRead {
         },
         {
           spec: null, under: null, subSpecs: [], total: 1, complete: false, specStillOpen: false,
-          roots: [{ number: 1219, title: "Streaming region preference", state: "open", stuck: "rafa-blocked", detail: null, otherBlockers: [], heldBy: null, frees: 0, human: null, children: [] }],
+          roots: [{ number: 1219, title: "Streaming region preference", state: "in-flight", stuck: "rafa-blocked", detail: "PR #1242", otherBlockers: [], heldBy: null, frees: 0, human: null, children: [] }],
         },
         {
           spec: null, under: null, subSpecs: [], total: 1, complete: false, specStillOpen: false,

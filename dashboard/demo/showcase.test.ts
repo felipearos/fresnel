@@ -34,6 +34,7 @@ import {
 } from "../contracts";
 import { STOP_CONFIRMATIONS } from "../control-adapter";
 import { historyView, mergeFeeds, notificationFeed } from "../records";
+import { ACTOR_KINDS, ticketActors, yours } from "../ui/blocked-model";
 import { demoConnectors } from "./connectors";
 import { SHOWCASE_ID, type DemoPageContext } from "./page-context";
 import { NIGHT_BATCH_ID, STATUS_PAGE_ID, nightBatchFacts, statusPageFacts } from "./quiet";
@@ -125,6 +126,22 @@ describe("the showcase project", () => {
     // Deep enough to draw a blocker under a blocker under a blocker.
     const depth = (node: FrontierTreeNode): number => 1 + Math.max(0, ...node.children.map(depth));
     expect(Math.max(...frontier.tree.flatMap((group) => group.roots.map(depth)))).toBeGreaterThanOrEqual(4);
+  });
+
+  it("shows every answer to who acts next, by every way of reaching the operator (#942)", () => {
+    const actors = ticketActors(frontier, facts.snapshot.frontier!.prs, dashboard.loops, NOW);
+    const said = [...actors.values()].flatMap((entry) => (entry.actor === null ? [] : [entry.actor]));
+    covers(said.map((actor) => actor.who), ACTOR_KINDS);
+    covers(yours(actors).map((entry) => entry.actor.because), ["human", "block", "park", "pull"] as const);
+    // A medic at work and one that may come, a loop that is down, and a wait whose PR is known.
+    covers(said.map((actor) => actor.running), [true, false, null]);
+    expect(actors.get(4102)!.actor).toMatchObject({ who: "medic", name: "medi", running: true });
+    expect(actors.get(4163)!.actor).toMatchObject({ who: "wait", line: "waits on PR #7102" });
+    expect(actors.get(4164)!.actor).toMatchObject({ who: "medic", line: "a medic may take it: lux is not running" });
+    expect(actors.get(4165)!.actor).toMatchObject({ who: "nobody", line: "nobody has it: ada takes it before new work" });
+    expect(actors.get(4166)!.actor).toMatchObject({ who: "doctor", name: "doc" });
+    // Both blocked shapes keep their open PR.
+    for (const number of [4160, 4161]) expect(actors.get(number)!.actor).toMatchObject({ who: "you", because: "block" });
   });
 
   it("names every ticket it mentions", () => {

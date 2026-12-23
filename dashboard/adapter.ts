@@ -30,7 +30,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import { dirname, join, resolve } from "node:path";
 
 import { readStanding } from "./check-reading";
-import { readCiHealth } from "./ci-health";
+import { readCiHealth, readMedicWaits, type MedicWaitEntry } from "./ci-health";
 import { readTicketTrails } from "./ticket-trails";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
 import { createProcessExecutor, type Executor } from "./executor";
@@ -160,7 +160,7 @@ export const COMMAND_SURFACE = {
       "--limit",
       String(OPEN_PULLS_LIMIT),
       "--json",
-      "number,title,isDraft,headRefName,author,reviewDecision,additions,deletions,updatedAt,closingIssuesReferences,statusCheckRollup",
+      "number,title,isDraft,headRefName,author,reviewDecision,additions,deletions,updatedAt,closingIssuesReferences,statusCheckRollup,labels,headRefOid",
     ],
   },
   pullsMerged: {
@@ -715,19 +715,58 @@ export function pullState(rollup: readonly unknown[]): PullState {
   return pending.length > 0 ? "testing" : "green";
 }
 
+/** The label of a PR put down until another one closes. Mirrors `WAITS_ON_PR_LABEL` in `frontier/pull-requests.ts`. */
+export const WAITS_ON_PR_LABEL = "waits-on-pr";
+
+/** A PR's label names, or null when they are not all known: a partial list would read as "not labelled". */
+function labelNames(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const names: string[] = [];
+  for (const label of value as unknown[]) {
+    const name = typeof label === "object" && label !== null ? (label as Record<string, unknown>).name : null;
+    if (typeof name !== "string") return null;
+    names.push(name);
+  }
+  return names;
+}
+
+/**
+ * The PR a labelled one waits for. Follows `waitState` in `pr-medic/gate.ts`:
+ * the open list wins over a remembered `closed` (the PR was reopened), and a
+ * PR missing from the list may only be past its limit, so that ends nothing.
+ */
+function waitsOnOf(
+  labels: readonly string[],
+  head: unknown,
+  known: MedicWaitEntry | undefined,
+  open: ReadonlySet<unknown>,
+): { pr: number | null } | null {
+  if (!labels.includes(WAITS_ON_PR_LABEL)) return null;
+  // An empty head is a read that never succeeded, on either side: no match.
+  if (known === undefined || typeof head !== "string" || head === "" || known.head !== head) return { pr: null };
+  if (known.wait === null || known.wait.head !== head) return null;
+  return known.closed && !open.has(known.wait.on) ? null : { pr: known.wait.on };
+}
+
 /**
  * Narrow `gh pr list` (open, then merged) to one status per ticket. A PR
  * closes the tickets its `closingIssuesReferences` names; both lists come
  * newest first, so the first PR seen for a ticket is its newest, and an open
- * one is read before any merged one.
+ * one is read before any merged one. `waits` is what the pr-medics remember of
+ * the PRs they put down. Labels or a branch that cannot be read are left out
+ * rather than failing the list: they cost their own fields, not every chip.
  */
-export function narrowPullStatuses(open: unknown, merged: unknown): PullStatusView[] {
+export function narrowPullStatuses(
+  open: unknown,
+  merged: unknown,
+  waits: ReadonlyMap<number, MedicWaitEntry> = new Map(),
+): PullStatusView[] {
   const contract = "gh-pulls";
   const statuses = new Map<number, PullStatusView>();
   const each = (
     value: unknown,
     list: string,
-    status: (pr: Record<string, unknown>, path: string) => Omit<PullStatusView, "issue" | "pr">,
+    status: (pr: Record<string, unknown>, number: number) => Omit<PullStatusView, "issue" | "pr">,
   ) => {
     if (!Array.isArray(value)) fail(contract, list, `expected an array, got ${describe(value)}`);
     value.forEach((entry, index) => {
@@ -735,18 +774,27 @@ export function narrowPullStatuses(open: unknown, merged: unknown): PullStatusVi
       const pr = asRecord(contract, path, entry);
       const number = integer(contract, `${path}.number`, pr.number);
       const closes = Array.isArray(pr.closingIssuesReferences) ? pr.closingIssuesReferences : [];
-      const standing = status(pr, path);
+      const standing = status(pr, number);
       closes.forEach((reference, at) => {
         const issue = integer(contract, `${path}.closingIssuesReferences[${at}].number`, asRecord(contract, path, reference).number);
         if (!statuses.has(issue)) statuses.set(issue, { issue, pr: number, ...standing });
       });
     });
   };
-  each(open, "$open", (pr) => ({
-    state: pullState(Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : []),
-    draft: pr.isDraft === true,
-    mergedAt: null,
-  }));
+  // Collected first: a PR may wait for one further down the list. `each` refuses a malformed entry.
+  const openNumbers = new Set<unknown>(
+    Array.isArray(open) ? open.map((pr: unknown) => (pr as { number?: unknown } | null)?.number) : [],
+  );
+  each(open, "$open", (pr, number) => {
+    const labels = labelNames(pr.labels);
+    return {
+      state: pullState(Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : []),
+      draft: pr.isDraft === true,
+      mergedAt: null,
+      ...(labels === null ? {} : { labels, waitsOn: waitsOnOf(labels, pr.headRefOid, waits.get(number), openNumbers) }),
+      ...(typeof pr.headRefName === "string" ? { branch: pr.headRefName } : {}),
+    };
+  });
   each(merged, "$merged", (pr) => ({
     state: "merged",
     draft: false,
@@ -2096,7 +2144,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     };
     const rows = open === null ? { value: null, problem: "gh pr list could not be read" } : settle(() => narrowPullRows(open));
     return {
-      prs: open === null || merged === null ? null : settle(() => narrowPullStatuses(open, merged)).value,
+      prs: open === null || merged === null ? null : settle(() => narrowPullStatuses(open, merged, readMedicWaits(root))).value,
       pulls: rows.value,
       pullsProblem: rows.problem,
     };

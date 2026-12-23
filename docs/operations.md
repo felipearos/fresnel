@@ -834,7 +834,7 @@ sees the ticket released), the estimated
 CI time lost to known flakes, the day's retries against their cap, and any
 revert with its forward fix. A ci-doctor's loop card leads with the case its
 lease holds rather than with a ticket, and a ticket parked on a flake is listed
-as the doctor's work rather than under "needs triage". The whole panel is one
+as the doctor's work rather than under "waits for you". The whole panel is one
 `readFileSync` of `<git-common-dir>/ralph/ci-health.json` — no API call, and a
 missing store renders an empty panel rather than an error. The reverts list is
 live as of #162 — `ci-doctor/revert.ts` writes `reverts` — and the section is

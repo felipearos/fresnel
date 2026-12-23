@@ -32,7 +32,7 @@ import {
 } from "./contracts";
 // The pure fold lives apart so the browser demo can import it without
 // reaching node:fs; re-exported so every existing importer keeps this path.
-import { count, DAY_MS, emptyCiHealthView, foldCiHealth, isObject, median, text } from "./ci-health-fold";
+import { count, DAY_MS, emptyCiHealthView, foldCiHealth, isObject, median, STORE_VERSION, text } from "./ci-health-fold";
 
 export { emptyCiHealthView, foldCiHealth, STORE_VERSION, weigh } from "./ci-health-fold";
 
@@ -278,4 +278,47 @@ export function readCiHealth(
     return { readAt, view: { ...emptyCiHealthView(cap, nowMs), waits }, problem: null };
   }
   return { readAt, view: foldCiHealth(parsed, cap, nowMs, waits), problem: null };
+}
+
+/** What a pr-medic last read of one PR it put down. Mirrors the used part of `MedicWait` in `ci-doctor/store.ts`. */
+export interface MedicWaitEntry {
+  /** The head its comments were read at; empty while no read of them has succeeded. */
+  head: string;
+  /** The newest wait marker found then; null when there was none. */
+  wait: { head: string; on: number } | null;
+  /** The PR it waits for was read as closed. */
+  closed: boolean;
+}
+
+/** One `medicWaits` entry, or null when malformed. */
+function medicWait(value: unknown): MedicWaitEntry | null {
+  if (!isObject(value) || typeof value.head !== "string") return null;
+  const closed = value.closed === true;
+  if (value.wait === null) return { head: value.head, wait: null, closed };
+  // A wait this cannot read drops the entry: kept as null it would say the wait is over.
+  if (!isObject(value.wait) || typeof value.wait.head !== "string") return null;
+  const on = count(value.wait.on);
+  return on === 0 ? null : { head: value.head, wait: { head: value.wait.head, on }, closed };
+}
+
+/**
+ * The pr-medics' remembered waits, by PR number, from the same store. Whatever
+ * cannot be read is absent, which the caller draws as a wait not known yet.
+ */
+export function readMedicWaits(root: string): Map<number, MedicWaitEntry> {
+  const waits = new Map<number, MedicWaitEntry>();
+  const common = commonDirOf(root);
+  if (common === null) return waits;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(join(common, STORE_RELATIVE_PATH), "utf8"));
+  } catch {
+    return waits;
+  }
+  if (!isObject(parsed) || parsed.version !== STORE_VERSION || !isObject(parsed.medicWaits)) return waits;
+  for (const [key, value] of Object.entries(parsed.medicWaits)) {
+    const entry = /^[1-9]\d*$/.test(key) ? medicWait(value) : null;
+    if (entry !== null) waits.set(Number(key), entry);
+  }
+  return waits;
 }

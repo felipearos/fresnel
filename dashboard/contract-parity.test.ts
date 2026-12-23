@@ -14,7 +14,8 @@
  * since both are read as `readonly T[]` by `oneOf` and rendered in list order
  * in refusals.
  */
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join, sep } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -31,6 +32,7 @@ import {
   type CaseKind,
   type CaseState,
   type CiHealthStore,
+  type MedicWait as HarnessMedicWait,
   type Revert,
 } from "../ci-doctor/store";
 import { SPEED_KINDS } from "../loop/speed";
@@ -40,6 +42,7 @@ import {
   AUTOMATION_RUN_STATUSES as HARNESS_AUTOMATION_RUN_STATUSES,
   AUTOMATION_RUNNERS as HARNESS_AUTOMATION_RUNNERS,
 } from "../automations/automations";
+import { WAITS_ON_PR_LABEL as HARNESS_WAITS_ON_PR_LABEL } from "../frontier/pull-requests";
 import { READY_LABEL, URGENT_LABEL, type ParkReason as HarnessParkReason } from "../frontier/next-tasks";
 import { CONDITION_KINDS as HARNESS_CONDITION_KINDS, type Condition as HarnessCondition } from "../claims/park-store";
 import type { IntakeMetricsOutput as HarnessIntakeMetrics } from "../clerk/clerk-intake";
@@ -105,8 +108,10 @@ import {
   STORE_VERSION as CONTRACT_STORE_VERSION,
   WAIT_LOG_DIR as CONTRACT_WAIT_DIR,
   WAIT_RESULT,
+  readMedicWaits,
   weigh as contractWeigh,
 } from "./ci-health";
+import { WAITS_ON_PR_LABEL as CONTRACT_WAITS_ON_PR_LABEL } from "./adapter";
 
 import {
   AUTOMATION_LOOP_OPS as CONTRACT_AUTOMATION_LOOP_OPS,
@@ -236,6 +241,25 @@ describe("the dashboard's copies of the harness enumerations", () => {
     // is normalised rather than literal — otherwise this would fail on a
     // platform where the two agree perfectly well.
     expect(CONTRACT_STORE_PATH.split(sep).join("/")).toBe(HARNESS_STORE_PATH);
+  });
+
+  it("knows a waiting PR by the label the pr-medics put on it", () => {
+    expect(CONTRACT_WAITS_ON_PR_LABEL).toBe(HARNESS_WAITS_ON_PR_LABEL);
+  });
+
+  it("reads a medic's wait in the shape the store keeps it", () => {
+    // Typed as the harness's own, so a field renamed there fails the typecheck
+    // here instead of leaving every wait unknown on the page.
+    const wait: HarnessMedicWait = { head: "h1", wait: { head: "h1", on: 40, mark: "m", loop: "acme-medic", atMs: 1 }, closed: true, asked: 1 };
+    const written: Pick<CiHealthStore, "version" | "medicWaits"> = { version: CI_HEALTH_VERSION, medicWaits: { "50": wait } };
+    const root = mkdtempSync(join(tmpdir(), "ralph-medic-waits-"));
+    try {
+      mkdirSync(join(root, ".git", "ralph"), { recursive: true });
+      writeFileSync(join(root, ".git", HARNESS_STORE_PATH), JSON.stringify(written));
+      expect([...readMedicWaits(root)]).toEqual([[50, { head: "h1", wait: { head: "h1", on: 40 }, closed: true }]]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("reads the speed ledger where the loops write it, by the kinds they record", () => {
