@@ -108,9 +108,9 @@ import { compactTokens, usd } from "./usage-format";
 import { copyText } from "./copy-text";
 import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
-import { BridgeBanner, BridgeContext, SessionEndedStrip, SignInButton } from "./remote";
+import { BridgeBanner, BridgeContext, SessionEndedStrip } from "./remote";
 import { useSessionEnded } from "./session";
-import { snapshotStamp } from "./remote-model";
+import { SESSION_ENDED, sessionEndedText, snapshotStamp } from "./remote-model";
 import { ReviewerPanel } from "./reviewer-panel";
 import type { LiveStatus } from "./live-stream";
 import type { Read } from "./query-reads";
@@ -2332,11 +2332,13 @@ export function LandingPage(): React.ReactNode {
 
 /** A page that needs no project, drawn without the project chrome while there is none: its title and the route's body. */
 function BareShell({ title }: { title: string }) {
+  const sessionEnded = useSessionEnded();
   return (
     <div data-bare-shell className="min-h-svh">
       <header data-frame-header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
         <h1 className="truncate text-sm font-medium">{title}</h1>
       </header>
+      {sessionEnded && <SessionEndedStrip text={SESSION_ENDED} />}
       <main className="mx-auto w-full max-w-6xl px-6 py-8 sm:px-8">
         <Outlet />
       </main>
@@ -2361,6 +2363,7 @@ function NoProjectYet({
   const list = projects.state === "loading" ? null : (projects.data?.projects ?? null);
   return (
     <div className="mx-auto flex min-h-svh max-w-md flex-col justify-center gap-4 px-6">
+      {sessionEnded && <SessionEndedStrip text={SESSION_ENDED} />}
       {list !== null && list.length === 0 ? (
         <>
           <div className="grid gap-1">
@@ -2389,10 +2392,7 @@ function NoProjectYet({
       ) : projects.state === "error" && list === null ? (
         <Alert variant="destructive">
           <AlertTitle>Could not load the projects</AlertTitle>
-          <AlertDescription>
-            {projects.message}
-            {sessionEnded && <SignInButton />}
-          </AlertDescription>
+          <AlertDescription>{projects.message}</AlertDescription>
         </Alert>
       ) : (
         // Still reading the list, or about to open the project it names: say
@@ -2696,7 +2696,14 @@ function ProjectApp({
             {/* Shown on every page of the project, the floor included: a sleeping project explains its idle agents. */}
             <ProjectSleepBanner project={project} />
             {sessionEnded ? (
-              <SessionEndedStrip status={bridgeStatus} readAt={feed.state === "loading" || feed.data === null ? null : (feed.at ?? null)} />
+              <SessionEndedStrip
+                text={sessionEndedText({
+                  readAt: feed.state === "loading" || feed.data === null ? null : (feed.at ?? null),
+                  bridge: bridgeStatus,
+                  // The day too: a page left open overnight shows yesterday's data.
+                  time: tf.dayTime,
+                })}
+              />
             ) : isRemote() && (
               <BridgeBanner
                 status={bridgeStatus}

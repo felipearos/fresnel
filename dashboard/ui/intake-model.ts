@@ -223,6 +223,8 @@ export function loginProblem(error: CommandError): string {
       return "Demasiados intentos. Espera antes de volver a intentarlo.";
     case "Network":
       return "No hubo conexión con el servidor. Inténtalo de nuevo.";
+    case "SignedOut":
+      return "Tu sesión terminó. Inicia sesión de nuevo e inténtalo otra vez.";
     default:
       // The server's other refusals are an operator's English: the team gets a sentence of its own.
       return "No se pudo iniciar sesión. Inténtalo de nuevo.";

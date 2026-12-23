@@ -87,7 +87,7 @@ import { CommandNotice as CommandErrorNotice, useCommand } from "./command";
 import { decodeAnswer, noticeText } from "./command-model";
 import { readAnswer, settleCommand, settleResult } from "./form-draft-session";
 import { RELAY_QUEUED } from "./remote-model";
-import { pageFetch } from "./session";
+import { pageFetch, useSessionEnded } from "./session";
 import { LineupLoading } from "./split-loading";
 import { useTimeFormat } from "./use-reads";
 import {
@@ -842,8 +842,11 @@ export function Controls({
   // `checkout` is shown as seeded, never fetched.
   const seededConfirm = useRef(initial !== undefined && "checkout" in initial ? (initial.confirm ?? null) : null).current;
   const readToken = useRef(0);
+  // Both worktree reads below wait while the hosted session has ended, and go
+  // again once it is back: they are not the read layer's, which does that itself.
+  const sessionEnded = useSessionEnded();
   useEffect(() => {
-    if (confirm === null || confirm === seededConfirm) return;
+    if (confirm === null || confirm === seededConfirm || sessionEnded) return;
     const token = ++readToken.current;
     (async () => {
       try {
@@ -853,7 +856,7 @@ export function Controls({
         if (token === readToken.current) dispatch({ type: "checkout-failed", message: message(error) });
       }
     })();
-  }, [confirm, seededConfirm, entry.loop]);
+  }, [confirm, seededConfirm, sessionEnded, entry.loop]);
 
   // An interrupted loop's page reads what it left in the worktree, once, so
   // the operator sees it before choosing to pick up or give the ticket back. A
@@ -862,7 +865,7 @@ export function Controls({
   // stays stable.
   const seeded = useRef(initial !== undefined && "recovery" in initial).current;
   useEffect(() => {
-    if (!interrupted || seeded) return;
+    if (!interrupted || seeded || sessionEnded) return;
     let cancelled = false;
     dispatch({ type: "recovery-reading" });
     (async () => {
@@ -876,7 +879,7 @@ export function Controls({
     return () => {
       cancelled = true;
     };
-  }, [interrupted, seeded, entry.loop]);
+  }, [interrupted, seeded, sessionEnded, entry.loop]);
 
   // An answer gives way to the state it led to (a pause to the Paused panel, a
   // decision to the loop moving on). A seeded answer stays for the gallery.

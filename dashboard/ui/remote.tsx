@@ -15,7 +15,7 @@ import { createContext } from "react";
 import type { BridgeStatusView } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { bridgeBanner, sessionEndedText, type BannerTone } from "./remote-model";
+import { bridgeBanner, type BannerTone } from "./remote-model";
 import { signIn } from "./session";
 import { useTimeFormat } from "./use-reads";
 
@@ -45,26 +45,22 @@ const TONE_TEXT: Record<BannerTone, string> = {
 
 const STRIP = "sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-1.5 text-xs backdrop-blur";
 
-/** One tap to the login and back to this address; 44px high where a finger presses it. */
-export function SignInButton() {
-  return (
-    <Button size="sm" className="max-sm:h-11 max-sm:px-4 pointer-coarse:h-11 pointer-coarse:px-4" onClick={signIn}>
-      Sign in
-    </Button>
-  );
-}
-
-/** In place of the machine's status, which nobody can read once the session has ended. */
-export function SessionEndedStrip({ status, readAt }: { status: BridgeStatusView | null; readAt: Date | null }) {
-  const tf = useTimeFormat();
+/**
+ * In place of the machine's status, which nobody can read once the session has
+ * ended, with one tap to the login and back to this address. Every page of the
+ * hosted dashboard draws it; the intake, in its own Spanish.
+ */
+export function SessionEndedStrip({ text, action = "Sign in" }: { text: string; action?: string }) {
   return (
     <div data-bridge-banner className={cn(STRIP, TONE_STRIP.warn)}>
-      {/* The day too: a page left open overnight shows yesterday's data. */}
       <span role="status" aria-label="Session" className={cn("inline-flex items-center gap-2", TONE_TEXT.warn)}>
         <span className={cn("inline-flex size-2 shrink-0 rounded-full", TONE_DOT.warn)} />
-        {sessionEndedText({ readAt, bridge: status, time: (at) => tf.dayTime(at) })}
+        {text}
       </span>
-      <SignInButton />
+      {/* 44px high where a finger presses it. */}
+      <Button size="sm" className="max-sm:h-11 max-sm:px-4 pointer-coarse:h-11 pointer-coarse:px-4" onClick={signIn}>
+        {action}
+      </Button>
     </div>
   );
 }

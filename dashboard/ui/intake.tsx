@@ -94,6 +94,8 @@ import { TrailEntryItem } from "./trail-entry";
 import { IntakeThemeSelector } from "./intake-theme";
 import { intakeSignal } from "./intake-signal-model";
 import { IntakeSignalIcon } from "./intake-signal";
+import { SessionEndedStrip } from "./remote";
+import { useSessionEnded } from "./session";
 import { Tip } from "./tip";
 import type { Read } from "./query-reads";
 import { useIntake, useIntakeMetrics, useIntakeSession } from "./use-reads";
@@ -1086,6 +1088,7 @@ export function IntakeNotFound({ project }: { project: string | null }) {
 export function IntakePage({ project }: { project: string }) {
   const tickets = useIntake(project).read;
   const view = shown(tickets);
+  const sessionEnded = useSessionEnded();
   const [section, setSection] = useState<IntakeSection>("tickets");
   // The same read the Métricas section makes (one query per URL), for the sidebar's lock.
   const access = shown(useIntakeSession(project).read)?.access ?? null;
@@ -1116,6 +1119,7 @@ export function IntakePage({ project }: { project: string }) {
             <IntakeThemeSelector />
           </div>
         </header>
+        {sessionEnded && <SessionEndedStrip text="Tu sesión terminó." action="Iniciar sesión" />}
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-4 py-3 md:px-6">
           <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
             <h2 className="text-base font-medium">{section === "tickets" ? "Tickets" : "Métricas"}</h2>

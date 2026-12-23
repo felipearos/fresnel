@@ -2872,7 +2872,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   from the live dashboard unnoticed.
 - `ui/remote.tsx`, `ui/remote-model.ts` — what only the remote page shows
   (spec #165 §8): the bridge banner under the header, polled from
-  `/api/bridge`; "Updated" from `x-ralph-snapshot-at`, stale past 60 s;
+  `/api/bridge`, and the strip with **Sign in** that takes its place once the
+  session has ended (#860), which pages without a banner, the intake among them,
+  draw too; "Updated" from `x-ralph-snapshot-at`, stale past 60 s;
   "Unavailable" with the time its data is from when `x-ralph-snapshot-problem`
   says the machine can no longer read the key; the loop controls and Mark read
   off while the bridge says so, with its `why` on hover; a `202 { relay }`

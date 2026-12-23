@@ -634,6 +634,15 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
       const signInButton = (page: Page) => banner(page).getByRole("button", { name: "Sign in", exact: true });
       const showAgain = (page: Page) => page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
 
+      /** Leave the tab and come back: the reads catch up only when it was really hidden, which a headless tab never is. */
+      const leaveAndReturn = (page: Page) =>
+        page.evaluate(() => {
+          for (const state of ["hidden", "visible"]) {
+            Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+            document.dispatchEvent(new Event("visibilitychange"));
+          }
+        });
+
       /** The loop page, signed in, its data drawn and its controls on. */
       async function openLoop(path = LOOP): Promise<Page> {
         const page = await openSignedIn(path);
@@ -720,6 +729,24 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
         await page.context().close();
       });
 
+      it("says so on the intake page too, in its own words", async () => {
+        const path = "/p/preview/intake";
+        const page = await openSignedIn(path);
+        await page.getByRole("heading", { name: "Tickets" }).first().waitFor();
+        await drive("end-session", {});
+        // Its reads are a minute apart; coming back makes them go at once.
+        await leaveAndReturn(page);
+        const strip = banner(page);
+        await strip.getByText("Tu sesión terminó.").waitFor({ timeout: 15_000 });
+        await shot(page, "remote-session-ended-intake.png");
+        await strip.getByRole("button", { name: "Iniciar sesión" }).click();
+        await expectLogin(page);
+        await signIn(page, path);
+        await page.getByRole("heading", { name: "Tickets" }).first().waitFor();
+        expect(await strip.count()).toBe(0);
+        await page.context().close();
+      });
+
       it("says a command the login answered was not sent, and never sends it later", async () => {
         const page = await openLoop();
         /** The commands the machine has applied to the loop: a stored one is applied within a second. */
@@ -784,24 +811,16 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
 
       it("calls a network that fails a failed read, never an ended session", async () => {
         const page = await openLoop();
-        /** Leave the tab and come back: the reads catch up only when it was really hidden, which a headless tab never is. */
-        const leaveAndReturn = () =>
-          page.evaluate(() => {
-            for (const state of ["hidden", "visible"]) {
-              Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
-              document.dispatchEvent(new Event("visibilitychange"));
-            }
-          });
         const unavailable = page.getByText(/^Unavailable: |^The machine's status could not be read: /);
         await page.context().setOffline(true);
         // The version wait already held outlives going offline, and with it open the
         // header's read is a minute apart. Coming back makes every polling read go at once.
-        await leaveAndReturn();
+        await leaveAndReturn(page);
         await unavailable.first().waitFor({ timeout: 15_000 });
         expect(await page.getByText(ENDED).count()).toBe(0);
 
         await page.context().setOffline(false);
-        await leaveAndReturn();
+        await leaveAndReturn(page);
         await expect.poll(() => unavailable.count(), { timeout: 15_000 }).toBe(0);
         await expectStripGone(page);
         await page.context().close();

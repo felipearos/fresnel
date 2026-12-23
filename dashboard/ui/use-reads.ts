@@ -462,14 +462,20 @@ export function useLiveStream(project: string, loops: readonly string[]): LiveSt
       setStatus("connecting");
     };
     const hidden = (): boolean => typeof document !== "undefined" && document.visibilityState === "hidden";
-    const onVisibility = (): void => {
-      if (hidden()) shut();
+    // Signed out, the hosted page's wait would be refused, and would come back
+    // on a backoff: later than the reads that go once the session is back, so a
+    // change in between would be missed (#860). So it opens beside them.
+    const session = pageSession();
+    const follow = (): void => {
+      if (hidden() || session?.ended() === true) shut();
       else open();
     };
-    if (!hidden()) open();
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    follow();
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", follow);
+    const unfollow = session?.onChange(follow);
     return () => {
-      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", follow);
+      unfollow?.();
       unsubscribe();
       live?.close();
       live = null;
