@@ -72,6 +72,21 @@ export function bridgeBanner(
   return lines;
 }
 
+/** The strip's words on a page with nothing read to date. */
+export const SESSION_ENDED = "Your session has ended.";
+
+/**
+ * What the strip says in place of the machine's status once the session has
+ * ended (#860). `readAt` is the page's last good read of the dashboard, null
+ * when there was none. A machine that was already offline by then had sent
+ * nothing since it was last seen, so that is how old the page is.
+ */
+export function sessionEndedText({ readAt, bridge, time }: { readAt: Date | null; bridge: BridgeStatusView | null; time: (at: Date) => string }): string {
+  if (readAt === null) return SESSION_ENDED;
+  const seenAt = bridge !== null && !bridge.live && bridge.lastSeenAt !== null ? new Date(bridge.lastSeenAt) : null;
+  return `${SESSION_ENDED} What you see is from ${time(seenAt !== null && seenAt < readAt ? seenAt : readAt)}.`;
+}
+
 /**
  * Whether the loop controls and Mark read are off, and the tooltip saying
  * why. Locally never; remotely until the bridge is known to allow them.

@@ -73,6 +73,7 @@ import { bindLoopControl, createControlsFallback } from "./loop-control";
 import { pageReads } from "./page-reads";
 import type { Screen } from "./route-tree";
 import { screenProject } from "./screen-project";
+import { pageFetch, pageSession, pageVisibility } from "./session";
 import {
   bindRead,
   bindReads,
@@ -174,22 +175,17 @@ let defaultQueryReads: QueryReads | null = null;
  * touches `window`.
  */
 function browserReadDeps(): ReadStoreDeps {
+  const session = pageSession();
   return {
-    fetch: (url, init) => window.fetch(url, init),
+    fetch: pageFetch,
     clock: {
       now: () => Date.now(),
       setTimeout: (fn, ms) => window.setTimeout(fn, ms),
       clearTimeout: (handle) => window.clearTimeout(handle as number),
     },
     // A background tab stops polling and catches up when shown (#725).
-    visibility: {
-      hidden: () => typeof document !== "undefined" && document.visibilityState === "hidden",
-      onChange: (listener) => {
-        if (typeof document === "undefined") return () => {};
-        document.addEventListener("visibilitychange", listener);
-        return () => document.removeEventListener("visibilitychange", listener);
-      },
-    },
+    visibility: pageVisibility,
+    ...(session === null ? {} : { session }),
   };
 }
 
@@ -440,7 +436,7 @@ export function useLiveStream(project: string, loops: readonly string[]): LiveSt
       if (live !== null) return;
       // The hosted function relays no stream; it holds a versions read until a key moves (#731).
       const versionWait = (): LiveSource =>
-        versionWaitSource({ url: versionsUrl(project), keys: () => Object.keys(readsRef.current) });
+        versionWaitSource({ url: versionsUrl(project), keys: () => Object.keys(readsRef.current), fetch: pageFetch });
       const bound = bindLiveStream({
         store: queryStore(),
         url: streamUrl(project),
@@ -466,14 +462,20 @@ export function useLiveStream(project: string, loops: readonly string[]): LiveSt
       setStatus("connecting");
     };
     const hidden = (): boolean => typeof document !== "undefined" && document.visibilityState === "hidden";
-    const onVisibility = (): void => {
-      if (hidden()) shut();
+    // Signed out, the hosted page's wait would be refused, and would come back
+    // on a backoff: later than the reads that go once the session is back, so a
+    // change in between would be missed (#860). So it opens beside them.
+    const session = pageSession();
+    const follow = (): void => {
+      if (hidden() || session?.ended() === true) shut();
       else open();
     };
-    if (!hidden()) open();
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    follow();
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", follow);
+    const unfollow = session?.onChange(follow);
     return () => {
-      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", follow);
+      unfollow?.();
       unsubscribe();
       live?.close();
       live = null;

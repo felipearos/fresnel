@@ -25,6 +25,7 @@ import {
   reviewerRead,
   usageRead,
 } from "./reads";
+import { createPageSession } from "./session-model";
 
 const START = Date.parse("2026-11-03T12:00:00.000Z");
 
@@ -521,6 +522,141 @@ describe("livePoll", () => {
     net.call(1).answer(json({ n: 1 }));
     await flush();
     expect(clock.pending()).toEqual([60_000]);
+  });
+});
+
+describe("an ended session", () => {
+  /** The layer over the real session gate; `redirected` is the login's answer. */
+  function sessionSetup() {
+    const clock = fakeClock();
+    const net = fakeFetch();
+    const page = fakeVisibility();
+    const session = createPageSession({ fetch: (url, init) => net.fetch(url, init ?? {}), visibility: page.visibility, checkUrl: "/api/check" });
+    const store = createQueryReads({ fetch: session.fetch, clock: clock.clock, visibility: page.visibility, session });
+    return { clock, net, page, store };
+  }
+  const redirected = () => ({ type: "opaqueredirect", status: 0, ok: false }) as Response;
+  const old = (data: unknown) => ({ state: "error", message: "your session has ended", status: null, data, answered: true, at: new Date(START) });
+  const refused = { state: "error", message: "your session has ended", status: null, data: null, answered: false };
+
+  /** Two polled reads answered at START; then the first one's next poll meets the login. */
+  async function ended() {
+    const all = sessionSetup();
+    const { clock, net, store } = all;
+    store.subscribe("/api/a", 1_000, () => {});
+    store.subscribe("/api/b", 5_000, () => {});
+    net.call(0).answer(json({ a: 1 }));
+    net.call(1).answer(json({ b: 1 }));
+    await flush();
+    clock.advance(1_000);
+    net.call(2).answer(redirected());
+    await flush();
+    return all;
+  }
+
+  /** Show the page again with the session back: the check is answered. */
+  async function signedIn({ net, page }: Awaited<ReturnType<typeof ended>>) {
+    page.hide();
+    const before = net.calls.length;
+    page.show();
+    expect(net.calls.slice(before).map((call) => call.url)).toEqual(["/api/check"]);
+    net.call(before).answer(json({}));
+    await flush();
+    return net.calls.slice(before + 1).map((call) => call.url);
+  }
+
+  it("marks every polling read as old, keeping its data, and polls no more", async () => {
+    const { clock, net, store } = await ended();
+    expect(store.get("/api/a")).toEqual(old({ a: 1 }));
+    expect(store.get("/api/b")).toEqual(old({ b: 1 }));
+    expect(clock.pending()).toEqual([]);
+    store.livePoll("/api/b", 60_000);
+    store.livePoll("/api/b", null);
+    store.refresh("/api/a");
+    await flush();
+    clock.advance(600_000);
+    expect(net.calls).toHaveLength(3);
+  });
+
+  it("asks only the one check when the page shows, and reads everything again once it is back", async () => {
+    const all = await ended();
+    expect(await signedIn(all)).toEqual(["/api/a", "/api/b"]);
+    all.net.call(4).answer(json({ a: 2 }));
+    await flush();
+    expect(all.store.get("/api/a")).toMatchObject({ state: "ready", data: { a: 2 } });
+    expect(all.clock.pending()).toEqual([1_000]);
+  });
+
+  it("refuses a reader that opens meanwhile, marks what it had cached as old, and reads both once back", async () => {
+    const all = sessionSetup();
+    const { clock, net, store } = all;
+    store.subscribe("/api/cached", 60_000, () => {})();
+    net.call(0).answer(json({ c: 1 }));
+    store.subscribe("/api/a", 1_000, () => {});
+    net.call(1).answer(redirected());
+    await flush();
+    expect(clock.pending()).toEqual([]);
+
+    store.subscribe("/api/cached", 60_000, () => {});
+    store.subscribe("/api/form", null, () => {});
+    await flush();
+    expect(net.calls).toHaveLength(2);
+    expect(store.get("/api/cached")).toEqual(old({ c: 1 }));
+    expect(store.get("/api/form")).toEqual(refused);
+    expect(await signedIn(all)).toEqual(["/api/cached", "/api/a", "/api/form"]);
+  });
+
+  it("leaves a one-shot that has its answer alone, for the form drawn from it", async () => {
+    const all = sessionSetup();
+    const { net, store } = all;
+    let heard = 0;
+    store.subscribe("/api/form", null, () => heard++);
+    net.call(0).answer(json({ draft: 1 }));
+    await flush();
+    store.subscribe("/api/a", 1_000, () => {});
+    net.call(1).answer(redirected());
+    await flush();
+    expect(await signedIn(all)).toEqual(["/api/a"]);
+    expect(heard).toBe(1);
+    expect(store.get("/api/form")).toMatchObject({ state: "ready", data: { draft: 1 } });
+  });
+
+  it("marks a poll old too when it was answered just after the session ended", async () => {
+    const { clock, net, store } = sessionSetup();
+    store.subscribe("/api/slow", 1_000, () => {});
+    store.subscribe("/api/a", 1_000, () => {});
+    net.call(1).answer(redirected());
+    await flush();
+    net.call(0).answer(json({ s: 1 }));
+    await flush();
+    expect(store.get("/api/slow")).toEqual(old({ s: 1 }));
+    expect(clock.pending()).toEqual([]);
+    expect(net.calls).toHaveLength(2);
+  });
+
+  it("asks again for a read the login refused only after the session was back", async () => {
+    const all = sessionSetup();
+    const { net, store } = all;
+    store.subscribe("/api/form", null, () => {});
+    store.subscribe("/api/a", 1_000, () => {});
+    net.call(1).answer(redirected());
+    await flush();
+    expect(await signedIn(all)).toEqual(["/api/a"]);
+    net.call(0).answer(redirected());
+    await flush();
+    expect(net.calls.at(-1)!.url).toBe("/api/form");
+    net.calls.at(-1)!.answer(json({ f: 1 }));
+    await flush();
+    expect(store.get("/api/form")).toMatchObject({ state: "ready", data: { f: 1 } });
+  });
+
+  it("keeps a network failure's own words", async () => {
+    const { clock, net, store } = sessionSetup();
+    store.subscribe("/api/a", 1_000, () => {});
+    net.call(0).fail(new TypeError("Failed to fetch"));
+    await flush();
+    expect(store.get("/api/a")).toMatchObject({ state: "error", message: "Failed to fetch" });
+    expect(clock.pending()).toEqual([1_000]);
   });
 });
 

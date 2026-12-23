@@ -192,6 +192,7 @@ describe("what a failed login says", () => {
       "Demasiados intentos. Espera antes de volver a intentarlo.",
     );
     expect(loginProblem({ kind: "Network", message: "Failed to fetch", status: null })).toBe("No hubo conexión con el servidor. Inténtalo de nuevo.");
+    expect(loginProblem({ kind: "SignedOut", message: "your session has ended", status: null })).toBe("Tu sesión terminó. Inicia sesión de nuevo e inténtalo otra vez.");
     expect(loginProblem({ kind: "BadRequest", message: "the login body is not JSON", status: 400 })).toBe("No se pudo iniciar sesión. Inténtalo de nuevo.");
   });
 

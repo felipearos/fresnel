@@ -108,8 +108,9 @@ import { compactTokens, usd } from "./usage-format";
 import { copyText } from "./copy-text";
 import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
-import { BridgeBanner, BridgeContext } from "./remote";
-import { snapshotStamp } from "./remote-model";
+import { BridgeBanner, BridgeContext, SessionEndedStrip } from "./remote";
+import { useSessionEnded } from "./session";
+import { SESSION_ENDED, sessionEndedText, snapshotStamp } from "./remote-model";
 import { ReviewerPanel } from "./reviewer-panel";
 import type { LiveStatus } from "./live-stream";
 import type { Read } from "./query-reads";
@@ -2331,11 +2332,13 @@ export function LandingPage(): React.ReactNode {
 
 /** A page that needs no project, drawn without the project chrome while there is none: its title and the route's body. */
 function BareShell({ title }: { title: string }) {
+  const sessionEnded = useSessionEnded();
   return (
     <div data-bare-shell className="min-h-svh">
       <header data-frame-header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
         <h1 className="truncate text-sm font-medium">{title}</h1>
       </header>
+      {sessionEnded && <SessionEndedStrip text={SESSION_ENDED} />}
       <main className="mx-auto w-full max-w-6xl px-6 py-8 sm:px-8">
         <Outlet />
       </main>
@@ -2356,9 +2359,11 @@ function NoProjectYet({
 }) {
   const [adding, setAdding] = useState<AddTab | null>(null);
   const addLock = useCommandAvailability("/api/projects");
+  const sessionEnded = useSessionEnded();
   const list = projects.state === "loading" ? null : (projects.data?.projects ?? null);
   return (
     <div className="mx-auto flex min-h-svh max-w-md flex-col justify-center gap-4 px-6">
+      {sessionEnded && <SessionEndedStrip text={SESSION_ENDED} />}
       {list !== null && list.length === 0 ? (
         <>
           <div className="grid gap-1">
@@ -2556,6 +2561,7 @@ function ProjectApp({
   // Remote only: whether the machine is there, for the banner and the control lock.
   const bridge = useBridgeStatus(project).read;
   const bridgeStatus = bridge.state === "loading" ? null : bridge.data;
+  const sessionEnded = useSessionEnded();
   const page: ProjectPage = { project, feed, setup, refresh, refreshSetup, navigate, projects };
   // One rail for the sidebar and the header's switcher. In Settings a tile
   // stays in Settings: on a Factory page it opens that project's General
@@ -2689,7 +2695,16 @@ function ProjectApp({
             </header>
             {/* Shown on every page of the project, the floor included: a sleeping project explains its idle agents. */}
             <ProjectSleepBanner project={project} />
-            {isRemote() && (
+            {sessionEnded ? (
+              <SessionEndedStrip
+                text={sessionEndedText({
+                  readAt: feed.state === "loading" || feed.data === null ? null : (feed.at ?? null),
+                  bridge: bridgeStatus,
+                  // The day too: a page left open overnight shows yesterday's data.
+                  time: tf.dayTime,
+                })}
+              />
+            ) : isRemote() && (
               <BridgeBanner
                 status={bridgeStatus}
                 error={bridge.state === "error" ? bridge.message : null}
