@@ -755,6 +755,26 @@ function waitsOnOf(
 }
 
 /**
+ * The issues a pull request closes that are the project's tickets. In a project
+ * of several repositories on GitHub issues those are `issueRepo`'s alone (#924):
+ * issue 12 of another one is not ticket 12. Null counts them all, as before.
+ */
+export function ticketsClosed(references: readonly unknown[], issueRepo: string | null): unknown[] {
+  if (issueRepo === null) return [...references];
+  return references.filter((reference) => {
+    const repository = isRecord(reference) && isRecord(reference.repository) ? reference.repository : null;
+    if (repository === null || !isRecord(repository.owner)) return true;
+    return `${String(repository.owner.login)}/${String(repository.name)}`.toLowerCase() === issueRepo.toLowerCase();
+  });
+}
+
+/** The repository a project of several keeps its tickets in as GitHub issues, off a `project-config --json` answer; null otherwise. */
+export function issueRepoOf(config: unknown): string | null {
+  const tracker = isRecord(config) && isRecord(config.tracker) ? config.tracker : null;
+  return tracker?.kind === "github" && typeof tracker.repo === "string" ? tracker.repo : null;
+}
+
+/**
  * Narrow `gh pr list` (open, then merged) to one status per ticket. A PR
  * closes the tickets its `closingIssuesReferences` names; both lists come
  * newest first, so the first PR seen for a ticket is its newest, and an open
@@ -766,6 +786,7 @@ export function narrowPullStatuses(
   open: unknown,
   merged: unknown,
   waits: ReadonlyMap<number, MedicWaitEntry> = new Map(),
+  issueRepo: string | null = null,
 ): PullStatusView[] {
   const contract = "gh-pulls";
   const statuses = new Map<number, PullStatusView>();
@@ -779,7 +800,7 @@ export function narrowPullStatuses(
       const path = `${list}[${index}]`;
       const pr = asRecord(contract, path, entry);
       const number = integer(contract, `${path}.number`, pr.number);
-      const closes = Array.isArray(pr.closingIssuesReferences) ? pr.closingIssuesReferences : [];
+      const closes = ticketsClosed(Array.isArray(pr.closingIssuesReferences) ? pr.closingIssuesReferences : [], issueRepo);
       const standing = status(pr, number);
       closes.forEach((reference, at) => {
         const issue = integer(contract, `${path}.closingIssuesReferences[${at}].number`, asRecord(contract, path, reference).number);
@@ -824,7 +845,7 @@ const REVIEW_OF: Record<string, ReviewDecision> = {
  * decision this does not know is drift too: read as none, a PR that still
  * needs review would be drawn as ready to merge.
  */
-export function narrowPullRows(open: unknown): PullRowView[] {
+export function narrowPullRows(open: unknown, issueRepo: string | null = null): PullRowView[] {
   const contract = "gh-pulls";
   if (!Array.isArray(open)) fail(contract, "$open", `expected an array, got ${describe(open)}`);
   return open.map((entry, index) => {
@@ -853,7 +874,7 @@ export function narrowPullRows(open: unknown): PullRowView[] {
       review: review === "" ? null : (REVIEW_OF[review] ?? fail(contract, `${path}.reviewDecision`, `expected a known review decision, got ${describe(review)}`)),
       additions: count("additions"),
       deletions: count("deletions"),
-      closes: list("closingIssuesReferences").map((reference, at) =>
+      closes: ticketsClosed(list("closingIssuesReferences"), issueRepo).map((reference, at) =>
         integer(contract, `${path}.closingIssuesReferences[${at}].number`, asRecord(contract, `${path}.closingIssuesReferences[${at}]`, reference).number),
       ),
       updatedAt: string(contract, `${path}.updatedAt`, pr.updatedAt),
@@ -1661,7 +1682,9 @@ export function trackerLinkFor(config: unknown, repoUrl: string | null): Tracker
     const key = text(block.key)!;
     return { kind: "local", prefix: `${key}-`, link: null };
   }
-  return { kind: "github", prefix: "#", link: repoUrl === null ? null : `${repoUrl}/issues/{n}` };
+  // A project of several repositories says whose issues they are (#924).
+  const issues = text(block.repo) === null ? repoUrl : `https://github.com/${text(block.repo)}`;
+  return { kind: "github", prefix: "#", link: issues === null ? null : `${issues}/issues/{n}` };
 }
 
 export function readRepoUrl(worktree: string): string | null {
@@ -2072,10 +2095,14 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   const claimsFor = async (root: string, roster: readonly string[]): Promise<RuntimeClaims> => {
     const listFor = async (): Promise<{ key: string; issues: unknown }> => {
       // A Linear or Jira project's claims are on its own tracker; GitHub keeps `gh`.
-      const kind = trackerKindOf(await projectConfigFor(root).catch(() => null));
-      const key = `${kind}:${root}`;
+      const config = await projectConfigFor(root).catch(() => null);
+      const kind = trackerKindOf(config);
+      // Nor does `gh` in this checkout when the project's tickets are another
+      // repository's issues: the harness knows which one (#924).
+      const issueRepo = issueRepoOf(config);
+      const key = `${kind}:${issueRepo ?? ""}:${root}`;
       const issues = await issueLists.get(key, async () => {
-        const value = await (kind !== "github"
+        const value = await (kind !== "github" || issueRepo !== null
           ? reader.read(trackerIssuesSurface, {
               cwd: cliDir,
               env: { ...baseEnv, [ADAPTER_ENV.project]: root, ...(projectId === undefined ? {} : { RALPH_PROJECT_ID: projectId }) },
@@ -2173,7 +2200,11 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     root: string,
   ): Promise<{ prs: PullStatusView[] | null; pulls: PullRowView[] | null; pullsProblem: string | null }> => {
     const call = { cwd: root, env: baseEnv };
-    const [open, merged] = await Promise.all([reader.read(pullsOpenSurface, call), reader.read(pullsMergedSurface, call)]);
+    const [open, merged, issueRepo] = await Promise.all([
+      reader.read(pullsOpenSurface, call),
+      reader.read(pullsMergedSurface, call),
+      projectConfigFor(root).then(issueRepoOf, () => null),
+    ]);
     const settle = <T>(narrow: () => T): { value: T | null; problem: string | null } => {
       try {
         return { value: narrow(), problem: null };
@@ -2182,9 +2213,9 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
         return { value: null, problem: error instanceof Error ? error.message : String(error) };
       }
     };
-    const rows = open === null ? { value: null, problem: "gh pr list could not be read" } : settle(() => narrowPullRows(open));
+    const rows = open === null ? { value: null, problem: "gh pr list could not be read" } : settle(() => narrowPullRows(open, issueRepo));
     return {
-      prs: open === null || merged === null ? null : settle(() => narrowPullStatuses(open, merged, readMedicWaits(root))).value,
+      prs: open === null || merged === null ? null : settle(() => narrowPullStatuses(open, merged, readMedicWaits(root), issueRepo)).value,
       pulls: rows.value,
       pullsProblem: rows.problem,
     };

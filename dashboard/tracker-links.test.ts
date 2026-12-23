@@ -16,6 +16,8 @@ describe("the tracker a project's config names", () => {
     expect(trackerKindOf(null)).toBe("github");
     expect(trackerLinkFor({ tracker: { kind: "github" } }, REPO)).toEqual({ kind: "github", prefix: "#", link: `${REPO}/issues/{n}` });
     expect(trackerLinkFor(null, null)).toEqual({ kind: "github", prefix: "#", link: null });
+    // The tickets of a project of several repositories are one's issues, whichever checkout was read (#924).
+    expect(trackerLinkFor({ tracker: { kind: "github", repo: "example-org/acme-api" } }, REPO).link).toBe("https://github.com/example-org/acme-api/issues/{n}");
   });
 
   it("links a Linear ticket under its workspace and spells it with the team key", () => {

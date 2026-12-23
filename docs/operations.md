@@ -265,9 +265,9 @@ further lines and shifts the paragraphs after it down.
 ### A project with several repositories
 
 Why it is built this way: [ADR 0003](adr/0003-a-project-file-groups-repositories.md).
-For now the tickets of such a project must be in Linear or Jira; GitHub issues
-come with #924. The dashboard shows one as a single project, with each ticket's
-repository on its row (#925).
+Its tickets are in Linear or Jira, or in the GitHub issues of its home
+repository ([below](#github-issues-for-several-repositories)). The dashboard
+shows one as a single project, with each ticket's repository on its row (#925).
 
 **From the dashboard** (#926): name the project when you add it, or later in its
 Settings, General. **Repositories** there lists what the project has and adds or
@@ -367,6 +367,27 @@ health, the closed-issue cache and the pr-medic's, reviewer's and verifier's
 stores are about one repository's pull requests, and stay in its own. A claim
 lease records the `repo` it was taken in; one without it is the home
 repository's.
+
+<a id="github-issues-for-several-repositories"></a>**GitHub issues for several repositories** (#924). The home repository's issues
+are the tickets of all. The project file says so, as
+`"tracker": { "kind": "github", "repo": "<home's slug>" }`; `add` writes it, and
+any other `repo` is refused. File every ticket there, also one for the web
+app, with its repo label. The other repositories' own issues are not read.
+
+- Every issue call names that repository, wherever the loop runs. A pull request
+  stays in the repository of its code, so issue 12 and pull request 12 are two
+  things: only a pull request that closes, or is a part of, `owner/name#12`
+  counts for ticket 12.
+- In a ticket, `#12` is another ticket, whichever repository builds it.
+- A pull request in another repository closes its ticket with
+  `Closes owner/name#12`, the line `tracker.ts pr-ref 12` prints there. GitHub
+  acts on it only when the merger may write to both repositories and the merge
+  is into the default branch. Otherwise the loop's own `done`, after the merge, closes the
+  ticket, as on Linear and Jira.
+- The loops' `gh` login needs to read and write issues in the home repository
+  from every one of them, and the labels a loop needs are looked for there.
+- `RALPH_ISSUE_REPO` is that repository in the loops' environment. It is empty in
+  the home repository, on Linear and Jira, and in a project of one.
 
 **Which repository builds a ticket** is said by exactly one of the project's repo
 labels on it, and by nothing else (`frontier/repo-route.ts`, #918). None, two,
@@ -487,8 +508,8 @@ project, and each is set once:
 - **Its tracker**, on Connectors. In a project with several repositories it is
   saved in the project file, with no setup pull request. Another team or project
   is refused while a loop holds a ticket, since its numbers name other tickets;
-  the tickets themselves are not moved. GitHub issues hold one repository for
-  now (#924).
+  the tickets themselves are not moved. GitHub issues are always the home
+  repository's.
 - **Its agents**, as above.
 
 Gates, base branch, required checks and worktree setup stay in each repository's
@@ -6382,8 +6403,8 @@ A plan with a `source` replays the PRs it names: the A/B on one PR.
 - `source.prs` are one ticket's merged PRs (1 to 10), in one repo. The case
   starts from the merge-base of the earliest-opened PR's first commit, and the
   ticket keeps only the comments from before that PR opened. `source.ticket`
-  is `#<n>` for a GitHub issue of that repo or a key of the project's Linear
-  or Jira tracker; left out, it is the one issue the first PR closes. A PR
+  is `#<n>` for a GitHub issue of that repo, `<owner>/<repo>#<n>` for one of
+  another, or a key of the project's Linear or Jira tracker; left out, it is the one issue the first PR closes. A PR
   that is not merged, or a ticket that cannot be read or named, is refused
   before any model runs. A loop's merged PR may be the reference too; the
   dry run and the report say whose work it was.

@@ -68,6 +68,15 @@ describe("what is parked", () => {
     ]);
   });
 
+  it("tells its ticket and its PR from the same numbers in the project's other repository (#924)", async () => {
+    const elsewhere = "acme/tickets";
+    const wait = async (clearedBy: string): Promise<boolean> => (await parkBlockedPr(state(clearedBy), null, setup({ elsewhere }).deps)).parked;
+    // The ticket is issue 4573 of acme/tickets, the PR number 4729 of this one.
+    expect([await wait("acme/tickets#4573"), await wait("#4729")]).toEqual([false, false]);
+    expect([await wait("#4573"), await wait("acme/tickets#4729")]).toEqual([true, true]);
+    expect((await parkBlockedPr(state("#4573"), null, setup().deps)).parked).toBe(false);
+  });
+
   it("parks on hold whatever else the PR waits on, and writes nothing to the label", async () => {
     for (const blocker of [state(), state(null), state("#4729"), state(null, { reason: "no-progress", blocker: null })]) {
       const { deps, did } = setup({ prs: () => [held] });

@@ -1028,10 +1028,18 @@ function readBody(parsed: Parsed, ctx: Context): string | undefined {
 // ---------------------------------------------------------------------------
 // --json and --jq
 
+/** The issues a body closes, as GitHub links them: a bare `#n` is the pull request's own repository's. */
+const closingIssues = (body: string, own: string): unknown[] =>
+  [...body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+([\w.-]+\/[\w.-]+)?#(\d+)\b/gi)].map(([, repo = own, number]) => {
+    const [login, name] = repo.split("/");
+    return { number: Number(number), repository: { name, owner: { login } } };
+  });
+
 const PR_FIELDS: Record<string, (pr: PullRequest, ctx: Context) => unknown> = {
   number: (pr) => pr.number,
   title: (pr) => pr.title,
   body: (pr) => pr.body,
+  closingIssuesReferences: (pr, ctx) => closingIssues(pr.body, ctx.repo),
   state: (pr) => pr.state,
   url: (pr, ctx) => prUrl(ctx.repo, pr.number),
   isDraft: (pr) => pr.draft,

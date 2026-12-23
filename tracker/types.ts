@@ -208,7 +208,13 @@ export interface TrackerCreatedIssue extends TrackerTransition {
 
 export interface Tracker {
   readonly kind: TrackerKind;
-  /** `#184`, `AND-184`, `OA-410`. */
+  /**
+   * The repository whose GitHub issues are the tickets of a project of several
+   * (#924). Absent on every other tracker, and in a project of one, where the
+   * callers that kept their own `gh issue` still run it.
+   */
+  readonly issueRepo?: string;
+  /** `#184`, `AND-184`, `OA-410`; `owner/name#184` in a checkout whose own issues are not the tickets. */
   ref(number: number): string;
   url(number: number): string;
 

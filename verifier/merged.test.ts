@@ -162,6 +162,20 @@ describe("listMerged", () => {
     expect(calls[0]?.slice(0, 8)).toEqual(["pr", "list", "--state", "merged", "--base", "main", "--search", "merged:>=2026-10-28T10:00:00Z sort:updated-desc"]);
   });
 
+  it("counts only a link to the repository the tickets are in, when the project says which (#924)", async () => {
+    const linked = (repo: string, number: number) => ({ number, repository: { name: repo, owner: { login: "example-org" } } });
+    const gh: Gh = async () => ({ ok: true, stderr: "", stdout: JSON.stringify([{ number: 3, body: "Closes #184", closingIssuesReferences: [linked("acme-web", 4), linked("acme-api", 5)] }]) });
+    const closing = async (tracker?: TrackerConfig) => {
+      const listed = await listMerged(gh, "main", NOW, tracker);
+      return listed.ok ? listed.prs[0]!.closingIssues : null;
+    };
+    expect(await closing()).toEqual([4, 5]);
+    expect(await closing({ kind: "github", repo: "example-org/acme-api" })).toEqual([5]);
+    const elsewhere = "example-org/acme-api";
+    expect(why(pr(), ctx({ elsewhere }))).toBe("closes no tracker ticket");
+    expect(ticketOf(pr({ body: `Closes ${elsewhere}#184` }), GITHUB, elsewhere)).toEqual({ ticket: 184, ticketRef: `${elsewhere}#184` });
+  });
+
   it("reports a failed or unparsable read instead of throwing", async () => {
     expect(await listMerged(async () => ({ ok: false, stdout: "", stderr: "HTTP 502" }), "main", new Date())).toEqual({ ok: false, why: "gh pr list failed: HTTP 502" });
     expect(await listMerged(async () => ({ ok: true, stdout: "nope", stderr: "" }), "main", new Date())).toEqual({ ok: false, why: "gh pr list did not answer JSON" });

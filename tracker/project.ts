@@ -5,14 +5,14 @@
  *
  * Those callers keep their own `gh` path on GitHub, argv for argv, because
  * their suites pin it and every live loop runs it; only a project whose
- * tickets live in Linear or Jira takes the tracker. A checkout without a
+ * tickets live in Linear, Jira or another of its repositories (#924) takes the tracker. A checkout without a
  * readable config is a GitHub one, as it always was to these callers.
  */
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
 import { RALPH_HOME } from "../loop/paths";
-import { loadProjectConfig, projectProblem, type TrackerConfig } from "../loop/project-config";
+import { loadProjectConfig, ownIssues, projectProblem, type TrackerConfig } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { createTracker } from "./index";
 import { TrackerUnavailableError, type Tracker } from "./types";
@@ -43,6 +43,17 @@ export function keyedProjectTracker(root: string): Tracker | null {
   const tracker = projectTrackerConfig(root);
   if (tracker === null || tracker.kind === "github") return null;
   return createTracker(loadProjectConfig(root), { projectId: currentProjectId(root) });
+}
+
+/**
+ * The tracker of the project at `root`, or null when its tickets are the
+ * checkout's own GitHub issues, which a caller's own `gh issue` reaches. In a
+ * project of several repositories it is never null: a bare `gh issue view 12`
+ * could read another repository's issue 12 (#924). Throws as `keyedProjectTracker`.
+ */
+export function ticketTracker(root: string): Tracker | null {
+  const tracker = projectTrackerConfig(root);
+  return tracker === null || ownIssues(tracker) ? null : createTracker(loadProjectConfig(root), { projectId: currentProjectId(root) });
 }
 
 export type TrackerCliResult = { ok: true; stdout: string } | { ok: false; why: string; timedOut: boolean };

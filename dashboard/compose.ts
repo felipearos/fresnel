@@ -326,10 +326,11 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     const spend = async () => (await summary()).spend;
     // Kept while the scope is, like the home repository's, so tabs on one PR share a read.
     const pullAdapters = new Map<string, PullDetailAdapter>();
+    const issueRepo = (): string | null => projectFileOf(commonGitDir(project.path))?.issueRepo ?? null;
     const pullsOf = (key: string): PullDetailAdapter | null => {
       const repo = projectFileOf(commonGitDir(project.path))?.repos.find((each) => each.key === key);
       if (repo === undefined) return null;
-      const adapter = pullAdapters.get(repo.path) ?? createPullDetailAdapter({ root: repo.path, exec: pullsExecutor });
+      const adapter = pullAdapters.get(repo.path) ?? createPullDetailAdapter({ root: repo.path, issueRepo, exec: pullsExecutor });
       pullAdapters.set(repo.path, adapter);
       return adapter;
     };
@@ -358,7 +359,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
         exec: cliExecutor,
       }),
       // The side panel's PR tab: `gh` in the registered checkout, read on demand.
-      pulls: createPullDetailAdapter({ root: project.path, exec: pullsExecutor }),
+      pulls: createPullDetailAdapter({ root: project.path, issueRepo, exec: pullsExecutor }),
       // Another repository's of the project (#925), from its own clone.
       pullsOf,
       // The project's repositories (#926), changed through the harness's CLI in the registered checkout.
