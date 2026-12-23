@@ -34,10 +34,9 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "ralph-orchestrator.test.ts": 54,
   "dashboard/agents-http.test.ts": 47,
   "ralph-gate-outcome.test.ts": 42,
-  // About 60 s on a loop's host, counted twice as the click-through is: it
-  // measures four pages at once in Chromium, then every tab of two (#866)
-  // and the long titles, touch and By state view of #865.
-  // Not yet measured on CI.
+  // 35 to 85 s on a loop's host, by its load: it measures four pages at once in
+  // Chromium, then every tab of two (#866), the long titles, touch and By state
+  // view of #865, and five sheets (#867). Not yet measured on CI.
   "dashboard/demo/phone-width.e2e.test.ts": 100,
   // 39 s on CI before #859 added the cases behind a login, scaled by their
   // share of the file's time on a loop's host.

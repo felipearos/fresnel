@@ -982,7 +982,15 @@ function GatesBand({
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
               {offers.map((offer) => (
-                <Button key={offer.name} size="sm" variant="outline" aria-label={`Add gate ${offer.name}`} onClick={() => setGates([...gates, offer])}>
+                <Button
+                  key={offer.name}
+                  size="sm"
+                  variant="outline"
+                  aria-label={`Add gate ${offer.name}`}
+                  // Name and command wrap on a phone: a long command ran out of the card.
+                  className="max-md:h-auto max-md:min-h-8 max-md:max-w-full max-md:shrink max-md:py-1 max-md:text-left max-md:whitespace-normal"
+                  onClick={() => setGates([...gates, offer])}
+                >
                   <Plus />
                   {offer.name}
                   <span className="font-mono text-[11px] text-muted-foreground">{offer.command}</span>
@@ -1085,7 +1093,7 @@ function GateResult({ result }: { result: GateRunResult }) {
       {result.output !== "" && (
         // Open by itself only when the run failed: a passing gate's output is rarely read.
         <details open={result.failed} className="text-xs">
-          <summary className="cursor-pointer text-muted-foreground">Output{result.truncated ? " (earlier lines cut)" : ""}</summary>
+          <summary className="cursor-pointer text-muted-foreground max-md:py-2">Output{result.truncated ? " (earlier lines cut)" : ""}</summary>
           <pre className="mt-1 max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs leading-4 whitespace-pre">{result.output}</pre>
         </details>
       )}
@@ -1160,7 +1168,7 @@ function ListField({
               key={offer}
               type="button"
               aria-label={`Add ${offer} to ${label}`}
-              className={cn("rounded-sm px-1 underline underline-offset-2 hover:bg-muted hover:text-foreground", mono && "font-mono")}
+              className={cn("rounded-sm px-1 underline underline-offset-2 hover:bg-muted hover:text-foreground max-md:min-h-8 max-md:px-2", mono && "font-mono")}
               onClick={() => onChange([...values, offer])}
             >
               {offer}
@@ -1318,7 +1326,7 @@ function SetupSteps({
                       <Input
                         aria-label={`Step ${index + 1} time limit in seconds`}
                         inputMode="numeric"
-                        className="h-7 w-16 text-right"
+                        className="h-7 w-16 text-right max-md:h-8"
                         value={step.timeoutSeconds}
                         placeholder={String(SETUP_DEFAULT_SECONDS)}
                         aria-invalid={timeoutProblems.length > 0}
@@ -1338,6 +1346,7 @@ function SetupSteps({
                   ) : (
                     <label className="flex items-center gap-1.5">
                       <Checkbox
+                        className="max-md:after:-inset-y-2.5"
                         aria-label={`Step ${index + 1} is the dependency install`}
                         checked={step.installsDependencies}
                         onCheckedChange={(checked) => changeStep(index, { installsDependencies: checked === true })}
@@ -1818,9 +1827,9 @@ function Prompts({ project }: { project: string }) {
             ) : (
               <>
                 <Tabs value={model.chosen.id} onValueChange={setRole}>
-                  <TabsList variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="Render the prompt of">
+                  <TabsList variant="line" className="h-auto flex-wrap justify-start gap-1 p-0 max-md:gap-y-2 max-md:group-data-horizontal/tabs:h-auto" aria-label="Render the prompt of">
                     {model.options.map((option) => (
-                      <TabsTrigger key={option.id} value={option.id} className="h-7 flex-none px-2.5">
+                      <TabsTrigger key={option.id} value={option.id} className="h-7 flex-none px-2.5 max-md:h-8">
                         {option.label}
                       </TabsTrigger>
                     ))}
@@ -1853,7 +1862,8 @@ function PromptSourcesLoading({ count }: { count: number }) {
 /** A fragment or render as Markdown source: there is no renderer here, and the source is what the agent reads. */
 function PromptSource({ title, path, body }: { title: string; path: string | null; body: PromptBody }) {
   const heading = (
-    <span className="flex flex-wrap items-baseline gap-x-2">
+    // Beside the row's triangle on a phone, not under it.
+    <span className="flex flex-wrap items-baseline gap-x-2 max-md:inline-flex max-md:max-w-[calc(100%-1.25rem)] max-md:align-top">
       <span className="font-medium">{title}</span>
       {path !== null && <span className="font-mono text-muted-foreground">{path}</span>}
     </span>

@@ -237,11 +237,11 @@ function CheckoutList({ sources, picked, onPick }: { sources: Sources; picked: s
                       title={registered === null ? path : undefined}
                       onClick={() => onPick(shown)}
                       className={cn(
-                        "flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/40 disabled:cursor-default disabled:hover:bg-transparent",
+                        "flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/40 max-md:min-h-8 disabled:cursor-default disabled:hover:bg-transparent",
                         chosen && "bg-foreground/[0.07] shadow-[inset_2px_0_0_var(--foreground)] hover:bg-foreground/[0.07]",
                       )}
                     >
-                      <span className={cn("min-w-0 flex-1 truncate font-mono text-xs", registered !== null && "opacity-50")}>
+                      <span className={cn("min-w-0 flex-1 truncate font-mono text-xs max-md:break-all max-md:whitespace-normal", registered !== null && "opacity-50")}>
                         <span className="text-muted-foreground">{shown.slice(0, slash + 1)}</span>
                         <span className="font-semibold">{shown.slice(slash + 1)}</span>
                       </span>
@@ -641,7 +641,7 @@ export function AddProjectDialog({
                         {" "}
                         <button
                           type="button"
-                          className="text-foreground underline underline-offset-2"
+                          className="text-foreground underline underline-offset-2 max-md:min-h-8"
                           onClick={() => {
                             setParent(defaultParent);
                             // Focused once it is drawn.

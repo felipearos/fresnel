@@ -3883,6 +3883,17 @@ The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every
 spend scope, and there a text that ends in an ellipsis fails too (#866).
 
+It also opens every sheet of the settings (#867): models, difficulty routing,
+verifier, sentinel, reviewer, add agent, add project and add connector. Each
+passes the same rules at both widths, and at 390 by 500 px, about what an open
+keyboard leaves, every field and the save button can be scrolled clear of
+whatever covers them. A new sheet gets a row in `SHEETS`. The remove button of
+a chip must work over a full 32 px square of its own.
+
+A `?` or a caption that only explains is a `HelpTip` or a `TapTooltip`
+(`ui/help-tip.tsx`): a plain tooltip opens on hover and focus, so a finger never
+sees it, and these open on a tap too.
+
 The pages come from `PHONE_PAGES`, compared with `ui/route-tree.ts`: a new
 route goes there, or in `NOT_AUDITED` with the reason. The demo's own banner is
 hidden while measuring, and the suite brings its own fonts, so the result does

@@ -19,6 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import {
   DEFAULT_ROUTE,
   addLabel,
@@ -39,6 +40,9 @@ import { useFormDraft } from "./form-draft";
 import { Loading } from "./loading";
 import { useJav, useTimeFormat } from "./use-reads";
 import { DisabledTip } from "./tip";
+
+/** On a phone the labels scroll sideways under the loops' names, which stay: a tick with no name beside it says nothing. */
+const LOOP_COLUMN = "max-md:sticky max-md:left-0 max-md:z-10 max-md:bg-popover";
 
 /** What "Who takes what" says above its table, the same before the routing is read as after. */
 function RoutesIntro() {
@@ -263,14 +267,14 @@ export function JavSettings({
         <div className="flex flex-wrap gap-2">
           {draft.labels.length === 0 && <span className="text-sm text-muted-foreground">No labels yet.</span>}
           {draft.labels.map((label) => (
-            <Badge key={label} variant="outline" className="gap-1 font-mono font-normal">
+            <Badge key={label} variant="outline" className="gap-1 font-mono font-normal max-md:h-8.5 max-md:max-w-full max-md:overflow-visible max-md:pr-0">
               {label}
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-xs"
                 aria-label={`Remove ${label}`}
-                className="size-auto rounded-sm border-0 text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent"
+                className="size-auto rounded-sm border-0 text-muted-foreground hover:bg-transparent hover:text-foreground max-md:size-8 max-md:rounded-none dark:hover:bg-transparent"
                 onClick={() => edit(removeLabel(draft, label))}
               >
                 <X className="size-3" />
@@ -308,37 +312,40 @@ export function JavSettings({
         {draft.labels.length === 0 ? (
           <p className="text-sm text-muted-foreground">Add a label first.</p>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Loop</TableHead>
-                {draft.labels.map((label) => (
-                  <TableHead key={label} className="text-center font-mono font-normal">
-                    {label}
-                  </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {[...read.loops, DEFAULT_ROUTE].map((loop) => (
-                <TableRow key={loop}>
-                  <TableCell className={loop === DEFAULT_ROUTE ? "text-muted-foreground" : "font-mono"}>
-                    {loop === DEFAULT_ROUTE ? "any other coder" : loop}
-                  </TableCell>
+          // A layer of its own, so the names that stay put never lie over the save bar.
+          <div className="isolate">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className={LOOP_COLUMN}>Loop</TableHead>
                   {draft.labels.map((label) => (
-                    <TableCell key={label} className="text-center">
-                      <Checkbox
-                        className="align-middle"
-                        aria-label={`${loop} takes ${label}`}
-                        checked={(draft.routes[loop] ?? []).includes(label)}
-                        onCheckedChange={() => edit(toggleRoute(draft, loop, label))}
-                      />
-                    </TableCell>
+                    <TableHead key={label} className="text-center font-mono font-normal">
+                      {label}
+                    </TableHead>
                   ))}
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {[...read.loops, DEFAULT_ROUTE].map((loop) => (
+                  <TableRow key={loop}>
+                    <TableCell className={cn(LOOP_COLUMN, loop === DEFAULT_ROUTE ? "text-muted-foreground" : "font-mono")}>
+                      {loop === DEFAULT_ROUTE ? "any other coder" : loop}
+                    </TableCell>
+                    {draft.labels.map((label) => (
+                      <TableCell key={label} className="text-center">
+                        <Checkbox
+                          className="align-middle"
+                          aria-label={`${loop} takes ${label}`}
+                          checked={(draft.routes[loop] ?? []).includes(label)}
+                          onCheckedChange={() => edit(toggleRoute(draft, loop, label))}
+                        />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         )}
         {(stranded.length > 0 || idle.length > 0 || noTriager) && (
           <Alert className="bg-transparent">
