@@ -2238,7 +2238,7 @@ export function createPreviewRouter(
     "GET /api/repos": ({ context }) => {
       const { id, path } = context.world.project;
       const setup = { project: id, status: "ready" as const, baseBranch: "main", pr: null };
-      return { body: { name: null, repos: [{ key: null, slug: `example-org/${id}`, label: null, path, home: true, setup, problem: null }] } };
+      return { body: { name: null, cap: null, repos: [{ key: null, slug: `example-org/${id}`, label: null, path, home: true, setup, problem: null }] } };
     },
     "POST /api/repos": notPreviewed(HOST_WRITE),
     "POST /api/repos/clone": notPreviewed(HOST_WRITE),

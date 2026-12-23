@@ -17,7 +17,7 @@ import { subprocessSuite } from "../test-support/test-timeouts";
 import { twoRepos, type TwoRepos } from "../test-support/two-repos";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import { MARKER_NAME, membershipOf } from "./project-file";
-import { carryOut, planAdd, planAddLoop, planCap, planCreate, planRemove, planRemoveLoop, planRename, planRoute, type AddOptions, type Plan, type StoreWorld } from "./project-store";
+import { carryOut, planAdd, planAddLoop, planCap, planCreate, planRemove, planRemoveLoop, planRename, planRoute, planTracker, type AddOptions, type Plan, type StoreWorld } from "./project-store";
 
 subprocessSuite("runs git in two clones, and the projects CLI through bun");
 stripGitLocationEnv();
@@ -367,6 +367,46 @@ describe("the loops of a project of several repositories", () => {
   });
 });
 
+describe("the tracker of a project of several repositories", () => {
+  beforeEach(async () => carryOut(await h.add()));
+  const JIRA = { kind: "jira", site: "acme.atlassian.net", project: "ACM" };
+  const trackers = () => [h.api, h.web].map((root) => loadProjectConfig(root).tracker);
+
+  it("changes for every repository at once, with no config edited, and labels nothing it was not asked to", async () => {
+    const config = readFileSync(join(h.web, ".ralph", "config.json"), "utf8");
+    const plan = planTracker(h.web, JIRA, h.world);
+    expect(plan.steps.map((step) => step.does)).toEqual(["create the labels repo:acme-api and repo:acme-web where missing", `write ${h.filePath}`]);
+    expect(plan.notes).toEqual(["the tickets in Linear team ACM are not moved: from now on the project's are in Jira project ACM, and a loop takes only those with one of the labels repo:acme-api, repo:acme-web"]);
+    await carryOut(plan);
+    for (const tracker of trackers()) expect(tracker).toMatchObject(JIRA);
+    expect(readFileSync(join(h.web, ".ralph", "config.json"), "utf8")).toBe(config);
+    expect(planTracker(h.api, JIRA, h.world)).toMatchObject({ refusals: [], steps: [], notes: [] });
+  });
+
+  it("keeps what was set by hand when the same one is connected again, also while a loop holds a ticket", async () => {
+    writeLeaseStore(leasesAt(h.api), { version: 1, leases: { 2: lease(2) } });
+    await carryOut(planTracker(h.api, { ...LINEAR, states: { review: "Checking" } }, h.world));
+    await carryOut(planTracker(h.api, { ...LINEAR, states: { claimed: "Building" } }, h.world));
+    for (const tracker of trackers()) expect(tracker).toMatchObject({ ...LINEAR, states: { claimed: "Building", review: "Checking" } });
+  });
+
+  it("stays while a loop holds a ticket in it, also one claimed since the plan was made", async () => {
+    const plan = planTracker(h.api, JIRA, h.world);
+    writeLeaseStore(leasesAt(h.api), { version: 1, leases: { 2: lease(2), 5: lease(5, { expiresAt: new Date(NOW - 1).toISOString() }) } });
+    expect(planTracker(h.api, JIRA, h.world).refusals).toEqual(["loop ralph holds ticket 2: let it finish, or release it"]);
+    await expect(carryOut(plan)).rejects.toThrow("holds ticket 2");
+    for (const tracker of trackers()) expect(tracker).toMatchObject(LINEAR);
+  });
+
+  it("is refused when it is no tracker, GitHub issues, or one repository's own", async () => {
+    expect(planTracker(h.api, { kind: "jira", project: "ACM" }, h.world).refusals[0]).toContain("'tracker.site'");
+    expect(planTracker(h.api, { kind: "github" }, h.world).refusals[0]).toContain("one repository for now (#924)");
+    h.tracker.issues.delete(3);
+    await carryOut(await h.remove("acme-web"));
+    expect(planTracker(h.api, JIRA, h.world).refusals[0]).toContain("own .ralph/config.json");
+  });
+});
+
 describe("a repository that may not be added", () => {
   const cases: [name: string, arrange: () => void | AddOptions, why: RegExp][] = [
     ["whose loop is running", () => { h.running.add(h.web); recordLoop(h.web, true, "rafa"); }, /^loop rafa is running in .*acme-web: stop it first$/],
@@ -520,6 +560,8 @@ describe("the command line", () => {
     expect(cli(h.api, "route", "ACM-1", "web").out).toContain("take repo:api off ACM-1");
     expect(cli(h.api, "route", "1", "api").code).toBe(0);
     expect(cli(h.web, "add-loop", "tria", "--role", "triager").code).toBe(0);
+    expect(cli(h.web, "tracker", JSON.stringify({ kind: "local", states: { claimed: "Building" } })).code).toBe(0);
+    expect(loadProjectConfig(h.api).tracker).toMatchObject({ kind: "local", key: "ACM", states: { claimed: "Building" } });
     expect(cli(h.api, "remove-loop", "tria").code).toBe(0);
 
     const kept = cli(h.api, "remove", "api");
@@ -530,7 +572,7 @@ describe("the command line", () => {
 
   it("refuses bad usage with status 2, having written nothing", () => {
     const before = filesOf(h);
-    for (const args of [["add"], ["cap", "many"], ["rename"], ["create", "extra"], ["remove", "web", "--force"], ["route", "1"], ["route", "one", "web"], ["add-loop"], ["add-loop", "zoe", "--role", "boss"], ["list"]]) expect(cli(h.api, ...args).code, args.join(" ")).toBe(2);
+    for (const args of [["add"], ["cap", "many"], ["rename"], ["create", "extra"], ["remove", "web", "--force"], ["route", "1"], ["route", "one", "web"], ["tracker"], ["tracker", "linear"], ["add-loop"], ["add-loop", "zoe", "--role", "boss"], ["list"]]) expect(cli(h.api, ...args).code, args.join(" ")).toBe(2);
     expect(filesOf(h)).toEqual(before);
   });
 });

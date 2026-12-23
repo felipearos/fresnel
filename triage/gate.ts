@@ -470,10 +470,18 @@ async function main(): Promise<void> {
   const root = projectRoot();
   // Named as the coder's gate it wraps, whose lines and outcome these are.
   if (await projectHeld("frontier-gate", argv, root, roleDescriptor("triager").pollSeconds)) return;
-  const config = loadProjectConfig(root);
-  const rules = triageRules(config).jira;
+  const atStart = loadProjectConfig(root);
+  let config = atStart;
   await runFrontierGate(argv, {
     beforePoll: async () => {
+      // Read again: a project's tracker can change under a gate that waits (#928), and
+      // the frontier this pass comes before already reads it afresh.
+      try {
+        config = loadProjectConfig(root);
+      } catch {
+        // The last one that could be read: the frontier's own poll says what is wrong.
+      }
+      const rules = triageRules(config).jira;
       // Every tracker kind: a split spec left open blocks its dependants on
       // GitHub as much as anywhere (#348). Never throws, so the handoff below
       // runs whatever happened here.

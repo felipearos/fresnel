@@ -141,6 +141,7 @@ export async function projectSettings(
           requiredChecks: config.value.requiredChecks,
           refuseFiles: config.value.refuseFiles,
           worktreeSetup: config.value.worktreeSetup,
+          merge: config.value.merge,
         }
       : null,
     problems: config.ok ? [] : (config.problems ?? [config.why]),

@@ -435,6 +435,16 @@ describe("Linear, Jira and Doppler", () => {
     expect(configNotice("Linear", failed, { stored: true })).toMatchObject({ tone: "warn", text: expect.stringContaining(failed.why) });
   });
 
+  it("says a project's own tracker is saved, with nothing to merge and what the change leaves behind (#928)", () => {
+    const saved: ProposeProjectResult = { outcome: "saved", notes: ["the tickets in Linear team ACM are not moved"] };
+    const notice = configNotice("Jira", saved, { stored: true });
+    expect(notice.text).toMatch(/^Token stored on this host\. Jira is the project's tracker now, in every one of its repositories\./);
+    expect(notice.text).toContain("Linear team ACM are not moved");
+    expect(notice).not.toHaveProperty("url");
+    expect(configSettled(saved)).toBe(true);
+    expect(trackerCredentialFree(saved)).toBe(true);
+  });
+
   it("frees a tracker credential only once the base branch reads no Linear or Jira tracker", () => {
     expect(trackerCredentialFree(nothing)).toBe(true);
     // An open PR means a running loop still reads the tracker: the credential stays.
