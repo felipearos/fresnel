@@ -37,6 +37,10 @@ pre, code, .font-mono { font-variant-ligatures: none; }
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  /* The gradient paints only inside the box, and the headings' tight line
+     height leaves descenders below it. Grow the box, not the layout. */
+  padding-bottom: 0.15em;
+  margin-bottom: -0.15em;
 }
 
 .shot-frame {
