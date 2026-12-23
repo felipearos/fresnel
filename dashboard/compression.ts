@@ -148,10 +148,12 @@ export function withCompression(
 }
 
 /**
- * Static assets are content-hashed and immutable, so each is compressed once
- * per encoding (at brotli's best quality, since it runs once) and kept in
- * memory. The Promise is cached so concurrent first requests share one run;
- * a failed run resolves to null and the asset is served uncompressed.
+ * The server builds its static assets once, at start, so the bytes at a path
+ * never change while it runs, whether or not the name is content-hashed. Each
+ * is compressed once per encoding (at brotli's best quality, since it runs
+ * once) and kept in memory. The Promise is cached so concurrent first requests
+ * share one run; a failed run resolves to null and the asset is served
+ * uncompressed.
  */
 export interface AssetCompressionCache {
   get(path: string, body: Uint8Array, encoding: Encoding): Promise<Uint8Array<ArrayBuffer> | null>;

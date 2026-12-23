@@ -34,7 +34,7 @@ import { noIssueYet } from "../records/learnings";
 import { githubAnchor } from "./learnings";
 import { watch } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { buildShell, type Shell } from "./build";
+import { assetCacheControl, buildShell, type Shell } from "./build";
 import { foldCiHealth } from "./ci-health";
 import type {
   CheckoutReport,
@@ -2303,7 +2303,13 @@ export function createPreviewRouter(
       });
     }
     const asset = shell.assets.get(pathname);
-    if (asset !== undefined) return new Response(asset.body, { headers: { "content-type": asset.type } });
+    if (asset !== undefined) {
+      // A hashed name needs no header here. A fixed one (the manifest, the
+      // icons) does, or the browser may keep an old copy across a rebuild.
+      return new Response(asset.body, {
+        headers: { "content-type": asset.type, ...(asset.immutable ? {} : { "cache-control": assetCacheControl(asset) }) },
+      });
+    }
     if (!pathname.startsWith("/api/")) return json({ error: "not found" }, 404);
     return dispatch(request, world, pathname, url, scopedApi !== null);
   };

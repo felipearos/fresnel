@@ -19,7 +19,7 @@ import { isLineupPath } from "./server";
 
 const SHELL: Shell = {
   html: "<html><body>shell</body></html>",
-  assets: new Map([["/assets/app.js", { body: new TextEncoder().encode("x") as Uint8Array<ArrayBuffer>, type: "text/javascript" }]]),
+  assets: new Map([["/assets/app.js", { body: new TextEncoder().encode("x") as Uint8Array<ArrayBuffer>, type: "text/javascript", immutable: true }]]),
 };
 
 const lineupPaths: string[] = [];
