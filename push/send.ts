@@ -12,6 +12,7 @@
  */
 import { type RequestDetails, generateRequestDetails } from "web-push";
 
+import type { Fetch } from "../reporter/types";
 import {
   type Device,
   type DeviceList,
@@ -28,8 +29,6 @@ import {
 export const SEND_BUDGET_MS = 8_000;
 /** Who a push service can write to about these pushes. The project's address, not a person's. */
 export const VAPID_CONTACT = "https://github.com/felipearos/fresnel";
-
-export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export interface PushMessage {
   payload: string;
@@ -106,7 +105,7 @@ function failure(status: number): string | null {
 /**
  * Send to all devices and record what happened to each. `message` is asked per
  * device, because the address a tap opens is on the origin the device was
- * registered from. Throws only when the store itself cannot be read.
+ * registered from. Throws only when the devices or the signing keys cannot be read.
  */
 export async function sendToDevices(
   message: (device: Device) => PushMessage,

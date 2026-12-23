@@ -5297,7 +5297,7 @@ to the host, not to a project. Nothing sends alerts through it yet: the
 `webpush` plugin that will comes in #870.
 
 ```bash
-bun ~/ralph/push/push.ts view            # the public key, and each device's id, name, origin, dates and last result
+bun ~/ralph/push/push.ts view            # the public key, whether alerts are on, and each device's id, name, origin, dates and last result
 bun ~/ralph/push/push.ts register        # {"endpoint","keys":{"p256dh","auth"},"name","origin"} on stdin; a known endpoint is updated
 bun ~/ralph/push/push.ts rename <id>     # {"name"} on stdin
 bun ~/ralph/push/push.ts remove <id>     # a malformed device too
@@ -5324,14 +5324,15 @@ skipped and listed under `malformed` in the view with the reason.
 A send goes to all devices at once, ends within 8 seconds, and neither retries
 nor follows a redirect. A device its push service no longer knows (404 or 410)
 is removed; any other failure keeps it and records the reason. A broken
-`vapid.json` is reported and never replaced, because every device is tied to
-the key it was registered with.
+`vapid.json`, or a missing one while there are devices, is reported and never
+replaced, because every device is tied to the key it was registered with.
 
-Registering a device puts `webpush` in the host's `plugins.json` (above), and
-removing the last one takes it out. Until that plugin is installed, the host
+Registering a device, a known one too, puts `webpush` in the host's
+`plugins.json` (above), and removing the last one takes it out. A malformed
+device counts until it is removed. Until that plugin is installed, the host
 reports each alert to it as "enabled but not installed" and carries on. If
-`plugins.json` cannot be edited, the device is still saved, and the answer says
-why under `alerts`.
+`plugins.json` cannot be edited, the device is still saved, and the answer and
+the view say why under `alerts`; register the device again once it is repaired.
 
 To remove everything by hand:
 

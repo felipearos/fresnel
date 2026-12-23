@@ -19,13 +19,13 @@
  * named by its id, the start of its endpoint's SHA-256.
  */
 import { createECDH, createHash, randomUUID } from "node:crypto";
-import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { generateVAPIDKeys } from "web-push";
 
-import { setHostPlugin } from "../plugins/plugins";
+import { readHostPlugins, setHostPlugin } from "../plugins/plugins";
 
 export type Env = Record<string, string | undefined>;
 
@@ -138,6 +138,28 @@ const LOCK_STALE_MS = 10_000;
 const LOCK_WAIT_MS = 12_000;
 
 /**
+ * Clear a lock left by a process that died holding it. Moved, not deleted, and
+ * then looked at: another waiter may have cleared it and taken its own lock
+ * since this one was judged stale, and that one is put back.
+ */
+function takeOverStale(lock: string, mine: string): boolean {
+  const moved = `${lock}.${mine}`;
+  try {
+    const holder = readFileSync(lock, "utf8");
+    if (Date.now() - statSync(lock).mtimeMs <= LOCK_STALE_MS) return false;
+    renameSync(lock, moved);
+    const cleared = readFileSync(moved, "utf8") === holder;
+    if (!cleared) linkSync(moved, lock);
+    return cleared;
+  } catch {
+    // Released, or cleared by another waiter: wait for the next turn.
+    return false;
+  } finally {
+    rmSync(moved, { force: true });
+  }
+}
+
+/**
  * Run `body` while no other process changes a device. Adding, renaming and
  * removing each read before they write, and the last removal also takes the
  * plugin off the host's list. `body` is synchronous and takes milliseconds.
@@ -154,17 +176,7 @@ async function withLock<T>(env: Env, waitMs: number, body: () => T): Promise<T> 
     } catch (error) {
       if (errno(error) !== "EEXIST") throw error;
     }
-    try {
-      if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
-        // Moved, not deleted: of two waiters that both judge it stale, one
-        // rename fails, and that one goes back to waiting.
-        renameSync(lock, `${lock}.${mine}`);
-        rmSync(`${lock}.${mine}`, { force: true });
-        continue;
-      }
-    } catch {
-      // Released in between: try again.
-    }
+    if (takeOverStale(lock, mine)) continue;
     if (Date.now() >= deadline) throw new PushError("the device list is locked by another command; try again");
     await sleep(20);
   }
@@ -227,7 +239,7 @@ function nameProblem(name: unknown): string | null {
   if ([...name.trim()].length > MAX_NAME_LENGTH) return `the name must be at most ${MAX_NAME_LENGTH} characters`;
   if (/[\p{Cc}\u2028\u2029]/u.test(name)) return "the name must not contain control characters";
   // A name is shown everywhere, so an address pasted into it would be too.
-  return /https?:\/\//i.test(name) ? "the name must not contain an address" : null;
+  return /https?:\/\/|\.com\//i.test(name) ? "the name must not contain an address" : null;
 }
 
 /** Bytes of a base64 or base64url string, or null. */
@@ -280,12 +292,15 @@ function parseVapid(value: Record<string, unknown>): VapidKeys | null {
 }
 
 /**
- * The host's key pair, made the first time it is needed. A file that is there
- * but broken is an error and never replaced: every device is bound to the key
- * it was registered with, so a new pair would silence them all.
+ * The host's key pair, made the first time it is needed. Every device is bound
+ * to the key it was registered with, so a new pair would silence them all: a
+ * broken file, or a missing one while there are devices, is an error.
  */
 export function vapidKeys(env: Env = process.env): VapidKeys {
   const path = vapidPath(env);
+  // Asked before the keys are read: a device is only written after them, so
+  // one seen here means the keys were there first.
+  const bound = deviceIds(env).length > 0;
   const read = (): VapidKeys | null => {
     const file = readPrivate(path);
     if (file.kind === "missing") return null;
@@ -295,6 +310,7 @@ export function vapidKeys(env: Env = process.env): VapidKeys {
   };
   const existing = read();
   if (existing !== null) return existing;
+  if (bound) throw new PushError(`the signing keys ${path} are missing, and the devices are tied to them; remove the devices and register them again`);
   ensureDir(dirname(path));
   try {
     writePrivate(path, generateVAPIDKeys(), true);
@@ -365,32 +381,42 @@ export function listDevices(env: Env = process.env): DeviceList {
   return list;
 }
 
-/** Whether the alerts of this host are offered to the devices, after a change to them. */
+/** Whether the host's plugin list offers its alerts to the devices. */
 export interface AlertsState {
   on: boolean;
-  /** Why the host's plugin list could not be changed, or null. */
+  /** Why the list could not be read or changed, or null. */
   why: string | null;
 }
 
-/** Keep the plugin on exactly while there is a device. A broken list costs the switch, never the device. */
-function syncPlugin(on: boolean, env: Env): AlertsState {
+export function alertsState(env: Env = process.env): AlertsState {
+  const { names, status, why } = readHostPlugins(env);
+  return { on: names.includes(PUSH_PLUGIN), why: status === "malformed" || status === "unreadable" ? why : null };
+}
+
+/** Switch the plugin, and say how it then is. A broken list costs the switch, never the device. */
+function switchAlerts(on: boolean, env: Env): AlertsState {
   try {
     setHostPlugin(PUSH_PLUGIN, on, env);
-    return { on, why: null };
+    return alertsState(env);
   } catch (error) {
-    return { on: !on, why: error instanceof Error ? error.message : "the host's plugin list could not be changed" };
+    return { on: alertsState(env).on, why: error instanceof Error ? error.message : "the host's plugin list could not be changed" };
   }
 }
 
-/** Add a device, or update the one with this endpoint. */
-export function registerDevice(
+/**
+ * Add a device, or update the one with this endpoint. Either turns the alerts
+ * on: the operator asked for them, and a switch that failed before is repaired.
+ */
+export async function registerDevice(
   value: unknown,
   env: Env = process.env,
   now = new Date(),
 ): Promise<{ id: string; created: boolean; alerts: AlertsState }> {
+  const input = parseDevice(value);
+  const id = deviceId(input.endpoint);
+  // Before the device is written: see `vapidKeys`.
+  vapidKeys(env);
   return withLock(env, LOCK_WAIT_MS, () => {
-    const input = parseDevice(value);
-    const id = deviceId(input.endpoint);
     const ids = deviceIds(env);
     const created = !ids.includes(id);
     if (created && ids.length >= MAX_DEVICES) throw new PushError(`there are already ${MAX_DEVICES} devices; remove one first`);
@@ -401,7 +427,7 @@ export function registerDevice(
     // What an earlier registration of this address left is not this one's.
     if (created) rmSync(resultPath(id, env), { force: true });
     writePrivate(devicePath(id, env), { ...input, addedAt, updatedAt: at });
-    return { id, created, alerts: syncPlugin(true, env) };
+    return { id, created, alerts: switchAlerts(true, env) };
   });
 }
 
@@ -423,7 +449,7 @@ export function removeDevice(id: string, env: Env = process.env, waitMs = LOCK_W
     const removed = deviceIds(env).includes(id);
     rmSync(devicePath(id, env), { force: true });
     rmSync(resultPath(id, env), { force: true });
-    return { removed, alerts: deviceIds(env).length === 0 ? syncPlugin(false, env) : { on: true, why: null } };
+    return { removed, alerts: deviceIds(env).length === 0 ? switchAlerts(false, env) : alertsState(env) };
   });
 }
 
@@ -432,6 +458,8 @@ export function removeDevice(id: string, env: Env = process.env, waitMs = LOCK_W
  * ----------------------------------------------------------------------- */
 
 export function recordResult(id: string, result: SendResult, env: Env = process.env): void {
+  // Removed while it was being sent to: a note would outlive it.
+  if (!existsSync(devicePath(id, env))) return;
   const path = resultPath(id, env);
   ensureDir(dirname(path));
   writePrivate(path, result);

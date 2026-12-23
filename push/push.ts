@@ -22,6 +22,7 @@ import {
   type Device,
   type Env,
   PushError,
+  alertsState,
   lastResult,
   listDevices,
   registerDevice,
@@ -65,6 +66,7 @@ function view(env: Env): Record<string, unknown> {
   return {
     publicKey,
     keyProblem,
+    alerts: alertsState(env),
     devices: devices.map(({ id, name, origin, addedAt, updatedAt }) => ({ id, name, origin, addedAt, updatedAt, last: lastResult(id, env) })),
     malformed,
   };

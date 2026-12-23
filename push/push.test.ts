@@ -7,17 +7,18 @@
  */
 import { spawn } from "node:child_process";
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import { hostPluginsPath, offer, readHostPlugins } from "../plugins/plugins";
+import type { Fetch } from "../reporter/types";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { runPush } from "./push";
-import { type Fetch, SEND_BUDGET_MS, VAPID_CONTACT, sendToDevices } from "./send";
+import { SEND_BUDGET_MS, VAPID_CONTACT, sendToDevices } from "./send";
 import { MAX_DEVICES, deviceId, endpointProblem, pushDir } from "./store";
 
 subprocessSuite("bun push/push.ts");
@@ -129,6 +130,7 @@ describe("a device", () => {
     expect(Buffer.from(view.publicKey, "base64url")).toHaveLength(65);
     expect(view).toMatchObject({
       keyProblem: null,
+      alerts: { on: true, why: null },
       devices: [{ id: phone.id, name: "phone", origin: "https://fresnel.example", last: null }],
       malformed: [],
     });
@@ -204,6 +206,7 @@ describe("a device", () => {
     ["no name", { name: "  " }, "name"],
     ["a name with a line break", { name: "a\nb" }, "name"],
     ["a name that is an address", { name: "https://fcm.googleapis.com/x" }, "name"],
+    ["a name that is an address with no scheme", { name: "fcm.googleapis.com/fcm/send/x" }, "name"],
     ["no keys", { keys: undefined }, "keys.p256dh"],
     ["a key off the curve", { keys: { p256dh: Buffer.alloc(65, 4).toString("base64url"), auth: "AAAAAAAAAAAAAAAAAAAAAA" } }, "keys.p256dh"],
   ])("is refused with %s", async (_what, change, named) => {
@@ -258,7 +261,9 @@ describe("several processes at once", () => {
     const view = (await run(env, ["view"])).json;
     expect(view.malformed).toEqual([]);
     expect(view.devices.map(({ last }: { last: { ok: boolean } }) => last.ok).sort()).toEqual([false, true]);
-    expect(readdirSync(join(pushDir(env), "results")).sort()).toEqual(devices.map(({ id }) => `${id}.json`).sort());
+    const results = join(pushDir(env), "results");
+    expect([results, ...readdirSync(results).map((file) => join(results, file))].map(modeOf)).toEqual(["700", "600", "600"]);
+    expect(readdirSync(results).sort()).toEqual(devices.map(({ id }) => `${id}.json`).sort());
   });
 
   it("are not held by a lock whose holder died", async () => {
@@ -288,6 +293,22 @@ describe("the signing keys", () => {
     expect(view).toMatchObject({ publicKey: null, keyProblem: expect.stringContaining("signing keys"), devices: [{ id: phone.id }] });
     expect(readFileSync(path, "utf8")).toBe(content);
     expect((await run(env, ["test"])).json).toEqual({ ok: false, message: view.keyProblem });
+  });
+});
+
+describe("missing signing keys", () => {
+  it("are reported and not made again while a device is tied to the old ones", async () => {
+    const env = scratchEnv();
+    const phone = browser("phone");
+    await register(env, phone);
+    const path = join(pushDir(env), "vapid.json");
+    rmSync(path);
+    expect((await run(env, ["view"])).json).toMatchObject({ publicKey: null, keyProblem: expect.stringContaining("missing") });
+    expect((await run(env, ["test"])).code).toBe(1);
+    expect((await register(env, browser("other"))).code).toBe(1);
+    expect(existsSync(path)).toBe(false);
+    await run(env, ["remove", phone.id]);
+    expect((await register(env, phone)).code).toBe(0);
   });
 });
 
@@ -386,7 +407,34 @@ globalThis.fetch = ((url: string, init: RequestInit) => real(url.replace(/^https
     expect(signal?.aborted).toBe(true);
     expect((await run(env, ["view"])).json.devices).toHaveLength(2);
     // Under the 10 s at which the plugin host calls an answer slow.
-    expect(SEND_BUDGET_MS).toBe(8_000);
+    expect(SEND_BUDGET_MS).toBeLessThan(10_000);
+  });
+
+  it("ends at its budget when a gone device cannot be removed, and removes it the next time", async () => {
+    const env = scratchEnv();
+    const phone = browser("phone");
+    await register(env, phone);
+    const lock = join(pushDir(env), "lock");
+    writeFileSync(lock, "another command");
+    const fetcher: Fetch = () => Promise.resolve(new Response(null, { status: 410 }));
+    const held = (await run(env, ["test"], "", { fetcher, budgetMs: 100 })).json.sent[0];
+    expect(held).toMatchObject({ outcome: "gone", why: expect.stringContaining("could not be removed yet") });
+    expect(readFileSync(lock, "utf8")).toBe("another command");
+    rmSync(lock);
+    await run(env, ["test"], "", { fetcher });
+    expect((await run(env, ["view"])).json.devices).toEqual([]);
+  });
+
+  it("leaves no result for a device removed while it was being sent to", async () => {
+    const env = scratchEnv();
+    const phone = browser("phone");
+    await register(env, phone);
+    const fetcher: Fetch = async () => {
+      await run(env, ["remove", phone.id]);
+      return new Response(null, { status: 201 });
+    };
+    expect((await run(env, ["test"], "", { fetcher })).json.sent[0].outcome).toBe("delivered");
+    expect(existsSync(join(pushDir(env), "results"))).toBe(false);
   });
 
   it("skips a malformed device, names it in the view, and lets it be removed", async () => {
@@ -455,7 +503,20 @@ describe("the host's plugin list", () => {
     const phone = browser("phone");
     const registered = await register(env, phone);
     expect(registered.json).toMatchObject({ ok: true, alerts: { on: false, why: expect.stringContaining("malformed") } });
-    expect((await run(env, ["view"])).json.devices).toHaveLength(1);
+    const view = (await run(env, ["view"])).json;
+    expect(view.devices).toHaveLength(1);
+    expect(view.alerts).toMatchObject({ on: false, why: expect.stringContaining("malformed") });
+    expect((await run(env, ["remove", phone.id])).json).toMatchObject({ removed: true, alerts: { on: false } });
     expect(readFileSync(hostPluginsPath(env), "utf8")).toBe("{");
+  });
+
+  it("is reported as it is after an operator took the plugin off", async () => {
+    const env = scratchEnv();
+    const [a, b] = [browser("a"), browser("b")];
+    for (const device of [a, b]) await register(env, device);
+    writeFileSync(hostPluginsPath(env), JSON.stringify({ version: 1, plugins: [] }));
+    expect((await run(env, ["remove", a.id])).json.alerts).toEqual({ on: false, why: null });
+    expect((await run(env, ["view"])).json.alerts).toEqual({ on: false, why: null });
+    expect((await register(env, b)).json.alerts).toEqual({ on: true, why: null });
   });
 });
