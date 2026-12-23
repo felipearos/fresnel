@@ -16,13 +16,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 
 import type { JavView, ProjectPromptsView, ProjectSettingsView } from "../contracts";
 import { SNAPSHOT_SCHEMA } from "../contracts";
 import { findChromium } from "../e2e-chromium";
 import { bunPath } from "../fixtures";
+import { scratchDir } from "../../test-support/test-scratch";
 import { subprocessSuite } from "../../test-support/test-timeouts";
 
 subprocessSuite("starts the remote preview (a design preview, PGlite and the remote handler) and a headless chromium", 90_000);
@@ -63,13 +64,14 @@ async function startPreview(): Promise<string> {
   });
 }
 
-async function drive(hook: string, body: unknown): Promise<void> {
+async function drive(hook: string, body: unknown): Promise<unknown> {
   const response = await fetch(`${origin}/__remote-preview/${hook}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   expect(response.status).toBe(200);
+  return await response.json();
 }
 
 async function openPage(path: string, width = 1280, height = 900): Promise<Page> {
@@ -389,5 +391,183 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await page.getByText(LOCAL_ONLY).first().waitFor();
     await drive("snapshot", { key: "setup", value: { project: "preview", status: "ready", baseBranch: "main", pr: null } });
     await page.context().close();
+  });
+
+  /**
+   * The installed app behind a login that works like Vercel Authentication
+   * (#859): signed out, the preview answers every address with a 302 to a login
+   * on another origin. The preview counts a request as signed in only when it
+   * came with a live session's cookie, so what it lists is what Vercel would see.
+   */
+  describe("behind a login", () => {
+    let loginOrigin = "";
+
+    beforeEach(async () => {
+      loginOrigin = ((await drive("login", { on: true })) as { login: string }).login;
+    });
+
+    afterEach(async () => {
+      await drive("login", { on: false });
+    });
+
+    const requests = async (): Promise<Array<{ method: string; path: string; signedIn: boolean }>> =>
+      (await (await fetch(`${origin}/__remote-preview/requests`)).json()) as Array<{ method: string; path: string; signedIn: boolean }>;
+
+    /** The login is on screen, at its own address. */
+    async function expectLogin(page: Page): Promise<void> {
+      await page.getByRole("heading", { name: "Preview login" }).waitFor();
+      expect(new URL(page.url()).origin).toBe(loginOrigin);
+      expect(await page.getByRole("heading", { name: "No connection" }).count()).toBe(0);
+    }
+
+    /** Press the login's button, and wait for the dashboard at `path` with its worker in charge. */
+    async function signIn(page: Page, path: string): Promise<void> {
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await page.waitForURL(`${origin}${path}`);
+      await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    }
+
+    async function openSignedIn(path: string): Promise<Page> {
+      const page = await openPage(path);
+      await expectLogin(page);
+      await signIn(page, path);
+      return page;
+    }
+
+    // The headless shell reports no error either, but only because it never
+    // asks for the manifest or an icon.
+    it.skipIf(CHROMIUM?.includes("headless-shell") === true)("can be installed: the manifest, the icons and the worker are all asked for with the session", async () => {
+      // A profile on disk: in Playwright's usual one, off the record, nothing can be installed.
+      const context = await chromium.launchPersistentContext(scratchDir("remote-ui-profile-"), { executablePath: CHROMIUM!, headless: true });
+      try {
+        const page = await context.newPage();
+        const session = await context.newCDPSession(page);
+        await page.goto(`${origin}/p/preview/`);
+        await expectLogin(page);
+        await signIn(page, "/p/preview/");
+
+        const asked = async (path: RegExp) => (await requests()).filter((request) => path.test(request.path)).length;
+        for (const path of [/^\/manifest\.webmanifest$/, /^\/icon-.*\.png$/, /^\/sw\.js$/]) {
+          await expect.poll(() => asked(path), { message: String(path), timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+        }
+        expect((await session.send("Page.getInstallabilityErrors")).installabilityErrors).toEqual([]);
+        // Nothing but the first navigation came without the session.
+        expect((await requests()).filter((request) => !request.signedIn)).toEqual([{ method: "GET", path: "/p/preview/", signedIn: false }]);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("answers every kind of address with a redirect to the login, never stored", async () => {
+      for (const [path, method] of [
+        ["/p/preview/?x=1", "GET"],
+        ["/manifest.webmanifest", "GET"],
+        ["/icon-192.png", "GET"],
+        ["/sw.js", "GET"],
+        ["/api/projects", "GET"],
+        ["/api/p/preview/control", "POST"],
+      ] as const) {
+        const response = await fetch(`${origin}${path}`, { method, redirect: "manual" });
+        expect(response.status, path).toBe(302);
+        expect(response.headers.get("cache-control"), path).toBe("no-store");
+        const location = new URL(response.headers.get("location")!);
+        expect(location.origin, path).toBe(loginOrigin);
+        expect(location.searchParams.get("url"), path).toBe(`${origin}${path}`);
+      }
+    });
+
+    it("signs in to the address first asked for, its query included", async () => {
+      const path = "/p/preview/loops/rafa?x=1";
+      const page = await openSignedIn(path);
+      await page.getByRole("heading", { name: "rafa" }).first().waitFor();
+      expect(page.url()).toBe(`${origin}${path}`);
+      await page.context().close();
+    });
+
+    it("shows the login, through the installed worker, once the session has ended", async () => {
+      const page = await openSignedIn("/p/preview/loops/rafa");
+      await page.getByRole("heading", { name: "rafa" }).first().waitFor();
+      await drive("end-session", {});
+
+      const response = await page.goto(`${origin}/p/preview/loops/rafa`);
+      await expectLogin(page);
+      // The worker answered the first hop: a bypassed one would prove nothing.
+      const firstHop = await response?.request().redirectedFrom()?.response();
+      expect(firstHop?.status()).toBe(302);
+      expect(firstHop?.fromServiceWorker()).toBe(true);
+      expect((await page.locator("body").innerText()).toLowerCase()).not.toContain("rafa");
+      await page.context().close();
+    });
+
+    it("keeps the old worker when an update check meets the login, and uses it after signing in", async () => {
+      const page = await openSignedIn("/p/preview/loops/rafa");
+      const problems: string[] = [];
+      page.on("pageerror", (error) => problems.push(error.message));
+      // Marks this very worker object, which a replaced one would not carry.
+      await page.evaluate(() => void Object.assign(navigator.serviceWorker.controller!, { marked: true }));
+      const workerRequests = async (signedIn: boolean) => (await requests()).filter((request) => request.path === "/sw.js" && request.signedIn === signedIn).length;
+      await drive("end-session", {});
+
+      // The page's own check, made when it comes back to the front.
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await expect.poll(() => workerRequests(false), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+      // And one whose end can be waited for.
+      const after = await page.evaluate(async () => {
+        const registration = await navigator.serviceWorker.ready;
+        const update = await registration.update().then(
+          () => "updated",
+          () => "failed",
+        );
+        const { controller } = navigator.serviceWorker;
+        return { update, marked: controller !== null && "marked" in controller, state: controller?.state, same: controller === registration.active, next: registration.installing ?? registration.waiting };
+      });
+      expect(after).toEqual({ update: "failed", marked: true, state: "activated", same: true, next: null });
+      expect(problems).toEqual([]);
+      expect(await page.getByText("A new version is ready").count()).toBe(0);
+
+      await page.reload();
+      await expectLogin(page);
+      await signIn(page, "/p/preview/loops/rafa");
+      expect((await page.reload())?.fromServiceWorker()).toBe(true);
+      await page.getByRole("heading", { name: "rafa" }).first().waitFor();
+      // Checks for a new build work again too.
+      await drive("build", { id: "feedfacefeedface" });
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await page.getByText("A new version is ready").waitFor();
+      await page.context().close();
+    });
+
+    it("never shows the login's answer as the dashboard's own after signing out and in", async () => {
+      const paths = ["/p/preview/usage", "/manifest.webmanifest", "/icon-192.png", "/sw.js", "/api/projects"];
+      const page = await openSignedIn("/p/preview/");
+      await drive("end-session", {});
+      // Signed out, ask for all of it, so that anything that could be kept is.
+      const read = (path: string) =>
+        page.evaluate(async (url) => {
+          try {
+            const response = await fetch(url);
+            return { url: response.url, ok: response.ok, login: (await response.text()).includes("Preview login") };
+          } catch {
+            return "refused";
+          }
+        }, path);
+      for (const path of paths) expect(await read(path), path).toBe("refused");
+
+      await page.goto(`${origin}/p/preview/usage`);
+      await expectLogin(page);
+      const answeredBy = new Set<string>();
+      await signIn(page, "/p/preview/usage");
+      page.on("response", (response) => {
+        if (response.url().startsWith("http")) answeredBy.add(new URL(response.url()).origin);
+      });
+      for (const path of paths) expect(await read(path), path).toEqual({ url: `${origin}${path}`, ok: true, login: false });
+      for (const path of ["/p/preview/usage", "/p/preview/"]) {
+        await page.goto(`${origin}${path}`);
+        await page.getByRole("link", { name: "Settings", exact: true }).waitFor();
+        expect(await page.getByText("Preview login").count()).toBe(0);
+      }
+      expect([...answeredBy]).toEqual([origin]);
+      await page.context().close();
+    });
   });
 });
