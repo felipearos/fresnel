@@ -5,16 +5,17 @@
  * Every age here is measured against the dashboard's own read time (`nowMs`),
  * not the browser's clock, so the page and its tooltips agree on "now".
  */
-import type {
-  DashboardLoop,
-  FrontierDroppedReference,
-  FrontierForeignBlocker,
-  FrontierRead,
-  FrontierTicket,
-  FrontierTreeGroup,
-  FrontierTreeNode,
-  FrontierView,
-  StuckReason,
+import {
+  REPO_NOT_SET_UP,
+  type DashboardLoop,
+  type FrontierDroppedReference,
+  type FrontierForeignBlocker,
+  type FrontierRead,
+  type FrontierTicket,
+  type FrontierTreeGroup,
+  type FrontierTreeNode,
+  type FrontierView,
+  type StuckReason,
 } from "../contracts";
 import { type NextActor, parkText, type TicketActor, yours } from "./blocked-model";
 import { matchesQuery } from "./pager-model";
@@ -134,6 +135,7 @@ export function repositoryNotes(frontier: FrontierRead, time: (iso: string) => s
   if (frontier.view === null) return [];
   return (frontier.repos ?? []).flatMap(({ key, problem, staleSince }) => {
     if (problem === null) return [];
+    if (problem === REPO_NOT_SET_UP) return [{ repo: key, text: `${key} is not set up yet, so its tickets wait. Set it up in Settings, General.`, problem }];
     const text =
       staleSince === null
         ? `${key} could not be read, so what is ready or in flight there is missing. Retrying every minute.`

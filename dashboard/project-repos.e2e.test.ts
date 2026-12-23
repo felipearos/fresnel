@@ -1,0 +1,140 @@
+// @vitest-environment node
+/**
+ * A project of two repositories, made and unmade in a real browser (#926):
+ * the real server and harness over scratch clones, with `gh` stood in for.
+ * What the page says is held against the files and the tickets it left.
+ */
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, onTestFailed } from "vitest";
+import { chromium, type Browser, type Locator, type Page } from "playwright-core";
+
+import { findChromium } from "./e2e-chromium";
+import { bunPath } from "./fixtures";
+import { reposHost, type ReposHost } from "../test-support/repos-host";
+import { fileScratchDir } from "../test-support/test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
+
+subprocessSuite("starts the dashboard server, git and a headless chromium", 240_000);
+
+const CHROMIUM = findChromium();
+const SHOTS = process.env.RALPH_TEST_E2E_SCREENSHOTS ?? null;
+/** A plan starts bun and git, which a loaded host takes its time over. */
+const SOON = 60_000;
+
+let host: ReposHost;
+let server: ChildProcess | null = null;
+let browser: Browser | null = null;
+let origin = "";
+
+function startServer(): Promise<string> {
+  const child = spawn(bunPath(), [join(import.meta.dirname, "server.ts")], {
+    // No reconciler: nothing here may start a loop.
+    env: { ...host.env, RALPH_DASHBOARD_PORT: "0", RALPH_DASHBOARD_ROOTS: "", RALPH_DASHBOARD_RECONCILE_MS: "0" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  server = child;
+  return new Promise((resolve, reject) => {
+    let said = "";
+    const timer = setTimeout(() => reject(new Error(`the server did not start in 120s:\n${said}`)), 120_000);
+    const read = (chunk: Buffer): void => {
+      said += chunk.toString();
+      const found = /listening on (http:\/\/\S+)/.exec(said);
+      if (found === null) return;
+      clearTimeout(timer);
+      resolve(found[1]!);
+    };
+    child.stdout!.on("data", read);
+    child.stderr!.on("data", read);
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`the server exited (${String(code)}):\n${said}`));
+    });
+  });
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  if (SHOTS === null) return;
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: join(SHOTS, name) });
+}
+
+const row = (page: Page, key: string): Locator => page.locator(`[data-repository="${key}"]`);
+const dialog = (page: Page): Locator => page.getByRole("dialog");
+
+describe.skipIf(CHROMIUM === null)("a project's repositories, from the page", () => {
+  beforeAll(async () => {
+    host = reposHost(fileScratchDir("ralph-repos-e2e-"));
+    origin = await startServer();
+    browser = await chromium.launch({ executablePath: CHROMIUM!, headless: true });
+  });
+  afterAll(async () => {
+    await browser?.close();
+    server?.kill("SIGKILL");
+  });
+
+  it("creates a project, adds a second repository, sets it up and removes it", async () => {
+    const context = await browser!.newContext({ viewport: { width: 1280, height: 1000 } });
+    context.setDefaultTimeout(SOON);
+    const page = await context.newPage();
+    onTestFailed(() => shot(page, "failed.png"));
+
+    // A project, with a name.
+    await page.goto(origin);
+    await page.getByRole("button", { name: /On this machine/ }).click();
+    await dialog(page).getByLabel("Checkout path", { exact: true }).fill(host.api);
+    await dialog(page).getByLabel("Project name", { exact: true }).fill("Acme");
+    await dialog(page).getByRole("button", { name: "Add project" }).click();
+    await page.waitForURL(/\/p\/acme-api/);
+
+    // Its second repository: the plan first, then the change.
+    await page.goto(`${origin}/p/acme-api/settings`);
+    await page.getByRole("button", { name: "Add repository" }).click();
+    await dialog(page).getByLabel("Checkout path", { exact: true }).fill(host.web);
+    await dialog(page).getByRole("button", { name: "Continue" }).click();
+    const plan = page.locator("[data-plan]");
+    await plan.waitFor();
+    await dialog(page).getByLabel("Short name", { exact: true }).fill("web");
+    // The first one got its short name with the project's name, so only the new one's are asked for.
+    expect(await dialog(page).getByLabel("First repository's short name", { exact: true }).count()).toBe(0);
+    await plan.getByText("repo:web").first().waitFor();
+    await shot(page, "add-repository-plan.png");
+    expect(host.labels()[1]).toEqual(["ready-for-agent"]);
+    await dialog(page).getByRole("button", { name: "Add repository" }).click();
+    await row(page, "web").getByText("Not set up").waitFor();
+    expect(await row(page, "acme-api").getByText("Ready", { exact: true }).count()).toBe(1);
+    expect(host.labels()).toEqual({ 1: ["ready-for-agent", "repo:acme-api"], 2: ["ready-for-agent", "repo:acme-api"] });
+
+    // Its setup is a pull request of its own, and its tickets wait for the merge.
+    await row(page, "web").getByRole("button", { name: "Set up" }).click();
+    const submit = row(page, "web").getByRole("button", { name: "Open setup PR" });
+    await submit.waitFor();
+    // It has no CI, which the form asks about and never assumes.
+    await row(page, "web").getByRole("radio", { name: /gates pass/ }).check();
+    await shot(page, "repository-setup.png");
+    await submit.click();
+    await row(page, "web").getByRole("link", { name: /Setup PR #7 open/ }).waitFor();
+    expect(host.setupConfig()).toMatchObject({ repo: "example-org/acme-web", loops: ["ralph", "rafa"] });
+    host.mergeSetup();
+    await page.reload();
+    await row(page, "web").getByText("Ready", { exact: true }).waitFor();
+
+    // Removing it: refused while its agent runs, by name, and then done.
+    const loop = host.runLoopInWeb();
+    await row(page, "web").getByRole("button", { name: "Remove…" }).click();
+    await dialog(page).getByText(/is running in .*stop it first/).waitFor();
+    expect(await dialog(page).getByRole("button", { name: "Remove repository" }).isDisabled()).toBe(true);
+    await shot(page, "remove-repository-refused.png");
+    const ended = new Promise((resolve) => loop.on("exit", resolve));
+    loop.kill("SIGKILL");
+    await ended;
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
+    await row(page, "web").getByRole("button", { name: "Remove…" }).click();
+    await plan.waitFor();
+    await dialog(page).getByRole("button", { name: "Remove repository" }).click();
+    await row(page, "web").waitFor({ state: "detached" });
+    expect(existsSync(join(host.web, ".git", "ralph-project.json"))).toBe(false);
+    await context.close();
+  });
+});

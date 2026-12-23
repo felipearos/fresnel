@@ -17,7 +17,7 @@ import { subprocessSuite } from "../test-support/test-timeouts";
 import { twoRepos, type TwoRepos } from "../test-support/two-repos";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import { MARKER_NAME, membershipOf } from "./project-file";
-import { carryOut, planAdd, planCap, planCreate, planRemove, planRename, type AddOptions, type Plan, type StoreWorld } from "./project-store";
+import { carryOut, planAdd, planCap, planCreate, planRemove, planRename, planRoute, type AddOptions, type Plan, type StoreWorld } from "./project-store";
 
 subprocessSuite("runs git in two clones, and the projects CLI through bun");
 stripGitLocationEnv();
@@ -245,6 +245,80 @@ describe("adding a repository", () => {
   });
 });
 
+describe("a repository that is not set up yet", () => {
+  /** Its config merged, and fetched, with the main checkout left where it was: as a setup pull request ends. */
+  const merge = (root: string): void => {
+    const text = readFileSync(join(root, ".ralph", "config.json"), "utf8");
+    h.git(root, "add", "-f", ".ralph/config.json");
+    h.git(root, "commit", "-q", "-m", "set up");
+    h.git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    h.git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    h.git(root, "reset", "-q", "--hard", "HEAD~1");
+    expect([text.length > 0, existsSync(join(root, ".ralph", "config.json"))]).toEqual([true, false]);
+  };
+
+  it("joins, holds its tickets with that reason, and has them once its setup is merged", async () => {
+    const config = readFileSync(join(h.web, ".ralph", "config.json"), "utf8");
+    rmSync(join(h.web, ".ralph"), { recursive: true });
+    const plan = await h.add();
+    expect(plan.notes).toEqual(["example-org/acme-web is not set up yet: tickets labelled repo:acme-web wait until its setup pull request is merged"]);
+    await carryOut(plan);
+    const route = () => repoRouteOf(["ready-for-agent", "repo:acme-web"], repoScopeOf(h.api, h.env));
+    expect(route()).toEqual({ kind: "unclear", why: "repository acme-web is not set up on this host" });
+
+    mkdirSync(join(h.web, ".ralph"));
+    writeFileSync(join(h.web, ".ralph", "config.json"), config);
+    merge(h.web);
+    expect(route()).toEqual({ kind: "elsewhere", repo: "acme-web" });
+  });
+
+  it("can be removed again", async () => {
+    rmSync(join(h.web, ".ralph"), { recursive: true });
+    h.tracker.issues.delete(3);
+    await carryOut(await h.add());
+    const plan = await h.remove("acme-web");
+    expect(plan.notes).toEqual([`${h.web} is a project of its own again: add it to the dashboard to run loops there`]);
+    await carryOut(plan);
+    expect(membershipOf(h.web, h.env).kind).toBe("none");
+  });
+
+  it("can have a name, and another join it once it is merged with its checkout behind", async () => {
+    merge(h.api);
+    await carryOut(await h.add());
+    expect(repoScopeOf(h.web, h.env)!.repos.every((repo) => repo.ready)).toBe(true);
+
+    h = host();
+    rmSync(join(h.web, ".ralph"), { recursive: true });
+    await carryOut(planCreate(h.web, { name: "Acme site" }, h.world));
+    expect(membershipOf(h.web, h.env)).toMatchObject({ project: { name: "Acme site", repos: [{ slug: "example-org/acme-web" }] } });
+  });
+});
+
+describe("sending a ticket to a repository", () => {
+  const route = (number: number, key: string) => planRoute(h.api, number, key, h.world);
+  beforeEach(async () => carryOut(await h.add()));
+
+  it("puts that repository's label on before it takes any other off", async () => {
+    h.tracker.put({ number: 8, labels: ["ready-for-agent", "Repo:Acme-API", "repo:nowhere"] });
+    const plan = await route(8, "acme-web");
+    expect(plan.steps.map((step) => step.does)).toEqual(["create the label repo:acme-web where missing", "label ACM-8 repo:acme-web", "take Repo:Acme-API and repo:nowhere off ACM-8"]);
+    await carryOut({ ...plan, steps: plan.steps.slice(0, 2) });
+    expect(repoRouteOf(h.tracker.issues.get(8)!.labels, repoScopeOf(h.api, h.env)).kind).toBe("unclear");
+    await carryOut(await route(8, "acme-web"));
+    expect(h.tracker.issues.get(8)!.labels).toEqual(["ready-for-agent", "repo:acme-web"]);
+    expect((await route(8, "acme-web")).steps).toEqual([]);
+  });
+
+  it("is refused for a claimed or closed ticket, an unknown repository, and a project of one", async () => {
+    expect((await route(2, "acme-web")).refusals[0]).toContain("ticket ACM-2 is claimed (ralph-wip)");
+    expect((await route(4, "acme-web")).refusals).toEqual(["ticket ACM-4 is closed"]);
+    expect((await route(1, "docs")).refusals[0]).toContain("has no repository 'docs' (it has acme-api, acme-web)");
+    h = host();
+    expect((await route(1, "acme-api")).refusals[0]).toContain("this project is one repository");
+    expect(h.tracker.writes).toEqual([]);
+  });
+});
+
 /** The record a supervisor in `root` keeps. */
 function recordLoop(root: string, severalRepos: boolean, loop = "ralph"): void {
   const state = applyRecord(null, { event: "loop-start" }, { run: "r", loop, pid: 1, host: "h", worktree: root, severalRepos }, new Date(NOW).toISOString());
@@ -268,7 +342,9 @@ describe("a repository that may not be added", () => {
     ["with home's key", () => ({ key: "acme-api", label: "repo:other" }), /key' repeats 'acme-api'/],
     ["with home's label in other letters", () => ({ label: "Repo:Acme-API" }), /label' repeats 'repo:acme-api'/],
     ["with home's address", () => h.setConfig(h.web, { repo: "Example-Org/Acme-API" }), /slug' repeats 'example-org\/acme-api'/],
-    ["with no config", () => rmSync(join(h.web, ".ralph", "config.json")), /config\.json/],
+    ["with a config that is not one", () => writeFileSync(join(h.web, ".ralph", "config.json"), "{"), /config\.json is not valid JSON/],
+    ["with no config and no origin to say what it is", () => { rmSync(join(h.web, ".ralph"), { recursive: true }); h.git(h.web, "remote", "remove", "origin"); }, /acme-web has no readable remote 'origin'/],
+    ["to a project whose own repository is not set up", () => rmSync(join(h.api, ".ralph"), { recursive: true }), /acme-api is not set up yet: merge its setup pull request first/],
     ["whose label the tracker refuses", () => { h.tracker.failNext("ensureLabels", new Error("no permission")); }, /no permission/],
     ["while a loop at home was started by an older harness", () => { h.running.add(h.api); recordLoop(h.api, false); }, /^loop ralph in .*acme-api was started by a harness that does not know projects with several repositories/],
   ];
@@ -400,6 +476,8 @@ describe("the command line", () => {
     expect(cli(h.web, "cap", "3").code).toBe(0);
     expect(JSON.parse(cli(h.api, "show").out).maxOpenPullRequests).toBe(3);
     expect(cli(h.api, "cap", "3").out).toBe("nothing to do\n");
+    expect(cli(h.api, "route", "ACM-1", "web").out).toContain("take repo:api off ACM-1");
+    expect(cli(h.api, "route", "1", "api").code).toBe(0);
 
     const kept = cli(h.api, "remove", "api");
     expect([kept.code, kept.err]).toEqual([1, "projects: 'api' is the home repository, which goes last: remove web first\n"]);
@@ -409,7 +487,7 @@ describe("the command line", () => {
 
   it("refuses bad usage with status 2, having written nothing", () => {
     const before = filesOf(h);
-    for (const args of [["add"], ["cap", "many"], ["rename"], ["create", "extra"], ["remove", "web", "--force"], ["list"]]) expect(cli(h.api, ...args).code, args.join(" ")).toBe(2);
+    for (const args of [["add"], ["cap", "many"], ["rename"], ["create", "extra"], ["remove", "web", "--force"], ["route", "1"], ["route", "one", "web"], ["list"]]) expect(cli(h.api, ...args).code, args.join(" ")).toBe(2);
     expect(filesOf(h)).toEqual(before);
   });
 });

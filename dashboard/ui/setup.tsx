@@ -85,12 +85,21 @@ const keepDefaults = (): void => {};
 /** How long after the last edit the config is checked again. */
 const VALIDATE_AFTER_MS = 600;
 
+/**
+ * One of the project's other repositories (#926), where that is what is set up.
+ * Its tracker and its agents are the project's, so the form asks for neither.
+ */
+export interface SetupRepository {
+  key: string;
+  slug: string;
+}
+
 /** The form or the pending PR; nothing once the project is ready. */
-export function SetupPanel({ setup, onSubmitted }: { setup: ProjectSetupView; onSubmitted: () => void }) {
+export function SetupPanel({ setup, repo, onSubmitted }: { setup: ProjectSetupView; repo?: SetupRepository; onSubmitted: () => void }) {
   const panel = setupPanel(setup);
   if (panel.kind === "none") return null;
   if (panel.kind === "pending") return <PendingCard pr={setup.pr ?? { number: panel.number, url: panel.url }} baseBranch={panel.baseBranch} />;
-  return <SetupFormCard project={setup.project} baseBranch={panel.baseBranch} onSubmitted={onSubmitted} />;
+  return <SetupFormCard project={setup.project} repo={repo} baseBranch={panel.baseBranch} onSubmitted={onSubmitted} />;
 }
 
 const STEP_ICON: Record<PendingStep["state"], { icon: typeof Circle; className: string }> = {
@@ -345,12 +354,15 @@ function LoopsSection({
   form,
   view,
   baseBranch,
+  joined,
   edit,
   problems,
 }: {
   form: SetupForm;
   view: SetupDefaultsView | null;
   baseBranch: string;
+  /** The project's own agents work here: none are named. */
+  joined: boolean;
   edit: (patch: Partial<SetupForm>) => void;
   problems: readonly string[] | null;
 }) {
@@ -375,7 +387,7 @@ function LoopsSection({
   return (
     <FormSection id={sectionAnchor("loops")} title="Loops & merging" blurb="Who works the backlog and what must pass on the way to a merge." icon={Repeat2}>
       <div className="grid content-start gap-5">
-        <div className="grid gap-1.5">
+        {!joined && (<div className="grid gap-1.5">
           <Label htmlFor="setup-add-loop">Loops</Label>
           <div className="flex flex-wrap items-center gap-1.5">
             {loops.map((chip, index) => (
@@ -394,7 +406,7 @@ function LoopsSection({
             <AddInput id="setup-add-loop" label="Add a loop" placeholder="loop name" onAdd={(name) => edit({ loops: addLoop(form, name) })} />
           </div>
           <p className="text-xs text-muted-foreground">Each loop is one agent working the backlog, in parallel with the others.</p>
-        </div>
+        </div>)}
 
         <div className="grid gap-2 border-l-2 pl-3">
           <div className="text-sm font-medium">
@@ -476,16 +488,17 @@ function LoopsSection({
   );
 }
 
-function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; baseBranch: string; onSubmitted: () => void }) {
+function SetupFormCard({ project, repo, baseBranch, onSubmitted }: { project: string; repo?: SetupRepository; baseBranch: string; onSubmitted: () => void }) {
   // The defaults are read from the checkout, and the PR opened from it: the
   // remote page offers neither, and the hook reads nothing there.
-  const { read: defaultsRead } = useSetupDefaults();
+  const { read: defaultsRead } = useSetupDefaults(repo?.key);
+  const params = repo === undefined ? {} : { repo: repo.key };
   // Opening the PR needs the machine's checkout, so the remote page is not offered it.
   const setup = useCommand("/api/setup");
   // No outcome of a submit changes what the checkout's defaults detect, so a
   // submit re-reads nothing here: the page's status read follows onSubmitted.
   // The session seeds the draft from the defaults and sends the submit; the form only edits it.
-  const { state, session } = useFormDraft(setupFields, defaultsRead, setup, keepDefaults);
+  const { state, session } = useFormDraft(setupFields, defaultsRead, { send: (body) => setup.send(body, { params }) }, keepDefaults);
   const form = state.draft;
   // The newest read's defaults; a failed read keeps the data it had.
   const view = defaultsRead.state === "loading" ? null : defaultsRead.data;
@@ -532,7 +545,7 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
     if (candidate === null || setup.disabled) return;
     const ask = ++asked.current;
     const timer = setTimeout(() => {
-      void send<SetupValidation>("/api/setup/validate", JSON.parse(candidate)).then((answer) => {
+      void send<SetupValidation>("/api/setup/validate", JSON.parse(candidate), { params }).then((answer) => {
         if (ask !== asked.current) return;
         // A failed check drops the last problems: they were about another candidate.
         const settled = settleCheck(answer, Date.now());
@@ -541,6 +554,8 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
       });
     }, VALIDATE_AFTER_MS);
     return () => clearTimeout(timer);
+    // `params` is a new object each render, and says the same for as long as this form is mounted.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candidate, recheck, setup.disabled]);
 
   const edit = (patch: Partial<SetupForm>) => {
@@ -554,7 +569,9 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
   };
 
   const statuses =
-    form === null ? null : sectionStatuses({ form, detected, tracker, trackerSaved, problems });
+    form === null
+      ? null
+      : sectionStatuses({ form, detected, tracker, trackerSaved, problems }).filter((row) => repo === undefined || row.id !== "tracker");
   const left = (statuses ?? []).filter((row) => !row.done);
   // The last check is about what the form holds now; until then it is checking.
   const current = checked !== null && checked.candidate === candidate ? checked : null;
@@ -565,10 +582,11 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Set up {project}</CardTitle>
+        <CardTitle>Set up {repo?.slug ?? project}</CardTitle>
         <CardDescription className="grid gap-3">
           <p className="text-foreground/85">
-            One PR into <code className="font-mono">{base}</code>. Agents start working the backlog once it merges.
+            One PR into <code className="font-mono">{base}</code>.{" "}
+            {repo === undefined ? "Agents start working the backlog once it merges." : "Its tickets are released once it merges."}
           </p>
           {statuses !== null && !setup.disabled && <Checklist statuses={statuses} />}
           <Collapsible>
@@ -620,10 +638,12 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
             }}
           >
             <RepositorySection form={form} detected={detected} edit={edit} problems={problems} />
-            <LoopsSection form={form} view={view} baseBranch={base} edit={edit} problems={problems} />
-            <TrackerSlotSection draft={tracker} onDraft={editTracker} saved={trackerSaved} onSaved={setTrackerSaved} repo={form.repo}>
-              <SectionProblems problems={problems} id="tracker" />
-            </TrackerSlotSection>
+            <LoopsSection form={form} view={view} baseBranch={base} joined={repo !== undefined} edit={edit} problems={problems} />
+            {repo === undefined && (
+              <TrackerSlotSection draft={tracker} onDraft={editTracker} saved={trackerSaved} onSaved={setTrackerSaved} repo={form.repo}>
+                <SectionProblems problems={problems} id="tracker" />
+              </TrackerSlotSection>
+            )}
             <SecretsSlotSection form={form} edit={edit} envFiles={view?.envFiles ?? []}>
               <SectionProblems problems={problems} id="secrets" />
             </SecretsSlotSection>
