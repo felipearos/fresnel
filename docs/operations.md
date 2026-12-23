@@ -1233,7 +1233,7 @@ A pr-medic whose backoff budget runs out (#940) does not stop, because the
 project's other red pull requests would wait on a loop nothing restarts.
 `ralph.sh` runs `pr-medic/put-down.ts`, with no model turn. It sends one
 high-priority `ticket-blocked` alert naming the pull request, comments
-`blocked: waited 6h on …` through `case.ts blocked`, swaps `<loop>-wip` for
+`blocked: waited 6h on this pull request, last for: …` through `case.ts blocked`, swaps `<loop>-wip` for
 `<loop>-blocked`, and detaches the checkout at the base branch. The timeline
 says `backoff-put-down`, and the gate is asked for the next case at once.
 **Remove `<loop>-blocked` to give the pull request back to the medics.**

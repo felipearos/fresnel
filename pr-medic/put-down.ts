@@ -71,13 +71,18 @@ export function duration(seconds: number): string {
   return [hours > 0 ? `${hours}h` : "", minutes % 60 > 0 ? `${minutes % 60}m` : ""].filter(Boolean).join(" ");
 }
 
-/** What was waited on and for how long. A shared episode's own words win: `waitedSeconds` is only this loop's part of it. */
+/**
+ * For how long, and on what. The budget is the pull request's, and what it waits
+ * on can change on the way, so only the last cause is named and not blamed for
+ * all of it. A shared episode's own words win: `waitedSeconds` is only this
+ * loop's part of it.
+ */
 export function waitedFor(state: BackoffState, spent: Spent | null): string {
   if (spent !== null) return oneLine(spent.why);
-  const waited = `waited ${duration(state.waitedSeconds)}`;
+  const waited = `waited ${duration(state.waitedSeconds)} on this pull request`;
   return state.blocker === null
-    ? `${waited} with no change; no blocker was named`
-    : `${waited} on something that has not cleared: ${oneLine(state.blocker.summary)}`;
+    ? `${waited}; no blocker was named`
+    : `${waited}, last for: ${oneLine(state.blocker.summary)}`;
 }
 
 /** Put the backoff's pull request down. Never throws. */
@@ -106,12 +111,13 @@ export async function putDown(state: BackoffState | null, spent: Spent | null, d
         deps.log(`the alert about #${pr} failed: ${message(error)}`);
       }
     };
-    const tellBlocked = () => tell(`PR #${pr} blocked`, `blocked: PR #${pr}: ${waited}. ${loop} takes other work. Remove ${loop}-blocked from it to give it back to the medics.`);
-    // Told here at the latest: with GitHub away nobody can see the claim is
-    // stuck. In words that hold whichever way the second try goes, since a
-    // repeat of this occurrence is not sent.
+    // It goes out before the first write and only once, so its words have to
+    // hold whether or not GitHub then takes the release.
+    const tellBlocked = () =>
+      tell(`PR #${pr} needs a person`, `blocked: PR #${pr}: ${waited}. ${loop} is giving it up as ${loop}-blocked to take other work. Removing that label, once it is on, gives it back to the medics.`);
+    // Told here at the latest: with GitHub away nobody can see the claim is stuck.
     const unanswered = async (why: string) => {
-      await tell(`PR #${pr} needs a person`, `blocked: PR #${pr}: ${waited}. GitHub did not confirm that ${loop} let go of it; ${loop} tries once more, then stops. If it carries ${loop}-blocked, remove that to give it back to the medics.`);
+      await tellBlocked();
       return { outcome: "unanswered" as const, why };
     };
 

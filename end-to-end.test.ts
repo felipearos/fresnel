@@ -2690,7 +2690,7 @@ describe("a pr-medic that waited its whole budget on one pull request", () => {
     const [a, b] = JSON.parse(readFileSync(hub, "utf8")) as { labels: { name: string }[]; comments: { body: string }[] }[];
     expect(a!.labels.map((label) => label.name)).toEqual(["medi-blocked"]);
     expect(a!.comments).toHaveLength(1);
-    expect(a!.comments[0]!.body).toMatch(/^blocked: waited \d+s on something that has not cleared: the deploy host is down\n/);
+    expect(a!.comments[0]!.body).toMatch(/^blocked: waited \d+s on this pull request, last for: the deploy host is down\n/);
     expect(b!.labels.map((label) => label.name)).toEqual(["medi-blocked"]);
     expect(b!.comments).toHaveLength(1);
 

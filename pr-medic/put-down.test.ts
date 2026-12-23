@@ -94,13 +94,13 @@ describe("putting the pull request down", () => {
     expect(w.log).toEqual(["notify", "comment", "edit", "detach"]);
     expect(w.labels()).toEqual([`${LOOP}-blocked`]);
     const body = w.pr.comments![0]!.body!;
-    expect(body.split("\n")[0]).toBe("blocked: waited 6h on something that has not cleared: the deploy host is down");
+    expect(body.split("\n")[0]).toBe("blocked: waited 6h on this pull request, last for: the deploy host is down");
     expect(body).toContain("Remove `medi-blocked` to give this pull request back to the medics.");
     expect(flag(w.pushes[0], "kind")).toBe("ticket-blocked");
     expect(flag(w.pushes[0], "priority")).toBe("high");
     expect(flag(w.pushes[0], "occurrence")).toBe(`ticket-blocked:pr-${PR}:${SINCE}`);
     expect(flag(w.pushes[0], "subject")).toContain(`#${PR}`);
-    expect(flag(w.pushes[0], "body")).toContain("waited 6h on something that has not cleared: the deploy host is down");
+    expect(flag(w.pushes[0], "body")).toContain("waited 6h on this pull request, last for: the deploy host is down");
   });
 
   it("is not offered by the gate while the label is on, and is judged as usual once it is off", async () => {
@@ -125,7 +125,7 @@ describe("putting the pull request down", () => {
     const w = world();
     await putDown(state(), LOST, w.deps);
     expect(w.pr.comments![0]!.body).toMatch(/^blocked: shared blocker ci:ci:deploy did not clear in 21600s; already escalated/);
-    expect(waitedFor(state({ blocker: null, waitedSeconds: 5400 }), null)).toBe("waited 1h 30m with no change; no blocker was named");
+    expect(waitedFor(state({ blocker: null, waitedSeconds: 5400 }), null)).toBe("waited 1h 30m on this pull request; no blocker was named");
     expect([20, 60, 3600, 21600, 9000].map(duration)).toEqual(["20s", "1m", "1h", "6h", "2h 30m"]);
   });
 });
@@ -176,9 +176,8 @@ describe("when GitHub does not answer", () => {
     const w = world(pull(), { fail: () => ran });
     expect((await putDown(state(), null, w.deps)).outcome).toBe("unanswered");
     expect(w.log).toEqual(["notify"]);
-    // Nothing was released, so the alert must not say it was.
-    expect(flag(w.pushes[0], "body")).toContain("GitHub did not confirm");
-    expect(flag(w.pushes[0], "body")).not.toContain("takes other work");
+    // Nothing is released yet, so the alert must not say the label is on.
+    expect(flag(w.pushes[0], "body")).toContain("Removing that label, once it is on,");
   });
 
   it("goes on when only the first read failed, alerting once", async () => {
