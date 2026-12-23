@@ -528,6 +528,13 @@ describe("caching the open-issue list behind the claims", () => {
     expect(world.callsTo("github")).toHaveLength(2);
   });
 
+  it("asks the harness, not gh in this checkout, when the tickets are the GitHub issues of a project of several (#924)", async () => {
+    const world = adapterWorld("claims-issue-repo", { config: { tracker: { kind: "github", repo: "example-org/acme-api" } } })
+      .answer("trackerIssues", before);
+    expect((await world.adapter().read()).claims?.github).toEqual(beforeClaims);
+    expect(world.callsTo("github")).toEqual([]);
+  });
+
   it("caches a Linear project's tracker list the same way, apart from gh", async () => {
     const world = adapterWorld("claims-cache-linear", { config: { tracker: { kind: "linear" } } })
       .answer("trackerIssues", before);

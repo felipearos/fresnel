@@ -64,7 +64,9 @@ import {
   type StoreIo,
 } from "./case-issue";
 
-import { ghRunner, tried, write, type Ran } from "./gh";
+import { ticketMark } from "../frontier/relations";
+import type { IssueHome } from "../tracker/github";
+import { ticketHome, tried, write, type Ran } from "./gh";
 import { readStore, storePathFromGit, withStore, type Case, type CiHealthStore, type Revert } from "./store";
 
 const PREFIX = "revert";
@@ -333,10 +335,10 @@ export async function existingRevert(
  * `null`, because the spec's comment on the culprit's ticket is worth having
  * and not worth failing a revert over.
  */
-export async function closedBy(io: Pick<RevertIo, "gh">, pr: number): Promise<number | null> {
+export async function closedBy(io: Pick<RevertIo, "gh">, pr: number, elsewhere: string | null = null): Promise<number | null> {
   const ran = await tried(io, ["pr", "view", String(pr), "--json", "body"]);
   if (ran === null) return null;
-  const match = /\b(?:closes|fixes|resolves)\s+#(\d+)\b/i.exec(ran.stdout);
+  const match = new RegExp(`\\b(?:closes|fixes|resolves)\\s+${ticketMark(elsewhere)}(\\d+)\\b`, "i").exec(ran.stdout);
   return match === null ? null : Number(match[1]);
 }
 
@@ -446,20 +448,25 @@ export interface RevertRequest {
   run: string;
   session: string;
   at: string;
+  /** Where the tickets and the pull requests are, when they are not in one repository (#924); every reference then names its own. */
+  home?: IssueHome | null;
 }
 
-const culpritName = (request: Pick<RevertRequest, "sha" | "culpritPr">): string =>
-  request.culpritPr === null ? `\`${short(request.sha)}\`` : `#${request.culpritPr} (\`${short(request.sha)}\`)`;
+const issueRef = ({ home }: Pick<RevertRequest, "home">, number: number | null): string => `${home?.issues ?? ""}#${number}`;
+const pullRef = ({ home }: Pick<RevertRequest, "home">, number: number | null): string => `${home?.pulls ?? ""}#${number}`;
+
+const culpritName = (request: Pick<RevertRequest, "sha" | "culpritPr" | "home">): string =>
+  request.culpritPr === null ? `\`${short(request.sha)}\`` : `${pullRef(request, request.culpritPr)} (\`${short(request.sha)}\`)`;
 
 /** `🤖 Ralph loop — run …` — §5.3's line, so the pull request is attributable by its content. */
 export const provenanceLine = (request: Pick<RevertRequest, "loop" | "run" | "session">): string =>
   `🤖 ${request.loop.charAt(0).toUpperCase()}${request.loop.slice(1)} loop — run \`${request.run}\` · iteration session \`${request.session}\``;
 
-export const revertIssueTitle = (request: Pick<RevertRequest, "sha" | "culpritPr" | "testId">): string =>
-  `Revert ${request.culpritPr === null ? short(request.sha) : `#${request.culpritPr}`}: main red on ${request.testId}`;
+export const revertIssueTitle = (request: Pick<RevertRequest, "sha" | "culpritPr" | "testId" | "home">): string =>
+  `Revert ${request.culpritPr === null ? short(request.sha) : pullRef(request, request.culpritPr)}: main red on ${request.testId}`;
 
-export const forwardFixTitle = (request: Pick<RevertRequest, "sha" | "culpritPr" | "testId">): string =>
-  `Re-land ${request.culpritPr === null ? short(request.sha) : `#${request.culpritPr}`} without breaking ${request.testId}`;
+export const forwardFixTitle = (request: Pick<RevertRequest, "sha" | "culpritPr" | "testId" | "home">): string =>
+  `Re-land ${request.culpritPr === null ? short(request.sha) : pullRef(request, request.culpritPr)} without breaking ${request.testId}`;
 
 export function revertIssueBody(request: RevertRequest): string {
   return [
@@ -489,7 +496,7 @@ export function revertPrBody(request: RevertRequest, issue: number): string {
     "",
     request.evidence,
     "",
-    `Closes #${issue}`,
+    `Closes ${issueRef(request, issue)}`,
   ].join("\n");
 }
 
@@ -497,10 +504,10 @@ export function forwardFixBody(request: RevertRequest, revertIssue: number, reve
   return [
     forwardMarker(request.sha),
     "",
-    `${culpritName(request)} turned \`${request.baseBranch}\` red on **${request.testId}** and has been reverted by #${revertPr}. This ticket is the re-land: the change was wanted, and it has to come back without that failure.`,
+    `${culpritName(request)} turned \`${request.baseBranch}\` red on **${request.testId}** and has been reverted by ${pullRef(request, revertPr)}. This ticket is the re-land: the change was wanted, and it has to come back without that failure.`,
     "",
-    `- The revert pull request: #${revertPr}`,
-    `- The culprit pull request: ${request.culpritPr === null ? `\`${request.sha}\`` : `#${request.culpritPr}`}`,
+    `- The revert pull request: ${pullRef(request, revertPr)}`,
+    `- The culprit pull request: ${request.culpritPr === null ? `\`${request.sha}\`` : pullRef(request, request.culpritPr)}`,
     "",
     "## Evidence",
     "",
@@ -508,7 +515,7 @@ export function forwardFixBody(request: RevertRequest, revertIssue: number, reve
     "",
     "## Blocked by",
     "",
-    `- #${revertIssue}`,
+    `- ${issueRef(request, revertIssue)}`,
     "",
     `Do not start this before the revert above has merged: re-landing onto a \`${request.baseBranch}\` that is still red cannot be told from the failure it is meant to fix.`,
   ].join("\n");
@@ -531,26 +538,26 @@ export function culpritNotice(
   const lines =
     kind === "revert"
       ? [
-          `${landed}, so the ci-doctor has opened #${revertPr} to revert it.`,
+          `${landed}, so the ci-doctor has opened ${pullRef(request, revertPr)} to revert it.`,
           forwardIssue === null
             ? "The forward fix is being filed; it will link here."
-            : `The re-land is tracked as #${forwardIssue}, blocked by the revert.`,
+            : `The re-land is tracked as ${issueRef(request, forwardIssue)}, blocked by the revert.`,
         ]
       : kind === "abandoned"
         ? [
             // The one shape that must not read as either of the others: a
             // revert WAS opened and has been given up on, which is the state
             // a reader would otherwise have to infer from a closed PR.
-            `${landed}. The ci-doctor opened #${revertPr} to revert it, that revert failed its checks ${MAX_REVERT_ROUNDS} times, and it has been closed rather than retried.`,
+            `${landed}. The ci-doctor opened ${pullRef(request, revertPr)} to revert it, that revert failed its checks ${MAX_REVERT_ROUNDS} times, and it has been closed rather than retried.`,
             forwardIssue === null
               ? "The regression is being filed for the coders."
-              : `The regression is now #${forwardIssue}, for a coder to revert by hand or fix forward.`,
+              : `The regression is now ${issueRef(request, forwardIssue)}, for a coder to revert by hand or fix forward.`,
           ]
         : [
             `${landed}. The ci-doctor did not revert it automatically.`,
             forwardIssue === null
               ? "The regression is being filed for the coders."
-              : `It is filed as #${forwardIssue} for a coder to revert or fix forward.`,
+              : `It is filed as ${issueRef(request, forwardIssue)} for a coder to revert or fix forward.`,
           ];
   return [noticeMarker(request.sha, kind), "", ...lines, "", "Nothing here is a judgement on the change — it is wanted back, with that test passing."].join("\n");
 }
@@ -871,7 +878,7 @@ async function notify(
   const marker = noticeMarker(request.sha, kind);
   let wrote = false;
   const unreadable: string[] = [];
-  const culpritIssue = request.culpritIssue ?? (request.culpritPr === null ? null : await closedBy(io, request.culpritPr));
+  const culpritIssue = request.culpritIssue ?? (request.culpritPr === null ? null : await closedBy(io, request.culpritPr, request.home?.issues ?? null));
   for (const [target, number] of [
     ["issue", culpritIssue],
     ["pr", request.culpritPr],
@@ -1032,6 +1039,7 @@ const CASE_KEY = /^regression:\S/;
 
 export interface CommandDeps {
   io: RevertIo;
+  home?: IssueHome | null;
   store: StoreIo;
   config: unknown;
   loop: string;
@@ -1126,6 +1134,7 @@ function requestOf(argv: readonly string[], key: string, culprit: string, eviden
     run: deps.run,
     session: deps.session,
     at: deps.now(),
+    home: deps.home,
   };
 }
 
@@ -1362,7 +1371,8 @@ async function main(): Promise<number> {
   const who = identity(process.env);
   const storePath = storePathFromGit(root);
   const deps: CommandDeps = {
-    io: { ...liveCaseIssueIo(storePath), gh: ghRunner, git: gitRunner },
+    io: { ...liveCaseIssueIo(storePath), git: gitRunner },
+    home: ticketHome(root),
     store: { path: storePath, with: withStore, read: readStore },
     config: liveConfig(root),
     loop: who.loop,

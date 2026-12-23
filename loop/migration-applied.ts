@@ -199,10 +199,10 @@ export async function apply(args: { ticket: number; pr: number }, steps: Steps, 
   // 3. The label, on the repository first so the pull request can carry it.
   if (steps.labelIssue || steps.labelPr) await ensureRepoLabel(io);
   if (steps.labelIssue) {
-    // On GitHub the repository label just created IS the tracker's label. On
-    // Linear or Jira it is not, and their `addLabels` fails on a label the
+    // On GitHub the repository label just created IS the tracker's label, unless
+    // the tickets are another repository's issues (#924). On Linear or Jira it is not, and their `addLabels` fails on a label the
     // tracker does not have.
-    if (io.tracker.kind !== "github") {
+    if (io.tracker.kind !== "github" || io.tracker.issueRepo !== undefined) {
       const ensured = await io.tracker.ensureLabels([APPLIED_LABEL]);
       if (ensured.missing.length > 0) throw new Error(`the tracker has no '${APPLIED_LABEL}' label and could not create it`);
     }

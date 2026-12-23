@@ -28,7 +28,7 @@ import { readFileSync } from "node:fs";
 
 import { RATE_LIMITED_EXIT, classifyRateLimit } from "../frontier/github-rate-limit";
 import type { CensusIssue } from "../frontier/census";
-import { frontierOf, parsePlanFences, readGithubCensus } from "../frontier/next-tasks";
+import { frontierOf, parsePlanFences, readProjectCensus } from "../frontier/next-tasks";
 import { planLocation } from "../frontier/plan";
 import { identityOf } from "../frontier/relations";
 import type { JavRoster } from "../models/jav";
@@ -272,7 +272,7 @@ async function main(argv: string[]): Promise<number> {
   const planText = run("git", ["show", `origin/${baseBranch}:${config.plan}`]);
   const fences = parsePlanFences(planText.ok ? planText.stdout : "", identity);
 
-  const census = await readGithubCensus(identity);
+  const census = await readProjectCensus();
   // Asked the way the loops ask, so a plan is judged on the graph they see.
   const { tickets } = frontierOf(census);
 

@@ -53,6 +53,8 @@ export interface Census {
    * not in `open` may then still be open.
    */
   openCut: boolean;
+  /** The issues are another repository's than the pull requests (#924), so no number is both. Absent: they are one's. */
+  pullsElsewhere?: boolean;
   /** The project's repositories, by which each ticket is sent to one (#918); null in a project of one. */
   repos: RepoScope | null;
 }

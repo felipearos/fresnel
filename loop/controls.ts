@@ -216,6 +216,7 @@ import {
 } from "./loop-state";
 import { logChange } from "./run-log";
 import { projectRoot } from "./paths";
+import { ownIssues } from "./project-config";
 import { projectTrackerConfig, runTrackerCli } from "../tracker/project";
 import { clearLedger, isPhase, PHASES, type Phase } from "./phase";
 import { baseEvent, offer, offerEvents, type PluginEvent } from "../plugins/plugins";
@@ -1350,7 +1351,8 @@ type LabelRemoval = { ok: true; removed: boolean } | { ok: false; why: string };
  * its own checkout.
  */
 function removeClaimLabel(root: string, issue: number, label: string): LabelRemoval {
-  // A Linear or Jira project's claim is on its own tracker (#334); GitHub keeps
+  // A Linear or Jira project's claim is on its own tracker (#334), and one of
+  // several repositories may have it in another (#924); GitHub otherwise keeps
   // the two `gh` calls below, argv for argv.
   let tracker: ReturnType<typeof projectTrackerConfig>;
   try {
@@ -1358,7 +1360,7 @@ function removeClaimLabel(root: string, issue: number, label: string): LabelRemo
   } catch (error) {
     return { ok: false, why: (error as Error).message };
   }
-  if (tracker !== null && tracker.kind !== "github") return removeTrackerLabel(root, issue, label);
+  if (tracker !== null && !ownIssues(tracker)) return removeTrackerLabel(root, issue, label);
   const gh = (args: string[]): { ok: true; stdout: string } | { ok: false; why: string } => {
     // Two calls must fit inside the dashboard's 30s recovery poll, or the page
     // shows a poll failure instead of this command's recorded outcome.

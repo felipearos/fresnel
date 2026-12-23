@@ -15,7 +15,7 @@
  * every `ttlMs`, and never twice at once, however many tabs show it
  * (`keyedCache`).
  */
-import { pullState } from "./adapter";
+import { pullState, ticketsClosed } from "./adapter";
 import { readCheck } from "./check-reading";
 import type {
   Env,
@@ -294,6 +294,8 @@ export function timelineOf(pages: unknown): PullEventView[] {
 export function narrowPullDetail(
   value: unknown,
   extra: Pick<PullDetailView, "timeline" | "threads" | "problems" | "readAt">,
+  /** Whose issues the tickets are, in a project of several repositories on GitHub issues (#924). */
+  issueRepo: string | null = null,
 ): PullDetailView | null {
   const raw = record(value);
   if (raw === null || typeof raw.number !== "number") return null;
@@ -373,7 +375,7 @@ export function narrowPullDetail(
     comments: [...issueComments, ...reviewComments].sort(byTime),
     threads: extra.threads,
     timeline: extra.timeline,
-    closes: list(raw.closingIssuesReferences).flatMap((entry) => {
+    closes: ticketsClosed(list(raw.closingIssuesReferences), issueRepo).flatMap((entry) => {
       const issue = record(entry);
       return typeof issue?.number === "number" ? [issue.number] : [];
     }),
@@ -446,6 +448,8 @@ export function keyedCache<T>(
 export function createPullDetailAdapter(options: {
   /** The project's checkout: `gh` reads its repository from there. */
   root: string;
+  /** Whose issues the project's tickets are, when it says (#924). Asked on each read: the project can change. */
+  issueRepo?: () => string | null;
   env?: Env;
   exec?: Executor;
   timeoutMs?: number;
@@ -478,7 +482,7 @@ export function createPullDetailAdapter(options: {
       threads: threads.items,
       problems: { timeline: events.problem, threads: threads.problem },
       readAt: new Date(now()).toISOString(),
-    });
+    }, options.issueRepo?.() ?? null);
     return detail ?? { problem: "gh pr view answered something other than a pull request" };
   };
 

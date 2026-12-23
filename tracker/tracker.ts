@@ -290,7 +290,8 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
         const issue = criteria ? await t.issue(number) : null;
         // On GitHub the merge closes the issue; elsewhere the ticket is named
         // with its link, which links the PR in the tracker, and `done` closes it.
-        out(t.kind === "github" ? `Closes #${number}` : `Ticket: ${t.ref(number)} ${t.url(number)}`);
+        // `Closes owner/name#12` from another repository of the project: a bare #12 there is something else (#924).
+        out(t.kind === "github" ? `Closes ${t.ref(number)}` : `Ticket: ${t.ref(number)} ${t.url(number)}`);
         if (issue === null) return EXIT.ok;
         // A keyed tracker's link line already names the ticket with its URL.
         // The issue read's own URL, which is right on any GitHub host.

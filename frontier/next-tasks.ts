@@ -94,7 +94,7 @@ import { isUntriagedReport } from "../triage/intake";
 import { configuredParkStorePath, listStore, type ListedPark } from "../claims/park-store";
 import { isRoutingExempt, javLabelsFor, javPath, readJav, routeByDifficulty, type JavConfig } from "../models/jav";
 import { projectRoot } from "../loop/paths";
-import { loadProjectConfig, projectProblem } from "../loop/project-config";
+import { loadProjectConfig, ownIssues, projectProblem } from "../loop/project-config";
 import { membershipOf, sharedStateDir } from "../projects/project-file";
 import { sectionIfPresent } from "../prompts/sections";
 import { originProblem } from "../loop/push-fence";
@@ -122,7 +122,10 @@ import {
   classifyDependencyFailure,
   classifyGhFailure,
   createGithubTracker,
+  linkedIn,
   readOpenIssuesWithBlockers,
+  type IssueHome,
+  type LinkedNumber,
 } from "../tracker/github";
 import { closedCensusPath, fileClosedCensusStore, type ClosedCensusStore } from "../tracker/closed-census";
 import { createTracker } from "../tracker/index";
@@ -401,17 +404,23 @@ export interface OpenPullRequest {
   references?: { number: number }[];
 }
 
+const elsewhereIn = ({ issues, pulls }: IssueHome): boolean => issues.toLowerCase() !== pulls.toLowerCase();
+
 /**
  * Same-repository issues a PR body names with a non-closing keyword. A bare
  * `#n` in prose and a cross-repo `owner/repo#n` do not count: PR bodies cite
  * issues in passing, and a passing mention must not fence a ticket. Code is
  * skipped for the same reason: a loop PR that quotes an issue's text in a
  * fence or a backtick span (`Part of #373.`) is not part of #373.
+ *
+ * With `home`, the issues are that repository's: `owner/name#n` of it counts,
+ * and a bare `#n` only in one of its own pull requests.
  */
-export function parseBodyReferences(body: string | null | undefined): number[] {
+export function parseBodyReferences(body: string | null | undefined, home?: IssueHome): number[] {
   const numbers: number[] = [];
   const prose = withoutCode(body);
-  const pattern = /\b(?:part of|references|refs?|related to)\s*:?\s*#(\d+)(?![\w/])/gi;
+  const slug = home === undefined ? "" : (elsewhereIn(home) ? escapeKey(home.issues) : `(?:${escapeKey(home.issues)})?`);
+  const pattern = new RegExp(`\\b(?:part of|references|refs?|related to)\\s*:?\\s*${slug}#(\\d+)(?![\\w/])`, "gi");
   for (const match of prose.matchAll(pattern)) {
     const number = Number(match[1]);
     if (!numbers.includes(number)) numbers.push(number);
@@ -534,8 +543,9 @@ const readGh = (args: string[]): Promise<string> =>
  *
  * On GitHub it is the adapter UNPINNED, over this module's own `gh` and
  * rate-limited `readGh`: the argv it runs is exactly what this file ran before
- * the seam, and gh resolves the repo from the checkout as it always has. On
- * Linear or Jira it is the keyed adapter with the host's credential.
+ * the seam, and gh resolves the repo from the checkout as it always has. In a
+ * project of several repositories it is pinned to the one whose issues are the
+ * tickets (#924). On Linear or Jira it is the keyed adapter with the host's credential.
  */
 let cachedTracker: Tracker | null = null;
 export function frontierTracker(): Tracker {
@@ -547,9 +557,9 @@ export function frontierTracker(): Tracker {
   if (problem !== null) throw new TrackerUnavailableError(problem, "not-connected");
   const config = loadProjectConfig(root);
   cachedTracker =
-    config.tracker.kind === "github"
+    ownIssues(config.tracker)
       ? createGithubTracker({ repo: config.repo, owner: owner(), pinned: false, gh, read: readGh })
-      : createTracker(config, { projectId: currentProjectId(root) });
+      : createTracker(config, { projectId: currentProjectId(root), github: { gh, read: readGh } });
   return cachedTracker;
 }
 
@@ -576,7 +586,7 @@ export function triageKeyed(): TriageKeyed | null {
  */
 export function useFrontierTracker(
   tracker: Tracker | null,
-  pullRequestHeads: ((repo?: string) => Promise<OpenPullRequestHead[]>) | null = null,
+  pullRequestHeads: typeof readHeads | null = null,
   scopeLabel: string | null = null,
 ): void {
   cachedTracker = tracker;
@@ -726,10 +736,10 @@ export function restBlockerRefs(rows: readonly RestBlockerRow[], identity: Proje
 }
 
 /** One ticket's native blockers over REST, for a ticket the census page truncated (`classifyDependencyFailure`). */
-async function nativeBlockers(number: number, identity: ProjectIdentity): Promise<BlockerRef[]> {
+async function nativeBlockers(number: number, identity: ProjectIdentity, repo = "{owner}/{repo}"): Promise<BlockerRef[]> {
   try {
     const raw = await readGhApi([
-      `repos/{owner}/{repo}/issues/${number}/dependencies/blocked_by`,
+      `repos/${repo}/issues/${number}/dependencies/blocked_by`,
       "--jq",
       "[.[] | {number, state, repository_url}]",
     ]);
@@ -819,7 +829,8 @@ function buildTickets(census: Census): Map<number, Ticket> {
   const oldestSeen = open.length === 0 ? Number.POSITIVE_INFINITY : Math.min(...openNumbers);
   // Only GitHub numbers issues and pull requests in one sequence: on a keyed
   // tracker PR #180 says nothing about AND-180.
-  const openPrNumbers = new Set(identity.kind === "github" ? openPrs.map((pr) => pr.number) : []);
+  // Nor does it across two repositories (#924).
+  const openPrNumbers = new Set(identity.kind === "github" && census.pullsElsewhere !== true ? openPrs.map((pr) => pr.number) : []);
   const pastTheCut = (number: number): boolean =>
     census.openCut && number < oldestSeen && !openPrNumbers.has(number);
 
@@ -3357,12 +3368,14 @@ export async function readLiveIssue(number: number): Promise<LiveIssue> {
 
 /** The open pull requests for `number` in the project's other repositories. A repository that cannot be read throws: no claim on a guess. */
 async function siblingPullRequests(number: number, tracker: Tracker, scope: RepoScope): Promise<string[]> {
-  if (tracker.kind === "github") return []; // Not a project with several repositories yet (#924).
-  const key = tracker.ref(number).replace(/-\d+$/, "");
   const siblings = scope.repos.filter((repo) => repo.key !== scope.own);
+  const linkedAt = (slug: string, heads: OpenPullRequestHead[]): OpenPullRequest[] =>
+    tracker.issueRepo === undefined
+      ? linkKeyedPullRequests(heads, tracker.ref(number).replace(/-\d+$/, ""), loopRoster())
+      : linkIssuePullRequests(heads, { issues: tracker.issueRepo, pulls: slug }, loopRoster());
   const found = await Promise.all(
     siblings.map(async ({ slug }) =>
-      linkKeyedPullRequests(await readHeads(slug), key, loopRoster())
+      linkedAt(slug, await readHeads(slug, tracker.issueRepo !== undefined))
         .filter((pr) => pr.closingIssuesReferences.some((ref) => ref.number === number))
         .map((pr) => `${slug}#${pr.number}`),
     ),
@@ -3375,14 +3388,32 @@ export interface OpenPullRequestHead {
   number: number;
   headRefName: string;
   body: string;
+  /** Read only where the tickets are GitHub issues. */
+  closingIssuesReferences?: LinkedNumber[];
 }
 
-async function readOpenPullRequestHeads(repo?: string): Promise<OpenPullRequestHead[]> {
+async function readOpenPullRequestHeads(repo?: string, closing = false): Promise<OpenPullRequestHead[]> {
+  const fields = `number,headRefName,body${closing ? ",closingIssuesReferences" : ""}`;
   return JSON.parse(
-    await readGh(["pr", "list", ...(repo === undefined ? [] : ["--repo", repo]), "--state", "open", "--limit", String(OPEN_PR_CENSUS_LIMIT), "--json", "number,headRefName,body"]),
+    await readGh(["pr", "list", ...(repo === undefined ? [] : ["--repo", repo]), "--state", "open", "--limit", String(OPEN_PR_CENSUS_LIMIT), "--json", fields]),
   ) as OpenPullRequestHead[];
 }
-let readHeads: (repo?: string) => Promise<OpenPullRequestHead[]> = readOpenPullRequestHeads;
+let readHeads: (repo?: string, closing?: boolean) => Promise<OpenPullRequestHead[]> = readOpenPullRequestHeads;
+
+/** The ticket a loop's branch is for (`<loop>/<n>-…`), as a list of at most one. */
+function ticketsOfBranch(head: string, loops: readonly string[]): number[] {
+  const branch = /^([a-z][a-z0-9]*)\/([1-9][0-9]*)(?:-|$)/.exec(head);
+  return branch !== null && loops.includes(branch[1]!) ? [Number(branch[2])] : [];
+}
+
+/** Which tickets each open PR of one repository carries, where the tickets are GitHub issues of one of the project's (#924). */
+export function linkIssuePullRequests(prs: readonly OpenPullRequestHead[], home: IssueHome, loops: readonly string[]): OpenPullRequest[] {
+  return prs.map((pr) => {
+    const closed = linkedIn(pr.closingIssuesReferences ?? [], home.issues).map((ref) => ref.number);
+    const numbers = new Set([...ticketsOfBranch(pr.headRefName, loops), ...closed, ...parseBodyReferences(pr.body, home)]);
+    return { number: pr.number, closingIssuesReferences: [...numbers].map((number) => ({ number })) };
+  });
+}
 
 /**
  * Which tickets each open PR carries, on a tracker that cannot see GitHub
@@ -3398,9 +3429,7 @@ export function linkKeyedPullRequests(
 ): OpenPullRequest[] {
   const keyRef = new RegExp(`\\b${escapeKey(key)}-(\\d+)\\b`, "g");
   return prs.map((pr) => {
-    const numbers = new Set<number>();
-    const branch = /^([a-z][a-z0-9]*)\/([1-9][0-9]*)(?:-|$)/.exec(pr.headRefName);
-    if (branch !== null && loops.includes(branch[1]!)) numbers.add(Number(branch[2]));
+    const numbers = new Set(ticketsOfBranch(pr.headRefName, loops));
     // Code is a citation, as it is for parseBodyReferences: a PR quoting
     // another ticket's key (pr-ref --criteria does) must not fence it.
     for (const match of withoutCode(pr.body).matchAll(keyRef)) numbers.add(Number(match[1]));
@@ -4741,21 +4770,18 @@ export function renderTakeOne(
   });
 }
 
-/** One repository's open pull requests as the cap reads them. `own`: this checkout's, whose closing references are the project's tickets on GitHub. */
-async function readRepoCapPulls(slug: string, own: boolean): Promise<CapPull[]> {
+/** One repository's open pull requests as the cap reads them. */
+async function readRepoCapPulls(slug: string): Promise<CapPull[]> {
   const tracker = frontierTracker();
   const github = tracker.kind === "github";
-  const fields = `number,isDraft,headRefName,body${github && own ? ",closingIssuesReferences" : ""}`;
+  const fields = `number,isDraft,headRefName,body${github ? ",closingIssuesReferences" : ""}`;
   // Above the census bound: a pull request the cut hid would open a place that is taken.
   const prs = JSON.parse(await readGh(["pr", "list", "--repo", slug, "--state", "open", "--limit", "1000", "--json", fields])) as
-    (OpenPullRequestHead & { isDraft: boolean; closingIssuesReferences?: { number: number }[] })[];
-  // On GitHub no body names a ticket by key, so the branch and the closing references say it.
-  const linked = linkKeyedPullRequests(prs, github ? "" : tracker.ref(1).replace(/-\d+$/, ""), loopRoster());
-  return prs.map((pr, at) => ({
-    isDraft: pr.isDraft,
-    body: pr.body,
-    tickets: [...linked[at]!.closingIssuesReferences, ...(pr.closingIssuesReferences ?? [])].map((ref) => ref.number),
-  }));
+    (OpenPullRequestHead & { isDraft: boolean })[];
+  const linked = github
+    ? linkIssuePullRequests(prs, { issues: tracker.issueRepo ?? slug, pulls: slug }, loopRoster())
+    : linkKeyedPullRequests(prs, tracker.ref(1).replace(/-\d+$/, ""), loopRoster());
+  return prs.map((pr, at) => ({ isDraft: pr.isDraft, body: pr.body, tickets: linked[at]!.closingIssuesReferences.map((ref) => ref.number) }));
 }
 
 /**
@@ -4766,12 +4792,12 @@ export async function readCap(
   tickets: ReadonlyMap<number, Ticket>,
   { containers }: Pick<Frontier, "containers">,
   censusMs: number,
-  readPulls: (slug: string, own: boolean) => Promise<CapPull[]> = readRepoCapPulls,
+  readPulls: (slug: string) => Promise<CapPull[]> = readRepoCapPulls,
 ): Promise<CapCount | null> {
   const membership = membershipOf(projectRoot());
   if (membership.kind !== "member" || membership.project.maxOpenPullRequests === undefined) return null;
-  const { project, repo } = membership;
-  const pulls = await readCapPulls(project.repos.map((entry) => entry.slug), (slug) => readPulls(slug, slug === repo.slug));
+  const { project } = membership;
+  const pulls = await readCapPulls(project.repos.map((entry) => entry.slug), readPulls);
   const held = claimedTickets({
     tickets: new Map([...tickets].map(([number, ticket]) => [number, { labels: ticket.labels, spec: containers.has(number) }])),
     leases: readLeaseStore(leasePathFromGit()).leases,
@@ -4812,15 +4838,13 @@ export async function readGithubCensus(
     closedCensus?: ClosedCensusStore;
     /** Required: a reader that left it out would offer a ticket another loop holds. */
     claims: HostClaims;
-  } = {
-    gh: readGh,
-    nativeBlockers: (ticket) => nativeBlockers(ticket, identity),
-    closedCensus: fileClosedCensusStore(closedCensusPath()),
-    claims: hostClaims,
+    /** Set in a project of several repositories (#924): every issue read then names its repository. */
+    home?: IssueHome;
   },
 ): Promise<Census> {
+  const { home } = io;
   const read = async <T>(args: string[]): Promise<T> => JSON.parse(await io.gh(args)) as T;
-  const openIssues = readOpenIssuesWithBlockers(io);
+  const openIssues = readOpenIssuesWithBlockers(io, home?.issues);
 
   // The census is bounded by this limit: past 1000 closed issues the oldest
   // children fall out of it, and a spec could flip back to staffable — and be
@@ -4831,9 +4855,9 @@ export async function readGithubCensus(
   // shares one copy; that is 8.7 s of a 9.7 s read on a big repo, and the
   // `--take-one` claim reads this same census.
   const github = createGithubTracker({
-    repo: "",
+    repo: home?.issues ?? "",
     owner: "",
-    pinned: false,
+    pinned: home !== undefined,
     gh: io.gh,
     read: io.gh,
     ...(io.closedCensus === undefined ? {} : { closedCensus: io.closedCensus }),
@@ -4853,7 +4877,7 @@ export async function readGithubCensus(
   // this census. A reference or a parent's PR is seen only here, and the
   // display reads only here — so a truncated census is reported rather than
   // absorbed.
-  const pullRequests = read<(OpenPullRequest & { body?: string | null })[]>([
+  const pullRequests = read<{ number: number; closingIssuesReferences: LinkedNumber[]; body?: string | null }[]>([
     "pr",
     "list",
     "--state",
@@ -4864,8 +4888,9 @@ export async function readGithubCensus(
     "number,closingIssuesReferences,body",
   ]).then((prs) =>
     prs.map(({ number, closingIssuesReferences, body }): OpenPullRequest => {
-      const references = parseBodyReferences(body).map((n) => ({ number: n }));
-      return { number, closingIssuesReferences, ...(references.length > 0 ? { references } : {}) };
+      const references = parseBodyReferences(body, home).map((n) => ({ number: n }));
+      const closing = home === undefined ? closingIssuesReferences : linkedIn(closingIssuesReferences, home.issues);
+      return { number, closingIssuesReferences: closing, ...(references.length > 0 ? { references } : {}) };
     }),
   );
 
@@ -4895,6 +4920,7 @@ export async function readGithubCensus(
     openPrs,
     foreignStates,
     openCut: truncated,
+    ...(home !== undefined && elsewhereIn(home) ? { pullsElsewhere: true } : {}),
     repos: repoScopeOf(projectRoot()),
   };
 }
@@ -4944,8 +4970,16 @@ export async function readForeignBlockerStates(
  */
 export async function readProjectCensus(): Promise<Census> {
   const tracker = frontierTracker();
-  const identity = identityOf(loadProjectConfig(projectRoot()));
-  return tracker.kind === "github" ? readGithubCensus(identity) : readKeyedCensus(identity, tracker);
+  const config = loadProjectConfig(projectRoot());
+  const identity = identityOf(config);
+  if (tracker.kind !== "github") return readKeyedCensus(identity, tracker);
+  return readGithubCensus(identity, {
+    gh: readGh,
+    nativeBlockers: (ticket) => nativeBlockers(ticket, identity, tracker.issueRepo),
+    closedCensus: fileClosedCensusStore(closedCensusPath()),
+    claims: hostClaims,
+    ...(tracker.issueRepo === undefined ? {} : { home: { issues: tracker.issueRepo, pulls: config.repo } }),
+  });
 }
 
 /**

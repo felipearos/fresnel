@@ -54,6 +54,13 @@ describe("findings become fix tickets", () => {
     expect(io.body()).not.toContain("_Posted by");
   });
 
+  it("labels it for its repository, in a project of several", () => {
+    const io = github();
+    promoteFinding(entry(), { ...target, labels: ["repo:web"] }, io.gh);
+    const create = io.calls.find((args) => args[0] === "issue" && args[1] === "create")!;
+    expect(create.filter((_, at) => create[at - 1] === "--label")).toEqual([FINDING_LABEL, "needs-triage", "repo:web"]);
+  });
+
   it("leaves unspecific findings to triage without guessing a fix", () => {
     const io = github();
     promoteFinding(entry(), target, io.gh);

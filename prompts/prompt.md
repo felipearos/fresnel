@@ -787,17 +787,18 @@ Once the gates are green, `verify` is done: write
    `<ralph>PHASE finish <n></ralph>`. Everything from here on is `finish`.
 3. Push and `gh pr create` (non-draft unless needs-migration) with
    `--base "$RALPH_BASE_BRANCH"`, linking the issue with what `bun "$RALPH_HOME/tracker/tracker.ts" pr-ref <n> --criteria` prints. Its first line goes in
-   verbatim: `Closes #<n>` on GitHub, the ticket's key and link on Linear or
-   Jira. Next come the ticket's link (on GitHub; elsewhere the first line is
+   verbatim: `Closes #<n>` on GitHub, `Closes <owner>/<repo>#<n>` when the
+   project keeps its issues in another of its repositories, the ticket's key
+   and link on Linear or Jira. Next come the ticket's link (on GitHub; elsewhere the first line is
    it) and its `### Acceptance criteria`, copied from the ticket with every
    ticket reference quoted as code so the PR neither closes nor claims it:
    keep that section as printed, and under each criterion say in a line how
    you checked it (the test that pins it, the gate you ran), so a reviewer
    sees what "done" means without opening the ticket. If `--criteria` fails
    (it reads the ticket), use the line plain `pr-ref <n>` prints, which reads
-   nothing, and open the PR anyway. Never write `Closes #<n>`
-   by hand on a Linear or Jira project: `#<n>` there is an unrelated GitHub
-   issue, and the merge would close it. Never leave `--base` out: gh then
+   nothing, and open the PR anyway. Never write that line by hand: on a Linear
+   or Jira project, and wherever `pr-ref` names a repository, a bare `#<n>` is
+   an unrelated GitHub issue, and the merge would close it. Never leave `--base` out: gh then
    targets the repository's default branch, which is not always the base
    (one project's default `main` was months behind its base `dev`, and its PRs
    landed on a branch that never reached production on 2026-10-29).
@@ -1405,7 +1406,9 @@ when the condition holds, and pages a person only if it has not after its
 budget (48h by default). The six kinds, and nothing else:
 
 - `{"kind":"reference","ref":"#<m>"}` (or `"owner/repo#<m>"`) — a PR or issue
-  that closes or merges, e.g. the PR whose merge this ticket needs;
+  that closes or merges, e.g. the PR whose merge this ticket needs. A bare
+  number is this checkout's repository: name the repository for a ticket that
+  `tracker.ts ref` prints with one;
 - `{"kind":"check","name":"<check>","on":"pr"}` — a check going green on this
   ticket's PR (`"on":"main"` for the base branch's head instead);
 - `{"kind":"step","check":"<check>","step":"<step>"}` — a CI step passing, as

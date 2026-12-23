@@ -53,6 +53,7 @@ import { projectRoot } from "../loop/paths";
 import { currentProjectId, currentRepoId } from "../loop/project-id";
 import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
 import {
+  issuesElsewhere,
   loadProjectConfig,
   verifierRules,
   type ProjectConfig,
@@ -107,6 +108,8 @@ export interface PollDeps {
   now: () => Date;
   baseBranch: string;
   tracker: TrackerConfig;
+  /** The repository whose GitHub issues the tickets are, when it is not this one (`issuesElsewhere`, #924). */
+  elsewhere?: string | null;
   roster: RosterEntry[];
   /** Who the check-in lease names: the supervisor's run and loop. */
   holder: Holder;
@@ -237,13 +240,13 @@ async function openDue(deps: PollDeps, now: Date): Promise<{ why: string; unread
   }
   const read = deps.landed.read;
 
-  const listed = await listMerged(deps.gh, deps.baseBranch, new Date(now.getTime() - rules.windowHours * 3_600_000));
+  const listed = await listMerged(deps.gh, deps.baseBranch, new Date(now.getTime() - rules.windowHours * 3_600_000), deps.tracker);
   if (!listed.ok) return { why: listed.why, unread: unreadOf("GitHub", listed.why) };
 
   const qualified: Qualified[] = [];
   const skipped: string[] = [];
   for (const pr of listed.prs) {
-    const result = qualify(pr, { rules, tracker: deps.tracker, roster: deps.roster, now });
+    const result = qualify(pr, { rules, tracker: deps.tracker, elsewhere: deps.elsewhere, roster: deps.roster, now });
     if (result.kind === "qualified") qualified.push(result.candidate);
     // Out-of-window merges are the whole history; naming them would bury the rest.
     else if (!result.why.startsWith("merged more than")) skipped.push(`PR #${result.pr} ${result.why}`);
@@ -493,7 +496,7 @@ async function gather(
   // look shared, which turns a revert into a ticket, never the reverse: the
   // safe direction for a revert rule.
   const deployedMs = Date.parse(watch.deployedAt);
-  const listed = await listMerged(deps.gh, deps.baseBranch, new Date(deployedMs - deps.rules.windowHours * 3_600_000));
+  const listed = await listMerged(deps.gh, deps.baseBranch, new Date(deployedMs - deps.rules.windowHours * 3_600_000), deps.tracker);
   if (!listed.ok) return { why: `could not list the PRs merged before PR #${watch.pr}'s deploy: ${listed.why}` };
   const numbers = new Set<number>();
   for (const merged of listed.prs) {
@@ -675,6 +678,7 @@ function wire(root: string, env: NodeJS.ProcessEnv = process.env, config: Projec
     now: () => new Date(),
     baseBranch,
     tracker: config.tracker,
+    elsewhere: issuesElsewhere(config),
     roster: config.roster,
     holder: { run: env.RALPH_RUN_ID || "manual", loop: env.RALPH_LOOP_NAME || "verifier" },
     sentry: {
