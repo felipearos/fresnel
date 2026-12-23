@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### The E2E job dies at stack start because the Supabase storage container is unhealthy (2026-12-23)
+<!-- learning: e2e-supabase-storage-unhealthy -->
+- **Seen:** builds 7958 (rita/5881) and 7960 (PR #5913), 2026-12-23. Every migration applies, then `supabase_storage_loggd: container is not ready: unhealthy` and exit 1, before any Playwright test. The host's load average was 67 to 117 on 16 cores at the end of 7960; load is the likely cause, not proven.
+- **Workaround:** treat it as infrastructure, not the diff, when all migrations applied. `bk-log.ts` prints "no known failure marker", so read the last lines. Re-run CI once the load has dropped (`uptime`), not straight away.
+- **Fix:** https://github.com/felipearos/loggd/issues/6011
+
 ### The build host runs out of memory and E2E times out on unrelated tests (2026-12-23)
 <!-- learning: host-swap-thrash-reds-e2e -->
 - **Seen:** PR #5998, builds 7947 and 7956 (2026-12-23): E2E red on different tests each time, `[host-load]` mean 101 and 98 on 16 CPUs. At 15:46 local, load average 274 with 29 of 40 GB swap used, I/O pressure 84-90% and CPU pressure 5%, so processes were waiting on swap, not CPU. Running at once: two Buildkite builds, and typecheck, lint and Swift builds from several loops. The largest swap holder was `usagebar serve` at 5.8 GB after four days up. #5764 made the E2E log report load; it does not reduce it.
