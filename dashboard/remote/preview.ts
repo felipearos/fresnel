@@ -244,33 +244,6 @@ function hasSession(request: Request): boolean {
   return token !== null && gate.sessions.has(token);
 }
 
-/** The login page's own origin. It takes no address of the preview's, and sends nobody anywhere but back to the preview. */
-const login = Bun.serve({
-  hostname: HOST,
-  port: 0,
-  fetch(request) {
-    const here = new URL(request.url);
-    const back = URL.parse(here.searchParams.get("url") ?? "");
-    if (here.pathname !== "/sso-api" || back === null || back.protocol !== "http:" || back.hostname !== here.hostname || back.port !== String(server.port)) {
-      return new Response("not found", { status: 404, headers: NO_STORE });
-    }
-    if (request.method === "POST") {
-      const token = crypto.randomUUID();
-      gate.sessions.add(token);
-      // Set from here for the preview too: a cookie belongs to a host, whatever the port.
-      return new Response(null, {
-        status: 303,
-        headers: { ...NO_STORE, location: back.href, "set-cookie": `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax` },
-      });
-    }
-    // The form has no action, so it posts to this same address, `url` included.
-    return new Response(
-      `<!doctype html><html lang="en"><meta charset="utf-8"><title>Preview login</title><h1>Preview login</h1><form method="post"><button>Sign in</button></form></html>`,
-      { headers: { ...NO_STORE, "content-type": "text/html; charset=utf-8" } },
-    );
-  },
-});
-
 /** The redirect to the login for a request without a session, or null when it may pass. */
 function askToSignIn(request: Request): Response | null {
   if (!gate.on) return null;
@@ -352,6 +325,37 @@ const server = Bun.serve({
     // icons have fixed names and are revalidated.
     if (asset !== undefined) return new Response(asset.body, { headers: { "content-type": asset.type, "cache-control": assetCacheControl(asset) } });
     return json({ error: "not found" }, 404);
+  },
+});
+
+/**
+ * The login, on an origin of its own, which sends nobody anywhere but back to
+ * the preview. Started after the preview, so that it cannot be given the port
+ * the preview asked for.
+ */
+const login = Bun.serve({
+  hostname: HOST,
+  port: 0,
+  fetch(request) {
+    const here = new URL(request.url);
+    const back = URL.parse(here.searchParams.get("url") ?? "");
+    if (here.pathname !== "/sso-api" || back === null || back.protocol !== "http:" || back.hostname !== here.hostname || back.port !== String(server.port)) {
+      return new Response("not found", { status: 404, headers: NO_STORE });
+    }
+    if (request.method === "POST") {
+      const token = crypto.randomUUID();
+      gate.sessions.add(token);
+      // Set from here for the preview too: a cookie belongs to a host, whatever the port.
+      return new Response(null, {
+        status: 303,
+        headers: { ...NO_STORE, location: back.href, "set-cookie": `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax` },
+      });
+    }
+    // The form has no action, so it posts to this same address, `url` included.
+    return new Response(
+      `<!doctype html><html lang="en"><meta charset="utf-8"><title>Preview login</title><h1>Preview login</h1><form method="post"><button>Sign in</button></form></html>`,
+      { headers: { ...NO_STORE, "content-type": "text/html; charset=utf-8" } },
+    );
   },
 });
 

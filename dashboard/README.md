@@ -223,10 +223,10 @@ When the session has ended:
 - **The service worker** cannot be updated, since its script answers with the
   redirect too. The installed one stays and goes on working after the sign-in.
 
-`remote/remote-ui.e2e.test.ts` proves this in Chromium with every build, against
-a login in `remote/preview.ts` that answers as Vercel's does. It says nothing of
-Safari or of a real phone. The preview's login is another port of the same host,
-where Vercel's is another site.
+`remote/remote-ui.e2e.test.ts` drives Chromium through this, all but what an
+open page shows when its reads fail, against a login in `remote/preview.ts` that
+answers as Vercel's does. It says nothing of Safari or of a real phone. The
+preview's login is another port of the same host, where Vercel's is another site.
 
 **Provisioning from nothing.** Create the Supabase project, apply
 `remote/schema.sql`, create the Auth user `bridge@ralph.invalid` (email

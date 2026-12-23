@@ -8,10 +8,12 @@
  * preview's loops as the collector pushed them. Its `/__remote-preview/…`
  * hooks set the bridge row, age the snapshots and slow the relay, so each
  * banner state, the stale stamp, the control lock, a queued answer and the
- * local-only affordances are driven as the page would meet them.
+ * local-only affordances are driven as the page would meet them. Another turns
+ * on a login like Vercel's, for the installed app's cases (#859).
  *
  * Chromium comes from `e2e-chromium.ts`; with none on the host the suite is
- * skipped. `RALPH_TEST_E2E_SCREENSHOTS=<dir>` saves the banner states.
+ * skipped, and with only the headless shell the installability case is.
+ * `RALPH_TEST_E2E_SCREENSHOTS=<dir>` saves the banner states.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -532,8 +534,18 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
       await page.getByRole("heading", { name: "rafa" }).first().waitFor();
       // Checks for a new build work again too.
       await drive("build", { id: "feedfacefeedface" });
-      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      await page.getByText("A new version is ready").waitFor();
+      // Asked until it shows: the reload's own check may still be running, and
+      // the browser may answer the next one with what that one found.
+      const notice = page.getByText("A new version is ready");
+      await expect
+        .poll(
+          async () => {
+            await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+            return await notice.count();
+          },
+          { timeout: 15_000 },
+        )
+        .toBe(1);
       await page.context().close();
     });
 
