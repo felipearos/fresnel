@@ -143,7 +143,7 @@ function parseSource(value: unknown): PrSource | SetSource {
   }
   let ticket: string | null = null;
   if (value.ticket !== undefined && value.ticket !== null) {
-    if (typeof value.ticket !== "string" || !/^(?:#\d+|[A-Z][A-Z0-9_]*-\d+)$/.test(value.ticket)) fail("source.ticket must be #<number> on GitHub or a tracker key such as OA-12");
+    if (typeof value.ticket !== "string" || !/^(?:(?:[\w.-]+\/[\w.-]+)?#\d+|[A-Z][A-Z0-9_]*-\d+)$/.test(value.ticket)) fail("source.ticket must be #<number> on GitHub or a tracker key such as OA-12");
     ticket = value.ticket as string;
   }
   return { kind: "pr", repo: value.repo as string, prs: [...new Set(value.prs as number[])], ticket };

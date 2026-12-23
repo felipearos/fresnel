@@ -6,7 +6,9 @@
  * Nothing here throws: a list that cannot be read is a reason, which the gate
  * reports as "nothing to do this poll".
  */
+import { ticketMark } from "../frontier/relations";
 import type { RosterEntry, VerifierRules, TrackerConfig } from "../loop/project-config";
+import { linkedIn, type LinkedNumber } from "../tracker/github";
 import type { Gh } from "./deploys";
 
 /**
@@ -35,6 +37,8 @@ export interface MergedPr {
 export interface QualifyContext {
   rules: Pick<VerifierRules, "windowHours" | "follow">;
   tracker: TrackerConfig;
+  /** The repository whose GitHub issues the tickets are, when it is not this one (`issuesElsewhere`, #924). */
+  elsewhere?: string | null;
   roster: readonly RosterEntry[];
   now: Date;
 }
@@ -67,15 +71,14 @@ function trackerKey(tracker: TrackerConfig): string | null {
  * line `tracker.ts pr-ref` writes, and a `#n` there is a GitHub issue or PR
  * number, never one of its tickets.
  */
-export function ticketOf(pr: Pick<MergedPr, "body" | "closingIssues">, tracker: TrackerConfig): { ticket: number; ticketRef: string } | null {
+export function ticketOf(pr: Pick<MergedPr, "body" | "closingIssues">, tracker: TrackerConfig, elsewhere: string | null = null): { ticket: number; ticketRef: string } | null {
   const key = trackerKey(tracker);
   if (key === null) {
     const linked = pr.closingIssues[0];
-    if (linked !== undefined) return { ticket: linked, ticketRef: `#${linked}` };
-    const closes = /^\s*(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b/im.exec(pr.body);
-    if (closes === null) return null;
-    const ticket = Number(closes[1]);
-    return { ticket, ticketRef: `#${ticket}` };
+    const refOf = (ticket: number) => ({ ticket, ticketRef: `${elsewhere ?? ""}#${ticket}` });
+    if (linked !== undefined) return refOf(linked);
+    const closes = new RegExp(`^\\s*(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s+${ticketMark(elsewhere)}(\\d+)\\b`, "im").exec(pr.body);
+    return closes === null ? null : refOf(Number(closes[1]));
   }
   const line = new RegExp(`^\\s*Ticket:\\s+${escape(key)}-(\\d+)\\b`, "im").exec(pr.body);
   if (line === null) return null;
@@ -114,7 +117,7 @@ export function qualify(pr: MergedPr, ctx: QualifyContext): Qualification {
     return skip("is a pr-medic PR");
   }
   if (pr.body.includes(VERIFIER_REVERT_MARKER)) return skip("is a verifier revert");
-  const ticket = ticketOf(pr, ctx.tracker);
+  const ticket = ticketOf(pr, ctx.tracker, ctx.elsewhere ?? null);
   if (ticket === null) return skip("closes no tracker ticket");
   const author = loopAuthor(pr.body, ctx.roster);
   if (author !== null && !ctx.rules.follow.loopPrs) return skip(`is a ${author} loop PR and verifier.follow.loopPrs is false`);
@@ -124,7 +127,7 @@ export function qualify(pr: MergedPr, ctx: QualifyContext): Qualification {
 
 const FIELDS = "number,title,body,headRefName,mergeCommit,mergedAt,labels,closingIssuesReferences";
 
-function parsePr(row: unknown): MergedPr | null {
+function parsePr(row: unknown, issueRepo: string | undefined): MergedPr | null {
   if (typeof row !== "object" || row === null) return null;
   const r = row as Record<string, unknown>;
   if (typeof r.number !== "number") return null;
@@ -139,7 +142,9 @@ function parsePr(row: unknown): MergedPr | null {
     mergeCommit: typeof oid === "string" && oid !== "" ? oid : null,
     mergedAt: typeof r.mergedAt === "string" && r.mergedAt !== "" ? r.mergedAt : null,
     labels: names(r.labels, "name").filter((name): name is string => typeof name === "string"),
-    closingIssues: names(r.closingIssuesReferences, "number").filter((n): n is number => typeof n === "number"),
+    closingIssues: (issueRepo === undefined || !Array.isArray(r.closingIssuesReferences) ? names(r.closingIssuesReferences, "number") : linkedIn(r.closingIssuesReferences as LinkedNumber[], issueRepo).map((ref) => ref.number)).filter(
+      (n): n is number => typeof n === "number",
+    ),
   };
 }
 
@@ -149,7 +154,9 @@ function parsePr(row: unknown): MergedPr | null {
  * so a PR opened long ago and merged today would sit below a page of newer
  * ones, and the long-lived PRs are the risky ones.
  */
-export async function listMerged(gh: Gh, base: string, since: Date): Promise<{ ok: true; prs: MergedPr[] } | { ok: false; why: string }> {
+export async function listMerged(gh: Gh, base: string, since: Date, tracker: TrackerConfig = { kind: "github" }): Promise<{ ok: true; prs: MergedPr[] } | { ok: false; why: string }> {
+  // In a project of several repositories, only the links to its tickets' own (#924).
+  const issueRepo = tracker.kind === "github" ? tracker.repo : undefined;
   const search = `merged:>=${since.toISOString().replace(/\.\d+Z$/, "Z")} sort:updated-desc`;
   let ran: Awaited<ReturnType<Gh>>;
   try {
@@ -165,7 +172,7 @@ export async function listMerged(gh: Gh, base: string, since: Date): Promise<{ o
     return { ok: false, why: "gh pr list did not answer JSON" };
   }
   if (!Array.isArray(rows)) return { ok: false, why: "gh pr list did not answer a list" };
-  return { ok: true, prs: rows.map(parsePr).filter((pr): pr is MergedPr => pr !== null) };
+  return { ok: true, prs: rows.map((row) => parsePr(row, issueRepo)).filter((pr): pr is MergedPr => pr !== null) };
 }
 
 const firstLine = (text: string): string => text.split("\n")[0] ?? "";

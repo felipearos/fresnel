@@ -127,6 +127,17 @@ describe("buildPrSample", () => {
     expect(sample.tickets[0]).toMatchObject({ oaKey: "GH-34", ticketRef: "#34" });
   });
 
+  it("reads the ticket from the other repository the closed issue is in (#924)", async () => {
+    const asked: string[] = [];
+    const gh = fakeGh([{ number: 12, createdAt: "2026-10-02T10:00:00Z", mergedAt: "2026-10-04T10:00:00Z", closes: [34] }]);
+    const sample = await buildPrSample(config({ prs: [12] }), {
+      gh: async (args) => (args.includes("closingIssuesReferences") ? JSON.stringify({ closingIssuesReferences: [{ number: 34, repository: { name: "tickets", owner: { login: "acme" } } }] }) : gh(args)),
+      loopNames: [], readTicket: async (ref) => { asked.push(ref); return ticketRead(ref); },
+    });
+    expect(asked).toEqual(["acme/tickets#34"]);
+    expect(sample.tickets[0]).toMatchObject({ oaKey: "GH-34", ticketRef: "acme/tickets#34" });
+  });
+
   it("takes a loop's merged PR as the reference, and says so", async () => {
     const sample = await buildPrSample(config({ prs: [12], ticket: "#34" }), {
       gh: fakeGh([{ number: 12, createdAt: "2026-10-02T10:00:00Z", mergedAt: "2026-10-04T10:00:00Z", headRefName: "rafa/34-fix" }]),

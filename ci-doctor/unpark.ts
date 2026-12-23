@@ -64,8 +64,9 @@ import { projectRoot } from "../loop/paths";
 
 // `flagValue` rather than a fourth copy of it: `case-issue.ts` already exports
 // the same six lines, and nothing in it imports this module.
+import { ticketMark } from "../frontier/relations";
 import { flagValue } from "./case-issue";
-import { ghRunner, throttled, write, type Gh } from "./gh";
+import { ghRunner, throttled, ticketHome, write, type Gh } from "./gh";
 import { parkedCase } from "./gate";
 import { storePathFromGit, withStore, type Case, type CiHealthStore } from "./store";
 import { diagnosisToken, markerIndex, unparkMarker } from "./unpark-marker";
@@ -481,6 +482,8 @@ const PREFIX = "unpark";
 
 export interface CommandDeps {
   io: UnparkIo;
+  /** The repository whose GitHub issues the tickets are, when it is not this one (`issuesElsewhere`, #924). */
+  elsewhere?: string | null;
   store: StoreIo;
   now: () => string;
   out: (line: string) => void;
@@ -539,7 +542,7 @@ export async function runUnpark(argv: readonly string[], deps: CommandDeps): Pro
   // rebases, requeues or closes a coder's PR" fence exists to make
   // unthinkable. §5.3 has every loop PR link its issue, so the link is free
   // evidence.
-  if (!new RegExp(`#${ticket}\\b`).test(draft.body ?? "")) {
+  if (!new RegExp(`${ticketMark(deps.elsewhere ?? null)}${ticket}\\b`).test(draft.body ?? "")) {
     deps.err(`${PREFIX}: PR #${pr} does not name #${ticket}, so it is not this ticket's parked work`);
     return 1;
   }
@@ -585,6 +588,7 @@ async function main(): Promise<number> {
   const storePath = storePathFromGit(process.cwd());
   return runUnpark(process.argv.slice(2), {
     io: { gh: ghRunner },
+    elsewhere: ticketHome(process.cwd())?.issues ?? null,
     store: { path: storePath, with: withStore },
     now: () => new Date().toISOString(),
     out: (line) => console.log(line),

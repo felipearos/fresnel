@@ -54,7 +54,7 @@ import { legacySlackSettingsPath, readStoredFile, storedTokenPath, writeStored }
 import { secretSourceFor, type SecretSource, type SecretsRunner } from "../../secrets/source";
 import { currentProjectId } from "../../loop/project-id";
 import { projectRoot } from "../../loop/paths";
-import { keyedProjectTracker } from "../../tracker/project";
+import { ticketTracker } from "../../tracker/project";
 
 interface Answer {
   ok: boolean;
@@ -283,12 +283,12 @@ function prTitle(url: string): string {
   return read.status === 0 ? read.stdout.trim() : "";
 }
 
-/** `OAI-32` on Jira, `AND-184` on Linear, `#184` on GitHub. */
+/** `OAI-32` on Jira, `AND-184` on Linear, `#184` on GitHub, `owner/name#184` when that is another repository's (#924). */
 export function ticketRef(root: string, ticket: unknown): string {
   const number = typeof ticket === "number" ? ticket : Number(ticket);
   if (!Number.isInteger(number) || number <= 0) return "";
   try {
-    return keyedProjectTracker(root)?.ref(number) ?? `#${number}`;
+    return ticketTracker(root)?.ref(number) ?? `#${number}`;
   } catch {
     return `#${number}`;
   }

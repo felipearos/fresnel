@@ -849,6 +849,7 @@ describe("the exports ralph.sh evals", () => {
       "RALPH_PROJECT_PLUGINS",
       "RALPH_TRACKER_KIND",
       "RALPH_TRACKER_KEY",
+      "RALPH_ISSUE_REPO",
       "RALPH_HOST_LEASE_BUILDKITE_ORG",
       "RALPH_HOST_LEASE_BUILDKITE_QUEUES",
       "RALPH_GATE_TEST",

@@ -32,13 +32,18 @@ import type { Gh, Ran } from "./gh";
 import { emptyStore, readStore, withStore, type Case, type CiHealthStore } from "./store";
 import {
   autoRevert,
+  closedBy,
+  culpritNotice,
   eligibility,
   evidenceFromStore,
   MAX_REVERT_ROUNDS,
   neverTouchOf,
   probeRevert,
   forwardCaseKey,
+  forwardFixBody,
   revertCaseKey,
+  revertIssueTitle,
+  revertPrBody,
   revertMarker,
   noticeMarker as revertNoticeMarker,
   runDecide,
@@ -49,6 +54,7 @@ import {
   type CommandDeps,
   type Git,
   type RevertIo,
+  type RevertRequest,
   type StoreIo,
 } from "./revert";
 
@@ -910,5 +916,30 @@ describe("resuming a crashed run", () => {
     for (const verb of ["switch", "revert ", "branch", "push", "commit"]) {
       expect(d.io.git.calls.filter((call) => call.startsWith(verb))).toEqual([]);
     }
+  });
+});
+
+describe("a revert where the tickets are another repository's issues (#924)", () => {
+  const request: RevertRequest = {
+    key: "regression:a", sha: "abc1234def", testId: "a", culpritPr: 12, culpritIssue: 12, ambiguous: false, loop: "doc", baseBranch: "main", evidence: "red", run: "r", session: "s", at: "2026-12-01T00:00:00Z",
+  };
+  const home = { issues: "example-org/acme-api", pulls: "example-org/acme-web" };
+
+  it("names the repository of every issue and pull request, and none where they are one", () => {
+    const text = (over: Partial<RevertRequest>): string => {
+      const made = { ...request, ...over };
+      return [revertIssueTitle(made), revertPrBody(made, 40), forwardFixBody(made, 40, 41), culpritNotice(made, "revert", 41, 42)].join("\n");
+    };
+    const refs = (body: string): string[] => [...new Set(body.match(/[\w/-]*#\d+/g))].sort();
+    expect(refs(text({}))).toEqual(["#12", "#40", "#41", "#42"]);
+    expect(refs(text({ home }))).toEqual([`${home.issues}#40`, `${home.issues}#42`, `${home.pulls}#12`, `${home.pulls}#41`]);
+    expect(text({ home })).toContain(`Closes ${home.issues}#40`);
+  });
+
+  it("finds the culprit's ticket by its repository", async () => {
+    const io = (body: string) => ({ gh: async (): Promise<Ran> => ({ ok: true, stdout: JSON.stringify({ body }), stderr: "" }) });
+    expect(await closedBy(io("Closes #12"), 3)).toBe(12);
+    expect(await closedBy(io("Closes #12"), 3, home.issues)).toBeNull();
+    expect(await closedBy(io(`Closes ${home.issues}#12`), 3, home.issues)).toBe(12);
   });
 });

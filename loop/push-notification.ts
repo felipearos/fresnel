@@ -38,6 +38,7 @@ import {
 } from "../runners/runner-failure";
 import { writeJsonAtomically } from "./loop-state";
 import { RALPH_HOME, projectRoot } from "./paths";
+import { ownIssues } from "./project-config";
 import { severalReposKey } from "../projects/project-file";
 import { projectTrackerConfig, runTrackerCli } from "../tracker/project";
 
@@ -504,7 +505,7 @@ function comment(
   } catch {
     return "failed"; // Its project cannot be read, so nobody knows whose ticket this number is.
   }
-  if (tracker !== null && tracker.kind !== "github") {
+  if (tracker !== null && !ownIssues(tracker)) {
     const trackerArgs = ["comment", String(ticket), "--body-file", "-"];
     assertAllowedPushCommand("tracker", trackerArgs);
     const posted = runTrackerCli(root, trackerArgs, { timeoutMs: timeoutMs(), input: fullBody });

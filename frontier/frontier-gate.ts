@@ -1081,7 +1081,8 @@ function currentLoopName(): LoopName {
 function probeTracker(): Tracker | "github" | null {
   try {
     const tracker = frontierTracker();
-    return tracker.kind === "github" ? "github" : tracker;
+    // In a project of several repositories a bare `gh issue` may read another's (#924).
+    return tracker.kind === "github" && tracker.issueRepo === undefined ? "github" : tracker;
   } catch (error) {
     return error instanceof TrackerUnavailableError ? null : "github";
   }
@@ -1110,7 +1111,7 @@ export function decisiveFailure({ prs, claims, frontier }: ReadFailures): Unread
   return frontier?.throttled !== undefined ? frontier : (prs ?? frontier ?? claims);
 }
 
-const TRACKER_NAMES: Record<string, string> = { linear: "Linear", jira: "Jira" };
+const TRACKER_NAMES: Record<string, string> = { github: "GitHub", linear: "Linear", jira: "Jira" };
 
 /** The project's tracker as the operator knows it, also when it cannot be reached. */
 function trackerName(): string {
