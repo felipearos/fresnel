@@ -3302,7 +3302,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   Every hover hint is one popover card (`ui/tip.tsx`): `Tip` for a sentence,
   `TipCard` (a mono eyebrow, a title, label and value rows, a footer) for
   anything with parts, as the pipeline's ticket chip draws it, and
-  `DisabledTip` for a disabled control's reason. A native `title` is kept
+  `DisabledTip` for a disabled control's reason. A mark or caption that only
+  explains takes `HelpTip` or `TapTooltip` (`ui/help-tip.tsx`) instead: a plain
+  tooltip opens on hover and focus, so a finger never sees it, and these open on
+  a tap too. A native `title` is kept
   only where it finishes truncated text.
 
   The config is edited in place, with no read-only copy beside a form:
@@ -3875,20 +3878,30 @@ shrinks: a line whose fault is gone fails the suite until it is deleted. Never
 add one for a page that passed. The frame around the pages (header, sleep and
 bridge banners, sidebar sheet, dialogs, toasts) cannot be listed. The suite
 opens each of these at both widths, except the bridge banner, which only the
-remote page draws, and also simulates a notch and a home bar. Of the dialogs it
-opens two: Sleep project and the automation editor. It also measures the
-full-screen ticket and pull request, and drives their addresses, Close and Back.
+remote page draws, and also simulates a notch and a home bar. Of the
+frame's dialogs it opens two: Sleep project and the automation editor. It also
+measures the full-screen ticket and pull request, and drives their addresses,
+Close and Back.
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every
 spend scope, and there a text that ends in an ellipsis fails too (#866).
+
+It also opens the sheets the settings are edited in (#867): models, difficulty
+routing, verifier, sentinel, reviewer, add agent, add project, add connector and
+the review of a settings change. Each passes the same rules at both widths, and
+at 390 by 500 px, about what an open keyboard leaves, every field and the save
+button can be scrolled clear of whatever covers them. A new sheet gets a row in
+`SHEETS`. The remove button of
+a chip must work over a full 32 px square of its own.
 
 The pages come from `PHONE_PAGES`, compared with `ui/route-tree.ts`: a new
 route goes there, or in `NOT_AUDITED` with the reason. The demo's own banner is
 hidden while measuring, and the suite brings its own fonts, so the result does
 not depend on the host's.
 
-`ui/phone.css` holds the frame's phone rules. All of it sits inside media
+`ui/phone.css` holds the phone rules of the frame, and of the controls in its
+dialogs and side sheets. All of it sits inside media
 queries for phones (`ui/phone-css.test.ts`), so it cannot change a desktop. The
 page asks for `viewport-fit=cover`, so whatever touches an edge of the screen
 must keep clear of the notch there: a new header takes `data-frame-header`, a

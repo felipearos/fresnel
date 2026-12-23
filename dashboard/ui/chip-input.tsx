@@ -44,13 +44,14 @@ export function ChipInput({
         <span
           // By position: the server does not forbid a repeated entry in a hand-written config.
           key={`${index}:${value}`}
-          className={cn("inline-flex items-center gap-1 rounded-sm border bg-muted/40 py-0.5 pr-1 pl-2 text-xs", mono && "font-mono")}
+          className={cn("inline-flex items-center gap-1 rounded-sm border bg-muted/40 py-0.5 pr-1 pl-2 text-xs max-md:max-w-full max-md:py-0 max-md:pr-0", mono && "font-mono")}
         >
-          {value}
+          <span className="min-w-0 max-md:break-all">{value}</span>
           <button
             type="button"
             aria-label={`Remove ${value}`}
-            className="inline-flex text-muted-foreground hover:text-foreground"
+            // On a phone the X is a square a thumb can hit, inside its own chip, so no two of them meet.
+            className="inline-flex shrink-0 text-muted-foreground hover:text-foreground max-md:size-8 max-md:items-center max-md:justify-center"
             onClick={() => onChange(values.filter((_, at) => at !== index))}
           >
             <X aria-hidden className="size-3" />
@@ -59,7 +60,7 @@ export function ChipInput({
       ))}
       <input
         id={id}
-        className={cn("min-w-32 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground", mono && "font-mono text-xs")}
+        className={cn("min-w-32 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground max-md:h-8 max-md:text-base", mono && "font-mono text-xs max-md:text-base")}
         value={typed}
         placeholder={values.length === 0 ? placeholder : "Add…"}
         // A paste lands here as typed text, whole, and is committed as one entry.

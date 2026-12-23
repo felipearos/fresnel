@@ -358,7 +358,12 @@ export function ProjectRail({
   };
   const add = (): void => {
     if (addLock.disabled) return;
+    // The sidebar's sheet stays open under the dialog on a phone: the dialog is
+    // mounted inside it, and closing the sheet took the dialog with it.
     setAdding(true);
+  };
+  const closeAdd = (): void => {
+    setAdding(false);
     if (isMobile) setOpenMobile(false);
   };
   // The `a` key opens the same dialog as the tile. Listened for once; the
@@ -435,9 +440,9 @@ export function ProjectRail({
       <span className="flex-1" />
       <AddProjectDialog
         open={adding}
-        onOpenChange={setAdding}
+        onOpenChange={(open) => (open ? setAdding(true) : closeAdd())}
         onAdded={(result) => {
-          setAdding(false);
+          closeAdd();
           go(pagePath(result.project.id, "/"));
         }}
       />

@@ -445,7 +445,7 @@ function AssignmentRow({
         <div className="flex flex-wrap items-center gap-1 whitespace-normal">
           <SaidLine said={said} />
           {undo !== null && said?.ok === true && (
-            <Button size="sm" variant="ghost" className="h-6 px-1.5 text-xs" disabled={disabled} onClick={() => void undoLast(undo)}>
+            <Button size="sm" variant="ghost" className="h-6 px-1.5 text-xs max-md:h-8" disabled={disabled} onClick={() => void undoLast(undo)}>
               <Undo2 className="size-3" />
               Undo
             </Button>
@@ -519,7 +519,7 @@ function FoundRow({ project, entry, taken, refresh }: { project: string; entry: 
     <TableRow className="text-muted-foreground">
       <TableCell className="align-top">
         <Input
-          className="h-7 w-40 font-mono text-xs"
+          className="h-7 w-40 font-mono text-xs max-md:h-8 max-md:text-base"
           aria-label={`Name for ${entry.configDir}`}
           value={name}
           disabled={command.disabled}
@@ -774,7 +774,7 @@ function NewAccount({ project, refresh }: { project: string; refresh: () => void
           <>Saved in {defaultDir(normalized)}. </>
         ) : null}
         {!custom && (
-          <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setCustom(true)}>
+          <button type="button" className="underline underline-offset-2 hover:text-foreground max-md:min-h-8" onClick={() => setCustom(true)}>
             Custom directory
           </button>
         )}
