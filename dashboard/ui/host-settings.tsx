@@ -1,27 +1,33 @@
 /**
  * The host's Settings page (#134), at the unscoped `/settings`: what is set
  * once for this machine rather than per project. Today that is the time zone
- * every timestamp on the dashboard is shown in.
+ * every timestamp on the dashboard is shown in, and the memory limit all loops
+ * of the machine share (#957).
  *
- * The setting lives in one file on the host, read by every browser on the
- * local page and by the remote page alike. Writing it is local only: the
- * remote page shows it and the command layer locks the save there.
+ * The settings live in one file on the host, read by every browser on the
+ * local page and by the remote page alike. Writing them is local only: the
+ * remote page shows them and the command layer locks the save there. Each
+ * section saves its own field and the server keeps the other.
  */
 import { useEffect, useId, useMemo, useState } from "react";
-import { Globe } from "lucide-react";
+import { Globe, MemoryStick } from "lucide-react";
 
 import type { HostSettingsView } from "../contracts";
+import { DEFAULT_LOOP_MEMORY } from "../loop-memory";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { FormSection } from "./form-section";
-import { AnswerLine, LocalOnlyNote, useCommand } from "./command";
+import { AnswerLine, LocalOnlyNote, useCommand, type Command } from "./command";
 import { plainNotice } from "./command-model";
 import { useFormDraft } from "./form-draft";
+import type { DraftSnapshot } from "./form-draft-session";
 import { browserTimeZone, hostTimeZoneFields, isKnownTimeZone, sameZone, timeZoneOptions, wantedZone, zoneClock, type TimeZoneForm } from "./host-settings-model";
 import { Loading } from "./loading";
+import { loopMemoryFieldProblems, loopMemoryFields, type LoopMemoryForm } from "./loop-memory-model";
 import { TONE_TEXT } from "./shell-parts";
 import { useHostSettings, useTimeZone } from "./use-reads";
 import { DisabledTip } from "./tip";
@@ -61,7 +67,28 @@ export function HostSettings() {
   return (
     <section className="space-y-8" aria-label="General">
       <TimeZoneSection />
+      <LoopMemorySection />
     </section>
+  );
+}
+
+/** A section's Save and what its last save answered. */
+function SaveControl({ state, command, onSave }: { state: DraftSnapshot<unknown>; command: Command; onSave: () => void }) {
+  const { outcome } = state;
+  // Only a draft without problems is sent; the server checks it again.
+  const canSave = state.dirty > 0 && state.problems.length === 0 && !command.disabled && state.busy === null;
+  return (
+    <>
+      <DisabledTip why={command.why} disabled={!canSave}>
+        <Button size="sm" disabled={!canSave} onClick={onSave}>
+          {state.busy === "save" ? "Saving…" : "Save"}
+        </Button>
+      </DisabledTip>
+      {outcome?.kind === "notice" && (
+        <AnswerLine className={cn("text-xs", outcome.notice.tone !== "bad" ? "text-muted-foreground" : TONE_TEXT.bad)}>{outcome.notice.text}</AnswerLine>
+      )}
+      {outcome?.kind === "refused" && <AnswerLine className={cn("text-xs", TONE_TEXT.bad)}>{plainNotice(outcome.error)}</AnswerLine>}
+    </>
   );
 }
 
@@ -78,7 +105,7 @@ function TimeZoneSection() {
   // The draft's life (seed, rebase, dirty count, save, settle) is the session's: a
   // poll that brings the same zone back leaves what is being typed alone.
   const { state, session } = useFormDraft(hostTimeZoneFields, read, command, refresh);
-  const { draft, outcome } = state;
+  const { draft } = state;
 
   const pick = draft?.typed.trim() ?? "";
   const pickKnown = isKnownTimeZone(pick);
@@ -86,8 +113,6 @@ function TimeZoneSection() {
   // The session compares zones by identity, not spelling (`timeZoneChangedCount`),
   // so a zone another browser saved under an alias is not a change still to save.
   const changed = state.dirty > 0;
-  // Only a zone this browser's Intl accepts is sent (`timeZoneProblems`); the server checks it again.
-  const canSave = changed && state.problems.length === 0 && !command.disabled && state.busy === null;
 
   return (
     <FormSection
@@ -146,15 +171,7 @@ function TimeZoneSection() {
                   </datalist>
                 </>
               )}
-              <DisabledTip why={command.why} disabled={!canSave}>
-                <Button size="sm" disabled={!canSave} onClick={() => void session.save()}>
-                  {state.busy === "save" ? "Saving…" : "Save"}
-                </Button>
-              </DisabledTip>
-              {outcome?.kind === "notice" && (
-                <AnswerLine className={cn("text-xs", outcome.notice.tone !== "bad" ? "text-muted-foreground" : TONE_TEXT.bad)}>{outcome.notice.text}</AnswerLine>
-              )}
-              {outcome?.kind === "refused" && <AnswerLine className={cn("text-xs", TONE_TEXT.bad)}>{plainNotice(outcome.error)}</AnswerLine>}
+              <SaveControl state={state} command={command} onSave={() => void session.save()} />
             </div>
             {/* The model's problems, in its words; held back while the field is empty, which Save already refuses. */}
             {pick !== "" && state.problems.length > 0 && <p id={problemId} className={cn("text-xs", TONE_TEXT.warn)}>{state.problems.join(" ")}</p>}
@@ -168,5 +185,113 @@ function TimeZoneSection() {
         )}
       </div>
     </FormSection>
+  );
+}
+
+function LoopMemorySection() {
+  const { read, refresh } = useHostSettings();
+  const command = useCommand(PATH);
+  const sizesId = useId();
+  const highProblemId = useId();
+  const swapProblemId = useId();
+  const { state, session } = useFormDraft(loopMemoryFields, read, command, refresh);
+  const { draft } = state;
+  const problems = draft === null ? null : loopMemoryFieldProblems(draft);
+
+  return (
+    <FormSection
+      id="loop-memory"
+      title="Loop memory"
+      blurb="The memory all loops of this machine may use together."
+      icon={MemoryStick}
+      help="One limit for all the loops, not one for each. It keeps memory free for everything else on this machine."
+    >
+      <div className="space-y-3">
+        <LocalOnlyNote route={PATH} />
+        {read.state === "error" && read.data === null ? (
+          <p className={cn("text-xs", TONE_TEXT.bad)}>{read.message}</p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-end gap-2">
+              {/* Until the read answers the mode is unknown: "Default" here would claim a setting nobody read. */}
+              {draft === null ? (
+                <Loading label="Loading the loop memory limit…">
+                  <Skeleton className="h-8 w-72 max-w-full" />
+                </Loading>
+              ) : (
+                <Select
+                  value={draft.mode}
+                  disabled={command.disabled}
+                  onValueChange={(next) => session.edit({ ...draft, mode: next as LoopMemoryForm["mode"] })}
+                >
+                  <DisabledTip why={command.why} disabled={command.disabled} className="max-w-full">
+                    <SelectTrigger size="sm" className="w-72 max-w-full" aria-label="Loop memory limit">
+                      <SelectValue />
+                    </SelectTrigger>
+                  </DisabledTip>
+                  <SelectContent>
+                    <SelectItem value="default">{`Default (${DEFAULT_LOOP_MEMORY.high} memory, ${DEFAULT_LOOP_MEMORY.swap} swap)`}</SelectItem>
+                    <SelectItem value="off">Off (no limit)</SelectItem>
+                    <SelectItem value="custom">Custom</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
+              {draft?.mode === "custom" && (
+                <>
+                  <SizeField label="Memory" value={draft.high} describedBy={problems?.high ? `${highProblemId} ${sizesId}` : sizesId} invalid={Boolean(problems?.high)} disabled={command.disabled} onChange={(high) => session.edit({ ...draft, high })} />
+                  <SizeField label="Swap" value={draft.swap} describedBy={problems?.swap ? `${swapProblemId} ${sizesId}` : sizesId} invalid={Boolean(problems?.swap)} disabled={command.disabled} onChange={(swap) => session.edit({ ...draft, swap })} />
+                </>
+              )}
+              <SaveControl state={state} command={command} onSave={() => void session.save()} />
+            </div>
+            {/* Under the row, not in the fields: a line below one input would push it out of line with the rest. */}
+            {problems?.high && <p id={highProblemId} className={cn("text-xs", TONE_TEXT.warn)}>{problems.high}</p>}
+            {problems?.swap && <p id={swapProblemId} className={cn("text-xs", TONE_TEXT.warn)}>{problems.swap}</p>}
+            {draft?.mode === "custom" && (
+              <p id={sizesId} className="text-xs text-muted-foreground">
+                A size is a percentage of this machine's, like <code>50%</code>, or gigabytes, like <code>12G</code>.
+              </p>
+            )}
+          </>
+        )}
+        <p className="text-xs text-muted-foreground">
+          Past the limit, the loops slow down. A change applies when a loop next starts; running loops share whatever limit was set last.
+        </p>
+      </div>
+    </FormSection>
+  );
+}
+
+/** One size of a custom limit: its visible label and the field. */
+function SizeField({
+  label,
+  value,
+  invalid,
+  describedBy,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  invalid: boolean;
+  /** The ids of the line that says what a size may be and, when there is one, of this field's problem. */
+  describedBy: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id} className="text-xs">{label}</Label>
+      <Input
+        id={id}
+        className="h-8 w-24"
+        value={value}
+        aria-invalid={invalid}
+        aria-describedby={describedBy}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </div>
   );
 }
