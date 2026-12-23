@@ -469,7 +469,7 @@ export interface CiHealthStore {
 
 /** One pull request's entry in `medicWaits`. */
 export interface MedicWait {
-  /** The head its comments were read at. */
+  /** The head its comments were read at; empty while no read of them has succeeded. */
   head: string;
   /** The newest wait marker found then: a `Wait` of `pr-medic/waiting.ts`, which this module may not import. */
   wait: { mark: string; loop: string; head: string; on: number; atMs: number } | null;

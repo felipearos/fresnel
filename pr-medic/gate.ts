@@ -24,7 +24,12 @@
  *   `<loop>-wip` on it;
  * - the medic's pushes since the operator's last one are below
  *   `prMedic.maxPushes`: commits carrying a `Pr-Medic: <loop>` trailer, counted
- *   back from the head to the newest commit without one.
+ *   back from the head to the newest commit without one;
+ * - it does not wait on another pull request: `waits-on-pr` with a marker for
+ *   this head (`waiting.ts`) keeps every medic off it until the one it names has
+ *   closed or its own head moves. An unread marker counts as a wait. Once the
+ *   wait is over the push cap does not hold it back, so that an iteration can
+ *   end it `blocked`; without that, nobody would. The claim takes the label off.
  *
  * The oldest such PR is claimed by adding this loop's `-wip` label to it,
  * under a machine-wide lock and after re-reading its labels and head right
@@ -48,7 +53,11 @@
  * Bounded the doctor's way: every `gh` call is charged to this loop's ledger in
  * the ci-health store (`ci-doctor/gh-budget.ts`, twelve an hour), the PR list
  * is one cached read on a ten-minute cadence, and a throttled or unreadable
- * read starts no iteration.
+ * read starts no iteration. What a waiting pull request waits for is remembered
+ * in the store, shared by the host's medics; it is read from GitHub only right
+ * after a list read, and only with a call to spare beyond one adoption and the
+ * hour's remaining list reads (`spareRead`), which is about one read an hour. A
+ * read that fails or cannot be paid for leaves the pull request waiting.
  *
  * The wait is the gate runner's (`loop/gate-runner.ts`, #315/#321): it owns
  * the waiting line, the control and supervisor checks, the secret re-read
@@ -73,14 +82,14 @@ import { PR_MEDIC_DEFAULTS, loadProjectConfig, type ProjectConfig } from "../loo
 import { judgeChecks, parseCheck, relevantChecks, type Check } from "../ci/check-reading";
 import type { CancelProbe } from "../ci/ci-cancelled";
 import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
-import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL } from "../frontier/pull-requests";
+import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL } from "../frontier/pull-requests";
 import { roleDescriptor } from "../roles/roles";
 import { retryDepsFrom } from "../ci-doctor/retry-wiring";
 import { jittered, throttleWaitSeconds } from "../ci-doctor/wait-policy";
 import { ghRunner, type Gh, type Ran } from "../ci-doctor/gh";
-import { affordable, due, ledgerAt, ledgerOf, spend, type Cadence } from "../ci-doctor/gh-budget";
+import { affordable, due, ledgerAt, ledgerOf, remaining, spend, type Cadence } from "../ci-doctor/gh-budget";
 import { headRetried, retryHead, type HeadRetryResult, type HeadTarget } from "../ci-doctor/retry";
-import { readStore, storePathFromGit, withStore, type GhLedger } from "../ci-doctor/store";
+import { readStore, storePathFromGit, withStore, type CiHealthStore, type GhLedger, type MedicWait } from "../ci-doctor/store";
 import { spawnSweep } from "../claims/merge-handoff";
 import { leaseBlocksClaim, leasePathFromGit, leaseStatus, readLeaseStore } from "../claims/claim-lease";
 import type { UnattendedLoop } from "../loop/loop-state";
@@ -102,6 +111,7 @@ import {
   type Unattended,
 } from "./adoption";
 import { knownDepsFrom, readKnownRed, type KnownVerdict, type PrHead } from "./known-red";
+import { newestWait, waitOn } from "./waiting";
 
 /**
  * The one standing read, `gh pr list` with everything the decision needs.
@@ -124,6 +134,18 @@ export const PR_LIST_LIMIT = 40;
 
 /** The most `gh` calls one claim makes: the re-read, the write, the read-back, a take-back. */
 export const CLAIM_CALLS = 4;
+
+/**
+ * May a wait be read now? Only while the hour still pays, after this call, for
+ * one adoption and every list read left in it: a wait learnt late costs an
+ * hour, and a list or a claim not made costs every other pull request.
+ */
+export function spareRead(ledger: GhLedger, nowMs: number): boolean {
+  const hourLeftMs = Date.parse(ledger.hourStart) + 3_600_000 - nowMs;
+  // The list was just read, and one due as the hour ends is the next hour's.
+  const lists = Math.max(0, Math.ceil(hourLeftMs / (OPERATOR_PRS.everySeconds * 1000)) - 1);
+  return remaining(ledger, nowMs) - 1 >= CLAIM_CALLS + 1 + lists;
+}
 
 export const PR_FIELDS = "number,isDraft,headRefName,headRefOid,mergeStateStatus,labels,statusCheckRollup,commits";
 
@@ -330,8 +352,35 @@ export type Assessment =
       /** A resumed adoption whose owner is back: hand it back, push nothing. */
       handback: boolean;
     }
-  /** `operator` says whether the PR was the operator's at all, for the idle line. */
-  | { kind: "skip"; pr: number; why: string; operator: boolean };
+  /**
+   * `operator` says whether the PR was the operator's at all, for the idle
+   * line; `waits`, that only its wait on another pull request keeps it back.
+   */
+  | { kind: "skip"; pr: number; why: string; operator: boolean; waits?: true };
+
+/** What is known of a pull request labelled `waits-on-pr`. */
+export type WaitState =
+  /** The pull request it waits for is open. */
+  | { kind: "standing"; on: number }
+  /** Not known to be over; `on` is null while its marker is unread. */
+  | { kind: "unread"; on: number | null }
+  /** `mark` is the newest marker, null for none: the claim checks that it still is. */
+  | { kind: "ended"; mark: string | null };
+
+/**
+ * A labelled pull request's wait, from memory and the list alone. The list wins
+ * over a remembered `closed`: a pull request it shows was reopened. One it does
+ * not show may be past the list's limit, so its absence ends nothing.
+ */
+export function waitState(pr: OperatorPr, known: MedicWait | undefined, open: ReadonlySet<number>): WaitState | undefined {
+  const labels = labelsOf(pr);
+  if (!labels.includes(WAITS_ON_PR_LABEL)) return undefined;
+  if (known === undefined || known.head !== pr.headRefOid) return { kind: "unread", on: null };
+  const on = waitOn(labels, known.wait, pr.headRefOid);
+  if (on !== null && open.has(on)) return { kind: "standing", on };
+  if (on !== null && known.closed !== true) return { kind: "unread", on };
+  return { kind: "ended", mark: known.wait?.mark ?? null };
+}
 
 /**
  * One PR against the rules, in the ticket's order of exclusions. Pure.
@@ -358,6 +407,9 @@ export type Assessment =
  * `checks` is GitHub's word unless the caller passes a settled reading
  * (`settledChecks`). A cancelled build nothing replaces is ailing like a red:
  * no result is coming unless somebody acts.
+ *
+ * `waiting` is the PR's wait on another one (`waitState`), absent for none. It
+ * never keeps this loop from a claim it already holds.
  */
 export function assess(
   pr: OperatorPr,
@@ -365,6 +417,7 @@ export function assess(
   nowMs: number,
   unattended: Unattended | null = null,
   checks: ChecksRead = checksOf(pr, rules.requiredChecks),
+  waiting?: WaitState,
 ): Assessment {
   const owner = agentOwner(pr.headRefName, rules.loops);
   // Only the operator's own branch counts in the idle line: a loop's draft is
@@ -411,6 +464,10 @@ export function assess(
 
   const orphaned = owner === null ? undefined : rescue ? "rescue" as const : unattended?.get(owner);
   if (owner !== null && orphaned === undefined) return skip(`${pr.headRefName} is the ${owner} loop's branch`);
+  if (waiting !== undefined && waiting.kind !== "ended") {
+    const why = waiting.on === null ? "waits on another pull request, which could not be read yet" : `waits on #${waiting.on}`;
+    return { kind: "skip", pr: pr.number, why, operator, waits: true };
+  }
   // Any green rescue is work, a medic's push on it or not: the sweep enqueues a
   // green head by itself and asks only once the queue would not keep it.
   if (!ailing && (!rescue || pending.length > 0)) return skip(pending.length > 0 ? `${pending.join(", ")} still running` : "green");
@@ -419,7 +476,8 @@ export function assess(
   if (age === null) return skip("its head commit's time could not be read");
   if (age < rules.quietMinutes) return skip(`pushed ${age}m ago (quiet for ${rules.quietMinutes}m)`);
   const pushes = medicPushes(pr);
-  if (pushes >= rules.maxPushes) return skip(`${pushes} medic pushes since the operator's last (cap ${rules.maxPushes})`);
+  // Not after a wait: it was put down unfinished, and only an iteration can end it `blocked`.
+  if (pushes >= rules.maxPushes && waiting === undefined) return skip(`${pushes} medic pushes since the operator's last (cap ${rules.maxPushes})`);
   if (orphaned !== undefined) return kase(`adopted from ${owner}; ${ailing ? reasonOf(red, dirty, cancelled) : "dequeued"}`, orphaned);
   return kase(reasonOf(red, dirty, cancelled));
 }
@@ -485,6 +543,11 @@ const throttledRan = (ran: Ran): boolean => !ran.ok && classifyRateLimit(ran.std
  * before the label, so a refused lease writes no label; a label that does not
  * stick gives the lease back. The adoption comment follows a claim that held,
  * once per head: a failed comment leaves the claim standing.
+ *
+ * `waited` is the marker of the wait the poll found ended, absent when its list
+ * showed none. The list can be older than another medic's `case.ts wait`, so a
+ * live `waits-on-pr` with any other marker is a wait this poll knows nothing
+ * of, and the claim gives up.
  */
 export async function claimPr(
   gh: Gh,
@@ -494,6 +557,7 @@ export async function claimPr(
   withLock: <T>(critical: () => Promise<T>) => Promise<T>,
   adopt?: ClaimAdoption,
   cancelledOn?: readonly string[],
+  waited?: { mark: string | null },
 ): Promise<ClaimOutcome> {
   const n = String(pr.number);
   const label = `${loop}-wip`;
@@ -508,7 +572,7 @@ export async function claimPr(
   return withLock(async () => {
     const fields = [
       "state,isDraft,headRefOid,labels",
-      ...(adopt === undefined ? [] : ["comments"]),
+      ...(adopt === undefined && waited === undefined ? [] : ["comments"]),
       ...(cancelledOn === undefined ? [] : ["statusCheckRollup"]),
     ];
     const before = await gh(["pr", "view", n, "--json", fields.join(",")]);
@@ -533,12 +597,16 @@ export async function claimPr(
     const held = others(liveLabels);
     if (held.length > 0) return { outcome: "lost", why: `claimed by ${held.join(", ")} first` };
     if (adopt?.requires !== undefined && !liveLabels.includes(adopt.requires)) return { outcome: "lost", why: `${adopt.requires} came off it` };
+    const waits = liveLabels.includes(WAITS_ON_PR_LABEL);
+    if (waits && (waited === undefined || !Array.isArray(live.comments) || (newestWait(live.comments)?.mark ?? null) !== waited.mark)) {
+      return { outcome: "lost", why: "it was put down to wait since the list was read" };
+    }
     if (adopt !== undefined) {
       const took = adopt.take();
       if (!took.ok) return { outcome: "lost", why: took.why };
     }
     if (!liveLabels.includes(label)) {
-      const wrote = await gh(["pr", "edit", n, "--add-label", label]);
+      const wrote = await gh(["pr", "edit", n, "--add-label", label, ...(waits ? ["--remove-label", WAITS_ON_PR_LABEL] : [])]);
       if (!wrote.ok) {
         adopt?.release();
         return unread(wrote, `adding ${label}`);
@@ -551,7 +619,9 @@ export async function claimPr(
     if (raced.length > 0) {
       // Best effort: a take-back that fails leaves both labels, and `assess`'s
       // roster-order tie-break then gives the PR to exactly one of them.
-      await gh(["pr", "edit", n, "--remove-label", label]);
+      // `waits-on-pr` goes back on: were both medics to back off without it, a
+      // pull request at the push cap would never be offered again.
+      await gh(["pr", "edit", n, "--remove-label", label, ...(waits ? ["--add-label", WAITS_ON_PR_LABEL] : [])]);
       adopt?.release();
       return { outcome: "lost", why: `raced ${raced.join(", ")} for it` };
     }
@@ -651,6 +721,12 @@ export function idleWhy(assessed: readonly Assessment[], notes: readonly string[
   return `no red operator PR to take — ${shown.join("; ")}`;
 }
 
+/** A stored wait a poll can use. The store may be hand-edited, and a bad entry is only one more read. */
+const usableWait = (entry: MedicWait | null | undefined): entry is MedicWait =>
+  typeof entry?.head === "string" &&
+  (entry.wait === null ||
+    (typeof entry.wait?.mark === "string" && typeof entry.wait.head === "string" && Number.isSafeInteger(entry.wait.on)));
+
 /**
  * Read, decide, settle a red that may be a cancelled build, retry a known-only
  * red, claim the first case left.
@@ -697,9 +773,30 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
   let held = readStore(deps.storePath).medicAdoptions?.[rules.loop] ?? null;
   let record: { pr: number; head: string; issue: number } | null | undefined;
 
+  // Read before the list, so an entry the list contradicts is out of date and
+  // not one that `case.ts wait` wrote after it. `waits` is this poll's copy: an
+  // entry is replaced, never edited, so a changed one is a different object.
+  const storedWaits: Record<string, MedicWait> = readStore(deps.storePath).medicWaits ?? {};
+  const waits = new Map(Object.entries(storedWaits).filter(([, entry]) => usableWait(entry)));
+
+  /** Write back the waits this poll changed, but for one somebody else has read or put down anew since. */
+  const storeWaits = (open: CiHealthStore): void => {
+    const changed = [...new Set([...Object.keys(storedWaits), ...waits.keys()])].filter((key) => waits.get(key) !== storedWaits[key]);
+    if (changed.length === 0) return;
+    const merged = { ...open.medicWaits };
+    for (const key of changed) {
+      const [current, before, mine] = [merged[key], storedWaits[key], waits.get(key)];
+      if (current?.head !== before?.head || current?.wait?.mark !== before?.wait?.mark) continue;
+      if (mine === undefined) delete merged[key];
+      else merged[key] = mine;
+    }
+    open.medicWaits = merged;
+  };
+
   const finish = async (verdict: Verdict): Promise<Polled> => {
     await withStore(deps.storePath, (open) => {
       open.gh = { ...open.gh, [rules.loop]: ledger };
+      storeWaits(open);
       if (record !== undefined) {
         const rest = { ...open.medicAdoptions };
         delete rest[rules.loop];
@@ -726,10 +823,12 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
   // `cold` for the doctor's reason: the cadence mark is in the store and the
   // answer in this process, so a restarted gate would otherwise hold neither.
   const listed = await ask(["pr", "list", "--state", "open", "--limit", String(PR_LIST_LIMIT), "--json", PR_FIELDS], OPERATOR_PRS, cached.prs === null);
+  let relisted = false;
   if (listed !== null) {
     const prs = parsed<OperatorPr[]>(listed);
     if (Array.isArray(prs)) {
       next.prs = prs;
+      relisted = true;
       delete next.failed;
     } else {
       next.failed = unreadOf("GitHub", listed.ok ? "the answer was not a list" : listed.stderr || listed.stdout);
@@ -750,7 +849,18 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
       unattended = null;
     }
   }
-  const assessed = next.prs.map((pr) => assess(pr, rules, now, unattended));
+  const prs = next.prs;
+  const open = new Set(prs.map((pr) => pr.number));
+  if (relisted) {
+    const labelled = new Set(prs.filter((pr) => labelsOf(pr).includes(WAITS_ON_PR_LABEL)).map((pr) => String(pr.number)));
+    for (const [key, { closed, ...entry }] of waits) {
+      if (!labelled.has(key)) waits.delete(key);
+      // Reopened: forgotten, or it would count as closed again once the list is too long to show it.
+      else if (closed === true && entry.wait !== null && open.has(entry.wait.on)) waits.set(key, entry);
+    }
+  }
+  const waitOf = (pr: OperatorPr): WaitState | undefined => waitState(pr, waits.get(String(pr.number)), open);
+  const judge = (pr: OperatorPr, checks?: ChecksRead): Assessment => assess(pr, rules, now, unattended, checks, waitOf(pr));
   const notes: string[] = [];
 
   const identity = deps.adoption?.identity ?? null;
@@ -842,6 +952,58 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
     }
   }
 
+  /**
+   * Learn what the waiting pull requests wait for, as far as the hour allows.
+   * The one read longest ago goes first, and a failed read counts as one, so a
+   * pull request that can never be read does not keep the others waiting.
+   */
+  const readWaits = async (): Promise<void> => {
+    const askedAt = (pr: OperatorPr): number => waits.get(String(pr.number))?.asked ?? 0;
+    const waiting = prs
+      .filter((pr) => {
+        const judged = judge(pr);
+        return judged.kind === "skip" && judged.waits === true && waitOf(pr)?.kind === "unread";
+      })
+      .sort((a, b) => askedAt(a) - askedAt(b) || a.number - b.number);
+    /** Each pull request waited for that was read this poll, and whether it is closed. */
+    const read = new Map<number, boolean>();
+    for (const pr of waiting) {
+      const key = String(pr.number);
+      let state = waitOf(pr);
+      if (state?.kind === "unread" && state.on === null) {
+        if (!spareRead(ledger, now)) continue;
+        const ran = await ask(["pr", "view", key, "--json", "headRefOid,comments"]);
+        const live = ran === null ? null : parsed<{ headRefOid?: unknown; comments?: unknown }>(ran);
+        // Kept under the head it was read at: when that is not the listed one, it decides nothing yet.
+        if (typeof live?.headRefOid === "string" && Array.isArray(live.comments)) {
+          waits.set(key, { head: live.headRefOid, wait: newestWait(live.comments), asked: now });
+        } else {
+          // No head is "", so an entry that only says when it was asked is never taken for a reading.
+          waits.set(key, { ...(waits.get(key) ?? { head: "", wait: null }), asked: now });
+        }
+        if (rateLimited) return;
+        state = waitOf(pr);
+      }
+      if (state?.kind !== "unread" || state.on === null) continue;
+      if (!read.has(state.on)) {
+        // Not the end of the round: a later one may wait on a pull request already read.
+        if (!spareRead(ledger, now)) continue;
+        const ran = await ask(["pr", "view", String(state.on), "--json", "state"]);
+        const live = ran === null ? null : parsed<{ state?: unknown }>(ran);
+        read.set(state.on, live?.state === "CLOSED" || live?.state === "MERGED");
+      }
+      waits.set(key, { ...waits.get(key)!, asked: now, ...(read.get(state.on) === true ? { closed: true } : {}) });
+      if (rateLimited) return;
+    }
+  };
+  // Only beside a fresh list: an old one says neither which heads are current
+  // nor which pull requests are open.
+  if (relisted) await readWaits();
+  if (rateLimited) return finish(throttled());
+
+  const assessed = prs.map((pr) => judge(pr));
+  for (const one of assessed) if (one.kind === "skip" && one.waits === true) notes.push(`#${one.pr} ${one.why}`);
+
   // One orphan per poll, and none while this loop already holds one: the
   // supervisor's heartbeat renews one lease per run. An orphan that cannot be
   // claimed this poll — its owner's lease still blocks, or its red is a known
@@ -891,7 +1053,7 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
    */
   const settle = async (kase: Case): Promise<Assessment> => {
     if (kase.handback || next.known[`${kase.pr.number}@${kase.pr.headRefOid}`]?.kind === "known") return kase;
-    return assess(kase.pr, rules, now, unattended, await settledChecks(kase.pr, rules.requiredChecks, deps.cancelled));
+    return judge(kase.pr, await settledChecks(kase.pr, rules.requiredChecks, deps.cancelled));
   };
 
   // Settled one at a time, as each comes up: a case behind the one handed over
@@ -1026,11 +1188,16 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
         ...(adopting === "rescue" ? { requires: MERGE_RESCUE_LABEL } : {}),
       };
     }
-    const claim = await claimPr(counted, pr, rules.loop, rules.medics, deps.withLock, adopt, kase.cancelled.length > 0 ? rules.requiredChecks : undefined);
+    const over = waitOf(pr);
+    const waited = over?.kind === "ended" ? { mark: over.mark } : undefined;
+    const claim = await claimPr(counted, pr, rules.loop, rules.medics, deps.withLock, adopt, kase.cancelled.length > 0 ? rules.requiredChecks : undefined, waited);
     if (claim.rateLimited === true) {
       rateLimited = true;
       return finish(throttled());
     }
+    // Over with the claim, or found out of date by it. A poll whose list showed
+    // no wait did not go by the entry, which may be the wait it just ran into.
+    if (claim.outcome === "claimed" || (claim.outcome === "lost" && waited !== undefined)) waits.delete(String(pr.number));
     if (claim.outcome === "claimed") {
       if (issue !== null) record = { pr: pr.number, head: pr.headRefOid, issue };
       return finish(work);

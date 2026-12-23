@@ -27,7 +27,7 @@ import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
 import { throttleWaitSeconds } from "../ci-doctor/wait-policy";
 import type { Ran } from "../ci-doctor/gh";
 import { retryHead, retryPath, type HeadRetryResult, type RetryDeps } from "../ci-doctor/retry";
-import { GH_CALLS_PER_HOUR, readStore, withStore } from "../ci-doctor/store";
+import { GH_CALLS_PER_HOUR, readStore, withStore, type MedicWait } from "../ci-doctor/store";
 import {
   claimLease,
   currentLeaseOf,
@@ -65,6 +65,7 @@ import {
   type Rules,
   type Verdict,
 } from "./gate";
+import { newestWait, waitMarker } from "./waiting";
 
 const T0 = Date.parse("2026-10-07T12:00:00.000Z");
 const HEAD = "a".repeat(40);
@@ -127,16 +128,17 @@ function hub(prs: OperatorPr[], over: { fail?: (args: string[]) => Ran | null } 
   const calls: string[] = [];
   const byNumber = new Map(prs.map((one) => [one.number, structuredClone(one)]));
   const comments = new Map<number, { body: string }[]>();
+  const closed = new Map<number, "MERGED" | "CLOSED">();
   const gh = async (args: string[]): Promise<Ran> => {
     await new Promise((done) => setImmediate(done));
     calls.push(args.join(" "));
     const forced = over.fail?.(args);
     if (forced) return forced;
-    if (args[0] === "pr" && args[1] === "list") return ok([...byNumber.values()]);
+    if (args[0] === "pr" && args[1] === "list") return ok([...byNumber.values()].filter((one) => !closed.has(one.number)));
     const one = byNumber.get(Number(args[2]));
     if (one === undefined) return fail("no such PR");
     if (args[1] === "view") {
-      const live = { state: "OPEN", isDraft: one.isDraft, headRefOid: one.headRefOid, labels: one.labels };
+      const live = { state: closed.get(one.number) ?? "OPEN", isDraft: one.isDraft, headRefOid: one.headRefOid, labels: one.labels };
       return ok({
         ...live,
         ...(args[4]?.includes("comments") ? { comments: comments.get(one.number) ?? [] } : {}),
@@ -148,9 +150,13 @@ function hub(prs: OperatorPr[], over: { fail?: (args: string[]) => Ran | null } 
       return ok({});
     }
     if (args[1] === "edit") {
-      const [flag, label] = [args[3], args[4]!];
-      const names = (one.labels ?? []).map((l) => l.name).filter((name) => name !== label);
-      one.labels = (flag === "--add-label" ? [...names, label] : names).map((name) => ({ name }));
+      let names = (one.labels ?? []).map((l) => l.name);
+      for (let index = 3; index < args.length; index += 2) {
+        const [flag, label] = [args[index], args[index + 1]!];
+        names = names.filter((name) => name !== label);
+        if (flag === "--add-label") names.push(label);
+      }
+      one.labels = names.map((name) => ({ name }));
       return ok({});
     }
     return fail(`unexpected ${args.join(" ")}`);
@@ -162,6 +168,11 @@ function hub(prs: OperatorPr[], over: { fail?: (args: string[]) => Ran | null } 
     comments: (n: number) => comments.get(n) ?? [],
     /** The PR as the next list will read it. */
     listed: (n: number) => structuredClone(byNumber.get(n)!),
+    close: (n: number, state: "MERGED" | "CLOSED" = "MERGED") => closed.set(n, state),
+    reopen: (n: number) => closed.delete(n),
+    /** Change a PR behind the gate's back, as a push or a label by hand does. */
+    change: (n: number, over: Partial<OperatorPr>) => Object.assign(byNumber.get(n)!, over),
+    say: (n: number, body: string) => comments.set(n, [...(comments.get(n) ?? []), { body }]),
   };
 }
 
@@ -963,6 +974,362 @@ describe("poll — adopting an unattended loop's PR (#425)", () => {
     expect(leases().leases).toEqual({});
     expect(github.comments(3001)).toEqual([]);
     expect(readStore(deps.storePath).medicAdoptions).toBeUndefined();
+  });
+});
+
+describe("a PR that waits on another one (waits-on-pr)", () => {
+  const WAITS = "waits-on-pr";
+  const NEXT = "b".repeat(40);
+  const TEN = 600_000;
+  const CAPPED = [operator, medic(1), medic(2), { ...medic(3), oid: HEAD }];
+  const mark = (on: number, at = 1, head = HEAD): string => waitMarker("medi", head, on, at);
+  /** What `case.ts wait` keeps in the store. */
+  const entry = (on: number, at = 1, over: Partial<MedicWait> = {}): MedicWait => ({ head: HEAD, wait: newestWait([{ body: mark(on, at) }]), ...over });
+  const waiting = (number: number, over: Partial<OperatorPr> = {}): OperatorPr => pr({ number, labels: [{ name: WAITS }], ...over });
+  const green = (number: number): OperatorPr => pr({ number, statusCheckRollup: GREEN });
+  const remember = (store: string, entries: Record<string, MedicWait>) =>
+    withStore(join(store, "ci-health.json"), (open) => {
+      open.medicWaits = { ...open.medicWaits, ...entries };
+    });
+  const kept = (store: string) => readStore(join(store, "ci-health.json")).medicWaits;
+  /** The reads a wait costs: every view but a claim's. */
+  const reads = (calls: string[]): string[] => calls.filter((call) => /^pr view \d+ --json (headRefOid,comments|state)$/.test(call));
+  const edits = (calls: string[]): string[] => calls.filter((call) => call.startsWith("pr edit"));
+  /** Leaves `count` calls spent in the hour that began `agoMs` before T0, with no list read yet. */
+  const spent = (store: string, count: number, agoMs = 0) =>
+    withStore(join(store, "ci-health.json"), (open) => {
+      open.gh = { medi: { hourStart: new Date(T0 - agoMs).toISOString(), count, at: {} } };
+    });
+
+  /** #10 waits on #20 with its marker on GitHub, and #20 is open and green. */
+  function onTwenty(over: Partial<OperatorPr> = {}, ...others: OperatorPr[]) {
+    const github = hub([waiting(10, over), green(20), ...others]);
+    github.say(10, mark(20));
+    return github;
+  }
+
+  it.each([["another one", 30], ["the one waited for", 20]])("leaves it and takes %s", async (_, other) => {
+    const store = scratch();
+    const github = hub([waiting(10), pr({ number: other }), ...(other === 20 ? [] : [green(20)])]);
+    github.say(10, mark(20));
+    await remember(store, { 10: entry(20) });
+    const { verdict } = await poll(wire(github.gh, { store }), noCache());
+    expect(verdict).toMatchObject({ work: true, pr: other });
+    expect(github.labels(10)).toEqual([WAITS]);
+    expect(reads(github.calls)).toEqual([]);
+  });
+
+  it("offers it to no medic while it stands, with or without the memory", async () => {
+    for (const loop of ["medi", "mede"]) {
+      for (const known of [true, false]) {
+        const store = scratch();
+        const github = onTwenty({ commits: CAPPED });
+        if (known) await remember(store, { 10: entry(20) });
+        const { verdict } = await poll(wire(github.gh, { store, rules: { ...RULES, loop } }), noCache());
+        expect(verdict.work).toBe(false);
+        expect(verdict.why).toContain("#10 waits on #20");
+        expect(edits(github.calls)).toEqual([]);
+        expect(reads(github.calls)).toEqual(known ? [] : ["pr view 10 --json headRefOid,comments"]);
+      }
+    }
+  });
+
+  it("resumes its own claim whatever the label says, and reads nothing for it", async () => {
+    const github = onTwenty({ labels: [{ name: WAITS }, { name: "medi-wip" }] });
+    expect((await poll(wire(github.gh), noCache())).verdict).toMatchObject({ work: true, pr: 10, resumed: true });
+    expect(github.calls).toHaveLength(1);
+  });
+
+  describe.each([["below the push cap", {}], ["at the push cap", { commits: CAPPED }]])("offers it again %s", (_, over) => {
+    async function offered(github: ReturnType<typeof hub>, store: string, dryRun = false) {
+      const { verdict } = await poll(wire(github.gh, { store, dryRun }), noCache());
+      expect(verdict).toMatchObject({ work: true, pr: 10 });
+      if (dryRun) return expect(edits(github.calls)).toEqual([]);
+      expect(edits(github.calls)).toEqual(["pr edit 10 --add-label medi-wip --remove-label waits-on-pr"]);
+      expect(github.labels(10)).toEqual(["medi-wip"]);
+      expect(kept(store) ?? {}).toEqual({});
+    }
+
+    it.each(["MERGED", "CLOSED"] as const)("once the other one is %s", async (state) => {
+      for (const dryRun of [true, false]) {
+        const store = scratch();
+        const github = onTwenty(over);
+        github.close(20, state);
+        await remember(store, { 10: entry(20) });
+        await offered(github, store, dryRun);
+        expect(reads(github.calls)).toEqual(["pr view 20 --json state"]);
+      }
+    });
+
+    it("after a push", async () => {
+      const store = scratch();
+      const commits = (over as Partial<OperatorPr>).commits ?? [operator];
+      const github = onTwenty({ headRefOid: NEXT, commits: [...commits.slice(0, -1), { ...commits.at(-1)!, oid: NEXT }] });
+      await remember(store, { 10: entry(20) });
+      await offered(github, store);
+      expect(reads(github.calls)).toEqual(["pr view 10 --json headRefOid,comments"]);
+    });
+
+    it("with no readable marker", async () => {
+      const store = scratch();
+      const github = hub([waiting(10, over), green(20)]);
+      github.say(10, "waits for the schema");
+      await offered(github, store);
+    });
+  });
+
+  it("still offers it at the cap when its red is judged again as a cancelled build", async () => {
+    const store = scratch();
+    const github = onTwenty({ commits: CAPPED });
+    github.close(20);
+    await remember(store, { 10: entry(20, 1, { closed: true }) });
+    const cancelled = async () => ({ build: 5953, url: null, replacement: null });
+    const { verdict } = await poll(wire(github.gh, { store, cancelled }), noCache());
+    expect(verdict).toMatchObject({ work: true, pr: 10, reason: "cancelled: build 5953" });
+  });
+
+  it("still keeps the quiet period and pending checks once the wait is over", () => {
+    const over = { kind: "ended" as const, mark: null };
+    const young = new Date(T0 - 60_000).toISOString();
+    const judged = (one: OperatorPr) => assess(one, RULES, T0, null, undefined, over);
+    expect(judged(waiting(10, { statusCheckRollup: PENDING }))).toMatchObject({ kind: "skip", why: "buildkite/loggd still running" });
+    expect(judged(waiting(10, { commits: [{ ...operator, oid: HEAD, committedDate: young }] }))).toMatchObject({ kind: "skip" });
+    expect(judged(waiting(10, { headRefName: "rafa/12-x" }))).toMatchObject({ kind: "skip", why: "rafa/12-x is the rafa loop's branch" });
+    expect(judged(waiting(10, { commits: CAPPED }))).toMatchObject({ kind: "case" });
+  });
+
+  it("goes on waiting when the other one is only missing from the list, or a read fails", async () => {
+    const missing = (args: string[]) => (args[1] === "list" ? ok([waiting(10)]) : null);
+    const answers: [Parameters<typeof hub>[1], string][] = [
+      [{ fail: missing }, "#10 waits on #20"],
+      [{ fail: (args) => missing(args) ?? (args[2] === "20" ? fail("HTTP 502") : null) }, "#10 waits on #20"],
+      [{ fail: (args) => missing(args) ?? (args[2] === "20" ? { ok: true, stdout: "null", stderr: "" } : null) }, "#10 waits on #20"],
+    ];
+    for (const [over, why] of answers) {
+      const store = scratch();
+      const github = hub([waiting(10), green(20)], over);
+      await remember(store, { 10: entry(20) });
+      const { verdict } = await poll(wire(github.gh, { store }), noCache());
+      expect(verdict.work).toBe(false);
+      expect(verdict.why).toContain(why);
+      expect(kept(store)?.["10"]).toEqual(entry(20, 1, { asked: T0 }));
+    }
+    for (const answer of [fail("HTTP 502"), ok({}), ok({ headRefOid: HEAD, comments: null })]) {
+      const store = scratch();
+      const github = hub([waiting(10)], { fail: (args) => (args[1] === "view" ? answer : null) });
+      const { verdict } = await poll(wire(github.gh, { store }), noCache());
+      expect(verdict.why).toContain("#10 waits on another pull request, which could not be read yet");
+      expect(kept(store)?.["10"]).toEqual({ head: "", wait: null, asked: T0 });
+    }
+  });
+
+  it("decides nothing from a marker read at another head than the listed one", async () => {
+    const store = scratch();
+    const github = hub([waiting(10)], { fail: (args) => (args[1] === "view" ? ok({ headRefOid: NEXT, comments: [] }) : null) });
+    const { verdict } = await poll(wire(github.gh, { store }), noCache());
+    expect(verdict.work).toBe(false);
+    expect(verdict.why).toContain("could not be read yet");
+  });
+
+  it("ends the poll on a throttled read, and keeps what it learnt", async () => {
+    const store = scratch();
+    // The hour is nearly over, so both reads are paid for.
+    await spent(store, 0, 3_599_000);
+    const github = hub([waiting(10), pr({ number: 30 })], { fail: (args) => (args[2] === "20" ? fail("API rate limit exceeded for user") : null) });
+    github.say(10, mark(20));
+    const { verdict } = await poll(wire(github.gh, { store }), noCache());
+    expect(verdict).toMatchObject({ work: false, rateLimited: true });
+    expect(kept(store)?.["10"]).toMatchObject({ head: HEAD, wait: { on: 20 }, asked: T0 });
+    expect(edits(github.calls)).toEqual([]);
+  });
+
+  it("reads nothing on a poll that answers from its cached list, or whose list read failed", async () => {
+    const store = scratch();
+    await spent(store, 9);
+    const github = onTwenty();
+    const first = await poll(wire(github.gh, { store }), noCache());
+    expect(reads(github.calls)).toEqual([]);
+    await spent(store, 0);
+    await withStore(join(store, "ci-health.json"), (open) => {
+      open.gh!.medi!.at = { "operator-prs": new Date(T0).toISOString() };
+    });
+    github.calls.length = 0;
+    expect((await poll(wire(github.gh, { store }), first.cached)).verdict.why).toContain("could not be read yet");
+    expect(github.calls).toEqual([]);
+
+    const broken = hub([waiting(10)], { fail: (args) => (args[1] === "list" ? fail("HTTP 502") : null) });
+    await poll(wire(broken.gh, { now: () => T0 + TEN }), first.cached);
+    expect(reads(broken.calls)).toEqual([]);
+  });
+
+  // The list read is one more than `count`; the read itself and one adoption
+  // are six, and the lists still due in the hour are the rest.
+  it.each([
+    ["a new hour, five lists to come", 0, 0, true],
+    ["a new hour, one call short", 1, 0, false],
+    ["a list due exactly as the hour ends is the next hour's", 5, 3_000_000, true],
+    ["ten minutes left, one call short", 6, 3_000_000, false],
+    ["a second more, and that list is this hour's", 5, 2_999_000, false],
+    ["a second more, with a call for it", 4, 2_999_000, true],
+  ])("pays for a read only beside one adoption and the hour's lists: %s", async (_, count, agoMs, read) => {
+    const store = scratch();
+    await spent(store, count, agoMs);
+    const github = onTwenty();
+    await poll(wire(github.gh, { store }), noCache());
+    expect(reads(github.calls)).toHaveLength(read ? 1 : 0);
+  });
+
+  it("remembers across a restart what it read, an ended wait included", async () => {
+    const store = scratch();
+    // Pending: nothing claims it, so what was learnt has to last.
+    const github = onTwenty({ statusCheckRollup: PENDING });
+    await poll(wire(github.gh, { store }), noCache());
+    expect(reads(github.calls)).toHaveLength(1);
+    await spent(store, 0);
+    await poll(wire(github.gh, { store }), noCache());
+    expect(reads(github.calls)).toHaveLength(1);
+
+    github.close(20);
+    for (let restart = 0; restart < 2; restart++) {
+      await spent(store, 0);
+      await poll(wire(github.gh, { store }), noCache());
+      expect(reads(github.calls)).toHaveLength(2);
+    }
+    expect(kept(store)?.["10"]).toMatchObject({ closed: true });
+
+    // Reopened: it stands again, and is not taken for closed once the list is too long to show it.
+    github.reopen(20);
+    expect((await poll(wire(github.gh, { store }), noCache())).verdict.why).toContain("#10 waits on #20");
+    expect(kept(store)?.["10"]).not.toHaveProperty("closed");
+  });
+
+  it("forgets a wait once a fresh list shows the pull request without the label, or not at all", async () => {
+    const store = scratch();
+    await remember(store, { 10: entry(20), 11: entry(20), 12: entry(20) });
+    const github = hub([waiting(10), green(11), green(20)]);
+    await poll(wire(github.gh, { store }), noCache());
+    expect(kept(store)).toEqual({ 10: entry(20) });
+  });
+
+  it("keeps a wait somebody else stored while it polled", async () => {
+    const store = scratch();
+    await remember(store, { 10: entry(20) });
+    const github = hub([green(10), green(11), green(20)], {
+      fail: (args) => {
+        if (args[1] !== "list") return null;
+        const path = join(store, "ci-health.json");
+        const open = readStore(path);
+        writeFileSync(path, JSON.stringify({ ...open, medicWaits: { 10: entry(30, 2), 11: entry(20) } }));
+        return null;
+      },
+    });
+    await poll(wire(github.gh, { store }), noCache());
+    expect(kept(store)).toEqual({ 10: entry(30, 2), 11: entry(20) });
+  });
+
+  it("does not throw on a store entry it cannot use, and reads the marker again", async () => {
+    const store = scratch();
+    await remember(store, { 10: { head: HEAD } as unknown as MedicWait, 11: null as unknown as MedicWait });
+    const github = onTwenty();
+    expect((await poll(wire(github.gh, { store }), noCache())).verdict.why).toContain("#10 waits on #20");
+    expect(reads(github.calls)).toHaveLength(1);
+    expect(Object.keys(kept(store)!)).toEqual(["10"]);
+  });
+
+  it("gives up on a list older than the wait, and keeps the wait it ran into", async () => {
+    const store = scratch();
+    const github = onTwenty();
+    await remember(store, { 10: entry(20) });
+    await withStore(join(store, "ci-health.json"), (open) => {
+      open.gh = { medi: { hourStart: new Date(T0).toISOString(), count: 1, at: { "operator-prs": new Date(T0).toISOString() } } };
+    });
+    const { verdict } = await poll(wire(github.gh, { store }), { prs: [pr({ number: 10 }), green(20)], known: {} });
+    expect(verdict.work).toBe(false);
+    expect(verdict.why).toContain("#10 it was put down to wait since the list was read");
+    expect(github.calls).toEqual(["pr view 10 --json state,isDraft,headRefOid,labels"]);
+    expect(kept(store)).toEqual({ 10: entry(20) });
+  });
+
+  it("holds a second wait at the same head like the first, and a claim that found the first ended gives up", async () => {
+    const store = scratch();
+    const github = onTwenty({}, green(21));
+    github.close(20);
+    github.say(10, mark(21, 2));
+    await remember(store, { 10: entry(20, 1, { closed: true }) });
+    const { verdict } = await poll(wire(github.gh, { store }), noCache());
+    expect(verdict.work).toBe(false);
+    expect(verdict.why).toContain("it was put down to wait since the list was read");
+    expect(github.calls).toContain("pr view 10 --json state,isDraft,headRefOid,labels,comments");
+    expect(edits(github.calls)).toEqual([]);
+    expect(kept(store)).toEqual({});
+
+    await spent(store, 0);
+    expect((await poll(wire(github.gh, { store }), noCache())).verdict.why).toContain("#10 waits on #21");
+    github.close(21);
+    await spent(store, 0);
+    expect((await poll(wire(github.gh, { store }), noCache())).verdict).toMatchObject({ work: true, pr: 10 });
+  });
+
+  it("puts the label back when it lost the claim to another host's medic", async () => {
+    const store = scratch();
+    const github = hub([waiting(10)], {
+      fail: (args) => {
+        if (args.join(" ") === "pr view 10 --json labels") github.change(10, { labels: [{ name: "mede-wip" }, { name: "medi-wip" }] });
+        return null;
+      },
+    });
+    expect((await poll(wire(github.gh, { store }), noCache())).verdict.why).toContain("raced mede for it");
+    expect(github.labels(10)).toEqual(["mede-wip", WAITS]);
+  });
+
+  it("reads the one asked longest ago first, so one that always fails starves none", async () => {
+    const store = scratch();
+    const github = hub([waiting(10), waiting(11), waiting(12), green(20)], { fail: (args) => (args[2] === "10" ? fail("HTTP 502") : null) });
+    github.say(11, mark(20));
+    github.say(12, mark(20));
+    let now = T0;
+    for (let hour = 0; hour < 4; hour++) {
+      await poll(wire(github.gh, { store, now: () => now }), noCache());
+      now += 3_600_000;
+    }
+    expect(reads(github.calls).map((call) => call.split(" ")[2])).toEqual(["10", "11", "12", "10"]);
+  });
+
+  it("reads one that two of them wait on once", async () => {
+    const store = scratch();
+    await remember(store, { 10: entry(20), 11: entry(20) });
+    const github = hub([waiting(10, { statusCheckRollup: PENDING }), waiting(11, { statusCheckRollup: PENDING }), green(20)]);
+    github.close(20);
+    await poll(wire(github.gh, { store }), noCache());
+    expect(reads(github.calls)).toEqual(["pr view 20 --json state"]);
+    expect(kept(store)).toEqual({ 10: entry(20, 1, { closed: true, asked: T0 }), 11: entry(20, 1, { closed: true, asked: T0 }) });
+  });
+
+  it("is not the poll's one orphan while it waits, and is adopted once it may go on", async () => {
+    const store = scratch();
+    const rescue = [{ name: "merge-handoff" }, { name: "merge-rescue" }];
+    const github = hub([
+      pr({ number: 10, headRefName: "rafa/12-x", labels: [...rescue, { name: WAITS }] }),
+      pr({ number: 11, headRefName: "rafa/13-y", labels: rescue }),
+      green(20),
+    ]);
+    github.say(10, mark(20));
+    await remember(store, { 10: entry(20) });
+    const adoption = () => {
+      const dir = scratch();
+      return { leasePath: join(dir, "ralph-claim-leases.json"), identity: { run: "run-medi", loop: "medi", pid: 424_242 }, worktree: dir, pidAlive: () => false };
+    };
+    expect((await poll(wire(github.gh, { store, adoption: adoption() }), noCache())).verdict).toMatchObject({ work: true, pr: 11 });
+    expect(github.labels(10)).toContain(WAITS);
+
+    github.close(20);
+    github.close(11);
+    await spent(store, 0);
+    await withStore(join(store, "ci-health.json"), (open) => {
+      open.medicAdoptions = {};
+    });
+    expect((await poll(wire(github.gh, { store, adoption: adoption() }), noCache())).verdict).toMatchObject({ work: true, pr: 10 });
+    expect(github.labels(10)).toEqual(["merge-handoff", "merge-rescue", "medi-wip"]);
   });
 });
 
