@@ -102,6 +102,8 @@ async function profile(options: BrowserContextOptions = {}, permission: "granted
 interface WorkerScope {
   /** What a tap did with the windows, in order. */
   went: string[];
+  /** How many alerts the browser has finished showing. */
+  shown: number;
   setTimeout: typeof setTimeout;
   registration: ServiceWorkerRegistration;
   clients: { openWindow: (href: string) => Promise<null> };
@@ -252,6 +254,12 @@ describe.skipIf(CHROMIUM === null)("push alerts", () => {
           scope.went.push(href);
           return null;
         };
+        scope.shown = 0;
+        const show = scope.registration.showNotification.bind(scope.registration);
+        scope.registration.showNotification = async (title, options) => {
+          await show(title, options);
+          scope.shown += 1;
+        };
         // A page on a loaded host may need longer to answer than a tap allows.
         const later = setTimeout;
         scope.setTimeout = ((run: () => void, ms?: number) => later(run, (ms ?? 0) * 40)) as typeof setTimeout;
@@ -265,13 +273,17 @@ describe.skipIf(CHROMIUM === null)("push alerts", () => {
         void devtools.send("ServiceWorker.enable");
       });
       const push = async (data: string): Promise<Shown> => {
+        const finished = () => worker.evaluate(() => (self as unknown as WorkerScope).shown);
+        const before = await finished();
         await devtools.send("ServiceWorker.deliverPushMessage", { origin, registrationId, data });
-        const shown = () =>
-          worker.evaluate(async () =>
-            (await (self as unknown as WorkerScope).registration.getNotifications()).map(({ title, body, tag }) => ({ title, body, tag })),
-          );
-        await expect.poll(async () => (await shown()).length, SOON).toBe(1);
-        return (await shown())[0]!;
+        // Never poll `getNotifications()` for it: Chromium drops an alert that is stored but not
+        // yet on screen when that is read, so a read too early loses the alert for good.
+        await expect.poll(finished, SOON).toBe(before + 1);
+        const shown = await worker.evaluate(async () =>
+          (await (self as unknown as WorkerScope).registration.getNotifications()).map(({ title, body, tag }) => ({ title, body, tag })),
+        );
+        expect(shown).toHaveLength(1);
+        return shown[0]!;
       };
       /** Taps the one alert shown; answers what the worker did with the windows, and leaves nothing on screen. */
       const tap = () =>
