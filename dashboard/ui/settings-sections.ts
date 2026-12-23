@@ -9,7 +9,7 @@
  * scope's first page rather than to a blank one (an old or mistyped link).
  */
 
-export type FactorySectionId = "general" | "accounts" | "automations";
+export type FactorySectionId = "general" | "accounts" | "automations" | "notifications";
 export type ProjectSectionId = "general" | "gates" | "worktrees" | "agents" | "connectors" | "prompts" | "danger";
 
 export interface SettingsSection<Id extends string> {
@@ -23,6 +23,7 @@ export const FACTORY_SECTIONS: readonly SettingsSection<FactorySectionId>[] = [
   { id: "general", title: "General", blurb: "Set once for this machine: every project and every browser on it reads it." },
   { id: "accounts", title: "Claude accounts", blurb: "The Claude logins this machine has. Each project picks from them on its Agents page." },
   { id: "automations", title: "Automations", blurb: "Scheduled loop actions and agent prompts. Each one reaches one project or every one." },
+  { id: "notifications", title: "Notifications", blurb: "Alerts on your phones and desktops when a loop needs you, even while the dashboard is closed." },
 ];
 
 export const PROJECT_SECTIONS: readonly SettingsSection<ProjectSectionId>[] = [

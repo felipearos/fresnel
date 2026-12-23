@@ -12,6 +12,7 @@ import { useState, type CSSProperties } from "react";
 import { Link as RouterLink } from "@tanstack/react-router";
 import {
   ArrowLeft,
+  BellRing,
   Bot,
   CalendarClock,
   Cable,
@@ -49,6 +50,7 @@ const FACTORY_ICONS: Record<FactorySectionId, LucideIcon> = {
   general: SlidersHorizontal,
   accounts: KeyRound,
   automations: CalendarClock,
+  notifications: BellRing,
 };
 
 const PROJECT_ICONS: Record<ProjectSectionId, LucideIcon> = {

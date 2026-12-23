@@ -32,6 +32,7 @@ import {
   projectsHealthRead,
   projectsRead,
   promptsRead,
+  pushRead,
   type ReadTarget,
   sentinelRead,
   reviewerRead,
@@ -86,6 +87,7 @@ function bodyReads(screen: Screen, project: string, remote: boolean): ReadTarget
       if (screen.section === "connectors") return remote ? [] : [connectorsRead(project)];
       return [settingsRead(project), promptsRead(project)];
     case "host-settings": {
+      if (screen.section === "notifications") return [pushRead()];
       if (screen.section !== "automations") return [];
       // Top level and local only, like the route; the remote page draws "local only".
       const target = automationsRead(remote);
