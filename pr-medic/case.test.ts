@@ -34,6 +34,7 @@ import {
   type Ran,
 } from "./case";
 import { assess, settledChecks, type Rules } from "./gate";
+import { waitMarker } from "./waiting";
 
 const LOOP = "medi";
 const HEAD = "a".repeat(40);
@@ -58,6 +59,13 @@ const view = (over: Partial<CaseView> = {}): CaseView => ({
   ...over,
 });
 
+/** The parts of `CaseDeps` only `wait` uses, for the verbs that must not touch them. */
+const unused: Pick<CaseDeps, "withLock" | "nowMs" | "remember"> = {
+  withLock: () => Promise.reject(new Error("only wait takes the lock")),
+  nowMs: () => 0,
+  remember: () => Promise.reject(new Error("only wait remembers")),
+};
+
 const ok = (stdout = ""): Ran => ({ status: 0, stdout, stderr: "" });
 
 /** A fake gh answering `pr view` with `pr`, and recording every other call. */
@@ -77,6 +85,7 @@ function fake(pr: CaseView, answers: Partial<Record<"comment" | "edit", Ran>> = 
       released.push(issue);
       return true;
     },
+    ...unused,
   };
   const writes = () => calls.filter((call) => call[1] !== "view");
   return { deps, calls, writes, released };
@@ -435,6 +444,269 @@ describe("handback — the owner is back", () => {
   });
 });
 
+describe("wait — another open pull request has to close first", () => {
+  const PR = 2197;
+  const ON = 12;
+  const NOW = 1_000;
+  const COMMENT = "waits for #12, which adds the column this one reads";
+  const MARK = waitMarker(LOOP, HEAD, ON, NOW);
+  const THROTTLED: Ran = { status: 1, stdout: "", stderr: "HTTP 403: API rate limit exceeded for user" };
+  const names = (...labels: string[]) => labels.map((name) => ({ name }));
+
+  /** A pull request put down to wait on `on`, at its own current head. */
+  const waiting = (number: number, on: number, over: Partial<CaseView> = {}): CaseView =>
+    view({ number, labels: names("waits-on-pr"), comments: [{ body: waitMarker("mede", HEAD, on, 1) }], ...over });
+
+  type Step = "label" | "comment" | "edit" | "remember" | "lease";
+
+  /**
+   * A GitHub that keeps what is written to it, so a second run reads what the
+   * first one left. `fail` breaks one step once. Every touch is logged in
+   * order, between the lock's two ends.
+   */
+  function world(prs: CaseView[], options: { fail?: Step; answers?: Record<number, Ran> } = {}) {
+    const github = new Map(prs.map((pr) => [pr.number, structuredClone(pr)]));
+    const calls: string[][] = [];
+    const log: string[] = [];
+    const released: number[] = [];
+    const remembered: unknown[] = [];
+    let { fail } = options;
+    const breaks = (step: Step): boolean => {
+      log.push(step);
+      if (fail !== step) return false;
+      fail = undefined;
+      return true;
+    };
+    const deps: CaseDeps = {
+      gh: (args) => {
+        calls.push(args);
+        if (args[0] === "label") return breaks("label") ? { status: 1, stdout: "", stderr: "already exists" } : ok();
+        const number = Number(args[2]);
+        const pr = github.get(number);
+        if (args[1] === "view") {
+          log.push(`view ${number}`);
+          if (options.answers?.[number] !== undefined) return options.answers[number];
+          if (pr === undefined) return { status: 1, stdout: "", stderr: `GraphQL: Could not resolve to a PullRequest with the number of ${number}.` };
+          return ok(JSON.stringify(pr));
+        }
+        if (breaks(args[1] as Step)) return { status: 1, stdout: "", stderr: "HTTP 502" };
+        if (args[1] === "comment") pr!.comments!.push({ body: args[args.indexOf("--body") + 1] });
+        if (args[1] === "edit") {
+          const named = (flag: string) => args.filter((_, index) => args[index - 1] === flag);
+          const kept = (pr!.labels as { name: string }[]).filter(({ name }) => !named("--remove-label").includes(name));
+          pr!.labels = [...kept, ...names(...named("--add-label"))];
+        }
+        return ok();
+      },
+      read: () => COMMENT,
+      releaseLease: (issue) => {
+        if (breaks("lease")) throw new Error("killed before the lease went");
+        released.push(issue);
+        return true;
+      },
+      withLock: async (critical) => {
+        log.push("lock");
+        try {
+          return await critical();
+        } finally {
+          log.push("unlock");
+        }
+      },
+      nowMs: () => NOW,
+      remember: async (pr, waits) => {
+        if (breaks("remember")) throw new Error("the store is locked");
+        remembered.push([pr, waits]);
+      },
+    };
+    const wait = (on = ON) => run(deps, PROJECT, { verb: "wait", pr: PR, loop: LOOP, comment: COMMENT, on });
+    const writes = () => calls.filter((call) => call[1] !== "view");
+    const labels = () => (github.get(PR)!.labels as { name: string }[]).map(({ name }) => name);
+    return { deps, github, calls, log, released, remembered, wait, writes, labels };
+  }
+
+  const held = (over: Partial<CaseView> = {}) => view({ headRefName: "rafa/7-x", labels: names(`${LOOP}-wip`, "merge-handoff", "merge-rescue"), ...over });
+  const blocker = (over: Partial<CaseView> = {}) => view({ number: ON, labels: [], ...over });
+
+  it("comments, swaps the labels in one edit, remembers and releases, all inside the lock", async () => {
+    const gh = world([held(), blocker()]);
+    const verdict = await gh.wait();
+    expect(verdict.exit).toBe(0);
+    expect(verdict.lines.join()).toContain("lease on #7 released");
+    expect(gh.writes()).toEqual([
+      ["label", "create", "waits-on-pr", "--repo", "felipearos/loggd", "--color", expect.any(String), "--description", expect.any(String)],
+      ["pr", "comment", "2197", "--repo", "felipearos/loggd", "--body", `${COMMENT}\n\n${MARK}\n`],
+      ["pr", "edit", "2197", "--repo", "felipearos/loggd", "--add-label", "waits-on-pr", "--remove-label", `${LOOP}-wip`],
+    ]);
+    expect(gh.log).toEqual(["lock", "view 2197", "view 12", "label", "comment", "edit", "remember", "lease", "unlock"]);
+    expect(gh.labels()).toEqual(["merge-handoff", "merge-rescue", "waits-on-pr"]);
+    expect(gh.released).toEqual([7]);
+    expect(gh.remembered).toEqual([[PR, { head: HEAD, wait: { mark: MARK, loop: LOOP, head: HEAD, on: ON, atMs: NOW } }]]);
+  });
+
+  it.each([
+    ["label", 0],
+    ["comment", "throws"],
+    ["edit", "throws"],
+    ["remember", 0],
+    ["lease", "throws"],
+  ] as const)("a run whose %s step failed is finished by a second one, with one comment in total", async (fail, first) => {
+    const gh = world([held(), blocker()], { fail });
+    if (first === "throws") {
+      await expect(gh.wait()).rejects.toThrow();
+      expect(gh.released).toEqual([]);
+      expect(gh.labels().includes(`${LOOP}-wip`)).toBe(fail !== "lease");
+    } else {
+      expect((await gh.wait()).exit).toBe(first);
+    }
+    expect((await gh.wait()).exit).toBe(0);
+    expect(gh.github.get(PR)!.comments).toHaveLength(1);
+    expect(gh.labels()).toEqual(["merge-handoff", "merge-rescue", "waits-on-pr"]);
+    expect(gh.released.at(-1)).toBe(7);
+  });
+
+  it("finishes a wait whose edit dropped the claim and nothing else, but not one a medic has taken since", async () => {
+    const lost = (...labels: string[]) => world([held({ labels: names("merge-rescue", ...labels), comments: [{ body: MARK }] }), blocker()]);
+    const gh = lost();
+    expect((await gh.wait()).exit).toBe(0);
+    expect(gh.labels()).toEqual(["merge-rescue", "waits-on-pr"]);
+    expect(gh.github.get(PR)!.comments).toHaveLength(1);
+    expect(gh.released).toEqual([7]);
+    for (const label of [`${LOOP}-blocked`, `${LOOP}-done`]) expect((await lost(label).wait()).exit).toBe(REFUSED_EXIT);
+  });
+
+  it("keeps the claim and the lease when a write is throttled", async () => {
+    const gh = world([held(), blocker()]);
+    const throttled: CaseDeps = { ...gh.deps, gh: (args) => (args[1] === "edit" ? THROTTLED : gh.deps.gh(args)) };
+    expect((await run(throttled, PROJECT, { verb: "wait", pr: PR, loop: LOOP, comment: COMMENT, on: ON })).exit).toBe(RATE_LIMITED_EXIT);
+    expect(gh.labels()).toContain(`${LOOP}-wip`);
+    expect(gh.released).toEqual([]);
+    expect(gh.remembered).toEqual([]);
+  });
+
+  it("only releases the lease once the labels are swapped, whatever became of the other pull request", async () => {
+    const down = held({ labels: names("merge-rescue", "waits-on-pr"), comments: [{ body: MARK }] });
+    for (const on of [ON, 99, PR]) {
+      const gh = world([down, blocker({ state: "MERGED" })]);
+      expect((await gh.wait(on)).exit).toBe(0);
+      expect(gh.log).toEqual(["lock", "view 2197", "lease", "unlock"]);
+      expect(gh.released).toEqual([7]);
+    }
+  });
+
+  it("does not take another medic's wait, or one on an older head, for its own", async () => {
+    for (const mark of [waitMarker("mede", HEAD, ON, 1), waitMarker(LOOP, "b".repeat(40), ON, 1)]) {
+      const down = world([held({ labels: names("waits-on-pr"), comments: [{ body: mark }] }), blocker()]);
+      expect((await down.wait()).exit).toBe(REFUSED_EXIT);
+      expect(down.released).toEqual([]);
+      const claimed = world([held({ comments: [{ body: mark }] }), blocker()]);
+      expect((await claimed.wait()).exit).toBe(0);
+      expect(claimed.github.get(PR)!.comments).toHaveLength(2);
+    }
+  });
+
+  it("says it again when it now waits on another pull request", async () => {
+    const gh = world([held({ labels: names(`${LOOP}-wip`, "waits-on-pr"), comments: [{ body: waitMarker(LOOP, HEAD, 13, 1) }] }), blocker()]);
+    expect((await gh.wait()).exit).toBe(0);
+    expect(gh.github.get(PR)!.comments!.at(-1)!.body).toContain(MARK);
+  });
+
+  it("ignores a marker another login wrote", async () => {
+    const forged = [{ body: MARK, viewerDidAuthor: false }];
+    const own = world([held({ comments: forged }), blocker()]);
+    expect((await own.wait()).exit).toBe(0);
+    expect(own.github.get(PR)!.comments).toHaveLength(2);
+    const circle = world([held(), waiting(ON, PR, { comments: [{ body: waitMarker("mede", HEAD, PR, 1), viewerDidAuthor: false }] })]);
+    expect((await circle.wait()).exit).toBe(0);
+  });
+
+  // #12 → #21 → #22 → … : each waits on the next, the last on nothing.
+  const chain = (waits: number): CaseView[] => {
+    const numbers = [ON, ...Array.from({ length: waits }, (_, index) => 21 + index)];
+    return numbers.map((number, index) => (index < waits ? waiting(number, numbers[index + 1]!) : view({ number, labels: [] })));
+  };
+
+  const REFUSALS: [name: string, prs: CaseView[], on: number, why: string, answers?: Record<number, Ran>][] = [
+    ["a closed pull request", [held({ state: "CLOSED" }), blocker()], ON, "it is closed"],
+    ["a draft", [held({ isDraft: true }), blocker()], ON, "draft"],
+    ["no claim of this loop's", [held({ labels: names("mede-wip") }), blocker()], ON, `no ${LOOP}-wip`],
+    ["itself", [held()], PR, "wait on itself"],
+    ["a number that is no pull request", [held()], ON, "#12 is not a pull request"],
+    ["a merged pull request", [held(), blocker({ state: "MERGED" })], ON, "#12 is merged"],
+    ["a direct circle", [held(), waiting(ON, PR)], ON, "#12 already waits on #2197"],
+    ["a circle through others", [held(), waiting(ON, 21), waiting(21, 22), waiting(22, PR)], ON, "#22 already waits on #2197"],
+    ["a chain with an unreadable link", [held(), waiting(ON, 21)], ON, "#21, which could not be read", { 21: { status: 1, stdout: "", stderr: "HTTP 502" } }],
+    ["a chain whose link answers nonsense", [held(), waiting(ON, 21)], ON, "#21, which could not be read", { 21: ok("<html>") }],
+    ["a chain of six waits", [held(), ...chain(6)], ON, "more than 5 waits"],
+    ["a circle among the others", [held(), waiting(ON, 21), waiting(21, ON)], ON, "more than 5 waits"],
+  ];
+  it.each(REFUSALS)("refuses %s, and writes nothing", async (_, prs, on, why, answers) => {
+    const gh = world(prs, { answers });
+    const verdict = await gh.wait(on);
+    expect(verdict.exit).toBe(REFUSED_EXIT);
+    expect(verdict.lines.join("\n")).toContain(why);
+    expect(gh.writes()).toEqual([]);
+    expect(gh.released).toEqual([]);
+    expect(gh.remembered).toEqual([]);
+  });
+
+  it.each([
+    ["a chain of five waits that ends elsewhere", chain(5)],
+    ["a wait back here that ended with a push", [waiting(ON, PR, { headRefOid: "b".repeat(40) })]],
+    ["a label with no marker", [waiting(ON, PR, { comments: [] })]],
+    ["a marker with no label", [waiting(ON, PR, { labels: [] })]],
+    ["a wait whose pull request closed", [waiting(ON, 21), waiting(21, PR, { state: "MERGED" })]],
+    ["five standing waits and a sixth that ended", [...chain(6).slice(0, -1), view({ number: 26, state: "CLOSED" })]],
+  ] as [string, CaseView[]][])("accepts %s", async (_, others) => {
+    const gh = world([held(), ...others]);
+    expect((await gh.wait()).exit).toBe(0);
+    expect(gh.labels()).toContain("waits-on-pr");
+  });
+
+  it("is 75 on any throttled read, and fails when the other pull request cannot be read", async () => {
+    for (const number of [PR, ON, 21]) {
+      const gh = world([held(), waiting(ON, 21)], { answers: { [number]: THROTTLED } });
+      expect((await gh.wait()).exit).toBe(RATE_LIMITED_EXIT);
+      expect(gh.writes()).toEqual([]);
+    }
+    const gh = world([held()], { answers: { [ON]: { status: 1, stdout: "", stderr: "HTTP 502" } } });
+    await expect(gh.wait()).rejects.toThrow(/reading #12 failed/);
+    expect(gh.writes()).toEqual([]);
+    expect(gh.log.at(-1)).toBe("unlock");
+  });
+
+  it("is over once any other verb ends the case, in the edit that drops -wip", async () => {
+    for (const verb of ["done", "blocked", "handoff", "drop", "handback"] as const) {
+      const gh = fake(view({ headRefName: "rafa/7-x", labels: names(`${LOOP}-wip`, "waits-on-pr") }));
+      expect((await run(gh.deps, PROJECT, { verb, pr: PR, loop: LOOP, comment: "blocked: x" })).exit).toBe(0);
+      const edits = gh.writes().filter((call) => call[1] === "edit");
+      expect(edits).toHaveLength(1);
+      expect(edits[0]!.join(" ")).toContain(`--remove-label ${LOOP}-wip --remove-label waits-on-pr`);
+    }
+  });
+
+  it("shows in status for the head it was made on, with or without the label", () => {
+    const comments = [{ body: MARK }];
+    for (const labels of [[], names("waits-on-pr")]) {
+      const r = reading(view({ comments, labels }), PROJECT, LOOP);
+      expect(r.waited).toBe(ON);
+      expect(statusLines(r)).toContain("  waited:  #12 — this head was put down until it closed");
+    }
+    const moved = reading(view({ comments, headRefOid: "b".repeat(40) }), PROJECT, LOOP);
+    expect(moved.waited).toBeNull();
+    expect(statusLines(moved).join("\n")).not.toContain("waited");
+  });
+
+  it("takes --on, and only for this verb", () => {
+    expect(parseArgs(["wait", "7", "--on", "12", "--comment-file", "c"])).toEqual({ verb: "wait", pr: 7, commentFile: "c", json: false, on: 12 });
+    expect(parseArgs(["wait", "--on", "12", "--comment-file", "c", "7"])).toMatchObject({ pr: 7, on: 12 });
+    for (const bad of [["--comment-file", "c"], ["--on", "12"], ["--on", "0", "--comment-file", "c"], ["--on", "x", "--comment-file", "c"], ["--on", "--comment-file", "c"]]) {
+      expect(parseArgs(["wait", "7", ...bad])).toBeNull();
+    }
+    for (const verb of ["done", "blocked", "handoff"]) expect(parseArgs([verb, "7", "--comment-file", "c", "--on", "12"])).toBeNull();
+    for (const verb of ["status", "drop", "handback"]) expect(parseArgs([verb, "7", "--on", "12"])).toBeNull();
+  });
+});
+
 describe("the edges", () => {
   it("refuses a loop that is not a medic before asking GitHub anything", async () => {
     const gh = fake(view());
@@ -445,7 +717,7 @@ describe("the edges", () => {
 
   it("reports a throttled GitHub as 75, and a write it throttled too", async () => {
     const throttled: Ran = { status: 1, stdout: "", stderr: "HTTP 403: API rate limit exceeded for user" };
-    const readOnly: CaseDeps = { gh: () => throttled, read: () => "", releaseLease: () => false };
+    const readOnly: CaseDeps = { gh: () => throttled, read: () => "", releaseLease: () => false, ...unused };
     expect((await run(readOnly, PROJECT, { verb: "status", pr: 2197, loop: LOOP })).exit).toBe(RATE_LIMITED_EXIT);
     const gh = fake(view(), { edit: throttled });
     expect((await run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment: "green" })).exit).toBe(RATE_LIMITED_EXIT);
@@ -456,6 +728,7 @@ describe("the edges", () => {
       gh: () => ({ status: 1, stdout: "", stderr: "no such pull request" }),
       read: () => "",
       releaseLease: () => false,
+      ...unused,
     };
     await expect(run(broken, PROJECT, { verb: "status", pr: 2197, loop: LOOP })).rejects.toThrow(/no such pull request/);
   });
@@ -513,6 +786,14 @@ describe("the command", () => {
     expect(await main(["done", "2197", "--comment-file", "c.md"], env, root, deps)).toBe(0);
     expect(gh.calls[0]).toEqual(["pr", "view", "2197", "--repo", "felipearos/loggd", "--json", expect.any(String)]);
     expect(gh.writes()).toHaveLength(2);
+  });
+
+  it("passes --on to wait", async () => {
+    const root = project();
+    const gh = fake(view());
+    const deps: CaseDeps = { ...gh.deps, read: () => "waits", withLock: (critical) => critical() };
+    expect(await main(["wait", "2197", "--on", "2197", "--comment-file", "c.md"], { RALPH_PROJECT: root, RALPH_LOOP_NAME: LOOP }, root, deps)).toBe(REFUSED_EXIT);
+    expect(gh.writes()).toEqual([]);
   });
 
   it("refuses an empty comment file and bad usage as 64", async () => {

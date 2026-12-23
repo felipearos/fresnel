@@ -36,6 +36,8 @@ import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+import type { Wait } from "../pr-medic/waiting";
+
 export const CI_HEALTH_VERSION = 1 as const;
 
 /**
@@ -455,6 +457,28 @@ export interface CiHealthStore {
    * Optional, and absent from `emptyStore`, for `gh`'s reason above.
    */
   medicAdoptions?: Record<string, { pr: number; head: string; issue: number }>;
+  /**
+   * What was last read of the pull requests a pr-medic put down to wait on
+   * another one (`pr-medic/waiting.ts`), keyed by pull request number.
+   *
+   * Cache, so not in the claims file: the label and the marker comment on
+   * GitHub are the record, and a lost entry costs one more read.
+   *
+   * Optional, and absent from `emptyStore`, for `gh`'s reason above.
+   */
+  medicWaits?: Record<string, MedicWait>;
+}
+
+/** One pull request's entry in `medicWaits`. */
+export interface MedicWait {
+  /** The head its comments were read at; empty while no read of them has succeeded. */
+  head: string;
+  /** The newest wait marker found then. */
+  wait: Wait | null;
+  /** A read said the pull request it waits for is closed. */
+  closed?: boolean;
+  /** When GitHub was last read for it, in ms. */
+  asked?: number;
 }
 
 /** `mainReds×3 + dequeues×2 + redBuilds` — what a case has cost in 72 hours. */

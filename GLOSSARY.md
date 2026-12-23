@@ -47,3 +47,9 @@ _Avoid_: release, park
 A pr-medic taking a handed-off pull request that the merge queue gave back,
 labelled `merge-rescue`, while the loop that opened it works on another ticket.
 _Avoid_: takeover
+
+**Put down**:
+A pr-medic letting go of a pull request that only waits on another open one,
+labelled `waits-on-pr`, so it can take another case. A medic picks it up again
+once the other closes.
+_Avoid_: park, which is a ticket's
