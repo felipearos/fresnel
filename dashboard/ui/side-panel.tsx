@@ -41,6 +41,8 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { ActorChip } from "./actor-line";
+import type { ActorLoop } from "./blocked-model";
 import { issueRef, trackerKind } from "./issue-link";
 import { Loading } from "./loading";
 import type { AddressTab } from "./panel-address";
@@ -196,6 +198,8 @@ export function ProjectSidePanel(props: {
    * and link would be the last project's.
    */
   tracker: TrackerState;
+  /** The project's roster, which decides who acts next on a ticket; null until it is read. */
+  loops: readonly ActorLoop[] | null;
   repoUrl: string | null;
   state: PanelState;
   setState: (next: (state: PanelState) => PanelState) => void;
@@ -205,18 +209,30 @@ export function ProjectSidePanel(props: {
 }
 
 /** What the frontier read knows: the open tickets, and whether its PRs name them. */
-function useKnown(frontier: Read<FrontierRead | null>, tracker: TrackerState): { data: FrontierRead | null; linked: boolean; tickets: TicketRow[] | null } {
+function useKnown(
+  frontier: Read<FrontierRead | null>,
+  tracker: TrackerState,
+  loops: readonly ActorLoop[] | null,
+): { data: FrontierRead | null; linked: boolean; tickets: TicketRow[] | null } {
   const data = frontier.state === "loading" ? null : frontier.data;
   // A PR names the GitHub issues it closes; only on a GitHub-tracked project are those the panel's tickets.
   // Until this project's read has named its tracker, the global one may be another project's.
   const linked = tracker === "known" && trackerKind() === "github";
-  const tickets = useMemo(() => (data?.view ? ticketRows(data.view, linked ? data.prs : null) : null), [data, linked]);
+  const tickets = useMemo(
+    () =>
+      data?.view
+        ? // Without the roster a medic at work reads as absent, so the PRs decide nothing until it is in.
+          ticketRows(data.view, linked && loops !== null ? data.prs : null, loops ?? [], Date.parse(data.readAt))
+        : null,
+    [data, linked, loops],
+  );
   return { data, linked, tickets };
 }
 
 export function SidePanel({
   project,
   tracker,
+  loops,
   repoUrl,
   frontier,
   state,
@@ -224,12 +240,13 @@ export function SidePanel({
 }: {
   project: string;
   tracker: TrackerState;
+  loops: readonly ActorLoop[] | null;
   repoUrl: string | null;
   frontier: Read<FrontierRead | null>;
   state: PanelState;
   setState: (next: (state: PanelState) => PanelState) => void;
 }) {
-  const { data, linked, tickets } = useKnown(frontier, tracker);
+  const { data, linked, tickets } = useKnown(frontier, tracker, loops);
   const pulls = data?.pulls ?? null;
   const open = useCallback((tab: PanelTab) => setState((current) => openTab(current, tab)), [setState]);
   const tab = state.active === null ? null : (state.tabs[state.active] ?? null);
@@ -412,6 +429,7 @@ export function PanelSheet({
 }: {
   project: string;
   tracker: TrackerState;
+  loops: readonly ActorLoop[] | null;
   repoUrl: string | null;
   /** What to show; null closes the sheet. */
   tab: AddressTab | null;
@@ -449,18 +467,20 @@ export function PanelSheet({
 function SheetDetail({
   project,
   tracker,
+  loops,
   repoUrl,
   tab,
   open,
 }: {
   project: string;
   tracker: TrackerState;
+  loops: readonly ActorLoop[] | null;
   repoUrl: string | null;
   tab: AddressTab;
   open: (tab: AddressTab) => void;
 }) {
   const { read } = useFrontier(project);
-  const { data, linked, tickets } = useKnown(read, tracker);
+  const { data, linked, tickets } = useKnown(read, tracker, loops);
   const openDetail = useCallback((next: PanelTab) => "number" in next && open(next), [open]);
   return (
     <>
@@ -779,13 +799,27 @@ export function GroupHeader({ icon, label, count }: { icon: ReactNode; label: st
   );
 }
 
-export function Row({ glyph, onClick, line1, line2 }: { glyph: ReactNode; onClick: () => void; line1: ReactNode; line2: ReactNode }) {
+/** `line3` wraps where the other two are cut: it is for a reason that must be readable whole. */
+export function Row({
+  glyph,
+  onClick,
+  line1,
+  line2,
+  line3,
+}: {
+  glyph: ReactNode;
+  onClick: () => void;
+  line1: ReactNode;
+  line2: ReactNode;
+  line3?: ReactNode;
+}) {
   return (
     <button type="button" onClick={onClick} className="flex w-full gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
       <span className="flex w-4 shrink-0 justify-center pt-0.5">{glyph}</span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">{line1}</span>
         <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">{line2}</span>
+        {line3 != null && <span className="mt-0.5 block text-[11px] leading-4 [overflow-wrap:anywhere] text-muted-foreground">{line3}</span>}
       </span>
     </button>
   );
@@ -832,13 +866,18 @@ function TicketList({ rows, problem, open }: { rows: TicketRow[] | null; problem
                   }
                   line2={
                     <>
-                      {row.loop ? (
-                        <span className="inline-flex items-center gap-1 font-mono">
-                          <Bot className="size-3" aria-hidden />
-                          {row.loop}
-                        </span>
+                      {row.act && <ActorChip actor={row.act} />}
+                      {row.loop && row.loop !== row.act?.name ? (
+                        <>
+                          {row.act && <Sep />}
+                          <span className="inline-flex items-center gap-1 font-mono">
+                            <Bot className="size-3" aria-hidden />
+                            {row.loop}
+                          </span>
+                        </>
                       ) : (
-                        <span className="truncate">{ticketNote(row) ?? "Unclaimed"}</span>
+                        // The actor's reason, below, says what the note would.
+                        row.act === null && <span className="truncate">{ticketNote(row) ?? "Unclaimed"}</span>
                       )}
                       {row.pull && (
                         <>
@@ -856,6 +895,7 @@ function TicketList({ rows, problem, open }: { rows: TicketRow[] | null; problem
                       )}
                     </>
                   }
+                  line3={row.act?.line}
                 />
               ))}
             </section>

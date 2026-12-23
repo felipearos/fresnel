@@ -283,7 +283,7 @@ describe("ticket asks on a parked ticket", () => {
         "park ran out",
         [
           [2, "park ran out: #700 to land never held"],
-          [3, "park ran out: #700 to land never held"],
+          [3, "park ran out: #700 to land never held · escalated"],
           [4, "park ran out: label needs-design removed never held"],
         ],
       ],

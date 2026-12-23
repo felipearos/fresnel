@@ -18,7 +18,7 @@ import type {
 import { type NextActor, parkText, type TicketActor, yours } from "./blocked-model";
 import { matchesQuery } from "./pager-model";
 
-export type BacklogLoop = Pick<DashboardLoop, "loop" | "supervisor" | "claims" | "issue" | "phase" | "lastEvent">;
+export type BacklogLoop = Pick<DashboardLoop, "loop" | "role" | "supervisor" | "claims" | "issue" | "phase" | "lastEvent">;
 
 /** A span as an operator reads it: the two largest units, never seconds past a minute. */
 export function duration(ms: number): string {

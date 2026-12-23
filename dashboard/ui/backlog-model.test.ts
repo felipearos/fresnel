@@ -94,6 +94,7 @@ const claim = (issue: number, loop: string, claimedAt: string | null): ClaimView
 });
 
 const loop = (patch: Partial<BacklogLoop> & { loop: string }): BacklogLoop => ({
+  role: "coder",
   supervisor: "alive",
   claims: [],
   issue: null,

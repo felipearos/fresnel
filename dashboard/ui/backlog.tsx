@@ -27,7 +27,19 @@ import type {
   StuckReason,
   TreeState,
 } from "../contracts";
-import { noStuckGroups, parkLive, parkText, stuckGroups, stuckReasonsByNumber, stuckWord } from "./blocked-model";
+import { ActorLine } from "./actor-line";
+import {
+  noStuckGroups,
+  parkLive,
+  parkText,
+  personEnds,
+  stuckGroups,
+  stuckReasonsByNumber,
+  stuckWord,
+  type NextActor,
+  type TicketActor,
+  ticketActors,
+} from "./blocked-model";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -36,7 +48,7 @@ import { cn } from "@/lib/utils";
 import { ForeignBlockers } from "./foreign-blockers";
 import { CutText, IssueLink, PullLink } from "./label";
 import { SkeletonRows, SkeletonStats } from "./loading";
-import { issueHref, issueRef } from "./issue-link";
+import { issueHref, issueRef, trackerKind } from "./issue-link";
 import { isPlainClick } from "./in-app-link";
 import { PanelLink } from "./panel-link";
 import { Tip } from "./tip";
@@ -56,7 +68,6 @@ import {
   rootIndexOf,
   STANDALONE_PER_PAGE,
   standaloneRoots,
-  forPerson,
   forYouRows,
   inFlightTip,
   runningTickets,
@@ -100,12 +111,13 @@ function RowTitle({ title, className, children = title }: { title: string; class
  * to act on; any other block keeps the loop's label in the warning colour.
  * A park outranks the kind, as it does in `stuckWord`: a live one reads muted
  * like the doctor's flake, because a probe watches it and nobody here has to
- * act yet; a spent one is a person's again and reads in the warning colour.
+ * act yet; a spent one, and one only a person can end (`personEnds`), is a
+ * person's and reads in the warning colour.
  * Hovering shows the reason the loop wrote.
  */
 const stuckTint = (reason: StuckReason | undefined, nowMs: number): string =>
   reason?.park
-    ? parkLive(reason.park, nowMs)
+    ? parkLive(reason.park, nowMs) && !personEnds(reason.park)
       ? "border-border bg-muted/40 text-muted-foreground"
       : "border-status-warn/30 bg-status-warn/10 text-status-warn"
     : reason?.kind === "migration"
@@ -126,6 +138,8 @@ interface BacklogClock {
   running: Set<number>;
   /** Each ticket's PR standing; null when it could not be read, which draws no PR state at all. */
   prs: Map<number, PullStatusView> | null;
+  /** Who acts next on each open ticket (#942). */
+  actors: ReadonlyMap<number, TicketActor>;
   /** The anchor a count has just jumped to; the Section with that id opens. */
   jump?: string | null;
   /** The tickets and specs the tree draws a row for, open groups only. */
@@ -135,7 +149,55 @@ interface BacklogClock {
   /** Each Blocked row's blockers in another repository, for the tree rows the frontier sends without them. */
   foreign?: Map<number, FrontierForeignBlocker[]>;
 }
-const Clock = createContext<BacklogClock>({ nowMs: 0, loops: [], inFlight: new Map(), running: new Set(), prs: null });
+const Clock = createContext<BacklogClock>({
+  nowMs: 0,
+  loops: [],
+  inFlight: new Map(),
+  running: new Set(),
+  prs: null,
+  actors: new Map(),
+});
+
+/**
+ * A line under a row's first one, starting where the title does: past the
+ * state mark, when the row has one, and the number, which is monospace and so
+ * as wide as its characters. A phone's title has its own full-width line, and
+ * there this one starts at the edge with it.
+ */
+function UnderTitle({ issue, mark = false, className, children }: { issue: number; mark?: boolean; className?: string; children: React.ReactNode }) {
+  return (
+    <span className={cn("flex gap-2", className)}>
+      {mark && <span className="w-3 shrink-0 max-md:hidden" aria-hidden />}
+      <span className="shrink-0 font-mono text-xs max-md:hidden" style={{ width: `${issueRef(issue).length}ch` }} aria-hidden />
+      <span className="min-w-0 flex-1">{children}</span>
+    </span>
+  );
+}
+
+/**
+ * Who acts next on a ticket, or null when its row needs no line. `named` is
+ * what the row already says of its claim: a loop simply working its ticket is
+ * in it, and a second line would only repeat that. A loop that is not running
+ * is always said, since the claim alone reads as work in hand.
+ */
+function useActor(issue: number, named: readonly (string | null)[] = []): NextActor | null {
+  const { actors } = useContext(Clock);
+  const actor = actors.get(issue)?.actor ?? null;
+  if (actor === null) return null;
+  const said = named.some((text) => text === actor.name || text === `${actor.name}-wip` || text === `assigned to ${actor.name}`);
+  return actor.because === "claim" && actor.running !== false && said ? null : actor;
+}
+
+/** `useActor`'s answer on its own line under the row, whole. */
+function RowActor({ issue, named, className }: { issue: number; named?: readonly (string | null)[]; className?: string }) {
+  const actor = useActor(issue, named);
+  if (actor === null) return null;
+  return (
+    <UnderTitle issue={issue} className={className}>
+      <ActorLine actor={actor} full />
+    </UnderTitle>
+  );
+}
 
 /**
  * A PR's standing in the colours a reader already knows from GitHub and CI:
@@ -241,18 +303,6 @@ function DroppedChip({ references }: { references: FrontierDroppedReference[] })
     <Tip content={droppedTip(references)}>
       <span className="shrink-0 rounded border border-status-warn/40 bg-status-warn/10 px-1 font-mono text-[10px] whitespace-nowrap text-status-warn">
         {droppedWord(references)}
-      </span>
-    </Tip>
-  );
-}
-
-/** A For you row that is there because its block reason says a person must act. */
-function StuckForYouChip({ reason }: { reason: StuckReason }) {
-  const { nowMs } = useContext(Clock);
-  return (
-    <Tip content={stuckTip(reason, nowMs)}>
-      <span className="shrink-0 rounded border border-status-warn/40 bg-status-warn/10 px-1 font-mono text-[10px] whitespace-nowrap text-status-warn">
-        stuck · needs you
       </span>
     </Tip>
   );
@@ -379,7 +429,7 @@ const relative = (iso: string, nowMs: number): string => {
 /* ------------------------------------------------------------------ ready */
 
 function Ready({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }) {
-  const { nowMs } = useContext(Clock);
+  const { nowMs, actors } = useContext(Clock);
   const reasons = stuckReasonsByNumber(view);
   const human = humanByNumber(view);
   const dropped = droppedByNumber(view);
@@ -410,24 +460,29 @@ function Ready({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }
             </p>
           )}
           {group.tickets.map((ticket) => (
-            <p key={ticket.number} className={cn("flex items-baseline gap-2 text-sm", PHONE_ROW, group.spec && "pl-4")}>
-              <span className="font-mono text-xs text-status-good">
-                <IssueLink repoUrl={repoUrl} issue={ticket.number} />
-              </span>
-              <RowTitle title={ticket.title} />
-              {ticket.frees > 0 && (
-                <span className="text-xs whitespace-nowrap text-muted-foreground">frees {ticket.frees}</span>
-              )}
-              {ticket.stuck && (
-                <Tip content={stuckTip(reasons.get(ticket.number), nowMs)}>
-                  <Badge variant="outline" className={stuckTint(reasons.get(ticket.number), nowMs)}>
-                    {stuckWord(ticket.stuck, reasons.get(ticket.number), nowMs)}
-                  </Badge>
-                </Tip>
-              )}
-              {human.has(ticket.number) && <HumanChip reason={human.get(ticket.number)!} />}
-              {dropped.has(ticket.number) && <DroppedChip references={dropped.get(ticket.number)!} />}
-            </p>
+            <div key={ticket.number} className={cn(group.spec && "pl-4")}>
+              <p className={cn("flex items-baseline gap-2 text-sm", PHONE_ROW)}>
+                <span className="font-mono text-xs text-status-good">
+                  <IssueLink repoUrl={repoUrl} issue={ticket.number} />
+                </span>
+                <RowTitle title={ticket.title} />
+                {ticket.frees > 0 && (
+                  <span className="text-xs whitespace-nowrap text-muted-foreground">frees {ticket.frees}</span>
+                )}
+                {ticket.stuck && (
+                  <Tip content={stuckTip(reasons.get(ticket.number), nowMs)}>
+                    <Badge variant="outline" className={stuckTint(reasons.get(ticket.number), nowMs)}>
+                      {stuckWord(ticket.stuck, reasons.get(ticket.number), nowMs)}
+                    </Badge>
+                  </Tip>
+                )}
+                {human.has(ticket.number) && actors.get(ticket.number)?.actor?.because !== "human" && (
+                  <HumanChip reason={human.get(ticket.number)!} />
+                )}
+                {dropped.has(ticket.number) && <DroppedChip references={dropped.get(ticket.number)!} />}
+              </p>
+              <RowActor issue={ticket.number} />
+            </div>
           ))}
         </li>
       ))}
@@ -436,6 +491,61 @@ function Ready({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }
 }
 
 /* -------------------------------------------------------------- in flight */
+
+/** One claimed ticket, and who acts next under it when the loop and claim columns do not say. */
+function InFlightRow({
+  ticket,
+  repoUrl,
+  dropped,
+}: {
+  ticket: FrontierView["inFlight"][number];
+  repoUrl: string | null;
+  dropped: FrontierDroppedReference[] | undefined;
+}) {
+  const actor = useActor(ticket.number, [ticket.loop, ticket.claim]);
+  return (
+    <>
+      <TableRow
+        className={cn(
+          "max-md:flex max-md:flex-wrap max-md:items-baseline max-md:gap-x-3 max-md:px-4 max-md:py-2",
+          // The two rows are one ticket: no line between them, and no hover on half of it.
+          actor !== null && "border-b-0 hover:bg-transparent max-md:pb-0",
+        )}
+      >
+        <TableCell className="font-mono text-xs max-md:p-0">
+          <span className="inline-flex items-center gap-1.5">
+            <InFlightMark ticket={ticket.number} />
+            <IssueLink repoUrl={repoUrl} issue={ticket.number} />
+          </span>
+        </TableCell>
+        <TableCell className="max-md:p-0">{ticket.loop ?? <span className="text-muted-foreground">—</span>}</TableCell>
+        <TableCell className="text-xs whitespace-nowrap text-muted-foreground max-md:p-0">
+          {ticket.claim}
+          {!ticket.queued && " · off queue"}
+        </TableCell>
+        <TableCell className="max-md:p-0">
+          <TicketPull ticket={ticket.number} repoUrl={repoUrl} />
+        </TableCell>
+        {/* No boxes of their own on a phone, so the chip joins the first line and the title fills its own. */}
+        <TableCell className="max-w-0 max-md:contents" title={ticket.title}>
+          <span className="flex items-baseline gap-2 max-md:contents">
+            <RowTitle title={ticket.title} />
+            {dropped !== undefined && <DroppedChip references={dropped} />}
+          </span>
+        </TableCell>
+      </TableRow>
+      {actor !== null && (
+        // Across the columns, not in the title's: beside four fixed columns that one can be a few characters wide.
+        <TableRow className="hover:bg-transparent max-md:block max-md:px-4 max-md:pb-2">
+          <TableCell className="p-0 max-md:hidden" />
+          <TableCell colSpan={4} className="pt-0 whitespace-normal max-md:block max-md:p-0">
+            <ActorLine actor={actor} full />
+          </TableCell>
+        </TableRow>
+      )}
+    </>
+  );
+}
 
 function InFlight({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }) {
   const dropped = droppedByNumber(view);
@@ -461,32 +571,7 @@ function InFlight({ view, repoUrl }: { view: FrontierView; repoUrl: string | nul
       </TableHeader>
       <TableBody className="max-md:block">
         {view.inFlight.map((ticket) => (
-          <TableRow
-            key={ticket.number}
-            className="max-md:flex max-md:flex-wrap max-md:items-baseline max-md:gap-x-3 max-md:px-4 max-md:py-2"
-          >
-            <TableCell className="font-mono text-xs max-md:p-0">
-              <span className="inline-flex items-center gap-1.5">
-                <InFlightMark ticket={ticket.number} />
-                <IssueLink repoUrl={repoUrl} issue={ticket.number} />
-              </span>
-            </TableCell>
-            <TableCell className="max-md:p-0">{ticket.loop ?? <span className="text-muted-foreground">—</span>}</TableCell>
-            <TableCell className="text-xs whitespace-nowrap text-muted-foreground max-md:p-0">
-              {ticket.claim}
-              {!ticket.queued && " · off queue"}
-            </TableCell>
-            <TableCell className="max-md:p-0">
-              <TicketPull ticket={ticket.number} repoUrl={repoUrl} />
-            </TableCell>
-            {/* No boxes of their own on a phone, so the chip joins the first line and the title fills its own. */}
-            <TableCell className="max-w-0 max-md:contents" title={ticket.title}>
-              <span className="flex items-baseline gap-2 max-md:contents">
-                <RowTitle title={ticket.title} />
-                {dropped.has(ticket.number) && <DroppedChip references={dropped.get(ticket.number)!} />}
-              </span>
-            </TableCell>
-          </TableRow>
+          <InFlightRow key={ticket.number} ticket={ticket} repoUrl={repoUrl} dropped={dropped.get(ticket.number)} />
         ))}
       </TableBody>
     </Table>
@@ -520,19 +605,19 @@ function TicketRows({
   return (
     <ul className="divide-y">
       {rows.map((ticket) => (
-        <li
-          key={ticket.number}
-          className={cn("flex items-baseline gap-2 px-4 py-2 text-sm", PHONE_ROW, tone === "bad" && "bg-status-bad/[0.06]")}
-        >
-          <span className={cn("font-mono text-xs", tone === "bad" ? "font-bold text-status-bad" : "text-status-warn")}>
-            <IssueLink repoUrl={repoUrl} issue={ticket.number} />
-          </span>
-          <RowTitle title={ticket.title} />
-          {dropped.has(ticket.number) && <DroppedChip references={dropped.get(ticket.number)!} />}
-          <span className="ml-auto inline-flex items-baseline gap-2 max-md:min-w-0 max-md:flex-wrap max-md:justify-end max-md:gap-y-0">
-            <TicketPull ticket={ticket.number} repoUrl={repoUrl} />
-            <span className="text-xs whitespace-nowrap text-muted-foreground max-md:min-w-0 max-md:break-words max-md:whitespace-normal">{note(ticket)}</span>
-          </span>
+        <li key={ticket.number} className={cn("px-4 py-2 text-sm", tone === "bad" && "bg-status-bad/[0.06]")}>
+          <div className={cn("flex items-baseline gap-2", PHONE_ROW)}>
+            <span className={cn("font-mono text-xs", tone === "bad" ? "font-bold text-status-bad" : "text-status-warn")}>
+              <IssueLink repoUrl={repoUrl} issue={ticket.number} />
+            </span>
+            <RowTitle title={ticket.title} />
+            {dropped.has(ticket.number) && <DroppedChip references={dropped.get(ticket.number)!} />}
+            <span className="ml-auto inline-flex items-baseline gap-2 max-md:min-w-0 max-md:flex-wrap max-md:justify-end max-md:gap-y-0">
+              <TicketPull ticket={ticket.number} repoUrl={repoUrl} />
+              <span className="text-xs whitespace-nowrap text-muted-foreground max-md:min-w-0 max-md:break-words max-md:whitespace-normal">{note(ticket)}</span>
+            </span>
+          </div>
+          <RowActor issue={ticket.number} />
         </li>
       ))}
     </ul>
@@ -545,9 +630,11 @@ function TicketRows({
  * Every ticket a loop gave up on, in the three groups an operator acts on
  * differently. A migration block shows the file to apply and the draft PR that
  * waits on it; a flake block is the ci-doctor's and wants nothing from anyone
- * here; any other block shows the reason the loop wrote, and is the only one of
- * the three that needs triage. A live park is a wait a probe watches, so it
- * gets its own muted panel and shows what it waits for instead of the reason.
+ * here; any other block shows the reason the loop wrote, and waits for the
+ * operator. A live park is a wait a probe watches, so it gets its own muted
+ * panel and shows what it waits for instead of the reason; one that only a
+ * person can end is the operator's, and sits with the migrations or the other
+ * blocks, saying what to do (#942).
  */
 type StuckTone = "parked" | "migration" | "doctor" | "other";
 
@@ -583,7 +670,14 @@ function Stuck({
   /** The ids the counts jump to, per group. */
   anchor: (group: "migration" | "other") => string;
 }) {
-  const { nowMs, prs } = useContext(Clock);
+  const { nowMs, prs, actors } = useContext(Clock);
+  // A park a person has to end is no mere wait: its row says what to do, the
+  // block reason included, in place of the park's "waiting for". Once it has
+  // run out, `parkText` says so and the reason follows, as for any park.
+  const toDo = ({ number, park }: StuckReason): string | null =>
+    park !== null && personEnds(park) && (park.condition.kind === "hold-lifted" || parkLive(park, nowMs))
+      ? (actors.get(number)?.actor?.line ?? null)
+      : null;
   // The block names its PR; its standing is looked up by PR, not by ticket,
   // because that is the PR the reason is about.
   const pullOf = (pr: number): PullStatusView | undefined => [...(prs?.values() ?? [])].find((pull) => pull.pr === pr);
@@ -616,7 +710,7 @@ function Stuck({
               <IssueLink repoUrl={repoUrl} issue={reason.number} />
             </span>
             <RowTitle title={reason.title} />
-            {forPerson(reason, nowMs) && (
+            {actors.get(reason.number)?.actor?.who === "you" && (
               <Tip content="A person has to act on this one; it is listed under For you too.">
                 <span className="shrink-0 rounded border border-foreground/40 bg-foreground/10 px-1 font-mono text-[10px] text-foreground">
                   for you
@@ -637,8 +731,11 @@ function Stuck({
           {/* A spent park in another group names the condition that never
               held, above the block reason, so the operator sees what the
               wait was for before deciding what to do. */}
-          {tone !== "parked" && reason.park !== null && (
+          {tone !== "parked" && reason.park !== null && toDo(reason) === null && (
             <p className="text-xs leading-5 break-words text-status-warn">{parkText(reason.park, nowMs)}</p>
+          )}
+          {toDo(reason) !== null && (
+            <p className="text-xs leading-5 [overflow-wrap:anywhere] text-foreground/80">{toDo(reason)}</p>
           )}
           {tone === "parked" && reason.park !== null ? (
             // Wrapped, not truncated, like the reason it stands in for: what
@@ -649,7 +746,7 @@ function Stuck({
               apply <code className="font-mono text-foreground">{reason.migration}</code>
               {reason.pr !== null && <> · the draft PR waits on it</>}
             </p>
-          ) : (
+          ) : toDo(reason) !== null ? null : (
             // Wrapped, not truncated: the reason is what the operator acts on,
             // and the panel already says these are blocked.
             <Tip content={since(reason.at, nowMs) === null ? null : `stuck for ${since(reason.at, nowMs)}`}>
@@ -706,7 +803,7 @@ function Stuck({
           <p className="flex items-baseline gap-3 border-b px-4 py-3">
             <span className="text-sm font-medium">Stuck for another reason</span>
             <span className="text-xs tabular-nums text-muted-foreground">{groups.other.length}</span>
-            <span className="text-xs text-muted-foreground">needs triage</span>
+            <span className="text-xs text-muted-foreground">waits for you</span>
           </p>
           {rows(groups.other, "other")}
         </div>
@@ -782,8 +879,9 @@ function MergingMark({ ticket }: { ticket: number }) {
  * The tree guides, as borders rather than box characters: a glyph is shorter
  * than its line box, so `│` printed row after row leaves gaps. A border on a
  * column that stretches to the row's full height joins seamlessly with the
- * row above and below. A phone's row is as tall as its title, so there the
- * elbow points at the first line, where the number is, not at the middle.
+ * row above and below. A row can be taller than its first line (who acts
+ * next, or a phone's title, goes below it), so the elbow points at that line,
+ * where the number is, not at the middle.
  */
 function Guides({ guides, last, held }: { guides: boolean[]; last: boolean; held: boolean }) {
   const line = "border-muted-foreground/40";
@@ -796,8 +894,8 @@ function Guides({ guides, last, held }: { guides: boolean[]; last: boolean; held
         <span key={index} className={cn("block w-4", open && `border-l ${line}`)} />
       ))}
       <span className="relative block w-4">
-        <span className={cn("absolute top-0 left-0 block border-l", line, edge, last ? "h-1/2 max-md:h-4" : "h-full")} />
-        <span className={cn("absolute top-1/2 left-0 block w-3 border-t max-md:top-4", line, edge)} />
+        <span className={cn("absolute top-0 left-0 block border-l", line, edge, last ? "h-3 max-md:h-4" : "h-full")} />
+        <span className={cn("absolute top-3 left-0 block w-3 border-t max-md:top-4", line, edge)} />
       </span>
     </span>
   );
@@ -943,7 +1041,7 @@ function TreeRow({
   reasons: Map<number, StuckReason>;
   dropped: Map<number, FrontierDroppedReference[]>;
 }) {
-  const { nowMs, prs, foreign } = useContext(Clock);
+  const { nowMs, prs, foreign, actors } = useContext(Clock);
   const pull = prs?.get(node.number);
   // A closed ticket's mark says how it closed: merged through a PR, or not.
   const merged = node.state === "done" && pull?.state === "merged";
@@ -952,14 +1050,16 @@ function TreeRow({
   // it too, not only the chip at the row's end.
   const merging = node.state !== "done" && pull?.state === "queued";
   // Only where the state mark says nothing more urgent: a blocked, claimed or
-  // closed ticket keeps its own mark and the chip says the rest.
-  const yours = node.human !== null && (node.state === "open" || node.state === "ready" || node.state === "occupied");
+  // closed ticket keeps its own mark and the line below says the rest.
+  const yours = actors.get(node.number)?.actor?.who === "you" && (node.state === "open" || node.state === "ready" || node.state === "occupied");
   const notes: string[] = [];
   // Under its holder, the position already says what the note would; and a
   // "PR #n" holder is what the PR chip already says, in colour.
   if (node.detail && !node.held && !(pull && node.detail === `PR #${pull.pr}`)) notes.push(node.detail);
   const foreignHolding = holdingForeign(node.foreignBlockers ?? foreign?.get(node.number) ?? []);
   const blocked = node.otherBlockers.length > 0 || foreignHolding.length > 0;
+  // Only a note the row draws names the loop: a "PR #n" one was left out above.
+  const actor = useActor(node.number, notes);
   if (node.frees > 0) notes.push(`frees ${node.frees}`);
 
   return (
@@ -974,68 +1074,75 @@ function TreeRow({
         )}
       >
         <Guides guides={guides} last={last} held={node.held} />
-        <span className={cn("flex min-w-0 flex-1 items-baseline gap-1.5 max-md:pb-1.5", PHONE_ROW)}>
-          {/* An in-flight mark carries its own, longer tooltip. */}
-          <Tip
-            content={
-              merging
-                ? `merging: PR #${pull!.pr} is ${PULL_LOOK.queued.why}`
-                : node.state === "in-flight"
-                  ? null
-                  : merged
-                    ? `merged in PR #${pull!.pr}`
-                    : closedUnmerged
-                      ? "closed without a merged PR"
-                      : yours
-                        ? "waits on you"
-                        : STATE_WORD[node.state]
-            }
-          >
-            <span
-              className={cn(
-                "w-3 shrink-0 text-center font-mono text-sm leading-none",
-                STATE_TEXT[node.state],
-                closedUnmerged && "text-muted-foreground",
-              )}
+        <span className="min-w-0 flex-1 max-md:pb-1.5">
+          <span className={cn("flex items-baseline gap-1.5", PHONE_ROW)}>
+            {/* An in-flight mark carries its own, longer tooltip. */}
+            <Tip
+              content={
+                merging
+                  ? `merging: PR #${pull!.pr} is ${PULL_LOOK.queued.why}`
+                  : node.state === "in-flight"
+                    ? null
+                    : merged
+                      ? `merged in PR #${pull!.pr}`
+                      : closedUnmerged
+                        ? "closed without a merged PR"
+                        : yours
+                          ? "waits on you"
+                          : STATE_WORD[node.state]
+              }
             >
-              {merging ? (
-                <MergingMark ticket={node.number} />
-              ) : node.state === "in-flight" ? (
-                <InFlightMark ticket={node.number} />
-              ) : merged ? (
-                <GitMerge className="inline size-3 text-status-done" aria-label="merged" />
-              ) : yours ? (
-                <YouMark />
-              ) : (
-                STATE_MARK[node.state]
-              )}
-            </span>
-          </Tip>
-          {/* 32px on a phone even where the number is no link: the guides' elbow counts on it. */}
-          <span className="shrink-0 font-mono text-xs text-muted-foreground max-md:leading-8">
-            <IssueLink repoUrl={repoUrl} issue={node.number} />
-          </span>
-          <RowTitle title={node.title} />
-          {node.stuck && (
-            <Tip content={stuckTip(reasons.get(node.number), nowMs)}>
-              <span className={cn("shrink-0 rounded border px-1 font-mono text-[10px]", stuckTint(reasons.get(node.number), nowMs))}>
-                {stuckWord(node.stuck, reasons.get(node.number), nowMs)}
+              <span
+                className={cn(
+                  "w-3 shrink-0 text-center font-mono text-sm leading-none",
+                  STATE_TEXT[node.state],
+                  closedUnmerged && "text-muted-foreground",
+                )}
+              >
+                {merging ? (
+                  <MergingMark ticket={node.number} />
+                ) : node.state === "in-flight" ? (
+                  <InFlightMark ticket={node.number} />
+                ) : merged ? (
+                  <GitMerge className="inline size-3 text-status-done" aria-label="merged" />
+                ) : yours ? (
+                  <YouMark />
+                ) : (
+                  STATE_MARK[node.state]
+                )}
               </span>
             </Tip>
-          )}
-          {node.human && <HumanChip reason={node.human} />}
-          {dropped.has(node.number) && <DroppedChip references={dropped.get(node.number)!} />}
-          {pull && node.state !== "done" && <PullChip pull={pull} repoUrl={repoUrl} />}
-          {(blocked || notes.length > 0) && (
-            <span className={ROW_NOTE}>
-              {blocked && (
-                <span className="font-medium text-status-bad">
-                  blocked <AllBlockers numbers={node.otherBlockers} foreign={foreignHolding} repoUrl={repoUrl} />
-                </span>
-              )}
-              {blocked && notes.length > 0 && " · "}
-              {notes.join(" · ")}
+            {/* 32px on a phone even where the number is no link: the guides' elbow counts on it. */}
+            <span className="shrink-0 font-mono text-xs text-muted-foreground max-md:leading-8">
+              <IssueLink repoUrl={repoUrl} issue={node.number} />
             </span>
+            <RowTitle title={node.title} />
+            {node.stuck && (
+              <Tip content={stuckTip(reasons.get(node.number), nowMs)}>
+                <span className={cn("shrink-0 rounded border px-1 font-mono text-[10px]", stuckTint(reasons.get(node.number), nowMs))}>
+                  {stuckWord(node.stuck, reasons.get(node.number), nowMs)}
+                </span>
+              </Tip>
+            )}
+            {node.human && actor?.because !== "human" && <HumanChip reason={node.human} />}
+            {dropped.has(node.number) && <DroppedChip references={dropped.get(node.number)!} />}
+            {pull && node.state !== "done" && <PullChip pull={pull} repoUrl={repoUrl} />}
+            {(blocked || notes.length > 0) && (
+              <span className={ROW_NOTE}>
+                {blocked && (
+                  <span className="font-medium text-status-bad">
+                    blocked <AllBlockers numbers={node.otherBlockers} foreign={foreignHolding} repoUrl={repoUrl} />
+                  </span>
+                )}
+                {blocked && notes.length > 0 && " · "}
+                {notes.join(" · ")}
+              </span>
+            )}
+          </span>
+          {actor !== null && (
+            <UnderTitle issue={node.number} mark className="gap-1.5 pb-1">
+              <ActorLine actor={actor} full />
+            </UnderTitle>
           )}
         </span>
       </li>
@@ -1116,6 +1223,7 @@ function TreeGroupView({
           </span>
         )}
       </p>
+      {group.spec && <RowActor issue={group.spec.number} named={[group.spec.detail]} className="px-3" />}
       {group.roots.length > 0 && (
         <ul className="mt-0.5">
           {nestHeld(group.roots).map((node, index, drawn) => (
@@ -1372,7 +1480,8 @@ export function Backlog({
   nowMs: number;
   /**
    * The roster: for the stuck rows' Talk (which loop a block label names, and
-   * whether it runs) and the in-flight rows' spinner and hover text.
+   * whether it runs), the in-flight rows' spinner and hover text, and who acts
+   * next on each ticket.
    */
   loops?: readonly BacklogLoop[];
 }) {
@@ -1380,17 +1489,21 @@ export function Backlog({
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
   const view = frontier?.view ?? null;
   const readyCount = view === null ? 0 : view.ready.reduce((sum, group) => sum + group.tickets.length, 0);
-  const stuck = view === null ? noStuckGroups() : stuckGroups(view, nowMs);
+  const stuck = view === null ? noStuckGroups() : stuckGroups(view, loops, nowMs);
+  // A PR names the GitHub issues it closes, whose numbers mean nothing on another tracker.
+  const actors =
+    view === null ? new Map<number, TicketActor>() : ticketActors(view, trackerKind() === "github" ? frontier?.prs : null, loops, nowMs);
   const running = view === null ? new Set<number>() : runningTickets(view, loops);
   const reasons = view === null ? new Map<number, StuckReason>() : stuckReasonsByNumber(view);
   const droppedRefs = view === null ? new Map<number, FrontierDroppedReference[]>() : droppedByNumber(view);
-  const forYou = view === null ? [] : forYouRows(view, nowMs);
+  const forYou = view === null ? [] : forYouRows(actors);
   const clock: BacklogClock = {
     nowMs,
     loops,
     inFlight: new Map((view?.inFlight ?? []).map((ticket) => [ticket.number, ticket])),
     running,
     prs: frontier?.prs ? new Map(frontier.prs.map((pull) => [pull.issue, pull])) : null,
+    actors,
     foreign: view === null ? new Map() : foreignByNumber(view),
   };
   // A count jumps to its rows. The state buckets exist only in the By state
@@ -1541,26 +1654,26 @@ export function Backlog({
               >
                 <ul className="divide-y">
                   {forYou.map((row) => (
-                    <li key={row.number} className={cn("flex items-baseline gap-2 px-4 py-2 text-sm", PHONE_ROW)}>
-                      <span className="w-3 shrink-0 self-center">
-                        <YouMark />
-                      </span>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        <IssueLink repoUrl={repoUrl} issue={row.number} />
-                      </span>
-                      <RowTitle title={row.title} />
-                      {/* "for you" is the section's own name; only a more specific reason earns a chip. */}
-                      {row.kind === "stuck" ? (
-                        <span className="ml-auto shrink-0">
-                          <StuckForYouChip reason={row.stuck} />
+                    <li key={row.number} className="px-4 py-2 text-sm">
+                      <div className={cn("flex items-baseline gap-2", PHONE_ROW)}>
+                        <span className="w-3 shrink-0 self-center">
+                          <YouMark />
                         </span>
-                      ) : (
-                        row.reason !== "ready-for-human" && (
+                        <span className="font-mono text-xs text-muted-foreground">
+                          <IssueLink repoUrl={repoUrl} issue={row.number} />
+                        </span>
+                        <RowTitle title={row.title} />
+                        {/* "for you" is the section's own name; only a more specific reason earns a chip. */}
+                        {row.actor.because === "human" && row.human !== null && row.human !== "ready-for-human" && (
                           <span className="ml-auto shrink-0">
-                            <HumanChip reason={row.reason} />
+                            <HumanChip reason={row.human} />
                           </span>
-                        )
-                      )}
+                        )}
+                      </div>
+                      {/* No chip: the section already says whose they are. */}
+                      <UnderTitle issue={row.number} mark>
+                        <span className="block text-xs leading-5 [overflow-wrap:anywhere] text-muted-foreground">{row.actor.line}</span>
+                      </UnderTitle>
                     </li>
                   ))}
                 </ul>
