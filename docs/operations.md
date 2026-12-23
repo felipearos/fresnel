@@ -5302,8 +5302,8 @@ records, so no repair can hold, stop or slow a loop.
 
 **Push devices (`push/`, #869).** The host can keep a list of the operator's own
 phones and desktops and send each of them an encrypted push. A device belongs
-to the host, not to a project. Nothing sends alerts through it yet: the
-`webpush` plugin that will comes in #870.
+to the host, not to a project (`docs/adr/0002-push-devices-belong-to-the-host.md`).
+The `webpush` plugin, below, sends the alerts.
 
 ```bash
 bun ~/ralph/push/push.ts view            # the public key, whether alerts are on, and each device's id, name, origin, dates and last result
@@ -5338,8 +5338,7 @@ replaced, because every device is tied to the key it was registered with.
 
 Registering a device, a known one too, puts `webpush` in the host's
 `plugins.json` (above), and removing the last one takes it out. A malformed
-device counts until it is removed. Until that plugin is installed, the host
-reports each alert to it as "enabled but not installed" and carries on. If
+device counts until it is removed. If
 `plugins.json` cannot be edited, the device is still saved, and the answer and
 the view say why under `alerts`; register the device again once it is repaired.
 
@@ -5351,6 +5350,39 @@ rm -r ~/.config/ralph/push
 ```
 
 The next `view` makes a new key pair, so every device has to be registered again.
+
+**Push alerts (the `webpush` plugin, #870).** An alert of a kind
+that is on, raised by any loop of any project, goes to every registered device,
+unless the run's own `RALPH_PLUGINS` leaves `webpush` out. It shows the project and the loop, the
+alert's subject (redacted like every alert, on one line, cut to 120
+characters), its kind, and the pull request or ticket. The alert's body is
+never sent, because it can quote logs and a lock screen shows what arrives. A
+tap opens the dashboard at the address the device registered from:
+
+| The alert names | Page |
+| --- | --- |
+| a pull request (`PR #<n>` in the subject, or a body that is only its link) | `/p/<project>/loops/<loop>?pull=<n>` |
+| a ticket | `/p/<project>/loops/<loop>?ticket=<n>` |
+| only a loop | `/p/<project>/loops/<loop>` |
+| no loop | `/p/<project>/notifications` |
+
+A repeat of the same kind for the same ticket (with no ticket, the same pull
+request, else the same loop) replaces the older one on the screen. The push service keeps a high
+priority alert for a device that is off for 24 hours, any other for 4.
+
+`push/kinds.ts` lists every kind of alert with its plain name and whether
+devices get it. On are the ones that need a person: `ticket-blocked`,
+`gate-failure`, `credential-expiry`, `ci-incident`, `loop-restart-capped`,
+`loop-retry-capped`, `preflight-stalled`, `migration-applied-stalled`,
+`shared-blocker`, `verifier-alert`, `sentinel-alert`, `gate-hold-exhausted`,
+`gate-blind` and `control-blind`. The rest are off. A new kind that is missing
+from the list fails a test.
+
+An alert counts as delivered when at least one device took it. A kind that is
+off, or a host with no devices, is not a failure. When every device failed, the
+alert's delivery line says why, and `plugins.ts status` shows how many devices
+there are and when one last failed. The plugin ends within the 10 seconds the
+host calls slow, so a push service that never answers does not hold the loop.
 
 Every alert a loop raises — a gate failure, a runner failure, a blocked
 ticket, the run's end — is also written to `.ralph/logs/notifications.jsonl`,

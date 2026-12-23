@@ -3555,7 +3555,7 @@ runs immediately, which is what covers both of those, and then every
   like any other: recorded with its reason and counted.
 - **Every attempt is recorded where the page already reads.**
   `loop/push-notification.ts push --kind loop-restarted`, with `RALPH_STATE_ROOT`,
-  `RALPH_LOOP_NAME` and `RALPH_RUN_ID` (the DEAD run) set, and the attempt's
+  `RALPH_PROJECT_ID`, `RALPH_LOOP_NAME` and `RALPH_RUN_ID` (the DEAD run) set, and the attempt's
   timestamp in the occurrence key — the record dedupes on
   `<run>:<occurrence>`, and a loop that dies before writing a new `state.json`
   keeps its old run id. The records arrive in the notification feed as

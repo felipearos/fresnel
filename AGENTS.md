@@ -148,14 +148,17 @@ folder by what it does; tests sit beside their sources.
   and `ci-doctor/retry-wiring.ts` (the jittered wait and the CI retry the
   pr-medic's gate shares) and the bounded `gh` in `tracker/command.ts`.
 - `plugins/` — the plugin host and `plugin-doctor.ts`; the `slack` and
-  `discord` (#165) notify plugins, which can be on together. A project turns
+  `discord` (#165) notify plugins, which can be on together, and `webpush`
+  (#870), which sends an alert to the push devices. A project turns
   plugins on in its config; `~/.config/ralph/plugins.json` turns one on for the
   whole host, for alerts only (#868).
 - `push/` — the operator's own phones and desktops, for encrypted push alerts
   (#869): `store.ts` (the devices and the host's signing keys, in
   `~/.config/ralph/push/`, secrets), `send.ts` (one message to all of them
-  within 8 seconds, no retries) and `push.ts`, the CLI. A device belongs to
-  the host, not to a project. No loop sends through it yet.
+  within 8 seconds, no retries), `push.ts`, the CLI, and `kinds.ts` (every kind
+  of alert, its plain name and whether a device gets it: a new kind goes in
+  here too, #870). A device belongs to the host, not to a project, and is not a
+  Connector (ADR 0002).
 - `automations/` — `automations.ts` (scheduled loop actions and agent
   prompts, per project or across all of them, fired by the
   `ralph-automations` systemd user timer running `automations.ts tick`) and
@@ -199,6 +202,8 @@ folder by what it does; tests sit beside their sources.
   a frontier gate polls through in the gate contract suites);
   `census.ts` (a census out of one list of issues, for the frontier and triage
   suites); `stalling-server.ts` (a local server that never finishes an answer);
+  `push-service.ts` (a fake push service, and a browser that decrypts what it
+  gets);
   `fake-gh/` is the fake `gh`, `fixtures/` the mirrored project fixtures.
 - `fixtures/mirror-check.ts` — the daily comparison of `fixtures/loggd/.ralph`
   with loggd's `origin/main`, on a systemd user timer. It is not a test, so

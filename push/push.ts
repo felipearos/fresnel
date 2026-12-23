@@ -47,7 +47,7 @@ const answer = (value: Record<string, unknown>, code = 0): PushRun => ({ code, s
 const refused = (message: string, code = 1): PushRun => answer({ ok: false, message }, code);
 
 /** What to tell of an error: ours are safe to show, and the system's name a path at most. */
-function reason(error: unknown): string {
+export function reason(error: unknown): string {
   if (error instanceof PushError) return error.message;
   const { code, path } = (error ?? {}) as NodeJS.ErrnoException;
   return code === undefined ? "the command failed unexpectedly" : `the device store failed: ${code}${path === undefined ? "" : ` on ${path}`}`;

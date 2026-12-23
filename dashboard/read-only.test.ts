@@ -1250,7 +1250,7 @@ describe("the loop reconciler's command surface", () => {
   const text = source("reconcile.ts");
   const code = text.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
 
-  it("is one command: push-notification's push, with the three variables that attribute it", async () => {
+  it("is one command: push-notification's push, with the four variables that attribute it", async () => {
     expect(RECONCILE_SURFACE).toEqual({
       push: {
         script: "loop/push-notification.ts",
@@ -1262,7 +1262,7 @@ describe("the loop reconciler's command surface", () => {
           retryCapped: "loop-retry-capped",
           migrationStalled: "migration-applied-stalled",
         },
-        env: { root: "RALPH_STATE_ROOT", loop: "RALPH_LOOP_NAME", run: "RALPH_RUN_ID" },
+        env: { root: "RALPH_STATE_ROOT", project: "RALPH_PROJECT_ID", loop: "RALPH_LOOP_NAME", run: "RALPH_RUN_ID" },
       },
       // The migration watchdog's two reads (#434): read-only `gh`, nothing that writes.
       gh: {
@@ -1292,6 +1292,7 @@ describe("the loop reconciler's command surface", () => {
       body: "b",
       priority: "normal",
       worktree: "/w/loop",
+      project: "p",
       loop: "ralph",
       run: "ralph-run-dead",
     });

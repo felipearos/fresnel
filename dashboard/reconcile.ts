@@ -86,9 +86,9 @@ import type { RecordsAdapter } from "./records-adapter";
 /**
  * The reconciler's whole command surface — a closed list, asserted by a test.
  *
- * `RALPH_RUN_ID` is the DEAD run's id, and the three variables are set
- * together on purpose: unset, `push()` records `run: "adhoc"` and `loop: null`
- * and the record names nothing anybody can act on.
+ * `RALPH_RUN_ID` is the DEAD run's id, and the four variables are set
+ * together on purpose: unset, `push()` records `run: "adhoc"` and `loop: null`,
+ * and a push alert opens a project named after the checkout's folder.
  */
 export const RECONCILE_SURFACE = {
   push: {
@@ -101,7 +101,7 @@ export const RECONCILE_SURFACE = {
       retryCapped: "loop-retry-capped",
       migrationStalled: "migration-applied-stalled",
     },
-    env: { root: "RALPH_STATE_ROOT", loop: "RALPH_LOOP_NAME", run: "RALPH_RUN_ID" },
+    env: { root: "RALPH_STATE_ROOT", project: "RALPH_PROJECT_ID", loop: "RALPH_LOOP_NAME", run: "RALPH_RUN_ID" },
   },
   /**
    * The migration watchdog's two reads (#434), both run in a checkout of the
@@ -300,6 +300,8 @@ export interface PushInput {
   priority: "normal" | "high";
   /** The loop's worktree: where the record is written. */
   worktree: string;
+  /** The registry id. Without it a plugin names the project after its checkout's folder, which may differ. */
+  project: string;
   loop: string;
   /** The dead run, which the record is keyed and attributed to. */
   run: string;
@@ -357,6 +359,7 @@ export function createReconcileAdapter(config: ReconcileAdapterConfig): Reconcil
     env: {
       ...baseEnv,
       [push.env.root]: input.worktree,
+      [push.env.project]: input.project,
       [push.env.loop]: input.loop,
       [push.env.run]: input.run,
     },
@@ -869,6 +872,7 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
         body: bodyOf(attempt, verdict.reason),
         priority: attempt.outcome === "restarted" ? "normal" : "high",
         worktree: target.worktree,
+        project: target.project,
         loop: target.loop,
         run: dead,
       });
@@ -1027,6 +1031,7 @@ async function retryStopped(
         ].join("\n"),
         priority: "high",
         worktree: target.worktree,
+        project: target.project,
         loop: target.loop,
         run,
       });
@@ -1071,6 +1076,7 @@ async function retryStopped(
     body: [bodyOf(attempt, why), `cause: ${cause}`, `attempt: ${String(attemptNo)} of ${String(of)}`].join("\n"),
     priority: attempt.outcome === "restarted" ? "normal" : "high",
     worktree: target.worktree,
+    project: target.project,
     loop: target.loop,
     run,
     retry,
@@ -1172,6 +1178,7 @@ async function raiseCap(
     ].join("\n"),
     priority: "high",
     worktree: target.worktree,
+    project: target.project,
     loop: target.loop,
     run: dead,
   });
@@ -1333,6 +1340,7 @@ export async function watchMigrations(deps: MigrationWatchDeps): Promise<Migrati
         ].join("\n"),
         priority: "high",
         worktree: root.worktree,
+        project,
         loop: root.loop,
         run: RECONCILE_SURFACE.watchdog.run,
       });

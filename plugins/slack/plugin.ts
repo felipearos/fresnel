@@ -284,7 +284,7 @@ function prTitle(url: string): string {
 }
 
 /** `OAI-32` on Jira, `AND-184` on Linear, `#184` on GitHub. */
-function ticketRef(root: string, ticket: unknown): string {
+export function ticketRef(root: string, ticket: unknown): string {
   const number = typeof ticket === "number" ? ticket : Number(ticket);
   if (!Number.isInteger(number) || number <= 0) return "";
   try {
