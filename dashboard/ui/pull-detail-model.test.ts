@@ -130,7 +130,7 @@ describe("checks", () => {
       { name: "b", workflow: null, result: "fail", url: null, startedAt: null, completedAt: null },
       { name: "c", workflow: null, result: "pending", url: null, startedAt: null, completedAt: null },
       { name: "d", workflow: null, result: "skipped", url: null, startedAt: null, completedAt: null },
-    ], "failing");
+    ]);
     expect(tally).toEqual({ pass: 1, fail: 1, pending: 1, other: 1 });
     expect(checksLine(tally)).toBe("1 failing, 1 running, 1 passed, 1 skipped");
     expect(checksLine({ pass: 0, fail: 0, pending: 0, other: 0 })).toBe("No checks reported");

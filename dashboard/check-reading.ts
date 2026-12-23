@@ -48,23 +48,36 @@ const QUEUE_RULE = /^Rule: .+ \(queue\)$/;
 /** Mergify's check for the queue itself: running while the pull request is in it. */
 const MERGE_QUEUE = "Mergify Merge Queue";
 
+export interface StandingCheck {
+  name: string;
+  reading: CheckReading;
+}
+
 /**
- * A pull request's checks as they count toward its standing: each by
- * `readCheck`, but a failed Mergify queue rule is `neutral` while the merge
- * queue's own check runs. The rule's check stays failed or cancelled after a
- * dequeue, on the same head, even once the pull request is queued again.
+ * A pull request's checks as they count toward its standing: a failed Mergify
+ * queue rule is `neutral` while the merge queue's own check runs. The rule's
+ * check stays failed or cancelled after a dequeue, on the same head, even once
+ * the pull request is queued again.
  *
  * Out of the queue the failed rule still counts: Mergify then leaves its queue
  * check neutral, so the rule is the one check that says the queue gave the pull
- * request back. A list of the checks uses `readCheck`, to show the rule's own
- * result.
+ * request back.
  */
-export function readStanding(rollup: readonly unknown[]): { name: string; reading: CheckReading }[] {
-  const checks = rollup.flatMap((entry) => {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return [];
-    const check = entry as Record<string, unknown>;
-    return [{ name: String(check.name ?? check.context ?? ""), reading: readCheck(check) }];
-  });
+export function discountLeftoverRules(checks: readonly StandingCheck[]): readonly StandingCheck[] {
   if (!checks.some((check) => check.name === MERGE_QUEUE && check.reading === "pending")) return checks;
   return checks.map((check) => (check.reading === "fail" && QUEUE_RULE.test(check.name) ? { ...check, reading: "neutral" } : check));
+}
+
+/**
+ * A `statusCheckRollup` as it counts toward the standing. A list of the checks
+ * uses `readCheck`, to show a leftover rule's own result.
+ */
+export function readStanding(rollup: readonly unknown[]): readonly StandingCheck[] {
+  return discountLeftoverRules(
+    rollup.flatMap((entry) => {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return [];
+      const check = entry as Record<string, unknown>;
+      return [{ name: String(check.name ?? check.context ?? ""), reading: readCheck(check) }];
+    }),
+  );
 }

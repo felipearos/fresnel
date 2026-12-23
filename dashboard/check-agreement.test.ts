@@ -96,6 +96,7 @@ describe("a leftover Mergify queue rule beside the readers", () => {
     expect(pullState(rollup)).toBe("failing");
     expect(rollUpChecks(rollup)).toBe("failing");
     expect(parsePrChecks(JSON.stringify({ statusCheckRollup: rollup }))?.failed).toBe(1);
+    expect(tallyChecks(rollup.flatMap((check) => checkOf(check) ?? [])).fail).toBe(1);
   });
 
   it.each(["FAILURE", "CANCELLED"])("never lets a PR the queue gave back read as fine when the rule is %s", (conclusion) => {
@@ -113,7 +114,7 @@ describe("a leftover Mergify queue rule beside the readers", () => {
     )!;
     expect(view.state).toBe("queued");
     expect(view.checks.map((check) => [check.name, check.result])).toContainEqual(["Rule: queue a settled green PR (queue)", "fail"]);
-    expect(checksLine(tallyChecks(view.checks, view.state))).toBe("1 running, 1 passed, 1 skipped");
+    expect(checksLine(tallyChecks(view.checks))).toBe("1 running, 1 passed, 1 skipped");
   });
 });
 
