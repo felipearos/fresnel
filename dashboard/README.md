@@ -51,7 +51,9 @@ the one write about a loop beside the observation reads: it records which
 alerts the operator has seen, and nothing about the loop. The project registry
 (`projects.ts`) writes only `projects.json`, outside every checkout, and the
 host settings (`host-settings.ts`, behind `host-settings-group.ts`) only
-`host-settings.json` beside it, by temp file and rename. Onboarding
+`host-settings.json` beside it, by temp file and rename. The push devices
+(`push-adapter.ts`, `push-group.ts`) are changed only through `push/push.ts`.
+Onboarding
 (`onboarding-adapter.ts`, `onboarding.ts`, `onboarding-group.ts`, in the
 lifecycle shape) clones a new project and opens its setup PR. The agent
 paths (`agents-adapter.ts`, `agents.ts`, `agents-roster-group.ts`) add and
@@ -738,6 +740,31 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 - `POST /api/host-settings` `{ timeZone }` — replace them (temp file and
   rename): the new view, or 400 for a body of another shape or a zone the
   runtime does not know. Local only, like the other Settings actions.
+- `GET /api/push` — `PushView`: the operator's phones and desktops, as
+  `push/push.ts view` lists them (#871): the public key a browser subscribes
+  with, whether alerts are on, and each device's id, name, origin, dates and
+  last result. Never an endpoint or a key. About the host, so it is served at
+  the top level and published once, as the global snapshot `_/push`. A 502
+  `PushUnavailable` when the CLI does not answer.
+- `POST /api/push/devices` — one change to them, named by `action`:
+  `{ action: "register", endpoint, keys: { p256dh, auth }, name, origin }`,
+  `{ action: "rename", device, name }`, `{ action: "remove", device }` or
+  `{ action: "test" }`, which sends one message to every device. Answers a
+  `PushDeviceResult`; a refusal of the CLI is a 409 `PushRefused` in its
+  words. An endpoint and its keys are secrets: they go to the CLI on stdin,
+  and no answer, error, audit line or log repeats them. The parser
+  (`parsePushDevice`) refuses an endpoint outside the push services' hosts,
+  and quotes no value it refuses. Relayed as `push-device`, under the global
+  project `_`: it takes the bridge's kill switch and the rate limit like any
+  command, belongs to no project's loops, runs one at a time with the other
+  push commands, and expires after a minute. The id field is `device` because
+  the relay stamps its own `id` over the body's. When such a command ends
+  (done, refused, failed or expired), the trigger `command_wipe_push_body`
+  replaces its stored body with `{}`. A store created before it needs
+  `remote/migrations/20261223-push-device-command.sql`, which is safe to run
+  twice; until then the remote function answers a 503 `StoreOutdated` ("the
+  hosted store needs an update first…") before it tries to store the row, and
+  everything else works.
 
 - `GET /api/claude-accounts` — `ClaudeAccountsView`: the host's registered
   Claude accounts (login, address, spent-limit time), the config directories
@@ -2417,6 +2444,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   helpers and error class, and the dispatch vocabulary. It imports only
   `contracts.ts`, so the remote Vercel function calls the same parsers as the
   local routes (and `vercel.json` rebuilds the function when it changes).
+- `push-adapter.ts` and `push-group.ts` — the push devices (#871): the adapter
+  names only `push/push.ts`, hands a device over on stdin and copies out the
+  contract's fields, never the CLI's stderr; the group answers its two
+  top-level routes. `push-adapter.test.ts` pins the parser's push hosts
+  against `push/store.ts`, and `remote/push-relay.test.ts` takes a device from
+  the hosted handler to the CLI and back.
 - `control-group.ts` — the write endpoint, `POST /api/control`'s handler in
   the route registry (#356); the dispatcher owns the path, the method and the
   405. The handler validates the request (loop, action, `issue`'s type, the
@@ -3771,7 +3804,7 @@ On the local server:
   (#357). A read that fails on such a project is explained as
   `ProjectNotReady` too.
 - **Top-level rows** are asked in two worlds by `createHandler`. The host
-  settings come first, from the server's own environment, so an unreadable or
+  settings and the push devices come first, from the server's own environment, so an unreadable or
   malformed `projects.json` takes down only the rest. Once the project list is
   read, a second world answers the projects' list and health, adding and
   removing a project, the folder picker, the repository list, the sources and
