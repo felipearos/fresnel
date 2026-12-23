@@ -107,7 +107,8 @@ folder by what it does; tests sit beside their sources.
 - `claims/` — `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,
   the agent pause a lease drains behind, #90), `claim-race.ts`,
   `resume-holder.ts` (whether another loop holds the ticket Resume work
-  would put this loop back on, #281), the park and
+  would put this loop back on, #281), `loop-turn.ts` (which one of a loop's
+  supervisors, one in each repository of its project, may work now, #920), the park and
   blocker stores, `park-blocked-pr.ts` (parks a PR that waits on a `hold` or on
   an open issue, so its loop takes other work), `merge-handoff.ts` (a coder's
   green PR handed to the merge queue so its loop takes its next ticket, and the

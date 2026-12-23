@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { claimRace } from "../claims/claim-race";
 import type { ClaimLease } from "../claims/claim-lease";
+import { comesFirst } from "../claims/loop-turn";
 import { censusOf, type IssueFixture } from "../test-support/census";
 import type { Census } from "./census";
 import {
@@ -13,6 +14,7 @@ import {
   frontierOf,
   frontierReport,
   loopClaimObstruction,
+  placeOf,
   recoverOwnClaim,
   render,
   takeOne,
@@ -223,6 +225,33 @@ describe("the frontier of one repository", () => {
     expect(before.frontier.blocked.map((ticket) => ticket.number)).toEqual([3]);
     const closed = issues.map((issue) => (issue.number === 2 ? { ...issue, state: "closed" as const } : issue));
     expect(offered(censusOf(closed, { repos: WEB }))).toEqual([3]);
+  });
+
+  it("tells the loop's supervisors where a ticket comes, in the very order one repository is offered (#920)", () => {
+    const mixed: IssueFixture[] = [
+      { number: 1, state: "closed" },
+      { number: 10, labels: [READY] },
+      { number: 11, labels: [READY] },
+      { number: 12, labels: [READY], blockers: [1] },
+      { number: 13, labels: [READY, "priority:urgent"] },
+      { number: 14, labels: [READY] },
+      { number: 15, labels: [READY], blockers: [14] },
+      { number: 16, labels: [READY, "priority:urgent"], blockers: [1] },
+      { number: 17, labels: [READY], blockers: [1] },
+      { number: 18, labels: [READY], blockers: [17] },
+    ];
+    const placed = (scope: RepoScope | null, issues: readonly IssueFixture[]) => {
+      const { frontier } = seen(issues, scope);
+      return takeOneCandidates(frontier).map((ticket) => ({ number: ticket.number, place: placeOf(ticket, frontier.dependents) }));
+    };
+    const order = [16, 13, 17, 12, 14, 10, 11];
+    expect(placed(null, mixed).map((ticket) => ticket.number)).toEqual(order);
+    // Split over two repositories, their places put them back in that order.
+    const split = mixed.map((issue) => ({ ...issue, labels: [...(issue.labels ?? []), issue.number % 2 === 0 ? "repo:api" : "repo:web"] }));
+    const both = [...placed(API, split), ...placed(WEB, split)];
+    expect(both.sort((a, b) => (comesFirst(a.place, b.place) ? -1 : 1)).map((ticket) => ticket.number)).toEqual(order);
+    const { tickets, frontier } = seen(mixed, null);
+    expect(comesFirst(placeOf(tickets.get(11)!, frontier.dependents), placeOf(tickets.get(10)!, frontier.dependents, true))).toBe(true);
   });
 
   it("reports each unclear ticket with its reason, and never the spec", () => {

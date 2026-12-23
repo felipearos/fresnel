@@ -142,6 +142,29 @@ describe("the coder's poll on the gate runner", () => {
     ]);
   });
 
+  it("asks for the loop's turn before the claim, with a new ticket's place, and claims nothing without it (#920)", async () => {
+    const PLACED: Verdict = { ...WORK, place: [1, 1, 0, 42] };
+    for (const once of [true, false]) {
+      const steps: unknown[] = [];
+      const poll = (verdict: Verdict, claim: ClaimContext | null, wait: string | null) => {
+        steps.length = 0;
+        return coderGate({
+          claiming: true, probe: async () => ({ verdict, claim }), claim: async () => (steps.push("claim"), WORK), readHeld: () => null,
+          parkSweep: () => {}, holdBudgetHours: 48, throttleCapSeconds: 1800, now: () => START, log: () => {},
+        }, 60).poll({ once, poll: 1, intervalSeconds: 60, turn: (place) => (steps.push(place), wait) });
+      };
+      expect(await poll(PLACED, context(42), "this loop is working in repository web")).toEqual({ kind: "idle", reason: "this loop is working in repository web" });
+      expect(steps).toEqual([[1, 1, 0, 42]]);
+      expect(await poll(PLACED, context(42), null)).toMatchObject({ kind: "work" });
+      expect(steps).toEqual([[1, 1, 0, 42], "claim"]);
+      // Work already begun has no place.
+      expect(await poll(WORK, null, null)).toMatchObject({ kind: "work" });
+      expect(steps).toEqual([null]);
+      expect(await poll(EMPTY, null, null)).toMatchObject({ kind: "idle" });
+      expect(steps).toEqual([]);
+    }
+  });
+
   it("hands back once when the budget is spent, then holds silently once notified", async () => {
     const spent = heldOn(42, { first: "2026-12-06T12:00:00Z" });
     const first = await run({ probes: [{ verdict: WORK, claim: context(42) }], held: spent });
