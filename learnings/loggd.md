@@ -24,6 +24,7 @@ split.
 - **Seen:** PR #5998, builds 7947 and 7956 (2026-12-23): E2E red on different tests each time, `[host-load]` mean 101 and 98 on 16 CPUs. At 15:46 local, load average 274 with 29 of 40 GB swap used, I/O pressure 84-90% and CPU pressure 5%, so processes were waiting on swap, not CPU. Running at once: two Buildkite builds, and typecheck, lint and Swift builds from several loops. The largest swap holder was `usagebar serve` at 5.8 GB after four days up. #5764 made the E2E log report load; it does not reduce it.
 - **Workaround:** before re-running CI on a load flake, read `uptime` and `/proc/pressure/io`. While load is above about 40 or I/O pressure is high, push nothing and end RETRY_LATER; a re-run then only adds a flake red.
 - **Fix:** https://github.com/felipearos/loggd/issues/6007
+- **Seen again:** 2026-12-23
 
 ### Playwright E2E still goes red on unrelated specs while the host is overloaded (2026-12-23)
 <!-- learning: e2e-red-while-host-overloaded -->
