@@ -1947,7 +1947,7 @@ function PendingBar({
               </span>
             )}
           </div>
-          <Button size="icon-xs" variant="ghost" aria-label="Dismiss" onClick={onDismiss}>
+          <Button size="icon-xs" variant="ghost" className="max-md:size-8" aria-label="Dismiss" onClick={onDismiss}>
             <X />
           </Button>
         </div>
@@ -1958,7 +1958,7 @@ function PendingBar({
             <span className="rounded-sm border border-status-warn/50 px-1.5 py-0.5 font-medium text-status-warn">
               {count === 1 ? "1 change" : `${count} changes`}
             </span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">{labels.join(" · ")}</span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground max-md:basis-full max-md:whitespace-normal">{labels.join(" · ")}</span>
             {problems > 0 && <span className={TONE_TEXT.bad}>{problems === 1 ? "Fix 1 problem first" : `Fix ${problems} problems first`}</span>}
             <Button size="sm" variant="ghost" onClick={onDiscard}>
               Discard

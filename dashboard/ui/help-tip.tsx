@@ -1,6 +1,8 @@
 /**
- * A `?` beside a label that shows its help on hover or focus, so a form keeps
- * one line per field and the longer explanation is there when someone asks.
+ * Help that waits to be asked for. `HelpTip` is a `?` beside a label, so a form
+ * keeps one line per field and the longer explanation is there when someone
+ * asks; `TapTooltip` puts the same on a caption or a mark. Both show on hover,
+ * on focus and on a tap.
  */
 import { CircleHelp } from "lucide-react";
 import { useRef, useState, type ReactElement, type ReactNode } from "react";

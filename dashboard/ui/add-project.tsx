@@ -161,12 +161,12 @@ function RepoList({
                     )}
                   >
                     <span className="grid min-w-0">
-                      <span className="truncate font-mono text-xs">
+                      <span className="truncate font-mono text-xs max-md:break-all max-md:whitespace-normal">
                         <span className="text-muted-foreground">{entry.nameWithOwner.slice(0, slash + 1)}</span>
                         <span className="font-semibold">{entry.nameWithOwner.slice(slash + 1)}</span>
                       </span>
                       {entry.description !== null && (
-                        <span className="mt-0.5 truncate text-xs text-muted-foreground">{entry.description}</span>
+                        <span className="mt-0.5 truncate text-xs text-muted-foreground max-md:whitespace-normal">{entry.description}</span>
                       )}
                     </span>
                     <span className="flex items-center gap-2">

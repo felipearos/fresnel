@@ -267,8 +267,8 @@ export function JavSettings({
         <div className="flex flex-wrap gap-2">
           {draft.labels.length === 0 && <span className="text-sm text-muted-foreground">No labels yet.</span>}
           {draft.labels.map((label) => (
-            <Badge key={label} variant="outline" className="gap-1 font-mono font-normal max-md:h-8.5 max-md:max-w-full max-md:overflow-visible max-md:pr-0">
-              {label}
+            <Badge key={label} variant="outline" className="gap-1 font-mono font-normal max-md:h-auto max-md:min-h-8.5 max-md:max-w-full max-md:overflow-visible max-md:py-0 max-md:pr-0">
+              <span className="min-w-0 max-md:break-all max-md:whitespace-normal">{label}</span>
               <Button
                 type="button"
                 variant="ghost"

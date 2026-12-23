@@ -168,7 +168,8 @@
   }
 
   /* Opening the sidebar sheet focuses a button, and its tooltip then covered a row. */
-  body:has([data-slot="sidebar"][data-mobile="true"]) [data-slot="tooltip-content"] {
+  /* Not under a dialog opened from the sheet (Add project), which has help of its own. */
+  body:has([data-slot="sidebar"][data-mobile="true"]):not(:has([data-slot="dialog-content"])) [data-slot="tooltip-content"] {
     display: none;
   }
 

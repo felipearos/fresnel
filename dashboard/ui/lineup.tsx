@@ -725,14 +725,14 @@ export function LineupEditor({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
           {catalog ? (
             Object.entries(catalog.runners).map(([name, runner]) => (
-              <Tip key={name} content={runner.available ? runner.version : (runner.reason ?? "unavailable")}>
+              <TapTooltip key={name} content={runner.available ? runner.version : (runner.reason ?? "unavailable")} className="max-w-80 whitespace-pre-line">
                 <span className="inline-flex items-center gap-1.5">
                   <span className={cn("size-1.5 rounded-full", runner.available ? "bg-status-good" : "bg-status-bad")} />
                   {harnessName(name)}
                   {runner.available && harnessVersion(runner.version) !== null && ` ${harnessVersion(runner.version)}`}
                   {!runner.available && " unavailable"}
                 </span>
-              </Tip>
+              </TapTooltip>
             ))
           ) : (
             <span>
@@ -1076,7 +1076,7 @@ function Cell({
               type="button"
               onClick={onRevert}
               aria-label={`Back to ${revertTo}`}
-              className="inline-flex size-6 shrink-0 items-center justify-center max-md:size-8 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
+              className="inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground max-md:size-8"
             >
               <RotateCcw aria-hidden className="size-3.5" />
             </button>
@@ -1402,9 +1402,9 @@ function StageRow({
       {(note !== null || issues.length > 0) && (
         <div className="space-y-1 px-3 pb-2">
           {issues.map((issue) => (
-            <Tip key={issue.problem} content={issue.problem}>
+            <TapTooltip key={issue.problem} content={issue.problem} className="max-w-80 whitespace-pre-line">
               <p className="text-xs text-status-bad">{issue.message}</p>
-            </Tip>
+            </TapTooltip>
           ))}
           {note !== null && (
             <p role="status" className="border-l-2 border-status-info bg-status-info/[0.08] px-2 py-1 text-xs">
@@ -1435,9 +1435,9 @@ function StageRow({
               </button>
             </p>
           ) : runnerCatalog && !runnerCatalog.available ? (
-            <Tip content={runnerCatalog.reason}>
+            <TapTooltip content={runnerCatalog.reason} className="max-w-80 whitespace-pre-line">
               <p className="-mt-1 pb-2 pl-3 text-xs text-status-warn">{harnessName(runner)} could not be asked for its models; type the id.</p>
-            </Tip>
+            </TapTooltip>
           ) : null}
         </>
       )}
@@ -1466,7 +1466,7 @@ function StageRow({
                               fallbackEfforts: Object.keys(original.fallbackEfforts).length ? original.fallbackEfforts : null,
                             })
                           }
-                          className="inline-flex size-5 items-center justify-center max-md:size-8 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
+                          className="inline-flex size-5 items-center justify-center text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground max-md:size-8"
                         >
                           <RotateCcw aria-hidden className="size-3" />
                         </button>
@@ -1519,9 +1519,9 @@ function StageRow({
                       <HarnessMark runner={routeRunner} className="size-3.5" />
                       {modelName(id, routeRunner, catalog?.runners[routeRunner], schema.aliasTargets)}
                     </span>
-                    <Tip content="Used while this stage names no fallbacks of its own; one you add goes ahead of it">
+                    <TapTooltip className="max-w-80" content="Used while this stage names no fallbacks of its own; one you add goes ahead of it">
                       <span className="border px-1.5 text-[10px] text-muted-foreground">default</span>
-                    </Tip>
+                    </TapTooltip>
                   </li>
                 );
               })}

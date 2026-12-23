@@ -489,7 +489,7 @@ function RunsTable({ runs }: { runs: AutomationRunView[] }) {
             </TableCell>
             <TableCell className="max-w-md align-top">
               <div>{run.automationName}</div>
-              <div className="truncate text-xs text-muted-foreground" title={`${run.summary}\n${run.logPath}`}>
+              <div className="truncate text-xs text-muted-foreground max-md:min-w-56 max-md:break-words max-md:whitespace-normal" title={`${run.summary}\n${run.logPath}`}>
                 {run.summary}
               </div>
             </TableCell>
