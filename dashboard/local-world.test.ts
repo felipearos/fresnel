@@ -19,6 +19,7 @@ import { evalsGroup } from "./evals-group";
 import type { GateRunner } from "./gate-run";
 import { hostSettingsGroup } from "./host-settings-group";
 import { pushGroup } from "./push-group";
+import { harnessVersionGroup } from "./harness-version-group";
 import { intakeGroup } from "./intake-group";
 import { javGroup } from "./jav-group";
 import { learningsFileGroup } from "./learnings-file-group";
@@ -111,12 +112,13 @@ const RECORDS_ROWS: readonly RouteId[] = [
 ];
 /** The registered projects' two top-level reads (#355), handlers once the registry's reads are given. */
 const PROJECTS_ROWS: readonly RouteId[] = ["GET /api/projects", "GET /api/projects/health"];
-/** The host settings', push devices' (#871) and intake rows (#352): handlers once their dependency is given, not served without it. */
+/** The host settings', push devices' (#871), harness reading's (#941) and intake rows (#352): handlers once their dependency is given, not served without it. */
 const HOST_ROWS: readonly RouteId[] = [
   "GET /api/host-settings",
   "POST /api/host-settings",
   "GET /api/push",
   "POST /api/push/devices",
+  "GET /api/harness-version",
   "GET /api/intake",
   "GET /api/intake/metrics",
   "GET /api/intake/session",
@@ -247,9 +249,10 @@ const records = {} as RecordsGroupDeps;
 const projects = {} as ProjectsGroupDeps;
 
 // Never called: the host fakes only make the host rows handlers.
-const host: Required<Pick<LocalWorldDeps, "hostSettings" | "push" | "intake" | "lineup">> = {
+const host: Required<Pick<LocalWorldDeps, "hostSettings" | "push" | "harnessVersion" | "intake" | "lineup">> = {
   hostSettings: {},
   push: {} as Required<LocalWorldDeps>["push"],
+  harnessVersion: {} as Required<LocalWorldDeps>["harnessVersion"],
   intake: {
     tickets: async () => {
       throw new Error("no intake read in this test");
@@ -457,6 +460,7 @@ describe("the local world", () => {
       ...Object.keys(settingsGroup(undefined)),
       ...Object.keys(hostSettingsGroup(host.hostSettings)),
       ...Object.keys(pushGroup(host.push)),
+      ...Object.keys(harnessVersionGroup(host.harnessVersion)),
       ...Object.keys(intakeGroup(host.intake)),
       ...Object.keys(lineupGroup(host.lineup)),
       ...Object.keys(onboardingGroup(onboarding)),

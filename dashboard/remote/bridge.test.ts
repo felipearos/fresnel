@@ -162,6 +162,7 @@ function machine(over: { evalsExec?: Executor } = {}) {
     }),
     hostSettingsEnv: { XDG_CONFIG_HOME: join(f.root, "xdg") },
     push: { view: async () => ({ ok: true, value: { publicKey: null, keyProblem: null, alerts: { on: false, why: null }, kinds: [], projects: [], devices: [], malformed: [] } }), act: async () => ({ ok: false, refused: true, message: "not in this fixture" }) },
+    harnessVersion: { latest: () => ({ readAt: null, problem: null, loops: "unreadable", checkouts: [] }) },
   });
   const fetchLocal = async (url: string): Promise<Response> => {
     const parsed = new URL(url);
@@ -248,6 +249,7 @@ const FULL = [
   "/api/projects/health",
   "/api/host-settings",
   "/api/push",
+  "/api/harness-version",
   "/api/p/fixture/dashboard",
   "/api/p/fixture/controls",
   "/api/p/fixture/loops/ralph/control",
@@ -660,6 +662,7 @@ describe("snapshots", () => {
         `${GLOBAL_SNAPSHOT_PROJECT} _/host-settings`,
         `${GLOBAL_SNAPSHOT_PROJECT} _/projects`,
         `${GLOBAL_SNAPSHOT_PROJECT} _/push`,
+        `${GLOBAL_SNAPSHOT_PROJECT} _/harness-version`,
         "fixture agents",
         "fixture checkout/ralph",
         "fixture control/ralph",

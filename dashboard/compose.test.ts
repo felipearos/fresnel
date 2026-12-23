@@ -364,6 +364,53 @@ describe("composeServer", () => {
     composed.chats.stopAll();
   });
 
+  it("takes one harness reading for the page and the notification, on an executor that outlasts the CLI", async () => {
+    const a = tempDir("a");
+    const b = tempDir("b");
+    const { composed, ranOn, callsOf, recorders, ralphAdapters, worktree } = compose([entry("a", a), entry("b", b)]);
+    const commit = "a".repeat(40);
+    for (const recorder of recorders) {
+      recorder.on((invocation) => scriptOf(invocation) === "loop/push-notification.ts", { status: 0, stdout: "raised\n", stderr: "" });
+      recorder.on((invocation) => invocation.args[1] === "told", { status: 0, stdout: "", stderr: "" });
+      recorder.on((invocation) => scriptOf(invocation) === "loop/harness-version.ts", {
+        status: 0,
+        stdout: JSON.stringify({
+          version: 1,
+          loops: "found",
+          checkouts: [
+            {
+              path: "/h/ralph",
+              state: "behind",
+              reason: null,
+              missing: { count: 1, oldestAt: "2026-12-01T00:00:00.000Z", oldestCommit: commit, subjects: ["one"], more: 0 },
+              update: { command: "git -C /h/ralph pull --ff-only" },
+              owed: true,
+              own: [worktree],
+              loops: [{ worktree, harness: "old" }],
+            },
+          ],
+        }),
+        stderr: "",
+      });
+    }
+    // Nothing is read until somebody asks, and the first pass does not wait for the answer.
+    expect(ralphAdapters).toHaveLength(0);
+    await composed.watchHarness();
+    expect(callsOf("loop/push-notification.ts")).toEqual([]);
+    const view = async () => (await (await composed.fetch(get("/api/harness-version"))).json()) as { readAt: string | null; checkouts: { loops: unknown[] }[] };
+    await vi.waitFor(async () => expect((await view()).readAt).not.toBeNull());
+    expect((await view()).checkouts.map(({ loops }) => loops)).toEqual([[{ project: "a", loop: "ralph", harness: "old" }]]);
+    expect(callsOf("loop/harness-version.ts").map(({ args }) => args.slice(1))).toEqual([
+      ["--json", "--start", `${CLI_DIR}/start.sh`, "--worktree", worktree],
+    ]);
+
+    await composed.watchHarness();
+    await composed.watchHarness();
+    expect(callsOf("loop/push-notification.ts").map(({ env }) => env.RALPH_PROJECT_ID)).toEqual(["a"]);
+    expect(callsOf("loop/harness-version.ts").slice(1).map(({ args }) => args.slice(1))).toEqual([["told", "--checkout", "/h/ralph", "--commit", commit]]);
+    expect(ranOn("loop/harness-version.ts")).toEqual([110_000, 110_000]);
+  });
+
   it("runs one reconcile and one watchdog pass on demand, each on one registry read and the local read only", async () => {
     const a = tempDir("a");
     const b = tempDir("b");

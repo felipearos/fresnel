@@ -7,6 +7,7 @@
  * own reason, and an answered read answers a JSON success.
  */
 import { describe, expect, it } from "vitest";
+import type { HarnessVersionView } from "../contracts";
 import { ROUTE_TABLE, type RouteRow } from "../route-table";
 import { DEMO_DECISIONS, isRefusal } from "./decisions";
 import { createDemoRouter } from "./router";
@@ -137,6 +138,19 @@ describe("the demo covers the route table", () => {
     const quiet = await shared(new Request(`${BASE}/api/p/tiny-cli/doctor`, { method: "POST", body: JSON.stringify({ loop: LOOP }) }));
     expect(((await quiet.json()) as { plugins: unknown[] }).plugins).toEqual([]);
     expect((await shared(new Request(`${SHOWCASE}/chat`, { method: "POST", body: JSON.stringify({ loop: "nobody" }) }))).status).toBe(404);
+  });
+
+  it("shows the showcase project's loops on a harness three changes behind, on the demo's clock", async () => {
+    const response = await shared(new Request(`${BASE}/api/harness-version`));
+    const { readAt, checkouts } = (await response.json()) as HarnessVersionView;
+    expect(checkouts).toHaveLength(1);
+    const { missing, loops } = checkouts[0]!;
+    expect(missing?.count).toBe(3);
+    expect(missing?.subjects).toHaveLength(3);
+    const nowMs = T0 + 3 * 60_000;
+    expect(nowMs - Date.parse(missing!.oldestAt)).toBe(2 * 24 * 3_600_000);
+    expect(Date.parse(readAt!)).toBeLessThanOrEqual(nowMs);
+    expect(loops.map(({ project, harness }) => [project, harness])).toEqual([["kitchen-sink", "old"], ["kitchen-sink", "current"]]);
   });
 
   it.each(REFUSED)("refuses %s", async (key, reason) => {

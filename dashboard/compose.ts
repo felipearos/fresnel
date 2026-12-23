@@ -43,6 +43,8 @@ import { createOnboardingAdapter } from "./onboarding-adapter";
 import type { createProjectSleepAdapter } from "./project-sleep-adapter";
 import { createClaudeAccountsAdapter } from "./claude-accounts-adapter";
 import { createPushAdapter } from "./push-adapter";
+import { createHarnessVersionKeeper, harnessLoopsFrom } from "./harness-version";
+import { createHarnessVersionAdapter } from "./harness-version-adapter";
 import { CONNECTORS_TIMEOUT_MS, createConnectorsAdapter } from "./connectors-adapter";
 import { createEvalsAdapter } from "./evals-adapter";
 import type { createLearningsFileAdapter } from "./learnings-file-adapter";
@@ -52,6 +54,7 @@ import {
   createReconcileAdapter,
   reconcile,
   targetsFrom,
+  watchHarness,
   watchMigrations,
   watchProjectsFrom,
   type ReconcileConfig,
@@ -140,6 +143,8 @@ export interface ComposedServer {
   reconcile: () => Promise<void>;
   /** One guarded migration-watchdog pass. */
   watchMigrations: () => Promise<void>;
+  /** One guarded harness-watchdog pass, over the last harness reading. */
+  watchHarness: () => Promise<void>;
   chats: ChatSessions;
 }
 
@@ -432,6 +437,32 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     cwd: harness,
     memory: factories.usagebarMemory(),
   });
+  // The local read, not the page's: the roster and each worktree's record from
+  // `loop-state status --json` alone, no `gh` and no per-loop reads. Its own
+  // adapter per project rather than the request scopes', because the scheduled
+  // passes and the harness reading run whether or not anybody has that project open.
+  const localRead = (roots: string[]) => () =>
+    deps
+      .ralphAdapter({
+        cliDir: config.cliDir,
+        roots,
+        ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
+        exec: defaultExecutor,
+      })
+      .readLocal();
+  // Longer than the CLI's own 90 s, so a slow fetch ends in its answer and not in a kill.
+  const harnessExecutor = deps.executor(110_000);
+  const harnessAdapter = createHarnessVersionAdapter({
+    cliDir: config.cliDir,
+    ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
+    ...(config.startScript === undefined ? {} : { startScript: config.startScript }),
+    exec: harnessExecutor,
+  });
+  // One keeper for the server: the page and the notification use the same reading.
+  const harnessVersion = createHarnessVersionKeeper({
+    adapter: harnessAdapter,
+    loops: async () => harnessLoopsFrom(registry.list().map(({ id, roots }) => ({ project: id, read: localRead(roots) }))),
+  });
   const fetch = createHandler({
     projects: () => scopesFor(registry.list()),
     shell: deps.shell.html,
@@ -458,6 +489,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
       exec: defaultExecutor,
     }),
+    harnessVersion,
     hosts: new Set(config.hosts),
     // A failed watch or snapshot read goes to the server's journal; a test's own log wins.
     snapshotStream: { log: (line: string) => log.err(line), ...deps.snapshotStream },
@@ -478,11 +510,8 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   // (#765). Outlives passes like `reconcileSeen`, and is per process for the
   // same reason: a restarted dashboard says each standing state once again.
   const reconcileSaid: Said = new Map();
-  // The local read, not the page's: the roster and each worktree's record from
-  // `loop-state status --json` alone, no `gh` and no per-loop reads. Its own
-  // adapter per project rather than the request scopes', because the pass runs
-  // whether or not anybody has that project open. The walk itself is
-  // `targetsFrom`, where it is tested.
+  // The reconcile pass's targets. The walk itself is `targetsFrom`, where it
+  // is tested.
   const reconcileTargets = (): Promise<ReconcileTarget[]> => {
     // One reading of the registry per pass, so the walk and the deps a target
     // is built with cannot disagree about which projects there are.
@@ -495,15 +524,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     return targetsFrom(
       [...registered.values()].map(({ project, roots }) => ({
         project: project.id,
-        read: () =>
-          deps
-            .ralphAdapter({
-              cliDir: config.cliDir,
-              roots,
-              ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-              exec: defaultExecutor,
-            })
-            .readLocal(),
+        read: localRead(roots),
       })),
       ({ project, loop, worktree }) => ({
         // The factory reads the worktree and the project id; a `ControlTarget`
@@ -533,15 +554,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     watchProjectsFrom(
       registry.list().map(({ roots, id }) => ({
         project: id,
-        read: () =>
-          deps
-            .ralphAdapter({
-              cliDir: config.cliDir,
-              roots,
-              ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-              exec: defaultExecutor,
-            })
-            .readLocal(),
+        read: localRead(roots),
       })),
       (line) => log.err(line),
       reconcileSaid,
@@ -550,6 +563,10 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   // cost a `bun` push every tick. Outlives passes like `reconcileSeen`; the
   // dedupe that survives a restart is push-notification's own, at the root.
   const migrationsPushed = new Set<string>();
+  // The harness notifications this process has raised and recorded, for the
+  // same reason; the harness CLI's host file is what survives a restart.
+  const harnessRaised = new Set<string>();
+  const harnessRecorded = new Set<string>();
   // Each pass is already non-throwing; these guards are what keep a throw
   // from one anyway from costing the other its tick.
   const guarded = async (what: string, pass: () => Promise<unknown>): Promise<void> => {
@@ -583,6 +600,18 @@ export function composeServer(deps: ServerDeps): ComposedServer {
           adapter: reconcileAdapter,
           alertSeconds: reconciling.migrationAlertSeconds,
           pushed: migrationsPushed,
+          log: (line) => log.out(line),
+        }),
+      ),
+    watchHarness: () =>
+      guarded("harness-watchdog", () =>
+        watchHarness({
+          owed: harnessVersion.owed(),
+          projects: watchProjects,
+          adapter: reconcileAdapter,
+          told: harnessAdapter.told,
+          raised: harnessRaised,
+          recorded: harnessRecorded,
           log: (line) => log.out(line),
         }),
       ),

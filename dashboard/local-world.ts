@@ -20,6 +20,8 @@ import { doctorGroup, type DoctorGroupDeps } from "./doctor-group";
 import type { EvalsAdapter } from "./evals-adapter";
 import { evalsGroup } from "./evals-group";
 import type { Env } from "./contracts";
+import type { HarnessVersionKeeper } from "./harness-version";
+import { harnessVersionGroup } from "./harness-version-group";
 import { hostSettingsGroup } from "./host-settings-group";
 import type { PushAdapter } from "./push-adapter";
 import { pushGroup } from "./push-group";
@@ -73,6 +75,7 @@ export interface LocalWorldDeps {
   settings?: SettingsGroupDeps;
   hostSettings?: Env;
   push?: PushAdapter;
+  harnessVersion?: Pick<HarnessVersionKeeper, "latest">;
   intake?: IntakeAdapter;
   lineup?: (request: Request) => Promise<Response>;
   onboarding?: OnboardingGroupDeps;
@@ -108,6 +111,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...lineupGroup(deps.lineup),
     ...hostSettingsGroup(deps.hostSettings),
     ...pushGroup(deps.push),
+    ...harnessVersionGroup(deps.harnessVersion),
     ...automationsGroup(deps.automations),
     ...pullDetailGroup(deps.pullDetail),
     ...agentsRosterGroup(deps.agentsRoster, deps.projectRemoval),

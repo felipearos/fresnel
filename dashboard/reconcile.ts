@@ -72,13 +72,14 @@
  * injected executor — because `read-only.test.ts` forbids the GUI from
  * importing ralph TypeScript. The one harness command it names is
  * `push-notification.ts push`; the migration watchdog beside it also reads two
- * things from `gh` (#434).
+ * things from `gh` (#434), and the harness watchdog is handed its reading (#941).
  */
 import { gatedStart, type AgentsDeps } from "./agents";
 import { defaultBunPath } from "./adapter";
 import { rosterNames, type Env, type LoopRetryView, type RosterLoop, type StartResult } from "./contracts";
 import { guarded, type Executor, type Invocation } from "./control-adapter";
 import { readRecord, type LifecycleDeps } from "./lifecycle";
+import type { HarnessEpisode } from "./harness-version";
 import type { LoopStateReport } from "./lifecycle-adapter";
 import { raisedAt, raisedRows, type RawFile } from "./records";
 import type { RecordsAdapter } from "./records-adapter";
@@ -100,6 +101,7 @@ export const RECONCILE_SURFACE = {
       retried: "loop-retried",
       retryCapped: "loop-retry-capped",
       migrationStalled: "migration-applied-stalled",
+      harnessBehind: "harness-behind",
     },
     env: { root: "RALPH_STATE_ROOT", project: "RALPH_PROJECT_ID", loop: "RALPH_LOOP_NAME", run: "RALPH_RUN_ID" },
   },
@@ -128,6 +130,8 @@ export const RECONCILE_SURFACE = {
    * keeps a dashboard restart from paging the same stalled PR again.
    */
   watchdog: { run: "migration-watchdog" },
+  /** The run the harness notification is keyed under (#941), fixed for the same reason. */
+  harness: { run: "harness-version" },
 } as const;
 
 /** How often the pass runs, and the bound on attempts, when nothing says otherwise. */
@@ -307,6 +311,12 @@ export interface PushInput {
   run: string;
   /** A retry's attempt number, the schedule's length and the cause, as `push --retry-*` carries them. */
   retry?: { attempt: number; of: number; cause: string };
+  /**
+   * This caller alone raises the occurrence, and repeats it until it was
+   * raised. The push then counts only when the CLI says `raised`: it exits 0
+   * whatever happens.
+   */
+  soleSender?: true;
 }
 
 export interface ReconcileAdapterConfig {
@@ -354,6 +364,7 @@ export function createReconcileAdapter(config: ReconcileAdapterConfig): Reconcil
             "--retry-cause",
             input.retry.cause,
           ]),
+      ...(input.soleSender === true ? ["--sole-sender"] : []),
     ],
     cwd: input.worktree,
     env: {
@@ -367,7 +378,9 @@ export function createReconcileAdapter(config: ReconcileAdapterConfig): Reconcil
   return {
     push: async (input) => {
       const result = await run(pushInvocation(input));
-      return result.status === 0 ? { ok: true } : { ok: false, why: result.stderr.trim() || String(result.status) };
+      if (result.status !== 0) return { ok: false, why: result.stderr.trim() || String(result.status) };
+      if (input.soleSender === true && result.stdout.trim() !== "raised") return { ok: false, why: "the push did not say it was raised" };
+      return { ok: true };
     },
     listMigrations: async (worktree) => {
       const listed = await run({ command: gh.command, args: [...gh.list], cwd: worktree, env: baseEnv });
@@ -1190,7 +1203,7 @@ async function raiseCap(
  * bookkeeping. Answers whether it was written, which the watchdog's
  * in-process set keys on.
  */
-async function push(deps: Pick<ReconcileDeps, "adapter" | "log">, input: PushInput): Promise<boolean> {
+async function push(deps: Pick<ReconcileDeps, "log"> & { adapter: Pick<ReconcileAdapter, "push"> }, input: PushInput): Promise<boolean> {
   const outcome = await deps.adapter.push(input);
   if (!outcome.ok) {
     (deps.log ?? ((): void => undefined))(`reconcile: ${input.kind} for ${input.loop} was not recorded: ${outcome.why}`);
@@ -1349,6 +1362,72 @@ export async function watchMigrations(deps: MigrationWatchDeps): Promise<Migrati
     }
   }
   return pass;
+}
+
+export interface HarnessWatchDeps {
+  /** What the last harness reading says the operator is owed. */
+  owed: readonly HarnessEpisode[];
+  /** The registered projects in order, each with its root; asked only when there is something to push. */
+  projects: () => Promise<MigrationWatchDeps["projects"]>;
+  adapter: Pick<ReconcileAdapter, "push">;
+  /** Record an episode in the host's file, which is what holds across a restart and a changed root. */
+  told: (checkout: string, commit: string) => Promise<boolean>;
+  /** Occurrences this process has raised, and those it has also recorded. Both outlive a pass. */
+  raised: Set<string>;
+  recorded: Set<string>;
+  log?: (line: string) => void;
+}
+
+/**
+ * One pass of the harness watchdog (#941): tell the operator once, for the
+ * whole host, that a checkout loops run from has been missing a merged change
+ * for more than a day.
+ *
+ * Raised first and recorded after, in two steps: an episode recorded before
+ * its push could be lost, and one that cannot be recorded is not pushed again
+ * by this process.
+ */
+export async function watchHarness(deps: HarnessWatchDeps): Promise<void> {
+  const log = deps.log ?? ((): void => undefined);
+  const kind = RECONCILE_SURFACE.push.kinds.harnessBehind;
+  let projects: MigrationWatchDeps["projects"] | undefined;
+  for (const { checkout, commit, oldestAt, count, update, ownProjects } of deps.owed) {
+    const occurrence = `${kind}:${commit}:${checkout}`;
+    if (deps.recorded.has(occurrence)) continue;
+    if (!deps.raised.has(occurrence)) {
+      projects ??= await deps.projects();
+      const rooted = projects.flatMap(({ project, root }) => (root === null ? [] : [{ project, root }]));
+      // Through the harness's own project when it can be, so that its news
+      // does not land in another project's channel.
+      const from = rooted.find(({ project }) => ownProjects.includes(project)) ?? rooted[0];
+      if (from === undefined) {
+        log(`harness-watchdog: ${checkout}: no project has a loop worktree to notify from, retrying next tick`);
+        continue;
+      }
+      const changes = `${String(count)} merged ${count === 1 ? "change" : "changes"}`;
+      const raised = await push(deps, {
+        kind,
+        occurrence,
+        subject: `The harness the loops run is missing ${changes}`,
+        body: [
+          `checkout: ${checkout}`,
+          `missing: ${changes}, the oldest since ${oldestAt}`,
+          "command" in update ? `update: ${update.command}` : `update: a pull cannot do it: ${update.why}`,
+          "running loops need a restart to pick the update up",
+        ].join("\n"),
+        priority: "normal",
+        worktree: from.root.worktree,
+        project: from.project,
+        loop: from.root.loop,
+        run: RECONCILE_SURFACE.harness.run,
+        soleSender: true,
+      });
+      if (!raised) continue;
+      deps.raised.add(occurrence);
+    }
+    if (await deps.told(checkout, commit)) deps.recorded.add(occurrence);
+    else log(`harness-watchdog: ${checkout}: the notification was raised but could not be recorded, retrying next tick`);
+  }
 }
 
 export interface ScheduleOptions {
