@@ -998,9 +998,17 @@ them, and refuses the writes.
   Each is `pending-merge` until `origin/<baseBranch>` names it, then `ready`,
   with its roster PR (`gh pr list --head ralph-roster/add-<name>`). A `ready`
   agent whose supervisor is alive has been started and is left out, however
-  stale the main checkout's branch is. Read-only:
-  it never fetches, so the base branch is as last fetched — every running loop
-  fetches each iteration, and a Start fetches first.
+  stale the main checkout's branch is. The base branch is as last fetched —
+  every running loop fetches each iteration, and a Start fetches first — except
+  when a roster PR reads as merged and that ref does not list its agent yet:
+  then this read fetches the base branch, at most once a minute per PR. It moves
+  only `origin/<baseBranch>`, never a checkout. Each agent's roster PR is looked
+  up at most once a minute per process (#939), since the page polls this read
+  and every loop shares the same GitHub limit; "no PR" is reused too, a failed
+  lookup is not. Adding an agent, opening its PR again, merging it and
+  cancelling it from the dashboard show on the next read; checks, mergeability
+  and a merge or close made on GitHub can show up to a minute late. Merge and
+  Cancel always ask GitHub themselves.
 - `GET /api/labels` — `{ project, repo, labels, problems }`: every label the
   roster's loops need, from `loop/preflight.ts --labels --loop <name> --role
   <role>` per loop plus `ready-for-agent` and `priority:urgent` for each coder

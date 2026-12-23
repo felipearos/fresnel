@@ -98,6 +98,8 @@ export interface AgentsDeps {
   mergedFetches?: MergedFetches;
   /** The last rules-PR lookup each kind and repo answered; no caching when absent. */
   rulesPrs?: RulesPrCache;
+  /** The last roster-PR lookup of each waiting agent's branch; no caching when absent. */
+  rosterPrs?: RosterPrCache;
   /** Where Add agent reports its progress; the module's own when absent. */
   addProgress?: AddProgressStore;
 }
@@ -233,6 +235,79 @@ async function pendingRulesPr(
   return found.value;
 }
 
+/**
+ * The roster-PR lookup `listPendingAgents` last made for each `add` branch.
+ * The page polls that read every few seconds and `gh` has one hourly budget
+ * for the whole host, so without this each waiting agent spends a call per
+ * poll. An entry holds the lookup itself, not only its answer: concurrent
+ * reads share one call, and a forgotten lookup has no entry left to store its
+ * late answer in.
+ */
+export interface RosterPrCache {
+  now(): number;
+  readonly entries: Map<string, RosterPrLookup>;
+}
+
+interface RosterPrLookup {
+  /** When GitHub was asked, not when it answered: the answer may be that old. */
+  at: number;
+  /** Still running: shared however long it takes. */
+  running: boolean;
+  answer: Promise<Read<RosterPrView | null>>;
+}
+
+/**
+ * How long a roster-PR lookup is reused. The dashboard's own writes forget
+ * the entry, so only a PR opened, merged or closed on GitHub waits this out.
+ */
+export const ROSTER_PR_TTL_MS = 60_000;
+
+// By base branch too: two projects can share a repository and differ only in that.
+const rosterPrKey = (deps: AgentsDeps, config: AgentProjectConfig, name: string): string =>
+  [config.repo, config.baseBranch, deps.agents.branchFor("add", name)].join("\u0000");
+
+/**
+ * `findPr` for the polled agents list: from the cache within the TTL. Only
+ * that list reads through it: a route that acts on the PR asks GitHub.
+ */
+async function polledRosterPr(deps: AgentsDeps, config: AgentProjectConfig, name: string): Promise<RosterPrView | null> {
+  const cache = deps.rosterPrs;
+  if (cache === undefined) return findPr(deps, config, "add", name);
+  const key = rosterPrKey(deps, config, name);
+  const now = cache.now();
+  let entry = cache.entries.get(key);
+  if (entry === undefined || (!entry.running && now - entry.at >= ROSTER_PR_TTL_MS)) {
+    const asked: RosterPrLookup = { at: now, running: true, answer: lookUpPr(deps, config, "add", name) };
+    entry = asked;
+    cache.entries.set(key, asked);
+    // A failed lookup says nothing about the PR, so the next read asks again.
+    // Only its own entry goes: a newer lookup may have taken the key.
+    const settle = (kept: boolean): void => {
+      asked.running = false;
+      if (!kept && cache.entries.get(key) === asked) cache.entries.delete(key);
+    };
+    asked.answer.then((found) => settle(found.ok), () => settle(false));
+  }
+  const found = await entry.answer;
+  return found.ok ? found.value : null;
+}
+
+/**
+ * Run a write that opens, merges or closes `name`'s `add` roster PR, and
+ * forget its cached lookup. Before the write, so no read during it answers
+ * from the cache; after it, so a lookup begun meanwhile does not outlive it;
+ * and whatever came of it, since a write that failed may still have landed.
+ */
+async function writingRosterPr<T>(deps: AgentsDeps, config: AgentProjectConfig, name: string, write: () => Promise<T>): Promise<T> {
+  const forget = () => deps.rosterPrs?.entries.delete(rosterPrKey(deps, config, name));
+  forget();
+  try {
+    return await write();
+  } finally {
+    forget();
+  }
+}
+
 /** How a rules read treats the open PR: look it up (the default), or skip it and answer none. */
 export interface RulesReadOptions {
   pending?: "read" | "skip";
@@ -272,9 +347,13 @@ const readBaseConfig = async (deps: AgentsDeps, config: AgentProjectConfig, cwd?
 const ownRosterPr = (pr: RosterPrView, config: AgentProjectConfig): boolean =>
   pr.fromFork !== true && (pr.base === undefined || pr.base === config.baseBranch);
 
-/** The roster PR from this repository into the base branch, for `edit` of `name`; null when there is none or it cannot be read. */
+/** Ask GitHub for the roster PR from this repository into the base branch, for `edit` of `name`. */
+const lookUpPr = (deps: AgentsDeps, config: AgentProjectConfig, edit: RosterEdit, name: string): Promise<Read<RosterPrView | null>> =>
+  deps.agents.findPr(config.repo, deps.agents.branchFor(edit, name), config.baseBranch);
+
+/** That roster PR; null when there is none or it cannot be read. */
 const findPr = async (deps: AgentsDeps, config: AgentProjectConfig, edit: RosterEdit, name: string): Promise<RosterPrView | null> => {
-  const found = await deps.agents.findPr(config.repo, deps.agents.branchFor(edit, name), config.baseBranch);
+  const found = await lookUpPr(deps, config, edit, name);
   return found.ok ? found.value : null;
 };
 
@@ -352,14 +431,18 @@ const rosterPr = (deps: AgentsDeps, config: AgentProjectConfig, edit: RosterEdit
       : `Removes \`${name}\` from \`loops\` in \`.ralph/config.json\`.\n\nIts worktree was deleted from the dashboard.`,
 });
 
-/** The roster PR adding or removing `name`. */
-const openRosterPr = (deps: AgentsDeps, config: AgentProjectConfig, edit: RosterEdit, name: string, text: string): Promise<Read<RosterPrView>> =>
-  openConfigPr(deps, config, rosterPr(deps, config, edit, name), text);
+/** The roster PR adding or removing `name`. Only the `add` branch's lookup is cached, so only it is forgotten. */
+const openRosterPr = (deps: AgentsDeps, config: AgentProjectConfig, edit: RosterEdit, name: string, text: string): Promise<Read<RosterPrView>> => {
+  const open = () => openConfigPr(deps, config, rosterPr(deps, config, edit, name), text);
+  return edit === "add" ? writingRosterPr(deps, config, name, open) : open();
+};
 
 /** Open the PR for a roster branch already on origin: the push went through, the `gh pr create` after it did not. */
 async function openPushedRosterPr(deps: AgentsDeps, config: AgentProjectConfig, name: string): Promise<Read<RosterPrView>> {
   const { branch, title, body } = rosterPr(deps, config, "add", name);
-  const created = await named(deps.agents.createPr({ repo: config.repo, base: config.baseBranch, branch, title, body }), "gh pr create");
+  const created = await writingRosterPr(deps, config, name, () =>
+    named(deps.agents.createPr({ repo: config.repo, base: config.baseBranch, branch, title, body }), "gh pr create"),
+  );
   if (!created.ok) return created;
   const url = prUrlOf(created.value);
   if (url === undefined) return { ok: false, why: "gh pr create printed no PR URL" };
@@ -814,7 +897,7 @@ export async function listPendingAgents(deps: AgentsDeps): Promise<AgentsView> {
   // trusted: one GitHub calls merged means that ref is behind, so fetch it.
   const waiting = new Map<string, RosterPrView | null>();
   for (const { name } of candidates) {
-    if (!onBase(name)) waiting.set(name, await findPr(deps, config.value, "add", name));
+    if (!onBase(name)) waiting.set(name, await polledRosterPr(deps, config.value, name));
   }
   const merged = [...waiting.values()].flatMap((pr) => (pr?.state === "merged" ? [`${baseRef(config.value)} ${pr.url}`] : []));
   const fetches = deps.mergedFetches ?? moduleMergedFetches;
@@ -841,7 +924,7 @@ export async function listPendingAgents(deps: AgentsDeps): Promise<AgentsView> {
     const agent = {
       ...candidate,
       status: onBase(candidate.name) ? ("ready" as const) : ("pending-merge" as const),
-      pr: waiting.has(candidate.name) ? waiting.get(candidate.name)! : await findPr(deps, config.value, "add", candidate.name),
+      pr: waiting.has(candidate.name) ? waiting.get(candidate.name)! : await polledRosterPr(deps, config.value, candidate.name),
     };
     // Readiness is a fold over reads that each degrade on their own, so one
     // agent whose every command fails still leaves the other cards complete.
@@ -1232,7 +1315,7 @@ export async function mergeRosterPr(deps: AgentsDeps, request: { name: string })
   if (pr === null) return refused(`no roster PR for ${name} could be found`);
   if (pr.state !== "open") return refused(`its roster PR is ${pr.state}, not open`, pr);
   if (!ownRosterPr(pr, config)) return refused(`${pr.url} does not target ${config.baseBranch} from this repository, so it is not merged from here`, pr);
-  const merged = await deps.agents.mergePr(pr.url);
+  const merged = await writingRosterPr(deps, config, name, () => deps.agents.mergePr(pr.url));
   if (!merged.ok) return refused(`GitHub did not merge ${pr.url}: ${merged.why}`, pr);
   return { name, outcome: "merged", pr: { ...pr, state: "merged" }, why: `merged ${pr.url} into ${config.baseBranch}` };
 }
@@ -2373,7 +2456,7 @@ export async function deleteAgent(deps: AgentsDeps, request: { name: string; del
       mayRemainOpen = true;
       notes.push(`${open.url} does not target ${config.value.baseBranch}, so it was left alone`);
     } else if (open?.state === "open") {
-      const closed = await agents.closePr(open.url);
+      const closed = await writingRosterPr(deps, config.value, name, () => agents.closePr(open.url));
       closedPr = closed.ok ? "closed" : "failed";
       if (!closed.ok) mayRemainOpen = true;
       notes.push(closed.ok ? `closed ${open.url}` : `${open.url} could not be closed (${closed.why}); close it rather than merge it`);

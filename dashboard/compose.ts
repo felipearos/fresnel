@@ -13,7 +13,7 @@
  * that one factory. `deps.factories` holds only what runs no executor.
  */
 import { createRalphAdapter, defaultBunPath } from "./adapter";
-import type { AgentsDeps, RulesPrCache } from "./agents";
+import type { AgentsDeps, RosterPrCache, RulesPrCache } from "./agents";
 import { createAgentsAdapter } from "./agents-adapter";
 import type { Asset } from "./build";
 import { ChatSessions, createChatRunner } from "./chat";
@@ -185,8 +185,11 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   // One rules-PR cache for the process: the adapter below is per request. A
   // monotonic clock, so a wall-clock step back cannot stretch the TTL.
   const rulesPrs: RulesPrCache = { now: () => performance.now(), entries: new Map() };
+  // The roster-PR lookups the agents poll reuses, for the same two reasons.
+  const rosterPrs: RosterPrCache = { now: () => performance.now(), entries: new Map() };
   const agents = (project: RegisteredProject): AgentsDeps => ({
     rulesPrs,
+    rosterPrs,
     agents: createAgentsAdapter({
       cliDir: config.cliDir,
       root: project.path,
