@@ -17,6 +17,7 @@ split.
 - **Seen:** 2026-12-23, PR #5998 (#5979), two reds in a row on the same tree. Build 7947: 2 failed, 5 flaky, `[host-load]` mean 101.3 on 16 CPUs. Build 7956: 9 failed, 29 flaky, mean 98.3, highest 164. No test failed in both builds. Most failures were 30s `page.goto` timeouts and 5s expects. At 15:36 local the load was still 112, with a CI build, loop typechecks and other projects' `tsc` and vitest runs all on the host. PR #5764 made the overload visible in the log; nothing prevents it.
 - **Workaround:** read the `[host-load]` lines at the end of the E2E log. If they say the host was overloaded and the failures differ from the previous red on the same tree, it is a flake red: do not re-run while `uptime` is still high. Note it in the handoff and end `RETRY_LATER`; re-run once the load is down. The same test failing again on a quiet host is real.
 - **Fix:** https://github.com/felipearos/loggd/issues/6006
+- **Seen again:** 2026-12-23
 
 
 
