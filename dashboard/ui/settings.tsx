@@ -1911,7 +1911,7 @@ function PendingBar({
 }) {
   if (!edit && sent === null) return null;
   return (
-    <div className="sticky bottom-4 z-10 space-y-2">
+    <div data-save-bar className="sticky bottom-4 z-10 space-y-2">
       {sent !== null && (
         <div
           role="status"

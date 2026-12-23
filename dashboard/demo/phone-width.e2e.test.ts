@@ -1,0 +1,570 @@
+// @vitest-environment node
+/**
+ * Every main page of the dashboard is usable at the width of a phone, in a
+ * real browser (#863).
+ *
+ * The suite builds the demo, opens each page of its `kitchen-sink` project
+ * (the one that holds every state the pages draw) on a touch screen 390 px
+ * wide, measures it with `auditPage` (`phone-audit.ts`), narrows the same
+ * document to 360 px and measures it again. Only a browser knows where a line
+ * wraps, what a tap lands on, and what passes the edge of the screen.
+ *
+ * A page that breaks a rule today is listed in `KNOWN_FAULTS`, one line per
+ * page and rule, under the ticket that fixes it. The list only shrinks: a line
+ * whose fault is gone fails the suite until it is deleted, and what every page
+ * shares (header, banners, sidebar, dialogs, toasts) cannot be listed at all.
+ *
+ * The pages come from `PHONE_PAGES`, which is compared with the route tree: a
+ * new page is audited, or says in `NOT_AUDITED` why it is not.
+ *
+ * Every wait is a bounded predicate, never a fixed sleep (AGENTS.md, house
+ * rule 4), and one run reports the problems of every page together.
+ *
+ * With no chromium on the host the browser half is skipped; that a CI host has
+ * one is `click-through.e2e.test.ts`'s to check.
+ */
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { findChromium } from "../e2e-chromium";
+import { bunPath } from "../fixtures";
+import { subprocessSuite } from "../../test-support/test-timeouts";
+import { createRouterFor, type RoutePages } from "../ui/route-tree";
+import { FACTORY_SECTIONS, PROJECT_SECTIONS } from "../ui/settings-sections";
+import { TOAST_MS } from "../ui/toast-model";
+import { RENDER_TIMEOUT_MS, rendered, serve, type BuiltDemo } from "./built-demo";
+import { SHOWCASE_ID } from "./page-context";
+import { auditPage, controlsUnderInsets, type Insets, PHONE_RULES, ruleLine, verdict, type WidthFinding } from "./phone-audit";
+import { SHOWCASE_ROSTER } from "./showcase";
+
+subprocessSuite("builds the demo with bun, serves it and drives a headless chromium", 240_000);
+
+const CHROMIUM = findChromium();
+
+/** The screens a page is measured on, widest first: each page is loaded once, then narrowed. */
+const SCREENS = [
+  { width: 390, height: 844 },
+  { width: 360, height: 740 },
+] as const;
+
+/** How many pages are open at once: each is a renderer, on a host that may be carrying the loops. */
+const PAGES_AT_ONCE = 4;
+
+/**
+ * How long the walk may keep opening pages, of its 240s budget: past this it
+ * reports what it skipped, rather than being killed before it says anything.
+ */
+const WALK_DEADLINE_MS = 140_000;
+
+/** And how long one page may take before it is given up: with one wait of 30s still running then, 230s at worst. */
+const PAGE_DEADLINE_MS = 60_000;
+
+const ofProject = (page: string): string => `/p/${SHOWCASE_ID}${page}`;
+
+/** Every page the suite measures, by its address. */
+const PHONE_PAGES: readonly string[] = [
+  ...[
+    "/",
+    `/loops/${SHOWCASE_ROSTER[0]!.name}`,
+    "/notifications",
+    "/backlog",
+    "/ci",
+    "/usage",
+    "/learnings",
+    "/evals",
+    "/ownership",
+    "/reconciliation",
+    "/labels",
+    ...PROJECT_SECTIONS.map(({ id }) => `/settings/${id}`),
+  ].map(ofProject),
+  "/factory",
+  ...FACTORY_SECTIONS.map(({ id }) => `/settings/${id}`),
+];
+
+/** The routes the suite leaves out, and why. */
+const NOT_AUDITED: Readonly<Record<string, string>> = {
+  "/": "moves into the last project's Agents page",
+  "/$": "an old unscoped address: moves into the last project",
+  "/settings": "redirects to /settings/general",
+  "/p/$project/$": "an unknown page: draws Agents",
+  "/p/$project/automations": "redirects to the Factory's Automations settings",
+  "/p/$project/connectors": "redirects to the project's Connectors settings",
+  "/p/$project/factory": "redirects to /factory",
+  "/p/$project/settings": "redirects to the project's General settings",
+  "/p/$project/intake": "stands alone, in a frame of its own",
+  "/p/$project/states": "the gallery of every state, for whoever builds the pages",
+};
+
+/**
+ * What the pages break today, one line per page and rule, under the ticket
+ * that fixes it. Delete a line when its fault is fixed; never add one for a
+ * page that passed.
+ */
+const KNOWN_FAULTS: readonly string[] = [
+  // #864: All projects, Agents, loop
+  "factory:/factory covered",
+  "factory:/factory tap-target",
+  "/ tap-target",
+  "/loops/ada tap-target",
+  // #865: Notifications, Backlog, CI
+  "/notifications squeezed",
+  "/notifications tap-target",
+  "/notifications input-zoom",
+  "/backlog sideways",
+  "/backlog cut-off",
+  "/backlog tap-target",
+  "/backlog input-zoom",
+  "/ci tap-target",
+  // #866: Usage, Learnings, Evals, Ownership, Reconciliation, Labels
+  "/usage tap-target",
+  "/usage input-zoom",
+  "/learnings tap-target",
+  "/evals covered",
+  "/evals tap-target",
+  "/ownership tap-target",
+  "/labels tap-target",
+  // #867: Settings, the Factory's and the project's
+  "factory:/settings/general tap-target",
+  "factory:/settings/accounts tap-target",
+  "factory:/settings/accounts input-zoom",
+  "factory:/settings/automations tap-target",
+  "/settings/general tap-target",
+  "/settings/gates sideways",
+  "/settings/gates cut-off",
+  "/settings/gates tap-target",
+  "/settings/gates input-zoom",
+  "/settings/worktrees tap-target",
+  "/settings/agents tap-target",
+  "/settings/prompts covered",
+  "/settings/prompts tap-target",
+];
+
+/** Whether `address` is one `route` draws: a `$name` segment takes any one segment. */
+function draws(route: string, address: string): boolean {
+  const wanted = route.split("/");
+  const given = address.split("/");
+  return wanted.length === given.length && wanted.every((segment, at) => (segment.startsWith("$") ? given[at] !== "" : segment === given[at]));
+}
+
+/** The routes nobody decided about: neither measured by a page of `audited` nor left out on purpose. */
+function undecidedRoutes(routes: readonly string[], audited: readonly string[], leftOut: Readonly<Record<string, string>>): string[] {
+  return routes.filter((route) => !Object.hasOwn(leftOut, route) && !audited.some((address) => draws(route, address)));
+}
+
+/** The address of every route a page can sit at, from the tree the shell mounts. */
+function routes(): string[] {
+  const stub = () => null;
+  const pages: RoutePages = {
+    App: stub,
+    Agents: stub,
+    Loop: stub,
+    overview: {
+      notifications: stub,
+      usage: stub,
+      backlog: stub,
+      ci: stub,
+      learnings: stub,
+      evals: stub,
+      ownership: stub,
+      reconciliation: stub,
+      labels: stub,
+    },
+    Settings: stub,
+    States: stub,
+    Floor: stub,
+    HostSettings: stub,
+    Landing: stub,
+    Intake: stub,
+  };
+  const router = createRouterFor(pages, createMemoryHistory({ initialEntries: ["/"] }));
+  // A route with children is the frame around them, not a page.
+  return Object.values(router.routesById)
+    .filter((route) => route.children === undefined)
+    .map((route) => route.fullPath as string);
+}
+
+describe("the pages measured at phone width", () => {
+  it("are every route the shell draws, but the ones left out with a reason", () => {
+    const missing = undecidedRoutes(routes(), PHONE_PAGES, NOT_AUDITED);
+    expect(missing, "add each to PHONE_PAGES, or to NOT_AUDITED with the reason").toEqual([]);
+  });
+
+  it("would lack a route added to the shell", () => {
+    expect(undecidedRoutes([...routes(), "/p/$project/reports"], PHONE_PAGES, NOT_AUDITED)).toEqual(["/p/$project/reports"]);
+  });
+
+  it("leave out no route that is gone", () => {
+    const known = routes();
+    expect(Object.keys(NOT_AUDITED).filter((route) => !known.includes(route))).toEqual([]);
+  });
+
+  it("are the only ones KNOWN_FAULTS names, each line once", () => {
+    // A mistyped line excuses nothing and is never reported as passing: it would stay for good.
+    const possible = PHONE_PAGES.flatMap((path) => PHONE_RULES.map((rule) => ruleLine(path, rule)));
+    expect(KNOWN_FAULTS.filter((line) => !possible.includes(line))).toEqual([]);
+    expect(new Set(KNOWN_FAULTS).size).toBe(KNOWN_FAULTS.length);
+  });
+});
+
+describe("the verdict on a page", () => {
+  const path = ofProject("/backlog");
+  const fault = (over: Partial<WidthFinding> = {}): WidthFinding => ({
+    rule: "tap-target",
+    element: 'button "Claim"',
+    detail: "20px high",
+    region: "page",
+    width: 390,
+    ...over,
+  });
+
+  it("names the page, the width, the rule and the element", () => {
+    expect(verdict(path, [fault()], [])).toEqual(['/backlog at 390px: tap-target: button "Claim" (20px high)']);
+  });
+
+  it("keeps a factory-wide page apart from a project's page of the same path", () => {
+    expect(ruleLine("/settings/general", "covered")).toBe("factory:/settings/general covered");
+    expect(ruleLine(ofProject("/settings/general"), "covered")).toBe("/settings/general covered");
+    expect(ruleLine("/factory", "covered")).toBe("factory:/factory covered");
+    expect(ruleLine(ofProject("/"), "covered")).toBe("/ covered");
+  });
+
+  it("excuses a listed fault of the page, at one width or both", () => {
+    expect(verdict(path, [fault()], ["/backlog tap-target"])).toEqual([]);
+    expect(verdict(path, [fault({ width: 360 })], ["/backlog tap-target"])).toEqual([]);
+  });
+
+  it("says to remove the line of a fault that is gone", () => {
+    expect(verdict(path, [], ["/backlog tap-target", "/ci tap-target"])).toEqual([
+      "/backlog tap-target passes now: remove its line from KNOWN_FAULTS",
+    ]);
+  });
+
+  it("never excuses the frame", () => {
+    const problems = verdict(path, [fault(), fault({ region: "frame", element: 'button "Menu"' })], ["/backlog tap-target"]);
+    expect(problems).toEqual(['/backlog at 390px: tap-target: button "Menu" (20px high)']);
+  });
+
+  it("spells out five faults of a rule and counts the rest", () => {
+    const problems = verdict(path, Array.from({ length: 8 }, () => fault()), []);
+    expect(problems).toHaveLength(6);
+    expect(problems.at(-1)).toContain("and 3 more");
+  });
+});
+
+/** Waits until the page is laid out at `width`: fonts in, and the same height on several frames running. */
+async function settled(page: Page, width: number): Promise<void> {
+  await page.waitForFunction(
+    (wanted) => {
+      const seen = window as Window & { __phoneLayout?: { key: string; frames: number } };
+      const root = document.documentElement;
+      const key = `${root.clientWidth}x${root.scrollHeight}`;
+      const last = seen.__phoneLayout;
+      const frames = last?.key === key ? last.frames + 1 : 0;
+      seen.__phoneLayout = { key, frames };
+      // The layout's width, not `innerWidth`: that one grows with a page too wide for the screen.
+      return root.clientWidth === wanted && document.fonts.status === "loaded" && frames >= 2;
+    },
+    width,
+    { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+  );
+}
+
+describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "ralph-demo-phone-"));
+  const dist = join(scratch, "dist");
+  let demo: BuiltDemo | null = null;
+  let browser: Browser | null = null;
+
+  /**
+   * The shell names Geist, which few hosts have, and falls back to the host's
+   * own font: a line a few px too wide on a loop's host fitted under CI's, and
+   * its known fault then "passed". So the suite brings the fonts, the landing
+   * page's, under the names the shell asks for first.
+   */
+  const FONTS = [
+    { family: "Geist", file: "inter-latin-wght-normal.woff2" },
+    { family: "Geist Mono", file: "jetbrains-mono-latin-wght-normal.woff2" },
+  ].map(({ family, file }) => ({
+    family,
+    data: readFileSync(join(import.meta.dirname, "../site/public/fonts", file)).toString("base64"),
+  }));
+
+  const phone = async (): Promise<BrowserContext> => {
+    const context = await browser!.newContext({ viewport: SCREENS[0], hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+    await context.addInitScript((fonts) => {
+      for (const { family, data } of fonts) {
+        // From bytes, not a URL: such a face is ready at once, so no page is measured before it.
+        const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+        document.fonts.add(new FontFace(family, bytes, { weight: "100 900" }));
+      }
+    }, FONTS);
+    return context;
+  };
+
+  beforeAll(async () => {
+    execFileSync(bunPath(), [join(import.meta.dirname, "build.ts"), dist], { stdio: "pipe" });
+    demo = await serve(dist);
+    browser = await chromium.launch({ executablePath: CHROMIUM!, headless: true });
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    await demo?.close();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  /** The problems of one page: loaded once, measured on every screen. A page that never drew is one, not a pass. */
+  async function walk(page: Page, path: string): Promise<string[]> {
+    const findings: WidthFinding[] = [];
+    const deadline = Date.now() + PAGE_DEADLINE_MS;
+    const inTime = (): void => {
+      if (Date.now() > deadline) throw new Error(`its ${PAGE_DEADLINE_MS}ms were up`);
+    };
+    try {
+      await page.setViewportSize(SCREENS[0]);
+      await page.goto(`${demo!.origin}${path}`, { timeout: RENDER_TIMEOUT_MS });
+      for (const screen of SCREENS) {
+        inTime();
+        await page.setViewportSize(screen);
+        await settled(page, screen.width);
+        inTime();
+        if (!(await rendered(page))) return [`${path} at ${screen.width}px: did not finish rendering in ${RENDER_TIMEOUT_MS}ms`];
+        inTime();
+        await settled(page, screen.width);
+        findings.push(...(await page.evaluate(auditPage)).map((finding) => ({ ...finding, width: screen.width })));
+      }
+    } catch (error) {
+      return [`${path}: could not be measured: ${error instanceof Error ? error.message : String(error)}`];
+    }
+    return verdict(path, findings, KNOWN_FAULTS);
+  }
+
+  it("has no fault on any page beyond the known ones", async () => {
+    const deadline = Date.now() + WALK_DEADLINE_MS;
+    const problems = new Map<string, string[]>();
+    const waiting = [...PHONE_PAGES];
+    const worker = async (): Promise<void> => {
+      const context = await phone();
+      const page = await context.newPage();
+      for (let path = waiting.shift(); path !== undefined; path = waiting.shift()) {
+        problems.set(path, Date.now() > deadline ? [`${path}: not measured, the walk's ${WALK_DEADLINE_MS}ms were up`] : await walk(page, path));
+      }
+      await context.close();
+    };
+    await Promise.all(Array.from({ length: PAGES_AT_ONCE }, worker));
+    const all = PHONE_PAGES.flatMap((path) => problems.get(path) ?? [`${path}: not measured`]);
+    expect(all, all.join("\n")).toEqual([]);
+  });
+
+  describe("the frame", () => {
+    /** An iPhone with a notch, upright and on its side. */
+    const UPRIGHT: Insets = { top: 47, right: 0, bottom: 34, left: 0 };
+    const SIDEWAYS: Insets = { top: 0, right: 47, bottom: 21, left: 47 };
+    const NONE: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+    /** Has the browser report `insets` as `env(safe-area-inset-*)`, and waits until the header has made room for them. */
+    async function withInsets(page: Page, insets: Insets): Promise<void> {
+      const devtools = await page.context().newCDPSession(page);
+      await devtools.send("Emulation.setSafeAreaInsetsOverride", { insets });
+      await devtools.detach();
+      // Also what proves the simulation took: without it every check below would pass on nothing.
+      await page.waitForFunction(
+        ({ top, right }) => {
+          const px = (selector: string, side: "paddingTop" | "paddingRight"): number =>
+            parseFloat(getComputedStyle(document.querySelector(selector)!)[side]);
+          return px("[data-frame-header]", "paddingTop") === top && px('[data-slot="sidebar-inset"]', "paddingRight") === right;
+        },
+        insets,
+        { timeout: RENDER_TIMEOUT_MS },
+      );
+    }
+
+    /** What is wrong with the frame as it stands: the six rules, then its controls under a notch. */
+    async function frameProblems(page: Page, what: string, width: number): Promise<string[]> {
+      const faults = (await page.evaluate(auditPage)).filter(({ region }) => region === "frame");
+      const problems = faults.map(({ rule, element, detail }) => `${what} at ${width}px: ${rule}: ${element} (${detail})`);
+      await withInsets(page, UPRIGHT);
+      for (const name of await page.evaluate(controlsUnderInsets, UPRIGHT)) problems.push(`${what} at ${width}px: under the notch or the home bar: ${name}`);
+      await withInsets(page, NONE);
+      return problems;
+    }
+
+    async function open(page: Page, path: string): Promise<void> {
+      await page.goto(`${demo!.origin}${path}`, { timeout: RENDER_TIMEOUT_MS });
+      expect(await rendered(page)).toBe(true);
+    }
+
+    it.each(SCREENS)("has no fault at $width px: header, sleep banner, sidebar sheet, dialog and toast", async (screen) => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        // An error toast leaves after a few seconds, which a loaded host can spend measuring it: here it stays.
+        await page.addInitScript((life) => {
+          const later = window.setTimeout.bind(window);
+          window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) =>
+            later(run, ms === life ? 2 ** 30 : ms, ...rest)) as typeof window.setTimeout;
+        }, TOAST_MS * 2);
+        await page.setViewportSize(screen);
+        const problems: string[] = [];
+
+        // The one seeded project that is asleep: its banner is under the header.
+        await open(page, "/p/night-batch/");
+        await page.locator("[data-sleep-banner]").waitFor();
+        problems.push(...(await frameProblems(page, "sleep banner", screen.width)));
+
+        // The demo refuses to wake a project, and the refusal is a toast.
+        await page.locator("[data-frame-header]").getByRole("button", { name: "Wake project" }).click();
+        const toast = page.locator('ol[aria-label="Notifications"] li').first();
+        await toast.waitFor();
+        problems.push(...(await frameProblems(page, "toast", screen.width)));
+        expect(await toast.isVisible(), "the toast left before it was measured").toBe(true);
+
+        await open(page, ofProject("/"));
+        problems.push(...(await frameProblems(page, "header", screen.width)));
+
+        await page.locator('[data-sidebar="trigger"]').click();
+        const sidebar = page.locator('[data-slot="sidebar"][data-mobile="true"]');
+        await sidebar.waitFor();
+        problems.push(...(await frameProblems(page, "sidebar sheet", screen.width)));
+        // As a finger closes it: a tap beside the sheet.
+        await page.touchscreen.tap(screen.width - 15, screen.height / 2);
+        await sidebar.waitFor({ state: "detached" });
+
+        await page.locator("[data-frame-header]").getByRole("button", { name: "Sleep project" }).click();
+        const dialog = page.locator('[data-slot="dialog-content"]');
+        await dialog.waitFor();
+        problems.push(...(await frameProblems(page, "dialog", screen.width)));
+        // A keyboard leaves half the screen, and the dialog is then taller than what is left.
+        await page.setViewportSize({ width: screen.width, height: 380 });
+        problems.push(...(await frameProblems(page, "dialog on a short screen", screen.width)));
+        await page.setViewportSize(screen);
+
+        // The dialog with the most in it: tabs, long texts and small print.
+        await open(page, "/settings/automations");
+        await page.getByRole("button", { name: "New automation" }).first().click();
+        await dialog.locator("textarea").first().waitFor();
+        problems.push(...(await frameProblems(page, "automation editor", screen.width)));
+
+        expect(problems, problems.join("\n")).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("keeps clear of the notch on a phone on its side", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        await page.setViewportSize({ width: 844, height: 390 });
+        await open(page, ofProject("/"));
+        await withInsets(page, SIDEWAYS);
+        // Polled: the sidebar slides to its new place.
+        await expect.poll(() => page.evaluate(controlsUnderInsets, SIDEWAYS), { timeout: RENDER_TIMEOUT_MS }).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+  });
+
+  describe("a planted fault", () => {
+    let context: BrowserContext | null = null;
+    let page: Page;
+
+    beforeAll(async () => {
+      context = await phone();
+      page = await context.newPage();
+    });
+    afterAll(async () => {
+      await context?.close();
+    });
+
+    /** What the suite would say of a page with this body. */
+    async function problemsOf(body: string, path = ofProject("/planted"), knownFaults: readonly string[] = []): Promise<string[]> {
+      await page.setContent(
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+         <style>* { box-sizing: border-box } body { margin: 0; font: 16px/1.4 sans-serif }</style></head><body>${body}</body></html>`,
+      );
+      const findings = await page.evaluate(auditPage);
+      return verdict(path, findings.map((finding) => ({ ...finding, width: SCREENS[0].width })), knownFaults);
+    }
+
+    const TALL = "display:block;width:120px;height:40px";
+
+    it.each([
+      ["sideways", "div#wide-box", `<div id="wide-box" style="width:600px;height:20px"></div>`],
+      ["cut-off", "p#long-line", `<div style="overflow:hidden"><p id="long-line" style="white-space:nowrap;margin:0">${"many words in a row ".repeat(8)}</p></div>`],
+      [
+        "cut-off",
+        "p#far-dots",
+        `<div style="overflow:hidden"><p id="far-dots" style="width:600px;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${"many words in a row ".repeat(8)}</p></div>`,
+      ],
+      [
+        "sideways",
+        'div[data-slot="dialog-content"]#wide-dialog',
+        `<div id="wide-dialog" data-slot="dialog-content" style="position:fixed;inset:16px;overflow-y:auto"><div style="width:500px;height:20px"></div></div>`,
+      ],
+      ["cut-off", "button#off-edge", `<div style="overflow:hidden"><button id="off-edge" style="${TALL};margin-left:340px">Save</button></div>`],
+      ["squeezed", "p#thin-text", `<p id="thin-text" style="width:40px">one two three four five</p>`],
+      ["covered", "button#under", `<div style="position:relative"><button id="under" style="${TALL}">Save</button><div id="lid" style="position:absolute;inset:0"></div></div>`],
+      [
+        "covered",
+        "button#half",
+        `<button id="half" role="tab" style="${TALL}">Inbox</button><div style="position:relative;margin-top:-16px;height:80px;background:#fff"></div>`,
+      ],
+      [
+        "covered",
+        "button#spilled",
+        `<div role="tablist" style="height:20px"><button id="spilled" role="tab" style="${TALL};position:relative">Inbox</button></div><div style="height:80px;background:#eee">A card</div>`,
+      ],
+      ["covered", "button#under-off", `<div style="position:relative"><button id="under-off" disabled style="${TALL};pointer-events:none">Save</button><div style="position:absolute;inset:0"></div></div>`],
+      ["tap-target", "button#short", `<button id="short" style="height:20px;padding:0">Save</button>`],
+      ["tap-target", "a#lone-link", `<div><a id="lone-link" href="#x">Open</a></div>`],
+      ["input-zoom", "input#small-type", `<input id="small-type" style="font-size:14px;height:40px">`],
+    ])("of %s is named: %s", async (rule, element, body) => {
+      const problems = await problemsOf(body);
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain(`/planted at 390px: ${rule}: ${element}`);
+    });
+
+    it.each([
+      [
+        "a short button with a taller hit area",
+        `<style>#hit { position: relative; height: 20px; padding: 0 } #hit::after { content: ""; position: absolute; inset: -8px 0 }</style>
+         <div style="padding:40px"><button id="hit">Save</button></div>`,
+      ],
+      ["a link in a sentence", `<p>Read <a href="#x">the guide</a> before you start.</p>`],
+      ["a wide table that scrolls in its own box", `<div style="overflow-x:auto"><table style="width:900px"><tr><td>First</td><td>Last</td></tr></table></div>`],
+      [
+        "a text that ends in an ellipsis",
+        `<p style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${"many words in a row ".repeat(8)}</p>`,
+      ],
+      [
+        "a checkbox inside a label tall enough to tap",
+        `<label style="display:flex;align-items:center;height:36px"><button role="checkbox" style="width:16px;height:16px;padding:0"></button>Notify me</label>`,
+      ],
+      ["a text cut by a box that ends inside the screen", `<div style="width:200px;overflow:hidden;white-space:nowrap">${"many words in a row ".repeat(8)}</div>`],
+      ["a label for screen readers only", `<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:normal">Opens a new window</span>`],
+      ["what an open dialog covers", `<button style="height:20px;padding:0">Save</button><div data-slot="dialog-content" style="position:fixed;inset:0;background:#fff">Sure?</div>`],
+    ])("is not seen in %s", async (_what, body) => {
+      expect(await problemsOf(body)).toEqual([]);
+    });
+
+    it("in the page's header fails even when the page's line is listed", async () => {
+      const header = `<header data-frame-header><button id="menu" style="height:20px;padding:0">Menu</button></header>`;
+      const problems = await problemsOf(header, ofProject("/backlog"), ["/backlog tap-target"]);
+      expect(problems).toContainEqual(expect.stringContaining("/backlog at 390px: tap-target: button#menu"));
+    });
+
+    it("leaves the page as it was", async () => {
+      await problemsOf(`<div style="height:3000px"></div><button id="last" style="height:20px">Save</button>`);
+      const left = await page.evaluate(() => ({ top: window.scrollY, styles: document.querySelectorAll("style").length }));
+      expect(left).toEqual({ top: 0, styles: 1 });
+    });
+  });
+});
