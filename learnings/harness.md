@@ -15,8 +15,8 @@ how learnings are split.
 
 ### The executor refuses to start: /tmp/claude-1000 is owned by root (2026-12-20)
 <!-- learning: executor-tmpdir-root-owned -->
-- **Seen:** remo #4755, 2026-12-20 22:17Z: delegate.sh exit 1, "Temp directory /tmp/claude-1000 is owned by uid 0, expected 1000". On 2026-12-21 ralph #5258 ran delegate.sh twice with exit 0 while /tmp/claude-1000 was still root-owned.
-- **Workaround:** run delegate.sh first; the directory's owner alone does not mean it will refuse. Only if it exits 1 with this message, write the slice in-session and journal that delegate.sh was unavailable.
+- **Seen:** remo #4755, 2026-12-20 22:17Z: delegate.sh exit 1, "Temp directory /tmp/claude-1000 is owned by uid 0, expected 1000". On 2026-12-21 ralph #5258 ran delegate.sh twice with exit 0 while /tmp/claude-1000 was still root-owned. rita #869 (PR #900): runners/claude-executor-rails-probe.sh printed "A RAIL DID NOT HOLD" falsely, because its `env -i` drops CLAUDE_CODE_TMPDIR and claude then falls back to the root-owned directory.
+- **Workaround:** run delegate.sh first; the directory's owner alone does not mean it will refuse. Only if it exits 1 with this message, write the slice in-session and journal that delegate.sh was unavailable. For the rails probe, put a `claude` wrapper first on PATH that exports CLAUDE_CODE_TMPDIR and run the probe again before believing a rail failed (44/44 that way).
 - **Fix:** https://github.com/felipearos/fresnel/issues/571
 - **Seen again:** 2026-12-21
 - **Seen again:** 2026-12-23
