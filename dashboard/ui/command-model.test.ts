@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BridgeStatusView, RelayedCommandView } from "../contracts";
 import { availability, COMMAND_ROUTES, commandUrl, decodeAnswer, noticeText, plainNotice, sendCommand, sendProject, type SendDeps } from "./command-model";
+import { SessionEndedError } from "./session-model";
 
 const START = Date.parse("2026-11-03T10:00:00.000Z");
 
@@ -176,6 +177,30 @@ describe("sending a command", () => {
     expect(net.calls[1]!.init.signal).toBe(controller.signal);
   });
 
+  it("says a command that met the login was not sent, and does not send it again", async () => {
+    let sent = 0;
+    const fetch = async () => {
+      sent += 1;
+      throw new SessionEndedError();
+    };
+    const answer = await sendCommand("/api/control", {}, deps(fetch, { remote: true }));
+    expect(answer).toMatchObject({ ok: false, error: { kind: "SignedOut", message: expect.stringContaining("this was not sent") } });
+    expect(sent).toBe(1);
+  });
+
+  it("never says so of a relayed command, which was: it waits on for the answer", async () => {
+    let read = 0;
+    const net = fakeNet([
+      relay(),
+      () => {
+        read += 1;
+        if (read < 3) throw new SessionEndedError();
+        return json(view({ state: "done", httpStatus: 200, result: { applied: true } }));
+      },
+    ]);
+    expect(await sendCommand("/api/control", {}, deps(net.fetch, { remote: true }))).toEqual({ ok: true, value: { applied: true } });
+  });
+
   it("follows a relay to the machine's answer, reading the project's command once queued", async () => {
     const queued: string[] = [];
     const net = fakeNet([relay(), json(view({ state: "claimed" })), json(view({ state: "done", httpStatus: 200, result: { applied: true } }))]);
@@ -251,6 +276,14 @@ describe("the project a send goes to", () => {
 });
 
 describe("availability", () => {
+  it("locks what the function would take, with the reason, once the session has ended", () => {
+    const ended = { remote: true, bridge: bridge(), sessionEnded: true };
+    for (const path of ["/api/control", "/api/notifications/read", "/api/intake/login"] as const) {
+      expect(availability(path, ended)).toEqual({ disabled: true, why: "Your session has ended. Sign in first." });
+    }
+    expect(availability("/api/lineup/save", ended)).toEqual({ disabled: true, why: "Local dashboard only" });
+  });
+
   it("offers every route locally", () => {
     for (const path of Object.keys(COMMAND_ROUTES) as (keyof typeof COMMAND_ROUTES)[]) {
       expect(availability(path, { remote: false, bridge: null })).toEqual({ disabled: false, why: null });

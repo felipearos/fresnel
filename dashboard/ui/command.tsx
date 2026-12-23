@@ -1,6 +1,6 @@
 /**
  * The page's writes, bound to the browser (spec #607): `send` posts one
- * command through `command-model.ts` with the window's fetch, the page's
+ * command through `command-model.ts` with the page's fetch (`session.ts`), the page's
  * project and whether this is the remote page; `useCommandAvailability` is
  * its lock; `useCommand` is the lock plus one send's pending and queued
  * state; `CommandNotice` is what a failed one says; `AnswerLine` announces an
@@ -18,6 +18,7 @@ import { availability, noticeText, sendCommand, sendProject, type CommandError, 
 import { BridgeContext } from "./remote";
 import { screenProject } from "./screen-project";
 import { LOCAL_ONLY } from "./remote-model";
+import { pageFetch, useSessionEnded } from "./session";
 
 export interface SendOptions {
   onQueued?: SendDeps["onQueued"];
@@ -34,8 +35,7 @@ export interface SendOptions {
 /** One command, settled; never throws. */
 export function send<T>(path: CommandPath, body?: unknown, options: SendOptions = {}): Promise<Result<T | null, CommandError>> {
   return sendCommand<T>(path, body, {
-    // Bound: a bare `window.fetch` called off the window throws "Illegal invocation".
-    fetch: window.fetch.bind(window),
+    fetch: pageFetch,
     remote: isRemote(),
     ...options,
     project: sendProject(options.project, screenProject),
@@ -44,7 +44,7 @@ export function send<T>(path: CommandPath, body?: unknown, options: SendOptions 
 
 /** Whether a command's affordance is offered, and the tooltip saying why not. */
 export function useCommandAvailability(path: CommandPath): { disabled: boolean; why: string | null } {
-  return availability(path, { remote: isRemote(), bridge: useContext(BridgeContext) });
+  return availability(path, { remote: isRemote(), bridge: useContext(BridgeContext), sessionEnded: useSessionEnded() });
 }
 
 /**

@@ -16,6 +16,7 @@ import type { BridgeStatusView } from "../contracts";
 import { matchRoute, routeFlags } from "../route-table";
 import { apiPath } from "./project-model";
 import { controlLock, LOCAL_ONLY, settleRelay } from "./remote-model";
+import { SessionEndedError } from "./session-model";
 
 export interface CommandError {
   kind: string;
@@ -175,10 +176,12 @@ const fail = <T>(kind: string, message: string, status: number | null): Result<T
 const isAbort = (error: unknown, signal?: AbortSignal): boolean =>
   signal?.aborted === true || (error as { name?: unknown } | null)?.name === "AbortError";
 
-const failure = <T>(error: unknown, signal?: AbortSignal): Result<T, CommandError> =>
-  isAbort(error, signal)
-    ? fail("Aborted", "the request was cancelled", null)
-    : fail("Network", error instanceof Error ? error.message : String(error), null);
+const failure = <T>(error: unknown, signal?: AbortSignal): Result<T, CommandError> => {
+  if (isAbort(error, signal)) return fail("Aborted", "the request was cancelled", null);
+  // The login answered in the route's place, so nothing holds the command, and nothing sends it again.
+  if (error instanceof SessionEndedError) return fail("SignedOut", "your session has ended, so this was not sent. Sign in and try again.", null);
+  return fail("Network", error instanceof Error ? error.message : String(error), null);
+};
 
 /**
  * A response as a result. 2xx is the body (null when empty); any other status
@@ -311,11 +314,12 @@ export async function sendCommand<T>(path: CommandPath, body: unknown, deps: Sen
 /** Whether the page offers a command, and the tooltip saying why not. */
 export function availability(
   path: CommandPath,
-  { remote, bridge }: { remote: boolean; bridge: BridgeStatusView | null },
+  { remote, bridge, sessionEnded = false }: { remote: boolean; bridge: BridgeStatusView | null; sessionEnded?: boolean },
 ): { disabled: boolean; why: string | null } {
   if (!remote) return { disabled: false, why: null };
   const behaviour = COMMAND_ROUTES[path].remote;
   if (behaviour === "local-only") return { disabled: true, why: LOCAL_ONLY };
+  if (sessionEnded) return { disabled: true, why: "Your session has ended. Sign in first." };
   if (behaviour === "relay") return controlLock(true, bridge);
   return { disabled: false, why: null };
 }

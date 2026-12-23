@@ -38,9 +38,9 @@ export const SECONDS: Readonly<Record<string, number>> = {
   // Chromium, then every tab of two (#866), the long titles, touch and By state
   // view of #865, and five sheets (#867). Not yet measured on CI.
   "dashboard/demo/phone-width.e2e.test.ts": 100,
-  // 39 s on CI before #859 added the cases behind a login, scaled by their
-  // share of the file's time on a loop's host.
-  "dashboard/remote/remote-ui.e2e.test.ts": 63,
+  // 39 s on CI before the cases behind a login (#859) and those whose session
+  // ends (#860), scaled by their share of the file's time on a loop's host.
+  "dashboard/remote/remote-ui.e2e.test.ts": 106,
   "backtest/backtest-score.test.ts": 36,
   "dashboard/chat-ui.e2e.test.ts": 35,
   "loop/push-notification.test.ts": 31,

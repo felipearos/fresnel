@@ -218,14 +218,20 @@ When the session has ended:
 - **Opening the app, or any page in it,** shows Vercel's login in the app's
   window, never a stored page and not the "No connection" page. Signing in
   returns to the address first asked for, query included.
-- **A page already open** stays, but its reads fail, which looks the same as
-  having no connection. Reload it to get the login.
+- **A page already open** says so within one poll, in place of the machine's
+  status: "Your session has ended. What you see is from <time>.", with
+  **Sign in** (#860). The last data stays, marked as a failed read marks it, and
+  the controls are locked with that reason. Sign in goes to the login and
+  returns to the same address. Nothing is polled meanwhile. Each time the page
+  becomes visible it asks once whether the session is back, so signing in from
+  another tab is enough: the strip goes and everything is read again. A command
+  the login answered says it was not sent, and is never sent again by itself. A
+  network that fails still reads as a failed read.
 - **The service worker** cannot be updated, since its script answers with the
   redirect too. The installed one stays and goes on working after the sign-in.
 
-`remote/remote-ui.e2e.test.ts` drives Chromium through this, all but what an
-open page shows when its reads fail, against a login in `remote/preview.ts` that
-answers as Vercel's does. It says nothing of Safari or of a real phone. The
+`remote/remote-ui.e2e.test.ts` drives Chromium through this, against a login in
+`remote/preview.ts` that answers as Vercel's does. It says nothing of Safari or of a real phone. The
 preview's login is another port of the same host, where Vercel's is another site.
 
 **Provisioning from nothing.** Create the Supabase project, apply
@@ -2872,7 +2878,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   from the live dashboard unnoticed.
 - `ui/remote.tsx`, `ui/remote-model.ts` — what only the remote page shows
   (spec #165 §8): the bridge banner under the header, polled from
-  `/api/bridge`; "Updated" from `x-ralph-snapshot-at`, stale past 60 s;
+  `/api/bridge`, and the strip with **Sign in** that takes its place once the
+  session has ended (#860), which pages without a banner, the intake among them,
+  draw too; "Updated" from `x-ralph-snapshot-at`, stale past 60 s;
   "Unavailable" with the time its data is from when `x-ralph-snapshot-problem`
   says the machine can no longer read the key; the loop controls and Mark read
   off while the bridge says so, with its `why` on hover; a `202 { relay }`
@@ -2880,6 +2888,13 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   table marks relayed). `isRemote()` (`ui/api.ts`) is false on the local
   shell, so none of it renders or runs there. The "Local dashboard only" note
   is `ui/command.tsx`'s `LocalOnlyNote`, below.
+- `ui/session-model.ts`, `ui/session.ts` — whether the hosted page is still
+  signed in (#860). Its reads, version wait and commands go out through
+  `pageFetch`, with `redirect: "manual"`. No route answers those with a redirect,
+  so an `opaqueredirect` means signed out, and from then on a request is refused
+  in the page, unsent. A new `fetch` of a route the hosted function serves uses
+  `pageFetch` too. There is no gate on the local dashboard or on the open intake
+  deployment. The service worker takes no part: it handles navigations only.
 - `ui/route-tree.ts`, `ui/router.tsx` — the shell's routes, on TanStack Router
   (spec #723, #728, #735, #736), with the URLs the hand-written router had.
   `route-tree.ts` builds the code-based tree: `/p/$project/` is the Agents
@@ -3019,7 +3034,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   data on screen; the stream reopened on show does not refresh again. The
   first read of a new subscription and an explicit refresh still go while
   hidden. One-shot reads are not re-read on show, so a form built from one
-  does not reload under the operator.
+  does not reload under the operator. Nothing polls either while the hosted
+  session has ended (#860); when it is back, every polling read goes again, and
+  any one-shot that was refused.
 - `ui/loop-control.ts` — how `useLoopControl` reads (#615): every loop card
   picks its loop's row from the project's one `/api/controls` read, so N cards
   cost one request a tick. A 404 there (an older server), or a 503 before it
@@ -3092,7 +3109,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   route. `sendCommand` never throws: it answers `Result<T, CommandError>`,
   `{ kind, message, status, problems?, path?, retryAfterSeconds? }` (the last
   off a refusal's `retry-after` header), minting `Network`, `Malformed`,
-  `LocalOnly` and `Aborted`, and following a `202 { relay }` only on a relayed
+  `LocalOnly`, `SignedOut` and `Aborted`, and following a `202 { relay }` only on a relayed
   route. `command.tsx` binds it to the window (`send`, `useCommand` with the
   lock and one send's pending and queued state) and renders a failure as
   `Kind: message` in `CommandNotice`; a page that is not an operator's console
