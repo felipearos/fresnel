@@ -29,8 +29,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import type { FrontierRead } from "../contracts";
 import { findChromium } from "../e2e-chromium";
 import { bunPath } from "../fixtures";
 import { subprocessSuite } from "../../test-support/test-timeouts";
@@ -626,6 +627,146 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       } finally {
         await context.close();
       }
+    });
+  });
+
+  describe("the address of a ticket and of a pull request (#862)", () => {
+    const AGENTS = ofProject("/");
+    const LOOP = `/p/${SHOWCASE_ID}/loops/${SHOWCASE_ROSTER[0]!.name}`;
+    const DESKTOP = { width: 1600, height: 900 };
+    let context: BrowserContext;
+    let page: Page;
+    let crashes: string[];
+    let known: { ticket: { number: number; title: string }; pull: { number: number; title: string } };
+
+    const sheet = () => page.locator("[data-panel-sheet]");
+    const query = (): string => new URL(page.url()).search;
+
+    async function open(path: string, screen: { width: number; height: number }): Promise<void> {
+      await page.setViewportSize(screen);
+      await page.goto(`${demo!.origin}${path}`, { timeout: RENDER_TIMEOUT_MS });
+      expect(await rendered(page)).toBe(true);
+    }
+
+    beforeEach(async () => {
+      context = await phone();
+      page = await context.newPage();
+      page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+      crashes = [];
+      page.on("pageerror", (error) => crashes.push(error.message));
+      await open(AGENTS, SCREENS[0]);
+      known ??= await page.evaluate(async (project) => {
+        const read = (await (await fetch(`/api/p/${project}/frontier`)).json()) as FrontierRead;
+        const { number, title } = read.view!.tree.flatMap(({ roots }) => roots).find((node) => node.state !== "done")!;
+        const pull = read.pulls![0]!;
+        return { ticket: { number, title }, pull: { number: pull.number, title: pull.title } };
+      }, SHOWCASE_ID);
+    });
+    afterEach(async () => {
+      await context.close();
+    });
+
+    it("puts its tab in front of the desktop's panel, and closing the tab takes the query off", async () => {
+      const panel = page.getByRole("complementary", { name: "Side panel" });
+      for (const kind of ["pull", "ticket"] as const) {
+        await open(`${LOOP}?${kind}=${known[kind].number}`, DESKTOP);
+        await panel.getByRole("heading", { name: known[kind].title }).waitFor();
+        expect(await panel.locator('[role="tab"][aria-selected="true"]').first().textContent()).toContain(String(known[kind].number));
+        expect(await sheet().count()).toBe(0);
+        expect(query()).toBe(`?${kind}=${known[kind].number}`);
+      }
+      await panel.locator('[role="tab"][aria-selected="true"]').first().press("Delete");
+      await expect.poll(query, { timeout: RENDER_TIMEOUT_MS }).toBe("");
+      expect(new URL(page.url()).pathname).toBe(LOOP);
+      expect(crashes).toEqual([]);
+    });
+
+    it.each(["pull", "ticket"] as const)("opens a %s as a full-screen sheet on a phone, and Close returns to the page", async (kind) => {
+      await open(`${LOOP}?${kind}=${known[kind].number}`, SCREENS[0]);
+      await sheet().getByRole("heading", { name: known[kind].title }).waitFor();
+      // The whole detail, not its first frame: the sheet is outside #root, which `rendered` watches.
+      await sheet().locator('[data-slot="skeleton"]').first().waitFor({ state: "detached" });
+      for (const screen of SCREENS) {
+        await page.setViewportSize(screen);
+        // Polled: the sheet slides in.
+        await expect
+          .poll(() => sheet().evaluate((element) => {
+            const { left, right, top, bottom } = element.getBoundingClientRect();
+            // Down to the demo's own banner, which keeps the foot of the screen under every sheet.
+            const foot = document.querySelector(".demo-banner")!.getBoundingClientRect().top;
+            return { left, right, top, toTheFoot: bottom >= foot, page: document.documentElement.scrollWidth };
+          }), { timeout: RENDER_TIMEOUT_MS })
+          .toEqual({ left: 0, right: screen.width, top: 0, toTheFoot: true, page: screen.width });
+        const faults = (await page.evaluate(auditPage)).map(({ rule, element, detail }) => `${screen.width}px: ${rule}: ${element} (${detail})`);
+        expect(faults, faults.join("\n")).toEqual([]);
+      }
+      await sheet().getByRole("button", { name: "Close" }).click();
+      await sheet().waitFor({ state: "detached" });
+      expect(query()).toBe("");
+      expect(new URL(page.url()).pathname).toBe(LOOP);
+      expect(crashes).toEqual([]);
+    });
+
+    it("opens from a number tapped on the Agents page; Back closes it, and Close leaves nothing for Back to undo", async () => {
+      const number = page.locator("main").getByRole("link", { name: /^#\d+$/ }).first();
+      const before = await page.evaluate(() => history.length);
+      await number.scrollIntoViewIfNeeded();
+      const at = await page.evaluate(() => window.scrollY);
+      const named = `?ticket=${(await number.innerText()).slice(1)}`;
+
+      await number.tap();
+      await sheet().waitFor();
+      expect(query()).toBe(named);
+      await page.goBack();
+      await sheet().waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(AGENTS);
+      expect(query()).toBe("");
+      await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: RENDER_TIMEOUT_MS }).toBe(at);
+      // Focus is back on the number, not at the top of the page.
+      await expect.poll(() => number.evaluate((element) => element === document.activeElement), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+
+      await number.tap();
+      await sheet().waitFor();
+      await sheet().getByRole("button", { name: "Close" }).click();
+      await sheet().waitFor({ state: "detached" });
+      expect(query()).toBe("");
+      // One entry was added and it is ahead, not behind: Close went back over it.
+      expect(await page.evaluate(() => history.length)).toBe(before + 1);
+      expect(await page.evaluate(() => (window as Window & { navigation?: { canGoForward: boolean } }).navigation?.canGoForward)).toBe(true);
+      expect(crashes).toEqual([]);
+    });
+
+    it("goes with the panel, and leaves no sheet over the page, when the panel loses its room", async () => {
+      await open(`${AGENTS}?ticket=${known.ticket.number}`, DESKTOP);
+      const panel = page.getByRole("complementary", { name: "Side panel" });
+      await panel.waitFor();
+      await page.setViewportSize({ width: 1000, height: 900 });
+      await panel.waitFor({ state: "detached" });
+      await expect.poll(query, { timeout: RENDER_TIMEOUT_MS }).toBe("");
+      expect(await sheet().count()).toBe(0);
+      expect(crashes).toEqual([]);
+    });
+
+    it("survives the landing redirect", async () => {
+      // `/` opens the project used last, which the page before this one made kitchen-sink.
+      await page.goto(`${demo!.origin}/backlog?ticket=${known.ticket.number}`);
+      await sheet().getByRole("heading", { name: known.ticket.title }).waitFor();
+      expect(new URL(page.url()).pathname).toBe(ofProject("/backlog"));
+    });
+
+    it.each([SCREENS[0], DESKTOP])("opens the page at $width px whatever the number is", async (screen) => {
+      for (const bad of ["?ticket=abc", "?pull=0"]) {
+        await open(`${AGENTS}${bad}`, screen);
+        await page.locator("main").getByRole("link", { name: /^#\d+$/ }).first().waitFor();
+        expect(await sheet().count()).toBe(0);
+        expect(await page.getByRole("complementary", { name: "Side panel" }).count()).toBe(0);
+      }
+      // Well formed, but no ticket of the project: its tab opens, and says it could not be read.
+      for (const unknown of ["?ticket=999999", "?pull=999999"]) {
+        await open(`${AGENTS}${unknown}`, screen);
+        await page.getByRole("heading", { name: "#999999" }).waitFor();
+      }
+      expect(crashes).toEqual([]);
     });
   });
 

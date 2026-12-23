@@ -405,6 +405,7 @@ Every page lives under `/p/:project/…` and every API route under
 working: a page (`/loops/rafa`, `/usage`, …) redirects into the first
 registered project, and an API path (`/api/loops`, …) is answered as that
 project's (except `/settings/<section>`, the Factory's own **Settings** pages below).
+Both this redirect and `/`'s keep the query, so `/?ticket=5` opens that ticket.
 `/` opens the project last used in this browser; with none
 registered it asks where the first one is (on this machine or on GitHub) and
 opens the dialog on that tab. **Add project** — the dashed tile right after
@@ -1763,7 +1764,8 @@ them, and refuses the writes.
   same open `gh pr list` read. Either is null when that read failed. The
   project page's **side panel** (`ui/side-panel.tsx`, toggled from the header
   or with `]`; `/` searches the list shown, Escape goes back from a ticket or
-  PR to its list) lists the tracker's open tickets and these PRs, each opening
+  PR to its list) lists the tracker's open tickets (the spec trees', then any in
+  flight outside them) and these PRs, each opening
   as its own tab. On the tabs, Left and Right move (wrapping), Home and End
   jump to the first and last, and Delete or Backspace closes the tab; a tab's
   close button shows on the active tab, on hover or focus, and always on a
@@ -1823,7 +1825,20 @@ them, and refuses the writes.
   A ticket or PR number elsewhere on the project's pages (`ui/panel-link.tsx`)
   opens its tab here on a plain click; Ctrl+click (⌘ on a Mac) opens the
   tracker's or GitHub's page, and a right click offers both with their keys.
-  A closed ticket or a merged PR opens a full tab too, read on demand. Where the panel cannot show, the number is a plain link out.
+  A closed ticket or a merged PR opens a full tab too, read on demand. On a page
+  without the panel the number is a plain link out.
+  **A ticket and a PR have an address** (#862): every page that carries the
+  panel takes `?ticket=<number>` or `?pull=<number>`, such as
+  `/p/loggd/?ticket=184` or `/p/loggd/loops/rafa?pull=1407`, cold or from inside
+  the app. A number that is not a positive whole one is ignored; with both, the
+  ticket wins. Beside the page it opens that tab in front, and the query goes
+  once that tab is closed, another is shown, or the panel loses its room. Where the panel does not fit, as
+  on a phone, it is a full-screen sheet with a Close button instead, and the
+  numbers on the page open that sheet too. A tapped number adds a history entry,
+  so Back closes the sheet; what the sheet itself links to takes its place. On
+  the hosted dashboard the details are not relayed (the reads answer 403), so
+  the tab or sheet shows what the snapshot holds (title, state, loop, checks,
+  the PRs or tickets tied to it) and a link to the tracker or GitHub.
   The read is one tracker census, so the
   adapter serves it from a 60-second cache and `readAt` says how old the
   picture is. The overview draws it as the **Backlog** panel, in four groups:
@@ -2858,7 +2873,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `ui/screen-title.ts` — the pages' titles for the header, and every screen's
   browser title; `App` alone sets `document.title` (`ui/screen-title.test.ts` pins it).
 - `ui/panel-link.tsx` — a ticket or PR number that opens in the side panel,
-  with the right-click menu; `PanelOpenerContext` is provided by the project shell.
+  or the full-screen sheet, with the right-click menu; `PanelOpenerContext` is
+  provided by the project shell.
+- `ui/panel-address.ts` — the `?ticket=` and `?pull=` of an address, read and
+  written; `usePanelAddress` in `ui/app.tsx` ties it to the router's history.
 - `ui/in-app-link.tsx` — an anchor the router follows in place, for the
   floor's links, whose hrefs are strings its models build.
 - `ui/link-card.tsx` — a card that opens a page wherever it is clicked and may
@@ -3831,7 +3849,8 @@ add one for a page that passed. The frame around the pages (header, sleep and
 bridge banners, sidebar sheet, dialogs, toasts) cannot be listed. The suite
 opens each of these at both widths, except the bridge banner, which only the
 remote page draws, and also simulates a notch and a home bar. Of the dialogs it
-opens two: Sleep project and the automation editor.
+opens two: Sleep project and the automation editor. It also measures the
+full-screen ticket and pull request, and drives their addresses, Close and Back.
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every

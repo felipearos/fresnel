@@ -1083,6 +1083,11 @@ describe("projects over HTTP", () => {
       expect(legacy.headers.get("location")).toBe("/p/alpha/loops/rafa");
       const usage = await server.fetch(`/usage`, { redirect: "manual" });
       expect(usage.headers.get("location")).toBe("/p/alpha/usage");
+      // A ticket's or a pull request's address keeps its query on the way (#862).
+      for (const query of ["?ticket=5", "?pull=7"]) {
+        const named = await server.fetch(`/backlog${query}`, { redirect: "manual" });
+        expect(named.headers.get("location")).toBe(`/p/alpha/backlog${query}`);
+      }
       // The All projects floor belongs to no project: it is the shell where it is.
       const floor = await server.fetch(`/factory`, { redirect: "manual" });
       expect(floor.status).toBe(200);

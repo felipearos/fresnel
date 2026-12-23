@@ -96,6 +96,16 @@
     border-right-width: var(--safe-right);
   }
 
+  /* The full-screen ticket or pull request is the page's colour, not a popover's. */
+  [data-slot="sheet-content"][data-panel-sheet] {
+    border-color: var(--background);
+  }
+  /* Its bars hold the small buttons of the desktop's panel. */
+  [data-panel-sheet] :is(button, a[aria-label]) {
+    min-width: 2rem;
+    min-height: 2rem;
+  }
+
   [data-corner-note] {
     right: calc(1rem + var(--safe-right));
     bottom: calc(1rem + var(--safe-bottom));

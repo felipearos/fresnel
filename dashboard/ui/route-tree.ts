@@ -216,6 +216,14 @@ export function committedPath(state: { matches: readonly { pathname: string }[];
   return state.matches.at(-1)?.pathname ?? state.location.href.split(/[?#]/)[0]!;
 }
 
+/** The query of that same match, so a page never reads the address of the one being opened. */
+export function committedSearch(state: { matches: readonly { search: unknown }[] }): Readonly<Record<string, unknown>> {
+  return (state.matches.at(-1)?.search ?? NO_SEARCH) as Readonly<Record<string, unknown>>;
+}
+
+// One object, so a selector that returns it does not re-render its component.
+const NO_SEARCH: Readonly<Record<string, unknown>> = {};
+
 /** The screen a committed match draws, as the chrome reads it for its title and sidebar. */
 export type Screen =
   | { page: "agents" | OverviewPageId }
