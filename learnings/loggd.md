@@ -19,11 +19,7 @@ split.
 - **Change:** in `e2e/stub-image.ts`, derive the Buildkite port from a range wholly below 32768 that overlaps no port the E2E job already uses, still varying by build number.
 - **Verify:** a unit test over a full cycle of build numbers shows every derived port is below 32768 and consecutive builds get different ports; the E2E job then starts the stub on such a port.
 
-### The merge queue discards a passing batch when its build runs over 60 minutes (2026-12-23)
-<!-- learning: merge-queue-checks-timeout-slow-build -->
-- **Seen:** batch f8f230 (draft #5872: #5773, #5768, #5857, #5858, #5778), 2026-12-23. `.mergify.yml` sets `checks_timeout: 60 min`; Mergify timed the batch out and closed the draft at 04:28Z, and Buildkite build 7774 passed at 04:41Z after 1 h 13 min. The nine queue builds before it took 12 to 40 min. Why this one was slow is not established. Mergify then bisects the batch as if one PR were at fault, which adds more builds.
-- **Workaround:** read the "Mergify Merge Queue" check-run on the PR head. "Checks timed out" with the batch's `buildkite/loggd` running or passed is not a red: do not push, rebase or enqueue while the PR carries `queued`. Hand back the merge wait, and when the waits run out hand off with the claim kept.
-- **Fix:** https://github.com/felipearos/loggd/issues/5887
+
 
 ### Mobile end-reached guards read render state, so a page that just failed is asked for twice (2026-12-22)
 <!-- learning: next-page-notify-window-race -->
@@ -364,6 +360,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -397,6 +395,7 @@ split.
 | Review-visibility migrate batches demand production EXPLAIN plans the loops cannot run | #444 |
 | Loggd E2E goes red on unrelated specs when the host is overloaded | #5764 |
 | Unit tests that scan the source tree time out at 5000ms when the host is busy | #5773 |
+| The merge queue discards a passing batch when its build runs over 60 minutes | #5987 |
 
 ## Host hygiene: check these first when loops go slow or red
 
