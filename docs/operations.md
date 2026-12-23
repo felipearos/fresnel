@@ -5304,17 +5304,18 @@ records, so no repair can hold, stop or slow a loop.
 phones and desktops and send each of them an encrypted push. A device belongs
 to the host, not to a project (`docs/adr/0002-push-devices-belong-to-the-host.md`).
 The `webpush` plugin, below, sends the alerts. The dashboard serves the same
-list and the same four changes, locally and relayed (`GET /api/push`,
+list and the same changes, locally and relayed (`GET /api/push`,
 `POST /api/push/devices`, #871), and its page **Settings → Factory →
-Notifications** is where a device is turned on (#872; `dashboard/README.md`).
-A hosted store made
+Notifications** is where a device is turned on (#872) and its alerts are chosen
+(#873; `dashboard/README.md`). A hosted store made
 before that needs `dashboard/remote/migrations/20261223-push-device-command.sql`
 run once.
 
 ```bash
-bun ~/ralph/push/push.ts view            # the public key, whether alerts are on, and each device's id, name, origin, dates and last result
+bun ~/ralph/push/push.ts view            # the public key, whether alerts are on, and the kinds of alert, the host's projects, and each device's id, name, origin, dates, last result and choices
 bun ~/ralph/push/push.ts register        # {"endpoint","keys":{"p256dh","auth"},"name","origin"} on stdin; a known endpoint is updated
 bun ~/ralph/push/push.ts rename <id>     # {"name"} on stdin
+bun ~/ralph/push/push.ts choose <id>     # {"kinds","projects"} on stdin: which alerts it gets, below
 bun ~/ralph/push/push.ts remove <id>     # a malformed device too
 bun ~/ralph/push/push.ts test            # one message to every device, and whether each took it
 ```
@@ -5326,7 +5327,7 @@ Each prints one line of JSON; a refusal is `{"ok":false,"message":…}` with exi
 | File | What it holds |
 | --- | --- |
 | `vapid.json` | the key pair every push is signed with, made the first time it is needed |
-| `devices/<id>.json` | one device; its id is the first 16 hex digits of its endpoint's SHA-256 |
+| `devices/<id>.json` | one device and its choices; its id is the first 16 hex digits of its endpoint's SHA-256 |
 | `results/<id>.json` | when it was last sent to, and why that failed if it did |
 | `lock` | there only while a device is being changed |
 
@@ -5336,7 +5337,7 @@ the push service of Google, Mozilla, Apple or Microsoft, and there are at most
 20 devices. A file that other users can read, or that holds no valid device, is
 skipped and listed under `malformed` in the view with the reason.
 
-A send goes to all devices at once, ends within 8 seconds, and neither retries
+A send goes to its devices at once, ends within 8 seconds, and neither retries
 nor follows a redirect. A device its push service no longer knows (404 or 410)
 is removed; any other failure keeps it and records the reason. A broken
 `vapid.json`, or a missing one while there are devices, is reported and never
@@ -5357,9 +5358,9 @@ rm -r ~/.config/ralph/push
 
 The next `view` makes a new key pair, so every device has to be registered again.
 
-**Push alerts (the `webpush` plugin, #870).** An alert of a kind
-that is on, raised by any loop of any project, goes to every registered device,
-unless the run's own `RALPH_PLUGINS` leaves `webpush` out. It shows the project and the loop, the
+**Push alerts (the `webpush` plugin, #870).** An alert raised by any
+loop of any project goes to every registered device that wants its kind and its
+project, unless the run's own `RALPH_PLUGINS` leaves `webpush` out. It shows the project and the loop, the
 alert's subject (redacted like every alert, on one line, cut to 120
 characters), its kind, and the pull request or ticket. The alert's body is
 never sent, because it can quote logs and a lock screen shows what arrives. A
@@ -5376,17 +5377,38 @@ A repeat of the same kind for the same ticket (with no ticket, the same pull
 request, else the same loop) replaces the older one on the screen. The push service keeps a high
 priority alert for a device that is off for 24 hours, any other for 4.
 
-`push/kinds.ts` lists every kind of alert with its plain name and whether
-devices get it. On are the ones that need a person: `ticket-blocked`,
+`push/kinds.ts` lists every kind of alert with its plain name and whether a
+device gets it by default. On are the ones that need a person: `ticket-blocked`,
 `gate-failure`, `credential-expiry`, `ci-incident`, `loop-restart-capped`,
 `loop-retry-capped`, `preflight-stalled`, `migration-applied-stalled`,
 `shared-blocker`, `verifier-alert`, `sentinel-alert`, `gate-hold-exhausted`,
 `gate-blind` and `control-blind`. The rest are off. A new kind that is missing
 from the list fails a test.
 
-An alert counts as delivered when at least one device took it. A kind that is
-off, or a host with no devices, is not a failure. When every device failed, the
-alert's delivery line says why, and `plugins.ts status` shows how many devices
+Each device can choose otherwise (#873), on the Notifications page or with the
+CLI. The host applies the choice before it sends, so an unwanted alert never
+leaves it:
+
+```bash
+echo '{"kinds":{"pr-merged":true,"gate-failure":false}}' | bun ~/ralph/push/push.ts choose <id>
+echo '{"projects":["acme-shop"]}' | bun ~/ralph/push/push.ts choose <id>   # only this project
+echo '{"projects":null}' | bun ~/ralph/push/push.ts choose <id>            # all of them, new ones included
+```
+
+What a change does not name stays as it was. The device's file keeps only the
+kinds that differ from their default, so a kind added later follows its own
+default on every device. By default a device hears of every project, the ones
+added later included. A project is named by its id in
+`~/.config/ralph/projects.json`. An unknown kind or project is refused; in a
+stored file it is ignored, and a choice that cannot be read counts as the
+default. A device whose chosen projects have all left the host stays registered
+and gets nothing until it is set again. Renaming a device or registering it
+again keeps its choices, and `test` goes to every device whatever it chose.
+
+An alert counts as delivered when at least one device took it. When no device
+wants it, or there is none, nothing has failed: the alert's delivery line says
+`webpush: not sent — no device asked for it`. When every device it went to
+failed, the line says why, and `plugins.ts status` shows how many devices
 there are and when one last failed. The plugin ends within the 10 seconds the
 host calls slow, so a push service that never answers does not hold the loop.
 

@@ -331,8 +331,7 @@ edit one by hand. A new file with a fixed name goes in the list in
 
 When a loop needs you, the host can send an encrypted push to your own devices
 (#856), and a tap on it opens the loop, ticket or pull request it is about.
-Which alerts are sent is in `docs/operations.md`. Turn them on once on each
-device, in **Settings → Factory → Notifications** (`/settings/notifications`):
+Turn them on once on each device, in **Settings → Factory → Notifications** (`/settings/notifications`):
 
 - **iPhone or iPad (iOS 16.4 or newer):** add Fresnel to the home screen first
   (above); Safari allows alerts only for an app there. Open it from its icon,
@@ -357,8 +356,24 @@ that uninstalled the app leaves the list at the next send. A tap opens the
 address the device was registered from, so a device that can reach both
 dashboards registers on the one it should open.
 
+**Choose alerts**, on a device's row, says which alerts it gets (#873). Any
+device can be changed from any other, so a phone can be quieted from the
+desktop.
+
+- **Kinds.** "Needs you" are the alerts that wait for a person, on by default.
+  "For information" is the rest, off by default. A device keeps only what was
+  changed, so a kind added later starts with its own default.
+- **Projects.** "All projects, including new ones" is the default. The other
+  choice is a list of projects. If all of them leave the host, the device stays
+  in the list and gets nothing until it is set again; its row says so.
+
+The host applies the choice before it sends. The CLI verb is
+`push/push.ts choose <id>`, in `docs/operations.md` with every kind. **Send
+test** goes to every device, whatever it chose.
+
 `ui/push-model.ts` holds the page's rules, `ui/push-browser.ts` the browser's
-side and `ui/push-settings.tsx` the page. The demo shows it with made-up
+side, `ui/push-settings.tsx` the page and `ui/push-choices.tsx` a device's
+choices. The demo shows it with made-up
 devices and registers none.
 
 ### The service worker
@@ -788,14 +803,17 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   runtime does not know. Local only, like the other Settings actions.
 - `GET /api/push` — `PushView`: the operator's phones and desktops, as
   `push/push.ts view` lists them (#871): the public key a browser subscribes
-  with, whether alerts are on, and each device's id, name, origin, dates and
-  last result. Never an endpoint or a key. About the host, so it is served at
+  with, whether alerts are on, every kind of alert with its default, the ids of
+  the host's projects, and each device's id, name, origin, dates, last result
+  and choices (#873). Never an endpoint or a key. About the host, so it is served at
   the top level and published once, as the global snapshot `_/push`. A 502
   `PushUnavailable` when the CLI does not answer.
 - `POST /api/push/devices` — one change to them, named by `action`:
   `{ action: "register", endpoint, keys: { p256dh, auth }, name, origin }`,
-  `{ action: "rename", device, name }`, `{ action: "remove", device }` or
-  `{ action: "test" }`, which sends one message to every device. Answers a
+  `{ action: "rename", device, name }`,
+  `{ action: "choose", device, kinds?, projects? }` (`kinds` maps a kind to true
+  or false, `projects` is a list of ids or null for all of them, and what is not
+  named stays), `{ action: "remove", device }` or `{ action: "test" }`, which sends one message to every device. Answers a
   `PushDeviceResult`; a refusal of the CLI is a 409 `PushRefused` in its
   words. An endpoint and its keys are secrets: they go to the CLI on stdin,
   and no answer, error, audit line or log repeats them. The parser
@@ -2497,7 +2515,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   names only `push/push.ts`, hands a device over on stdin and copies out the
   contract's fields, never the CLI's stderr; the group answers its two
   top-level routes. `push-adapter.test.ts` pins the parser's push hosts
-  against `push/store.ts`, and `remote/push-relay.test.ts` takes a device from
+  against `push/store.ts`, and the kinds of alert that the preview and the demo
+  show (`push-kinds.ts`) against `push/kinds.ts`. `remote/push-relay.test.ts` takes a device from
   the hosted handler to the CLI and back.
 - `control-group.ts` — the write endpoint, `POST /api/control`'s handler in
   the route registry (#356); the dispatcher owns the path, the method and the
@@ -2885,7 +2904,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   diagnosis (`demo/doctor.ts`: three plugins on `kitchen-sink`, none
   elsewhere). The Automations page reads a fixed fortnight of automations
   and runs in every status. The push devices (`demo/push.ts`) can be renamed,
-  removed and tested in the visitor's copy; registering one is refused, since
+  removed, tested and given other alerts in the visitor's copy; registering one is refused, since
   no host is there to keep it. Every other write on those pages, and every other route,
   is refused with `501 NotInDemo`, whose `message` is that row's own reason,
   the sentence the visitor reads. `demo/decisions.ts`'s `DEMO_DECISIONS`

@@ -6,7 +6,7 @@
  * asks for permission or subscribes but a tap on "Turn on alerts".
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { MonitorSmartphone, Pencil, Send, Smartphone } from "lucide-react";
+import { BellRing, MonitorSmartphone, Pencil, Send, Smartphone } from "lucide-react";
 
 import type { PushDeviceRequest, PushDeviceResult, PushDeviceView, PushView } from "../contracts";
 import { Badge } from "@/components/ui/badge";
@@ -20,7 +20,8 @@ import { readAnswer, settleWrite } from "./form-draft-session";
 import { FormSection } from "./form-section";
 import { SkeletonLines, SkeletonRows } from "./loading";
 import { askPermission, currentSubscription, readSurface, subscribe, unsubscribe, type CurrentSubscription } from "./push-browser";
-import { alertsWarning, cannotTurnOn, defaultName, deviceId, deviceState, outcomeText, REPAIR_TEXT, sameKey, STORE_OUTDATED, storeOutdated, type Blocked } from "./push-model";
+import { ChoicesForm } from "./push-choices";
+import { alertsWarning, cannotTurnOn, choicesText, defaultName, deviceId, deviceState, outcomeText, REPAIR_TEXT, sameKey, STORE_OUTDATED, storeOutdated, type Blocked, type ChoicePatch } from "./push-model";
 import { TONE_TEXT } from "./shell-parts";
 import { DisabledTip } from "./tip";
 import { usePush, useTimeFormat } from "./use-reads";
@@ -133,6 +134,17 @@ export function PushSettings() {
     return renamed;
   };
 
+  /** Whether it was saved, so a refusal leaves what was ticked. */
+  const choose = async (id: string, patch: ChoicePatch): Promise<boolean> => {
+    let saved = false;
+    await run(id, id, async () => {
+      const settled = await changed({ action: "choose", device: id, ...patch });
+      saved = settled?.ok === true;
+      return settled && (settled.ok ? { ok: true, text: "Saved. The next alert follows it." } : { ok: false, text: refusalText(settled.error) });
+    });
+    return saved;
+  };
+
   const remove = (id: string, name: string) => {
     if (id === subscription?.id) return run("off", "list", () => turnOff(id));
     return run(id, "list", async () => {
@@ -221,6 +233,9 @@ export function PushSettings() {
                 {...row}
                 device={device}
                 own={device.id === subscription?.id}
+                kinds={view.kinds}
+                projects={view.projects}
+                onChoose={(patch) => choose(device.id, patch)}
                 onRename={(name) => rename(device.id, name)}
                 onRemove={() => void remove(device.id, device.name)}
                 answer={answerAt(device.id)}
@@ -292,20 +307,26 @@ function BlockedText({ blocked }: { blocked: Blocked }) {
 
 function DeviceRow({
   device,
+  kinds,
+  projects,
   own,
   busy,
   disabled,
   why,
+  onChoose,
   onRename,
   onRemove,
   answer,
 }: {
   device: PushDeviceView;
+  kinds: PushView["kinds"];
+  projects: PushView["projects"];
   /** This is the browser the page is open in. */
   own: boolean;
   busy: boolean;
   disabled: boolean;
   why: string | null;
+  onChoose: (patch: ChoicePatch) => Promise<boolean>;
   onRename: (name: string) => Promise<boolean>;
   onRemove: () => void;
   answer: ReactNode;
@@ -313,6 +334,8 @@ function DeviceRow({
   const tf = useTimeFormat();
   /** The name being typed; null while the row is not being renamed. */
   const [typed, setTyped] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const chosen = choicesText(kinds, device.choices);
   const name = typed?.trim() ?? "";
   const canSave = name !== "" && !busy && !disabled;
   const { last } = device;
@@ -326,10 +349,19 @@ function DeviceRow({
           </p>
           <p className="break-all">Registered from {device.origin}</p>
           <p>{last === null ? "Nothing sent yet" : `Last sent ${tf.stamp(last.at)}`}</p>
+          {chosen !== null && <p className={cn("break-words", chosen.silent && TONE_TEXT.warn)}>{chosen.text}</p>}
           {last !== null && !last.ok && <p className={cn("break-words", TONE_TEXT.bad)}>Last failure: {last.why ?? "no reason given"}</p>}
         </div>
-        {typed === null && (
+        {typed === null && !choosing && (
           <div className="flex flex-wrap items-center gap-2">
+            {chosen !== null && (
+              <DisabledTip why={why} disabled={busy || disabled}>
+                <Button size="sm" variant="outline" disabled={busy || disabled} onClick={() => setChoosing(true)}>
+                  <BellRing className="size-3.5" />
+                  Choose alerts
+                </Button>
+              </DisabledTip>
+            )}
             <DisabledTip why={why} disabled={busy || disabled}>
               <Button size="sm" variant="outline" disabled={busy || disabled} onClick={() => setTyped(device.name)}>
                 <Pencil className="size-3.5" />
@@ -367,6 +399,9 @@ function DeviceRow({
             Cancel
           </Button>
         </form>
+      )}
+      {choosing && (
+        <ChoicesForm device={device} kinds={kinds} projects={projects} busy={busy} disabled={disabled} why={why} onSave={onChoose} onClose={() => setChoosing(false)} />
       )}
       {answer}
     </li>

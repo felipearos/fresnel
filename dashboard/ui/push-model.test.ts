@@ -5,6 +5,8 @@ import type { PushDeviceView } from "../contracts";
 import {
   alertsWarning,
   cannotTurnOn,
+  choicePatch,
+  choicesText,
   defaultName,
   deviceId,
   deviceState,
@@ -110,6 +112,35 @@ describe("a device's first name", () => {
     ["This browser", "something else", 0],
   ])("%s", (name, userAgent, touchPoints) => {
     expect(defaultName(userAgent, { ios: isIos(userAgent, touchPoints) })).toBe(name);
+  });
+});
+
+describe("a device's choices", () => {
+  const KINDS = [
+    { id: "gate-failure", name: "Gate failed", on: true },
+    { id: "pr-merged", name: "PR merged", on: false },
+  ];
+  const DEFAULTS = { kinds: {}, projects: null };
+
+  it("send only what was changed, back to a default too, and nothing when nothing was", () => {
+    const quiet = { kinds: { "gate-failure": false }, projects: ["acme-shop", "acme-blog"] };
+    expect(choicePatch(KINDS, DEFAULTS, DEFAULTS)).toBeNull();
+    // Ticked and unticked again, and the same projects in another order.
+    expect(choicePatch(KINDS, quiet, { kinds: { "gate-failure": false, "pr-merged": false }, projects: ["acme-blog", "acme-shop"] })).toBeNull();
+    expect(choicePatch(KINDS, DEFAULTS, { kinds: { "pr-merged": true }, projects: null })).toEqual({ kinds: { "pr-merged": true } });
+    expect(choicePatch(KINDS, quiet, { kinds: { "gate-failure": true }, projects: null })).toEqual({ kinds: { "gate-failure": true }, projects: null });
+    expect(choicePatch(KINDS, quiet, { ...quiet, projects: ["acme-shop"] })).toEqual({ projects: ["acme-shop"] });
+  });
+
+  it("are said in one line, which tells when they leave a device silent", () => {
+    expect(choicesText(KINDS, DEFAULTS)).toEqual({ text: "Gets 1 of 2 kinds of alert, from all projects", silent: false });
+    expect(choicesText(KINDS, { kinds: { "pr-merged": true }, projects: ["acme-shop"] })).toEqual({ text: "Gets 2 of 2 kinds of alert, from acme-shop", silent: false });
+    expect(choicesText(KINDS, { kinds: { "gate-failure": false }, projects: null })).toMatchObject({ silent: true });
+    expect(choicesText(KINDS, { kinds: {}, projects: [] })).toMatchObject({ silent: true });
+  });
+
+  it("are left out when the snapshot is from a bridge that did not send them", () => {
+    expect(choicesText(undefined, undefined)).toBeNull();
   });
 });
 

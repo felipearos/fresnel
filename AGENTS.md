@@ -154,10 +154,11 @@ folder by what it does; tests sit beside their sources.
   whole host, for alerts only (#868).
 - `push/` — the operator's own phones and desktops, for encrypted push alerts
   (#869): `store.ts` (the devices and the host's signing keys, in
-  `~/.config/ralph/push/`, secrets), `send.ts` (one message to all of them
+  `~/.config/ralph/push/`, secrets), `choices.ts` (which kinds and projects
+  each one gets, #873), `send.ts` (one message to the ones that want it
   within 8 seconds, no retries), `push.ts`, the CLI, and `kinds.ts` (every kind
-  of alert, its plain name and whether a device gets it: a new kind goes in
-  here too, #870). A device belongs to the host, not to a project, and is not a
+  of alert, its plain name and whether a device gets it by default: a new kind
+  goes in here too, #870). A device belongs to the host, not to a project, and is not a
   Connector (ADR 0002). The dashboard changes the devices through the CLI
   (`dashboard/push-adapter.ts`, #871).
 - `automations/` — `automations.ts` (scheduled loop actions and agent

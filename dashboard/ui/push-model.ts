@@ -3,7 +3,7 @@
  * alerts and what to do when it cannot, whether it already does, and the words
  * for it. Pure: `push-browser.ts` reads the browser and hands the facts in.
  */
-import type { PushOutcomeView, PushView } from "../contracts";
+import type { PushChoices, PushDeviceRequest, PushDeviceView, PushKindView, PushOutcomeView, PushView } from "../contracts";
 
 /** What the page needs to know of the browser it runs in. */
 export interface Surface {
@@ -162,6 +162,37 @@ const OUTCOMES: Record<PushOutcomeView["outcome"], string> = {
 /** What a test did for one device. Its push service took it: whether the device showed it, nobody here can tell. */
 export const outcomeText = ({ outcome, why }: Pick<PushOutcomeView, "outcome" | "why">): string =>
   `${OUTCOMES[outcome]}${why === null ? "" : `: ${why}`}`;
+
+/** Whether a device with these choices gets this kind of alert. */
+export const kindIsOn = ({ id, on }: PushKindView, { kinds }: PushChoices): boolean => kinds[id] ?? on;
+
+export type ChoicePatch = Pick<Extract<PushDeviceRequest, { action: "choose" }>, "kinds" | "projects">;
+
+const sameIds = (a: string[] | null, b: string[] | null): boolean =>
+  a === null || b === null ? a === b : a.length === b.length && a.every((id) => b.includes(id));
+
+/** What changed from `before` to `after` and nothing else, so two pages open on one device do not undo each other; null when nothing did. */
+export function choicePatch(kinds: readonly PushKindView[], before: PushChoices, after: PushChoices): ChoicePatch | null {
+  const moved = kinds.filter((kind) => kindIsOn(kind, before) !== kindIsOn(kind, after));
+  const patch: ChoicePatch = {
+    ...(moved.length > 0 && { kinds: Object.fromEntries(moved.map((kind) => [kind.id, kindIsOn(kind, after)])) }),
+    ...(!sameIds(before.projects, after.projects) && { projects: after.projects }),
+  };
+  return Object.keys(patch).length === 0 ? null : patch;
+}
+
+/**
+ * A device's choices in one line, and whether they leave it with no alert at
+ * all. Null when the host has not said them: a hosted snapshot from before #873.
+ */
+export function choicesText(kinds: readonly PushKindView[] | undefined, choices: PushDeviceView["choices"] | undefined): { text: string; silent: boolean } | null {
+  if (kinds === undefined || choices === undefined) return null;
+  const on = kinds.filter((kind) => kindIsOn(kind, choices)).length;
+  if (on === 0) return { text: "Gets no alerts: every kind is turned off", silent: true };
+  const { projects } = choices;
+  if (projects?.length === 0) return { text: "Gets no alerts: the projects it was set to have left this host", silent: true };
+  return { text: `Gets ${on} of ${kinds.length} kinds of alert, from ${projects === null ? "all projects" : projects.join(", ")}`, silent: false };
+}
 
 /** Said when the host has devices but does not send them its alerts, or cannot tell; null when all is well. */
 export function alertsWarning({ alerts, devices }: Pick<PushView, "alerts" | "devices">): string | null {
