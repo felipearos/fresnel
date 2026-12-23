@@ -57,6 +57,7 @@ import { PROJECT_SLEEP_FLAGS, PROJECT_SLEEP_SURFACE } from "./project-sleep-adap
 import { CLAUDE_ACCOUNTS_SURFACE } from "./claude-accounts-adapter";
 import { PUSH_SURFACE } from "./push-adapter";
 import { HARNESS_VERSION_SURFACE } from "./harness-version-adapter";
+import { PROJECT_REPOS_SURFACE } from "./project-repos-adapter";
 import { AUTOMATIONS_ID_FLAG, AUTOMATIONS_SURFACE } from "./automations-adapter";
 import { CONNECTOR_STORE_PROJECT_FLAG, CONNECTORS_SURFACE } from "./connectors-adapter";
 import { LEARNINGS_FILE_FLAGS, LEARNINGS_FILE_SURFACE } from "./learnings-file-adapter";
@@ -93,7 +94,7 @@ const ALLOWED: Record<string, string[]> = {
   // The local route world (#350) and its feature groups: decisions over the
   // route table only; a group that answers its rows (#351, #354, #306) holds the
   // one adapter, read or sequence it calls, and the world names each adapter's type to hand it on.
-  "local-world.ts": ["./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./contracts", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./harness-version", "./harness-version-group", "./host-settings-group", "./intake-adapter", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./push-adapter", "./push-group", "./records-group", "./remote-only-group", "./settings-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
+  "local-world.ts": ["./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./contracts", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./harness-version", "./harness-version-group", "./host-settings-group", "./intake-adapter", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-repos-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./push-adapter", "./push-group", "./records-group", "./remote-only-group", "./settings-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
   // The Agents roster rows and project removal (#359): decisions over the
   // agents adapter's dispatch, like `settings-group.ts`, answered through the route table.
   "agents-roster-group.ts": ["./contracts", "./command-requests", "./agents", "./lifecycle-group", "./route-table"],
@@ -128,7 +129,7 @@ const ALLOWED: Record<string, string[]> = {
   "lineup-group.ts": ["./local-world", "./route-table"],
   // Onboarding's rows (#306): the setup and add-project sequences in
   // `./onboarding`, nothing more; `./command-requests` for the readiness gate's `json`.
-  "onboarding-group.ts": ["./command-requests", "./contracts", "./local-world", "./onboarding", "./route-table"],
+  "onboarding-group.ts": ["./command-requests", "./contracts", "./local-world", "./onboarding", "./route-table", "./project-repos-group"],
   "project-sleep-group.ts": ["./command-requests", "./contracts", "./local-world", "./project-sleep-adapter", "./route-table", "./ui/wake-time"],
   "records-group.ts": ["./alert-filter", "./command-requests", "./contracts", "./control-group", "./local-world", "./records-adapter", "./records", "./route-table"],
   "remote-only-group.ts": ["./route-table"],
@@ -242,6 +243,7 @@ const ALLOWED: Record<string, string[]> = {
     "./snapshot-stream",
     "./usage",
     "./usage-group",
+    "./project-repos-adapter",
   ],
   // The server's composition (#624): the wiring `main()` hands its real
   // dependencies to. It imports the adapter factories `server.ts` did, and
@@ -293,6 +295,7 @@ const ALLOWED: Record<string, string[]> = {
     "./usage",
     "./usagebar-adapter",
     "./usagebar-memory",
+    "./project-repos-adapter",
   ],
   // The preview's and the demo's copy of the alert kinds (#873): types only.
   "push-kinds.ts": ["./contracts"],
@@ -400,6 +403,11 @@ const ALLOWED: Record<string, string[]> = {
   // about. The keeper holds the last answer in memory, with no process or file.
   "harness-version-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor", "./lifecycle-adapter"],
   "harness-version.ts": ["node:path", "./contracts", "./harness-version-adapter"],
+  // Which repositories a project has (#926): reaches `projects/projects.ts` by
+  // CLI only, four verbs that each take its own `--dry-run`. The group validates
+  // a body, resolves the folder through `./onboarding` and calls one of them.
+  "project-repos-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
+  "project-repos-group.ts": ["./adapter", "./command-requests", "./contracts", "./local-world", "./onboarding", "./project-repos-adapter", "./repositories", "./route-table"],
   // The machine's automations: reaches `automations.ts` by CLI only, one read
   // and five writes, and its route validates a body and calls one. The CLI
   // owns the store and the timer; the page never writes either itself.
@@ -447,7 +455,7 @@ const ALLOWED: Record<string, string[]> = {
   // up a project, the sequences over it, and their routes. None reaches a ralph
   // module by import; `project-config` is run as a CLI.
   "onboarding-adapter.ts": ["node:path", "./adapter", "./check-reading", "./contracts", "./control-adapter"],
-  "onboarding.ts": ["node:fs", "node:os", "node:path", "./adapter", "./checkout-scan", "./contracts", "./onboarding-adapter", "./projects"],
+  "onboarding.ts": ["node:fs", "node:os", "node:path", "./adapter", "./checkout-scan", "./contracts", "./onboarding-adapter", "./projects", "./repositories"],
   // The add dialog's "Found on this machine" scan: directory reads only, no process.
   "checkout-scan.ts": ["node:fs", "node:fs/promises", "node:path"],
   // Agents: the one module that names worktree add/remove, the roster commit
@@ -581,6 +589,8 @@ describe("the remote bridge's surface", () => {
     }
     const pinned = [
       "/api/projects/remove",
+      "/api/repos",
+      "/api/repos/clone",
       ...setup,
       "/api/agents/delete",
       "/api/agents/start",
@@ -618,7 +628,7 @@ describe("the remote bridge's surface", () => {
     for (const route of SNAPSHOT_ROUTES) expect(localGets.has(route.path.split("?")[0]!), route.key).toBe(false);
     // The old hand-written fence also refused anything under these: keep that,
     // so a new snapshot row there is a decision, not an accident.
-    const SENSITIVE = /^\/api\/(setup\/|github\/|doctor|jav\/|sleep|lineup\/|projects\/remove|agents\/(delete|start|checkout|verifier|sentinel))/;
+    const SENSITIVE = /^\/api\/(setup\/|repos|github\/|doctor|jav\/|sleep|lineup\/|projects\/remove|agents\/(delete|start|checkout|verifier|sentinel))/;
     for (const route of SNAPSHOT_ROUTES) expect(route.path, route.key).not.toMatch(SENSITIVE);
     for (const [kind, path] of Object.entries(RELAY_ROUTES)) expect(localPosts.has(path), kind).toBe(false);
   });
@@ -759,6 +769,7 @@ describe("the declared read surfaces are a closed list", () => {
     ...Object.entries(CLAUDE_ACCOUNTS_SURFACE).map(([key, value]) => [`accounts.${key}`, value] as const),
     ...Object.entries(PUSH_SURFACE).map(([key, value]) => [`push.${key}`, value] as const),
     ...Object.entries(HARNESS_VERSION_SURFACE).map(([key, value]) => [`harness.${key}`, value] as const),
+    ...Object.entries(PROJECT_REPOS_SURFACE).map(([key, value]) => [`repos.${key}`, value] as const),
     ...Object.entries(AUTOMATIONS_SURFACE).map(([key, value]) => [`automations.${key}`, value] as const),
     ...Object.entries(CONNECTORS_SURFACE).map(([key, value]) => [`connectors.${key}`, value] as const),
     ...Object.entries(PULL_DETAIL_SURFACE).map(([key, value]) => [`pull.${key}`, value] as const),
@@ -784,7 +795,10 @@ describe("the declared read surfaces are a closed list", () => {
   // four edit the host's device files through `push/push.ts` (#871); its `test`
   // sends one push to each and records how it went. The harness reading's
   // `told` adds one episode to the host's file of what the operator was told
-  // (#941), through `loop/harness-version.ts`.
+  // (#941), through `loop/harness-version.ts`. The repositories' four
+  // (#926) change the project file, a repository's marker or a ticket's
+  // repository label through `projects/projects.ts`, which refuses what is not
+  // safe; with `--dry-run` each only says what it would do.
   const WRITES = [
     "jav.save",
     "sleep.sleep",
@@ -802,6 +816,10 @@ describe("the declared read surfaces are a closed list", () => {
     "push.remove",
     "push.test",
     "harness.told",
+    "repos.rename",
+    "repos.add",
+    "repos.remove",
+    "repos.route",
     "automations.save",
     "automations.remove",
     "automations.enable",
@@ -847,6 +865,10 @@ describe("the declared read surfaces are a closed list", () => {
       "push.rename",
       "push.test",
       "push.view",
+      "repos.add",
+      "repos.remove",
+      "repos.rename",
+      "repos.route",
       "runtime.claims",
       "runtime.following",
       "runtime.frontier",
@@ -920,6 +942,11 @@ describe("the declared read surfaces are a closed list", () => {
       "harness.read": { script: "loop/harness-version.ts", args: ["--json"] },
       // The one write: it adds only `--checkout <path> --commit <sha>`.
       "harness.told": { script: "loop/harness-version.ts", args: ["told"] },
+      // Each verb's values go after `--`, so none can be read as an option (`project-repos-adapter.test.ts`).
+      "repos.rename": { script: "projects/projects.ts", args: ["rename"] },
+      "repos.add": { script: "projects/projects.ts", args: ["add"] },
+      "repos.remove": { script: "projects/projects.ts", args: ["remove"] },
+      "repos.route": { script: "projects/projects.ts", args: ["route"] },
       "sleep.status": { script: "loop/project-sleep.ts", args: ["status", "--json"] },
       // The two writes, each one verb; a sleep adds only `--why` and `--by dashboard`.
       "sleep.sleep": { script: "loop/project-sleep.ts", args: ["sleep", "--json"] },
@@ -975,7 +1002,7 @@ describe("the declared read surfaces are a closed list", () => {
     const writes = Object.keys(declared).filter(
       (name) =>
         declared[name]!.args.includes("--save") ||
-        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign", "save", "enable", "disable", "run", "register", "rename", "choose", "told"].includes(
+        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign", "save", "enable", "disable", "run", "register", "rename", "choose", "told", "route"].includes(
           declared[name]!.args[0]!,
         ) ||
         // By name: a Connector's `test` only reads.
@@ -1061,7 +1088,7 @@ describe("the adapter's command surface is read-only", () => {
     // still matched by name. The executor is the one module of the read path
     // that may reach `node:child_process`; the CLI reader only drives the port
     // it is handed.
-    for (const file of ["adapter.ts", "jav-adapter.ts", "intake-adapter.ts", "project-sleep-adapter.ts", "claude-accounts-adapter.ts", "push-adapter.ts", "harness-version-adapter.ts", "harness-version.ts", "connectors-adapter.ts", "pull-detail-adapter.ts", "ticket-detail-adapter.ts"]) {
+    for (const file of ["adapter.ts", "jav-adapter.ts", "intake-adapter.ts", "project-sleep-adapter.ts", "claude-accounts-adapter.ts", "push-adapter.ts", "project-repos-adapter.ts", "harness-version-adapter.ts", "harness-version.ts", "connectors-adapter.ts", "pull-detail-adapter.ts", "ticket-detail-adapter.ts"]) {
       expect(importsOf(source(file)), file).not.toContain("node:child_process");
       expect(source(file), file).not.toMatch(/Bun\.(spawn|spawnSync|\$)/);
     }
@@ -2367,6 +2394,7 @@ describe("only adapters call an Executor (#640)", () => {
       "doctor-group.ts",
       "settings-group.ts",
       "onboarding-group.ts",
+      "project-repos-group.ts",
       "automations-group.ts",
       "agents-roster-group.ts",
     ]) {

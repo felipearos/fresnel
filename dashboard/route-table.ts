@@ -92,6 +92,8 @@ import {
   type Ownership,
   type ProjectPromptsView,
   type ProjectSettingsView,
+  type ProjectReposResult,
+  type ProjectReposView,
   type ProjectSetupView,
   type ProjectsHealthView,
   type ProjectSleepView,
@@ -544,6 +546,12 @@ const ROWS = [
   answers<IntakeSessionView>()(remoteOnly("GET", "/api/intake/session", "intake-session", true)),
   answers<IntakeSessionView>()(remoteOnly("POST", "/api/intake/login", "intake-login", true)),
   answers<IntakeSessionView>()(remoteOnly("POST", "/api/intake/logout", "intake-logout", true)),
+
+  // A project's repositories (#926): their folders are this host's, and each
+  // write runs the harness's CLI over them, so none is in the snapshot or relayed.
+  answers<ProjectReposView>()(localOnly("project", "GET", "/api/repos")),
+  answers<ProjectReposResult>()(localOnly("project", "POST", "/api/repos")),
+  answers<{ path: string }>()(localOnly("project", "POST", "/api/repos/clone")),
 
   answers<SetupDefaultsView>()(localOnly("project", "GET", "/api/setup/defaults")),
   answers<HarnessCatalogView>()(localOnly("project", "GET", "/api/lineup/catalog")),

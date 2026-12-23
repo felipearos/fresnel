@@ -348,6 +348,11 @@ describe("the route table", () => {
   it("fills and encodes the id", () => {
     expect(commandUrl("/api/chat/<id>/turn", { project: "loggd", params: { id: "a b" } })).toBe("/api/p/loggd/chat/a%20b/turn");
   });
+
+  it("names one of the project's repositories, and leaves home's address as it was (#926)", () => {
+    expect(commandUrl("/api/setup", { project: "acme", params: { repo: "web&x" } })).toBe("/api/p/acme/setup?repo=web%26x");
+    expect(commandUrl("/api/setup", { project: "acme", params: {} })).toBe("/api/p/acme/setup");
+  });
 });
 
 describe("notice text", () => {

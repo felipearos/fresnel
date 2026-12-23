@@ -36,6 +36,7 @@ import { lineupGroup } from "./lineup-group";
 import { onboardingGroup, type OnboardingGroupDeps } from "./onboarding-group";
 import { outputGroup, type OutputGroupDeps } from "./output-group";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
+import { projectReposGroup, type ProjectReposGroupDeps } from "./project-repos-group";
 import { projectSleepGroup } from "./project-sleep-group";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import { pullDetailGroup, type PullsOf } from "./pull-detail-group";
@@ -80,6 +81,7 @@ export interface LocalWorldDeps {
   intake?: IntakeAdapter;
   lineup?: (request: Request) => Promise<Response>;
   onboarding?: OnboardingGroupDeps;
+  projectRepos?: ProjectReposGroupDeps;
   automations?: AutomationsGroupDeps;
 }
 
@@ -105,6 +107,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...controlGroup(deps.control),
     ...settingsGroup(deps.settings),
     ...onboardingGroup(deps.onboarding),
+    ...projectReposGroup(deps.projectRepos),
     ...lifecycleGroup(deps.lifecycle),
     ...doctorGroup(deps.doctor),
     ...chatGroup(deps.chat),

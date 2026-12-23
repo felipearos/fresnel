@@ -2235,6 +2235,13 @@ export function createPreviewRouter(
     "GET /api/setup": ({ context }) => ({ body: { project: context.world.project.id, status: "ready", baseBranch: "main", pr: null } }),
     "GET /api/setup/defaults": notPreviewed("only under RALPH_PREVIEW_SETUP=1, when the project shows as not set up"),
     "POST /api/setup": notPreviewed(CONFIG_WRITE),
+    "GET /api/repos": ({ context }) => {
+      const { id, path } = context.world.project;
+      const setup = { project: id, status: "ready" as const, baseBranch: "main", pr: null };
+      return { body: { name: null, repos: [{ key: null, slug: `example-org/${id}`, label: null, path, home: true, setup, problem: null }] } };
+    },
+    "POST /api/repos": notPreviewed(HOST_WRITE),
+    "POST /api/repos/clone": notPreviewed(HOST_WRITE),
 
     /* ---- the five lifecycle commands: production's parsers, the in-memory loops */
     "POST /api/control": async (request) => {

@@ -48,6 +48,12 @@ describe("the add-project request", () => {
     expect(addRequest("github", "acme/widget", "")).toEqual({ body: { source: "github", repo: "acme/widget" } });
   });
 
+  it("sends a project name only when one is typed (#926)", () => {
+    expect(addRequest("local", "/srv/widget", null, " Acme shop ")).toEqual({ body: { source: "local", path: "/srv/widget", name: "Acme shop" } });
+    expect(addRequest("local", "/srv/widget", null, " ")).toEqual({ body: { source: "local", path: "/srv/widget" } });
+    expect(addRequest("github", "acme/widget", "~/src", "Acme")).toEqual({ body: { source: "github", repo: "acme/widget", parent: "~/src", name: "Acme" } });
+  });
+
   it("reads pasted repos and paths the way they will be sent", () => {
     expect(repoOf("https://github.com/acme/widget")).toBe("acme/widget");
     expect(repoOf("github.com/acme/widget/tree/main/src")).toBe("acme/widget");

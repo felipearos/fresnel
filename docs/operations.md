@@ -267,7 +267,13 @@ further lines and shifts the paragraphs after it down.
 Why it is built this way: [ADR 0003](adr/0003-a-project-file-groups-repositories.md).
 For now the tickets of such a project must be in Linear or Jira; GitHub issues
 come with #924. The dashboard shows one as a single project, with each ticket's
-repository on its row (#925), but does not create one yet (#926): use the CLI below.
+repository on its row (#925).
+
+**From the dashboard** (#926): name the project when you add it, or later in its
+Settings, General. **Repositories** there lists what the project has and adds or
+removes one. Each change is shown first as the list of what it will do, with
+everything that is in the way, and nothing happens until you confirm it. It runs
+the CLI below, so the rules are the same.
 
 A project may hold several repositories, worked by one crew from one tracker.
 Two files on the host say so, and a checkout with neither is a project of its
@@ -302,6 +308,7 @@ and writes nothing, and `--json`.
 | `cap N` or `cap none` | Sets or lifts the cap on open pull requests. |
 | `add PATH [--key K] [--label L]` | Adds the repository cloned at `PATH`. The first time, `--home-key` and `--home-label` name this one. |
 | `remove K` | Takes a repository out. |
+| `route TICKET K` | Labels an open ticket for one repository and takes any other repository's label off. Refused while the ticket is claimed. |
 
 To make one project out of two that already run:
 
@@ -320,6 +327,15 @@ To make one project out of two that already run:
 5. Put the repo label on the new repository's tickets, and start its loops from
    its own worktrees as before. The project's roster is home's: a loop name that
    is only in the other repository's config is not in it, and the command says so.
+
+**A repository that is not set up yet** (no `.ralph/config.json`) can join too
+(#926). Its slug is read from its `origin`, and tickets with its label wait,
+with "repository web is not set up on this host" as the reason, until its setup
+pull request is merged and fetched. The config is looked for in the clone's main
+checkout, then on `origin`'s default branch, then in its other worktrees, so a
+main checkout left behind does not hold anything up. Open that pull request with
+**Set up** on the repository's row. The form offers the project's coders as its
+loops and leaves the tracker out, which the project already has.
 
 `add` is refused while the repository has a running loop, a ticket one of its
 loops still has claimed, or an open pull request from a loop; when its `origin`, its config and

@@ -20,6 +20,8 @@ export interface ProjectRepository {
   key: string;
   path: string;
   slug: string;
+  /** The label that sends a ticket to it. */
+  label: string;
   home: boolean;
 }
 
@@ -28,6 +30,8 @@ export interface ProjectFileView {
   name: string;
   /** Home first, then as the file lists them. */
   repos: ProjectRepository[];
+  /** The agents that build tickets, by name: the roles that need no config block of their own. */
+  coders: string[];
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -55,11 +59,14 @@ export function projectFileOf(gitDir: string | null, env: Env = process.env): Pr
   if (file === null || file.id !== marker.project || !isText(file.name) || !Array.isArray(file.repos)) return null;
   const repos = file.repos.flatMap((repo: unknown): ProjectRepository[] =>
     isRecord(repo) && isText(repo.key) && isText(repo.path) && isAbsolute(repo.path) && isText(repo.slug)
-      ? [{ key: repo.key, path: repo.path, slug: repo.slug, home: repo.key === file.home }]
+      ? [{ key: repo.key, path: repo.path, slug: repo.slug, label: isText(repo.label) ? repo.label : `repo:${repo.key}`, home: repo.key === file.home }]
       : [],
   );
   if (repos.length !== file.repos.length || !repos.some((repo) => repo.home) || !repos.some((repo) => repo.key === marker.repo)) return null;
-  return { id: marker.project, name: file.name, repos: repos.sort((a, b) => Number(b.home) - Number(a.home)) };
+  const coders = (Array.isArray(file.loops) ? file.loops : []).flatMap((loop: unknown) =>
+    isText(loop) ? [loop] : isRecord(loop) && isText(loop.name) && (loop.role === undefined || loop.role === "coder") ? [loop.name] : [],
+  );
+  return { id: marker.project, name: file.name, repos: repos.sort((a, b) => Number(b.home) - Number(a.home)), coders };
 }
 
 export interface RepositoryRead {

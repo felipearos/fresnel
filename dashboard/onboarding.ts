@@ -52,7 +52,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
-import { isRecord } from "./adapter";
+import { commonGitDir, isRecord } from "./adapter";
 import { defaultCloneParent, expandHome, scanCheckouts } from "./checkout-scan";
 import {
   GITHUB_REPO,
@@ -101,6 +101,7 @@ import {
   type OnboardingAdapter,
 } from "./onboarding-adapter";
 import { ProjectRegistryError, projectIdFor, type ProjectRegistry } from "./projects";
+import { projectFileOf } from "./repositories";
 
 /** A refusal with its HTTP status and a name the page can branch on. */
 export class OnboardingError extends Error {
@@ -116,16 +117,22 @@ export class OnboardingError extends Error {
 }
 
 export interface Onboarding {
-  addLocal(path: string): Promise<AddProjectResult>;
+  /** `name`, when it is not what the project goes by anyway, gives it a project file (#926). */
+  addLocal(path: string, name?: string | null): Promise<AddProjectResult>;
   /** Clone into `<parent>/<name>`; `parent` defaults to `sources().cloneParent`. */
-  addFromGithub(repo: string, parent?: string | null): Promise<AddProjectResult>;
+  addFromGithub(repo: string, parent?: string | null, name?: string | null): Promise<AddProjectResult>;
+  /** Clone alone, with nothing added: the folder it landed in. */
+  clone(repo: string, parent?: string | null): Promise<string>;
+  /** The main checkout of the repository a typed folder is in, by the rules adding a project has for one. */
+  locate(path: string): Promise<string>;
   /** The checkouts found on this host and where a clone lands by default. */
   sources(): Promise<ProjectSourcesView>;
   githubRepos(): Promise<GithubRepoView[]>;
   /** The folder chosen in the host's folder dialog, or null when it was closed. */
   pickFolder(): Promise<FolderPickResult>;
   status(project: ProjectView): Promise<ProjectSetupView>;
-  defaults(project: ProjectView): Promise<SetupDefaultsView>;
+  /** `coders`: the agents of the project the repository has joined (#926), rostered in its config too. */
+  defaults(project: ProjectView, coders?: readonly string[]): Promise<SetupDefaultsView>;
   validate(project: ProjectView, candidate: unknown): Promise<SetupValidation>;
   submit(project: ProjectView, candidate: unknown, options?: SetupSubmitOptions): Promise<SetupSubmitResult>;
   /** What the token can see: teams or projects, and the named one's states (#338). */
@@ -149,6 +156,8 @@ export interface SetupSubmitOptions {
 export interface OnboardingDeps {
   adapter: OnboardingAdapter;
   registry: ProjectRegistry;
+  /** Gives an added project its name, through the harness's CLI: null, or why it could not. */
+  nameProject?: (project: ProjectView, name: string) => Promise<string | null>;
   /** How long a derived status is reused. */
   statusTtlMs?: number;
   now?: () => number;
@@ -182,7 +191,7 @@ const physical = (path: string): string => {
   }
 };
 
-export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now = Date.now }: OnboardingDeps): Onboarding {
+export function createOnboarding({ adapter, registry, nameProject, statusTtlMs = 15_000, now = Date.now }: OnboardingDeps): Onboarding {
   const git = (cwd: string, args: readonly string[]) => adapter.git(cwd, args);
   const gh = (cwd: string, args: readonly string[]) => adapter.gh(cwd, args);
 
@@ -301,14 +310,26 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     return view;
   };
 
-  const register = async (path: string, source: ProjectView["source"]): Promise<AddProjectResult> => {
-    refuseReadOnly(registry);
+  /** The main checkout of the repo `path` is in, unless that is no repo or the harness. */
+  const mainCheckout = async (path: string): Promise<{ id: string; path: string }> => {
     const top = await git(path, SURFACE.git.toplevel);
     if (!succeeded(top) || top.stdout.trim() === "") {
       throw new OnboardingError(422, "NotAGitRepository", `${path} is not a git repository`);
     }
     const main = projectIdFor(top.stdout.trim());
     if (isHarness(main.path)) refuseHarness(path, "Clone the repo into a separate directory and add that checkout instead.");
+    return main;
+  };
+
+  const register = async (path: string, source: ProjectView["source"], typedName?: string | null): Promise<AddProjectResult> => {
+    refuseReadOnly(registry);
+    const main = await mainCheckout(path);
+    // One of another project's repositories (#926) is that project's to run: its marker says so.
+    const joined = projectFileOf(commonGitDir(main.path));
+    const home = joined?.repos.find((repo) => repo.home);
+    if (home !== undefined && physical(home.path) !== physical(main.path)) {
+      throw new OnboardingError(409, "AlreadyRegistered", `${main.path} is a repository of project '${joined!.name}' already; remove it there first`);
+    }
     const registered = registry.list();
     const clash = registered.find((entry) => entry.path === main.path);
     if (clash !== undefined) {
@@ -324,18 +345,25 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
       if (error instanceof ProjectRegistryError) throw new OnboardingError(409, "AlreadyRegistered", error.message);
       throw error;
     }
+    const name = typedName?.trim() ?? "";
+    let nameProblem: string | null = null;
+    if (name !== "" && name !== (joined?.name ?? project.id)) {
+      nameProblem = nameProject === undefined ? "this dashboard cannot name projects" : await nameProject(project, name);
+      if (nameProblem === null) project = { ...project, name };
+    }
+    const named = nameProblem === null ? {} : { nameProblem };
     try {
-      return { project, status: (await status(project)).status };
+      return { project, status: (await status(project)).status, ...named };
     } catch (error) {
       // The project IS registered; only its setup state is unknown, and its
       // page reads it again. A refusal here would tell the operator it was
       // not added, and a second Add would then be refused as a duplicate.
-      if (error instanceof OnboardingError && error.name === "ProjectStatusUnknown") return { project, status: null };
+      if (error instanceof OnboardingError && error.name === "ProjectStatusUnknown") return { project, status: null, ...named };
       throw error;
     }
   };
 
-  const addLocal = async (typed: string): Promise<AddProjectResult> => {
+  const folder = (typed: string): string => {
     // `~/widget` is what an operator types; it means the host's home.
     const path = expandHome(typed, adapter.home);
     if (!isAbsolute(path)) {
@@ -348,8 +376,10 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
       // Missing: refused below.
     }
     if (!directory) throw new OnboardingError(422, "NoSuchDirectory", `no directory at ${path}`);
-    return register(resolve(path), "local");
+    return resolve(path);
   };
+  const addLocal = async (typed: string, name?: string | null): Promise<AddProjectResult> => register(folder(typed), "local", name);
+  const locate = async (typed: string): Promise<string> => (await mainCheckout(folder(typed))).path;
 
   const cloneParent = (): string =>
     defaultCloneParent(
@@ -360,7 +390,7 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
       adapter.home,
     );
 
-  const addFromGithub = async (repo: string, typedParent?: string | null): Promise<AddProjectResult> => {
+  const clone = async (repo: string, typedParent?: string | null): Promise<string> => {
     if (!GITHUB_REPO.test(repo)) throw new OnboardingError(422, "InvalidRepo", `'${repo}' is not 'owner/name'`);
     refuseReadOnly(registry);
     const parent = typedParent === undefined || typedParent === null ? cloneParent() : expandHome(typedParent, adapter.home);
@@ -388,10 +418,12 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
         { path: target },
       );
     }
-    const clone = await gh(adapter.home, SURFACE.gh.clone(repo, target));
-    if (!succeeded(clone)) throw new OnboardingError(502, "CloneFailed", `gh repo clone ${repo}: ${failureOf(clone, "gh repo clone")}`);
-    return register(target, "github");
+    const cloned = await gh(adapter.home, SURFACE.gh.clone(repo, target));
+    if (!succeeded(cloned)) throw new OnboardingError(502, "CloneFailed", `gh repo clone ${repo}: ${failureOf(cloned, "gh repo clone")}`);
+    return target;
   };
+  const addFromGithub = async (repo: string, typedParent?: string | null, name?: string | null): Promise<AddProjectResult> =>
+    register(await clone(repo, typedParent), "github", name);
 
   const githubRepos = async (): Promise<GithubRepoView[]> => {
     const list = await gh(adapter.home, SURFACE.gh.repoList);
@@ -414,6 +446,10 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
       scanned = { key, at: now(), paths: scanCheckouts(roots) };
     }
     const byPath = new Map(registered.map((entry) => [physical(entry.path), entry.id]));
+    // A project's other repositories have no row of their own, and are as taken as its first.
+    for (const entry of registered) {
+      for (const repo of projectFileOf(commonGitDir(entry.path))?.repos ?? []) byPath.set(physical(repo.path), entry.id);
+    }
     const checkouts = (await scanned.paths)
       .filter((path) => !isHarness(path))
       .map((path) => ({ path, registered: byPath.get(physical(path)) ?? null }));
@@ -438,7 +474,7 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     }
   };
 
-  const defaults = async (project: ProjectView): Promise<SetupDefaultsView> => {
+  const defaults = async (project: ProjectView, coders: readonly string[] = []): Promise<SetupDefaultsView> => {
     const root = project.path;
     const [base, view, remote, login] = await Promise.all([
       baseBranchFound(root),
@@ -512,7 +548,7 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
         coderFragment: ".ralph/coder.md",
         plan: ".ralph/plan.md",
         journal: { dir: `journal/${project.id}` },
-        loops: ["ralph"],
+        loops: coders.length > 0 ? [...coders] : ["ralph"],
       },
     };
   };
@@ -866,7 +902,7 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     return { ok: true, runner: "1password", account, vaults: names };
   };
 
-  return { addLocal, addFromGithub, sources, githubRepos, pickFolder, status, defaults, validate, submit, testTracker, saveTracker, removeTracker, testSecrets };
+  return { addLocal, addFromGithub, clone, locate, sources, githubRepos, pickFolder, status, defaults, validate, submit, testTracker, saveTracker, removeTracker, testSecrets };
 }
 
 /** The connector's request, refused with the field at fault; the token itself is never quoted. */

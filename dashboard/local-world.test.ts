@@ -28,6 +28,7 @@ import { lineupGroup } from "./lineup-group";
 import { onboardingGroup, type OnboardingGroupDeps } from "./onboarding-group";
 import { outputGroup, type OutputGroupDeps } from "./output-group";
 import { projectSleepGroup } from "./project-sleep-group";
+import { projectReposGroup, type ProjectReposGroupDeps } from "./project-repos-group";
 import { projectsGroup, type ProjectsGroupDeps } from "./projects-group";
 import { recordsGroup, type RecordsGroupDeps } from "./records-group";
 import { remoteOnlyGroup } from "./remote-only-group";
@@ -152,6 +153,8 @@ const ADD_PROJECT_ROWS: readonly RouteId[] = [
   "GET /api/github/repos",
   "GET /api/projects/sources",
 ];
+/** The project's repositories (#926): the adding, removing and labelling are the harness CLI's. */
+const REPOS_ROWS: readonly RouteId[] = ["GET /api/repos", "POST /api/repos", "POST /api/repos/clone"];
 const AUTOMATIONS_ROWS: readonly RouteId[] = [
   "GET /api/automations",
   "POST /api/automations",
@@ -179,6 +182,7 @@ const chat = {} as ChatGroupDeps;
 // Never called: the onboarding and automations rows' handlers are only looked at.
 const onboarding = { onboarding: {}, project: { id: "acme-shop", path: "/work/acme-shop", addedAt: "x", source: "local" } } as OnboardingGroupDeps;
 const automations = { automations: {} } as AutomationsGroupDeps;
+const projectRepos = { ...onboarding, repos: {} } as ProjectReposGroupDeps;
 
 // No handler is called here: the fakes only make the control row a handler.
 const control: ControlGroupDeps = {
@@ -285,6 +289,7 @@ const everything: Required<LocalWorldDeps> = {
   },
   ...host,
   onboarding,
+  projectRepos,
   automations,
 };
 
@@ -342,6 +347,15 @@ describe("the local world", () => {
         expect(top[id], id).toBe(NOT_SERVED);
         expect(scoped[id], id).toBe(NOT_SERVED);
       }
+    }
+  });
+
+  it("makes the repositories' rows handlers once the project's are given, and nothing else", () => {
+    const served = localWorld({ projectRepos });
+    for (const entry of ROUTE_TABLE) {
+      const id = routeIdOf(entry);
+      if (REPOS_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
+      else expect(served[id], id).toBe(NOT_SERVED);
     }
   });
 
@@ -458,6 +472,7 @@ describe("the local world", () => {
       ...Object.keys(agentsRosterGroup(undefined, undefined)),
       ...Object.keys(recordsGroup(records)),
       ...Object.keys(projectsGroup(projects)),
+      ...Object.keys(projectReposGroup(projectRepos)),
       ...Object.keys(settingsGroup(undefined)),
       ...Object.keys(hostSettingsGroup(host.hostSettings)),
       ...Object.keys(pushGroup(host.push)),
