@@ -123,6 +123,8 @@ export interface CaseDeps {
   /** Hold the lock the medics claim under, for the whole of `wait`. */
   withLock<T>(critical: () => Promise<T>): Promise<T>;
   nowMs(): number;
+  /** Called once `blocked` is accepted, before its first write: a refused one never gets here. */
+  accepted?(): void | Promise<void>;
   /** Keep what `wait` wrote in the store. A cache: its failure never fails the verb. */
   remember(pr: number, waiting: MedicWait): Promise<void>;
 }
@@ -337,6 +339,26 @@ function unwaitable(deps: CaseDeps, repo: string, pr: number, on: number): strin
   }
 }
 
+/**
+ * Whether an ending lost this loop's claim without gaining `label`: `gh` sends
+ * the two as two writes. `said` is that this loop's marker for the ending is on
+ * this head, which is what tells it from a claim that was never this loop's; a
+ * label of any medic's says the case has moved on since.
+ */
+export const halfWritten = (said: boolean, labels: readonly string[], label: string, medics: readonly string[]): boolean =>
+  said &&
+  !labels.includes(label) &&
+  !medics.some((medic) => ["wip", "blocked", "done"].some((suffix) => labels.includes(`${medic}-${suffix}`)));
+
+/** The same for `blocked`. A wait written since is somebody having taken the case on. */
+export const halfBlocked = (view: Pick<CaseView, "comments" | "headRefOid" | "labels">, project: CaseProject, loop: string): boolean => {
+  const labels = labelsOf(view as CaseView);
+  // Only this login's word counts: anybody can paste a marker.
+  const own = (view.comments ?? []).filter((comment) => comment.viewerDidAuthor !== false);
+  const said = saidOn(own, marker("blocked", loop, view.headRefOid));
+  return !labels.includes(WAITS_ON_PR_LABEL) && halfWritten(said, labels, `${loop}-blocked`, project.medics);
+};
+
 /** `wait`, whole. The caller holds the medics' claim lock. */
 async function putDown(deps: CaseDeps, project: CaseProject, request: CaseRequest, on: number): Promise<Verdict> {
   const { loop, pr } = request;
@@ -358,15 +380,7 @@ async function putDown(deps: CaseDeps, project: CaseProject, request: CaseReques
     return { exit: 0, lines: [`${PREFIX}: #${pr} already waits on #${mine.on}${release()}.`] };
   }
 
-  // `gh` sends the two labels as two writes, so an earlier run may have lost
-  // the claim without gaining `waits-on-pr`. Its marker says what it was doing;
-  // a label of any medic's says the case has moved on since.
-  const labels = labelsOf(pulled);
-  const half =
-    mine !== null &&
-    mine.on === on &&
-    !labels.includes(WAITS_ON_PR_LABEL) &&
-    !project.medics.some((medic) => ["wip", "blocked", "done"].some((suffix) => labels.includes(`${medic}-${suffix}`)));
+  const half = halfWritten(mine !== null && mine.on === on, labelsOf(pulled), WAITS_ON_PR_LABEL, project.medics);
 
   const problems = refusals("wait", half ? { ...r, claim: [wip] } : r, loop, request.comment);
   if (on === pr) problems.push("a pull request cannot wait on itself");
@@ -442,7 +456,8 @@ export async function run(deps: CaseDeps, project: CaseProject, request: CaseReq
   const verb = request.verb;
   const owner = agentOwner(r.branch, project.loops);
   const handedBack = saidOn(pulled.comments, marker("handback", loop, r.head));
-  const problems = refusals(verb, r, loop, request.comment, owner, handedBack);
+  const half = verb === "blocked" && halfBlocked(pulled, project, loop);
+  const problems = refusals(verb, half ? { ...r, claim: [`${loop}-wip`] } : r, loop, request.comment, owner, handedBack);
   const labels = labelsOf(pulled);
   const rescue = labels.includes(MERGE_RESCUE_LABEL);
   if (verb === "done" && rescue && !labels.includes(DEFAULT_QUEUED_LABEL) && enqueuedAt(markersOf(pulled.comments), r.head) !== null) {
@@ -485,6 +500,8 @@ export async function run(deps: CaseDeps, project: CaseProject, request: CaseReq
       lines: [`${PREFIX}: #${pr} handed back to ${back} at ${r.head.slice(0, 12)}; ${wip} dropped${handedBack ? " (its comment was already there)" : ""}${release()}.`],
     };
   }
+
+  if (verb === "blocked") await deps.accepted?.();
 
   // The comment first, then the labels: a run that stops between the two
   // leaves the claim held, so the next iteration resumes it and this command

@@ -30,6 +30,10 @@
  * being the answer and the supervisor stops for a human — the escalation the
  * operator would otherwise have got at the first minute.
  *
+ * A pr-medic is the exception (#940): its spent budget ends the case and not the
+ * loop. `pr-medic/put-down.ts` labels the pull request `<loop>-blocked`, tells
+ * the operator, and the loop asks its gate for the next one.
+ *
  * Usage (from the project root, as `ralph.sh` calls it):
  *   backoff.ts fingerprint <pr>          print the PR's state fingerprint; 1 if unreadable
  *   backoff.ts settle --sigil retry-later|done|other [--pr N] [--before FP] [--blocker-file PATH]
@@ -40,7 +44,9 @@
  *                                        4 when an operator command is waiting in the control inbox.
  *                                        On a shared blocker the wait, its clear and its budget are the
  *                                        store's episode (#431), and a spent shared episode leaves
- *                                        {event, why} in .ralph/logs/backoff-exhausted.json for ralph.sh
+ *                                        {event, why} in .ralph/logs/backoff-exhausted.json for ralph.sh.
+ *                                        A pr-medic waits its own budget on an episode that was spent
+ *                                        before it began to wait on it (#940)
  *
  * The state lives in `.ralph/logs/backoff.json`; `ralph.sh` deletes it when a
  * supervisor starts, because a restart is an operator saying "try now".
@@ -362,6 +368,13 @@ export interface WaitDeps {
   controlPending?: () => boolean;
   /** The project's shared blocker store (#431); absent is today's per-loop wait. */
   shared?: SharedWait;
+  /**
+   * Wait this loop's own budget on a shared episode that was already spent
+   * when this loop began to wait on it (#940): a pr-medic comes to a blocker long after
+   * the loops that escalated it, and would otherwise give up without one wait.
+   * An episode spent later still ends the wait. Absent is the shared rule.
+   */
+  ownBudgetWhenAlreadySpent?: boolean;
 }
 
 export interface WaitResult {
@@ -372,6 +385,21 @@ export interface WaitResult {
 const target = (state: BackoffState): string => (state.pr === null ? "the external blocker" : `PR #${state.pr}`);
 
 /**
+ * Whether the episode was spent by the time this loop began to wait on it. That
+ * is the backoff's start, or the join when an iteration named the blocker only
+ * later: the streak is the pull request's, so its `since` can be older than
+ * this wait. A date that does not parse proves nothing.
+ */
+const spentBefore = (episode: SharedBlockerView, since: string, config: BackoffConfig): boolean => {
+  const joined = Date.parse(episode.joined ?? "");
+  const began = Math.max(Date.parse(since), Number.isFinite(joined) ? joined : -Infinity);
+  return (
+    (episode.exhaustedNotified !== null && Date.parse(episode.exhaustedNotified) <= began) ||
+    Date.parse(episode.first) + config.budgetSeconds * 1000 <= began
+  );
+};
+
+/**
  * Wait out one backoff. Never sleeps past the budget: the last wait is cut to
  * what is left of it, so the re-check lands at the budget's edge rather than
  * an hour beyond it. A budget already spent is `exhausted` without sleeping.
@@ -380,7 +408,8 @@ const target = (state: BackoffState): string => (state.pr === null ? "the extern
  * read decides the whole call (#431): re-reading per poll would see `prune`
  * drop a waiter and demote the last loop back to a lone one. An episode that
  * was ever shared (`notified`) is cleared and spent for everyone from its
- * `first`; a wait is shared only while two loops are on it.
+ * `first`; a wait is shared only while two loops are on it. The exception is
+ * `deps.ownBudgetWhenAlreadySpent`, which waits as if alone but still wakes on the clear.
  */
 export async function backoffWait(
   state: BackoffState,
@@ -399,7 +428,11 @@ export async function backoffWait(
   const firstMs = view === null ? Number.NaN : Date.parse(view.first);
   // An unparseable `first` cannot be aged, so it cannot hold a shared budget either.
   const episode = view !== null && view.notified !== null && Number.isFinite(firstMs) ? view : null;
-  const sharedWait = episode !== null && episode.waiters.length >= 2;
+  // The episode's budget says nothing about this wait then, so none of the
+  // shared arithmetic below may reach it; the clear probe still does.
+  const ownBudget =
+    episode !== null && deps.ownBudgetWhenAlreadySpent === true && spentBefore(episode, state.since, config);
+  const sharedWait = episode !== null && !ownBudget && episode.waiters.length >= 2;
   const sharedLeft = config.budgetSeconds - Math.floor((Date.now() - firstMs) / 1000);
 
   if (episode !== null && episode.clearedAt !== null) {
@@ -409,7 +442,7 @@ export async function backoffWait(
   // A notified episode is spent for every loop on it, even the last one left;
   // during a shared wait this replaces the per-loop budget, which may predate
   // an episode `join` reopened minutes ago.
-  if (episode !== null && (episode.exhaustedNotified !== null || sharedLeft <= 0)) {
+  if (episode !== null && !ownBudget && (episode.exhaustedNotified !== null || sharedLeft <= 0)) {
     return { outcome: "exhausted", state };
   }
   const left = config.budgetSeconds - state.waitedSeconds;
@@ -427,7 +460,7 @@ export async function backoffWait(
   } else {
     delay = Math.min(delaySeconds(state.strikes, config), left);
     // The last waiter of a shared episode still re-checks at the episode's edge.
-    if (episode !== null) delay = Math.min(delay, sharedLeft);
+    if (episode !== null && !ownBudget) delay = Math.min(delay, sharedLeft);
     deps.log(
       `backoff: waiting ${delay}s before re-checking ${target(state)} (strike ${state.strikes}, ` +
         `${state.waitedSeconds}s of ${config.budgetSeconds}s budget used) — no model turn while it does.`,
@@ -852,6 +885,8 @@ export interface SharedBlockerView {
   baseSha: string | null;
   baseFailing: boolean | null;
   waiters: string[];
+  /** When this loop began to wait on the episode, or null when it is not known. */
+  joined?: string | null;
 }
 
 export interface SharedWait {
@@ -953,7 +988,7 @@ export function clearedProbe(reader: ProbeReader, repo: string | null): SharedWa
 }
 
 /** The store's episode for `key`, as `backoffWait` sees it. */
-const blockerView = (blocker: Blocker): SharedBlockerView => ({
+const blockerView = (blocker: Blocker, loop?: string): SharedBlockerView => ({
   first: blocker.first,
   notified: blocker.notified,
   exhaustedNotified: blocker.exhaustedNotified,
@@ -962,6 +997,7 @@ const blockerView = (blocker: Blocker): SharedBlockerView => ({
   baseSha: blocker.baseSha,
   baseFailing: blocker.baseFailing,
   waiters: Object.values(blocker.waiters).map((waiter) => waiter.loop),
+  joined: loop === undefined ? null : (blocker.waiters[loop]?.since ?? null),
 });
 
 /**
@@ -974,6 +1010,7 @@ export function sharedWaitFor(
   storePath: string,
   cleared: SharedWait["cleared"],
   deps: Pick<ShareDeps, "withStore" | "alive"> = {},
+  loop?: string,
 ): SharedWait {
   const locked = <T>(critical: Parameters<typeof storeWithLock<T>>[1]): Promise<T> =>
     (deps.withStore ?? storeWithLock)(storePath, critical, deps.alive);
@@ -981,7 +1018,7 @@ export function sharedWaitFor(
     blocker: () =>
       locked((store) => {
         const blocker = store.blockers[key];
-        return blocker === undefined ? null : blockerView(blocker);
+        return blocker === undefined ? null : blockerView(blocker, loop);
       }),
     markCleared: () => locked((store) => markBlockerCleared(store, key, new Date().toISOString())),
     markExhausted: () => locked((store) => markBlockerExhausted(store, key, new Date().toISOString())),
@@ -1169,7 +1206,7 @@ export async function main(
           loop = identity(env).loop;
           const storePath = deps.storePath ?? (env.RALPH_BLOCKER_STORE?.trim() || blockerStorePath(cwd));
           const cleared = clearedProbe(deps.probeReader ?? defaultProbeReader(env, cwd), readProjectRepo(cwd));
-          shared = sharedWaitFor(state.blocker.key, storePath, cleared, deps);
+          shared = sharedWaitFor(state.blocker.key, storePath, cleared, deps, loop);
         } catch (error) {
           console.log(`backoff: could not share the wait on ${state.blocker.key} (${message(error)}) — waiting alone.`);
         }
@@ -1186,6 +1223,7 @@ export async function main(
         log: (line) => console.log(line),
         controlPending: () => hasPendingControl(cwd),
         ...(shared === undefined ? {} : { shared }),
+        ownBudgetWhenAlreadySpent: env.RALPH_LOOP_ROLE === "pr-medic",
       });
       if (result.outcome === "exhausted") {
         const blocker =

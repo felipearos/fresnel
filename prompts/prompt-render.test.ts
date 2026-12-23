@@ -1874,6 +1874,18 @@ describe("the pr-medic's prompt", () => {
     expect(roleDescriptor('pr-medic').recoveryPrompt).toContain('pr-medic/case.ts wait <pr> --on <n>');
   });
 
+  it('asks for the blocker by name, since the supervisor quotes it when the budget runs out (#940)', () => {
+    const out = flat(medic());
+    for (const line of [
+      '`.ralph/logs/retry-blocker.json` as `{"key": "…", "summary": "…", "clearedBy": "#<n>" or null}`',
+      '`ci:<check>:<step>`',
+      '`ref:<owner>/<repo>#<n>`',
+      'the supervisor labels the pull request `$RALPH_LOOP_NAME-blocked` for a person',
+    ]) {
+      expect(out, `rendered pr-medic prompt lost: ${line}`).toContain(line);
+    }
+  });
+
   it('never tells the session to merge, enqueue, draft or wait on a merge', () => {
     // Every line that so much as names one of those acts must be a prohibition.
     const out = medic();

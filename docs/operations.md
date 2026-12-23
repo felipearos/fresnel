@@ -1200,7 +1200,7 @@ write and refuses what the reading does not support:
 | --- | --- |
 | `status <pr>` | nothing: where the PR stands (`green`, `red`, `cancelled`, `conflicting`, `pending`, `draft`, `closed`), its head, red, cancelled and pending required checks, medic pushes against the cap, this loop's labels, whether the doctor has it (`handed`) and the PR this head was put down for (`waited`) |
 | `done <pr> --comment-file f` | the green comment, then `-wip` → `-done`; refused (exit 3) unless every required check on the head is green, none pending or cancelled, and the branch not `DIRTY` |
-| `blocked <pr> --comment-file f` | the diagnosis, whose first line starts `blocked:`, then `-wip` → `-blocked` |
+| `blocked <pr> --comment-file f` | the diagnosis, whose first line starts `blocked:`, then `-wip` → `-blocked`; also finishes a swap that lost `-wip` without gaining `-blocked` |
 | `handoff <pr> --comment-file f` | the comment naming the doctor's case, then drops `-wip`; labels nothing |
 | `wait <pr> --on <n> --comment-file f` | the comment with a marker naming `<n>` and the head, then `-wip` → `waits-on-pr`; `merge-rescue` stays on. Refused (exit 3) when `<n>` is the PR itself, is not an open PR, or waits, directly or through others, on this one |
 | `drop <pr>` | drops `-wip` only, no comment — a PR that was closed, merged or turned into a draft |
@@ -1226,6 +1226,32 @@ only with a call to spare beyond one adoption and the hour's remaining list
 reads, so it can take an hour or so to see that a PR the list does not show has
 closed. The hand-off sweep tells it sooner for a PR it looks after. A failed
 read leaves the PR waiting.
+
+#### A spent backoff ends the case, not the loop
+
+A pr-medic whose backoff budget runs out (#940) does not stop, because the
+project's other red pull requests would wait on a loop nothing restarts.
+`ralph.sh` runs `pr-medic/put-down.ts`, with no model turn. It sends one
+high-priority `ticket-blocked` alert naming the pull request, comments
+`blocked: waited 6h on this pull request, last for: …` through `case.ts blocked`, swaps `<loop>-wip` for
+`<loop>-blocked`, and detaches the checkout at the base branch. The timeline
+says `backoff-put-down`, and the gate is asked for the next case at once.
+**Remove `<loop>-blocked` to give the pull request back to the medics.**
+
+- A pull request that is closed, a draft or no longer claimed by then gets no
+  label, comment or alert; the loop goes on. If this loop won the escalation of a
+  shared blocker, that alert is still sent.
+- When GitHub does not answer, the loop goes on to the gate once and tries again
+  at the next spent wait. A second failure in a row stops it as blocked.
+- It stops at once, and changes nothing, when the backoff names no pull request
+  or the checkout holds work nothing else has: uncommitted or untracked files, an
+  unfinished rebase, or commits on no branch. Commits on the local
+  `<loop>/pr-<n>` branch stay there.
+- `case.ts` comments once per head. If the label is removed and the same head
+  spends the budget again, the label and the alert come back without a second
+  comment.
+
+Every other role, the ci-doctor included, still stops on a spent budget.
 
 The five project fragment sections the prompt places — `PR_MEDIC` in the
 preamble, `PR_MEDIC_STALE` (what goes red on a branch merely behind the base:
@@ -2989,7 +3015,9 @@ leaves its shepherd PR exactly as it found it is treated the same way. The
 supervisor then backs off with no model turn: `RALPH_BACKOFF_BASE_SECONDS`
 (300), doubling to `RALPH_BACKOFF_MAX_SECONDS` (3600), polling the PR every
 `RALPH_BACKOFF_POLL_SECONDS` (60) so a change wakes it early. Once a streak has
-waited `RALPH_BACKOFF_BUDGET_SECONDS` (21600) it stops as blocked for a human.
+waited `RALPH_BACKOFF_BUDGET_SECONDS` (21600) it stops as blocked for a human,
+except a pr-medic, which puts the pull request down and goes on (see
+[the pr-medic's section](#a-spent-backoff-ends-the-case-not-the-loop)).
 A restart clears the backoff. See `loop/backoff.ts`.
 
 A coder does not wait out that backoff when the end of the wait is something a
@@ -3028,9 +3056,13 @@ closing) clears it for every waiter. A step that fails only in the merge
 queue's builds leaves every PR green, so a PR that was never seen red proves
 nothing about it. Only the check is compared, not the step: a PR seen red on
 another step of the same check still counts when it turns green. A
-shared episode that never clears still stops every loop, but only the first
-records `backoff-exhausted`; the rest record `backoff-exhausted-shared`, which
-pushes no second blocked notification.
+shared episode that never clears still stops every loop but a pr-medic, and only
+the first records `backoff-exhausted`; the rest record
+`backoff-exhausted-shared`, which pushes no second blocked notification. A
+pr-medic puts its pull request down instead. If it is the first, its alert
+carries the escalation and names every waiting loop. A medic whose next pull
+request waits on that same spent blocker waits its own full budget there, and
+still wakes when the blocker clears.
 
 A turn the account's usage limit rejected (the stream's `rate_limit_event`
 with `status: rejected`, rendered `rate limit: rejected — five_hour`) ends at

@@ -451,6 +451,103 @@ describe('backing off a target that is not moving', () => {
     });
   });
 
+  describe('a role whose backoff budget is spent (#940)', () => {
+    const work = (name: string, role: string) => {
+      const made = scratchWorktree();
+      writeFileSync(
+        join(made.root, '.ralph', 'config.json'),
+        JSON.stringify({
+          ...FIXTURE_CONFIG,
+          loops: ['nova', { name, role }],
+          ...(role === 'pr-medic' ? { prMedic: { branches: ['felipearosr/*'] } } : {}),
+        }),
+      );
+      return made;
+    };
+    const spend = (made: ReturnType<typeof scratchWorktree>, name: string, iterations: string, env: Record<string, string>): Run =>
+      runSupervisor(made, [iterations], {
+        ...FAST,
+        RALPH_LOOP_NAME: name,
+        RALPH_BACKOFF_BUDGET_SECONDS: '1',
+        FAKE_GATE_OUTPUT: workAnswer('operator PR #7 on felipearosr/x — red', { watchPr: 7, held: true }),
+        FAKE_PR_VIEW: PR_VIEW,
+        FAKE_SIGIL: '<ralph>RETRY_LATER</ralph>',
+        ...env,
+      });
+    const downs = (run: Run): string[] => run.argv.filter((line) => line.includes('pr-medic/put-down.ts'));
+    const medicGates = (run: Run): string[] => run.argv.filter((line) => line.includes('pr-medic/gate.ts'));
+    const backoffLeft = (made: ReturnType<typeof scratchWorktree>) => existsSync(join(made.root, '.ralph', 'logs', 'backoff.json'));
+
+    it('puts a medic\'s pull request down and asks the gate again in the same turn', () => {
+      const made = work('medi', 'pr-medic');
+      // Two iterations spend the budget; the third is the one the put-down buys.
+      const run = spend(made, 'medi', '3', { FAKE_PUT_DOWN: '0' });
+      expect(run.status).toBe(0);
+      expect(turns(run)).toHaveLength(3);
+      expect(downs(run)).toHaveLength(1);
+      expect(run.stdout).toContain('iteration cap (3) reached');
+      const written = records(run);
+      expect(written.join('\n')).not.toContain('backoff-exhausted');
+      const event = written.filter((line) => line.includes('--event backoff-put-down'));
+      expect(event).toHaveLength(1);
+      expect(event[0]).not.toContain('--stop');
+      // The third iteration's own strike started a new streak, not the spent one.
+      expect(JSON.parse(readFileSync(join(made.root, '.ralph', 'logs', 'backoff.json'), 'utf8'))).toMatchObject({ strikes: 1, waitedSeconds: 0 });
+    }, 60_000);
+
+    it.each([['throttled', '75'], ['hung', '124'], ['killed', '137']])('goes on once when GitHub does not answer (%s), and halts on the second in a row', (_why, status) => {
+      const made = work('medi', 'pr-medic');
+      const run = spend(made, 'medi', '6', { FAKE_PUT_DOWN: status });
+      expect(run.status).toBe(0);
+      expect(turns(run)).toHaveLength(3);
+      expect(downs(run)).toHaveLength(2);
+      expect(records(run).join('\n')).toContain('--event backoff-exhausted --stop blocked');
+      expect(backoffLeft(made)).toBe(true);
+    }, 60_000);
+
+    it('counts only failures in a row: a put-down between two of them starts again', () => {
+      const run = spend(work('medi', 'pr-medic'), 'medi', '6', { FAKE_PUT_DOWN: '75 0 75' });
+      expect(turns(run)).toHaveLength(6);
+      expect(downs(run)).toHaveLength(3);
+      expect(run.stdout).toContain('iteration cap (6) reached');
+      expect(records(run).join('\n')).not.toContain('backoff-exhausted');
+    }, 60_000);
+
+    it('does not spend the second try on a gate hand-back that started no iteration', () => {
+      const made = work('medi', 'pr-medic');
+      const run = spend(made, 'medi', '3', {
+        RALPH_WAIT_FOR_WORK: '1',
+        FAKE_PUT_DOWN: '75 0',
+        // The ask right after the failed put-down wakes for an operator command.
+        FAKE_GATE_NTH: '3',
+        FAKE_GATE_NTH_OUTPUT: gateAnswer('pr-medic-gate: an operator command is waiting', { outcome: 'control' }),
+      });
+      expect(run.status).toBe(0);
+      expect(medicGates(run)).toHaveLength(4);
+      expect(downs(run)).toHaveLength(1);
+      expect(turns(run)).toHaveLength(3);
+    }, 60_000);
+
+    it.each([
+      ['a medic that cannot put it down', 'medi', 'pr-medic', 1],
+      ['a coder', 'lior', 'coder', 0],
+      ['a ci-doctor', 'doco', 'ci-doctor', 0],
+    ])('halts %s at once, with the records it always wrote', (_case, name, role, asked) => {
+      const run = spend(work(name, role), name, '4', { FAKE_PUT_DOWN: role === 'pr-medic' ? '1' : '0' });
+      expect(run.status).toBe(0);
+      expect(turns(run)).toHaveLength(2);
+      expect(downs(run)).toHaveLength(asked);
+      expect(records(run).join('\n')).toContain('--event backoff-exhausted --stop blocked --why backed off for 1s on a target no iteration could move; needs human triage');
+
+      const why = 'shared blocker ci:buildkite/loggd:unit did not clear in 1s; already escalated on this host';
+      const shared = spend(work(name, role), name, '4', {
+        FAKE_PUT_DOWN: role === 'pr-medic' ? '1' : '0',
+        FAKE_BACKOFF_EXHAUSTED: JSON.stringify({ event: 'backoff-exhausted-shared', why }),
+      });
+      expect(records(shared).join('\n')).toContain(`--event backoff-exhausted-shared --stop blocked --why ${why}`);
+    }, 60_000);
+  });
+
   it('lets a fault outrank RETRY_LATER when the final message carries both', () => {
     const run = runSupervisor(scratchWorktree(), ['3'], {
       ...FAST,
