@@ -48,13 +48,7 @@ split.
 
 
 
-### Mobile end-reached guards read render state, so a page that just failed is asked for twice (2026-12-22)
-<!-- learning: next-page-notify-window-race -->
-- **Seen:** PR #5768, Buildkite build 7721, quality job jest: `list-discussion.test.tsx > keeps the comments when the next page fails, and asks again only on Retry` expected 1 request and got 2. The diff did not touch the screen. Reproduced 1 run in 12 locally. It is an app race, not test noise: render state lags the query cache by one notify tick. PR #2235 fixed the same class for #2233. `mobile-diary-tab-end-reached-flake` (#3457) shows the same symptom, but its cause was not re-checked here.
-- **Workaround:** Do not treat "Expected 1, Received 2" on a next-page request as a plain flake. If your PR hits it, apply the fix in `mobile/app/list/[id]/discussion.tsx` (commit c26676724) to the screen named by the test: read `queryClient.getQueryState(key)?.status` when end-reached fires, and call `fetchNextPage({ cancelRefetch: false })`. Run a single jest file with `--forceExit` if it hangs after passing.
-- **Fix:** https://github.com/felipearos/loggd/issues/5859
-- **Change:** Add one shared end-reached guard beside `mobile/hooks/useNextPageRetry.ts` that checks the query cache at call time and passes `cancelRefetch: false`. Use it in the seven list screens that still guard on render state only: `MediaListsScreen`, `activity/OwnActivityList`, `books/BookListsScreen`, `books/BookReviewsScreen`, `home/ReviewsTab`, `lists/ListsTab` and `reviews/MediaReviewsScreen`, all under `mobile/components/`. Move `mobile/app/list/[id]/discussion.tsx` onto it too.
-- **Verify:** With a slowed notify scheduler, as in the two `it.each` cases of `mobile/__tests__/list-discussion.test.tsx`, a second end-reached call sends no second request, both while the page is in flight and just after it failed. Removing either half of the guard makes its case fail.
+
 
 
 
@@ -389,6 +383,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -423,6 +419,7 @@ split.
 | Loggd E2E goes red on unrelated specs when the host is overloaded | #5764 |
 | Unit tests that scan the source tree time out at 5000ms when the host is busy | #5773 |
 | The merge queue discards a passing batch when its build runs over 60 minutes | #5987 |
+| Mobile end-reached guards read render state, so a page that just failed is asked for twice | #5993 |
 
 ## Host hygiene: check these first when loops go slow or red
 
