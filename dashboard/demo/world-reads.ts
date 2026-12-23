@@ -309,8 +309,8 @@ export const DEMO_WORLD_READS = {
     };
     return { body: view };
   },
-  // The demo's host has no settings file: its times follow the visitor's browser.
-  "GET /api/host-settings": () => ({ body: { version: 1, timeZone: null } }),
+  // The demo's host has no settings file: its times follow the visitor's browser, and its loops' memory limit is the default.
+  "GET /api/host-settings": () => ({ body: { version: 1, timeZone: null, loopMemory: null } }),
   // The host's own harness, with the showcase project's loops on it.
   "GET /api/harness-version": ({ context }) => ({ body: showcaseHarnessVersion(context.nowMs, DEMO_LINEUP_ROOT) }),
   // Fixed facts beside the clock: the demo runs no timer, and its writes are refused.

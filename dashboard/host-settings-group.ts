@@ -1,15 +1,19 @@
 /**
  * The host's settings, answered by the registry (#352): `GET /api/host-settings`
- * reads them, `POST /api/host-settings` replaces them.
+ * reads them, `POST /api/host-settings` changes the fields its body carries and
+ * keeps the rest, because the page's sections save separately.
  *
- *   {"timeZone": "America/Santiago"}   show every time in that zone
- *   {"timeZone": null}                 Automatic: each viewer's browser zone
+ *   {"timeZone": "America/Santiago"}                  show every time in that zone
+ *   {"timeZone": null}                                Automatic: each viewer's browser zone
+ *   {"loopMemory": {"high": "50%", "swap": "25%"}}    the memory limit all loops share
+ *   {"loopMemory": "off"}                             no limit
+ *   {"loopMemory": null}                              the default limit
  *
- * Both answer the `HostSettingsView` a read gives afterwards. A body that is
- * not that shape, or a zone the runtime does not know, is a 400 in the same
- * `{ error, message }` body the other routes answer; a write the disk refused
- * is a 500. The dispatcher owns the path and the 405. Without the server's
- * environment both rows are not served.
+ * Both answer the `HostSettingsView` a read gives afterwards. A body with
+ * neither field or of another shape, a zone the runtime does not know, or a
+ * limit out of range is a 400 in the same `{ error, message }` body the other
+ * routes answer; a write the disk refused is a 500. The dispatcher owns the
+ * path and the 405. Without the server's environment both rows are not served.
  */
 import type { LocalContext } from "./local-world";
 import type { Env, HostSettingsRequest } from "./contracts";
@@ -35,7 +39,7 @@ export function hostSettingsGroup(env: Env | undefined): HostSettingsRows {
         return { body: writeHostSettings(env, parsed) };
       } catch (error) {
         if (error instanceof HostSettingsError) {
-          // An unknown zone is the operator's to fix: the same 400 a malformed body is.
+          // An unknown zone or a limit out of range is the operator's to fix: the same 400 a malformed body is.
           const refused = invalid(error.message);
           return { status: refused.status, error: refused.name, message: refused.message };
         }

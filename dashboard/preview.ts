@@ -97,7 +97,7 @@ import { isShellPath, SCOPED_API_PATH, SCOPED_PAGE_PATH } from "./routes";
 import { isLineupPath } from "./server";
 import type { RecordsAdapter } from "./records-adapter";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
-import { canonicalTimeZone } from "./host-settings";
+import { HostSettingsError, mergeHostSettings } from "./host-settings";
 import { RALPH_HOME } from "../loop/paths";
 import { ControlRouteError, invalid, parseHostSettingsRequest, parseProjectEdit, parsePushDevice, readBody, type DispatchRequest } from "./command-requests";
 import { DEFAULT_PUSH_CHOICES, PUSH_KINDS, patchPushChoices, pushPatchProblem } from "./push-kinds";
@@ -2063,7 +2063,7 @@ export function createPreviewRouter(
   const composed = composeServer(previewServerDeps());
   // The host settings, held in memory like the sleep: the preview writes no
   // file under the operator's real config home.
-  let hostSettings: HostSettingsView = { version: 1, timeZone: null };
+  let hostSettings: HostSettingsView = { version: 1, timeZone: null, loopMemory: null };
   // The push devices, held in memory for the same reason.
   let pushDevices = cannedPushDevices(Date.now());
   const pushProjects = WORLDS.map((world) => world.project.id);
@@ -2122,17 +2122,15 @@ export function createPreviewRouter(
     "POST /api/projects/pick-folder": notPreviewed(HOST_PROCESS),
     "GET /api/github/repos": notPreviewed("lists real GitHub repositories through gh"),
     "GET /api/projects/sources": notPreviewed("scans the real host's folders for git checkouts"),
-    // Held in memory, so the time-zone setting can be tried without writing the real config home.
+    // Held in memory, so the settings can be tried without writing the real config home.
     "GET /api/host-settings": () => ({ body: hostSettings }),
     "POST /api/host-settings": async ({ context }) => {
       try {
         const asked = parseHostSettingsRequest(await readBody(context.request));
-        const timeZone = asked.timeZone === null ? null : canonicalTimeZone(asked.timeZone);
-        if (asked.timeZone !== null && timeZone === null) throw invalid(`'${asked.timeZone}' is not a known time zone`);
-        hostSettings = { version: 1, timeZone };
+        hostSettings = mergeHostSettings(hostSettings, asked);
         return { body: hostSettings };
       } catch (error) {
-        return refusalOf(error);
+        return refusalOf(error instanceof HostSettingsError ? invalid(error.message) : error);
       }
     },
     "GET /api/harness-version": () => ({ body: cannedHarnessVersion(Date.now()) }),
