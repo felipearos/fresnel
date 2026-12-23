@@ -2972,7 +2972,8 @@ of the dashboard's cgroup leaves it running. A scope still held by a dead
 supervisor's children is stopped before the name is taken again. When another
 worktree's live loop holds the name (two projects can each have a `rafa-loop`),
 the loop runs as `ralph-loop-<project>-<loop>-<hash>.scope`, where `<hash>` is
-the first 8 hex digits of the SHA-256 of the worktree's real path. Every start
+the first 8 hex digits of the SHA-256 of the worktree's real path. It takes that
+name too when a dead supervisor's children cannot be stopped in time. Every start
 looks under both names for a live supervisor of its worktree first. Without
 `systemd-run --user`, when it refuses, or when other worktrees hold both names,
 it falls back to `nohup setsid`; `loop.stdout` says which path it took.
@@ -3031,8 +3032,9 @@ by hand. Everything else a loop starts does.
 
 A loop always starts, whatever fails here, and `loop.stdout` says what it got:
 `memory limit not confirmed` when the slice could not be set (the loop still
-runs in it), `no memory limit` on the fallback. When the setting cannot be read,
-an active slice keeps its limits and an inactive one gets the defaults. All of
+runs in it), `no memory limit` on the fallback. When `loop/loop-memory.ts` itself
+fails or takes too long, an active slice keeps its limits and an inactive one
+gets the defaults. All of
 this adds at most 6 seconds to a start.
 
 Waiting does not consume an iteration; the cap counts spawned turns. All loops

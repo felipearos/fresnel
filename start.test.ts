@@ -90,7 +90,9 @@ function start(root: string, env: Record<string, string> = {}) {
   return spawnSync(join(root, "..", "home", "start.sh"), {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, ...env },
+    // Ten times start.sh's limits on the calls it bounds: on a loaded host a
+    // fake can take over a second to spawn. A test of a hang sets it back to 1.
+    env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, RALPH_START_WAIT_FACTOR: "10", ...env },
   });
 }
 
@@ -347,7 +349,8 @@ describe("the daily Ralph starter", () => {
  * unit and records every other call. The unit's second name, which ends in a
  * hash of the worktree's path, answers from FAKE_SECOND_LOADSTATE and
  * FAKE_SECOND_CGROUP instead. FAKE_SET_PROPERTY says what a `set-property`
- * does (`fail`, `hang`, or `old`: fails on what systemd 257 added), and
+ * does (`fail`, `hang`, `old`: fails on what systemd 257 added, or `slow`:
+ * hangs on that call alone), FAKE_STOP_FAIL makes a `stop` fail, and
  * FAKE_SLICE_STATE what `is-active` prints for the slice. `bun` stands in for
  * the loop-memory CLI alone, which has a time limit a loaded host could pass:
  * FAKE_LOOP_MEMORY is its line, `fail` or `hang`.
@@ -397,7 +400,9 @@ function fakeSystemd(root: string): { runLog: string; ctlLog: string } {
       "    fail) exit 1 ;;",
       "    hang) exec sleep 60 ;;",
       '    old) [[ "$*" != *DurationSec* ]]; exit ;;',
+      '    slow) [[ "$*" != *DurationSec* ]] || exec sleep 60 ;;',
       "  esac ;;",
+      '  *"--user stop"*) exit "${FAKE_STOP_FAIL:-0}" ;;',
       "esac",
       "exit 0",
       "",
@@ -716,6 +721,17 @@ describe("the unit's second name", () => {
     for (const { pid } of [first, second]) expect(() => process.kill(pid, 0)).not.toThrow();
   });
 
+  it("is taken when what holds the first name cannot be stopped", () => {
+    const work = scratchStarter();
+    const fakes = fakeSystemd(work.root);
+    const run = start(work.root, { RALPH_LOOP_SCOPE: "", FAKE_UNIT_LOADSTATE: "loaded", FAKE_STOP_FAIL: "1" });
+    expect(run.status).toBe(0);
+    publishedPid(work.root);
+    expect(loopLog(work.root)).toContain("could not stop stale unit ralph-loop-project-ralph.scope");
+    expect(readFileSync(fakes.runLog, "utf8")).toContain(`--unit ${secondUnit(work.root)} `);
+    expect(readFileSync(fakes.ctlLog, "utf8")).toContain("reset-failed ralph-loop-project-ralph.scope");
+  });
+
   it("stops what a dead supervisor left under it, after the limit is set", () => {
     const work = scratchStarter();
     const fakes = fakeSystemd(work.root);
@@ -743,7 +759,8 @@ describe("the memory limit all loops share", () => {
   function limited(env: Record<string, string>): { set: string[]; log: string; ran: string } {
     const work = scratchStarter();
     const fakes = fakeSystemd(work.root);
-    const run = start(work.root, { RALPH_LOOP_SCOPE: "", ...env });
+    const hangs = Object.entries(env).some(([key, value]) => key === "FAKE_SECOND_HANG" || value === "hang" || value === "slow");
+    const run = start(work.root, { RALPH_LOOP_SCOPE: "", ...(hangs ? { RALPH_START_WAIT_FACTOR: "1" } : {}), ...env });
     expect(run.stderr).toBe("");
     expect(run.status).toBe(0);
     expect(run.stdout).toMatch(/^Started Ralph supervisor \(pid \d+\) in unit ralph-loop-project-ralph\.scope;/);
@@ -778,6 +795,12 @@ describe("the memory limit all loops share", () => {
     expect(log).not.toContain("not confirmed");
   });
 
+  it("leaves the kill of last resort alone when setting it was only slow", () => {
+    const { set, log } = limited({ FAKE_SET_PROPERTY: "slow" });
+    expect(set.join("\n")).not.toContain("=auto");
+    expect(log).toContain("kill of last resort on ralphloops.slice not confirmed");
+  });
+
   it.each(["fail", "hang", "12G; reboot"])("leaves an active slice's limits alone when the setting cannot be read: %s", (cli) => {
     const { set, log } = limited({ FAKE_LOOP_MEMORY: cli, FAKE_SLICE_STATE: "active" });
     expect(set).toEqual([KILL]);
@@ -795,7 +818,7 @@ describe("the memory limit all loops share", () => {
   });
 
   // Every fake sleeps a minute, twice the suite's own limit: a call with no
-  // time limit of its own, or one outside the shared budget, fails here.
+  // time limit at all fails here.
   it("still starts when every call it added hangs", () => {
     const { log } = limited({ FAKE_SET_PROPERTY: "hang", FAKE_LOOP_MEMORY: "hang", FAKE_SECOND_HANG: "1" });
     expect(log).toContain("memory limit not confirmed");

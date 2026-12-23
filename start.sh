@@ -177,7 +177,11 @@ await_pid() {
 # call they make takes its time from this one budget, so the bounded waits of
 # this script stay inside the dashboard's 30 s start timeout however many of
 # them hang. The last 100 ms of a call are for killing it.
-added_ms=6000
+# RALPH_START_WAIT_FACTOR exists for start.test.ts: it stretches these limits
+# where a test's fake command is only slow to spawn on a loaded host.
+wait_factor="${RALPH_START_WAIT_FACTOR:-1}"
+[[ "$wait_factor" =~ ^[1-9][0-9]?$ ]] || wait_factor=1
+added_ms=$((6000 * wait_factor))
 
 # Both run a command and leave what it printed in `answer`. Not `x="$(…)"` at
 # the call: that would run in a subshell and lose what it took from the budget.
@@ -186,7 +190,7 @@ added_ms=6000
 #   unbounded <command…>
 answer=""
 bounded() {
-  local cap="$1" began took status=0
+  local cap=$(($1 * wait_factor)) began took status=0
   shift
   answer=""
   if [ "$cap" -gt $((added_ms - 100)) ]; then cap=$((added_ms - 100)); fi
@@ -218,7 +222,9 @@ unbounded() {
 # with a supervisor in it would kill another loop. Orphans of a dead supervisor
 # (claude, vitest, a build) are not supervisors, so they do not hold the name.
 # A cgroup that cannot be read counts as another's: not stopping is the safe
-# side. So is launching on `unknown`: systemd-run refuses a name still held.
+# side. `unknown` launches, because a loop always starts: systemd-run refuses
+# the name it is given when that one is held, but cannot tell of a supervisor
+# of this worktree under the other name.
 probe_scope() {
   local scope="$1" procs proc args arg named
   shift
@@ -255,7 +261,9 @@ probe_scope() {
       fi
       return 0
     fi
-  done < "$procs"
+  # Through cat: a scope can be gone by now, and a redirection that fails would
+  # end the whole start under `set -e`.
+  done < <(cat "$procs" 2>/dev/null)
 }
 
 # This worktree's own supervisor, which its pid file lost: it runs.
@@ -270,25 +278,35 @@ exit_if_own() {
 # again, so a changed setting holds for all of them from the next start of any.
 # Nothing here is fatal: a loop with no limit beats a loop that did not start.
 limit_loop_memory() {
-  local high="50%" swap="25%" key value
+  local high="50%" swap="25%" key value status=0
   # The kill of last resort goes first, so that the limit is never on without
   # it: loops held at the limit with nothing left to reclaim would wait all
   # night. systemd-oomd then ends one loop's scope and the dashboard starts it
   # again. Five minutes, because Fedora's default for every user slice kills
   # after 20 seconds of exactly the pressure the limit makes. The duration
   # needs systemd 257; without it, no kill beats a 20-second one.
+  # Only a refusal says that. A call cut short (124, or 137 when it had to be
+  # killed) was slow: the manager may still apply it, and turning the kill off
+  # then would take it from every loop already running.
   bounded 1000 systemctl --user set-property --runtime "$LOOP_SLICE" \
-      ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=80% ManagedOOMMemoryPressureDurationSec=5min \
-    || bounded 1000 systemctl --user set-property --runtime "$LOOP_SLICE" ManagedOOMMemoryPressure=auto \
-    || log_line "could not set the kill of last resort on ${LOOP_SLICE}"
+      ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=80% ManagedOOMMemoryPressureDurationSec=5min || status=$?
+  case "$status" in
+    0) ;;
+    124 | 137) log_line "kill of last resort on ${LOOP_SLICE} not confirmed: systemctl was too slow" ;;
+    *)
+      log_line "systemd refused the kill of last resort on ${LOOP_SLICE}; turning it off there"
+      bounded 1000 systemctl --user set-property --runtime "$LOOP_SLICE" ManagedOOMMemoryPressure=auto \
+        || log_line "could not turn it off either" ;;
+  esac
 
   if bounded 2000 bun "${RALPH_HOME}/loop/loop-memory.ts" \
     && [[ "$answer" =~ ^(infinity|[0-9]+[%G])\ (infinity|[0-9]+[%G])$ ]]; then
     high="${BASH_REMATCH[1]}"
     swap="${BASH_REMATCH[2]}"
   else
-    # The limits of a running slice hold for every loop in it, so a setting
-    # nobody could read must not replace them. The word decides, not the exit
+    # The limits of a running slice hold for every loop in it, so a CLI that
+    # did not answer must not replace them. (A bad settings file is an answer:
+    # it reads as the default.) The word decides, not the exit
     # code: that is also non-zero when no manager answered.
     bounded 1000 systemctl --user is-active "$LOOP_SLICE" || true
     case "$answer" in
@@ -330,6 +348,7 @@ if [ -z "$scope_unavailable" ]; then
   path_hash="$(printf '%s' "$(pwd -P)" | sha256sum || true)"
   SECOND_UNIT="${UNIT}-${path_hash:0:8}"
   SECOND_SCOPE="${SECOND_UNIT}.scope"
+  first_scope="$SCOPE"
 
   # Both names are looked at before anything is stopped or launched: this
   # worktree's loop may run under the second while the first is free again.
@@ -355,13 +374,18 @@ if [ -z "$scope_unavailable" ]; then
     # still held.
     # Bounded: a scope stop waits out its children's SIGTERM (90 s by
     # default), longer than the dashboard waits for this script. A stop cut
-    # short goes on in the manager, and a name still held falls back below.
+    # short goes on in the manager, and the name stays held until it is done,
+    # so the loop takes its second one rather than run outside the slice.
     if timeout 10 systemctl --user stop "$SCOPE" >> "$LOG" 2>&1; then
       log_line "stopped stale unit ${SCOPE} left by a dead supervisor"
     else
       log_line "could not stop stale unit ${SCOPE}; launching anyway"
+      if [ "$second_state" = "free" ]; then
+        UNIT="$SECOND_UNIT"
+        SCOPE="$SECOND_SCOPE"
+      fi
     fi
-    systemctl --user reset-failed "$SCOPE" >/dev/null 2>&1 || true
+    systemctl --user reset-failed "$first_scope" >/dev/null 2>&1 || true
   fi
 fi
 
@@ -371,7 +395,7 @@ if [ -z "$scope_unavailable" ]; then
   # the first name too: what a dead supervisor left would work on beside the
   # new one in this same worktree.
   if [ "$second_state" = "stale" ]; then
-    if bounded "$added_ms" systemctl --user stop "$SECOND_SCOPE"; then
+    if bounded 6000 systemctl --user stop "$SECOND_SCOPE"; then
       log_line "stopped stale unit ${SECOND_SCOPE} left by a dead supervisor"
     else
       log_line "could not stop stale unit ${SECOND_SCOPE} in time; launching anyway"

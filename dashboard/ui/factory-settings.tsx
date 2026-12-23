@@ -1,9 +1,9 @@
 /**
  * The Factory's Settings, at `/settings/<section>`: what is set once for this
- * machine and reaches every project on it. General holds the time zone,
- * Claude accounts the logins every project's agents pick from, Automations
- * the scheduled actions that reach one project or all of them, Notifications
- * the phones and desktops that get the host's alerts.
+ * machine and reaches every project on it. General holds the time zone and the
+ * loops' memory limit, Claude accounts the logins every project's agents pick
+ * from, Automations the scheduled actions that reach one project or all of
+ * them, Notifications the phones and desktops that get the host's alerts.
  *
  * The pages under a project (`settings.tsx`) are the other scope; the
  * Settings sidebar (`settings-nav.tsx`) lists both side by side.
