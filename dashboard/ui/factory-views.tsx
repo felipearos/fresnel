@@ -325,7 +325,7 @@ export function CountsLoading() {
 /* ---------------------------------------------------------------- needs you */
 
 /** A row's long text on a phone: a line of its own under the rest, in full, where a wide screen cuts it. */
-const PHONE_OWN_LINE = "max-md:order-last max-md:basis-full max-md:whitespace-normal";
+const PHONE_OWN_LINE = "max-md:order-last max-md:basis-full max-md:break-words max-md:whitespace-normal";
 
 /** A blocked agent: who, on what, why and for how long, opening its loop page. */
 function BlockedLine({ item, nowMs }: { item: AttentionItem; nowMs: number }) {
@@ -475,7 +475,7 @@ function DoingBadge({ agent, nowMs }: { agent: AgentLine; nowMs: number }) {
 }
 
 /** A busy agent's ticket on a phone: under the agent and its badge, in full. */
-const PHONE_CARD_TITLE = "max-md:order-last max-md:col-span-2 max-md:whitespace-normal";
+const PHONE_CARD_TITLE = "max-md:order-last max-md:col-span-2 max-md:break-words max-md:whitespace-normal";
 
 function ProjectCard({ project, nowMs }: { project: ProjectSummary; nowMs: number }) {
   const busy = project.agents.filter((agent) => !isQuiet(agent));
@@ -2389,7 +2389,7 @@ export function PipelineLoading({ ids }: { ids: readonly string[] }) {
                 ))}
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={STACK.table}>
               {placeholderIds(ids).map((id, index) => (
                 <TableRow key={id ?? index} className={cn("hover:bg-transparent", STACK.row)}>
                   <TableCell className={cn("py-3 pl-4 align-top whitespace-normal", STACK.project)}>

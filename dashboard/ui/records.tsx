@@ -252,7 +252,7 @@ export function TokenUsage({ usage }: { usage: UsageView | null }) {
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
         <div className="min-w-0">
           <dt className="text-xs font-medium text-muted-foreground">Run</dt>
-          <dd className="mt-0.5 truncate tabular-nums">
+          <dd className="mt-0.5 truncate tabular-nums max-md:whitespace-normal">
             {usage.run === null ? (
               <span className="text-muted-foreground">unknown</span>
             ) : (
@@ -262,19 +262,19 @@ export function TokenUsage({ usage }: { usage: UsageView | null }) {
         </div>
         <div className="min-w-0">
           <dt className="text-xs font-medium text-muted-foreground">Iteration</dt>
-          <dd className="mt-0.5 truncate tabular-nums">
+          <dd className="mt-0.5 truncate tabular-nums max-md:whitespace-normal">
             {inOut(usage.iteration.usage)} · {usage.iteration.turns} turns
           </dd>
         </div>
         <div className="min-w-0">
           <dt className="text-xs font-medium text-muted-foreground">Model</dt>
-          <dd className="mt-0.5 truncate font-mono text-[13px]">
+          <dd className="mt-0.5 truncate font-mono text-[13px] max-md:break-words max-md:whitespace-normal">
             {context.model ?? <span className="text-muted-foreground">unknown</span>}
           </dd>
         </div>
         <div className="min-w-0">
           <dt className="text-xs font-medium text-muted-foreground">Session</dt>
-          <dd className="mt-0.5 truncate font-mono text-[13px]" title={usage.session}>
+          <dd className="mt-0.5 truncate font-mono text-[13px] max-md:break-words max-md:whitespace-normal" title={usage.session}>
             {usage.session}
           </dd>
         </div>

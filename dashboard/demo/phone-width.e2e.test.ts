@@ -547,6 +547,45 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     expect(problems, problems.join("\n")).toEqual([]);
   });
 
+  it("has no fault in the loop page's Details, each row opened by a tap", async () => {
+    const problems: string[] = [];
+    await onEachScreen(ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), async (page, width) => {
+      for (const name of ["Activity", "Raw log", "Control history", "Notifications", "Run", "Cost"]) {
+        const row = page.locator('[data-thumb] [data-slot="collapsible-trigger"]').filter({ has: page.getByText(name, { exact: true }) });
+        // The second screen finds them open: the page remembers.
+        if ((await row.getAttribute("data-state")) === "closed") await row.tap();
+        await page.locator('[data-slot="collapsible-trigger"][data-state="open"]').filter({ has: page.getByText(name, { exact: true }) }).waitFor();
+      }
+      expect(await rendered(page)).toBe(true);
+      await settled(page, width);
+      const findings = await page.evaluate(auditPage);
+      problems.push(...findings.map(({ rule, element, detail }) => `${width}px: ${rule}: ${element} (${detail})`));
+      // A short value of the lists of facts that ends in dots: no tap shows the rest.
+      const cut = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-thumb] [data-slot="collapsible-content"] :is(dd, p, div)')]
+          .filter((element) => getComputedStyle(element).textOverflow === "ellipsis" && element.scrollWidth > element.clientWidth)
+          .map((element) => element.textContent ?? ""),
+      );
+      problems.push(...cut.map((text) => `${width}px: ends in dots: ${text}`));
+      // The audit measures a link's height. A short ticket number is also narrower than a thumb,
+      // and the demo has none: the first link is measured as "#7", and put back before a redraw.
+      const wide = await page
+        .locator("[data-thumb-links] a")
+        .filter({ hasText: /^#\d+$/ })
+        .first()
+        .evaluate((link) => {
+          const text = link.firstChild!;
+          const was = text.nodeValue;
+          text.nodeValue = "#7";
+          const { width: measured } = link.getBoundingClientRect();
+          text.nodeValue = was;
+          return measured;
+        });
+      if (wide < 32) problems.push(`${width}px: the link of ticket #7 is ${wide}px wide`);
+    });
+    expect(problems, problems.join("\n")).toEqual([]);
+  });
+
   it("gives Pause, Stop, their menus and Models room for a thumb, and keeps Pause and Stop apart", async () => {
     await onEachScreen(ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), async (page, width) => {
       // Inside the page: the demo's own banner has a Pause too.

@@ -267,7 +267,7 @@ function Fact({
   return (
     <div className="min-w-0">
       <Label>{label}</Label>
-      <div className={cn("mt-0.5 text-sm", wrap ? "break-all" : "truncate", mono && "font-mono text-[13px]")}>
+      <div className={cn("mt-0.5 text-sm", wrap ? "break-all" : "truncate max-md:break-words max-md:whitespace-normal", mono && "font-mono text-[13px]")}>
         {children}
       </div>
     </div>
@@ -1267,7 +1267,7 @@ function ControlRecord({ status, nowMs }: { status: ControlView | null; nowMs: n
                   <When iso={command.at} nowMs={nowMs} />
                 </span>
               </div>
-              {command.why && <p className="truncate text-xs text-muted-foreground">{command.why}</p>}
+              {command.why && <p className="truncate text-xs text-muted-foreground max-md:break-words max-md:whitespace-normal">{command.why}</p>}
             </li>
           ))}
         </ul>
@@ -1921,7 +1921,9 @@ function LoopDetail({
                   title="Cost"
                   meta={`${usd(loopSpend?.costUsd ?? 0)} in all logs · ${loopTasks.length} tasks`}
                 >
-                  <LoopUsage report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
+                  <div data-thumb-links className="space-y-4">
+                    <LoopUsage report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
+                  </div>
                   <SeeAll to="/usage" navigate={navigate}>
                     Every loop's cost in Usage
                   </SeeAll>
