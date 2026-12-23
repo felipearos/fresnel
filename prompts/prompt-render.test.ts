@@ -694,7 +694,7 @@ describe('rendering for Loggd', () => {
       '.claude/skills/code-review/SKILL.md',
       '.claude/reviewed',
       "the ci-doctor's own verdict on that test",
-      '**No automatic review runs on the PR; never wait for one.**',
+      '**Never wait for the automatic review, and never answer it.**',
       "GitHub's `Protect main` ruleset",
       'add it to\n`GLOSSARY.md` in the existing format',
       'every PR here is authored by `felipearosr`',
@@ -721,7 +721,7 @@ describe('rendering for Loggd', () => {
       '.claude/reviewed',
       "the ci-doctor's own verdict on that test",
       'Real failures: fix and push, update the handoff',
-      '**No automatic review runs on the PR; never wait for one.**',
+      '**Never wait for the automatic review, and never answer it.**',
       "GitHub's `Protect main` ruleset",
       '## 6. Journal and stop',
       '`GLOSSARY.md` in the existing format',
@@ -758,8 +758,9 @@ describe('rendering for Loggd', () => {
     const run = render('prompts/prompt.md', project);
     expect(run.stderr).toBe('');
     const out = run.stdout;
-    const at = out.indexOf('@mergifyio requeue');
-    expect(at).toBeGreaterThan(out.indexOf('**dequeued**'));
+    // Loggd's migration rule names the command too, earlier on; this is the wait's.
+    const at = out.indexOf('@mergifyio requeue', out.indexOf('**dequeued**'));
+    expect(at).toBeGreaterThan(-1);
     expect(at).toBeLessThan(out.indexOf('**closed**'));
   });
 
