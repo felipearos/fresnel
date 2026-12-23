@@ -17,6 +17,18 @@ Your local gate, in this order:
 Never create an env file to get a gate past validation; a gate that fails on
 environment is a finding to report.
 
+Pictures of a dashboard change (`ui-shots.ts`, below) are taken from the demo:
+
+- Photograph a dashboard screen on the demo's `kitchen-sink` project, which
+  holds every state the page draws: `/p/kitchen-sink/notifications`,
+  `/p/kitchen-sink/backlog`.
+- The pictures are phone size. A change that shows only on a wide screen is
+  stated in the pull request as not pictured.
+- The landing page (`dashboard/site`) is not served by this, so a change there
+  is stated as not pictured too.
+- Publish pictures only with `ui-shots.ts publish`, never with a hand-written
+  push to `ralph-screenshots`.
+
 <!-- ralph:section TRIAGER -->
 This backlog is the harness itself. Read `AGENTS.md` at the repository root
 before you judge a ticket: it names where the supervisor, the frontier, the

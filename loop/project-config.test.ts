@@ -2601,6 +2601,12 @@ describe("the screenshots block", () => {
     expect(config.screenshots).toEqual({ ...SHOTS, login: "supabase", requireEnv: {}, dismiss: [], locale: "en" });
   });
 
+  it("is set for this repository: its demo, at phone size, with no login", () => {
+    const own = readFileSync(join(import.meta.dirname, "..", ".ralph", "config.json"), "utf8");
+    expect(validateProjectConfig(JSON.parse(own))).toEqual([]);
+    expect(parseProjectConfig(own).screenshots).toMatchObject({ viewport: "phone", login: "none" });
+  });
+
   it("refuses a viewport, a serve command or a fence it cannot use", () => {
     expect(validateProjectConfig({ ...LOGGD, screenshots: { ...SHOTS, viewport: "tablet" } })).toEqual([
       `'screenshots.viewport' must be 'phone' or 'desktop'; got "tablet"`,
