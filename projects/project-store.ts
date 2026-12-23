@@ -21,7 +21,7 @@ import { leasePathFromGit, leaseStatus, readLeaseStore } from "../claims/claim-l
 import { withClaimLock } from "../frontier/next-tasks";
 import { currentProjectId, projectIdFor } from "../loop/project-id";
 import { findSupervisor, parseLoopState, parseWorktreeRegistry, scanSupervisors, STATE_RELATIVE_PATH, writeJsonAtomically, type SupervisorScan } from "../loop/loop-state";
-import { parseProjectConfig, projectBlockProblems, resolveTracker, rosterEntries, type LoopEntry, type ProjectConfig } from "../loop/project-config";
+import { mergedTracker, parseProjectConfig, projectBlockProblems, resolveTracker, rosterEntries, type LoopEntry, type ProjectConfig } from "../loop/project-config";
 import { CONFIG_RELATIVE_PATH } from "../loop/paths";
 import { addressProblem, originSlug } from "../loop/push-fence";
 import { registeredProject } from "../push/choices";
@@ -290,6 +290,43 @@ export const planRename = (root: string, name: string, world: StoreWorld): Plan 
 export const planCap = (root: string, max: number | null, world: StoreWorld): Plan =>
   edited(root, world.env, ({ maxOpenPullRequests: _old, ...project }) => (max === null ? project : { ...project, maxOpenPullRequests: max }));
 
+const GITHUB_HOLDS_ONE = "a project whose tickets are GitHub issues can have one repository for now (#924): connect Linear or Jira first";
+
+/**
+ * Move the project to another tracker, or change how it reads the one it has
+ * (#928). The loops read the file at each poll, so there is nothing to merge
+ * and nothing to restart. Another tracker's numbers name other tickets: while
+ * a loop holds one, the change would leave it holding a stranger's.
+ */
+export function planTracker(root: string, block: unknown, world: StoreWorld): Plan {
+  const before = baseOf(root, world.env).project;
+  if (before.tracker === undefined) return refused("this project's tracker is in its repository's own .ralph/config.json: change it there");
+  const plan = edited(root, world.env, (project) => ({ ...project, tracker: mergedTracker(project.tracker, block) }));
+  if (plan.project === null) return plan;
+  const { project } = plan;
+  if (isObject(project.tracker) && project.tracker.kind === "github" && project.repos.length > 1) return refused(GITHUB_HOLDS_ONE);
+  if (samePlace(before.tracker, project.tracker)) return plan;
+  const held = (): string[] =>
+    Object.values(readLeaseStore(leasePathFromGit(homeOf(project).path)).leases)
+      .filter((lease) => leaseStatus(lease, { nowMs: world.now() }) !== "expired")
+      .map((lease) => `loop ${lease.loop} holds ticket ${lease.issue}: let it finish, or release it`);
+  const refusals = held();
+  if (refusals.length > 0) return refused(...refusals);
+  const steps = plan.steps.map((step) => ({
+    ...step,
+    run: () => {
+      // The loops go on working while the labels are made.
+      const late = held();
+      if (late.length > 0) throw new ProjectRefusal(late.join("; "));
+      return step.run();
+    },
+  }));
+  const several = project.repos.length > 1;
+  if (several) steps.unshift(labelStep(project, project.repos.map((repo) => repo.label), world));
+  const waits = several ? `, and a loop takes only those with one of the labels ${project.repos.map((repo) => repo.label).join(", ")}` : "";
+  return { ...plan, steps, notes: [`the tickets in ${trackerOf(before.tracker)} are not moved: from now on the project's are in ${trackerOf(project.tracker)}${waits}`] };
+}
+
 export interface AddOptions {
   key?: string;
   label?: string;
@@ -346,7 +383,7 @@ export async function planAdd(root: string, path: string, options: AddOptions, w
 
   const refusals = problemsWith(project);
   if (isObject(project.tracker) && project.tracker.kind === "github") {
-    refusals.push("a project whose tickets are GitHub issues can have one repository for now (#924): connect Linear or Jira first");
+    refusals.push(GITHUB_HOLDS_ONE);
   }
   if (refusals.length > 0) return refused(...refusals);
 
@@ -397,6 +434,13 @@ function trackerOf(tracker: unknown): string {
   if (tracker.kind === "linear") return `Linear team ${String(tracker.team)}`;
   if (tracker.kind === "jira") return `Jira project ${String(tracker.project)}`;
   return tracker.kind === "local" ? `the local file ${String(tracker.file)}` : "GitHub issues";
+}
+
+/** Whether two tracker blocks read the same tickets, whatever else they say about them. */
+function samePlace(one: unknown, other: unknown): boolean {
+  const place = (tracker: unknown): string =>
+    !isObject(tracker) || tracker.kind === "github" ? "github" : JSON.stringify([tracker.kind, tracker.workspace, tracker.team, tracker.site, tracker.project, tracker.file]);
+  return place(one) === place(other);
 }
 
 const rosterOf = (project: ProjectFile): string[] =>

@@ -311,7 +311,7 @@ describe("the dashboard's copies of the harness enumerations", () => {
     const harness = harnessMembershipOf(clone("web"), env);
     if (harness.kind !== "member") throw new Error(JSON.stringify(harness));
     const view = projectFileOf(gitDir, env)!;
-    expect([view.id, view.name]).toEqual([harness.project.id, harness.project.name]);
+    expect([view.id, view.name, view.cap]).toEqual([harness.project.id, harness.project.name, harness.project.maxOpenPullRequests]);
     const byKey = <T extends { key: string }>(rows: readonly T[]): T[] => [...rows].sort((a, b) => a.key.localeCompare(b.key));
     expect(byKey(view.repos)).toEqual(byKey(harness.project.repos.map(({ key, path: at, slug, label }) => ({ key, path: at, slug, label, home: key === harness.project.home }))));
 

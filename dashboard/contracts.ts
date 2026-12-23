@@ -950,6 +950,8 @@ export interface FrontierTreeGroup {
  * read-only picture; the dashboard never claims from it.
  */
 export interface FrontierView {
+  /** The loops' open pull requests against the project's cap (#928); absent when it has none. */
+  cap?: PullCap;
   ready: FrontierGroup[];
   occupied: (FrontierTicket & { heldBy: number })[];
   specs: (FrontierTicket & { children: number })[];
@@ -994,6 +996,13 @@ export interface FrontierView {
    */
   dropped: (FrontierTicket & { references: FrontierDroppedReference[] })[];
 }
+
+/**
+ * The project's cap on open pull requests as the gate counts it (#921): `open`
+ * is `pulls` plus the `claims` that have none yet. Or why it could not be
+ * counted, which holds new claims too.
+ */
+export type PullCap = { max: number; open: number; pulls: number; claims: number } | { unread: string };
 
 export const FOREIGN_BLOCKER_STATES = ["open", "closed", "unreadable"] as const;
 export type ForeignBlockerState = (typeof FOREIGN_BLOCKER_STATES)[number];
@@ -3586,6 +3595,8 @@ export interface AddProjectResult {
 export interface ProjectReposView {
   /** The name the project's own file gives it, or null when it has no file: it goes by its id. */
   name: string | null;
+  /** The most open pull requests its loops may have, or null for no cap (#928). */
+  cap: number | null;
   /** Home first. A project with no file has one, without a key. */
   repos: ProjectRepoView[];
 }
@@ -3609,6 +3620,7 @@ export interface ProjectRepoView {
 /** `POST /api/repos`: one change. With `dryRun` it is planned and not made. */
 export type ProjectReposRequest = { dryRun?: boolean } & (
   | { action: "rename"; name: string }
+  | { action: "cap"; max: number | null }
   | { action: "add"; path: string; key?: string; label?: string; homeKey?: string; homeLabel?: string }
   | { action: "remove"; key: string }
   /** Label an open ticket for one repository, and for no other. */
@@ -4505,7 +4517,9 @@ export type ProposeProjectResult =
   /** Nothing was pushed: the config, the change itself, the PR list or the new base branch refused. */
   | { outcome: "refused"; why: string }
   /** The branch may be pushed, but the PR was not opened: `why` says where it stopped. */
-  | { outcome: "pr-failed"; why: string };
+  | { outcome: "pr-failed"; why: string }
+  /** The tracker of a project of several repositories, in its own file: in force now, with no PR (#928). */
+  | { outcome: "saved"; notes: string[] };
 
 /* ---------------------------------------------------------- unblocker chat */
 
@@ -5649,7 +5663,12 @@ export interface ProjectSettingsView {
     refuseFiles: string[];
     /** The worktree setup steps (#694), defaults filled, in the order they run; empty when the config has none. */
     worktreeSetup: WorktreeSetupStepConfig[];
+    /** Who merges its pull requests and how; shown, never edited here. Absent from a snapshot an older bridge pushed. */
+    merge?: MergeRuleView;
   } | null;
+  /** The project's repositories, home first, and the one these settings are of (#928); absent in a project of one. */
+  repos?: { key: string; home: boolean }[];
+  repo?: string;
   /** Every validation problem of `.ralph/config.json` (or the one reason it could not be read). Empty when valid. */
   problems: string[];
   /** Null when the worktrees could not be listed; `worktreesProblem` says why. */
@@ -5663,6 +5682,15 @@ export interface ProjectSettingsView {
    * Absent from a snapshot an older bridge pushed.
    */
   settingsPrs?: SettingsPrView[] | null;
+}
+
+/** A repository's merge rule, off its `.ralph/config.json`. */
+export interface MergeRuleView {
+  by: "loop" | "human";
+  /** `mergeMethod` as the config spells it, or null when it leaves it to the harness. */
+  method: string | null;
+  /** A green pull request is handed to the merge queue, and its loop takes its next ticket. */
+  handoff: boolean;
 }
 
 /**

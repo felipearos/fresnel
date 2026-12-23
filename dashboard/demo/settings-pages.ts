@@ -20,6 +20,7 @@ import {
   ADD_STEPS,
   CODER_FRONTIER_LABELS,
   SENTINEL_RULE_DEFAULTS,
+  type MergeRuleView,
   type AddProgressView,
   type AddStepKey,
   type AddStepState,
@@ -249,11 +250,36 @@ function settingsPrsOf(context: DemoPageContext): SettingsPrView[] | null {
   }
 }
 
-/** `GET /api/settings`: the project's checkout, config and worktrees. */
-export function demoSettings(context: DemoPageContext): ProjectSettingsView {
+/** The showcase's repositories as Settings lists them (#928); the demo's other projects have one each. */
+const repositoriesOf = (context: DemoPageContext): { key: string; home: boolean }[] =>
+  isShowcase(context) ? ["api", "web", "docs"].map((key, index) => ({ key, home: index === 0 })) : [];
+
+/** The page's context in the repository `?repo=` names, or in the home one; null when the project has none by that name. */
+export function demoRepository(context: DemoPageContext, key: string | null): DemoPageContext | null {
+  const found = repositoriesOf(context).find((repo) => repo.key === key);
+  if (key === null || found?.home) return context;
+  return found === undefined ? null : { ...context, repo: `${context.repo}-${key}`, path: `${context.path}-${key}` };
+}
+
+/** Who merges: the home repository hands its pull requests to a queue, `web` keeps the harness's own rule. */
+const mergeOf = (context: DemoPageContext, key: string | null): MergeRuleView =>
+  key === "web" ? { by: "loop", method: null, handoff: false } : { by: "loop", method: "squash", handoff: isShowcase(context) };
+
+/** `GET /api/settings`: the checkout, config and worktrees of the project, or of the repository `key` names. */
+export function demoSettings(project: DemoPageContext, key: string | null = null): ProjectSettingsView {
+  const repos = repositoriesOf(project);
+  const context = demoRepository(project, key) ?? project;
+  const repo = key ?? repos[0]?.key;
+  const several = repo === undefined ? {} : { repos, repo };
+  // `docs`'s checkout is gone (`repositories.ts`), so nothing of it can be read.
+  if (key === "docs") {
+    const problem = `no directory at ${context.path}`;
+    return { ...demoSettings(project), ...several, checkout: { path: context.path, addedAt: null }, config: null, problems: [problem], worktrees: null, worktreesProblem: problem, settingsPrs: null };
+  }
   const worktrees = worktreesOf(context);
   return {
     project: context.id,
+    ...several,
     checkout: {
       path: context.path,
       // A registry entry written before it kept dates has none.
@@ -262,7 +288,7 @@ export function demoSettings(context: DemoPageContext): ProjectSettingsView {
     worktreesDir: worktreesDirOf(context),
     worktreesDefault: worktreesDirOf(context) === defaultWorktreesDirOf(context),
     defaultWorktreesDir: defaultWorktreesDirOf(context),
-    config: configOf(context),
+    config: { ...configOf(context), merge: mergeOf(context, key) },
     problems: [],
     worktrees,
     worktreesProblem: worktrees === null ? "cannot list the project's worktrees: git worktree list exited 128: fatal: unable to read the worktree registry" : null,

@@ -87,6 +87,7 @@ import {
   runStats,
   scopeFilterOf,
   scopeFilterValue,
+  repositoryChoices,
   specOf,
   workspaceLabel,
   type AutomationDraft,
@@ -99,7 +100,7 @@ import { Quiet } from "./label";
 import { SkeletonTable } from "./loading";
 import { LOCAL_ONLY } from "./remote-model";
 import { Dot } from "./shell-parts";
-import { useAutomations, useProjects, useTimeFormat } from "./use-reads";
+import { useAutomations, useProjectRepos, useProjects, useTimeFormat } from "./use-reads";
 import { Tip } from "./tip";
 
 const SAVE = "/api/automations";
@@ -520,6 +521,31 @@ const SectionLabel = ({ children, htmlFor }: { children: React.ReactNode; htmlFo
   </Label>
 );
 
+/** Which of the project's repositories a prompt runs in (#928); a project of one repository has nothing to pick. */
+function PromptRepository({ project, repo, onRepo }: { project: string; repo: string | null; onRepo: (repo: string | null) => void }) {
+  const { read } = useProjectRepos(project);
+  const choices = repositoryChoices(read.state === "loading" ? null : (read.data?.repos ?? null), repo);
+  if (choices === null) return null;
+  return (
+    <div className="space-y-1.5">
+      <SectionLabel htmlFor="automation-repo">Repository</SectionLabel>
+      <Select value={choices.value} onValueChange={(value) => onRepo(value === choices.home ? null : value)}>
+        <SelectTrigger id="automation-repo" className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {choices.keys.map((key) => (
+            <SelectItem key={key} value={key}>
+              {key}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <p className="text-xs text-muted-foreground">The prompt runs in a workspace of this repository only.</p>
+    </div>
+  );
+}
+
 function AutomationDialog({
   draft: initial,
   projects,
@@ -672,6 +698,9 @@ function AutomationDialog({
                 <p className="text-xs text-muted-foreground">Runs once for each registered project.</p>
               )}
             </div>
+            {draft.kind === "prompt" && draft.project !== null && (
+              <PromptRepository key={draft.project} project={draft.project} repo={draft.repo} onRepo={(repo) => set({ repo })} />
+            )}
 
             {draft.kind === "loop" ? (
               <>

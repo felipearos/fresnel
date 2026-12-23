@@ -3,7 +3,7 @@
  * project's fields, the config's problems, and one row per worktree. Pure, so
  * every state the server can answer is tested without React.
  */
-import type { ProjectSettingsView, WorktreeSetupStepConfig, WorktreeUse } from "../contracts";
+import type { MergeRuleView, ProjectSettingsView, WorktreeSetupStepConfig, WorktreeUse } from "../contracts";
 
 /** The shell's tone words; kept as a local union so this module stays free of React. */
 export type SettingsTone = "good" | "warn" | "neutral";
@@ -54,6 +54,15 @@ export interface SettingsModel {
 
 // A worktree a live loop holds reads good; one nobody owns is worth a look.
 const USE_TONE: Record<WorktreeUse, SettingsTone> = { "in-use": "good", idle: "neutral", unowned: "warn" };
+
+export const MERGE_LABEL = "Merging";
+
+/** Who merges a repository's pull requests, and how. Read only: it changes by a PR to its `.ralph/config.json`. */
+export function mergeText({ by, method, handoff }: MergeRuleView): string {
+  if (by === "human") return "A person merges each pull request";
+  const how = method === "mergify" ? "through the Mergify queue" : method === "github-queue" ? "through GitHub's merge queue" : method === "direct" ? "directly" : null;
+  return `An agent merges its own pull requests${how === null ? "" : ` ${how}`}${handoff ? ", and takes its next ticket while they wait" : ""}`;
+}
 
 /** The added stamp in the page's formatter (the global zone); a missing or unreadable one is "unknown". */
 function addedOn(addedAt: string | null, format: (iso: string) => string): string {
@@ -114,6 +123,7 @@ export function settingsModel(view: ProjectSettingsView, format: (iso: string) =
           { label: "Repository", value: config.repo, mono: true },
           { label: "Owner", value: config.owner ?? "unknown", mono: false },
           { label: "Base branch", value: config.baseBranch, mono: true },
+          ...(config.merge === undefined ? [] : [{ label: MERGE_LABEL, value: mergeText(config.merge), mono: false }]),
         ];
   const location: SettingsField[] = [
     { label: "Main checkout", value: view.checkout.path, mono: true },

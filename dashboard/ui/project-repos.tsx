@@ -16,8 +16,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import type { CreateCheckoutResult, ProjectReposRequest, ProjectReposResult, ProjectRepoView } from "../contracts";
+import type { CreateCheckoutResult, ProjectReposRequest, ProjectReposResult, ProjectRepoView, PullCap } from "../contracts";
 import { checkoutNotice, type Notice } from "./agents-model";
+import { capCount, capHolds, capParts, countFor, typedCap } from "./cap-model";
 import { AnswerLine, CommandNotice, useCommand } from "./command";
 import { noticeText, type CommandError } from "./command-model";
 import { namesOf } from "./crew-model";
@@ -28,6 +29,7 @@ import { SkeletonFields } from "./loading";
 import { addBody, agentsWithout, EMPTY_ADD, offered, repoState, sentence, type AddDraft, type MissingCheckout } from "./project-repos-model";
 import { SetupPanel } from "./setup";
 import { Dot, TONE_TEXT } from "./shell-parts";
+import { Tip } from "./tip";
 import { toast } from "./toast";
 import { useDashboard, useProjectRepos, useProjects } from "./use-reads";
 
@@ -239,6 +241,76 @@ function ProjectName({ project, name, onSaved }: { project: string; name: string
   );
 }
 
+/** The most open pull requests the project's loops may have, beside how many there are (#928). */
+function PullRequestCap({ cap, count, onSaved }: { cap: number | null; count: PullCap | undefined; onSaved: () => void }) {
+  const command = useCommand("/api/repos");
+  const [typed, setTyped] = useState<string | null>(null);
+  const [error, setError] = useState<CommandError | null>(null);
+  const shown = typed ?? (cap === null ? "" : String(cap));
+  const next = typedCap(shown);
+  const changed = next !== undefined && next !== cap;
+  const counted = countFor(cap, count);
+  return (
+    <form
+      className="grid gap-1.5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!changed) return;
+        setError(null);
+        void command.send<ProjectReposResult>({ action: "cap", max: next }).then((result) => {
+          const answer = settleCommand(result);
+          if (answer.kind === "cancelled") return;
+          if (answer.kind === "refused") return setError(answer.error);
+          setTyped(null);
+          onSaved();
+          toast({ tone: "success", title: next === null ? "No limit on open pull requests" : `At most ${next} open pull requests`, key: "project-cap" });
+        });
+      }}
+    >
+      <Label htmlFor="project-cap">Most open pull requests</Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          id="project-cap"
+          className="w-28 tabular-nums"
+          inputMode="numeric"
+          placeholder="No limit"
+          value={shown}
+          aria-invalid={next === undefined}
+          aria-describedby="project-cap-note"
+          onChange={(event) => setTyped(event.target.value)}
+        />
+        <Button type="submit" variant="outline" disabled={!changed || command.pending || command.disabled}>
+          {command.pending && <Loader2 className="animate-spin" />}
+          Save
+        </Button>
+        {cap !== null &&
+          (counted === undefined ? (
+            <span className="text-sm text-muted-foreground" data-cap-count>
+              Counted within a minute
+            </span>
+          ) : (
+            <Tip content={capParts(counted)}>
+              <span className={cn("text-sm tabular-nums", capHolds(counted) ? TONE_TEXT.warn : "text-muted-foreground")} data-cap-count>
+                {capCount(counted)}
+              </span>
+            </Tip>
+          ))}
+      </div>
+      <div id="project-cap-note" className={cn("text-xs", error === null && next !== undefined ? "text-muted-foreground" : "text-status-bad")}>
+        {error !== null ? (
+          <AnswerLine>
+            <CommandNotice error={error} />
+          </AnswerLine>
+        ) : next === undefined ? (
+          "A whole number of at least 1, or empty for no limit."
+        ) : (
+          "At this many, no agent takes a new ticket until one closes. Drafts and people's own do not count."
+        )}
+      </div>
+    </form>
+  );
+}
+
 function RepositoryRow({ repo, several, onRemove, onChanged }: { repo: ProjectRepoView; several: boolean; onRemove: () => void; onChanged: () => void }) {
   const state = repoState(repo);
   const [settingUp, setSettingUp] = useState(false);
@@ -374,6 +446,14 @@ export function ProjectRepositories({ project }: { project: string }) {
       ) : (
         <div className="grid gap-5">
           <ProjectName project={project} name={view.name} onSaved={changed} />
+          <PullRequestCap
+            cap={view.cap}
+            count={crew.read.state === "loading" ? undefined : crew.read.data?.frontier?.view?.cap}
+            onSaved={() => {
+              refresh();
+              crew.refresh();
+            }}
+          />
           <ul className="divide-y border-t pt-4" aria-label="Repositories">
             {view.repos.map((repo) => (
               <RepositoryRow key={repo.key ?? repo.path} repo={repo} several={several} onRemove={() => setRemoving(repo)} onChanged={refresh} />

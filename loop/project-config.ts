@@ -3913,6 +3913,25 @@ function switchPlugin(config: Record<string, unknown>, hadPlugins: boolean, plug
 }
 
 /**
+ * Re-adding the tracker a project already reads merges onto its block: the
+ * Connectors form edits only the kind, team/project, workspace/site,
+ * states.claimed/done and scopeLabel, so a hand-set `scopeLabel`,
+ * `states.review` or `states.canceled` must survive a reconnect. A different
+ * kind is a new tracker and replaces the block whole.
+ */
+export function mergedTracker(existing: unknown, incoming: unknown): unknown {
+  if (!isObject(existing) || !isObject(incoming) || existing.kind !== incoming.kind) return incoming;
+  const merged: Record<string, unknown> = { ...existing, ...incoming };
+  if (isObject(existing.states) || isObject(incoming.states)) {
+    merged.states = {
+      ...(isObject(existing.states) ? existing.states : {}),
+      ...(isObject(incoming.states) ? incoming.states : {}),
+    };
+  }
+  return merged;
+}
+
+/**
  * The config file with the `tracker` and/or `secrets` block set from
  * `values`. `tracker: null` removes the key, so the project falls back to
  * GitHub issues; a tracker object of the existing block's kind merges onto it
@@ -3948,25 +3967,7 @@ export function editConnectors(text: string, values: unknown, source = CONFIG_RE
       const { tracker: _removed, ...rest } = next;
       next = rest;
     } else {
-      // Re-adding the tracker the project already reads merges onto the block:
-      // the Connectors form edits only the kind, team/project, workspace/site,
-      // states.claimed/done and scopeLabel, so a hand-set `scopeLabel`,
-      // `states.review` or `states.canceled` must survive a reconnect. A
-      // different kind is a new tracker and replaces the block whole.
-      const existing = raw.tracker;
-      const incoming = values.tracker;
-      if (isObject(existing) && isObject(incoming) && existing.kind === incoming.kind) {
-        const merged: Record<string, unknown> = { ...existing, ...incoming };
-        if (isObject(existing.states) || isObject(incoming.states)) {
-          merged.states = {
-            ...(isObject(existing.states) ? existing.states : {}),
-            ...(isObject(incoming.states) ? incoming.states : {}),
-          };
-        }
-        next.tracker = merged;
-      } else {
-        next.tracker = incoming;
-      }
+      next.tracker = mergedTracker(raw.tracker, values.tracker);
     }
   }
   if ("secrets" in values) {

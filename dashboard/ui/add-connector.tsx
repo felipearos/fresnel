@@ -131,7 +131,7 @@ import { EMPTY_TRACKER, trackerHold, type TrackerDraft } from "./onboarding-mode
 import type { SaveNotice } from "./rules-save-model";
 import { SaveBanner } from "./rules-ui";
 import { DisabledTip } from "./tip";
-import { useSentinel } from "./use-reads";
+import { useProjectRepos, useSentinel } from "./use-reads";
 
 const SENTINEL_ROUTE = "/api/agents/sentinel";
 const CONNECTOR_ROUTE = "/api/settings/connector";
@@ -499,15 +499,18 @@ function PostHogConnect({ onBack, onChanged }: { onBack: () => void; onChanged: 
 /**
  * The Linear or Jira form: setup's own TrackerConnect, which stores the
  * credential on Connect, then the setup PR writing the tracker block once a
- * team or project and its states are picked.
+ * team or project and its states are picked. In a project with several
+ * repositories the block is the project's own, so it is saved with no PR (#928).
  */
-function TrackerAdd({ kind, name, onBack, onChanged }: { kind: "linear" | "jira"; name: string; onBack: () => void; onChanged: () => void }) {
+function TrackerAdd({ project, kind, name, onBack, onChanged }: { project: string; kind: "linear" | "jira"; name: string; onBack: () => void; onChanged: () => void }) {
   const propose = useCommand(CONNECTOR_ROUTE);
   const [draft, setDraft] = useState<TrackerDraft>({ ...EMPTY_TRACKER, kind });
   const [saved, setSaved] = useState(false);
   const [notice, setNotice] = useState<SaveNotice | null>(null);
   const [done, setDone] = useState(false);
   const hold = trackerHold(draft, saved);
+  const { read } = useProjectRepos(project);
+  const shared = read.state !== "loading" && (read.data?.repos.length ?? 0) > 1;
 
   const open = async () => {
     if (trackerHold(draft, saved) !== null) return;
@@ -531,9 +534,10 @@ function TrackerAdd({ kind, name, onBack, onChanged }: { kind: "linear" | "jira"
           <div className="flex flex-wrap items-center gap-2">
             <DisabledTip why={hold !== null ? `First ${hold}.` : propose.why} disabled={hold !== null || propose.disabled || propose.pending}>
               <Button size="sm" disabled={hold !== null || propose.disabled || propose.pending} onClick={open}>
-                {propose.pending ? "Opening…" : "Open setup PR"}
+                {shared ? (propose.pending ? "Saving…" : "Save for every repository") : propose.pending ? "Opening…" : "Open setup PR"}
               </Button>
             </DisabledTip>
+            {shared && <span className="text-xs text-muted-foreground">One tracker for the whole project; no pull request.</span>}
             <LocalOnlyNote route={CONNECTOR_ROUTE} />
           </div>
         </>
@@ -1161,7 +1165,7 @@ export function AddConnectorDialog({
         ) : adding?.id === "posthog" ? (
           <PostHogConnect onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding !== null && trackerKind !== null ? (
-          <TrackerAdd key={trackerKind} kind={trackerKind} name={adding.name} onBack={() => setAdding(null)} onChanged={refresh} />
+          <TrackerAdd key={trackerKind} project={view.project} kind={trackerKind} name={adding.name} onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "doppler" ? (
           <DopplerAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "vercel" ? (
