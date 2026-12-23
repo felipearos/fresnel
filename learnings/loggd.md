@@ -24,12 +24,7 @@ split.
 - **Workaround:** read the `[host-load]` lines at the end of the E2E log. If they say the host was overloaded and the failures differ from the previous red on the same tree, it is a flake red: do not re-run while `uptime` is still high. Note it in the handoff and end `RETRY_LATER`; re-run once the load is down. The same test failing again on a quiet host is real.
 - **Fix:** https://github.com/felipearos/loggd/issues/6006
 
-### Several open PRs carry the same migration number, so each merge makes the others renumber (2026-12-23)
-<!-- learning: open-prs-race-for-migration-number -->
-- **Seen:** 2026-12-23: #5902, #5905, #5908, #5913 and #5925 all added a `drizzle/0125_*` migration. #5902 merged at 15:47Z. #5905 moved to 0126 at 15:53Z, while #5908, #5913 and #5925 still carried 0125.
-- **Workaround:** before renumbering, list the `drizzle/0*.sql` files of the other open PRs (`gh pr view <pr> --json files`). If one already holds the next free number and is green or in CI, do not take the same number: write retry-blocker.json with that PR in `clearedBy`, end RETRY_LATER, and regenerate once it is on main. If that PR is red or parked, take the number, unless production already holds its row.
-- **Fix:** https://github.com/felipearos/loggd/issues/5988
-- **Seen again:** 2026-12-23
+
 
 ### The E2E job dies before any test because the TMDB stub's port is taken (2026-12-23)
 <!-- learning: e2e-tmdb-stub-port-in-ephemeral-range -->
@@ -380,6 +375,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -416,6 +413,7 @@ split.
 | The merge queue discards a passing batch when its build runs over 60 minutes | #5987 |
 | Mobile end-reached guards read render state, so a page that just failed is asked for twice | #5993 |
 | Sentinel test hooks that build a git repository time out on a busy host | #6018 |
+| Several open PRs carry the same migration number, so each merge makes the others renumber | #6015 |
 
 ## Host hygiene: check these first when loops go slow or red
 
