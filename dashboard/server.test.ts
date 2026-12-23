@@ -7,7 +7,8 @@
  * vitest runs under Node, where `Bun.serve` does not exist:
  *
  *   - the shell at `/`, its deep links and overview pages, and its assets —
- *     the real shell build `main()` serves, not a stub;
+ *     the real shell build `main()` serves, not a stub — with the manifest and
+ *     icons that make it installable (#857);
  *   - that the server binds loopback whatever host the environment asks for,
  *     and answers a socket that sends no `Host` at all — `Bun.serve`'s own;
  *   - that a missing registry is seeded from `RALPH_DASHBOARD_ROOTS`, which then
@@ -91,8 +92,65 @@ const serverFor = (f: Fixture) =>
     PATH: `${f.bin}:${process.env.PATH ?? ""}`,
   });
 
+/** A PNG's pixel size, off its IHDR chunk; fails on bytes that are not a PNG. */
+function pngSize(body: Buffer): { width: number; height: number } {
+  expect(body.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+  return { width: body.readUInt32BE(16), height: body.readUInt32BE(20) };
+}
+
+/**
+ * What a browser asks for to install the dashboard (#857). The fields are
+ * spelled out here, not read from `app-install.ts`: an installed app is
+ * identified by them, so a change to one must fail a test.
+ */
+async function expectInstallable(base: string, html: string): Promise<void> {
+  const answer = await fetch(`${base}/manifest.webmanifest`);
+  expect(answer.status).toBe(200);
+  expect(answer.headers.get("content-type")).toBe("application/manifest+json");
+  expect(answer.headers.get("cache-control")).toBe("no-cache");
+  const manifest = (await answer.json()) as { icons: { src: string; sizes: string; type: string; purpose: string }[] };
+  expect(manifest).toMatchObject({
+    name: "Fresnel",
+    short_name: "Fresnel",
+    id: "/",
+    start_url: "/",
+    scope: "/",
+    display: "standalone",
+    background_color: "#0a0a0a",
+    theme_color: "#0a0a0a",
+  });
+  expect(manifest.icons.map(({ sizes, type, purpose }) => ({ sizes, type, purpose }))).toEqual([
+    { sizes: "192x192", type: "image/png", purpose: "any" },
+    { sizes: "512x512", type: "image/png", purpose: "any" },
+    { sizes: "512x512", type: "image/png", purpose: "maskable" },
+  ]);
+
+  // iOS takes its icon from the document, not the manifest.
+  const apple = /<link rel="apple-touch-icon" sizes="(\d+x\d+)" href="([^"]+)">/.exec(html);
+  expect(apple?.[1]).toBe("180x180");
+  for (const { src, sizes } of [...manifest.icons, { src: apple![2]!, sizes: apple![1]! }]) {
+    const icon = await fetch(`${base}${src}`);
+    expect(icon.status, src).toBe(200);
+    expect(icon.headers.get("content-type"), src).toBe("image/png");
+    expect(icon.headers.get("cache-control"), src).toBe("no-cache");
+    const { width, height } = pngSize(Buffer.from(await icon.arrayBuffer()));
+    expect(`${width}x${height}`, src).toBe(sizes);
+  }
+
+  const favicon = await fetch(`${base}/favicon.svg`);
+  expect(favicon.status).toBe(200);
+  expect(favicon.headers.get("content-type")).toBe("image/svg+xml");
+  expect(favicon.headers.get("cache-control")).toBe("no-cache");
+  expect(await favicon.text()).toContain("<svg");
+
+  // The fixed names must not have cost the hashed ones their year of caching.
+  const script = /<script\b[^>]* src="(\/[^"]+-[A-Za-z0-9_-]{8}\.js)"/.exec(html)?.[1];
+  expect(script).toBeDefined();
+  expect((await fetch(`${base}${script!}`)).headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+}
+
 describe("the dashboard over HTTP", () => {
-  it("serves the shell, its deep links and overview pages, and the shell's assets", async () => {
+  it("serves the shell, its deep links and overview pages, the shell's assets, and what installs it as an app", async () => {
     const f = createFixture("http");
     const ralph = f.worktree("wt-ralph");
     const rafa = f.worktree("wt-rafa");
@@ -121,6 +179,7 @@ describe("the dashboard over HTTP", () => {
       for (const [, asset] of deepHtml.matchAll(/(?:href|src)="(\/[^"]+)"/g)) {
         expect((await fetch(`${server.base}${asset}`)).status).toBe(200);
       }
+      await expectInstallable(server.base, deepHtml);
     } finally {
       server.stop();
     }

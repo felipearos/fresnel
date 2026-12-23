@@ -42,15 +42,23 @@ function rewrite(pathname: string): string | null {
   return null;
 }
 
-/** The `Cache-Control` value `vercel.json` sets on `pathname`, or `null` when no header rule matches. */
-function cacheControl(pathname: string): string | null {
-  for (const { source, headers } of config.headers) {
-    if (!new RegExp(`^${source}$`).test(pathname)) continue;
-    const header = headers.find(({ key }) => key.toLowerCase() === "cache-control");
-    if (header !== undefined) return header.value;
-  }
-  return null;
+/**
+ * Every `Cache-Control` value `vercel.json` sets on `pathname`. Vercel applies
+ * each header rule that matches, not only the first, so two values here mean
+ * a path whose caching depends on the order of the rules.
+ */
+function cacheControls(pathname: string): string[] {
+  return config.headers
+    .filter(({ source }) => new RegExp(`^${source}$`).test(pathname))
+    .flatMap(({ headers }) => headers.filter(({ key }) => key.toLowerCase() === "cache-control").map(({ value }) => value));
 }
+
+/**
+ * The build's files with a fixed name (#857): what makes the dashboard
+ * installable. Listed by hand, so a file added without a hash fails below
+ * until it has a rule in `vercel.json`.
+ */
+const FIXED_NAMES = ["/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/favicon.svg"];
 
 /**
  * The shell's production build, run once for every test that walks it: a
@@ -117,8 +125,8 @@ describe("vercel.json", () => {
     expect(rewrite("/index-abc123.css")).toBeNull();
     expect(rewrite("/usage-abc123.js")).toBeNull();
     expect(rewrite("/logo-abc123.svg")).toBeNull();
-    // A static file without a hash, should one ever be added beside the build.
-    expect(rewrite("/favicon.svg")).toBeNull();
+    // The files without a hash: the manifest and the icons.
+    for (const path of FIXED_NAMES) expect(rewrite(path), path).toBeNull();
     // The sources are anchored: a name that starts like a page is not the page.
     expect(rewrite("/usage-report")).toBeNull();
     expect(rewrite("/intake-abc123.js")).toBeNull();
@@ -131,18 +139,24 @@ describe("vercel.json", () => {
   // The shell is split into chunks loaded on demand (#119): each one the
   // build emits must be cached for good, as the local server does
   // (`dashboard/server.ts`), or a screen opened later revalidates every time.
-  it("serves every hashed artifact the build emits as immutable, and never the document", async () => {
+  it("serves every hashed artifact the build emits as immutable, the fixed names as no-cache, and never the document", async () => {
     const outputs = await shellOutputs();
     const assets = outputs.map((output) => `/${output.fileName}`).filter((path) => path !== "/index.html");
     // A split build: the entry and at least one chunk loaded on demand.
     expect(outputs.filter((output) => output.type === "chunk" && !output.isEntry).length).toBeGreaterThanOrEqual(1);
-    for (const path of assets) expect(cacheControl(path), path).toBe("public, max-age=31536000, immutable");
-    expect(cacheControl("/index.html")).toBeNull();
-    expect(cacheControl("/")).toBeNull();
-    expect(cacheControl("/p/acme-app/settings")).toBeNull();
-    expect(cacheControl("/api/p/acme-app/api/loops")).toBeNull();
+    expect(assets).toEqual(expect.arrayContaining(FIXED_NAMES));
+    // The whole list, not its first value: a fixed name that looks hashed
+    // (`icon-maskable.png` ends in `-` and 8 characters) matches both rules.
+    for (const path of assets) {
+      expect(cacheControls(path), path).toEqual([FIXED_NAMES.includes(path) ? "no-cache" : "public, max-age=31536000, immutable"]);
+    }
+    expect(cacheControls("/index.html")).toEqual([]);
+    expect(cacheControls("/")).toEqual([]);
+    expect(cacheControls("/p/acme-app/settings")).toEqual([]);
+    expect(cacheControls("/api/p/acme-app/api/loops")).toEqual([]);
     // A static file without a hash is not promised to never change.
-    expect(cacheControl("/favicon.svg")).toBeNull();
+    expect(cacheControls("/robots.txt")).toEqual([]);
+    expect(cacheControls("/logo.svg")).toEqual([]);
   });
 });
 

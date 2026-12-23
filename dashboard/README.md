@@ -182,7 +182,7 @@ it sends back. It is live since 2026-11-10:
 | Web app | Vercel project `ralph-dashboard` (team `felipearosrs-projects`), <https://ralph-dashboard-chi.vercel.app>, region `gru1` |
 | Store | Supabase project `ralph-dashboard` (org `felipe-personal`), `sa-east-1` |
 | Bridge | `ralph-bridge.service` on the host (see "Running as services") |
-| Caching | `vercel.json`'s `headers` give every content-hashed build artifact (the entry and each screen's chunk, #119) `Cache-Control: public, max-age=31536000, immutable`, as the local server does; the document is not cached |
+| Caching | `vercel.json`'s `headers` give every content-hashed build artifact (the entry and each screen's chunk, #119) `Cache-Control: public, max-age=31536000, immutable`, and the manifest and icons, whose names are fixed, `no-cache`, as the local server does; the document is not cached |
 | Secrets | Doppler project `software-factory` (Personal workspace): config `bridge` (the bridge's six values), `web` (`RALPH_WEB_DATABASE_URL`, copied into Vercel), `admin` (`RALPH_SUPABASE_OWNER_URL`, for schema changes only) |
 
 **What must stay true.** Each of these was checked at go-live; recheck after
@@ -254,6 +254,42 @@ from the Supabase dashboard, and the bridge recovers on its own.
 **Plan limits.** Vercel Hobby is non-commercial. Move to Pro when a project
 the dashboard drives does paid work, a second person needs access, or usage
 passes 1 M invocations a month.
+
+## The installed app
+
+The dashboard installs as an app named **Fresnel** (#857): an icon on the home
+screen or in the launcher, and a window of its own without the browser's bars.
+It is the same page, and it needs a connection to show anything.
+
+It has two addresses, and each is its own install:
+
+- **The hosted dashboard**, <https://ralph-dashboard-chi.vercel.app>. It works
+  from anywhere and asks for the Vercel login.
+- **The local server**, through its `tailscale serve` address
+  (`https://<host>.<tailnet>.ts.net`). It needs the device on the tailnet and
+  no Vercel login. On the host itself, <http://127.0.0.1:8791> installs too.
+
+A browser offers to install only over HTTPS or on loopback. Open the address,
+sign in if it asks, then:
+
+- **iPhone or iPad (Safari):** Share, then **Add to Home Screen**, then
+  **Add**. Safari shows no install button of its own.
+- **Android (Chrome):** the ⋮ menu, then **Add to Home screen** or
+  **Install app**.
+- **Desktop (Chrome or Edge):** the install icon at the right of the address
+  bar, or **Install** in the browser's menu. On a Mac, Safari has
+  **File → Add to Dock**.
+
+To remove it, delete it as any other app; nothing on the host changes.
+
+The demo and the open intake deployment (`RALPH_REMOTE_SURFACE=intake`) have no
+manifest and are not offered as an app. Neither is `bun run dashboard:dev`.
+
+The icons are drawn from the landing page's mark,
+`dashboard/site/public/favicon.svg`. After changing it, run
+`bun run dashboard:icons` and commit the PNGs in `dashboard/app-icons/`; never
+edit one by hand. A new file with a fixed name goes in the list in
+`app-install.ts` and in the `no-cache` rule of `vercel.json`.
 
 ## Configuration
 
@@ -2410,7 +2446,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   alias) once at server start and keeps the artifacts in memory; nothing
   is checked in or written to disk. Assets are emitted at the top level with
   content-hashed names and absolute links, so a nested deep link resolves
-  them and the server can cache them as immutable. The build puts the
+  them and the server can cache them as immutable. The exceptions are the
+  files of `app-install.ts` (the manifest, the icons and the head tags that link
+  them; see "The installed app"): their names are fixed, so each `Asset` says
+  whether it is immutable and these are sent `no-cache`. `app-icons/` holds the
+  PNGs and `render.ts`, which draws them. The build puts the
   process's `NODE_ENV` back afterwards, since the loops the dashboard starts
   inherit it. The UI reads `contracts.ts` types only; the
   write routes' answers and the control view are mirrored there as wire types,
@@ -3716,7 +3756,9 @@ spawns the real server with `dev.ts --target` in front of it and pins the
 proxy's transparency: both refusals, no CORS grant, a stream's first bytes, a
 response held past Bun's idle timeout, and the SPA fallback;
 `dev-config.test.ts` pins `dev.ts`'s arguments, environment and Vite config
-without starting anything. `read-only.test.ts` pins the command surface and proves the handlers
+without starting anything. `app-install.e2e.test.ts` opens the design preview in
+Chromium and checks that it reads the manifest without an error and that the
+icons survive a platform's mask. `read-only.test.ts` pins the command surface and proves the handlers
 never invoke a write path. It also pins the exec boundary (#640): every
 adapter owns its `Executor`, so outside the adapter modules (`adapter.ts`,
 `*-adapter.ts`, `cli-read.ts`, `executor.ts`, `reconcile.ts`, whose adapter
