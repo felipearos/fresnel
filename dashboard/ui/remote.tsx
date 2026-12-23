@@ -53,7 +53,7 @@ const STRIP = "sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 bo
 export function SessionEndedStrip({ text, action = "Sign in" }: { text: string; action?: string }) {
   return (
     <div data-bridge-banner className={cn(STRIP, TONE_STRIP.warn)}>
-      <span role="status" aria-label="Session" className={cn("inline-flex items-center gap-2", TONE_TEXT.warn)}>
+      <span role="status" aria-label="Session" className="inline-flex items-center gap-2 text-foreground">
         <span className={cn("inline-flex size-2 shrink-0 rounded-full", TONE_DOT.warn)} />
         {text}
       </span>
