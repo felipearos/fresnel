@@ -3276,16 +3276,6 @@ gate logs "GitHub rate-limited the frontier read" and waits its poll interval,
 doubling per throttled poll up to `RALPH_GATE_RATE_LIMIT_MAX_SECONDS` (1800),
 with ±25% jitter. See `frontier/github-rate-limit.ts`.
 
-`review/review-threads.ts`, the merge step's read of a pull request's review
-threads, waits on the same policy for at most 60 seconds and then exits 75.
-When GitHub's answer says the hourly quota is spent and when it resets, the
-message names both, the reset as a UTC time taken from GitHub's own header.
-Any other throttle (a secondary limit, or an answer without those headers)
-exits 75 with no reset time. The reset is when that one quota window ends, not
-a promise about the next read: on 2026-12-23 one user's GraphQL reads came from
-two quota windows in turn (2926 points used, reset 18:17Z; 233 used, reset
-18:39Z), so a spent window does not mean the next read is refused (#939).
-
 Any other failed read ends the gate's waiting line with its reason (#633), for
 example `neither probe could be read: error connecting to api.github.com`: the
 last useful line `gh` printed, or the `error` the frontier's JSON carries. It is
@@ -3299,6 +3289,16 @@ its limit counts as one that could not be read (`gh timed out after 60s`). When
 the claim run itself fails, the gate logs why and the session claims instead; if
 the run was cut off after it took the ticket, that session finds `<loop>-wip` on
 it and resumes it as this loop's own claim.
+
+`review/review-threads.ts`, the merge step's read of a pull request's review
+threads, waits on the same policy for at most 60 seconds and then exits 75.
+When GitHub's answer says the hourly quota is spent and when it resets, the
+message names both, the reset as a UTC time taken from GitHub's own header.
+Any other throttle (a secondary limit, or an answer without those headers)
+exits 75 with no reset time. The reset is when that one quota window ends, not
+a promise about the next read: on 2026-12-23 one user's GraphQL reads came from
+two quota windows in turn (2926 points used, reset 18:17Z; 233 used, reset
+18:39Z), so a spent window does not mean the next read is refused (#939).
 
 The closed issues (the census that resolves a parent spec's children and
 whether a blocker is closed) are cached in
