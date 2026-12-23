@@ -24,9 +24,10 @@ import {
 import type { ActivityView } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { LabelText } from "./label";
+import { TabStrip } from "./tab-strip";
 import { Tip } from "./tip";
 import {
   FILTERS,
@@ -395,7 +396,7 @@ export function ActivityFeed({ recent, live, total }: { recent: ActivityView[]; 
   return (
     <div className="space-y-3">
       <Tabs value={filter} onValueChange={(next) => setFilter(next as Filter)}>
-        <TabsList variant="line" className="h-auto flex-wrap justify-start gap-1.5 p-0" aria-label="Filter activity">
+        <TabStrip chosen={filter} className="gap-1.5" aria-label="Filter activity">
           {FILTERS.map((option) => (
             <TabsTrigger key={option} value={option} className="h-7 flex-none gap-1.5 px-2.5">
               {FILTER_LABEL[option]}
@@ -409,7 +410,7 @@ export function ActivityFeed({ recent, live, total }: { recent: ActivityView[]; 
               </span>
             </TabsTrigger>
           ))}
-        </TabsList>
+        </TabStrip>
       </Tabs>
 
       {visible.length === 0 ? (

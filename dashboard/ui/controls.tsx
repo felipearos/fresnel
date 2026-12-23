@@ -148,7 +148,7 @@ const TONE_ICON: Record<Tone, string> = {
 /** A small bordered tag beside a notice's title. */
 function Chip({ children, mono = false }: { children: React.ReactNode; mono?: boolean }) {
   return (
-    <span className={cn("rounded-md border px-1.5 py-px text-[11px] text-muted-foreground", mono && "font-mono")}>
+    <span data-thumb-links className={cn("rounded-md border px-1.5 py-px text-[11px] text-muted-foreground", mono && "font-mono")}>
       {children}
     </span>
   );
@@ -191,7 +191,7 @@ function Gates({
               disabled={busy}
               onClick={() => (gate ? onDisarm(phase) : onArm(phase))}
               className={cn(
-                "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-xs transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
+                "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-xs transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50 max-md:min-h-8 max-md:px-3",
                 gate
                   ? "border-status-warn/45 bg-status-warn/15 text-status-warn"
                   : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -686,14 +686,14 @@ function SplitButton({
             <Button
               size={size === "xs" ? "icon-xs" : "icon-sm"}
               variant={variant}
-              className={cn(size === "xs" ? "w-6 rounded-l-none" : "w-7 rounded-l-none", variant === "outline" ? "border-l-0" : "border-l border-l-black/15")}
+              className={cn(size === "xs" ? "w-6 rounded-l-none" : "w-7 rounded-l-none", "max-md:w-8", variant === "outline" ? "border-l-0" : "border-l border-l-black/15")}
               disabled={disabled}
               aria-label={moreLabel}
             >
               <ChevronDown className="size-3.5" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuContent align="end" className="w-60 max-md:[&_[role=menuitem]]:min-h-10">
             {children}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -1259,14 +1259,14 @@ export function Controls({
           title={interrupted ? "Other tickets stuck on this loop" : "Tickets stuck on this loop"}
           hint="Giving a ticket back frees it for any loop. The branch and its commits are kept."
         >
-          <ul className="space-y-2">
+          <ul data-thumb-links className="space-y-2">
             {recoverable.map(({ claim, action }) => (
               <li key={`${action}-${claim.issue}`} className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="font-mono">
                     <IssueLink repoUrl={entry.repoUrl} issue={claim.issue} />
                   </span>
-                  {claim.title && <span className="min-w-0 truncate">{claim.title}</span>}
+                  {claim.title && <span className="min-w-0 truncate max-md:whitespace-normal">{claim.title}</span>}
                   <span className="text-xs text-muted-foreground">
                     {action === "abandon" ? "lease ran out" : "held by this stopped run"} · {expiry(claim, tf)}
                   </span>
@@ -1682,7 +1682,7 @@ export function LoopHeader({
               </Badge>
             )}
           </div>
-          <p className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground">
+          <p data-thumb-links className="flex min-w-0 items-center gap-x-1.5 font-mono text-xs text-muted-foreground max-md:flex-wrap">
             {entry.issue === null && entry.branch === null ? (
               <Absent>no issue or branch</Absent>
             ) : (
@@ -1693,13 +1693,13 @@ export function LoopHeader({
                   </span>
                 )}
                 {entry.issueTitle && (
-                  <span className="max-w-56 min-w-0 shrink truncate font-sans sm:max-w-sm" title={entry.issueTitle}>
+                  <span className="max-w-56 min-w-0 shrink truncate font-sans max-md:max-w-full max-md:whitespace-normal sm:max-w-sm" title={entry.issueTitle}>
                     {entry.issueTitle}
                   </span>
                 )}
                 {entry.issue !== null && entry.branch !== null && <span className="shrink-0">·</span>}
                 {entry.branch !== null && (
-                  <span className="-mb-1.5 max-w-72 min-w-0 truncate pb-1.5 sm:max-w-md" title={entry.branch}>
+                  <span className="-mb-1.5 max-w-72 min-w-0 truncate pb-1.5 max-md:mb-0 max-md:max-w-full max-md:pb-0 max-md:break-all max-md:whitespace-normal sm:max-w-md" title={entry.branch}>
                     <RepoLink repoUrl={entry.repoUrl} path={branchPath(entry.branch)}>
                       {entry.branch}
                     </RepoLink>

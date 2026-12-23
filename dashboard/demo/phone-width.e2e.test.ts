@@ -32,7 +32,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { FrontierRead } from "../contracts";
@@ -110,13 +110,7 @@ const NOT_AUDITED: Readonly<Record<string, string>> = {
  * that fixes it. Delete a line when its fault is fixed; never add one for a
  * page that passed.
  */
-const KNOWN_FAULTS: readonly string[] = [
-  // #864: All projects, Agents, loop
-  "factory:/factory covered",
-  "factory:/factory tap-target",
-  "/ tap-target",
-  "/loops/ada tap-target",
-];
+const KNOWN_FAULTS: readonly string[] = [];
 
 /** Whether `address` is one `route` draws: a `$name` segment takes any one segment. */
 function draws(route: string, address: string): boolean {
@@ -497,6 +491,132 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       } finally {
         await context.close();
       }
+    });
+  });
+
+  /** Runs `use` on a fresh phone at `path`, once per screen, each of them drawn and laid out. */
+  async function onEachScreen(path: string, use: (page: Page, width: number) => Promise<void>): Promise<void> {
+    const context = await phone();
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+      for (const screen of SCREENS) {
+        await page.setViewportSize(screen);
+        await page.goto(`${demo!.origin}${path}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        await settled(page, screen.width);
+        await use(page, screen.width);
+      }
+    } finally {
+      await context.close();
+    }
+  }
+
+  /** The element's box; a control that is not drawn fails here, by name. */
+  async function boxOf(control: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+    const box = await control.boundingBox();
+    if (box === null) throw new Error(`${control} is not drawn`);
+    return box;
+  }
+
+  it("has no fault in any view of All projects, each opened by a tap on its tab", async () => {
+    const problems: string[] = [];
+    await onEachScreen("/factory", async (page, width) => {
+      const tabs = page.getByRole("tablist", { name: "View the factory" }).getByRole("tab");
+      const names = await tabs.allTextContents();
+      expect(names).toEqual(["Overview", "Inbox", "Matrix", "Pipeline", "Timeline", "Lanes"]);
+      // Backwards too: the strip then has to scroll both ways to show the chosen tab.
+      for (const name of [...names, "Overview"]) {
+        const tab = tabs.filter({ hasText: name });
+        await tab.tap();
+        await page.locator(`[role="tab"][aria-selected="true"]`, { hasText: name }).waitFor();
+        expect(await rendered(page)).toBe(true);
+        await settled(page, width);
+        const { x, width: wide } = await boxOf(tab);
+        if (x < 0 || x + wide > width) problems.push(`${name} at ${width}px: the chosen tab is out of view`);
+        if (name === "Pipeline") {
+          // An open project draws cards where a folded one draws chips.
+          await page.getByRole("button", { name: `Expand ${SHOWCASE_ID}` }).tap();
+          await page.getByRole("button", { name: `Collapse ${SHOWCASE_ID}` }).waitFor();
+          await settled(page, width);
+        }
+        const findings = await page.evaluate(auditPage);
+        problems.push(...verdict("/factory", findings.map((finding) => ({ ...finding, width })), KNOWN_FAULTS).map((problem) => `${name}: ${problem}`));
+      }
+    });
+    expect(problems, problems.join("\n")).toEqual([]);
+  });
+
+  it("has no fault in the loop page's Details, each row opened by a tap", async () => {
+    const problems: string[] = [];
+    await onEachScreen(ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), async (page, width) => {
+      for (const name of ["Activity", "Raw log", "Control history", "Notifications", "Run", "Cost"]) {
+        const row = page.locator('[data-thumb] [data-slot="collapsible-trigger"]').filter({ has: page.getByText(name, { exact: true }) });
+        // The second screen finds them open: the page remembers.
+        if ((await row.getAttribute("data-state")) === "closed") await row.tap();
+        await page.locator('[data-slot="collapsible-trigger"][data-state="open"]').filter({ has: page.getByText(name, { exact: true }) }).waitFor();
+      }
+      expect(await rendered(page)).toBe(true);
+      await settled(page, width);
+      const findings = await page.evaluate(auditPage);
+      problems.push(...findings.map(({ rule, element, detail }) => `${width}px: ${rule}: ${element} (${detail})`));
+      // A short value of the lists of facts that ends in dots: no tap shows the rest.
+      const cut = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-thumb] [data-slot="collapsible-content"] :is(dd, p, div)')]
+          .filter((element) => getComputedStyle(element).textOverflow === "ellipsis" && element.scrollWidth > element.clientWidth)
+          .map((element) => element.textContent ?? ""),
+      );
+      problems.push(...cut.map((text) => `${width}px: ends in dots: ${text}`));
+      // The audit measures a link's height. A short ticket number is also narrower than a thumb,
+      // and the demo has none: the first link is measured as "#7", and put back before a redraw.
+      const wide = await page
+        .locator("[data-thumb-links] a")
+        .filter({ hasText: /^#\d+$/ })
+        .first()
+        .evaluate((link) => {
+          const text = link.firstChild!;
+          const was = text.nodeValue;
+          text.nodeValue = "#7";
+          const { width: measured } = link.getBoundingClientRect();
+          text.nodeValue = was;
+          return measured;
+        });
+      if (wide < 32) problems.push(`${width}px: the link of ticket #7 is ${wide}px wide`);
+    });
+    expect(problems, problems.join("\n")).toEqual([]);
+  });
+
+  it("gives Pause, Stop, their menus and Models room for a thumb, and keeps Pause and Stop apart", async () => {
+    await onEachScreen(ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), async (page, width) => {
+      // Inside the page: the demo's own banner has a Pause too.
+      const button = (name: string): Locator => page.locator("[data-thumb]").getByRole("button", { name, exact: true });
+      const pause = button("Pause");
+      const morePause = button("More pause options");
+      const stop = button("Stop…");
+      const moreStop = button("More stop options");
+      const small: string[] = [];
+      const measure = async (what: string, control: Locator): Promise<void> => {
+        const box = await boxOf(control);
+        if (box.width < 32 || box.height < 32) small.push(`${what} at ${width}px: ${box.width}x${box.height}`);
+      };
+      for (const control of [pause, morePause, stop, moreStop, button("Models")]) await measure(String(control), control);
+
+      // Side by side, or one row under the other: 8px of nothing between the two either way.
+      const [left, right] = [await boxOf(morePause), await boxOf(stop)];
+      const apart = Math.max(right.x - (left.x + left.width), right.y - (left.y + left.height));
+      expect(apart, `Pause and Stop at ${width}px`).toBeGreaterThanOrEqual(8);
+
+      for (const more of [morePause, moreStop]) {
+        await more.tap();
+        const items = page.getByRole("menuitem");
+        await items.first().waitFor();
+        // Until it stands still: it opens by growing.
+        await page.getByRole("menu").evaluate((menu) => Promise.all(menu.getAnimations().map(({ finished }) => finished)));
+        for (const item of await items.all()) await measure(String(await item.textContent()), item);
+        await page.keyboard.press("Escape");
+        await page.getByRole("menu").waitFor({ state: "detached" });
+      }
+      expect(small).toEqual([]);
     });
   });
 

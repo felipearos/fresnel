@@ -75,7 +75,7 @@ export function ClaimsList({ claims, repoUrl }: { claims: ClaimView[]; repoUrl: 
   const tf = useTimeFormat();
   if (claims.length === 0) return <Quiet>No claimed tickets.</Quiet>;
   return (
-    <ul className="divide-y">
+    <ul data-thumb-links className="divide-y">
       {claims.map((claim) => (
         <li key={`${claim.issue}-${claim.loop}`} className="space-y-1 py-2.5 first:pt-0 last:pb-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -88,7 +88,7 @@ export function ClaimsList({ claims, repoUrl }: { claims: ClaimView[]; repoUrl: 
             </Tip>
             <span className="ml-auto text-xs text-muted-foreground">{evidence(claim)}</span>
           </div>
-          {claim.title && <p className="truncate text-sm text-muted-foreground">{claim.title}</p>}
+          {claim.title && <p className="truncate text-sm text-muted-foreground max-md:whitespace-normal">{claim.title}</p>}
         </li>
       ))}
     </ul>
@@ -203,7 +203,7 @@ export function JournalList({ journal, repoUrl }: { journal: JournalEntryView[] 
   if (journal === null) return <Quiet>Unknown: the journal could not be read.</Quiet>;
   if (journal.length === 0) return <Quiet>No entries signed by this loop.</Quiet>;
   return (
-    <ul className="divide-y">
+    <ul data-thumb-links className="divide-y">
       {journal.map((entry) => (
         <li key={entry.name} className="space-y-1 py-2.5 first:pt-0 last:pb-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -217,7 +217,7 @@ export function JournalList({ journal, repoUrl }: { journal: JournalEntryView[] 
               </Tip>
             )}
           </div>
-          <p className="truncate text-sm" title={entry.title ?? entry.name}>
+          <p className="truncate text-sm max-md:break-words max-md:whitespace-normal" title={entry.title ?? entry.name}>
             {entry.title ?? <span className="font-mono text-xs text-muted-foreground">{entry.name}</span>}
           </p>
         </li>
@@ -252,7 +252,7 @@ export function TokenUsage({ usage }: { usage: UsageView | null }) {
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
         <div className="min-w-0">
           <dt className="text-xs font-medium text-muted-foreground">Run</dt>
-          <dd className="mt-0.5 truncate tabular-nums">
+          <dd className="mt-0.5 truncate tabular-nums max-md:whitespace-normal">
             {usage.run === null ? (
               <span className="text-muted-foreground">unknown</span>
             ) : (
@@ -262,19 +262,19 @@ export function TokenUsage({ usage }: { usage: UsageView | null }) {
         </div>
         <div className="min-w-0">
           <dt className="text-xs font-medium text-muted-foreground">Iteration</dt>
-          <dd className="mt-0.5 truncate tabular-nums">
+          <dd className="mt-0.5 truncate tabular-nums max-md:whitespace-normal">
             {inOut(usage.iteration.usage)} · {usage.iteration.turns} turns
           </dd>
         </div>
         <div className="min-w-0">
           <dt className="text-xs font-medium text-muted-foreground">Model</dt>
-          <dd className="mt-0.5 truncate font-mono text-[13px]">
+          <dd className="mt-0.5 truncate font-mono text-[13px] max-md:break-words max-md:whitespace-normal">
             {context.model ?? <span className="text-muted-foreground">unknown</span>}
           </dd>
         </div>
         <div className="min-w-0">
           <dt className="text-xs font-medium text-muted-foreground">Session</dt>
-          <dd className="mt-0.5 truncate font-mono text-[13px]" title={usage.session}>
+          <dd className="mt-0.5 truncate font-mono text-[13px] max-md:break-words max-md:whitespace-normal" title={usage.session}>
             {usage.session}
           </dd>
         </div>
@@ -335,7 +335,7 @@ export function RunnerFailure({
                 {reason.evidence.join("\n")}
               </pre>
             )}
-            <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <p data-thumb-links className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground max-md:items-center">
               {(reason.runner || reason.model) && (
                 <span className="font-mono">{[reason.runner, reason.model].filter(Boolean).join(" · ")}</span>
               )}

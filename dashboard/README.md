@@ -4023,7 +4023,9 @@ opens each of these at both widths, except the bridge banner, which only the
 remote page draws, and also simulates a notch and a home bar. Of the
 frame's dialogs it opens two: Sleep project and the automation editor. It also
 measures the full-screen ticket and pull request, and drives their addresses,
-Close and Back.
+Close and Back. More tests cover what an address cannot reach: every view
+of All projects, each opened by a tap on its tab; the loop page's Pause, Stop,
+their menus and Models; and its Details, each row opened.
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every
@@ -4042,15 +4044,12 @@ route goes there, or in `NOT_AUDITED` with the reason. The demo's own banner is
 hidden while measuring, and the suite brings its own fonts, so the result does
 not depend on the host's.
 
-`ui/phone.css` holds the phone rules of the frame, and of the controls in its
-dialogs and side sheets. All of it sits inside media
+`ui/phone.css` holds the phone rules of the frame, of the controls in its
+dialogs and side sheets, and of the marked pages. All of it sits inside media
 queries for phones (`ui/phone-css.test.ts`), so it cannot change a desktop. The
 page asks for `viewport-fit=cover`, so whatever touches an edge of the screen
 must keep clear of the notch there: a new header takes `data-frame-header`, a
-note fixed in the corner `data-corner-note`. A page whose ticket and pull
-request numbers stand alone in rows takes `data-thumb-links`, which makes every
-link in it 32 px high; a chip that is a link takes `data-chip`, which keeps its
-small look and gives it a 32 px hit area (#865). A form with checkboxes on a
+note fixed in the corner `data-corner-note`. A form with checkboxes on a
 page takes `data-thumb-checks`, which gives each a 32 px hit area (#873). A page's own phone layout is `max-md:` classes beside its
 markup, and a text cut short there is a `CutText` (`ui/label.tsx`), which a tap
 opens.
@@ -4061,3 +4060,14 @@ Reconciliation and Labels: `REPORT_PAGES` in `ui/app.tsx`, marked
 that scroll under a first column that stays. A tab strip too long for a phone
 takes `data-tab-strip` to scroll in one row, on these pages only; keeping the
 chosen tab in view is the page's own effect (`ui/evals.tsx`).
+
+A page that is fit for a thumb is marked there too (#864). `data-thumb` on the
+page gives each `Button`, select and tab 32 px; a plain `<button>` or a
+link-variant one needs its own `max-md:min-h-8`. `data-thumb-links` does the same
+for the links in a list, a table or a page whose prose holds none, and is left
+off prose, where a taller link would push the lines apart. In it, a chip that is
+a link takes `data-chip`, which keeps its small look and gives it a 32 px hit
+area (#865). What a page lays out differently on a phone it
+says with Tailwind's `max-md:`, the same breakpoint. A row of view tabs is a
+`TabStrip` (`ui/tab-strip.tsx`): on a phone it scrolls sideways in one row and
+keeps the chosen tab in view.
