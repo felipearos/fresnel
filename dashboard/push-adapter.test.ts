@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { endpointProblem } from "../push/store";
+import { deviceId, endpointProblem } from "../push/store";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 import { isPushEndpoint, parsePushDevice } from "./command-requests";
@@ -17,12 +17,18 @@ import type { PushDeviceResult, PushView } from "./contracts";
 import { createProcessExecutor, type ExecResult, type Invocation } from "./executor";
 import { createPushAdapter } from "./push-adapter";
 import { createHandler } from "./server";
+import { deviceId as pageDeviceId } from "./ui/push-model";
 
 subprocessSuite("runs push/push.ts");
 
 const HARNESS = resolve(import.meta.dirname, "..");
 const ORIGIN = "https://dashboard.example.test";
 const DEVICE = "0123456789abcdef";
+
+it("the page names a device as the host does, so it knows its own row", async () => {
+  const endpoint = "https://fcm.googleapis.com/fcm/send/an-address";
+  expect(await pageDeviceId(endpoint)).toBe(deviceId(endpoint));
+});
 
 /** What a browser gives, with every secret of it a string a test can look for. */
 function registration() {

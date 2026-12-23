@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CommandError, Result } from "./command-model";
 import { createFormDraftSession, type DraftSnapshot, type FormDraftSession, type FormFields } from "./form-draft-session";
 import type { Read } from "./query-reads";
+import { holdDraft } from "./unsaved-text";
 
 /**
  * The part of `useCommand`'s `Command` the session needs. Named by shape: the
@@ -46,6 +47,10 @@ export function useFormDraft<View, Form, Body, Answer>(
       else session.readFailed();
     }
   }, [read, session]);
+
+  // So a tapped alert does not move this window and lose them (#872).
+  const unsent = state.dirty > 0;
+  useEffect(() => (unsent ? holdDraft() : undefined), [unsent]);
 
   return { state, session };
 }

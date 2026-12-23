@@ -47,6 +47,8 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "loop/inspect.test.ts": 25,
   // Measured on a loop's host (#858): it starts the remote preview twice.
   "dashboard/app-worker.e2e.test.ts": 38,
+  // Measured on a loop's host (#872): it starts the remote preview once.
+  "dashboard/push-alerts.e2e.test.ts": 30,
   "ralph-config.test.ts": 21,
   "triage/triage-apply.test.ts": 20,
   "dashboard/remote/e2e.test.ts": 20,

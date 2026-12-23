@@ -15,7 +15,8 @@
  * bridge (`bridge.ts`): no lease race, no TTL, no audit, no Realtime.
  *
  * `/__remote-preview/…` drives what the page sees, for the browser test
- * (`remote-ui.e2e.test.ts`, `../app-worker.e2e.test.ts`) and by hand:
+ * (`remote-ui.e2e.test.ts`, `../app-worker.e2e.test.ts`,
+ * `../push-alerts.e2e.test.ts`) and by hand:
  *
  * - `POST /bridge` `{ live?, seenSecondsAgo?, local?, wake?, controls?, schema?, hot? }`
  *   rewrites the bridge row;

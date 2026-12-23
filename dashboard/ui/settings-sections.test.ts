@@ -12,6 +12,7 @@ describe("the Settings sections", () => {
 
   it("find a section by its id", () => {
     expect(factorySection("accounts").title).toBe("Claude accounts");
+    expect(factorySection("notifications").title).toBe("Notifications");
     expect(projectSection("danger").title).toBe("Danger zone");
   });
 
@@ -25,6 +26,7 @@ describe("the Settings sections", () => {
     const project = new Set<string>(PROJECT_SECTIONS.map((section) => section.id));
     expect(project.has("accounts")).toBe(false);
     expect(project.has("automations")).toBe(false);
+    expect(project.has("notifications")).toBe(false);
   });
 });
 
