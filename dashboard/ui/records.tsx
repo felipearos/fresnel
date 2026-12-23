@@ -161,7 +161,7 @@ export function Ownership({
             </TableHeader>
             <TableBody>
               {ownership.issues.map((entry) => (
-                <TableRow key={entry.issue} className={cn(entry.status === "contested" && "bg-status-bad/[0.04]")}>
+                <TableRow key={entry.issue} data-contested={entry.status === "contested" || undefined} className={cn(entry.status === "contested" && "bg-status-bad/[0.04]")}>
                   <TableCell className="font-mono text-xs">
                     <IssueLink repoUrl={repoUrl} issue={entry.issue} />
                   </TableCell>

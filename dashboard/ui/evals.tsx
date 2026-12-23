@@ -662,15 +662,6 @@ export function EvalsPage() {
   };
   useEffect(() => clearTimers, []);
   // The counts read the same polled reads the screens do, so a tab says what waits behind it.
-  const strip = useRef<HTMLDivElement | null>(null);
-  // On a phone the strip scrolls sideways, and a screen can open another's tab.
-  // Only the strip moves: `scrollIntoView` would take the page along.
-  useEffect(() => {
-    const list = strip.current;
-    const chosen = list?.querySelector<HTMLElement>('[data-state="active"]');
-    if (list === null || chosen == null) return;
-    list.scrollLeft += chosen.getBoundingClientRect().left + chosen.offsetWidth / 2 - (list.getBoundingClientRect().left + list.clientWidth / 2);
-  }, [tab]);
   const { read: inboxRead } = useEvalInbox();
   const { read: proposalsRead } = useEvalProposals();
   const { read: setRead } = useEvalSet();
@@ -678,6 +669,24 @@ export function EvalsPage() {
   const inboxCount = inboxRead.state === "loading" ? 0 : inboxRead.data?.entries.length ?? 0;
   const setCount = attentionCount(setRead.state === "loading" ? null : setRead.data, proposals);
   const prCount = openablePrCount(proposals);
+  const strip = useRef<HTMLDivElement | null>(null);
+  // On a phone the strip scrolls sideways, and a screen can open another's tab,
+  // a count can widen one, a turn of the phone can undo the scroll. Only the
+  // strip moves: `scrollIntoView` would take the page along.
+  useEffect(() => {
+    const list = strip.current;
+    if (list === null) return;
+    const show = (): void => {
+      const chosen = list.querySelector<HTMLElement>('[data-state="active"]')?.getBoundingClientRect();
+      const outer = list.getBoundingClientRect();
+      if (chosen === undefined || (chosen.left >= outer.left && chosen.right <= outer.right)) return;
+      list.scrollLeft += chosen.left + chosen.width / 2 - (outer.left + outer.width / 2);
+    };
+    show();
+    const resized = new ResizeObserver(show);
+    resized.observe(list);
+    return () => resized.disconnect();
+  }, [tab, inboxCount, setCount, prCount]);
   const later = (fn: () => void, ms: number): void => { timers.current.push(window.setTimeout(fn, ms)); };
   const openRun = (id: string): void => {
     clearTimers();

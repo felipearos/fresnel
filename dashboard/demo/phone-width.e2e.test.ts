@@ -382,6 +382,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
     /** The faults behind every tab of one page, each tab drawn once and measured on every screen. */
     async function walkTabs({ page: path, tabs, choices }: (typeof TABBED)[number]): Promise<string[]> {
+      const problems: string[] = [];
+      const deadline = Date.now() + WALK_DEADLINE_MS;
       const context = await phone();
       try {
         const page = await context.newPage();
@@ -389,13 +391,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.goto(`${demo!.origin}${ofProject(path)}`);
         expect(await rendered(page)).toBe(true);
         expect(await page.locator(TABS).count()).toBe(tabs);
-        const problems: string[] = [];
         const measureTabs = async (scope: string): Promise<void> => {
           const count = await page.locator(TABS).count();
           for (let at = 0; at < count; at += 1) {
+            if (Date.now() > deadline) throw new Error(`the walk's ${WALK_DEADLINE_MS}ms were up at ${scope}tab ${at + 1}`);
             const tab = page.locator(TABS).nth(at);
             await tab.tap();
-            await expect.poll(() => tab.getAttribute("aria-selected")).toBe("true");
+            await expect.poll(() => tab.getAttribute("aria-selected"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
             expect(await rendered(page)).toBe(true);
             await unfold(page);
             for (const screen of SCREENS) {
@@ -413,10 +415,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await page.getByRole("radio", { name: choice }).tap();
           await measureTabs(`${choice}, `);
         }
-        return problems;
+      } catch (error) {
+        // Beside what was already found, which a throw would lose.
+        problems.push(`${path}: could not be measured to the end: ${error instanceof Error ? error.message : String(error)}`);
       } finally {
         await context.close();
       }
+      return problems;
     }
 
     it("has no fault behind any tab, with every fold open", async () => {
@@ -435,18 +440,52 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const strip = page.locator("[data-tab-strip]");
         expect(await strip.evaluate((list) => new Set([...list.children].map((tab) => tab.getBoundingClientRect().top)).size)).toBe(1);
         expect(await strip.evaluate((list) => list.scrollWidth > list.clientWidth)).toBe(true);
-        // Chosen by keyboard, as another screen's link does: no finger has scrolled the strip to it.
-        await page.getByRole("tab", { name: "Runs" }).focus();
-        await page.keyboard.press("End");
-        await expect
-          .poll(() =>
-            strip.evaluate((list) => {
-              const outer = list.getBoundingClientRect();
-              const tab = list.querySelector('[aria-selected="true"]')!.getBoundingClientRect();
-              return list.scrollLeft > 0 && tab.left >= outer.left - 1 && tab.right <= outer.right + 1;
-            }),
-          )
-          .toBe(true);
+        const chosenInView = (): Promise<string | null> =>
+          strip.evaluate((list) => {
+            const outer = list.getBoundingClientRect();
+            const tab = list.querySelector('[aria-selected="true"]')!;
+            const box = tab.getBoundingClientRect();
+            return box.left >= outer.left - 1 && box.right <= outer.right + 1 ? tab.textContent : null;
+          });
+        await page.getByRole("tab", { name: "Proposals" }).tap();
+        await expect.poll(chosenInView, { timeout: RENDER_TIMEOUT_MS }).toContain("Proposals");
+        expect(await strip.evaluate((list) => list.scrollLeft)).toBeGreaterThan(0);
+        // A turn of the phone and back: wide, nothing scrolls, and the offset is lost.
+        await page.setViewportSize({ width: 844, height: 390 });
+        await expect.poll(() => strip.evaluate((list) => list.scrollLeft), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+        await page.setViewportSize(SCREENS[1]);
+        await expect.poll(chosenInView, { timeout: RENDER_TIMEOUT_MS }).toContain("Proposals");
+        // Another screen's link opens Runs, with no finger or focus on the strip to scroll it.
+        await page.locator('[data-report-page] td:nth-child(4) button').first().tap();
+        await expect.poll(chosenInView, { timeout: RENDER_TIMEOUT_MS }).toContain("Runs");
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("opens a case's form as wide as the screen, not as the table around it", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(SCREENS[1]);
+        await page.goto(`${demo!.origin}${ofProject("/evals")}`);
+        expect(await rendered(page)).toBe(true);
+        await page.getByRole("tab", { name: "Test set" }).tap();
+        // The button is past the edge: the table is scrolled to it, and the form is in view all the same.
+        await page.getByRole("button", { name: "Edit", exact: true }).first().tap();
+        // Polled as one reading: a poll of the set can redraw the rows between two.
+        const formEdges = (): Promise<number[] | null> =>
+          page.evaluate(() => {
+            const box = document.querySelector('[data-report-page] [data-slot="table-row"] > [colspan] > *')?.getBoundingClientRect();
+            return box === undefined || box.width === 0 ? null : [Math.floor(box.left), Math.ceil(box.right)];
+          });
+        await expect.poll(formEdges, { timeout: RENDER_TIMEOUT_MS }).not.toBeNull();
+        const [left, right] = (await formEdges())!;
+        expect(left).toBeGreaterThanOrEqual(0);
+        expect(right).toBeLessThanOrEqual(SCREENS[1].width);
+        const faults = (await page.evaluate(auditPage)).filter(({ region }) => region === "page");
+        expect(faults).toEqual([]);
       } finally {
         await context.close();
       }

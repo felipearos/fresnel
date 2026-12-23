@@ -3820,4 +3820,5 @@ It also holds what the report pages share (Usage, Learnings, Evals, Ownership,
 Reconciliation and Labels: `REPORT_PAGES` in `ui/app.tsx`, marked
 `data-report-page`): controls a thumb can hit, 16 px fields, and wide tables
 that scroll under a first column that stays. A tab strip too long for a phone
-takes `data-tab-strip` to scroll in one row.
+takes `data-tab-strip` to scroll in one row, on these pages only; keeping the
+chosen tab in view is the page's own effect (`ui/evals.tsx`).
