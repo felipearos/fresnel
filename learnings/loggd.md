@@ -5,6 +5,14 @@ split.
 
 ## Open: fix these
 
+### The E2E job dies before any test because the TMDB stub's port is taken (2026-12-23)
+<!-- learning: e2e-tmdb-stub-port-in-ephemeral-range -->
+- **Seen:** queue build 7904 (batch #5946, #5915, #5947, #5949), 2026-12-23: "TMDB upstream stub could not start: port 37904 is already in use", no Playwright test ran, and #5949 was dequeued. `e2e/stub-image.ts` picks 30000 + (build number % 10000), and the agent's ephemeral range is 32768-60999, so most build numbers land on a port any outgoing connection can hold. That is the likely cause; the process holding 37904 was not identified. The next queue build, 7912, passed.
+- **Workaround:** not the diff. Comment `@mergifyio requeue` once on the dequeued PR; the new build number gives a new port.
+- **Fix:** https://github.com/felipearos/loggd/issues/5979
+- **Change:** in `e2e/stub-image.ts`, derive the Buildkite port from a range wholly below 32768 that overlaps no port the E2E job already uses, still varying by build number.
+- **Verify:** a unit test over a full cycle of build numbers shows every derived port is below 32768 and consecutive builds get different ports; the E2E job then starts the stub on such a port.
+
 ### The merge queue discards a passing batch when its build runs over 60 minutes (2026-12-23)
 <!-- learning: merge-queue-checks-timeout-slow-build -->
 - **Seen:** batch f8f230 (draft #5872: #5773, #5768, #5857, #5858, #5778), 2026-12-23. `.mergify.yml` sets `checks_timeout: 60 min`; Mergify timed the batch out and closed the draft at 04:28Z, and Buildkite build 7774 passed at 04:41Z after 1 h 13 min. The nine queue builds before it took 12 to 40 min. Why this one was slow is not established. Mergify then bisects the batch as if one PR were at fault, which adds more builds.
