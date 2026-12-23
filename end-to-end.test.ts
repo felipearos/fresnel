@@ -2590,7 +2590,7 @@ describe("a pr-medic that waited its whole budget on one pull request", () => {
   const HEAD_A = "a".repeat(40);
   const HEAD_B = "b".repeat(40);
 
-  it("puts it down blocked, tells the operator once, and works the next pull request", () => {
+  it("puts it down blocked, works the next pull request, and tells the operator once about each it gives up", () => {
     const work = scratchWorktree();
     const dir = resolve(work.root, "..", "medic-world");
     mkdirSync(dir, { recursive: true });
@@ -2670,7 +2670,7 @@ describe("a pr-medic that waited its whole budget on one pull request", () => {
     git(work.root, "commit", "-q", "--allow-empty", "-m", "a fix in progress");
     shim("git", ['if [ "$1" = "-C" ]; then case "$3 $4" in "rev-parse --git-dir") echo .git ;; rev-parse*) echo hhhh111 ;; esac; exit 0; fi', `exec ${JSON.stringify(real)} "$@"`]);
 
-    const run = runSupervisor(work, ["3"], {
+    const run = runSupervisor(work, ["5"], {
       RALPH_LOOP_NAME: "medi",
       RALPH_ALLOW_STALE: "1",
       RALPH_BACKOFF_BASE_SECONDS: "1",
@@ -2685,19 +2685,19 @@ describe("a pr-medic that waited its whole budget on one pull request", () => {
       FAKE_SESSION_BLOCKER: JSON.stringify({ key: "deploy-host", summary: "the deploy host is down", clearedBy: null }),
     });
     expect(run.status, run.stdout + run.stderr).toBe(0);
-    expect(run.argv.filter((line) => line.startsWith("claude intake-pr=")), run.stdout).toEqual(["claude intake-pr=5908", "claude intake-pr=5908", "claude intake-pr=5913"]);
-    expect(run.stdout).toContain("iteration cap (3) reached");
+    expect(run.argv.filter((line) => line.startsWith("claude intake-pr=")), run.stdout).toEqual(["claude intake-pr=5908", "claude intake-pr=5908", "claude intake-pr=5913", "claude intake-pr=5913"]);
 
     const [a, b] = JSON.parse(readFileSync(hub, "utf8")) as { labels: { name: string }[]; comments: { body: string }[] }[];
     expect(a!.labels.map((label) => label.name)).toEqual(["medi-blocked"]);
     expect(a!.comments).toHaveLength(1);
     expect(a!.comments[0]!.body).toMatch(/^blocked: waited \d+s on something that has not cleared: the deploy host is down\n/);
-    expect(b!.labels.map((label) => label.name)).toEqual(["medi-wip"]);
-    expect(b!.comments).toEqual([]);
+    expect(b!.labels.map((label) => label.name)).toEqual(["medi-blocked"]);
+    expect(b!.comments).toHaveLength(1);
 
     const sent = readFileSync(pushes, "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
     expect(sent[0]!.join(" ")).toMatch(/--kind ticket-blocked --priority high --occurrence ticket-blocked:pr-5908:/);
+    expect(sent[1]!.join(" ")).toMatch(/--kind ticket-blocked --priority high --occurrence ticket-blocked:pr-5913:/);
 
     // Detached at the base, with the unpushed commit still on its branch.
     expect(git(work.root, "branch", "--show-current")).toBe("");

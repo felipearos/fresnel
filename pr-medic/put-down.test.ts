@@ -176,6 +176,9 @@ describe("when GitHub does not answer", () => {
     const w = world(pull(), { fail: () => ran });
     expect((await putDown(state(), null, w.deps)).outcome).toBe("unanswered");
     expect(w.log).toEqual(["notify"]);
+    // Nothing was released, so the alert must not say it was.
+    expect(flag(w.pushes[0], "body")).toContain("GitHub did not confirm");
+    expect(flag(w.pushes[0], "body")).not.toContain("takes other work");
   });
 
   it("goes on when only the first read failed, alerting once", async () => {

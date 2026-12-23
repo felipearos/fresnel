@@ -3508,9 +3508,10 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
     record --event backoff-wait --stage gate --detail "backing off a target the last iteration did not move"
     bun "${RALPH_HOME}/loop/backoff.ts" wait 2>&1 | tee -a "$SUPERVISOR_LOG"
     BACKOFF_STATUS="${PIPESTATUS[0]}"
+    # A wait that was not spent ends the run of failed put-downs.
+    [ "$BACKOFF_STATUS" -eq 3 ] || PUT_DOWN_FAILURES=0
     # 4: an operator command is waiting. Back to the checkpoint; the backoff
     # file is still there, so the wait resumes if the command was not a stop.
-    [ "$BACKOFF_STATUS" -eq 3 ] || PUT_DOWN_FAILURES=0
     [ "$BACKOFF_STATUS" -eq 4 ] && continue
     if [ "$BACKOFF_STATUS" -eq 3 ] && ! put_down_medic_case; then
       say "${LOOP_DISPLAY}: the backoff budget is spent and the blocker is still there; needs human triage."

@@ -107,9 +107,11 @@ export async function putDown(state: BackoffState | null, spent: Spent | null, d
       }
     };
     const tellBlocked = () => tell(`PR #${pr} blocked`, `blocked: PR #${pr}: ${waited}. ${loop} takes other work. Remove ${loop}-blocked from it to give it back to the medics.`);
-    // Told here at the latest: with GitHub away nobody can see the claim is stuck.
+    // Told here at the latest: with GitHub away nobody can see the claim is
+    // stuck. In words that hold whichever way the second try goes, since a
+    // repeat of this occurrence is not sent.
     const unanswered = async (why: string) => {
-      await tellBlocked();
+      await tell(`PR #${pr} needs a person`, `blocked: PR #${pr}: ${waited}. GitHub did not confirm that ${loop} let go of it; ${loop} tries once more, then stops. If it carries ${loop}-blocked, remove that to give it back to the medics.`);
       return { outcome: "unanswered" as const, why };
     };
 
@@ -234,8 +236,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
     project,
     cases: {
       ...liveDeps(cwd, env),
-      // Shorter than the verb's own bound, so that every call here and the
-      // alert fit in the time `ralph.sh` gives the whole.
+      // Shorter than the verb's own bound, so that a `gh` that hangs still
+      // leaves the alert time to go out before `ralph.sh` ends the whole.
       gh: (args) => {
         const out = spawnSync("gh", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: TIMEOUT_MS });
         return { status: out.status ?? 1, stdout: out.stdout ?? "", stderr: out.error?.message ?? out.stderr ?? "" };

@@ -46,7 +46,7 @@
  *                                        store's episode (#431), and a spent shared episode leaves
  *                                        {event, why} in .ralph/logs/backoff-exhausted.json for ralph.sh.
  *                                        A pr-medic waits its own budget on an episode that was spent
- *                                        before its backoff began (#940)
+ *                                        before it began to wait on it (#940)
  *
  * The state lives in `.ralph/logs/backoff.json`; `ralph.sh` deletes it when a
  * supervisor starts, because a restart is an operator saying "try now".
@@ -370,7 +370,7 @@ export interface WaitDeps {
   shared?: SharedWait;
   /**
    * Wait this loop's own budget on a shared episode that was already spent
-   * when this backoff began (#940): a pr-medic comes to a blocker long after
+   * when this loop began to wait on it (#940): a pr-medic comes to a blocker long after
    * the loops that escalated it, and would otherwise give up without one wait.
    * An episode spent later still ends the wait. Absent is the shared rule.
    */
@@ -384,9 +384,15 @@ export interface WaitResult {
 
 const target = (state: BackoffState): string => (state.pr === null ? "the external blocker" : `PR #${state.pr}`);
 
-/** Whether the episode was spent by the time a backoff began; a date that does not parse proves nothing. */
+/**
+ * Whether the episode was spent by the time this loop began to wait on it. That
+ * is the backoff's start, or the join when an iteration named the blocker only
+ * later: the streak is the pull request's, so its `since` can be older than
+ * this wait. A date that does not parse proves nothing.
+ */
 const spentBefore = (episode: SharedBlockerView, since: string, config: BackoffConfig): boolean => {
-  const began = Date.parse(since);
+  const joined = Date.parse(episode.joined ?? "");
+  const began = Math.max(Date.parse(since), Number.isFinite(joined) ? joined : -Infinity);
   return (
     (episode.exhaustedNotified !== null && Date.parse(episode.exhaustedNotified) <= began) ||
     Date.parse(episode.first) + config.budgetSeconds * 1000 <= began
@@ -879,6 +885,8 @@ export interface SharedBlockerView {
   baseSha: string | null;
   baseFailing: boolean | null;
   waiters: string[];
+  /** When this loop began to wait on the episode, or null when it is not known. */
+  joined?: string | null;
 }
 
 export interface SharedWait {
@@ -980,7 +988,7 @@ export function clearedProbe(reader: ProbeReader, repo: string | null): SharedWa
 }
 
 /** The store's episode for `key`, as `backoffWait` sees it. */
-const blockerView = (blocker: Blocker): SharedBlockerView => ({
+const blockerView = (blocker: Blocker, loop?: string): SharedBlockerView => ({
   first: blocker.first,
   notified: blocker.notified,
   exhaustedNotified: blocker.exhaustedNotified,
@@ -989,6 +997,7 @@ const blockerView = (blocker: Blocker): SharedBlockerView => ({
   baseSha: blocker.baseSha,
   baseFailing: blocker.baseFailing,
   waiters: Object.values(blocker.waiters).map((waiter) => waiter.loop),
+  joined: loop === undefined ? null : (blocker.waiters[loop]?.since ?? null),
 });
 
 /**
@@ -1001,6 +1010,7 @@ export function sharedWaitFor(
   storePath: string,
   cleared: SharedWait["cleared"],
   deps: Pick<ShareDeps, "withStore" | "alive"> = {},
+  loop?: string,
 ): SharedWait {
   const locked = <T>(critical: Parameters<typeof storeWithLock<T>>[1]): Promise<T> =>
     (deps.withStore ?? storeWithLock)(storePath, critical, deps.alive);
@@ -1008,7 +1018,7 @@ export function sharedWaitFor(
     blocker: () =>
       locked((store) => {
         const blocker = store.blockers[key];
-        return blocker === undefined ? null : blockerView(blocker);
+        return blocker === undefined ? null : blockerView(blocker, loop);
       }),
     markCleared: () => locked((store) => markBlockerCleared(store, key, new Date().toISOString())),
     markExhausted: () => locked((store) => markBlockerExhausted(store, key, new Date().toISOString())),
@@ -1196,7 +1206,7 @@ export async function main(
           loop = identity(env).loop;
           const storePath = deps.storePath ?? (env.RALPH_BLOCKER_STORE?.trim() || blockerStorePath(cwd));
           const cleared = clearedProbe(deps.probeReader ?? defaultProbeReader(env, cwd), readProjectRepo(cwd));
-          shared = sharedWaitFor(state.blocker.key, storePath, cleared, deps);
+          shared = sharedWaitFor(state.blocker.key, storePath, cleared, deps, loop);
         } catch (error) {
           console.log(`backoff: could not share the wait on ${state.blocker.key} (${message(error)}) — waiting alone.`);
         }

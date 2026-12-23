@@ -49,7 +49,9 @@ labelled `merge-rescue`, while the loop that opened it works on another ticket.
 _Avoid_: takeover
 
 **Put down**:
-A pr-medic letting go of a pull request that only waits on another open one,
-labelled `waits-on-pr`, so it can take another case. A medic picks it up again
-once the other closes.
+A pr-medic letting go of a pull request it cannot move, so it can take another
+case. One that only waits on another open pull request is labelled `waits-on-pr`,
+and a medic picks it up again once the other closes. One it waited its whole
+backoff budget on is labelled `<loop>-blocked`, and only a person taking that
+label off gives it back.
 _Avoid_: park, which is a ticket's

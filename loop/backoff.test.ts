@@ -591,6 +591,15 @@ describe('waiting on a shared blocker (#431)', () => {
       }
     });
 
+    it('counts from the join when the blocker was named after the streak began', async () => {
+      const began = at(T0 - 2 * HOUR);
+      for (const [joined, outcome] of [[since, 'elapsed'], [at(T0 - 120 * 1000), 'exhausted'], ['not a date', 'exhausted'], [null, 'exhausted']] as const) {
+        vi.setSystemTime(T0);
+        const { d } = deps({ shared: seam(async () => ({ ...escalated, joined })), ...own });
+        expect((await backoffWait(waiting({ since: began }), config, d)).outcome).toBe(outcome);
+      }
+    });
+
     it('wakes when the episode clears, by its own probe or by another loop', async () => {
       const probed = seam(async () => escalated, async () => true);
       const mine = deps({ shared: probed, ...own });
@@ -1633,6 +1642,14 @@ describe('the wait CLI on a shared blocker (#431)', () => {
     const spent = await run('pr-medic', BUDGET);
     expect(spent.code).toBe(3);
     expect(record(spent.p.file)).toMatchObject({ event: 'backoff-exhausted-shared' });
+  });
+
+  it('reads when this loop joined from the store, for a blocker named mid-streak (#940)', async () => {
+    const waiter = (loop: string, since: string) => ({ loop, pr: 7, pid: 1, host: 'h', since, lastSeen: NOW });
+    const p = project(ref(), 0, OLD);
+    seed(p.storePath, KEY, { exhaustedNotified: RECENT, waiters: { rafa: waiter('rafa', OLD), rita: waiter('rita', new Date().toISOString()) } });
+    const tiny = { RALPH_BACKOFF_BASE_SECONDS: '1', RALPH_BACKOFF_POLL_SECONDS: '1', RALPH_LOOP_ROLE: 'pr-medic' };
+    expect((await wait(p.cwd, env(tiny), { storePath: p.storePath })).code).toBe(0);
   });
 
   it('degrades to the per-loop record when the store cannot be read', async () => {

@@ -1239,7 +1239,8 @@ says `backoff-put-down`, and the gate is asked for the next case at once.
 **Remove `<loop>-blocked` to give the pull request back to the medics.**
 
 - A pull request that is closed, a draft or no longer claimed by then gets no
-  label, comment or alert; the loop goes on.
+  label, comment or alert; the loop goes on. If this loop won the escalation of a
+  shared blocker, that alert is still sent.
 - When GitHub does not answer, the loop goes on to the gate once and tries again
   at the next spent wait. A second failure in a row stops it as blocked.
 - It stops at once, and changes nothing, when the backoff names no pull request
