@@ -1,5 +1,5 @@
 /**
- * Vercel's build step for the remote dashboard: the unchanged shell, flagged
+ * Vercel's build step for the remote dashboard: the local server's shell, flagged
  * as remote, written to the project's output directory (`vercel.json`).
  *
  *   bun dashboard/remote/build-static.ts [dir]
@@ -7,7 +7,8 @@
  * `dir` defaults to `dashboard/remote/dist`, next to this file; the tests pass
  * a scratch directory instead. `RALPH_REMOTE_SURFACE=intake`, the same
  * variable the function reads, also flags the shell as the intake deployment's,
- * so its pages other than the intake page answer "not found".
+ * so its pages other than the intake page answer "not found", and leaves out
+ * the manifest and icons that make the dashboard installable.
  */
 import { fileURLToPath } from "node:url";
 

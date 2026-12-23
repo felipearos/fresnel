@@ -289,11 +289,14 @@ const ALLOWED: Record<string, string[]> = {
   // The shell build. `writeShell` writes the bundle into the directory it is
   // given, the remote dashboard's static output; the server only ever calls
   // the in-memory `buildShell`. Vite builds it with the config next door.
-  "build.ts": ["node:fs/promises", "node:path", "vite", "./vite-config"],
+  "build.ts": ["node:fs/promises", "node:path", "vite", "./app-install", "./vite-config"],
+  // The installed app's manifest, icons and head tags (#857): it reads the
+  // committed icons, and names Vite for its types only.
+  "app-install.ts": ["node:fs/promises", "node:url", "vite"],
   // Response compression (#69): node's zlib and nothing else, no loop state.
   "compression.ts": ["node:util", "node:zlib"],
   // That Vite config: the UI root, its plugins and the `@/` alias, nothing of ralph's.
-  "vite-config.ts": ["node:url", "@tailwindcss/vite", "@vitejs/plugin-react", "vite"],
+  "vite-config.ts": ["node:url", "@tailwindcss/vite", "@vitejs/plugin-react", "vite", "./app-install"],
   // The ci-doctor's CI health: one JSON cache read off the checkout's own
   // `.git`, and the project config for the retry cap it is read against. It
   // resolves the git common directory by reading `.git` rather than by

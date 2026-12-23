@@ -107,7 +107,7 @@ describe("compressResponse", () => {
 describe("createHandler", () => {
   const script = `console.log(${JSON.stringify("x".repeat(8000))});`;
   const assets = new Map<string, Asset>([
-    ["/assets/app-abc.js", { body: new TextEncoder().encode(script), type: "application/javascript; charset=utf-8" }],
+    ["/assets/app-abc.js", { body: new TextEncoder().encode(script), type: "application/javascript; charset=utf-8", immutable: true }],
   ]);
   const handlerWith = () => {
     const compress = vi.fn(zlibCompressor);

@@ -30,7 +30,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
-import { buildShell, flagRemote } from "../build";
+import { assetCacheControl, buildShell, flagRemote } from "../build";
 import { SNAPSHOT_SCHEMA, type RelayedCommandKind } from "../contracts";
 import { isShellPath, SCOPED_PAGE_PATH } from "../routes";
 import { collect, type Collected } from "./collect";
@@ -251,9 +251,10 @@ const server = Bun.serve({
       return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     const asset = shell.assets.get(pathname);
-    // As `vercel.json`'s headers: the build's artifacts are content-hashed, so
-    // the entry and every chunk loaded on demand (#119) are cached for good.
-    if (asset !== undefined) return new Response(asset.body, { headers: { "content-type": asset.type, "cache-control": "public, max-age=31536000, immutable" } });
+    // As `vercel.json`'s headers: the entry and every chunk loaded on demand
+    // (#119) are content-hashed and cached for good; the manifest and the
+    // icons have fixed names and are revalidated.
+    if (asset !== undefined) return new Response(asset.body, { headers: { "content-type": asset.type, "cache-control": assetCacheControl(asset) } });
     return json({ error: "not found" }, 404);
   },
 });
