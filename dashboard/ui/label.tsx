@@ -2,12 +2,14 @@
  * The small shared pieces of text the panels draw: a label's words (URLs as
  * links, file paths as a short chip that leads with the file name), an issue
  * number as a link to the tracker, and the quiet prose that stands in for an
- * absence.
+ * absence. And `CutText`, a text that a phone cuts short and a tap opens.
  *
- * The last two live here because three panels had grown their own identical
- * copy, and a panel's "no entries" line and its issue links are the two things
- * every panel needs to read the same way.
+ * The links and the quiet prose live here because three panels had grown their
+ * own identical copy, and a panel's "no entries" line and its issue links are
+ * the two things every panel needs to read the same way.
  */
+import { useState } from "react";
+
 import { cn } from "@/lib/utils";
 import { issueHref, issueRef } from "./issue-link";
 import { PanelLink } from "./panel-link";
@@ -54,6 +56,33 @@ export function LabelText({ text, compact = false }: { text: string; compact?: b
         return <span key={index}>{piece.text}</span>;
       })}
     </>
+  );
+}
+
+/**
+ * Text cut short on a phone, where nothing hovers to show a `title`: a tap
+ * opens it, another closes it. `cut` is a `max-md:line-clamp-N`, so wider
+ * screens draw what `className` says and a click there changes nothing.
+ */
+export function CutText({
+  cut,
+  title,
+  className,
+  children,
+  ...rest
+}: {
+  cut: `max-md:line-clamp-${number}`;
+  /** A hook for the phone suite, which measures the titles of a row. */
+  "data-row-title"?: string;
+  title?: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span {...rest} className={cn(className, !open && cut)} title={title} onClick={() => setOpen((was) => !was)}>
+      {children}
+    </span>
   );
 }
 

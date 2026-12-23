@@ -42,6 +42,9 @@ import { FilterChips, Pager, SearchBox } from "./pager";
 import { useTimeFormat } from "./use-reads";
 import { Tip } from "./tip";
 
+/** A phone has no hover to finish a cut text with, so there it wraps. */
+const WHOLE_ON_PHONE = "max-md:break-words max-md:whitespace-normal";
+
 const TONE_TEXT = {
   good: "text-status-good",
   bad: "text-status-bad",
@@ -89,7 +92,7 @@ function Strip({ tiles }: { tiles: CiStripTile[] }) {
             </Tip>
             {tile.unit !== null && <span className="text-xs text-muted-foreground">{tile.unit}</span>}
           </p>
-          <p className="mt-1 truncate text-xs text-muted-foreground" title={tile.detail}>
+          <p className={cn("mt-1 truncate text-xs text-muted-foreground", WHOLE_ON_PHONE)} title={tile.detail}>
             {tile.detail}
           </p>
         </div>
@@ -183,14 +186,14 @@ function Cases({ cases, repoUrl }: { cases: CiCaseView[]; repoUrl: string | null
               <TableRow key={entry.key}>
                 <TableCell
                   className={cn(
-                    "max-w-[24rem]",
+                    "max-w-[24rem] max-md:min-w-48",
                     caseTone(entry) === "bad" && "shadow-[inset_2px_0_0_var(--status-bad)]",
                   )}
                   title={entry.subject}
                 >
-                  <p className="truncate text-sm font-medium">{test.name}</p>
+                  <p className={cn("truncate text-sm font-medium", WHOLE_ON_PHONE)}>{test.name}</p>
                   {test.path !== null && (
-                    <p className="truncate font-mono text-xs text-muted-foreground">{test.path}</p>
+                    <p className={cn("truncate font-mono text-xs text-muted-foreground", WHOLE_ON_PHONE)}>{test.path}</p>
                   )}
                 </TableCell>
                 <TableCell>
@@ -258,7 +261,7 @@ function Parked({ entry, repoUrl }: { entry: CiParkedView; repoUrl: string | nul
       </span>
       <span className="text-muted-foreground">{stateWord(entry.state)}</span>
       {entry.rule !== null && (
-        <span className="max-w-[20rem] truncate font-mono text-xs" title={entry.rule}>
+        <span className={cn("max-w-[20rem] truncate font-mono text-xs", WHOLE_ON_PHONE)} title={entry.rule}>
           {subjectOf(entry.rule)}
         </span>
       )}
@@ -450,7 +453,7 @@ function Unparks({ entry }: { entry: CiParkedView }) {
       {entry.unparks.map((unpark, index) => (
         <li key={`${unpark.at}-${index}`} className="flex flex-wrap items-baseline gap-x-2">
           <When at={unpark.at} />
-          <span className="max-w-[20rem] truncate font-mono" title={unpark.diagnosis}>
+          <span className={cn("max-w-[20rem] truncate font-mono", WHOLE_ON_PHONE)} title={unpark.diagnosis}>
             {subjectOf(unpark.diagnosis)}
           </span>
         </li>
@@ -507,7 +510,7 @@ export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: R
           parked: health.parked.length,
         });
   return (
-    <div className="space-y-4">
+    <div data-thumb-links className="space-y-4">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="text-sm font-semibold">CI health</h2>
         {/* Every other project-scoped panel dates its picture; this is the one
@@ -710,7 +713,7 @@ export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: R
             <li key={row.loop} className="flex flex-wrap items-baseline gap-x-3 text-sm">
               <span className="font-mono text-xs text-muted-foreground">{row.loop}</span>
               <Tip content={row.case?.key}>
-                <span className={cn("truncate", row.case === null && "text-muted-foreground")}>
+                <span className={cn("truncate", WHOLE_ON_PHONE, row.case === null && "text-muted-foreground")}>
                   {caseWord(row.case, health !== null)}
                 </span>
               </Tip>
