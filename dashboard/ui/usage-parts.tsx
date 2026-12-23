@@ -73,8 +73,8 @@ export function Tile({ label, value, hint }: { label: string; value: string; hin
   return (
     <div className="min-w-0 rounded-lg border px-4 py-3">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 truncate text-xl font-semibold tracking-tight tabular-nums">{value}</div>
-      {hint && <div className="mt-0.5 truncate text-xs text-muted-foreground">{hint}</div>}
+      <div className="mt-1 text-xl font-semibold tracking-tight break-words tabular-nums md:truncate">{value}</div>
+      {hint && <div className="mt-0.5 text-xs break-words text-muted-foreground md:truncate">{hint}</div>}
     </div>
   );
 }

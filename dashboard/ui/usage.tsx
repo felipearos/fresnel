@@ -214,7 +214,7 @@ function LimitRowItem({ row, nowMs }: { row: LimitRow; nowMs: number }) {
             {row.state.text}
           </span>
         </div>
-        <p className="truncate pl-6 text-xs text-muted-foreground">
+        <p className="pl-6 text-xs text-muted-foreground md:truncate">
           <LimitSource row={row} nowMs={nowMs} />
         </p>
         {row.note !== null && (
@@ -268,7 +268,7 @@ function LimitsCard({ report, nowMs }: { report: ProjectUsageReport; nowMs: numb
           )}
         </CardTitle>
         {account !== undefined && (
-          <CardDescription className="truncate text-xs" title={account.projects.join(", ")}>
+          <CardDescription className="text-xs md:truncate" title={account.projects.join(", ")}>
             Claude's reading is the newest across {account.projects.length} project{account.projects.length === 1 ? "" : "s"}:{" "}
             {account.projects.join(", ") || "none"}
           </CardDescription>

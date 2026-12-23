@@ -161,7 +161,7 @@ export function Ownership({
             </TableHeader>
             <TableBody>
               {ownership.issues.map((entry) => (
-                <TableRow key={entry.issue} className={cn(entry.status === "contested" && "bg-status-bad/[0.04]")}>
+                <TableRow key={entry.issue} data-contested={entry.status === "contested" || undefined} className={cn(entry.status === "contested" && "bg-status-bad/[0.04]")}>
                   <TableCell className="font-mono text-xs">
                     <IssueLink repoUrl={repoUrl} issue={entry.issue} />
                   </TableCell>
@@ -173,7 +173,7 @@ export function Ownership({
                     {entry.claims.map((claim) => `${claim.loop} (${claim.status})`).join(", ") || "—"}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">{entry.working.join(", ") || "—"}</TableCell>
-                  <TableCell className="max-w-0 truncate" title={entry.title ?? undefined}>
+                  <TableCell className="max-md:min-w-64 max-md:whitespace-normal md:max-w-0 md:truncate" title={entry.title ?? undefined}>
                     {entry.title ?? <span className="text-muted-foreground">title unknown</span>}
                   </TableCell>
                 </TableRow>
