@@ -336,6 +336,42 @@ describe("blocked — the stuck path", () => {
   });
 });
 
+describe("blocked — finishing a swap that lost the claim (#940)", () => {
+  const said = [{ body: `blocked: waited 6h\n\n${marker("blocked", LOOP, HEAD)}`, viewerDidAuthor: true }];
+  const blocked = (pr: CaseView, over: Partial<CaseDeps> = {}) => {
+    const gh = fake(pr);
+    return run({ ...gh.deps, ...over }, PROJECT, { verb: "blocked", pr: 2197, loop: LOOP, comment: "blocked: waited 6h" }).then((verdict) => ({ verdict, gh }));
+  };
+
+  it("adds the label an earlier run lost, without a second comment", async () => {
+    const { verdict, gh } = await blocked(view({ labels: [], comments: said }));
+    expect(verdict.exit).toBe(0);
+    expect(gh.writes()).toEqual([["pr", "edit", "2197", "--repo", PROJECT.repo, "--add-label", `${LOOP}-blocked`]]);
+  });
+
+  it.each([
+    ["no marker", { labels: [], comments: [] }],
+    ["another head's marker", { labels: [], comments: said, headRefOid: "b".repeat(40) }],
+    ["a marker another login pasted", { labels: [], comments: [{ ...said[0]!, viewerDidAuthor: false }] }],
+    ["a medic on it since", { labels: [{ name: `${LOOP}-done` }], comments: said }],
+    ["a wait written since", { labels: [{ name: "waits-on-pr" }], comments: said }],
+  ] as [string, Partial<CaseView>][])("is refused with %s", async (_why, over) => {
+    const { verdict, gh } = await blocked(view(over));
+    expect(verdict.exit).toBe(REFUSED_EXIT);
+    expect(gh.writes()).toEqual([]);
+  });
+
+  it("says it is accepted before the first write, and never when refused", async () => {
+    let before: number | null = null;
+    const gh = fake(view());
+    await run({ ...gh.deps, accepted: () => void (before = gh.writes().length) }, PROJECT, { verb: "blocked", pr: 2197, loop: LOOP, comment: "blocked: x" });
+    expect(before).toBe(0);
+    let asked = false;
+    await blocked(view({ isDraft: true }), { accepted: () => void (asked = true) });
+    expect(asked).toBe(false);
+  });
+});
+
 describe("handoff — the doctor's red", () => {
   it("comments which case it is and drops -wip, labelling nothing", async () => {
     const gh = fake(view({ statusCheckRollup: RED }));

@@ -954,7 +954,11 @@ the operator has the branch, or a red round journalled for the next iteration.
 `<ralph>RETRY_LATER</ralph>` — blocked only on something outside the repository
 that time will clear (GitHub throttled, CI or the provider down), or on
 anything else that is not one open pull request `case.ts wait` accepts (§2.4);
-the claim stays.
+the claim stays, and the supervisor waits with no model turn. Name what you wait
+on in `.ralph/logs/retry-blocker.json` as `{"key": "…", "summary": "…",
+"clearedBy": "#<n>" or null}`: when the wait outlasts its budget, the supervisor
+puts the pull request down as `$RALPH_LOOP_NAME-blocked` with that `summary` in
+the comment, and gives you the next one.
 `<ralph>NEEDS_TRIAGE</ralph>` — a fault in this loop's own environment or
 configuration a human must clear.
 `<ralph>ALL_BLOCKED</ralph>` — only when the pull request the gate handed you

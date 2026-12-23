@@ -3032,6 +3032,49 @@ park_blocked_pr() {
   return 0
 }
 
+# A pr-medic's backoff budget is spent (#940). That ends the case, not the loop:
+# `pr-medic/put-down.ts` gives the pull request up for a person and the gate is
+# asked for the next one. Nothing restarts a loop that stopped blocked, and a
+# project's other red pull requests wait on this one. Status 0 is "go on to the
+# gate"; anything else is the halt every other role makes.
+#
+# When GitHub does not answer, the spent backoff stays and the loop goes on to
+# the gate once. The next spent wait tries again, and a second failure in a row
+# halts. PUT_DOWN_TRIED keeps a gate hand-back that started no iteration, such
+# as an operator command, from being that second try.
+PUT_DOWN_FAILURES=0
+PUT_DOWN_TRIED=0
+put_down_medic_case() {
+  [ "$RALPH_LOOP_ROLE" = pr-medic ] || return 1
+  local put_down_status
+  (
+    export_gate_secrets
+    exec timeout --kill-after=5s 420s bun "${RALPH_HOME}/pr-medic/put-down.ts"
+  ) 2>&1 | tee -a "$SUPERVISOR_LOG"
+  put_down_status="${PIPESTATUS[0]}"
+  case "$put_down_status" in
+    0)
+      PUT_DOWN_FAILURES=0
+      # `other` drops the backoff and leaves the shared blocker. The file has
+      # to go whatever the settle did: spent, it would end the next wait at once.
+      bun "${RALPH_HOME}/loop/backoff.ts" settle --sigil other 2>/dev/null | tee -a "$SUPERVISOR_LOG"
+      rm -f .ralph/logs/backoff.json
+      say "${LOOP_DISPLAY}: the backoff budget is spent; its pull request is put down and the loop goes on."
+      record --event backoff-put-down --stage gate --detail "the backoff budget is spent; its pull request is put down"
+      return 0
+      ;;
+    # 124 and 137 are `timeout`'s own: it hung on something, most likely `gh`.
+    75 | 124 | 137)
+      PUT_DOWN_FAILURES=$((PUT_DOWN_FAILURES + 1))
+      [ "$PUT_DOWN_FAILURES" -lt 2 ] || return 1
+      PUT_DOWN_TRIED=1
+      say "${LOOP_DISPLAY}: the backoff budget is spent, but its pull request could not be put down (status ${put_down_status}); going on to the gate, and trying once more at the next spent wait."
+      return 0
+      ;;
+  esac
+  return 1
+}
+
 # --- A gate that never reached a verdict ------------------------------------
 # The gate's exits are verdicts: 0 is work (or a control command, or an orphaned
 # supervisor), 1 is `--once`'s "nothing to do", and anything else means the gate
@@ -3460,14 +3503,16 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   # loop stopped blocked. The file stays, so the next real ask still waits.
   GATE_SKIP_BACKOFF_NOW="${GATE_SKIP_BACKOFF:-0}"
   GATE_SKIP_BACKOFF=0
-  if [ -f .ralph/logs/backoff.json ] && [ "$GATE_SKIP_BACKOFF_NOW" != 1 ]; then
+  # Nor after a put-down GitHub did not answer, until an iteration has run.
+  if [ -f .ralph/logs/backoff.json ] && [ "$GATE_SKIP_BACKOFF_NOW" != 1 ] && [ "$PUT_DOWN_TRIED" != 1 ]; then
     record --event backoff-wait --stage gate --detail "backing off a target the last iteration did not move"
     bun "${RALPH_HOME}/loop/backoff.ts" wait 2>&1 | tee -a "$SUPERVISOR_LOG"
     BACKOFF_STATUS="${PIPESTATUS[0]}"
     # 4: an operator command is waiting. Back to the checkpoint; the backoff
     # file is still there, so the wait resumes if the command was not a stop.
+    [ "$BACKOFF_STATUS" -eq 3 ] || PUT_DOWN_FAILURES=0
     [ "$BACKOFF_STATUS" -eq 4 ] && continue
-    if [ "$BACKOFF_STATUS" -eq 3 ]; then
+    if [ "$BACKOFF_STATUS" -eq 3 ] && ! put_down_medic_case; then
       say "${LOOP_DISPLAY}: the backoff budget is spent and the blocker is still there; needs human triage."
       # A spent SHARED episode (#431) leaves its own record: the one loop that
       # claimed the escalation names every waiter, the others record
@@ -4085,6 +4130,10 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
     i=$((i - 1))
     continue
   fi
+
+  # An iteration ran, so the next spent wait may try the put-down again. Past
+  # the usage limit above, which ran none.
+  PUT_DOWN_TRIED=0
 
   # How this iteration ended, for the backoff: RETRY_LATER, a DONE (a strike
   # only if it left its shepherd PR untouched), or anything else, which resets
