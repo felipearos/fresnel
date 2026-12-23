@@ -5,6 +5,14 @@ split.
 
 ## Open: fix these
 
+### Sentinel test hooks that build a git repository time out on a busy host (2026-12-23)
+<!-- learning: sentinel-git-fixture-hooks-time-out -->
+- **Seen:** build 7971 (PR #6001, 2026-12-23), job `sentinel`: "Hook timed out in 10000ms" at `scripts/ledger-ahead-owners.test.ts:71` (`beforeEach`) and `scripts/buildkite-superseded-main.test.ts:30` (`beforeAll`, so its 9 tests were skipped), next to the confirmed flake #6004. The other 939 tests passed and the PR touches none of the three files. Load average was 69 to 95 on 16 cores shortly after.
+- **Workaround:** treat it as a flake when the PR does not touch the file: one re-run, then `RETRY_LATER`. `ci-log.ts` does not list a file whose `beforeAll` timed out, only the count under `Test Files`; when that count is higher than the files listed, save the log with `--full .ralph/logs` and grep `Failed Suites`.
+- **Fix:** https://github.com/felipearos/loggd/issues/6013
+- **Change:** in `scripts/ledger-ahead-owners.test.ts` and `scripts/buildkite-superseded-main.test.ts`, pass an explicit timeout (30 s) to the hooks that run `git init`, `clone` and `commit`, as #4535 did for tests in four sibling files. Leave the global `hookTimeout` alone.
+- **Verify:** both files pass with `bun run test scripts/ledger-ahead-owners.test.ts scripts/buildkite-superseded-main.test.ts`, and a temporary 11 s delay added inside each of those hooks no longer fails them (it does today).
+
 ### The E2E job dies at stack start because the Supabase storage container is unhealthy (2026-12-23)
 <!-- learning: e2e-supabase-storage-unhealthy -->
 - **Seen:** builds 7958 (rita/5881) and 7960 (PR #5913), 2026-12-23. Every migration applies, then `supabase_storage_loggd: container is not ready: unhealthy` and exit 1, before any Playwright test. The host's load average was 67 to 117 on 16 cores at the end of 7960; load is the likely cause, not proven.
