@@ -1,8 +1,9 @@
 /**
  * The demo's push devices (#871): a phone whose last send arrived, a desktop
  * whose last send failed, a phone nothing was sent to yet and one entry no send
- * can use, so the page has each state to draw. Fixed facts laid out beside the demo's clock, with the
- * visitor's renames and removes (`DemoEdit`) replayed over them at each read.
+ * can use, so the list has each kind of row. Fixed facts laid out beside the
+ * demo's clock, with the visitor's renames and removes (`DemoEdit`) replayed
+ * over them at each read.
  *
  * Registering is refused: it would subscribe the visitor's own browser for a
  * machine that does not exist. A test answers what a send would say and is

@@ -5,11 +5,11 @@ import { answerWorker } from "./open-address";
 
 const ORIGIN = "https://dashboard.example.test";
 
-function page(unsaved = false) {
+function page(movable = true) {
   const go = vi.fn<(address: string) => void>();
   const reply = vi.fn<(answer: unknown) => void>();
   const hear = (data: unknown): void =>
-    answerWorker({ data, ports: [{ postMessage: reply } as unknown as MessagePort] }, { origin: ORIGIN, hasUnsavedText: () => unsaved, go });
+    answerWorker({ data, ports: [{ postMessage: reply } as unknown as MessagePort] }, { origin: ORIGIN, movable: () => movable, go });
   return { go, reply, hear };
 }
 
@@ -18,7 +18,7 @@ describe("a message of the service worker", () => {
     const clean = page();
     clean.hear({ type: "can-move" });
     expect(clean.reply.mock.calls).toEqual([[true]]);
-    const drafting = page(true);
+    const drafting = page(false);
     drafting.hear({ type: "can-move" });
     expect(drafting.reply.mock.calls).toEqual([[false]]);
   });

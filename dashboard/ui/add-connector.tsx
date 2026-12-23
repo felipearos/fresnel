@@ -1183,7 +1183,7 @@ export function AddConnectorDialog({
             {notice !== null && <SaveBanner notice={notice} />}
             <div className="relative">
               <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-              <Input aria-label="Search connectors" className="pl-8" placeholder="Search apps" value={search} onChange={(event) => setSearch(event.target.value)} />
+              <Input type="search" aria-label="Search connectors" className="pl-8 [&::-webkit-search-cancel-button]:hidden" placeholder="Search apps" value={search} onChange={(event) => setSearch(event.target.value)} />
             </div>
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by Slot">
               {chips.map((chip) => (

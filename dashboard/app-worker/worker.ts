@@ -108,7 +108,9 @@ worker.addEventListener("push", (event) => {
   const alert = alertOf(event.data);
   if (alert === null) return event.waitUntil(showUnreadable());
   const { title, body, tag, navigate } = alert;
-  event.waitUntil(worker.registration.showNotification(title, { body, tag, icon: ICON, data: { navigate } }).catch(showUnreadable));
+  // `renotify`: a second alert with the same tag replaces the first, and would do it without a sound. Not in TypeScript's types.
+  const options: NotificationOptions & { renotify: boolean } = { body, tag, renotify: tag !== "", icon: ICON, data: { navigate } };
+  event.waitUntil(worker.registration.showNotification(title, options).catch(showUnreadable));
 });
 
 /** The address a tap opens: this dashboard's own, or its front page in place of any other. */

@@ -746,6 +746,7 @@ function SearchBox({ value, onChange, placeholder }: { value: string; onChange: 
       <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
       <Input
         ref={ref}
+        type="search"
         aria-label={placeholder}
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -756,7 +757,7 @@ function SearchBox({ value, onChange, placeholder }: { value: string; onChange: 
           }
         }}
         placeholder={placeholder}
-        className="h-8 pr-9 pl-8"
+        className="h-8 pr-9 pl-8 [&::-webkit-search-cancel-button]:hidden"
       />
       <span className="absolute top-1/2 right-1.5 -translate-y-1/2">
         <Kbd>/</Kbd>

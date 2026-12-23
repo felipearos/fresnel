@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Page, type Worker } from "playwright-core";
 
-import type { PushView } from "./contracts";
+import type { ProjectSettingsView, PushView } from "./contracts";
 import { findChromium } from "./e2e-chromium";
 import { bunPath } from "./fixtures";
 import { subprocessSuite } from "../test-support/test-timeouts";
@@ -26,6 +26,8 @@ const PAGE = "/settings/notifications";
 const LOOP = "/p/preview/loops/rafa";
 const ELSEWHERE = "/p/preview/loops/rosa?ticket=7";
 const TURN_ON = "Turn on alerts";
+/** Vitest polls for one second, too short for the relay and the browser on a loaded host. */
+const SOON = { timeout: 15_000 };
 
 let preview: ChildProcess | null = null;
 let origin = "";
@@ -130,7 +132,7 @@ describe.skipIf(CHROMIUM === null)("push alerts", () => {
       const before = await hostDevices();
       await page.getByRole("button", { name: TURN_ON }).click();
       await thisDevice(page).getByText("Alerts are on for this device").waitFor();
-      await expect.poll(async () => (await hostDevices()).length).toBe(before.length + 1);
+      await expect.poll(async () => (await hostDevices()).length, SOON).toBe(before.length + 1);
       const added = (await hostDevices()).find(({ id }) => !before.some((device) => device.id === id))!;
       expect(added).toMatchObject({ name: "Chrome on Linux", origin });
       // The page finds its own row by hashing its own address.
@@ -140,7 +142,7 @@ describe.skipIf(CHROMIUM === null)("push alerts", () => {
       await page.reload();
       await thisDevice(page).getByRole("button", { name: "Turn off" }).click();
       await page.getByRole("button", { name: TURN_ON }).waitFor();
-      await expect.poll(hostDevices).toEqual(before);
+      await expect.poll(hostDevices, SOON).toEqual(before);
       expect(await page.evaluate(() => localStorage.getItem("test-subscription"))).toBeNull();
       await context.close();
     });
@@ -162,6 +164,9 @@ describe.skipIf(CHROMIUM === null)("push alerts", () => {
           await page.goto(`${origin}${PAGE}`);
           await thisDevice(page).getByText(text).waitFor();
           await page.getByRole("button", { name: TURN_ON }).click();
+          await thisDevice(page).getByRole("button", { name: "Turn off" }).waitFor();
+          // A new address: the old one may be dead, which is why the host dropped it.
+          expect(await page.evaluate(() => localStorage.getItem("test-subscription"))).not.toContain("left-over");
           await thisDevice(page).getByRole("button", { name: "Turn off" }).click();
           await page.getByRole("button", { name: TURN_ON }).waitFor();
           await context.close();
@@ -265,7 +270,7 @@ describe.skipIf(CHROMIUM === null)("push alerts", () => {
           worker.evaluate(async () =>
             (await (self as unknown as WorkerScope).registration.getNotifications()).map(({ title, body, tag }) => ({ title, body, tag })),
           );
-        await expect.poll(async () => (await shown()).length).toBe(1);
+        await expect.poll(async () => (await shown()).length, SOON).toBe(1);
         return (await shown())[0]!;
       };
       /** Taps the one alert shown; answers what the worker did with the windows, and leaves nothing on screen. */
@@ -323,6 +328,37 @@ describe.skipIf(CHROMIUM === null)("push alerts", () => {
       await push(alert(`${origin}${ELSEWHERE}`));
       expect(await tap()).toEqual({ went: ["focus"], left: 0 });
       await page.waitForURL(`${origin}${ELSEWHERE}`);
+      await context.close();
+    });
+
+    it("counts a draft whose field is no longer on the page, and leaves the intake page where it is", async () => {
+      const { context, page, push, tap, alert } = await installed("/p/preview/intake");
+      await push(alert(`${origin}${ELSEWHERE}`));
+      expect(await tap()).toEqual({ went: [`${origin}${ELSEWHERE}`], left: 0 });
+
+      // The preview's machine has no settings to relay, and the form needs some.
+      const config = { repo: "example-org/preview", owner: "example-org", baseBranch: "main", displayName: "Preview", gates: [], requiredChecks: [], refuseFiles: [], worktreeSetup: [] };
+      const dir = "/home/dev/worktrees";
+      const settings: ProjectSettingsView = {
+        project: "preview",
+        checkout: { path: "/home/dev/preview", addedAt: null },
+        worktreesDir: dir,
+        worktreesDefault: true,
+        defaultWorktreesDir: dir,
+        config,
+        problems: [],
+        worktrees: [],
+        worktreesProblem: null,
+      };
+      expect((await fetch(`${origin}/__remote-preview/snapshot`, { method: "POST", body: JSON.stringify({ key: "settings", value: settings }) })).status).toBe(200);
+      await page.goto(`${origin}/p/preview/settings/general`);
+      await page.getByRole("textbox", { name: "Display name" }).fill("Half a thought");
+      await page.locator('a[href="/p/preview/settings/gates"]').first().click();
+      await page.getByRole("heading", { name: "Gates" }).first().waitFor();
+      expect(await page.getByRole("textbox", { name: "Display name" }).count()).toBe(0);
+      await push(alert(`${origin}${ELSEWHERE}`));
+      expect(await tap()).toEqual({ went: [`${origin}${ELSEWHERE}`], left: 0 });
+      expect(new URL(page.url()).pathname).toBe("/p/preview/settings/gates");
       await context.close();
     });
 

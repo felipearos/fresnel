@@ -2721,7 +2721,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   app behind the preview's sign-in gate, which is off until a hook turns it on:
   `curl -d '{"on":true}' <preview>/__remote-preview/login`. `app-worker.e2e.test.ts`
   drives it too, through the hooks that answer a redirect and change the
-  build id.
+  build id, and so does `push-alerts.e2e.test.ts` (#872), which takes a device
+  through the relay and pushes to its worker.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
   simulated factory that runs entirely in the browser, with no server.
   It is what the loops photograph for a pull request that changes a screen:

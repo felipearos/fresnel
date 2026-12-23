@@ -82,7 +82,7 @@ export function PushSettings() {
   };
   const changed = (request: PushDeviceRequest) => change(request, readAnswer<PushDeviceResult>);
 
-  const turnOn = async (asked: Promise<NotificationPermission>, { publicKey, devices }: PushView): Promise<Line> => {
+  const turnOn = async (asked: Promise<NotificationPermission>, { publicKey }: PushView): Promise<Line> => {
     const permission = await asked;
     const now = readSurface();
     setFacts(now);
@@ -99,7 +99,7 @@ export function PushSettings() {
       action: "register",
       endpoint: made.endpoint,
       keys: made.keys,
-      name: devices.find((device) => device.id === id)?.name ?? defaultName(navigator.userAgent, facts),
+      name: defaultName(navigator.userAgent, facts),
       origin: window.location.origin,
     });
     if (settled?.ok) setRegistered(id);

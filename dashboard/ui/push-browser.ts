@@ -7,7 +7,7 @@
  * never in the browser's own, which may quote them.
  */
 import type { PushRegistration } from "../contracts";
-import { deviceId, isIos, keyBytes, sameKey, type Surface } from "./push-model";
+import { deviceId, isIos, keyBytes, type Surface } from "./push-model";
 
 /** How long the service worker may take to start. */
 const WORKER_WAIT_MS = 10_000;
@@ -79,7 +79,12 @@ function within<T>(work: Promise<T>, ms: number): Promise<T> {
 
 export type Subscribed = ({ ok: true } & Pick<PushRegistration, "endpoint" | "keys">) | { ok: false; why: string };
 
-/** Subscribes this browser with the host's key, once the operator has allowed notifications. */
+/**
+ * Subscribes this browser with the host's key, once the operator has allowed
+ * notifications. Always a new subscription: one already here is one the host
+ * dropped, perhaps because its push service said it is dead, or one made with
+ * another key.
+ */
 export async function subscribe(publicKey: string): Promise<Subscribed> {
   let registration: ServiceWorkerRegistration;
   try {
@@ -93,12 +98,8 @@ export async function subscribe(publicKey: string): Promise<Subscribed> {
     return { ok: false, why: "The part of the dashboard that receives alerts did not start in this browser. Reload the page and try again." };
   }
   try {
-    let subscription = await registration.pushManager.getSubscription();
-    if (subscription !== null && !sameKey(subscription.options.applicationServerKey, publicKey)) {
-      await subscription.unsubscribe();
-      subscription = null;
-    }
-    subscription ??= await within(
+    await (await registration.pushManager.getSubscription())?.unsubscribe();
+    const subscription = await within(
       registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) }),
       SUBSCRIBE_WAIT_MS,
     );

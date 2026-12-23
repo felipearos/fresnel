@@ -3,14 +3,26 @@
  * (#872), so that a tapped alert opens another window instead of moving this
  * one.
  *
- * Read off the fields themselves, not off the forms' drafts: many forms keep
- * their text in state of their own, and a form added later is covered without
- * knowing about this. A field counts while it is on the page and differs from
+ * Two things say so. A form on the shared draft session (`form-draft.ts`)
+ * holds its unsent changes here, since they outlive their fields: a project's
+ * Settings keeps them from one section to the next. The other forms keep their
+ * text in state of their own, so it is read off the fields themselves, and a
+ * form added later is covered without knowing about this. A field counts while it is on the page and differs from
  * what it held when it was first entered. So a field that was saved and is
  * still open counts too: that costs a second window, and the opposite mistake
  * would cost the text. A search box is not a form, and never counts.
  */
 type TextField = HTMLInputElement | HTMLTextAreaElement;
+
+/** One entry per form with unsent changes. */
+const drafts = new Set<symbol>();
+
+/** Counts a form's unsent changes as unsaved text until the function it answers is called. */
+export function holdDraft(): () => void {
+  const draft = Symbol("draft");
+  drafts.add(draft);
+  return () => void drafts.delete(draft);
+}
 
 /** The inputs that hold no text of the operator's. */
 const NOT_TEXT = new Set(["search", "checkbox", "radio", "button", "submit", "reset", "range", "color", "file", "image", "hidden"]);
@@ -26,5 +38,5 @@ export function watchUnsavedText(root: Document): () => boolean {
     for (const field of before.keys()) if (!field.isConnected) before.delete(field);
     if (isTextField(target) && !before.has(target)) before.set(target, target.value);
   });
-  return () => [...before].some(([field, value]) => field.isConnected && field.value !== value);
+  return () => drafts.size > 0 || [...before].some(([field, value]) => field.isConnected && field.value !== value);
 }
