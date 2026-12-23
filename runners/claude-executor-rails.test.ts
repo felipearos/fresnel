@@ -537,7 +537,7 @@ describe("claude orchestrator rails", () => {
   // Both holes were proved by deleting `Bash(doppler:*)` and
   // `Read(~/.doppler/**)` from both files and watching the whole suite stay
   // green. So pin the set itself, the way the stash block above pins its own.
-  it("denies the secrets CLIs, their stores, the 1Password exporter, the tracker credential, the Slack token, the connector store, the secret reader, environment listings and the screenshot account, and nothing else", () => {
+  it("denies the secrets CLIs, their stores, the 1Password exporter, the tracker credential, the Slack token, the connector store, the secret reader, environment listings, the screenshot account and the push devices, and nothing else", () => {
     expect(harness).toEqual([
       "Bash(doppler *)",
       "Bash(doppler:*)",
@@ -602,6 +602,14 @@ describe("claude orchestrator rails", () => {
       // The screenshot test account: only ui-shots.ts reads it.
       "Bash(* ~/.config/ralph/screenshots/*)",
       "Read(~/.config/ralph/screenshots/**)",
+      // The push devices and the host's signing key (#869): only push/ reads them.
+      "Bash(* ~/.config/ralph/push/*)",
+      "Read(~/.config/ralph/push/**)",
+      // They follow XDG_CONFIG_HOME too, and `~/ralph/push/` is the harness's own code.
+      "Bash(* */ralph/push/devices/*)",
+      "Read(//**/ralph/push/devices/**)",
+      "Bash(* */ralph/push/vapid.json*)",
+      "Read(//**/ralph/push/vapid.json)",
     ]);
   });
 
@@ -621,6 +629,10 @@ describe("claude orchestrator rails", () => {
     "bun secrets/read.ts RALPH_SENTINEL_SENTRY_TOKEN",
     "cd /tmp && timeout 60 bun --no-env-file secrets/read.ts RALPH_SENTINEL_SENTRY_TOKEN",
     "cat ~/.config/ralph/screenshots/acme-pwa.env",
+    "cat ~/.config/ralph/push/vapid.json",
+    "cat ~/.config/ralph/push/devices/0123456789abcdef.json",
+    'cat "$XDG_CONFIG_HOME/ralph/push/devices/0123456789abcdef.json"',
+    "cat /srv/cfg/ralph/push/vapid.json",
     "op item get acme --vault Loops --format json --reveal",
     "op read op://Loops/acme/RALPH_TOKEN",
     "bun run typecheck && op whoami",
@@ -655,6 +667,9 @@ describe("claude orchestrator rails", () => {
     'bun "$RALPH_HOME/connectors/connectors.ts" --json',
     "bun x vitest run connectors/store.test.ts",
     "cat ~/ralph/connectors/GLOSSARY.md",
+    // Nor are its push/ sources the devices.
+    "bun ~/ralph/push/push.ts view",
+    "bun x vitest run push/push.test.ts",
     // The 1Password rules name the CLI and the two files, not anything near them.
     "bun x vitest run secrets/onepassword.test.ts",
     "git diff origin/main -- secrets/onepassword.ts",
