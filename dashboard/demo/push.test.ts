@@ -51,13 +51,14 @@ const REGISTER = {
 };
 
 describe("the demo's push devices", () => {
-  it("shows a device that was reached, one that was not and one that cannot be used, dated by the demo's clock", async () => {
+  it("shows a device that was reached, one that was not, a new one and one that cannot be used, dated by the demo's clock", async () => {
     const { view, step } = visit();
     const first = await view();
     expect(first.alerts).toEqual({ on: true, why: null });
     expect(first.devices).toMatchObject([
       { name: "Pixel phone", origin: "https://dashboard.example.test", last: { ok: true, why: null } },
       { name: "Work desktop", origin: "https://dashboard.example.test", last: { ok: false } },
+      { name: "iPhone", origin: "https://dashboard.example.test", last: null },
     ]);
     expect(first.devices[1]!.last!.why).toBeTruthy();
     expect(first.malformed).toHaveLength(1);
@@ -70,7 +71,7 @@ describe("the demo's push devices", () => {
     const { view, act, answers } = visit();
     const refused = await act(REGISTER);
     expect(refused).toMatchObject({ status: 501, body: { error: "NotInDemo", message: expect.stringMatching(/this browser.*the demo has no machine/) } });
-    expect((await view()).devices).toHaveLength(2);
+    expect((await view()).devices).toHaveLength(3);
     await act({ action: "test" });
     // A body the parser refuses must not be quoted back either.
     expect((await act({ ...REGISTER, extra: 1 })).status).toBe(400);
@@ -81,7 +82,7 @@ describe("the demo's push devices", () => {
     const store = memoryStore();
     const { view, act, step } = visit(store);
     const before = await view();
-    const [phone, desktop] = before.devices;
+    const [phone, desktop, fresh] = before.devices;
     step(MINUTE);
     expect(await act({ action: "rename", device: phone!.id, name: " Old phone " })).toEqual({ status: 200, body: { action: "rename", device: phone!.id } });
     expect((await act({ action: "remove", device: desktop!.id })).body).toEqual({
@@ -91,13 +92,13 @@ describe("the demo's push devices", () => {
       alerts: { on: true, why: null },
     });
     const after = await view();
-    expect(after.devices).toMatchObject([{ id: phone!.id, name: "Old phone", updatedAt: new Date(T0 + MINUTE).toISOString() }]);
+    expect(after.devices).toMatchObject([{ id: phone!.id, name: "Old phone", updatedAt: new Date(T0 + MINUTE).toISOString() }, { id: fresh!.id, name: "iPhone" }]);
 
     const reloaded = visit(store);
     reloaded.step(MINUTE);
     expect(await reloaded.view()).toEqual(after);
     await reloaded.reset();
-    expect((await reloaded.view()).devices.map(({ name }) => name)).toEqual(["Pixel phone", "Work desktop"]);
+    expect((await reloaded.view()).devices.map(({ name }) => name)).toEqual(["Pixel phone", "Work desktop", "iPhone"]);
   });
 
   it("removes the entry that cannot be used, and turns the alerts off with the last one", async () => {
@@ -113,7 +114,7 @@ describe("the demo's push devices", () => {
   it("answers a test with one outcome per device, and what it skipped", async () => {
     const { view, act } = visit();
     const { devices, malformed } = await view();
-    const [phone, desktop] = devices;
+    const [phone, desktop, fresh] = devices;
     expect(await act({ action: "test" })).toEqual({
       status: 200,
       body: {
@@ -121,6 +122,7 @@ describe("the demo's push devices", () => {
         sent: [
           { id: phone!.id, name: "Pixel phone", outcome: "delivered", why: null },
           { id: desktop!.id, name: "Work desktop", outcome: "failed", why: desktop!.last!.why },
+          { id: fresh!.id, name: "iPhone", outcome: "delivered", why: null },
         ],
         skipped: malformed,
       },
@@ -142,11 +144,11 @@ describe("the demo's push devices", () => {
     const phone = (await visit().view()).devices[0]!;
     const stored = (edits: unknown[]): DemoStore => memoryStore(JSON.stringify({ seed: 1, origin: T0, commands: [], edits }));
     const damaged = visit(stored([{ kind: "push-rename", at: 0, device: phone.id, name: 7 }, { kind: "push-remove", at: 0 }]));
-    expect((await damaged.view()).devices).toHaveLength(2);
+    expect((await damaged.view()).devices).toHaveLength(3);
     expect((await damaged.view()).devices[0]!.name).toBe("Pixel phone");
 
     const full = visit(stored(Array.from({ length: DEMO_MAX_EDITS }, () => ({ kind: "push-rename", at: 0, device: phone.id, name: "Phone" }))));
     expect(await full.act({ action: "remove", device: phone.id })).toMatchObject({ status: 409, body: { error: "DemoLogFull" } });
-    expect((await full.view()).devices).toHaveLength(2);
+    expect((await full.view()).devices).toHaveLength(3);
   });
 });

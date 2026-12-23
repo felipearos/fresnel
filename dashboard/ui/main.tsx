@@ -5,6 +5,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { isIntakeSurface } from "./api";
 import { initializeIntakeTheme } from "./intake-theme";
 import { NewVersion } from "./new-version";
+import { listenForOpenAddress } from "./open-address";
 import { shellPage } from "./project-model";
 import { router } from "./router";
 import { Toaster } from "./toast";
@@ -20,6 +21,7 @@ if (!root) throw new Error("dashboard shell has no #root");
 // flashes the dashboard's theme first.
 const page = shellPage(window.location.pathname, isIntakeSurface());
 if (page.kind !== "dashboard") initializeIntakeTheme();
+listenForOpenAddress((address) => router.history.push(address));
 createRoot(root).render(
   <StrictMode>
     <RouterProvider router={router} />

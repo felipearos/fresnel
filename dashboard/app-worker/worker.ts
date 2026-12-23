@@ -5,6 +5,9 @@
  * comes from the network or not at all, so old loop state, a login redirect or
  * an old build can never be served in place of the real answer.
  *
+ * It also shows the host's push alerts, and opens the page a tapped one is
+ * about (#872). The page's side of a tap is `ui/open-address.ts`.
+ *
  * A plain script, with no import and no export: the browser runs it as a
  * classic script. `app-install.ts` compiles it into the shell's build.
  */
@@ -66,6 +69,97 @@ worker.addEventListener("fetch", (event) => {
         }),
     ),
   );
+});
+
+/* ------------------------------------------------------------------ alerts */
+
+/** Shown for a push that cannot be read. An iPhone withdraws a subscription whose push shows nothing. */
+const UNREADABLE_ALERT = "Fresnel: something needs you";
+const ICON = "/icon-192.png";
+/**
+ * How long the open windows have to say whether they can be moved. A browser
+ * lets a tap open a window for about a second, so this cannot wait longer: a
+ * window that says nothing (asleep, or from an older build) is left alone.
+ */
+const ANSWER_WAIT_MS = 500;
+
+interface Alert {
+  title: string;
+  body: string;
+  tag: string;
+  navigate: string;
+}
+
+/** The alert in a push (the web push plugin writes it), or null when it holds none. */
+function alertOf(data: PushMessageData | null): Alert | null {
+  try {
+    const notification = (data?.json() as { notification?: Record<string, unknown> } | null | undefined)?.notification;
+    const text = (value: unknown): string => (typeof value === "string" ? value : "");
+    const title = text(notification?.title).trim();
+    return title === "" ? null : { title, body: text(notification?.body), tag: text(notification?.tag), navigate: text(notification?.navigate) };
+  } catch {
+    return null;
+  }
+}
+
+const showUnreadable = (): Promise<void> => worker.registration.showNotification(UNREADABLE_ALERT, { icon: ICON, data: { navigate: "/" } });
+
+worker.addEventListener("push", (event) => {
+  const alert = alertOf(event.data);
+  if (alert === null) return event.waitUntil(showUnreadable());
+  const { title, body, tag, navigate } = alert;
+  // `renotify`: a second alert with the same tag replaces the first, and would do it without a sound. Not in TypeScript's types.
+  const options: NotificationOptions & { renotify: boolean } = { body, tag, renotify: tag !== "", icon: ICON, data: { navigate } };
+  event.waitUntil(worker.registration.showNotification(title, options).catch(showUnreadable));
+});
+
+/** The address a tap opens: this dashboard's own, or its front page in place of any other. */
+function addressOf(notification: Notification): string {
+  const front = `${worker.location.origin}/`;
+  try {
+    const url = new URL((notification.data as { navigate: string }).navigate, front);
+    return url.origin === worker.location.origin ? url.href : front;
+  } catch {
+    return front;
+  }
+}
+
+/** Whether a window can be moved: it answers false while a form in it holds unsaved text. */
+function canMove(client: WindowClient): Promise<boolean> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    const settle = (answer: boolean): void => {
+      clearTimeout(timer);
+      port1.close();
+      resolve(answer);
+    };
+    const timer = setTimeout(() => settle(false), ANSWER_WAIT_MS);
+    port1.onmessage = (event) => settle(event.data === true);
+    client.postMessage({ type: "can-move" }, [port2]);
+  });
+}
+
+async function openAddress(href: string): Promise<void> {
+  // The last used window comes first, and all are asked at once: see ANSWER_WAIT_MS.
+  const windows = await worker.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const movable = await Promise.all(windows.map(canMove));
+  const open = windows.find((_, index) => movable[index]);
+  if (open !== undefined) {
+    try {
+      const focused = await open.focus();
+      // The page goes there by its own router: `navigate()` would load it again.
+      focused.postMessage({ type: "open", href });
+      return;
+    } catch {
+      // Closed since it answered.
+    }
+  }
+  await worker.clients.openWindow(href);
+}
+
+worker.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(openAddress(addressOf(event.notification)));
 });
 
 // A page asks which build the worker is from, on a MessageChannel's port.

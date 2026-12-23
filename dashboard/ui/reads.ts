@@ -128,6 +128,15 @@ export function hostSettingsRead(): ReadTarget<RouteResponse<"GET /api/host-sett
   return slow("/api/host-settings");
 }
 
+/**
+ * The host's push devices (#872): one answer per machine, like its settings
+ * above. Not slow: the hosted store catches up a moment after a change is
+ * answered, too late for the read made right after it.
+ */
+export function pushRead(): ReadTarget<RouteResponse<"GET /api/push">> {
+  return polled("/api/push");
+}
+
 export function projectsHealthRead(selected: string): ReadTarget<RouteResponse<"GET /api/projects/health">> {
   return polled(`/api/projects/health?selected=${encodeURIComponent(selected)}`);
 }

@@ -50,6 +50,7 @@ import type {
   ClaudeAccountsView,
   ProjectsHealthView,
   ProjectsView,
+  PushView,
   ProjectUsageReport,
   SentinelPanelView,
   ReviewerPanelView,
@@ -122,6 +123,7 @@ import {
   projectsHealthRead,
   projectsRead,
   hostSettingsRead,
+  pushRead,
   type ReadTarget,
   sentinelRead,
   reviewerRead,
@@ -495,6 +497,8 @@ export const useProjects = (): Polled<ProjectsView> => usePolled(projectsRead())
  * After a write, call `refresh` so the page sees the new value at once.
  */
 export const useHostSettings = (): Polled<HostSettingsView> => usePolled(hostSettingsRead());
+/** The host's push devices (#872); published, so the remote page reads them too. */
+export const usePush = (): Polled<PushView> => usePolled(pushRead());
 
 /**
  * The EFFECTIVE time zone every timestamp on the page is formatted in (#134):

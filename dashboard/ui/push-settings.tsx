@@ -1,0 +1,374 @@
+/**
+ * The Factory's Notifications page (#872): push alerts on and off for the
+ * browser in hand, and every device the host sends them to.
+ *
+ * The devices belong to the host, so the page needs no project. Nothing here
+ * asks for permission or subscribes but a tap on "Turn on alerts".
+ */
+import { useEffect, useState, type ReactNode } from "react";
+import { MonitorSmartphone, Pencil, Send, Smartphone } from "lucide-react";
+
+import type { PushDeviceRequest, PushDeviceResult, PushDeviceView, PushView } from "../contracts";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import { Confirming } from "./agents";
+import { AnswerLine, useCommand } from "./command";
+import { plainNotice, type CommandError } from "./command-model";
+import { readAnswer, settleWrite } from "./form-draft-session";
+import { FormSection } from "./form-section";
+import { SkeletonLines, SkeletonRows } from "./loading";
+import { askPermission, currentSubscription, readSurface, subscribe, unsubscribe, type CurrentSubscription } from "./push-browser";
+import { alertsWarning, cannotTurnOn, defaultName, deviceId, deviceState, outcomeText, REPAIR_TEXT, sameKey, STORE_OUTDATED, storeOutdated, type Blocked } from "./push-model";
+import { TONE_TEXT } from "./shell-parts";
+import { DisabledTip } from "./tip";
+import { usePush, useTimeFormat } from "./use-reads";
+
+const PATH = "/api/push/devices";
+/** The host's own limit (`push/store.ts`). */
+const MAX_NAME = 60;
+
+type Line = { ok: boolean; text: string } | null;
+type TestResult = Extract<PushDeviceResult, { action: "test" }>;
+
+const readTest = (value: unknown): TestResult | null => {
+  const answer = readAnswer<TestResult>(value);
+  return Array.isArray(answer?.sent) && Array.isArray(answer.skipped) ? answer : null;
+};
+
+function refusalText(error: CommandError): string {
+  if (error.kind !== STORE_OUTDATED) return plainNotice(error);
+  const { why, fix } = storeOutdated();
+  return `${why} ${fix}`;
+}
+
+export function PushSettings() {
+  const { read, refresh } = usePush();
+  const command = useCommand(PATH);
+  const [facts, setFacts] = useState(readSurface);
+  /** Undefined until the browser has been asked. */
+  const [subscription, setSubscription] = useState<CurrentSubscription | null | undefined>(undefined);
+  const [registered, setRegistered] = useState<string | null>(null);
+  const [outdated, setOutdated] = useState(false);
+  /** What is running ("on", "off", "test", or a device's id); one thing at a time, since each changes the same list. */
+  const [busy, setBusy] = useState<string | null>(null);
+  /** The last answer, and the place it is drawn: "here", "list", or a device's id. */
+  const [said, setSaid] = useState<{ where: string; line: Line } | null>(null);
+  const [tested, setTested] = useState<TestResult | null>(null);
+  // A failed poll after a good one keeps the last answer.
+  const view: PushView | null = read.state === "loading" ? null : read.data;
+
+  const lookUp = async () => setSubscription(await currentSubscription());
+  useEffect(() => void lookUp(), []);
+
+  // The read has caught up with the registration, so from here the read decides.
+  if (registered !== null && view?.devices.some(({ id }) => id === registered)) setRegistered(null);
+
+  const run = async (what: string, where: string, work: () => Promise<Line>) => {
+    setBusy(what);
+    setSaid(null);
+    try {
+      setSaid({ where, line: await work() });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const change = async <T,>(request: PushDeviceRequest, answer: (value: unknown) => T | null) => {
+    const settled = settleWrite(await command.send(request), answer, refresh);
+    if (settled !== null && !settled.ok && settled.error.kind === STORE_OUTDATED) setOutdated(true);
+    return settled;
+  };
+  const changed = (request: PushDeviceRequest) => change(request, readAnswer<PushDeviceResult>);
+
+  const turnOn = async (asked: Promise<NotificationPermission>, { publicKey }: PushView): Promise<Line> => {
+    const permission = await asked;
+    const now = readSurface();
+    setFacts(now);
+    // Either is told in place of the button.
+    if (now.permission === "denied" || publicKey === null) return null;
+    if (permission !== "granted") return { ok: false, text: "The browser's question was closed without an answer, so alerts stay off. Turn them on again to be asked again." };
+    const made = await subscribe(publicKey);
+    if (!made.ok) {
+      await lookUp();
+      return { ok: false, text: made.why };
+    }
+    const id = await deviceId(made.endpoint);
+    const settled = await changed({
+      action: "register",
+      endpoint: made.endpoint,
+      keys: made.keys,
+      name: defaultName(navigator.userAgent, facts),
+      origin: window.location.origin,
+    });
+    if (settled?.ok) setRegistered(id);
+    await lookUp();
+    if (settled === null) return null;
+    if (settled.ok) return { ok: true, text: "Send a test below to see one arrive." };
+    // An outdated store is told in place of the button.
+    return settled.error.kind === STORE_OUTDATED ? null : { ok: false, text: refusalText(settled.error) };
+  };
+
+  const turnOff = async (id: string): Promise<Line> => {
+    // The browser first, so alerts stop here even when the host cannot be reached.
+    const stopped = await unsubscribe();
+    const settled = await changed({ action: "remove", device: id });
+    setRegistered(null);
+    await lookUp();
+    if (settled === null) return null;
+    if (settled.ok) return { ok: true, text: "Alerts are off for this device." };
+    const why = refusalText(settled.error);
+    return { ok: false, text: stopped ? `Alerts are off here, but the host still lists this device: ${why}` : `Alerts could not be turned off: ${why}` };
+  };
+
+  /** Whether it was renamed, so a refusal leaves what was typed. */
+  const rename = async (id: string, name: string): Promise<boolean> => {
+    let renamed = false;
+    await run(id, id, async () => {
+      const settled = await changed({ action: "rename", device: id, name });
+      renamed = settled?.ok === true;
+      return settled && (settled.ok ? { ok: true, text: `Renamed to ${name}.` } : { ok: false, text: refusalText(settled.error) });
+    });
+    return renamed;
+  };
+
+  const remove = (id: string, name: string) => {
+    if (id === subscription?.id) return run("off", "list", () => turnOff(id));
+    return run(id, "list", async () => {
+      const settled = await changed({ action: "remove", device: id });
+      return settled && (settled.ok ? { ok: true, text: `Removed ${name}.` } : { ok: false, text: refusalText(settled.error) });
+    });
+  };
+
+  const sendTest = () =>
+    run("test", "list", async () => {
+      setTested(null);
+      const settled = await change({ action: "test" }, readTest);
+      if (settled?.ok) setTested(settled.answer);
+      return settled === null || settled.ok ? null : { ok: false, text: refusalText(settled.error) };
+    });
+
+  const answerAt = (where: string): ReactNode =>
+    said?.where === where && said.line !== null ? (
+      <AnswerLine className={cn("text-xs break-words", said.line.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>{said.line.text}</AnswerLine>
+    ) : null;
+  const unread = read.state === "error" && view === null ? <p className={cn("text-xs", TONE_TEXT.bad)}>{read.message}</p> : null;
+
+  const here = (): ReactNode => {
+    if (unread !== null) return unread;
+    if (view === null || subscription === undefined) return <SkeletonLines count={2} />;
+    const { publicKey } = view;
+    const state = deviceState({
+      subscription: subscription && { id: subscription.id, sameKey: publicKey !== null && sameKey(subscription.serverKey, publicKey) },
+      view,
+      registered,
+    });
+    const blocked = cannotTurnOn(facts, view);
+    if (blocked !== null) return <BlockedText blocked={blocked} />;
+    if (state.kind === "on") {
+      return (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm font-medium">Alerts are on for this device</p>
+          {/* Not locked with the command: turning off works in the browser alone. */}
+          <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void run("off", "here", () => turnOff(state.id))}>
+            {busy === "off" ? "Turning off…" : "Turn off"}
+          </Button>
+        </div>
+      );
+    }
+    if (outdated) return <BlockedText blocked={storeOutdated()} />;
+    const disabled = busy !== null || command.disabled;
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-muted-foreground">
+          {state.repair === null ? "Alerts are off for this device. Your browser will ask whether to allow them." : REPAIR_TEXT[state.repair]}
+        </p>
+        <DisabledTip why={command.why} disabled={disabled}>
+          <Button
+            size="sm"
+            disabled={disabled}
+            onClick={() => {
+              // First, before any state or await: see `askPermission`.
+              const asked = askPermission();
+              void run("on", "here", () => turnOn(asked, view));
+            }}
+          >
+            {busy === "on" ? "Turning on…" : "Turn on alerts"}
+          </Button>
+        </DisabledTip>
+      </div>
+    );
+  };
+
+  const list = (): ReactNode => {
+    if (unread !== null) return unread;
+    if (view === null) return <SkeletonRows count={2} />;
+    const warning = alertsWarning(view);
+    const none = view.devices.length === 0;
+    const testLocked = none || busy !== null || command.disabled;
+    const row = { busy: busy !== null, disabled: command.disabled, why: command.why };
+    return (
+      <div className="space-y-4">
+        {warning !== null && <p className={cn("text-xs break-words", TONE_TEXT.warn)}>{warning}</p>}
+        {none && view.malformed.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No device gets alerts yet. Open this page on a phone or desktop and turn them on there.</p>
+        ) : (
+          <ul className="divide-y">
+            {view.devices.map((device) => (
+              <DeviceRow
+                key={device.id}
+                {...row}
+                device={device}
+                own={device.id === subscription?.id}
+                onRename={(name) => rename(device.id, name)}
+                onRemove={() => void remove(device.id, device.name)}
+                answer={answerAt(device.id)}
+              />
+            ))}
+            {view.malformed.map(({ id, why }) => (
+              <li key={id} className="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                <div className="min-w-0 flex-1 basis-48">
+                  <p className="text-sm font-medium">A device that cannot be used</p>
+                  <p className="text-xs break-words text-muted-foreground">{why}</p>
+                </div>
+                <Confirming label="Remove" confirm="Remove it" busy={row.busy} unavailable={row.disabled} why={row.why} onConfirm={() => void remove(id, "the device that could not be used")} />
+              </li>
+            ))}
+          </ul>
+        )}
+        <DisabledTip why={command.why ?? (none ? "No device to send to yet" : null)} disabled={testLocked}>
+          <Button size="sm" variant="outline" disabled={testLocked} onClick={() => void sendTest()}>
+            <Send className="size-3.5" />
+            {busy === "test" ? "Sending…" : "Send test"}
+          </Button>
+        </DisabledTip>
+        {answerAt("list")}
+        {tested !== null && (
+          <AnswerLine answer={tested} className="text-xs break-words">
+            <ul className="space-y-1">
+              {tested.sent.map((outcome) => (
+                <li key={outcome.id}>
+                  <span className="font-medium">{outcome.name}</span>{" "}
+                  <span className={outcome.outcome === "delivered" ? "text-muted-foreground" : TONE_TEXT.bad}>{outcomeText(outcome)}</span>
+                </li>
+              ))}
+              {tested.skipped.map(({ id, why }) => (
+                <li key={id}>
+                  <span className="font-medium">A device that cannot be used</span> <span className={TONE_TEXT.warn}>Skipped: {why}</span>
+                </li>
+              ))}
+            </ul>
+          </AnswerLine>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <section className="space-y-8" aria-label="Notifications">
+      <FormSection title="This device" blurb="Alerts on the browser or app you are using now, even while the dashboard is closed." icon={Smartphone}>
+        <div className="space-y-3">
+          {here()}
+          {answerAt("here")}
+        </div>
+      </FormSection>
+      <FormSection title="All devices" blurb="Every phone and desktop this host sends its alerts to." icon={MonitorSmartphone}>
+        {list()}
+      </FormSection>
+    </section>
+  );
+}
+
+function BlockedText({ blocked }: { blocked: Blocked }) {
+  return (
+    // A status, since it can take the button's place under the operator's finger.
+    <div role="status" className="space-y-1 text-sm break-words">
+      <p className="font-medium">{blocked.why}</p>
+      <p className="text-muted-foreground">{blocked.fix}</p>
+    </div>
+  );
+}
+
+function DeviceRow({
+  device,
+  own,
+  busy,
+  disabled,
+  why,
+  onRename,
+  onRemove,
+  answer,
+}: {
+  device: PushDeviceView;
+  /** This is the browser the page is open in. */
+  own: boolean;
+  busy: boolean;
+  disabled: boolean;
+  why: string | null;
+  onRename: (name: string) => Promise<boolean>;
+  onRemove: () => void;
+  answer: ReactNode;
+}) {
+  const tf = useTimeFormat();
+  /** The name being typed; null while the row is not being renamed. */
+  const [typed, setTyped] = useState<string | null>(null);
+  const name = typed?.trim() ?? "";
+  const canSave = name !== "" && !busy && !disabled;
+  const { last } = device;
+  return (
+    <li className="space-y-2 py-3 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-48 space-y-0.5 text-xs text-muted-foreground">
+          <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
+            <span className="min-w-0 break-words">{device.name}</span>
+            {own && <Badge variant="outline">This device</Badge>}
+          </p>
+          <p className="break-all">Registered from {device.origin}</p>
+          <p>{last === null ? "Nothing sent yet" : `Last sent ${tf.stamp(last.at)}`}</p>
+          {last !== null && !last.ok && <p className={cn("break-words", TONE_TEXT.bad)}>Last failure: {last.why ?? "no reason given"}</p>}
+        </div>
+        {typed === null && (
+          <div className="flex flex-wrap items-center gap-2">
+            <DisabledTip why={why} disabled={busy || disabled}>
+              <Button size="sm" variant="outline" disabled={busy || disabled} onClick={() => setTyped(device.name)}>
+                <Pencil className="size-3.5" />
+                Rename
+              </Button>
+            </DisabledTip>
+            {/* This browser's own row can always go: it stops the alerts in the browser first. */}
+            <Confirming label="Remove" confirm={own ? "Turn off and remove" : "Remove it"} busy={busy} unavailable={disabled && !own} why={why} onConfirm={onRemove} />
+          </div>
+        )}
+      </div>
+      {typed !== null && (
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canSave) void onRename(name).then((renamed) => renamed && setTyped(null));
+          }}
+        >
+          <Input
+            className="h-8 w-64 max-w-full max-md:h-8 max-md:text-base"
+            aria-label={`New name for ${device.name}`}
+            value={typed}
+            maxLength={MAX_NAME}
+            autoFocus
+            disabled={busy}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+          <DisabledTip why={why} disabled={!canSave}>
+            <Button type="submit" size="sm" disabled={!canSave}>
+              Save
+            </Button>
+          </DisabledTip>
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setTyped(null)}>
+            Cancel
+          </Button>
+        </form>
+      )}
+      {answer}
+    </li>
+  );
+}

@@ -22,6 +22,7 @@ import {
   projectsHealthRead,
   projectsRead,
   promptsRead,
+  pushRead,
   sentinelRead,
   reviewerRead,
   settingsRead,
@@ -48,6 +49,8 @@ const BODY: [Screen, string[], string[]?][] = [
   [{ page: "labels" }, ["/api/p/acme-widgets/labels"], []],
   // Top level, not under the project, and local only like labels.
   [{ page: "host-settings", section: "automations" }, ["/api/automations"], []],
+  // The host's devices: top level too, and published to the remote page.
+  [{ page: "host-settings", section: "notifications" }, ["/api/push"]],
   // Nor the Connectors.
   [{ page: "settings", section: "connectors" }, ["/api/p/acme-widgets/connectors"], []],
   // The full lists the overview leaves out (#67).
@@ -109,6 +112,7 @@ describe("pageReads", () => {
         notificationsRead(P, FIRST_ALERT_PAGE),
         labelsRead(P),
         automationsRead(false),
+        pushRead(),
         connectorsRead(P),
         intakeRead(P),
       ].map((target) => target?.url),
