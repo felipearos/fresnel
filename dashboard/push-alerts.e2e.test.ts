@@ -215,6 +215,43 @@ describe.skipIf(CHROMIUM === null)("push alerts", () => {
       );
     });
 
+    it("are chosen by kind and by project for a device that is not this one, and one part at a time", async () => {
+      const context = await profile();
+      const page = await context.newPage();
+      await page.goto(`${origin}${PAGE}`);
+      const { id, choices } = (await hostDevices()).find(({ name }) => name === "Work desktop")!;
+      expect(choices).toEqual({ kinds: {}, projects: null });
+      const chosen = async () => (await hostDevices()).find((device) => device.id === id)!.choices!;
+      const row = page.getByRole("listitem").filter({ hasText: "Work desktop" });
+      const form = page.getByRole("form", { name: "Alerts for Work desktop" });
+      const save = form.getByRole("button", { name: "Save" });
+
+      await row.getByRole("button", { name: "Choose alerts" }).click();
+      const needsYou = form.getByRole("group", { name: /Needs you/ });
+      expect(await needsYou.getByRole("checkbox", { name: "Gate failed" }).isChecked()).toBe(true);
+      expect(await form.getByRole("group", { name: /For information/ }).getByRole("checkbox", { name: "PR merged" }).isChecked()).toBe(false);
+      expect(await save.isDisabled()).toBe(true);
+      await needsYou.getByRole("checkbox", { name: "Gate failed" }).click();
+      await form.getByRole("checkbox", { name: "PR merged" }).click();
+      await save.click();
+      await expect.poll(chosen, SOON).toEqual({ kinds: { "gate-failure": false, "pr-merged": true }, projects: null });
+      await form.waitFor({ state: "detached" });
+
+      await row.getByRole("button", { name: "Choose alerts" }).click();
+      await form.getByRole("radio", { name: "Only these projects" }).click();
+      // An empty list is not a choice.
+      await form.getByText("Choose at least one project.").waitFor();
+      expect(await save.isDisabled()).toBe(true);
+      const projects = form.getByRole("group", { name: "Projects" }).getByRole("checkbox");
+      await projects.first().click();
+      await save.click();
+      await expect.poll(async () => (await chosen()).projects?.length, SOON).toBe(1);
+      const { kinds, projects: only } = await chosen();
+      expect(kinds).toEqual({ "gate-failure": false, "pr-merged": true });
+      await row.getByText(`Gets 14 of 25 kinds of alert, from ${only![0]!}`).waitFor();
+      await context.close();
+    });
+
     it("are never asked for by loading a page", async () => {
       const context = await profile({}, "ask");
       const page = await context.newPage();

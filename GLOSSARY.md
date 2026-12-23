@@ -32,7 +32,7 @@ _Avoid_: apps modal, integrations page
 **Device**:
 One phone or desktop browser of the operator's, registered on this host to get
 alerts as push notifications. It belongs to the host and hears of every
-project, so it is not a Connector and fills no Slot.
+project unless it chose some, so it is not a Connector and fills no Slot.
 _Avoid_: subscription, client, push connector
 
 ## Merging

@@ -5,17 +5,21 @@
  * over a fake executor, for what they say when the CLI does not answer.
  */
 import { createECDH, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { PROJECT_ID } from "../loop/project-id";
+import { changed, storedChoices } from "../push/choices";
+import { ALERT_KINDS } from "../push/kinds";
 import { deviceId, endpointProblem } from "../push/store";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
-import { isPushEndpoint, parsePushDevice } from "./command-requests";
+import { isPushEndpoint, parsePushDevice, PUSH_PROJECT_SHAPE } from "./command-requests";
 import type { PushDeviceResult, PushView } from "./contracts";
 import { createProcessExecutor, type ExecResult, type Invocation } from "./executor";
 import { createPushAdapter } from "./push-adapter";
+import { PUSH_KINDS, patchPushChoices, type PushChoicesPatch } from "./push-kinds";
 import { createHandler } from "./server";
 import { deviceId as pageDeviceId } from "./ui/push-model";
 
@@ -28,6 +32,33 @@ const DEVICE = "0123456789abcdef";
 it("the page names a device as the host does, so it knows its own row", async () => {
   const endpoint = "https://fcm.googleapis.com/fcm/send/an-address";
   expect(await pageDeviceId(endpoint)).toBe(deviceId(endpoint));
+});
+
+describe("the copies the page keeps of the host's rules", () => {
+  it("the alert kinds, in the same order, and a project id's shape", () => {
+    expect(PUSH_KINDS).toEqual(Object.entries(ALERT_KINDS).map(([id, { name, on }]) => ({ id, name, on })));
+    expect(PUSH_PROJECT_SHAPE.source).toBe(PROJECT_ID.source);
+  });
+
+  it("what a patch leaves a device with", () => {
+    const patches: PushChoicesPatch[] = [
+      { kinds: { "pr-merged": true, "ci-incident": false } },
+      { projects: ["acme-shop", "acme-blog", "acme-shop"] },
+      // Back to its default, which is then not kept; the other one stays.
+      { kinds: { "pr-merged": false } },
+      { kinds: { "gate-failure": true, "rate-limit": true }, projects: null },
+      { kinds: {} },
+    ];
+    let page = patchPushChoices({ kinds: {}, projects: null }, {});
+    let host = storedChoices(undefined);
+    for (const patch of patches) {
+      page = patchPushChoices(page, patch);
+      // The host drops a repeated project as it reads the request, before it applies it.
+      host = changed(host, { ...patch, ...(patch.projects && { projects: [...new Set(patch.projects)] }) });
+      expect([patch, page]).toEqual([patch, host]);
+    }
+    expect(page).toEqual({ kinds: { "ci-incident": false, "rate-limit": true }, projects: null });
+  });
 });
 
 /** What a browser gives, with every secret of it a string a test can look for. */
@@ -69,7 +100,16 @@ describe("parsePushDevice", () => {
   it("takes each action, without the relay's own stamps", () => {
     const { body } = registration();
     const stamps = { id: "0b7e4a3c-0000-4000-8000-000000000000", via: "remote" };
-    for (const request of [body, { action: "rename", device: DEVICE, name: "Old phone" }, { action: "remove", device: DEVICE }, { action: "test" }]) {
+    for (const request of [
+      body,
+      { action: "rename", device: DEVICE, name: "Old phone" },
+      { action: "choose", device: DEVICE, kinds: { "pr-merged": true } },
+      { action: "choose", device: DEVICE, projects: null },
+      // Well-formed; whether there is such a kind or project is the CLI's to say.
+      { action: "choose", device: DEVICE, kinds: { "no-such-kind": false }, projects: ["acme.shop_2"] },
+      { action: "remove", device: DEVICE },
+      { action: "test" },
+    ]) {
       expect(parsePushDevice({ ...request, ...stamps })).toEqual(request);
     }
   });
@@ -114,6 +154,19 @@ describe("parsePushDevice", () => {
       { action: planted },
       { action: "rename", device: planted, name: "x" },
       { action: "rename", device: DEVICE },
+      { action: "choose", device: DEVICE },
+      { action: "choose", device: planted, projects: null },
+      { action: "choose", device: DEVICE, kinds: [planted] },
+      { action: "choose", device: DEVICE, kinds: null },
+      { action: "choose", device: DEVICE, kinds: { "pr-merged": planted } },
+      { action: "choose", device: DEVICE, kinds: { [`${planted}/`]: true } },
+      { action: "choose", device: DEVICE, kinds: Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`${"a".repeat(1 + (i % 60))}${i < 60 ? "" : "-b"}`, true])) },
+      { action: "choose", device: DEVICE, projects: [] },
+      { action: "choose", device: DEVICE, projects: planted },
+      { action: "choose", device: DEVICE, projects: [`../${planted}`] },
+      { action: "choose", device: DEVICE, projects: [7] },
+      { action: "choose", device: DEVICE, projects: Array.from({ length: 201 }, () => "acme-shop") },
+      { action: "choose", device: DEVICE, projects: null, [planted]: planted },
       { action: "remove", device: "../devices" },
       { action: "remove", device: DEVICE, name: planted },
       { action: "test", device: planted },
@@ -165,7 +218,11 @@ describe("the push routes over the real CLI", () => {
       publicKey: expect.stringMatching(/^[\w-]{87}$/),
       keyProblem: null,
       alerts: { on: true, why: null },
-      devices: [{ id: added.device, name: "Old phone", origin: ORIGIN, addedAt: expect.any(String), updatedAt: expect.any(String), last: null }],
+      kinds: PUSH_KINDS,
+      projects: null,
+      devices: [
+        { id: added.device, name: "Old phone", origin: ORIGIN, addedAt: expect.any(String), updatedAt: expect.any(String), last: null, choices: { kinds: {}, projects: null } },
+      ],
       malformed: [],
     });
     expect(await said("/api/push/devices", { action: "remove", device: added.device })).toEqual({
@@ -184,6 +241,45 @@ describe("the push routes over the real CLI", () => {
       // Never in argv, which every local user can read.
       expect(seen.flatMap(({ args }) => args).join("\n")).not.toContain(secret);
     }
+  });
+
+  it("change what a device is sent, and refuse a kind or a project the host does not have", async () => {
+    const home = configHome();
+    mkdirSync(join(home, "ralph"));
+    writeFileSync(join(home, "ralph", "projects.json"), JSON.stringify([{ id: "acme-shop" }, { id: "acme-blog" }]));
+    const real = createProcessExecutor();
+    const argv: string[] = [];
+    const push = createPushAdapter({
+      cliDir: HARNESS,
+      bunPath: "bun",
+      env: { XDG_CONFIG_HOME: home },
+      exec: (invocation) => {
+        argv.push(invocation.args.slice(1).join(" "));
+        return real(invocation);
+      },
+    });
+    const handler = createHandler({ projects: () => [], shell: "<html></html>", push });
+    const act = async (body: unknown): Promise<[number, unknown]> => {
+      const response = await ask(handler, "/api/push/devices", body);
+      return [response.status, await response.json()];
+    };
+    const [, added] = await act(registration().body);
+    const { device } = added as { device: string };
+
+    const first = { kinds: { "pr-merged": true }, projects: ["acme-shop"] };
+    expect(await act({ action: "choose", device, ...first })).toEqual([200, { action: "choose", device, choices: first }]);
+    // A patch: the projects are not named, so they stay.
+    const choices = { kinds: { "pr-merged": true, "ci-incident": false }, projects: ["acme-shop"] };
+    expect(await act({ action: "choose", device, kinds: { "ci-incident": false } })).toEqual([200, { action: "choose", device, choices }]);
+    expect(argv.at(-1)).toBe(`choose ${device}`);
+
+    for (const [patch, message] of [
+      [{ kinds: { "no-such-kind": true } }, "'kinds' names a kind of alert that does not exist"],
+      [{ projects: ["acme-gone"] }, "'projects' names a project this host does not have"],
+    ] as const) {
+      expect(await act({ action: "choose", device, ...patch })).toEqual([409, { error: "PushRefused", message }]);
+    }
+    expect(await (await ask(handler, "/api/push")).json()).toMatchObject({ projects: ["acme-shop", "acme-blog"], devices: [{ id: device, choices }] });
   });
 
   it("list a device file that cannot be used", async () => {
@@ -235,8 +331,10 @@ describe("the push routes when the CLI does not answer", () => {
   it("copy only the contract's fields out of an answer", async () => {
     const extra = { endpoint: "https://fcm.googleapis.com/fcm/send/x" };
     const device = { id: DEVICE, name: "Phone", origin: ORIGIN, addedAt: "2026-12-23T00:00:00.000Z", updatedAt: "2026-12-23T00:00:00.000Z", last: null };
-    const view = { publicKey: "B", keyProblem: null, alerts: { on: true, why: null }, devices: [device], malformed: [] };
-    const stdout = JSON.stringify({ ...view, ...extra, devices: [{ ...device, ...extra }] });
+    const choices = { kinds: { "pr-merged": true }, projects: ["acme-shop"] };
+    const kind = { id: "pr-merged", name: "PR merged", on: false };
+    const view = { publicKey: "B", keyProblem: null, alerts: { on: true, why: null }, kinds: [kind], projects: ["acme-shop"], devices: [{ ...device, choices }], malformed: [] };
+    const stdout = JSON.stringify({ ...view, ...extra, kinds: [{ ...kind, ...extra }], devices: [{ ...device, ...extra, choices: { ...choices, ...extra } }] });
     expect(await (await ask(over({ status: 0, stdout, stderr: "" }), "/api/push")).json()).toEqual(view);
   });
 

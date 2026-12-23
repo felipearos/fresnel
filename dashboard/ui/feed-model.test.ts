@@ -6,6 +6,7 @@ import {
   alertFacet,
   alertListView,
   deliveryLine,
+  deliveryTone,
   emptyFeed,
   filterAlerts,
   historyNotes,
@@ -36,6 +37,11 @@ describe("the feed's words", () => {
     const failed = { channel: "plugin" as const, name: "orca", state: "failed" as const, why: "no Orca Run to send the alert to", at: null };
     expect(deliveryLine(failed)).toBe("orca: not delivered — no Orca Run to send the alert to");
     expect(deliveryLine({ channel: "github", name: "github", state: "delivered", why: null, at: null })).toBe("ticket comment: delivered");
+  });
+
+  it("warns of a channel that was not asked, and not of an alert nobody wanted", () => {
+    expect(deliveryTone({ state: "skipped" })).toBe("warn");
+    expect(deliveryTone({ state: "skipped", unasked: true })).toBe("neutral");
   });
 
   it("marks read through the newest unread alert of each loop that has one", () => {

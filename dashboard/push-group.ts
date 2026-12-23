@@ -1,10 +1,12 @@
 /**
  * The host's push devices, answered by the registry (#871): `GET /api/push`
- * reads the public key and the devices, `POST /api/push/devices` changes one
- * thing:
+ * reads the public key, the devices and what each can choose (#873),
+ * `POST /api/push/devices` changes one thing:
  *
  *   {"action": "register", "endpoint": …, "keys": {"p256dh": …, "auth": …}, "name": …, "origin": …}
  *   {"action": "rename", "device": "<id>", "name": …}
+ *   {"action": "choose", "device": "<id>", "kinds": {"pr-merged": true}, "projects": ["<id>"]}
+ *                                                          either alone; null projects is all of them
  *   {"action": "remove", "device": "<id>"}
  *   {"action": "test"}                                     one push to every device
  *

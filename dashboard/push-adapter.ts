@@ -14,20 +14,21 @@
 import { join, resolve } from "node:path";
 
 import { defaultBunPath, isRecord } from "./adapter";
-import type { Env, PushAlertsView, PushDeviceRequest, PushDeviceResult, PushDeviceView, PushOutcomeView, PushView } from "./contracts";
+import type { Env, PushAlertsView, PushChoices, PushDeviceRequest, PushDeviceResult, PushDeviceView, PushOutcomeView, PushView } from "./contracts";
 import { guarded, type ExecResult, type Executor } from "./executor";
 
 export const PUSH_SCRIPT = "push/push.ts";
 
 /**
- * Every verb the page runs, one script. `register` and `rename` take their
- * fields on stdin; `rename` and `remove` take the device's id as their one
- * argument. The read-only suite pins this list.
+ * Every verb the page runs, one script. `register`, `rename` and `choose` take
+ * their fields on stdin; `rename`, `choose` and `remove` take the device's id
+ * as their one argument. The read-only suite pins this list.
  */
 export const PUSH_SURFACE = {
   view: { script: PUSH_SCRIPT, args: ["view"] },
   register: { script: PUSH_SCRIPT, args: ["register"] },
   rename: { script: PUSH_SCRIPT, args: ["rename"] },
+  choose: { script: PUSH_SCRIPT, args: ["choose"] },
   remove: { script: PUSH_SCRIPT, args: ["remove"] },
   test: { script: PUSH_SCRIPT, args: ["test"] },
 } as const;
@@ -57,6 +58,11 @@ export function pushInvocation(request: PushDeviceRequest): { args: string[]; in
     }
     case "rename":
       return { args: [...PUSH_SURFACE.rename.args, request.device], input: JSON.stringify({ name: request.name }) };
+    case "choose": {
+      // `stringify` leaves out what is undefined, so the CLI sees the same patch.
+      const { kinds, projects } = request;
+      return { args: [...PUSH_SURFACE.choose.args, request.device], input: JSON.stringify({ kinds, projects }) };
+    }
     case "remove":
       return { args: [...PUSH_SURFACE.remove.args, request.device] };
     case "test":
@@ -91,7 +97,17 @@ const alertsOf = (value: unknown): PushAlertsView => {
 };
 const problemOf = ({ id, why }: Record<string, unknown>): { id: string; why: string } => ({ id: text(id), why: text(why) });
 
-const deviceOf = ({ id, name, origin, addedAt, updatedAt, last }: Record<string, unknown>): PushDeviceView => {
+const idsOrNull = (value: unknown): string[] | null => {
+  if (value === null) return null;
+  if (!Array.isArray(value)) throw new Unexpected();
+  return value.map(text);
+};
+const choicesOf = (value: unknown): PushChoices => {
+  const { kinds, projects } = record(value);
+  return { kinds: Object.fromEntries(Object.entries(record(kinds)).map(([kind, on]) => [kind, flag(on)])), projects: idsOrNull(projects) };
+};
+
+const deviceOf = ({ id, name, origin, addedAt, updatedAt, last, choices }: Record<string, unknown>): PushDeviceView => {
   const sent = last === null ? null : record(last);
   return {
     id: text(id),
@@ -100,6 +116,7 @@ const deviceOf = ({ id, name, origin, addedAt, updatedAt, last }: Record<string,
     addedAt: text(addedAt),
     updatedAt: text(updatedAt),
     last: sent === null ? null : { at: text(sent.at), ok: flag(sent.ok), why: textOrNull(sent.why) },
+    choices: choicesOf(choices),
   };
 };
 
@@ -112,6 +129,8 @@ const viewOf = (fields: Record<string, unknown>): PushView => ({
   publicKey: textOrNull(fields.publicKey),
   keyProblem: textOrNull(fields.keyProblem),
   alerts: alertsOf(fields.alerts),
+  kinds: list(fields.kinds, ({ id, name, on }) => ({ id: text(id), name: text(name), on: flag(on) })),
+  projects: idsOrNull(fields.projects),
   devices: list(fields.devices, deviceOf),
   malformed: list(fields.malformed, problemOf),
 });
@@ -122,6 +141,8 @@ const resultOf = (action: PushDeviceRequest["action"], fields: Record<string, un
       return { action, device: text(fields.id), created: flag(fields.created), alerts: alertsOf(fields.alerts) };
     case "rename":
       return { action, device: text(fields.id) };
+    case "choose":
+      return { action, device: text(fields.id), choices: choicesOf(fields.choices) };
     case "remove":
       return { action, device: text(fields.id), removed: flag(fields.removed), alerts: alertsOf(fields.alerts) };
     case "test":

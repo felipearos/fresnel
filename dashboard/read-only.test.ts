@@ -279,6 +279,8 @@ const ALLOWED: Record<string, string[]> = {
     "./usagebar-adapter",
     "./usagebar-memory",
   ],
+  // The preview's and the demo's copy of the alert kinds (#873): types only.
+  "push-kinds.ts": ["./contracts"],
   // The route shapes the remote Vercel function shares with the server. It
   // must import nothing, or the function bundle would reach this graph.
   "routes.ts": [],
@@ -755,7 +757,7 @@ describe("the declared read surfaces are a closed list", () => {
   // the page's own controls do, under the CLI's rules, never the page's. The
   // connector store's save and remove write or delete a Connector's token in
   // the host store through `connectors/store.ts` (#160). The push devices'
-  // three edit the host's device files through `push/push.ts` (#871); its `test`
+  // four edit the host's device files through `push/push.ts` (#871); its `test`
   // sends one push to each and records how it went.
   const WRITES = [
     "jav.save",
@@ -770,6 +772,7 @@ describe("the declared read surfaces are a closed list", () => {
     "accounts.unassign",
     "push.register",
     "push.rename",
+    "push.choose",
     "push.remove",
     "push.test",
     "automations.save",
@@ -809,6 +812,7 @@ describe("the declared read surfaces are a closed list", () => {
       "pull.reviewComments",
       "pull.timeline",
       "pull.view",
+      "push.choose",
       "push.register",
       "push.remove",
       "push.rename",
@@ -877,9 +881,10 @@ describe("the declared read surfaces are a closed list", () => {
       "usagebar.usage": { command: "codexbar", args: ["usage", "--format", "json"] },
       "usagebar.cost": { command: "codexbar", args: ["cost", "--format", "json", "--days", "90"] },
       "push.view": { script: "push/push.ts", args: ["view"] },
-      // A device goes on stdin; rename and remove add only the device's id.
+      // A device and its choices go on stdin; rename, choose and remove add only the device's id.
       "push.register": { script: "push/push.ts", args: ["register"] },
       "push.rename": { script: "push/push.ts", args: ["rename"] },
+      "push.choose": { script: "push/push.ts", args: ["choose"] },
       "push.remove": { script: "push/push.ts", args: ["remove"] },
       "push.test": { script: "push/push.ts", args: ["test"] },
       "sleep.status": { script: "loop/project-sleep.ts", args: ["status", "--json"] },
@@ -937,7 +942,7 @@ describe("the declared read surfaces are a closed list", () => {
     const writes = Object.keys(declared).filter(
       (name) =>
         declared[name]!.args.includes("--save") ||
-        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign", "save", "enable", "disable", "run", "register", "rename"].includes(
+        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign", "save", "enable", "disable", "run", "register", "rename", "choose"].includes(
           declared[name]!.args[0]!,
         ) ||
         // By name: a Connector's `test` only reads.

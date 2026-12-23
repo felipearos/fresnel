@@ -1052,6 +1052,25 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       }
     });
 
+    it("the form of a push device's alerts has no fault (#873)", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        await page.goto(`${demo!.origin}/settings/notifications`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        // The demo's desktop is limited to a project, so its list of projects is open too.
+        await page.getByRole("listitem").filter({ hasText: "Work desktop" }).getByRole("button", { name: "Choose alerts" }).click();
+        await page.getByRole("form", { name: "Alerts for Work desktop" }).waitFor();
+        for (const screen of SCREENS) {
+          await page.setViewportSize(screen);
+          await settled(page, screen.width);
+          expect(await page.evaluate(auditPage), `at ${screen.width}px`).toEqual([]);
+        }
+      } finally {
+        await context.close();
+      }
+    });
+
     it("the bar that saves a settings change has no fault", async () => {
       const context = await phone();
       try {

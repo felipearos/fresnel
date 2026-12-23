@@ -8,7 +8,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { NOTIFICATION_KINDS } from "../../loop/push-notification";
 import { ALERT_KINDS } from "../../push/kinds";
@@ -39,6 +39,15 @@ async function world(...devices: Browser[]) {
   return { root, env };
 }
 type World = Awaited<ReturnType<typeof world>>;
+
+/** Register these projects on the host, as the dashboard does. */
+const setProjects = ({ env }: World, ...ids: string[]): void =>
+  writeFileSync(join(env.XDG_CONFIG_HOME, "ralph", "projects.json"), JSON.stringify(ids.map((id) => ({ id }))));
+
+async function choose({ env }: World, device: Browser, choice: unknown): Promise<void> {
+  const { code, stdout } = await runPush(["choose", device.id], { env, stdin: () => JSON.stringify(choice) });
+  expect(code, stdout).toBe(0);
+}
 
 function bun(args: string[], env: Record<string, string>, stdin = ""): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
@@ -75,6 +84,7 @@ interface Delivery {
   ok?: boolean;
   ran?: boolean;
   why?: string | null;
+  unsent?: string;
 }
 
 /** How each plugin took the project's alerts, as the feed has it. */
@@ -137,12 +147,23 @@ describe("an alert", () => {
     expect(service.received[0]!.headers).toMatchObject(headers);
   });
 
+  it("reaches only the device that did not turn its kind off", async () => {
+    const [phone, laptop] = [browser("phone"), browser("laptop")];
+    const host = await world(phone, laptop);
+    await choose(host, phone, { kinds: { "gate-failure": false } });
+    const service = await pushService();
+    await raise(host, service, {}, loop);
+    expect(service.received.map(({ url }) => url)).toEqual([expect.stringContaining("/laptop:")]);
+    expect(deliveries(host)).toMatchObject([{ name: "webpush", ran: true, ok: true, why: null }]);
+    expect(deliveries(host)[0]).not.toHaveProperty("unsent");
+  });
+
   it("of a kind that is off is sent nowhere, and is no failure", async () => {
     const host = await world(browser("phone"));
     const service = await pushService();
     await raise(host, service, { kind: "run-finished" }, loop);
     expect(service.received).toEqual([]);
-    expect(deliveries(host)).toMatchObject([{ name: "webpush", ran: true, ok: true, why: null }]);
+    expect(deliveries(host)).toMatchObject([{ name: "webpush", ran: true, ok: true, why: null, unsent: "no device asked for it" }]);
     expect(readHealth(host.root).plugins.webpush).toMatchObject({ hooks: { notify: { ok: true } }, degraded: null });
   });
 
@@ -214,12 +235,82 @@ describe("notify", () => {
     expect(await notify(host.root, alert, { env: env(host), fetcher })).toEqual({ ok: false, why: "2 device files cannot be used" });
   });
 
-  it("names a kind the catalogue does not know, and does not read the store for one that is off", async () => {
+  /** The labels of the devices an alert reached. */
+  const reached = async (host: World, kind: string, project: string): Promise<string[]> => {
+    const { received, fetcher } = await pushService();
+    expect(await notify(host.root, { kind, subject: "x" }, { env: { ...host.env, RALPH_PROJECT_ID: project }, fetcher })).toMatchObject({ ok: true });
+    return received.map(({ url }) => /send\/(\w+):/.exec(url)![1]!).sort();
+  };
+
+  it("keeps a device to its projects, and gives one on all of them a project added later", async () => {
+    const [phone, laptop] = [browser("phone"), browser("laptop")];
+    const host = await world(phone, laptop);
+    setProjects(host, "acme-shop", "acme-blog");
+    await choose(host, phone, { projects: ["acme-shop"] });
+    expect(await reached(host, "gate-failure", "acme-shop")).toEqual(["laptop", "phone"]);
+    expect(await reached(host, "gate-failure", "acme-blog")).toEqual(["laptop"]);
+    setProjects(host, "acme-shop", "acme-blog", "acme-new");
+    expect(await reached(host, "gate-failure", "acme-new")).toEqual(["laptop"]);
+    // The phone's one project leaves the host: the phone still gets nothing else, and can be set again.
+    setProjects(host, "acme-blog");
+    expect(await reached(host, "gate-failure", "acme-blog")).toEqual(["laptop"]);
+    await choose(host, phone, { projects: null });
+    expect(await reached(host, "gate-failure", "acme-blog")).toEqual(["laptop", "phone"]);
+  });
+
+  it("does not hold back by project the alert that is raised once for the whole host", async () => {
+    const phone = browser("phone");
+    const host = await world(phone);
+    setProjects(host, "acme-shop", "acme-blog");
+    await choose(host, phone, { projects: ["acme-shop"] });
+    expect(await reached(host, "gate-blind", "acme-blog")).toEqual(["phone"]);
+    await choose(host, phone, { kinds: { "gate-blind": false } });
+    expect(await reached(host, "gate-blind", "acme-blog")).toEqual([]);
+  });
+
+  it("knows a project by its id on the host when the loop was not told it", async () => {
+    const phone = browser("phone");
+    const host = await world(phone);
+    // A second repository whose folder has the first one's name.
+    const root = join(host.root, "acme-api");
+    mkdirSync(root);
+    writeFileSync(join(host.env.XDG_CONFIG_HOME, "ralph", "projects.json"), JSON.stringify([{ id: "acme-api", path: "/elsewhere/acme-api" }, { id: "acme-api-2", path: root }]));
+    await choose(host, phone, { projects: ["acme-api-2"] });
+    const { received, fetcher } = await pushService();
+    expect(await notify(root, { kind: "gate-failure", subject: "x" }, { env: host.env, fetcher })).toEqual({ ok: true });
+    expect(JSON.parse(phone.decrypt(received[0]!.body)).notification.navigate).toBe("https://fresnel.example/p/acme-api-2/notifications");
+  });
+
+  it("gives a kind added to the catalogue its own default, on a device saved before it", async () => {
+    const phone = browser("phone");
+    const host = await world(phone);
+    await choose(host, phone, { kinds: { "gate-failure": false, "pr-merged": true } });
+    const catalogue = ALERT_KINDS as Record<string, { name: string; on: boolean }>;
+    onTestFinished(() => {
+      delete catalogue["new-trouble"];
+      delete catalogue["new-news"];
+    });
+    catalogue["new-trouble"] = { name: "New trouble", on: true };
+    catalogue["new-news"] = { name: "New news", on: false };
+    expect(await reached(host, "new-trouble", "acme-shop")).toEqual(["phone"]);
+    expect(await reached(host, "new-news", "acme-shop")).toEqual([]);
+    expect(await reached(host, "pr-merged", "acme-shop")).toEqual(["phone"]);
+  });
+
+  it("counts a broken device file as the default, and needs no keys when nobody wants the alert", async () => {
+    const phone = browser("phone");
+    const host = await world(phone, browser("laptop"));
+    rmSync(join(pushDir(host.env), "vapid.json"));
+    writeFileSync(join(pushDir(host.env), "devices", `${phone.id}.json`), "{");
+    expect(await notify(host.root, { kind: "pr-merged" }, { env: env(host) })).toEqual({ ok: true, unsent: "no device asked for it" });
+  });
+
+  it("names a kind the catalogue does not know, and does not pass a store that cannot be read as nobody asking", async () => {
     const host = await world();
     mkdirSync(dirname(pushDir(host.env)), { recursive: true });
     writeFileSync(pushDir(host.env), "not a folder");
     expect(await notify(host.root, { kind: "toString" }, { env: env(host) })).toEqual({ ok: false, why: expect.stringContaining("'toString'") });
-    expect(await notify(host.root, { kind: "pr-opened" }, { env: env(host) })).toEqual({ ok: true });
+    expect(await notify(host.root, { kind: "pr-opened" }, { env: env(host) })).toMatchObject({ ok: false });
     expect(await notify(host.root, { kind: "gate-failure" }, { env: env(host) })).toMatchObject({ ok: false });
   });
 
