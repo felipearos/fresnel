@@ -1198,7 +1198,7 @@ write and refuses what the reading does not support:
 
 | Verb | Writes |
 | --- | --- |
-| `status <pr>` | nothing: where the PR stands (`green`, `red`, `cancelled`, `conflicting`, `pending`, `draft`, `closed`), its head, red, cancelled and pending required checks, medic pushes against the cap, this loop's labels |
+| `status <pr>` | nothing: where the PR stands (`green`, `red`, `cancelled`, `conflicting`, `pending`, `draft`, `closed`), its head, red, cancelled and pending required checks, medic pushes against the cap, this loop's labels, whether the doctor has it (`handed`) and the PR this head was put down for (`waited`) |
 | `done <pr> --comment-file f` | the green comment, then `-wip` → `-done`; refused (exit 3) unless every required check on the head is green, none pending or cancelled, and the branch not `DIRTY` |
 | `blocked <pr> --comment-file f` | the diagnosis, whose first line starts `blocked:`, then `-wip` → `-blocked` |
 | `handoff <pr> --comment-file f` | the comment naming the doctor's case, then drops `-wip`; labels nothing |
@@ -1220,11 +1220,12 @@ branch gets a push, or no marker explains the label, the gate judges it by the
 rules below, except that `maxPushes` does not hold it back: an iteration has to
 end it `blocked`. The claim takes `waits-on-pr` off, and gives up when a newer
 wait was written since the list was read. Taking the label off by hand ends a
-wait too. The gate remembers what it read in the ci-health store
+wait too, and so does every other `case.ts` ending, with the claim. The gate remembers what it read in the ci-health store
 (`medicWaits`). It asks GitHub about a wait only right after a list read, and
 only with a call to spare beyond one adoption and the hour's remaining list
 reads, so it can take an hour or so to see that a PR the list does not show has
-closed. A failed read leaves the PR waiting.
+closed. The hand-off sweep tells it sooner for a PR it looks after. A failed
+read leaves the PR waiting.
 
 The five project fragment sections the prompt places — `PR_MEDIC` in the
 preamble, `PR_MEDIC_STALE` (what goes red on a branch merely behind the base:
@@ -1240,9 +1241,9 @@ On a project with `mergeHandoff` the medic is also who a handed-over PR goes to
 when the merge queue gives it back: the gate adopts a loop's PR labelled
 `merge-rescue` whether that loop is up or not, with the same lease, claim and
 push cap. Its reason may end in `dequeued` (green, but the queue would not merge
-it), and `done`, `blocked` and `drop` take `merge-rescue` off with the claim (`wait` leaves it on), so
-the sweep enqueues the green head; `done` refuses a head the queue already gave
-back. See [Handing a PR to the merge queue](#handing-a-pr-to-the-merge-queue).
+it), and `done`, `blocked` and `drop` take `merge-rescue` off with the claim
+(`wait` leaves it on), so the sweep enqueues the green head; `done` refuses a
+head the queue already gave back. See [Handing a PR to the merge queue](#handing-a-pr-to-the-merge-queue).
 
 The gate takes an open, **ready** PR whose head branch a `prMedic.branches`
 glob matches and no roster loop's `<loop>/` prefix does, when a required check
@@ -5017,7 +5018,7 @@ It never starts a model, and a sweep that fails is one log line.
 | merged | the sweep's | `tracker.ts done`, the learnings named with `--retire` retired, `<loop>-done` on the PR, the `pr-merged` push |
 | is red, conflicting, or out of the queue 10 minutes after it was enqueued | a running pr-medic's | the sweep adds `merge-rescue`, and the medic's gate adopts it although its loop is up. After the medic's `done` the sweep enqueues the new head, once per head |
 | is out of the queue because Mergify's own checks timed out (`CHECKS_TIMEOUT` in its status comment) | the sweep's | `@mergifyio requeue` on the unchanged head, once per head; the next time it is the medic's, as above |
-| is in that state and a medic put it down to wait on another PR (`waits-on-pr`) | nobody's until that PR closes | nothing, while a medic is running; past 3 hours a person is told once for that PR and head. When the other PR closes, or a push ends the wait, a medic has a full hour again to take it |
+| is in that state and a medic put it down to wait on another PR (`waits-on-pr`) | nobody's until that PR closes | nothing, while a medic is running; past 3 hours a person is told once for that PR and head. When the other PR closes, or a push ends the wait, a medic has a full hour again to take it; when nothing shows when the wait ended (the label taken off by hand, a push that started no check), the hour starts at a comment the sweep makes |
 | is in that state and no medic is rostered or running, none took it within an hour, or it was rescued twice already | its own loop's | the hand-off is undone: labels off, `ready-for-agent` back on the ticket, and the loop's gate offers the PR before new work, as it does any PR of its own. If that loop is not running, a person is told |
 | has open review threads, or checks still running after 3 hours | its own loop's | the same |
 | is held by a medic that stopped | its own loop's | the same, once that medic's lease has lapsed. If the lease store cannot be read, a person is told once and it waits |

@@ -564,6 +564,16 @@ describe("wait — another open pull request has to close first", () => {
     expect(gh.released.at(-1)).toBe(7);
   });
 
+  it("finishes a wait whose edit dropped the claim and nothing else, but not one a medic has taken since", async () => {
+    const lost = (...labels: string[]) => world([held({ labels: names("merge-rescue", ...labels), comments: [{ body: MARK }] }), blocker()]);
+    const gh = lost();
+    expect((await gh.wait()).exit).toBe(0);
+    expect(gh.labels()).toEqual(["merge-rescue", "waits-on-pr"]);
+    expect(gh.github.get(PR)!.comments).toHaveLength(1);
+    expect(gh.released).toEqual([7]);
+    for (const label of [`${LOOP}-blocked`, `${LOOP}-done`]) expect((await lost(label).wait()).exit).toBe(REFUSED_EXIT);
+  });
+
   it("keeps the claim and the lease when a write is throttled", async () => {
     const gh = world([held(), blocker()]);
     const throttled: CaseDeps = { ...gh.deps, gh: (args) => (args[1] === "edit" ? THROTTLED : gh.deps.gh(args)) };

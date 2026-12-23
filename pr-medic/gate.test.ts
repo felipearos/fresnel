@@ -1282,6 +1282,19 @@ describe("a PR that waits on another one (waits-on-pr)", () => {
     expect(github.labels(10)).toEqual(["mede-wip", WAITS]);
   });
 
+  it("puts the label back when the claim's own write failed half way", async () => {
+    const store = scratch();
+    const github = hub([waiting(10, { commits: CAPPED })], {
+      fail: (args) => {
+        if (!args.includes("medi-wip")) return null;
+        github.change(10, { labels: [] });
+        return fail("HTTP 502");
+      },
+    });
+    expect((await poll(wire(github.gh, { store }), noCache())).verdict.work).toBe(false);
+    expect(github.labels(10)).toEqual([WAITS]);
+  });
+
   it("reads the one asked longest ago first, so one that always fails starves none", async () => {
     const store = scratch();
     const github = hub([waiting(10), waiting(11), waiting(12), green(20)], { fail: (args) => (args[2] === "10" ? fail("HTTP 502") : null) });

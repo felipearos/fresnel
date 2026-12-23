@@ -49,6 +49,7 @@ import { join } from "node:path";
 
 import { inQueueArgs, methodFromEnv, parseInQueue, DEFAULT_QUEUED_LABEL } from "../ci/merge-wait";
 import { isConflicting, judgeCi, parseCheck, relevantChecks, requiredFromBase, type Check, type CiVerdict } from "../ci/pr-wait";
+import { storePathFromGit, withStore } from "../ci-doctor/store";
 import { classifyRateLimit, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { READY_LABEL, doneLabelFor, withClaimLock, wipLabelFor } from "../frontier/next-tasks";
 import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL } from "../frontier/pull-requests";
@@ -81,7 +82,7 @@ export const DEFAULT_SWEEP_SECONDS = 120;
  * The markers.
  * ----------------------------------------------------------------------- */
 
-export type MarkerKind = "enqueued" | "rescue" | "returned" | "retire" | "notice";
+export type MarkerKind = "enqueued" | "rescue" | "resumed" | "returned" | "retire" | "notice";
 export interface Marker {
   kind: MarkerKind;
   detail: string;
@@ -90,7 +91,7 @@ export interface Marker {
 
 export const mark = (kind: MarkerKind, detail: string): string => `<!-- ${PREFIX}:${kind} ${detail} -->`;
 
-const MARKER = new RegExp(`<!-- ${PREFIX}:(enqueued|rescue|returned|retire|notice) ([^>]*?) -->`, "g");
+const MARKER = new RegExp(`<!-- ${PREFIX}:(enqueued|rescue|resumed|returned|retire|notice) ([^>]*?) -->`, "g");
 
 export interface PrComment {
   body?: unknown;
@@ -279,6 +280,8 @@ export type Action =
   | { do: "enqueue"; again?: true }
   /** Ask the pr-medic. */
   | { do: "rescue"; reason: string }
+  /** Its wait on `on` ended at a time nothing records: the medic's hour starts now. */
+  | { do: "resume"; on: number }
   /** The queue has it again, so nobody need take it. */
   | { do: "unrescue" }
   /** Back to the loop that opened it; `strip` is a stopped medic's name. */
@@ -324,13 +327,14 @@ export function judge(pr: HandedOff, context: JudgeContext): Action {
     return longer(0) ? notice(`queued ${pr.head}`, "it has been in the merge queue for over 3 hours") : wait("in the merge queue");
   }
 
+  const asked = pr.markers.filter((one) => one.kind === "rescue");
+  /** The wait a medic put it down with since a medic was last asked for, still standing or not. */
+  const put = pr.wait !== null && pr.wait.atMs > (asked.at(-1)?.atMs ?? 0) ? pr.wait : null;
   const rescue = (reason: string): Action => {
-    const asked = pr.markers.filter((one) => one.kind === "rescue");
     if (!medics.some((medic) => medic.running === true)) return { do: "return", reason: `${reason}, and no pr-medic is running` };
     if (has(MERGE_RESCUE_LABEL)) {
       let sinceMs = asked.at(-1)?.atMs ?? 0;
-      const put = pr.wait;
-      if (put !== null && put.atMs > sinceMs) {
+      if (put !== null) {
         // Read for a wait a push ended too: where both happened, the later one
         // is when a medic could first take it.
         const blocker = context.blocker(put.on);
@@ -339,8 +343,12 @@ export function judge(pr: HandedOff, context: JudgeContext): Action {
           const why = `#${pr.number} waits for #${put.on} to merge or close`;
           return nowMs - put.atMs > STALE_MS ? notice(`waits-on ${put.on} ${pr.head}`, `${why}, and has for over 3 hours`) : wait(why);
         }
+        const resumed = pr.markers.filter((one) => one.kind === "resumed" && one.atMs >= put.atMs).at(-1)?.atMs ?? 0;
+        // A label taken off by hand, or a push that started no check, as on a
+        // branch that still conflicts, leaves no time to count the hour from.
+        if (blocker.open && resumed === 0 && pr.newestCheckMs <= put.atMs) return { do: "resume", on: put.on };
         // The hour a medic has to come was no hour while none could take it.
-        sinceMs = Math.max(put.atMs, blocker.closedAtMs, pr.newestCheckMs);
+        sinceMs = Math.max(put.atMs, blocker.closedAtMs, pr.newestCheckMs, resumed);
       }
       if (nowMs - sinceMs <= RESCUE_CLAIM_MS) return wait(`${reason}; waiting for a pr-medic`);
       return { do: "return", reason: `${reason}, and no pr-medic took it within an hour` };
@@ -351,6 +359,11 @@ export function judge(pr: HandedOff, context: JudgeContext): Action {
   const ailing = [...(pr.conflicting ? ["conflicting"] : []), ...(pr.ci === "red" ? [`red: ${pr.red.join(", ")}`] : [])];
   if (ailing.length > 0) return rescue(ailing.join("; "));
   if (pr.ci === "wait" || pr.mergeUnknown) {
+    // Every merge to the base makes mergeability unknown for a while, the one
+    // this waited for included, and a pushed head has no checks at first: after
+    // a long wait neither is a check that never finished.
+    const running = pr.ci === "wait" && pr.checksSinceMs > 0;
+    if (put !== null && !running && has(MERGE_RESCUE_LABEL) && longer(0)) return rescue("GitHub has not judged its head yet");
     return longer(pr.checksSinceMs) ? { do: "return", reason: "its checks have not finished in over 3 hours" } : wait("its checks are running");
   }
 
@@ -398,6 +411,8 @@ export interface HandoffDeps {
   holds: (loop: string, ticket: number) => boolean | null;
   /** Drop this run's own lease on the ticket. */
   releaseLease: (ticket: number) => void;
+  /** Tell the medics' gate that the pull request this one waits for has closed. Best effort. */
+  rememberClosed: (pr: number, head: string, wait: Wait) => Promise<void>;
   /** The lock a pr-medic claims under, so a claim and a return never cross. */
   withClaimLock: <T>(critical: () => Promise<T>) => Promise<T>;
 }
@@ -447,6 +462,8 @@ function queued(deps: HandoffDeps, pr: HandedOff): boolean | null {
   const ran = deps.gh(inQueueArgs(String(pr.number), null));
   return ran.status === 0 ? parseInQueue(ran.stdout) : null;
 }
+
+const isClosed = (blocker: Blocker | null): boolean => blocker?.open === false;
 
 /** What `judge` asks of the pull request another one waits for. */
 function readBlocker(deps: HandoffDeps, pr: number): Blocker | null {
@@ -705,6 +722,9 @@ async function act(deps: HandoffDeps, pr: HandedOff, action: Action): Promise<st
       comment(deps, pr.number, `This pull request needs a pr-medic: ${action.reason}.\n\n${mark("rescue", pr.head)}`);
       unlabel(deps, pr, [], MERGE_RESCUE_LABEL);
       return `${action.reason}; asked for a pr-medic`;
+    case "resume":
+      comment(deps, pr.number, `This pull request no longer waits for #${action.on}, so a pr-medic has an hour from now to take it.\n\n${mark("resumed", pr.head)}`);
+      return `no longer waits for #${action.on}; waiting for a pr-medic`;
     case "unrescue":
       unlabel(deps, pr, [MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL]);
       return "back in the merge queue; no rescue needed";
@@ -735,6 +755,7 @@ export async function sweep(deps: HandoffDeps): Promise<void> {
       continue;
     }
     const { number, ticket } = pr;
+    let blocker: Blocker | null = null;
     const verdict = (one: HandedOff): Action =>
       judge(one, {
         nowMs: deps.nowMs(),
@@ -742,7 +763,7 @@ export async function sweep(deps: HandoffDeps): Promise<void> {
         queued: queued(deps, one),
         holds: (medic) => ticket !== null && deps.holds(medic, ticket),
         openThreads: () => openThreads(deps, number),
-        blocker: (other) => readBlocker(deps, other),
+        blocker: (other) => (blocker = readBlocker(deps, other)),
       });
     try {
       let action: Action | null = pr.comments >= LISTED_COMMENTS ? null : verdict(pr);
@@ -757,8 +778,12 @@ export async function sweep(deps: HandoffDeps): Promise<void> {
           continue;
         }
         pr = live;
+        blocker = null;
         action = verdict(pr);
       }
+      // The gate can spare about one read an hour to learn this, and the hour a
+      // medic has is already running.
+      if (pr.wait !== null && isClosed(blocker) && waitOn(pr.labels, pr.wait, pr.head) !== null) await deps.rememberClosed(number, pr.head, pr.wait);
       deps.log(`#${number}: ${await act(deps, pr, action)}`);
     } catch (error) {
       deps.log(`#${number}: left for the next sweep: ${message(error)}`);
@@ -838,6 +863,13 @@ export function liveDeps(root: string, env: NodeJS.ProcessEnv): HandoffDeps {
           const result = releaseUnit(readLeaseStore(path), ticket, { run, loop });
           if (result.released.length > 0) writeLeaseStore(path, result.store);
         }, { attempts: 10, waitMs: 200 });
+      } catch {}
+    },
+    rememberClosed: async (pr, head, wait) => {
+      try {
+        await withStore(storePathFromGit(root), (store) => {
+          store.medicWaits = { ...store.medicWaits, [String(pr)]: { ...store.medicWaits?.[String(pr)], head, wait, closed: true } };
+        });
       } catch {}
     },
     withClaimLock: (critical) => withClaimLock(medicClaimLockPath(root), critical),

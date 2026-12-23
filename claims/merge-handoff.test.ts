@@ -91,6 +91,8 @@ function world(pulls: Pull[], over: Partial<HandoffDeps> = {}) {
     pushes: [] as string[],
     log: [] as string[],
     released: [] as number[],
+    /** What the gate was told has closed. */
+    closed: [] as string[],
   };
   const good = (stdout = ""): Ran => ({ status: 0, stdout, stderr: "" });
   const bad = (stderr: string, status = 1): Ran => ({ status, stdout: "", stderr });
@@ -162,6 +164,7 @@ function world(pulls: Pull[], over: Partial<HandoffDeps> = {}) {
     running: (loop) => (state.alive.has(loop) ? state.alive.get(loop)! : false),
     holds: (loop, ticket) => (state.leasesBroken ? null : state.leases.get(ticket) === loop),
     releaseLease: (ticket) => void state.released.push(ticket),
+    rememberClosed: async (pr, _head, wait) => void state.closed.push(`#${pr} on #${wait.on}`),
     withClaimLock: (critical) => critical(),
     ...over,
   };
@@ -545,6 +548,54 @@ describe("sweep: a pull request a medic put down to wait on another (waits-on-pr
     expect(kept()).toBe(true);
     await at(pushed + RESCUE_CLAIM_MS + 1);
     gone(pr);
+  });
+
+  it.each([
+    ["the label was taken off by hand", (pr: Pull) => void (pr.labels = pr.labels.filter((label) => label !== "waits-on-pr"))],
+    ["a push started no check", (pr: Pull) => void Object.assign(pr, { headRefOid: NEXT, mergeStateStatus: "DIRTY", statusCheckRollup: [] })],
+    ["a push has no check yet", (pr: Pull) => void Object.assign(pr, { headRefOid: NEXT, statusCheckRollup: [] })],
+  ])("gives a medic a full hour from when it saw that %s", async (_how, end) => {
+    const { pr, w, at, kept } = waiting();
+    end(pr);
+    const seen = PUT + STALE_MS * 2;
+    await at(seen);
+    expect(pr.comments.at(-1)!.body).toContain("no longer waits for #71");
+    await at(seen + RESCUE_CLAIM_MS);
+    expect(kept()).toBe(true);
+    expect(pr.comments).toHaveLength(3);
+    pr.statusCheckRollup = check("FAILURE");
+    await at(seen + RESCUE_CLAIM_MS + 1);
+    gone(pr);
+    expect(w.state.pushes).toEqual([]);
+  });
+
+  it("is not taken for one whose checks never finished while GitHub works out whether it conflicts", async () => {
+    const unknown = { mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN", statusCheckRollup: check("SUCCESS") };
+    const standing = waiting(unknown);
+    await standing.at(PUT + STALE_MS * 2);
+    await standing.at(PUT + STALE_MS * 5);
+    expect(standing.kept()).toBe(true);
+    // The other one's own merge is what makes it unknown.
+    const closed = PUT + STALE_MS * 2;
+    const over = waiting(unknown, { state: "MERGED", closedAt: iso(closed) });
+    await over.at(closed + MIN);
+    expect(over.kept()).toBe(true);
+    // Checks that did start, and never finish, still send it back.
+    const stuck = waiting({ statusCheckRollup: started("PENDING", PUT) });
+    await stuck.at(PUT + STALE_MS + 1);
+    gone(stuck.pr);
+  });
+
+  it("tells the medics' gate once the other has closed, and not before or after a push", async () => {
+    const { pr, blocker, w, at } = waiting();
+    await at(PUT + MIN);
+    expect(w.state.closed).toEqual([]);
+    Object.assign(blocker, { state: "MERGED", closedAt: iso(PUT + MIN) });
+    await at(PUT + 2 * MIN);
+    expect(w.state.closed).toEqual(["#70 on #71"]);
+    pr.headRefOid = NEXT;
+    await at(PUT + 3 * MIN);
+    expect(w.state.closed).toHaveLength(1);
   });
 
   it("counts the hour from a rescue asked for after the wait, as without one", async () => {

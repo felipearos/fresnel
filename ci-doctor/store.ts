@@ -36,6 +36,8 @@ import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+import type { Wait } from "../pr-medic/waiting";
+
 export const CI_HEALTH_VERSION = 1 as const;
 
 /**
@@ -471,8 +473,8 @@ export interface CiHealthStore {
 export interface MedicWait {
   /** The head its comments were read at; empty while no read of them has succeeded. */
   head: string;
-  /** The newest wait marker found then: a `Wait` of `pr-medic/waiting.ts`, which this module may not import. */
-  wait: { mark: string; loop: string; head: string; on: number; atMs: number } | null;
+  /** The newest wait marker found then. */
+  wait: Wait | null;
   /** A read said the pull request it waits for is closed. */
   closed?: boolean;
   /** When GitHub was last read for it, in ms. */

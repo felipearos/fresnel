@@ -358,7 +358,17 @@ async function putDown(deps: CaseDeps, project: CaseProject, request: CaseReques
     return { exit: 0, lines: [`${PREFIX}: #${pr} already waits on #${mine.on}${release()}.`] };
   }
 
-  const problems = refusals("wait", r, loop, request.comment);
+  // `gh` sends the two labels as two writes, so an earlier run may have lost
+  // the claim without gaining `waits-on-pr`. Its marker says what it was doing;
+  // a label of any medic's says the case has moved on since.
+  const labels = labelsOf(pulled);
+  const half =
+    mine !== null &&
+    mine.on === on &&
+    !labels.includes(WAITS_ON_PR_LABEL) &&
+    !project.medics.some((medic) => ["wip", "blocked", "done"].some((suffix) => labels.includes(`${medic}-${suffix}`)));
+
+  const problems = refusals("wait", half ? { ...r, claim: [wip] } : r, loop, request.comment);
   if (on === pr) problems.push("a pull request cannot wait on itself");
   if (problems.length === 0) {
     const why = unwaitable(deps, project.repo, pr, on);
@@ -386,9 +396,10 @@ async function putDown(deps: CaseDeps, project: CaseProject, request: CaseReques
     const commented = deps.gh(["pr", "comment", String(pr), "--repo", project.repo, "--body", body]);
     if (commented.status !== 0) return throttledOrThrow(commented, `commenting on #${pr}`);
   }
-  // One edit, so the pull request is never without both labels, free for a
-  // medic to claim, nor left with a claim nobody works.
-  const edited = deps.gh(["pr", "edit", String(pr), "--repo", project.repo, "--add-label", WAITS_ON_PR_LABEL, "--remove-label", wip]);
+  // One edit, so a run that dies does not leave the pull request free for a
+  // medic to claim, nor with a claim nobody works.
+  const drop = r.claim.includes(wip) ? ["--remove-label", wip] : [];
+  const edited = deps.gh(["pr", "edit", String(pr), "--repo", project.repo, "--add-label", WAITS_ON_PR_LABEL, ...drop]);
   if (edited.status !== 0) return throttledOrThrow(edited, `labelling #${pr} ${WAITS_ON_PR_LABEL}`);
   try {
     await deps.remember(pr, { head: r.head, wait });

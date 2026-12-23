@@ -608,6 +608,10 @@ export async function claimPr(
     if (!liveLabels.includes(label)) {
       const wrote = await gh(["pr", "edit", n, "--add-label", label, ...(waits ? ["--remove-label", WAITS_ON_PR_LABEL] : [])]);
       if (!wrote.ok) {
+        // `gh` sends the two labels as two writes, so the removal may have
+        // landed alone, and at the push cap the pull request would never be
+        // offered again. A claim that landed after all is resumed either way.
+        if (waits && !throttledRan(wrote)) await gh(["pr", "edit", n, "--add-label", WAITS_ON_PR_LABEL]);
         adopt?.release();
         return unread(wrote, `adding ${label}`);
       }

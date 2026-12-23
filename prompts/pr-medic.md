@@ -949,8 +949,8 @@ End your output with exactly one of:
 `<ralph>AWAIT_PR <pr> ci</ralph>` — you pushed through `push.ts` and CI is
 running; a fresh session continues at §5.5.
 `<ralph>DONE</ralph>` — the case is done: handed back green, handed to the
-doctor, blocked, put down until another pull request closes, released because the operator has the branch, or a red round
-journalled for the next iteration.
+doctor, blocked, put down until another pull request closes, released because
+the operator has the branch, or a red round journalled for the next iteration.
 `<ralph>RETRY_LATER</ralph>` — blocked only on something outside the repository
 that time will clear (GitHub throttled, CI or the provider down), or on
 anything else that is not one open pull request `case.ts wait` accepts (§2.4);
