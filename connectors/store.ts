@@ -436,8 +436,8 @@ export async function runStore(argv: string[], deps: StoreDeps): Promise<StoreRu
  * config at all runs no loop that could read them.
  */
 function pluginStillListed(plugin: "slack" | "discord", deps: StoreDeps): string | null {
-  // The plugin host's own rule (`plugins.ts enabledPlugins`): a run's
-  // RALPH_PLUGINS overrides the checkout's list, so a plugin turned on there
+  // As `plugins.ts enabledPlugins` reads the project's part (the host's list,
+  // #868, does not hold a project's Disconnect back): a run's RALPH_PLUGINS overrides the checkout's list, so a plugin turned on there
   // still posts with the stored settings whatever the config says.
   // Split as `plugins.ts parsePluginList` splits it, not imported: that module
   // pulls the frontier in, and the secrets reader loads this one.

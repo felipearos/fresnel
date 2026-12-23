@@ -558,8 +558,9 @@ async function githubActionsCheck(reads: Reads): Promise<Judgement> {
 }
 
 async function slackCheck(reads: Reads): Promise<Judgement> {
-  // The same rule as `plugins.ts enabledPlugins`: a run's RALPH_PLUGINS, when
-  // set, replaces the config's list outright.
+  // As `plugins.ts enabledPlugins` reads the project's part: a run's
+  // RALPH_PLUGINS, when set, replaces the config's list outright. The host's
+  // list (#868) is left out: a Connector is what this project chose.
   const override = reads.deps.env.RALPH_PLUGINS;
   if (override !== undefined) {
     if (!parsePluginList(override).includes("slack")) return notChosen("this run's RALPH_PLUGINS does not list slack");

@@ -102,7 +102,8 @@ function fixture(name: string) {
     root,
     usage,
     gh: join(bin, "gh"),
-    run: (args: string[], extra: Record<string, string> = {}) =>
+    /** An `undefined` in `extra` unsets that variable for the CLI. */
+    run: (args: string[], extra: Record<string, string | undefined> = {}) =>
       spawnSync(BUN, [join(home, "loop/push-notification.ts"), "push", ...args], {
         // `cwd` as well as `RALPH_STATE_ROOT`: the state root is what the CLI
         // prefers, but its fallback is the cwd's git toplevel, which inherited
@@ -684,6 +685,40 @@ describe("the local notification feed", () => {
     expect(feed.find((line) => line.event === "raised")).toMatchObject({ plugins: [], kind: "permission-denial" });
     expect(feed.filter((line) => line.channel === "plugin")).toEqual([]);
     expect(f.calls().some((line) => line.startsWith("orca "))).toBe(false);
+  });
+
+  it("reaches a plugin only the host's list turns on (#868)", () => {
+    const f = fixture("feed-host-plugin");
+    const plugins = join(f.root, "host-plugins");
+    const config = join(f.root, "xdg");
+    mkdirSync(join(plugins, "pager"), { recursive: true });
+    mkdirSync(join(config, "ralph"), { recursive: true });
+    writeFileSync(join(config, "ralph", "plugins.json"), JSON.stringify({ version: 1, plugins: ["pager"] }));
+    writeFileSync(
+      join(plugins, "pager", "plugin.ts"),
+      [
+        'import { appendFileSync, readFileSync } from "node:fs";',
+        'appendFileSync(process.env.RALPH_STATE_ROOT + "/pager.seen", readFileSync(0, "utf8") + "\\n");',
+        `console.log('{"ok":true}');`,
+      ].join("\n"),
+    );
+
+    expect(
+      f.run(alert("executor:host:denied"), {
+        RALPH_PLUGINS: undefined,
+        RALPH_PROJECT_PLUGINS: undefined,
+        RALPH_PLUGINS_DIR: plugins,
+        XDG_CONFIG_HOME: config,
+      }).status,
+    ).toBe(0);
+
+    const seen = readFileSync(join(f.root, "pager.seen"), "utf8").trim().split("\n");
+    expect(seen).toHaveLength(1);
+    expect(JSON.parse(seen[0]!)).toMatchObject({ hook: "notify", alert: { kind: "permission-denial" } });
+    expect(f.state().occurrences["ralph-run-1:executor:host:denied"]).toMatchObject({ plugins: ["pager"], unoffered: null });
+    expect(f.feed().filter((line) => line.channel === "plugin")).toEqual([
+      expect.objectContaining({ event: "delivery", name: "pager", ok: true, ran: true, why: null }),
+    ]);
   });
 
   it("names an enabled plugin that is not installed as undelivered", () => {

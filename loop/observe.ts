@@ -10,7 +10,7 @@ import { type Clock, type LoopReport, worktreeReport } from "./loop-state";
 import { STAGES, type Stage } from "../models/models";
 import { projectRoster } from "../models/roster";
 import { leaseForRun } from "../runners/runner-failure";
-import { baseEvent, enabledPlugins, offerEvents } from "../plugins/plugins";
+import { baseEvent, enabledPlugins, offerEvents, pluginsForHook } from "../plugins/plugins";
 import {
   activitiesFor,
   stageEventFor,
@@ -907,10 +907,10 @@ function main(): void {
     if (announcing) {
       const now = Date.now();
       // Asked at each announcement rather than once, so a plugin enabled while
-      // the observer runs is announced to; with none, no plugin call is made.
+      // the observer runs is announced to; with none that hears events, no plugin call is made.
       if (
         shouldAttemptAnnouncement(presence.run, lastAnnouncedRun, lastAnnouncedAt, now) &&
-        enabledPlugins(root).names.length > 0
+        pluginsForHook(enabledPlugins(root), "on-event").names.length > 0
       ) {
         lastAnnouncedRun = presence.run;
         lastAnnouncedAt = now;

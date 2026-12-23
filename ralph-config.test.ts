@@ -347,6 +347,22 @@ describe('the plugin host', () => {
     expect(offered(runSupervisor(off, ['1'], { RALPH_PLUGINS: '', FAKE_SIGIL: '<ralph>DONE</ralph>' }))).toEqual([]);
   });
 
+  it('hands children the project\'s list and never sets RALPH_PLUGINS itself, which would shut out the host\'s list (#868)', () => {
+    const handed = (plugins: string[], env: NodeJS.ProcessEnv): string[] => {
+      const work = scratchWorktree();
+      const config = join(work.root, '.ralph', 'config.json');
+      writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), plugins }));
+      const run = runSupervisor(work, ['1'], { ...env, FAKE_SIGIL: '<ralph>DONE</ralph>' });
+      expect(run.status).toBe(0);
+      return run.argv.filter((line) => line.startsWith('plugin env '));
+    };
+    expect(handed(['orca'], {})).toEqual(['plugin env run=unset project=orca']);
+    expect(handed([], {})).toEqual(['plugin env run=unset project=']);
+    // An operator's own value still reaches them, the empty one included.
+    expect(handed(['orca'], { RALPH_PLUGINS: '' })).toEqual(['plugin env run= project=orca']);
+    expect(handed(['orca'], { RALPH_PLUGINS: 'board' })).toEqual(['plugin env run=board project=orca']);
+  });
+
   it('is never something a loop depends on, so a host that cannot run never stops it', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], {
       ...on,

@@ -42,7 +42,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { STATE_RELATIVE_PATH, parseLoopState, writeJsonAtomically } from "../loop/loop-state";
 import { CONFIG_RELATIVE_PATH, projectRoot } from "../loop/paths";
-import { enabledPlugins, endBackoff, readHealth, runPlugin } from "./plugins";
+import { enabledPlugins, endBackoff, readHealth, readHostPlugins, runPlugin } from "./plugins";
 import { parseProjectConfig } from "../loop/project-config";
 
 type Env = Record<string, string | undefined>;
@@ -370,20 +370,36 @@ export function diagnose(root: string, plugin: string, options: DoctorOptions = 
  * Turn the plugin off for the project: its name out of `.ralph/config.json`'s
  * `plugins`. A loop already running keeps what it started with — its plugin
  * list is resolved once, at start — so the answer says so.
+ *
+ * The host's list (#868) is only named, never edited: it is every project's,
+ * and this repair is offered as one for this project.
  */
-function disablePlugin(root: string, plugin: string): DoctorStep {
+function disablePlugin(root: string, plugin: string, env: Env): DoctorStep {
   const path = join(root, CONFIG_RELATIVE_PATH);
   const step = (result: StepResult, why: string): DoctorStep => ({ check: "", action: DISABLE_REPAIR, result, why });
+  const host = readHostPlugins(env);
+  const onHost = host.names.includes(plugin);
+  const hostRemove = `plugins.ts host-remove ${plugin}`;
+  const hostOnly = (): DoctorStep =>
+    step("not-repairable", `'${plugin}' is on through the host's list ${host.path}, for every project; \`${hostRemove}\` turns it off there`);
+  // RALPH_PLUGINS replaces both lists, so then the host's is not what has it on.
+  const viaHost = onHost && env.RALPH_PLUGINS === undefined;
   let raw: Record<string, unknown>;
   try {
     const contents = readFileSync(path, "utf8");
     parseProjectConfig(contents, path);
     raw = JSON.parse(contents) as Record<string, unknown>;
   } catch (error) {
+    // A config that cannot be read turns nothing on, so the host's list did.
+    if (viaHost) return hostOnly();
     return step("failed", `could not read ${CONFIG_RELATIVE_PATH}: ${error instanceof Error ? error.message : String(error)}`);
   }
   const listed = Array.isArray(raw.plugins) ? (raw.plugins as string[]) : [];
   if (!listed.includes(plugin)) {
+    if (viaHost) return hostOnly();
+    if (env.RALPH_PLUGINS === undefined && env.RALPH_PROJECT_PLUGINS !== undefined) {
+      return step("not-repairable", `'${plugin}' is not in ${CONFIG_RELATIVE_PATH}'s plugins any more; this loop started with it, and drops it when it restarts`);
+    }
     return step("not-repairable", `'${plugin}' is not in ${CONFIG_RELATIVE_PATH}'s plugins; it is enabled by RALPH_PLUGINS for a run, and is turned off there`);
   }
   const rest = listed.filter((name) => name !== plugin);
@@ -395,7 +411,9 @@ function disablePlugin(root: string, plugin: string): DoctorStep {
   }
   return step(
     "repaired",
-    `removed '${plugin}' from ${CONFIG_RELATIVE_PATH}; a loop already running keeps it until it restarts, and the change is the project's to commit`,
+    `removed '${plugin}' from ${CONFIG_RELATIVE_PATH}; a loop already running keeps it until it restarts, and the change is the project's to commit${
+      onHost ? `; the host's list ${host.path} still gives it this project's alerts (\`${hostRemove}\` ends that)` : ""
+    }`,
   );
 }
 
@@ -446,7 +464,7 @@ export function repair(
   }
 
   if (action === DISABLE_REPAIR) {
-    return done(pre, { ...disablePlugin(root, plugin), check: checkId });
+    return done(pre, { ...disablePlugin(root, plugin, env), check: checkId });
   }
   const asked = ask(root, plugin, { mode: "repair", check: checkId, repair: action }, env);
   const step = asked.step ?? {
