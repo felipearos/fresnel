@@ -35,6 +35,7 @@ split.
 - **Seen again:** 2026-12-16
 - **Seen again:** 2026-12-16
 - **Seen again:** 2026-12-22
+- **Seen again:** 2026-12-23
 
 ### production-migrations red on every web PR while a migration-applied PR is unmerged (2026-12-16)
 <!-- learning: prod-ledger-ahead-of-main-reds-every-pr -->
