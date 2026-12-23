@@ -90,7 +90,7 @@ interface Alert {
   navigate: string;
 }
 
-/** The alert in a push (`plugins/webpush/plugin.ts` writes it), or null when it holds none. */
+/** The alert in a push (the web push plugin writes it), or null when it holds none. */
 function alertOf(data: PushMessageData | null): Alert | null {
   try {
     const notification = (data?.json() as { notification?: Record<string, unknown> } | null | undefined)?.notification;
