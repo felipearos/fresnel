@@ -1,8 +1,11 @@
 /**
- * Stuck tickets, split the way an operator acts on them: the ones waiting only
- * on a person applying a migration, the ones the ci-doctor will clear by
- * itself, and the ones stuck for any other reason — which is to say the ones
- * that actually need triage.
+ * What a stuck ticket waits for, and who acts next on any ticket (`whoActs`,
+ * #942): the one rule every list and card of the page reads.
+ *
+ * Stuck tickets are split the way an operator acts on them: the ones a probe
+ * watches (parked), the ones waiting only on a person applying a migration, the
+ * ones the ci-doctor will clear by itself, and the ones stuck for any other
+ * reason, which a person has to look at.
  *
  * A `ci-flake` has its own group because the operator has NOTHING to do about
  * it: `ci-doctor/unpark.ts` puts the ticket back in front of its coder once
@@ -15,7 +18,7 @@
  * An `unknown` reason still sorts with the other reasons: nothing says it is a
  * migration OR a flake, so it needs a look either way.
  *
- * The three groups are a PARTITION. An operator reads the counts as a split of
+ * The groups are a PARTITION. An operator reads the counts as a split of
  * what is stuck, and a ticket in two groups would make the backlog look larger
  * than it is.
  */
@@ -51,7 +54,7 @@ export function stuckGroups(view: Pick<FrontierView, "stuckReasons">, loops: rea
   const groups: StuckGroups = noStuckGroups();
   for (const reason of view.stuckReasons) {
     const group =
-      reason.park !== null && parkLive(reason.park, nowMs) && !personEnds(reason.park)
+      reason.park !== null && parkWaits(reason.park, nowMs)
         ? "parked"
         : reason.kind === "migration"
           ? "migration"
@@ -163,7 +166,8 @@ export function parkText(park: ParkReason, nowMs: number): string {
 export type ActorLoop = Pick<DashboardLoop, "loop" | "role" | "supervisor">;
 
 /** Who has to move a ticket on: the operator, an agent, what it waits for, another person, or nobody. */
-export type ActorKind = "you" | "loop" | "medic" | "doctor" | "wait" | "person" | "nobody";
+export const ACTOR_KINDS = ["you", "loop", "medic", "doctor", "wait", "person", "nobody"] as const;
+export type ActorKind = (typeof ACTOR_KINDS)[number];
 
 /** Who acts next on a ticket, and one line saying why (#942). */
 export interface NextActor {
@@ -207,6 +211,9 @@ export const HUMAN_WHY: Record<HumanReason, string> = {
  */
 export const personEnds = (park: ParkReason): boolean =>
   park.condition.kind === "hold-lifted" || park.condition.kind === "label-removed";
+
+/** Whether a park is a wait nobody here has to act on: live, and not one only a person can end. */
+export const parkWaits = (park: ParkReason, nowMs: number): boolean => parkLive(park, nowMs) && !personEnds(park);
 
 /** What a wake condition names: the PR, issue, check or step to look at. */
 function conditionSubject(condition: ParkCondition): string | null {

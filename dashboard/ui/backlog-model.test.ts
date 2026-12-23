@@ -387,6 +387,8 @@ describe("drawnIssues", () => {
 });
 
 describe("filterTree", () => {
+  /** No ticket is the operator's. */
+  const NONE: ReadonlySet<number> = new Set();
   const node = (
     number: number,
     over: Partial<FrontierTreeNode> = {},
@@ -417,43 +419,50 @@ describe("filterTree", () => {
 
   it("draws everything on all with no text", () => {
     const tree = [group(1, [node(2, { state: "done" })])];
-    expect(filterTree(tree, "", "all")).toEqual(tree);
+    expect(filterTree(tree, "", "all", NONE)).toEqual(tree);
   });
 
   it("hides closed tickets on open, and drops a spec left empty", () => {
     const tree = [group(1, [node(2, { state: "done" }), node(3)]), group(10, [node(11, { state: "done" })])];
-    expect(numbers(filterTree(tree, "", "open"))).toEqual([1, 3]);
+    expect(numbers(filterTree(tree, "", "open", NONE))).toEqual([1, 3]);
   });
 
   it("keeps a closed blocker above an open match, so the chain still reads", () => {
     const tree = [group(1, [node(2, { state: "done" }, [node(3, { state: "blocked" })])])];
-    expect(numbers(filterTree(tree, "", "blocked"))).toEqual([1, 2, 3]);
+    expect(numbers(filterTree(tree, "", "blocked", NONE))).toEqual([1, 2, 3]);
   });
 
   it("finds a ticket by number or title words, and a spec's title lets its children through", () => {
     const tree = [group(1, [node(2, { title: "Fix the login flow" }), node(3)], "Auth rework")];
-    expect(numbers(filterTree(tree, "#3", "all"))).toEqual([1, 3]);
-    expect(numbers(filterTree(tree, "login fix", "all"))).toEqual([1, 2]);
-    expect(numbers(filterTree(tree, "auth", "all"))).toEqual([1, 2, 3]);
-    expect(filterTree(tree, "nothing like it", "all")).toEqual([]);
+    expect(numbers(filterTree(tree, "#3", "all", NONE))).toEqual([1, 3]);
+    expect(numbers(filterTree(tree, "login fix", "all", NONE))).toEqual([1, 2]);
+    expect(numbers(filterTree(tree, "auth", "all", NONE))).toEqual([1, 2, 3]);
+    expect(filterTree(tree, "nothing like it", "all", NONE)).toEqual([]);
   });
 
   it("keeps an open spec with no child tickets yet, and finds it by its number", () => {
     const tree = [group(40, [], "Empty spec"), group(1, [node(2, { state: "done" })])];
-    expect(numbers(filterTree(tree, "", "open"))).toEqual([40]);
-    expect(numbers(filterTree(tree, "#40", "all"))).toEqual([40]);
-    expect(filterTree(tree, "", "you")).toEqual([]);
+    expect(numbers(filterTree(tree, "", "open", NONE))).toEqual([40]);
+    expect(numbers(filterTree(tree, "#40", "all", NONE))).toEqual([40]);
+    expect(filterTree(tree, "", "you", NONE)).toEqual([]);
   });
 
   it("counts only the tickets that pass, not their specs or context rows", () => {
     const tree = [group(1, [node(2, { state: "done" }, [node(3, { state: "blocked" })])])];
-    expect(matchCount(tree, "", "blocked")).toBe(1);
-    expect(matchCount(tree, "", "all")).toBe(2);
+    expect(matchCount(tree, "", "blocked", NONE)).toBe(1);
+    expect(matchCount(tree, "", "all", NONE)).toBe(2);
   });
 
-  it("shows only what waits on the operator on you", () => {
-    const tree = [group(null, [node(5, { human: "needs-info" }), node(6), node(7, { human: "held", state: "done" })])];
-    expect(numbers(filterTree(tree, "", "you"))).toEqual([5]);
+  it("shows only the operator's tickets on you, whatever their state, and never a closed one", () => {
+    const tree = [group(null, [node(5, { state: "in-flight" }), node(6, { human: "needs-info" }), node(7, { state: "done" }), node(8, { state: "blocked" })])];
+    expect(numbers(filterTree(tree, "", "you", new Set([5, 7, 8])))).toEqual([5, 8]);
+    expect(matchCount(tree, "", "you", new Set([5, 7, 8]))).toBe(2);
+  });
+
+  it("keeps and counts a spec that itself waits on the operator, without its other tickets", () => {
+    const tree = [group(1, [node(2)]), group(3, [node(4)])];
+    expect(numbers(filterTree(tree, "", "you", new Set([1])))).toEqual([1]);
+    expect(matchCount(tree, "", "you", new Set([1]))).toBe(1);
   });
 });
 

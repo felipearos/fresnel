@@ -32,6 +32,7 @@ import {
   noStuckGroups,
   parkLive,
   parkText,
+  parkWaits,
   personEnds,
   stuckGroups,
   stuckReasonsByNumber,
@@ -39,6 +40,7 @@ import {
   type NextActor,
   type TicketActor,
   ticketActors,
+  yours,
 } from "./blocked-model";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -117,7 +119,7 @@ function RowTitle({ title, className, children = title }: { title: string; class
  */
 const stuckTint = (reason: StuckReason | undefined, nowMs: number): string =>
   reason?.park
-    ? parkLive(reason.park, nowMs) && !personEnds(reason.park)
+    ? parkWaits(reason.park, nowMs)
       ? "border-border bg-muted/40 text-muted-foreground"
       : "border-status-warn/30 bg-status-warn/10 text-status-warn"
     : reason?.kind === "migration"
@@ -1274,7 +1276,9 @@ function Tree({
   const dropped = droppedByNumber(view);
   const [finishedAt, setFinishedAt] = useState(0);
   const open = view.tree.filter((group) => !group.complete);
-  const shown = filterTree(open, query, show);
+  const { actors } = useContext(Clock);
+  const mine = new Set(yours(actors).map((ticket) => ticket.number));
+  const shown = filterTree(open, query, show, mine);
   const live = shown.filter((group) => group.spec !== null);
   // The spec's own counts read off the unfiltered group, so "42 tickets, 30
   // done" does not shrink when the filter hides the closed ones.
@@ -1284,6 +1288,7 @@ function Tree({
     view.tree.filter((group) => group.complete),
     query,
     "all",
+    mine,
   ).concat(
     query.trim() === ""
       ? []
@@ -1301,7 +1306,7 @@ function Tree({
   const standalone = standaloneRoots(shown);
   // Nest before paging, so a held ticket stays under its holder at a page break.
   const standalonePage = paginate(nestHeld(standalone), standaloneAt, STANDALONE_PER_PAGE);
-  const counts = (value: TreeShow) => matchCount(open, query, value);
+  const counts = (value: TreeShow) => matchCount(open, query, value, mine);
   if (view.tree.length === 0) return <Quiet>No specs or tickets to draw.</Quiet>;
   const nothing = live.length === 0 && standalone.length === 0;
   return (
@@ -1568,7 +1573,7 @@ export function Backlog({
     if (mode !== "tree") choose("tree");
     if (view !== null) {
       const open = view.tree.filter((group) => !group.complete);
-      let cut = filterTree(open, query, show);
+      let cut = filterTree(open, query, show, new Set(yours(actors).map((ticket) => ticket.number)));
       // A row the filter hides cannot be scrolled to: clear the filter for it.
       if (!treeNumbers(cut).has(issue)) {
         setShow("all");

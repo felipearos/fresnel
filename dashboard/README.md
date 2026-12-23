@@ -2007,18 +2007,20 @@ them, and refuses the writes.
   person can end (`hold-lifted`, `label-removed`): the probe watches it, but
   somebody has to take the label off.
 - **Who acts next** (#942). One pure function, `whoActs` in
-  `ui/blocked-model.ts`, says who has to move a ticket on and why in a line.
+  `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,
+  and `ui/actor-line.tsx` draws it.
   The Pipeline's cards and their drawer, the Backlog's rows and the side
   panel's ticket rows show its answer, with "You" filled in. The three lists of
   what waits for the operator (the Backlog's **For you**, the factory's **Needs
-  you**, for every project, and the side panel's **Needs you**) are the
+  you**, for every project, and the side panel's **Needs you**), and the By spec
+  tree's **For you** filter, are the
   tickets whose answer is "you" (`yours`), so they hold the same ones; only the
   factory's leaves out a `held` ticket, a decision already made. The first row
   that matches decides:
 
   | # | The ticket | Who acts |
   | --- | --- | --- |
-  | 1 | blocked, under a live park on `hold-lifted` or `label-removed` | you: take the label off |
+  | 1 | blocked, under a park on `hold-lifted` (which never runs out) or a live one on `label-removed` | you: take the label off |
   | 2 | blocked, under any other live park | what it waits for |
   | 3 | blocked on a flaky test with no park, with a ci-doctor on the roster | the ci-doctor |
   | 4 | blocked, anything else (a migration, a spent park, no reason found) | you |

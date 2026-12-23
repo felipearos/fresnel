@@ -230,8 +230,11 @@ export type TreeShow = "all" | "open" | "blocked" | "you";
 
 export const TREE_SHOWS: readonly TreeShow[] = ["open", "blocked", "you", "all"];
 
-/** Whether one ticket passes the state half of the filter, on its own. */
-export function showsNode(node: Pick<FrontierTreeNode, "state" | "stuck" | "human">, show: TreeShow): boolean {
+/**
+ * Whether one ticket passes the state half of the filter, on its own. `mine`
+ * is the operator's tickets (`yours`), so "you" draws what For you lists (#942).
+ */
+export function showsNode(node: Pick<FrontierTreeNode, "number" | "state" | "stuck">, show: TreeShow, mine: ReadonlySet<number>): boolean {
   switch (show) {
     case "all":
       return true;
@@ -240,18 +243,16 @@ export function showsNode(node: Pick<FrontierTreeNode, "state" | "stuck" | "huma
     case "blocked":
       return node.state === "blocked" || node.stuck !== null;
     case "you":
-      return node.human !== null && (node.state === "open" || node.state === "ready" || node.state === "occupied");
+      return node.state !== "done" && mine.has(node.number);
   }
 }
 
 /**
  * Whether a spec's own heading passes the filter: its state (a spec still in
- * the open tree is open unless it says otherwise; a person never works one,
- * so it never passes "you") and the text typed.
+ * the open tree is open unless it says otherwise) and the text typed.
  */
-function showsSpec(spec: NonNullable<FrontierTreeGroup["spec"]>, query: string, show: TreeShow): boolean {
-  const state = show === "you" ? false : showsNode({ state: spec.state ?? "open", stuck: spec.stuck, human: null }, show);
-  return state && matchesQuery(query, spec.number, spec.title);
+function showsSpec(spec: NonNullable<FrontierTreeGroup["spec"]>, query: string, show: TreeShow, mine: ReadonlySet<number>): boolean {
+  return showsNode({ number: spec.number, state: spec.state ?? "open", stuck: spec.stuck }, show, mine) && matchesQuery(query, spec.number, spec.title);
 }
 
 /**
@@ -260,9 +261,10 @@ function showsSpec(spec: NonNullable<FrontierTreeGroup["spec"]>, query: string, 
  * does, so a match never draws without the chain of blockers above it. A
  * spec whose own number or title matches the text lets every child through
  * the text half. A group with nothing left is dropped, unless its spec
- * itself passes: a spec with no child tickets yet still draws.
+ * itself passes: a spec with no child tickets yet still draws, and so does one
+ * that itself waits on the operator, whatever its children do.
  */
-export function filterTree(groups: readonly FrontierTreeGroup[], query: string, show: TreeShow): FrontierTreeGroup[] {
+export function filterTree(groups: readonly FrontierTreeGroup[], query: string, show: TreeShow, mine: ReadonlySet<number>): FrontierTreeGroup[] {
   if (show === "all" && query.trim() === "") return [...groups];
   const kept: FrontierTreeGroup[] = [];
   for (const group of groups) {
@@ -270,11 +272,11 @@ export function filterTree(groups: readonly FrontierTreeGroup[], query: string, 
     const prune = (nodes: readonly FrontierTreeNode[]): FrontierTreeNode[] =>
       nodes.flatMap((node) => {
         const children = prune(node.children);
-        const hit = showsNode(node, show) && (specHit || matchesQuery(query, node.number, node.title));
+        const hit = showsNode(node, show, mine) && (specHit || matchesQuery(query, node.number, node.title));
         return hit || children.length > 0 ? [{ ...node, children }] : [];
       });
     const roots = prune(group.roots);
-    if (roots.length > 0 || (group.spec !== null && group.roots.length === 0 && showsSpec(group.spec, query, show))) {
+    if (roots.length > 0 || (group.spec !== null && (group.roots.length === 0 || show === "you") && showsSpec(group.spec, query, show, mine))) {
       kept.push({ ...group, roots });
     }
   }
@@ -283,16 +285,18 @@ export function filterTree(groups: readonly FrontierTreeGroup[], query: string, 
 
 /**
  * How many tickets pass the filter on their own: what a filter chip counts.
- * Not the spec headings, and not the tickets kept only to give a match the
- * chain of blockers above it.
+ * Not the tickets kept only to give a match the chain of blockers above it, and
+ * not the spec headings, but for a spec that itself waits on the operator: For
+ * you lists it, and the two counts must agree.
  */
-export function matchCount(groups: readonly FrontierTreeGroup[], query: string, show: TreeShow): number {
+export function matchCount(groups: readonly FrontierTreeGroup[], query: string, show: TreeShow, mine: ReadonlySet<number>): number {
   let count = 0;
   for (const group of groups) {
     const specHit = group.spec !== null && query.trim() !== "" && matchesQuery(query, group.spec.number, group.spec.title);
+    if (show === "you" && group.spec !== null && showsSpec(group.spec, query, show, mine)) count += 1;
     const walk = (nodes: readonly FrontierTreeNode[]) => {
       for (const node of nodes) {
-        if (showsNode(node, show) && (specHit || matchesQuery(query, node.number, node.title))) count += 1;
+        if (showsNode(node, show, mine) && (specHit || matchesQuery(query, node.number, node.title))) count += 1;
         walk(node.children);
       }
     };

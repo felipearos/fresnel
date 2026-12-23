@@ -6,7 +6,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { DashboardLoop, FrontierTreeNode, FrontierView, LoopRole, ParkReason, PullStatusView, StuckReason, TrackerLinkView } from "../contracts";
-import { forYouRows } from "./backlog-model";
+import { filterTree, forYouRows, matchCount, treeNumbers } from "./backlog-model";
+import { yours } from "./blocked-model";
 import type { ProjectRead } from "./factory-model";
 import { pipeline, projectActors, ticketAsks } from "./factory-views-model";
 import { ticketRows } from "./side-panel-model";
@@ -200,6 +201,14 @@ describe("the three lists of what waits for the operator", () => {
     }
   });
 
+  it("are what the Backlog's tree draws and counts on its For you filter", () => {
+    const mine = new Set(yours(projectActors(project("acme"), NOW)).map((ticket) => ticket.number));
+    // The tree has no row for a ticket only its block record names.
+    const drawn = YOURS.filter((number) => number !== 17);
+    expect(sorted([...treeNumbers(filterTree(VIEW.tree, "", "you", mine))])).toEqual(drawn);
+    expect(matchCount(VIEW.tree, "", "you", mine)).toBe(drawn.length);
+  });
+
   it("asks across projects, each ticket with its reason", () => {
     const asks = ticketAsks([project("acme"), project("other")], NOW);
     const one = [
@@ -256,6 +265,7 @@ describe("a blocked ticket with an open pull request", () => {
     const act = { who: "you", name: "You", running: null, because: "block", line };
     const chip = pipeline([project("acme")], NOW)[0]!.columns.review.find((entry) => entry.number === number);
     expect(chip).toMatchObject({ pr: { number: number + 100, state }, held: null, heldKind: null, act });
+    expect(forYouRows(projectActors(project("acme"), NOW)).find((row) => row.number === number)?.actor).toEqual(act);
     expect(panel(PRS).find((row) => row.number === number)).toMatchObject({ state: "in-flight", pull: { pr: number + 100 }, act });
   });
 });

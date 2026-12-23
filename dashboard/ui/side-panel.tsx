@@ -200,6 +200,8 @@ export function ProjectSidePanel(props: {
   tracker: TrackerState;
   /** The project's roster, which decides who acts next on a ticket; null until it is read. */
   loops: readonly ActorLoop[] | null;
+  /** When the roster was read, the clock the Backlog judges a park by too; null until it is. */
+  nowMs: number | null;
   repoUrl: string | null;
   state: PanelState;
   setState: (next: (state: PanelState) => PanelState) => void;
@@ -213,6 +215,7 @@ function useKnown(
   frontier: Read<FrontierRead | null>,
   tracker: TrackerState,
   loops: readonly ActorLoop[] | null,
+  nowMs: number | null,
 ): { data: FrontierRead | null; linked: boolean; tickets: TicketRow[] | null } {
   const data = frontier.state === "loading" ? null : frontier.data;
   // A PR names the GitHub issues it closes; only on a GitHub-tracked project are those the panel's tickets.
@@ -222,9 +225,9 @@ function useKnown(
     () =>
       data?.view
         ? // Without the roster a medic at work reads as absent, so the PRs decide nothing until it is in.
-          ticketRows(data.view, linked && loops !== null ? data.prs : null, loops ?? [], Date.parse(data.readAt))
+          ticketRows(data.view, linked && loops !== null ? data.prs : null, loops ?? [], nowMs ?? Date.parse(data.readAt))
         : null,
-    [data, linked, loops],
+    [data, linked, loops, nowMs],
   );
   return { data, linked, tickets };
 }
@@ -233,6 +236,7 @@ export function SidePanel({
   project,
   tracker,
   loops,
+  nowMs,
   repoUrl,
   frontier,
   state,
@@ -241,12 +245,14 @@ export function SidePanel({
   project: string;
   tracker: TrackerState;
   loops: readonly ActorLoop[] | null;
+  /** When the roster was read, the clock the Backlog judges a park by too; null until it is. */
+  nowMs: number | null;
   repoUrl: string | null;
   frontier: Read<FrontierRead | null>;
   state: PanelState;
   setState: (next: (state: PanelState) => PanelState) => void;
 }) {
-  const { data, linked, tickets } = useKnown(frontier, tracker, loops);
+  const { data, linked, tickets } = useKnown(frontier, tracker, loops, nowMs);
   const pulls = data?.pulls ?? null;
   const open = useCallback((tab: PanelTab) => setState((current) => openTab(current, tab)), [setState]);
   const tab = state.active === null ? null : (state.tabs[state.active] ?? null);
@@ -430,6 +436,8 @@ export function PanelSheet({
   project: string;
   tracker: TrackerState;
   loops: readonly ActorLoop[] | null;
+  /** When the roster was read, the clock the Backlog judges a park by too; null until it is. */
+  nowMs: number | null;
   repoUrl: string | null;
   /** What to show; null closes the sheet. */
   tab: AddressTab | null;
@@ -468,6 +476,7 @@ function SheetDetail({
   project,
   tracker,
   loops,
+  nowMs,
   repoUrl,
   tab,
   open,
@@ -475,12 +484,14 @@ function SheetDetail({
   project: string;
   tracker: TrackerState;
   loops: readonly ActorLoop[] | null;
+  /** When the roster was read, the clock the Backlog judges a park by too; null until it is. */
+  nowMs: number | null;
   repoUrl: string | null;
   tab: AddressTab;
   open: (tab: AddressTab) => void;
 }) {
   const { read } = useFrontier(project);
-  const { data, linked, tickets } = useKnown(read, tracker, loops);
+  const { data, linked, tickets } = useKnown(read, tracker, loops, nowMs);
   const openDetail = useCallback((next: PanelTab) => "number" in next && open(next), [open]);
   return (
     <>

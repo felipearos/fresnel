@@ -34,7 +34,7 @@ import {
 } from "../contracts";
 import { STOP_CONFIRMATIONS } from "../control-adapter";
 import { historyView, mergeFeeds, notificationFeed } from "../records";
-import { ticketActors, yours } from "../ui/blocked-model";
+import { ACTOR_KINDS, ticketActors, yours } from "../ui/blocked-model";
 import { demoConnectors } from "./connectors";
 import { SHOWCASE_ID, type DemoPageContext } from "./page-context";
 import { NIGHT_BATCH_ID, STATUS_PAGE_ID, nightBatchFacts, statusPageFacts } from "./quiet";
@@ -131,7 +131,7 @@ describe("the showcase project", () => {
   it("shows every answer to who acts next, by every way of reaching the operator (#942)", () => {
     const actors = ticketActors(frontier, facts.snapshot.frontier!.prs, dashboard.loops, NOW);
     const said = [...actors.values()].flatMap((entry) => (entry.actor === null ? [] : [entry.actor]));
-    covers(said.map((actor) => actor.who), ["you", "loop", "medic", "doctor", "wait", "person", "nobody"] as const);
+    covers(said.map((actor) => actor.who), ACTOR_KINDS);
     covers(yours(actors).map((entry) => entry.actor.because), ["human", "block", "park", "pull"] as const);
     // A medic at work and one that may come, a loop that is down, and a wait whose PR is known.
     covers(said.map((actor) => actor.running), [true, false, null]);
