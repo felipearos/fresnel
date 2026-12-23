@@ -1401,6 +1401,7 @@ function StartedToast({ project, name, onDismiss }: { project: string; name: str
   return (
     <div
       role="status"
+      data-corner-note
       className="fixed right-4 bottom-4 z-50 flex max-w-sm items-start gap-2.5 border border-l-2 border-status-good/35 border-l-status-good bg-popover px-3 py-2.5 text-sm shadow-lg"
     >
       <CircleCheck className={cn("mt-0.5 size-4 shrink-0", TONE_TEXT.good)} />

@@ -1,0 +1,445 @@
+/**
+ * What makes a page of the dashboard hard to use on a phone, as rules a
+ * browser can check: `auditPage` runs inside the page, and `verdict` turns
+ * what it found into the problems a suite reports.
+ *
+ * For tests only (`phone-width.e2e.test.ts`): nothing the demo ships imports it.
+ */
+
+export type PhoneRule = "sideways" | "cut-off" | "squeezed" | "covered" | "tap-target" | "input-zoom";
+
+/** Every rule, in the order they are checked and reported. */
+export const PHONE_RULES: readonly PhoneRule[] = ["sideways", "cut-off", "squeezed", "covered", "tap-target", "input-zoom"];
+
+export interface Finding {
+  rule: PhoneRule;
+  /** A short name a person can find on the page: tag, slot, label, id, first words. */
+  element: string;
+  /** What was measured. */
+  detail: string;
+  /** `frame` is what every page shares (header, banners, sidebar, dialogs, toasts); `page` is the page's own. */
+  region: "frame" | "page";
+}
+
+/** A finding and the screen width it was made at. */
+export interface WidthFinding extends Finding {
+  width: number;
+}
+
+/**
+ * Measures the page as it stands and returns what a phone's user would trip on.
+ *
+ * It is handed to `page.evaluate`, which sends its source text alone: every
+ * helper and constant it uses must be inside it. It runs without yielding, so
+ * the page cannot redraw between two measurements.
+ */
+export function auditPage(): Finding[] {
+  const MIN_TAP = 32;
+  const TOLERANCE = 1;
+  const MIN_TEXT_WIDTH = 48;
+  const MIN_INPUT_FONT = 16;
+  const CONTROLS = 'button, [role="button"], [role="tab"], [role="menuitem"], [aria-haspopup], summary, a[href]';
+  const FIELDS = "input, textarea, select";
+  const TOASTS = 'ol[aria-label="Notifications"]';
+  const MODALS = '[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="sidebar"][data-mobile="true"]';
+  const FRAME = [
+    "[data-frame-header]",
+    "[data-sleep-banner]",
+    "[data-bridge-banner]",
+    '[data-slot="sidebar"]',
+    '[data-slot="dialog-content"]',
+    TOASTS,
+  ].join(", ");
+
+  const findings: Finding[] = [];
+  const width = document.documentElement.clientWidth;
+
+  // The demo's own bar is no part of the dashboard, a moving element has no
+  // one box to measure, and a hit test looks through a disabled control.
+  const style = document.createElement("style");
+  style.textContent = `
+    [data-demo-banner] { display: none !important; }
+    :root { --demo-banner-height: 0px !important; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    :disabled, [aria-disabled="true"], [data-disabled] { pointer-events: auto !important; }
+    [data-audit-aside], [data-audit-aside] * { pointer-events: none !important; }
+  `;
+  document.head.append(style);
+
+  const styles = new Map<Element, CSSStyleDeclaration>();
+  const styleOf = (element: Element): CSSStyleDeclaration => {
+    let found = styles.get(element);
+    if (found === undefined) styles.set(element, (found = getComputedStyle(element)));
+    return found;
+  };
+  const clips = (value: string): boolean => value === "hidden" || value === "clip";
+  const scrolls = (value: string): boolean => value === "auto" || value === "scroll";
+
+  /**
+   * The ancestors whose overflow applies to `element`, nearest first. An
+   * absolute box escapes the ancestors below the one it is placed against,
+   * and a fixed one escapes them all, so their overflow says nothing of it.
+   */
+  const containers = (element: Element): Element[] => {
+    const list: Element[] = [];
+    let position = styleOf(element).position;
+    for (let parent = element.parentElement; parent !== null; parent = parent.parentElement) {
+      const own = styleOf(parent);
+      const places = own.transform !== "none" || own.translate !== "none" || own.contain.includes("paint");
+      if (position === "fixed" && !places) continue;
+      if (position === "absolute" && own.position === "static" && !places) continue;
+      list.push(parent);
+      position = own.position;
+    }
+    return list;
+  };
+
+  /** Hidden from sight but kept for a screen reader: a box, or a clip, with no room to show anything. */
+  const isTiny = (element: Element): boolean => {
+    const own = styleOf(element);
+    if (/^inset\((50|100)%/.test(own.clipPath)) return true;
+    if (/^rect\((0|1)px,? (0|1)px,? (0|1)px,? (0|1)px\)$/.test(own.clip)) return true;
+    if (!clips(own.overflowX) && !clips(own.overflowY)) return false;
+    const box = element.getBoundingClientRect();
+    return box.width <= 1 || box.height <= 1;
+  };
+
+  const visible = (element: Element): boolean => {
+    if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const box = element.getBoundingClientRect();
+    if (box.width <= 1 && box.height <= 1) return false;
+    if (isTiny(element)) return false;
+    return containers(element).every((parent) => {
+      if (isTiny(parent)) return false;
+      if (!clips(styleOf(parent).overflowY)) return true;
+      // Below the fold of a box that never scrolls: a closed section's content.
+      const outer = parent.getBoundingClientRect();
+      return box.bottom > outer.top && box.top < outer.bottom;
+    });
+  };
+
+  const nameOf = (element: Element): string => {
+    let name = element.tagName.toLowerCase();
+    const slot = element.getAttribute("data-slot");
+    const label = element.getAttribute("aria-label");
+    if (slot !== null) name += `[data-slot="${slot}"]`;
+    if (label !== null) name += `[aria-label="${label}"]`;
+    // An id React or Radix made up changes from one draw to the next.
+    if (element.id !== "" && !/^(radix-|:|_r_|«)/.test(element.id)) name += `#${element.id}`;
+    const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (text !== "") name += ` "${text.length > 40 ? `${text.slice(0, 40)}…` : text}"`;
+    return name;
+  };
+
+  const report = (rule: PhoneRule, element: Element, detail: string): void => {
+    findings.push({ rule, element: nameOf(element), detail, region: element.closest(FRAME) === null ? "page" : "frame" });
+  };
+
+  const textNodes = (element: Element): Text[] =>
+    [...element.childNodes].filter((node): node is Text => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "");
+  const textRects = (element: Element): DOMRect[] =>
+    textNodes(element).flatMap((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+    });
+
+  // Behind an open modal nothing can be reached, so nothing there is judged.
+  const modal = [...document.querySelectorAll(MODALS)].filter((element) => element.checkVisibility()).at(-1) ?? null;
+  const roots = modal === null ? [document.body] : [modal, ...document.querySelectorAll(TOASTS)];
+  // A drawing is one image: its shapes are not elements a person reads or taps.
+  const all = [...new Set(roots.flatMap((root) => [root, ...root.querySelectorAll("*")]))].filter(
+    (element) => !(element instanceof SVGElement && element.ownerSVGElement !== null),
+  );
+  const shown = all.filter(visible);
+
+  /* ---- sideways */
+
+  /** Whether an ancestor scrolls `element` sideways itself, so the page need not. */
+  const inScroller = (element: Element): boolean =>
+    containers(element).some((parent) => scrolls(styleOf(parent).overflowX) && parent.scrollWidth > parent.clientWidth);
+
+  const scrollWidth = document.documentElement.scrollWidth;
+  if (scrollWidth > width) {
+    let widest: Element | null = null;
+    let edge = width;
+    // Not only the visible ones: a box nobody sees can still widen the page.
+    for (const element of all) {
+      const right = element.getBoundingClientRect().right + window.scrollX;
+      if (right <= edge) continue;
+      if (inScroller(element) || containers(element).some((parent) => clips(styleOf(parent).overflowX) && parent !== document.body)) continue;
+      widest = element;
+      edge = right;
+    }
+    if (widest !== null || modal === null) {
+      report("sideways", widest ?? document.documentElement, `the page is ${scrollWidth}px wide on a ${width}px screen`);
+    }
+  }
+
+  // A dialog too wide for the screen scrolls inside its own box, and the page is none the wider.
+  if (modal !== null && scrolls(styleOf(modal).overflowX) && modal.scrollWidth > modal.clientWidth + TOLERANCE) {
+    report("sideways", modal, `its content is ${modal.scrollWidth}px wide in ${modal.clientWidth}px`);
+  }
+
+  /* ---- cut-off */
+
+  const flagged = new Set<Element>();
+  const checkCut = (element: Element, rects: readonly DOMRect[], what: string, own: readonly Element[]): void => {
+    if (rects.length === 0) return;
+    const left = Math.min(...rects.map((rect) => rect.left)) + window.scrollX;
+    const right = Math.max(...rects.map((rect) => rect.right)) + window.scrollX;
+    const pastLeft = left < -TOLERANCE;
+    const pastRight = right > width + TOLERANCE;
+    if (!pastLeft && !pastRight) return;
+    if (inScroller(element)) return;
+    for (const box of [...own, ...containers(element)]) {
+      const computed = styleOf(box);
+      if (computed.overflowX === "visible") continue;
+      if (own.includes(box) && scrolls(computed.overflowX) && box.scrollWidth > box.clientWidth) return;
+      const outer = box.getBoundingClientRect();
+      const onScreen = outer.left + window.scrollX >= -TOLERANCE && outer.right + window.scrollX <= width + TOLERANCE;
+      // Only an ellipsis a person can see says there is more.
+      if (what === "text" && computed.textOverflow === "ellipsis" && onScreen) return;
+      if (!clips(computed.overflowX)) continue;
+      // Cut by a box that ends inside the screen: not the screen's doing. One
+      // that ends at the screen's edge only hides that the page is too wide.
+      const cutsLeft = !pastLeft || outer.left + window.scrollX > TOLERANCE;
+      const cutsRight = !pastRight || outer.right + window.scrollX < width - TOLERANCE;
+      if (cutsLeft && cutsRight) return;
+    }
+    // One fault, one finding: a button off the screen takes its words with it.
+    for (let parent: Element | null = element; parent !== null; parent = parent.parentElement) if (flagged.has(parent)) return;
+    flagged.add(element);
+    report("cut-off", element, `${what} from ${Math.round(left)} to ${Math.round(right)}px on a ${width}px screen`);
+  };
+  for (const element of shown) {
+    const own = styleOf(element);
+    const box = [element.getBoundingClientRect()];
+    if (element.matches(`${CONTROLS}, ${FIELDS}`)) checkCut(element, box, "control", []);
+    else if (element.matches("img, svg, canvas, video")) checkCut(element, box, "image", []);
+    else if (element !== document.body && (scrolls(own.overflowX) || scrolls(own.overflowY))) checkCut(element, box, "scroll container", []);
+    checkCut(element, textRects(element), "text", [element]);
+  }
+
+  /* ---- squeezed */
+
+  for (const element of shown) {
+    const rects = textRects(element);
+    if (rects.length <= 2) continue;
+    let box: Element | null = element;
+    while (box !== null && ["inline", "contents"].includes(styleOf(box).display)) box = box.parentElement;
+    if (box === null) continue;
+    const own = styleOf(box);
+    const room = box.clientWidth - parseFloat(own.paddingLeft) - parseFloat(own.paddingRight);
+    if (room >= MIN_TEXT_WIDTH) continue;
+    const lines = new Set(rects.map((rect) => Math.round(rect.top))).size;
+    if (lines > 2) report("squeezed", element, `${lines} lines in ${Math.round(room)}px`);
+  }
+
+  /* ---- covered, tap-target */
+
+  // Bringing a control to the middle scrolls the boxes around it: each goes back afterwards.
+  const scrolled = new Map<Element, { left: number; top: number }>();
+  const remember = (element: Element): void => {
+    for (let parent = element.parentElement; parent !== null; parent = parent.parentElement) {
+      if (!scrolled.has(parent)) scrolled.set(parent, { left: parent.scrollLeft, top: parent.scrollTop });
+    }
+  };
+
+  /** Whether a tap that lands on `hit` works `control`: on it, inside it, or on the label that activates it. */
+  const works = (control: Element, hit: Element): boolean => {
+    if (control.contains(hit)) return true;
+    const labels = (control as HTMLButtonElement).labels as NodeListOf<HTMLLabelElement> | null | undefined;
+    return [...(labels ?? [])].some((label) => {
+      if (!label.contains(hit)) return false;
+      // Another control inside the label takes the tap for itself.
+      const nearest = hit.closest(`${CONTROLS}, ${FIELDS}`);
+      return nearest === null || nearest === control || !label.contains(nearest);
+    });
+  };
+
+  /** A link among words has the line's height, and making it taller would push the lines apart. */
+  const inSentence = (element: Element): boolean => {
+    if (!element.matches("a[href]") || !styleOf(element).display.startsWith("inline")) return false;
+    let block = element.parentElement;
+    while (block !== null && /^(inline|contents)/.test(styleOf(block).display)) block = block.parentElement;
+    if (block === null) return false;
+    const words = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    while (words.nextNode()) {
+      const node = words.currentNode;
+      if (!/\p{L}/u.test(node.textContent ?? "")) continue;
+      const holder = node.parentElement;
+      if (holder === null || holder.closest('a, button, [role="button"]') !== null) continue;
+      // The block's own words only: not those of another block inside it.
+      let nearest: Element | null = holder;
+      while (nearest !== null && /^(inline|contents)/.test(styleOf(nearest).display)) nearest = nearest.parentElement;
+      if (nearest === block && visible(holder)) return true;
+    }
+    return false;
+  };
+
+  for (const element of shown) {
+    if (!element.matches(CONTROLS)) continue;
+    remember(element);
+    element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    // A link that wraps has one box per line, and the middle of them all can be on neither.
+    const box = [...element.getClientRects()].find((rect) => rect.width > 0 && rect.height > 0) ?? element.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    // No hit is a centre off the screen, which `cut-off` and `sideways` speak for.
+    if (hit !== null && !works(element, hit) && !hit.contains(element)) {
+      report("covered", element, `its centre is under ${nameOf(hit)}`);
+      continue;
+    }
+    // A card drawn over the lower half of a tab leaves its centre free, so the
+    // upper and lower parts are asked too. There a neighbour's invisible hit
+    // area may reach in, and hides nothing: only a box drawn there covers.
+    const over = [0.1, 0.9]
+      .map((part) => ({ at: box.top + box.height * part }))
+      .map(({ at }) => ({ at, lid: document.elementFromPoint(x, at) }))
+      .find(({ at, lid }) => {
+        if (lid === null || works(element, lid) || lid.contains(element)) return false;
+        const drawn = lid.getBoundingClientRect();
+        return at >= drawn.top && at <= drawn.bottom && x >= drawn.left && x <= drawn.right;
+      });
+    if (over !== undefined) {
+      report("covered", element, `partly under ${nameOf(over.lid!)}`);
+      continue;
+    }
+    // A strip whose tabs wrap out of its fixed height puts the second row on
+    // the card below. The tab may be the one painted on top, and is as hard to
+    // read: so ask what lies there with the strip out of the way.
+    const strip = element.closest<HTMLElement>('[role="tablist"]');
+    if (strip !== null && box.bottom > strip.getBoundingClientRect().bottom + TOLERANCE) {
+      strip.setAttribute("data-audit-aside", "");
+      const below = document.elementFromPoint(x, box.top + box.height * 0.9);
+      strip.removeAttribute("data-audit-aside");
+      if (below !== null && !below.contains(strip)) {
+        report("covered", element, `spills out of its strip, onto ${nameOf(below)}`);
+        continue;
+      }
+    }
+    const height = element.getBoundingClientRect().height;
+    if (height >= MIN_TAP - 0.5 || inSentence(element)) continue;
+    // A short box can still take a taller tap (an `::after` hit area, a label): ask the page itself.
+    const step = 0.5;
+    const reach = (direction: 1 | -1): number => {
+      let far = 0;
+      while (far < MIN_TAP) {
+        const at = document.elementFromPoint(x, y + direction * (far + step / 2));
+        if (at === null || !works(element, at)) break;
+        far += step;
+      }
+      return far;
+    };
+    const tappable = Math.max(height, reach(-1) + reach(1));
+    if (tappable < MIN_TAP - 0.5) report("tap-target", element, `${Math.round(tappable * 10) / 10}px high, ${MIN_TAP}px needed`);
+  }
+  for (const [element, { left, top }] of scrolled) element.scrollTo({ left, top, behavior: "instant" });
+
+  /* ---- input-zoom */
+
+  const NOT_TYPED = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+  for (const element of shown) {
+    const typed =
+      element instanceof HTMLInputElement
+        ? !NOT_TYPED.includes(element.type)
+        : element.matches('textarea, select, [contenteditable]:not([contenteditable="false"])');
+    if (!typed) continue;
+    const size = parseFloat(styleOf(element).fontSize);
+    if (size < MIN_INPUT_FONT) report("input-zoom", element, `${size}px text; under ${MIN_INPUT_FONT}px iOS zooms the page in on focus`);
+  }
+
+  style.remove();
+  return findings;
+}
+
+/** What a phone's notch and home bar take from each edge of the screen, in px. */
+export interface Insets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+/**
+ * The controls of the frame a finger would find under the notch or the home
+ * bar. It asks what is drawn at points of those strips rather than comparing
+ * boxes, so a row scrolled out of its list's sight is not taken for one.
+ * Handed to `page.evaluate`, so self-contained like {@link auditPage}.
+ */
+export function controlsUnderInsets(insets: Insets): string[] {
+  // More than `auditPage` calls the frame: the insets are kept by every side sheet and corner note.
+  const FRAME =
+    '[data-frame-header], [data-sleep-banner], [data-bridge-banner], [data-slot="sidebar"], [data-slot="dialog-content"], [data-slot="sheet-content"], [data-corner-note]';
+  const CONTROLS = 'button, [role="button"], [role="tab"], [role="menuitem"], a[href], input, select, textarea';
+  // The demo's bar goes, and its stylesheet with it: that lifts the sidebar and
+  // the toasts clear of the bar, and so of the home bar, which the real page
+  // has to do by itself.
+  const banner = document.querySelector<HTMLElement>("[data-demo-banner]");
+  const bannerCss = document.querySelector<HTMLStyleElement>("#demo-banner-css");
+  const shown = banner?.style.display ?? "";
+  banner?.style.setProperty("display", "none");
+  if (bannerCss !== null) bannerCss.disabled = true;
+  const width = document.documentElement.clientWidth;
+  const height = window.innerHeight;
+  const under = new Set<string>();
+  const STEP = 4;
+  for (let y = 1; y < height; y += STEP) {
+    const inRow = y < insets.top || y > height - insets.bottom;
+    for (let x = 1; x < width; x += STEP) {
+      if (!inRow && x >= insets.left && x <= width - insets.right) continue;
+      const control = document.elementFromPoint(x, y)?.closest(CONTROLS) ?? null;
+      if (control === null || control.closest(FRAME) === null) continue;
+      const name = control.getAttribute("aria-label") ?? (control.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+      under.add(`${control.tagName.toLowerCase()} "${name}"`);
+    }
+  }
+  if (banner !== null) banner.style.display = shown;
+  if (bannerCss !== null) bannerCss.disabled = false;
+  return [...under];
+}
+
+/** How many findings of one rule on one page are spelled out before the rest are counted. */
+const SPELLED_OUT = 5;
+
+/**
+ * A page's name in the report and in the list of known faults: its path below
+ * the project. A factory-wide page keeps its own path behind a prefix, since
+ * `/settings/general` is a page of both.
+ */
+function pageName(path: string): string {
+  const below = /^\/p\/[^/]+(\/.*)?$/.exec(path);
+  return below === null ? `factory:${path}` : (below[1] ?? "/");
+}
+
+/** The line that excuses `rule` on the page at `path`. */
+export function ruleLine(path: string, rule: PhoneRule): string {
+  return `${pageName(path)} ${rule}`;
+}
+
+/**
+ * The problems of one page, from its findings at every width. A listed line
+ * excuses the page's own findings of its rule and nothing of the frame's: the
+ * frame is on every page, so excusing it on one would hide it on all. For the
+ * same reason a line that only the frame still breaks has nothing left to excuse.
+ */
+export function verdict(path: string, findings: readonly WidthFinding[], knownFaults: readonly string[]): string[] {
+  const page = pageName(path);
+  const problems: string[] = [];
+  for (const rule of PHONE_RULES) {
+    const line = ruleLine(path, rule);
+    const listed = knownFaults.includes(line);
+    const found = findings.filter((finding) => finding.rule === rule);
+    const unexcused = found.filter((finding) => !listed || finding.region === "frame");
+    for (const { width, element, detail } of unexcused.slice(0, SPELLED_OUT)) {
+      problems.push(`${page} at ${width}px: ${rule}: ${element} (${detail})`);
+    }
+    if (unexcused.length > SPELLED_OUT) problems.push(`${page}: ${rule}: and ${unexcused.length - SPELLED_OUT} more`);
+    if (listed && !found.some((finding) => finding.region === "page")) {
+      problems.push(`${line} passes now: remove its line from KNOWN_FAULTS`);
+    }
+  }
+  return problems;
+}

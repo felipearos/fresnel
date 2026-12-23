@@ -31,6 +31,7 @@ export function Toaster() {
     <ol
       aria-label="Notifications"
       aria-live="polite"
+      data-corner-note
       className="pointer-events-none fixed right-4 bottom-4 z-[100] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
     >
       {toasts.map(({ id, tone, title, description }) => {
@@ -52,6 +53,7 @@ export function Toaster() {
             <button
               type="button"
               aria-label="Dismiss"
+              data-slot="toast-dismiss"
               className="shrink-0 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
               onClick={() => store.dismiss(id)}
             >

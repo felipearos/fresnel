@@ -3770,3 +3770,44 @@ place: the `executor:` dependency it hands `composeServer`. `compose.ts`, the
 composition, takes the port's `Executor` type alone, binds each executor it is
 given once, and names it after that only as an adapter factory's `exec:`. The route, lifecycle, dispatch, doctor and
 reconcile suites script their executor with `recording-executor.ts` too.
+
+### Phone width
+
+```bash
+bun x vitest run dashboard/demo/phone-width.e2e.test.ts
+```
+
+`demo/phone-width.e2e.test.ts` (#863; it serves the built demo with
+`demo/built-demo.ts`, as the click-through does) opens every main page of the demo's
+`kitchen-sink` project in headless Chromium with touch, at 390 px and then
+360 px, and checks six rules on each (`demo/phone-audit.ts`):
+
+| Rule | Fails when |
+| --- | --- |
+| `sideways` | the page scrolls sideways |
+| `cut-off` | text or a control outside a scrolling box passes the screen's edge |
+| `squeezed` | text wraps to more than two lines in a column under 48 px |
+| `covered` | another element lies over a control, or a tab spills out of its strip |
+| `tap-target` | a control is under 32 px high to a finger; an invisible hit area (`::after`, a label) counts, and a link in a sentence is exempt |
+| `input-zoom` | a field's text is under 16 px, so an iPhone zooms the page |
+
+A page that breaks a rule today has a line in `KNOWN_FAULTS`, one per page and
+rule (`"/backlog tap-target"`; a page outside a project is
+`"factory:/factory covered"`), under the ticket that fixes it. The list only
+shrinks: a line whose fault is gone fails the suite until it is deleted. Never
+add one for a page that passed. The frame around the pages (header, sleep and
+bridge banners, sidebar sheet, dialogs, toasts) cannot be listed. The suite
+opens each of these at both widths, except the bridge banner, which only the
+remote page draws, and also simulates a notch and a home bar. Of the dialogs it
+opens two: Sleep project and the automation editor.
+
+The pages come from `PHONE_PAGES`, compared with `ui/route-tree.ts`: a new
+route goes there, or in `NOT_AUDITED` with the reason. The demo's own banner is
+hidden while measuring, and the suite brings its own fonts, so the result does
+not depend on the host's.
+
+`ui/phone.css` holds the frame's phone rules. All of it sits inside media
+queries for phones (`ui/phone-css.test.ts`), so it cannot change a desktop. The
+page asks for `viewport-fit=cover`, so whatever touches an edge of the screen
+must keep clear of the notch there: a new header takes `data-frame-header`, a
+note fixed in the corner `data-corner-note`.

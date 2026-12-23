@@ -134,6 +134,10 @@ body { padding-bottom: var(--demo-banner-height); }
 [data-slot="sheet-content"][data-side="left"],
 [data-slot="sheet-content"][data-side="right"] { bottom: var(--demo-banner-height); height: auto; }
 [data-slot="sheet-content"][data-side="bottom"] { bottom: var(--demo-banner-height); }
+@media (width < 48rem) {
+  [data-slot="sidebar"][data-mobile="true"] { bottom: var(--demo-banner-height); height: auto; }
+  [data-corner-note] { bottom: calc(1rem + var(--demo-banner-height)); }
+}
 .demo-banner {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483000;
   box-sizing: border-box; min-height: var(--demo-banner-height);
@@ -279,6 +283,8 @@ function clockControls(): HTMLElement[] {
 /** Plain DOM outside React's `#root`: the demo adds the banner, the shell never knows. */
 function addBanner(): void {
   const style = document.createElement("style");
+  // Named so the phone suite can switch it off: its lifts stand in for the home bar's room, which is what is tested.
+  style.id = "demo-banner-css";
   style.textContent = BANNER_CSS;
   document.head.append(style);
 

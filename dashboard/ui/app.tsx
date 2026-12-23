@@ -2329,8 +2329,8 @@ export function LandingPage(): React.ReactNode {
 /** A page that needs no project, drawn without the project chrome while there is none: its title and the route's body. */
 function BareShell({ title }: { title: string }) {
   return (
-    <div className="min-h-svh">
-      <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
+    <div data-bare-shell className="min-h-svh">
+      <header data-frame-header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
         <h1 className="truncate text-sm font-medium">{title}</h1>
       </header>
       <main className="mx-auto w-full max-w-6xl px-6 py-8 sm:px-8">
@@ -2563,7 +2563,7 @@ function ProjectApp({
             onSent={refresh}
           />
           <SidebarInset ref={setInset}>
-            <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
+            <header data-frame-header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
               {/* The floor's sidebar is the rail alone, which collapsing would not change. */}
               {screen.page !== "factory" && <SidebarTrigger className="-ml-1" />}
               {screen.page === "factory" ? (

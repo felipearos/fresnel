@@ -61,7 +61,7 @@ function ChunkFailed() {
 function DialogChunkFailed({ open, onOpenChange }: { open?: boolean; onOpenChange?: (open: boolean) => void }) {
   if (!open) return null;
   return (
-    <div role="alert" className="fixed right-4 bottom-4 z-50 max-w-sm rounded-md border border-destructive bg-background px-3 py-2 text-sm shadow-md">
+    <div role="alert" data-corner-note className="fixed right-4 bottom-4 z-50 max-w-sm rounded-md border border-destructive bg-background px-3 py-2 text-sm shadow-md">
       <p className="font-medium text-destructive">This part of the dashboard did not load</p>
       <p className="text-muted-foreground">The dashboard may have been updated since this page opened, or the connection dropped.</p>
       <div className="mt-2 flex gap-2">
@@ -147,7 +147,7 @@ function lazyWith<M extends Record<K, ComponentType<never>>, K extends keyof M &
  */
 export function DialogLoading({ label = "Loading…" }: { label?: string }) {
   return (
-    <div role="status" className="fixed right-4 bottom-4 z-50 rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground shadow-md">
+    <div role="status" data-corner-note className="fixed right-4 bottom-4 z-50 rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground shadow-md">
       {label}
     </div>
   );
