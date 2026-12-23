@@ -11,6 +11,7 @@ how learnings are split.
 - **Workaround:** do not re-run the read and do not enqueue without it. Update the handoff note, journal, keep the claim and end with `RETRY_LATER`; the next iteration resumes at §5.6.
 - **Fix:** https://github.com/felipearos/fresnel/issues/939
 - **Seen again:** 2026-12-23
+- **Seen again:** 2026-12-23
 
 ### Journal pushes to main keep restarting the merge queue's test (2026-12-22)
 <!-- learning: merge-queue-reset-by-journal-pushes -->
