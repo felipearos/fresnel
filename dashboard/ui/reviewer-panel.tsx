@@ -132,7 +132,7 @@ export function ReviewerPanel({ repoUrls }: { repoUrls: Record<string, string | 
         ) : panel.empty !== null ? (
           <Quiet>{panel.empty}</Quiet>
         ) : (
-          <ul className="divide-y">
+          <ul data-thumb-links className="divide-y">
             {panel.rows.map((row) => (
               <PullLine key={row.key} row={row} />
             ))}

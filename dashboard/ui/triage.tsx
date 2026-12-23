@@ -19,7 +19,7 @@ function Units({ row, repoUrl }: { row: TriagerRow; repoUrl: string | null }) {
   const tf = useTimeFormat();
   if (row.units.length === 0) return <Quiet>No units applied yet.</Quiet>;
   return (
-    <ul className="divide-y">
+    <ul data-thumb-links className="divide-y">
       {row.units.map((unit) => (
         <li key={unit.issue} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-sm first:pt-0 last:pb-0">
           <span className="font-mono text-xs">

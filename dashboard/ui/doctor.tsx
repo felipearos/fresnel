@@ -213,11 +213,11 @@ function PluginPanel({
   return (
     <Card className="gap-4 py-5 shadow-none">
       <CardHeader className="px-5">
-        <CardTitle className="flex items-center gap-2 text-sm">
+        <CardTitle className="flex items-center gap-2 text-sm max-md:col-span-2">
           <Wrench className="size-4 text-muted-foreground" />
           Fix · {plugin.title} plugin
         </CardTitle>
-        <CardDescription className="text-xs">
+        <CardDescription className="text-xs max-md:col-span-2">
           {plugin.problem !== null
             ? "The plugin's doctor did not answer."
             : stepsHere && view.stopped !== null
@@ -226,7 +226,8 @@ function PluginPanel({
                 ? "Every check that could be asked passed."
                 : `${plural(failing.length, "check")} failed. The loop's controls work either way.`}
         </CardDescription>
-        <CardAction className="flex gap-1.5">
+        {/* Under the text on a phone, where beside it they left the words a sliver. */}
+        <CardAction className="flex gap-1.5 max-md:col-span-2 max-md:col-start-1 max-md:row-span-1 max-md:row-start-3 max-md:-ml-2 max-md:justify-self-start">
           <Button variant="ghost" size="xs" onClick={onDiagnose} disabled={working}>
             {busy === "diagnose" ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
             Re-check
@@ -300,7 +301,7 @@ function PluginPanel({
             Not using {plugin.title} here?
             <button
               type="button"
-              className="text-status-bad underline-offset-2 hover:underline disabled:opacity-60"
+              className="text-status-bad underline-offset-2 hover:underline disabled:opacity-60 max-md:min-h-8"
               disabled={working}
               onClick={() => setConfirmDisable(true)}
             >

@@ -153,7 +153,7 @@ export function SentinelPanel({ repoUrls }: { repoUrls: Record<string, string | 
           <>
             {panel.groups.map((group) => (
               <Section key={group.state} title={group.label} count={group.rows.length}>
-                <ul className="divide-y">
+                <ul data-thumb-links className="divide-y">
                   {group.rows.map((row) => (
                     <IssueLine key={row.key} row={row} />
                   ))}
@@ -162,7 +162,7 @@ export function SentinelPanel({ repoUrls }: { repoUrls: Record<string, string | 
             ))}
             {panel.wouldHaveFiled.length > 0 && (
               <Section title="Would have filed" count={panel.wouldHaveFiled.length}>
-                <ul className="divide-y">
+                <ul data-thumb-links className="divide-y">
                   {panel.wouldHaveFiled.map((row) => (
                     <li key={row.key} className={ROW}>
                       <span>{row.sentryUrl !== null ? <External href={row.sentryUrl}>{row.text}</External> : row.text}</span>

@@ -139,6 +139,26 @@
     min-height: 2rem;
   }
 
+  /*
+   * A page whose buttons and tabs are fit for a thumb says so with
+   * `data-thumb` (#864). A link needs its own mark, `data-thumb-links` on the
+   * list or table it stands in: one inside a sentence would push the lines
+   * apart. A button is known by its `data-size`: a tooltip or a menu around it
+   * puts its own name in `data-slot`.
+   */
+  [data-thumb] :is(:is(button, a)[data-size]:not([data-variant="link"]), [data-slot="select-trigger"], [data-slot="tabs-trigger"]) {
+    min-width: 2rem;
+    min-height: 2rem;
+  }
+  [data-thumb-links] a:not([data-size]) {
+    min-height: 2rem;
+  }
+  /* A link laid out as a row centres its own words; any other gets the height as padding, and can still wrap or end in dots. */
+  [data-thumb-links] a:not([data-size], [class*="flex"]) {
+    display: inline-block;
+    padding-block: max(0px, (2rem - 1lh) / 2);
+  }
+
   /* The checkbox's own hit area comes out a hair under what a thumb needs. */
   :is([data-slot="dialog-content"], [data-slot="sheet-content"], [data-thumb-checks]) [data-slot="checkbox"]::after {
     inset-block: -0.625rem;

@@ -87,7 +87,7 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
         ) : (
           <>
             <Section title="in progress" count={panel.inProgress.length}>
-              <ul className="divide-y">
+              <ul data-thumb-links className="divide-y">
                 {panel.inProgress.map((row) => (
                   <li key={row.key} className={ROW}>
                     <span className="font-mono text-xs">
@@ -112,7 +112,7 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
             </Section>
 
             <Section title="finished" count={panel.finished.length}>
-              <ul className="divide-y">
+              <ul data-thumb-links className="divide-y">
                 {panel.finished.map((row) => (
                   <li key={row.key} className={ROW}>
                     <span className="font-mono text-xs">
@@ -128,7 +128,7 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
             </Section>
 
             <Section title="would have acted" count={panel.wouldHaveActed.length}>
-              <ul className="divide-y">
+              <ul data-thumb-links className="divide-y">
                 {panel.wouldHaveActed.map((row) => (
                   <li key={row.key} className={ROW}>
                     <span className="font-mono text-xs">
@@ -146,7 +146,7 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
             </Section>
 
             <Section title="not verifiable live" count={panel.notVerifiableLive.length}>
-              <ul className="divide-y">
+              <ul data-thumb-links className="divide-y">
                 {panel.notVerifiableLive.map((row) => (
                   <li key={row.key} className={ROW}>
                     <span className="font-mono text-xs">
