@@ -17,6 +17,7 @@ import { RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { FAKE_GH_BIN } from "../fake-gh/fake-gh";
 import { fixtureGitEnv } from "../test-support/test-git-env";
 import { subprocessSuite } from "../test-support/test-timeouts";
+import { waitMarker } from "../pr-medic/waiting";
 import {
   ENQUEUE_GRACE_MS,
   MAX_RESCUES,
@@ -478,6 +479,127 @@ describe.each(TROUBLE)("sweep: a %s pull request", (_name, over, reason) => {
   });
 });
 
+describe("sweep: a pull request a medic put down to wait on another (waits-on-pr)", () => {
+  const MIN = 60_000;
+  const PUT = T0 + 50 * MIN;
+  const iso = (at: number): string => new Date(at).toISOString();
+  const started = (state: string, at: number) => [{ ...check(state)[0], startedAt: iso(at) }];
+  /** Asked for at T0, put down at PUT on #71, which is open. */
+  const waiting = (over: Partial<Pull> = {}, other: Partial<Pull> = {}) => {
+    const pr = handed({
+      labels: ["merge-handoff", "merge-rescue", "waits-on-pr"], statusCheckRollup: check("FAILURE"),
+      comments: [said(mark("rescue", HEAD)), said(`waits\n\n${waitMarker("medi", HEAD, 71, PUT)}`, PUT)], ...over,
+    });
+    const blocker = pull({ number: 71, headRefName: "rafa/8-x", ...other });
+    const w = world([pr, blocker]);
+    released(w);
+    const at = async (now: number) => {
+      w.state.now = now;
+      await sweep(w.deps);
+    };
+    const kept = () => pr.labels.includes("merge-handoff");
+    return { pr, blocker, w, at, kept };
+  };
+  const gone = (pr: Pull) => expect(pr.labels.filter((label) => label.startsWith("merge-") || label === "waits-on-pr")).toEqual([]);
+
+  it("is waited for past the hour a medic has to take it", async () => {
+    const { w, at } = waiting();
+    await at(PUT + RESCUE_CLAIM_MS + 1);
+    await at(PUT + STALE_MS);
+    expect(w.state.did).toEqual([]);
+    expect(w.state.log.at(-1)).toContain("#70 waits for #71");
+  });
+
+  it("tells a person once after 3 hours, naming both, and again only for another head", async () => {
+    const { pr, w, at } = waiting();
+    await at(PUT + STALE_MS + 1);
+    await at(PUT + STALE_MS * 3);
+    expect(w.state.pushes).toEqual(["ticket-blocked PR #70 needs you"]);
+    expect(pr.comments.at(-1)!.body).toContain("#70 waits for #71");
+    expect(pr.labels).toEqual(["merge-handoff", "merge-rescue", "waits-on-pr"]);
+    pr.headRefOid = NEXT;
+    const again = w.state.now + 1;
+    pr.comments.push(said(waitMarker("medi", NEXT, 71, again), again));
+    await at(again + STALE_MS + 1);
+    expect(w.state.pushes).toHaveLength(2);
+  });
+
+  it.each(["MERGED", "CLOSED"] as const)("gives a medic a full hour once the other is %s, then goes back to its loop", async (state) => {
+    const { pr, blocker, at, kept } = waiting();
+    const closed = PUT + 5 * RESCUE_CLAIM_MS;
+    Object.assign(blocker, { state, closedAt: iso(closed) });
+    await at(closed + RESCUE_CLAIM_MS);
+    expect(kept()).toBe(true);
+    await at(closed + RESCUE_CLAIM_MS + 1);
+    gone(pr);
+    expect(pr.comments.at(-1)!.body).toContain("no pr-medic took it within an hour");
+  });
+
+  it("gives a medic a full hour from the new head's checks when a push ended the wait, also once they are red", async () => {
+    const pushed = PUT + 4 * RESCUE_CLAIM_MS;
+    const { pr, at, kept } = waiting({ headRefOid: NEXT, statusCheckRollup: started("PENDING", pushed) });
+    await at(pushed + 10 * MIN);
+    expect(kept()).toBe(true);
+    pr.statusCheckRollup = started("FAILURE", pushed);
+    await at(pushed + RESCUE_CLAIM_MS);
+    expect(kept()).toBe(true);
+    await at(pushed + RESCUE_CLAIM_MS + 1);
+    gone(pr);
+  });
+
+  it("counts the hour from a rescue asked for after the wait, as without one", async () => {
+    const { pr, at, kept } = waiting({}, { state: "MERGED", closedAt: iso(PUT + 9 * RESCUE_CLAIM_MS) });
+    pr.comments.push(said(mark("rescue", HEAD), PUT + MIN));
+    await at(PUT + MIN + RESCUE_CLAIM_MS);
+    expect(kept()).toBe(true);
+    await at(PUT + MIN + RESCUE_CLAIM_MS + 1);
+    gone(pr);
+  });
+
+  it("does not wait on a label no marker of ours explains", async () => {
+    for (const comments of [[said(mark("rescue", HEAD))], [said(mark("rescue", HEAD)), { ...said(waitMarker("medi", HEAD, 71, PUT), PUT), viewerDidAuthor: false }]]) {
+      const { pr, at } = waiting({ comments });
+      await at(T0 + RESCUE_CLAIM_MS + 1);
+      gone(pr);
+    }
+  });
+
+  it("waits for the next sweep when the other cannot be read", async () => {
+    const { w, at } = waiting();
+    w.state.fail = { on: "pr view 71", stderr: "HTTP 502" };
+    await at(PUT + STALE_MS * 2);
+    expect(w.state.did).toEqual([]);
+    expect(w.state.log.at(-1)).toContain("could not be read");
+  });
+
+  it("goes back at once when no medic is running", async () => {
+    const { pr, w, at } = waiting();
+    w.state.alive.set("medi", false);
+    await at(PUT + MIN);
+    gone(pr);
+  });
+
+  it("loses the label with the rescue once the queue has it again, and once it merged or closed", async () => {
+    for (const over of [{ labels: ["merge-handoff", "merge-rescue", "waits-on-pr", "queued"] }, { labels: ["merge-handoff", "waits-on-pr", "queued"] }, { state: "MERGED" as const }, { state: "CLOSED" as const }]) {
+      const { pr, at } = waiting(over);
+      await at(PUT + MIN);
+      expect(pr.labels).not.toContain("waits-on-pr");
+      expect(pr.labels).not.toContain("merge-rescue");
+    }
+  });
+
+  it("is not given back when a medic put it down while the sweep waited for the lock", async () => {
+    const { pr, w, at } = waiting({ labels: ["merge-handoff", "merge-rescue"], comments: [said(mark("rescue", HEAD))] });
+    w.deps.withClaimLock = (critical) => {
+      pr.labels.push("waits-on-pr");
+      return critical();
+    };
+    await at(T0 + RESCUE_CLAIM_MS + 1);
+    expect(pr.labels).toEqual(["merge-handoff", "merge-rescue", "waits-on-pr"]);
+    expect(w.state.log.at(-1)).toContain("not returned");
+  });
+});
+
 describe("sweep: never two loops on one branch", () => {
   const taken = (over: Partial<Pull> = {}) => {
     const pr = handed({ labels: ["merge-handoff", "merge-rescue", "medi-wip"], statusCheckRollup: check("FAILURE"), ...over });
@@ -501,7 +623,7 @@ describe("sweep: never two loops on one branch", () => {
   // `judge` says is asserted on its own too.
   it("never calls a medic it cannot see stopped, neither when it judges nor under the lock", async () => {
     const pr = parseHandedOff({ ...pull(), labels: [{ name: "merge-handoff" }, { name: "medi-wip" }] }, [CHECK])!;
-    const context = { nowMs: T0 + STALE_MS * 2, queued: false, holds: () => false, openThreads: () => false };
+    const context = { nowMs: T0 + STALE_MS * 2, queued: false, holds: () => false, openThreads: () => false, blocker: () => null };
     expect(judge(pr, { ...context, medics: [{ name: "medi", running: null }] }).do).toBe("wait");
     expect(judge(pr, { ...context, medics: [{ name: "medi", running: false }] }).do).toBe("return");
 

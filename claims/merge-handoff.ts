@@ -30,6 +30,9 @@
  *   red, conflicting or    a running pr-medic (`merge-rescue`), at most
  *   out of the queue       MAX_RESCUES times; a head the queue only ran out of
  *                          time on is enqueued once more first
+ *   the same, and only     nobody until <n> closes (`waits-on-pr`,
+ *   waiting on #<n>        `pr-medic/case.ts wait`), then a medic for an hour;
+ *                          a person is told once past STALE_MS
  *   the same, with no      the loop that opened it: the hand-off is undone, and
  *   medic to take it       its gate offers the pull request before any new work
  *   open review threads    the same loop: a medic does not answer reviews
@@ -48,12 +51,13 @@ import { inQueueArgs, methodFromEnv, parseInQueue, DEFAULT_QUEUED_LABEL } from "
 import { isConflicting, judgeCi, parseCheck, relevantChecks, requiredFromBase, type Check, type CiVerdict } from "../ci/pr-wait";
 import { classifyRateLimit, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { READY_LABEL, doneLabelFor, withClaimLock, wipLabelFor } from "../frontier/next-tasks";
-import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL } from "../frontier/pull-requests";
+import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL } from "../frontier/pull-requests";
 import { defaultNotify, type Notify } from "../loop/backoff";
 import { snapshot, type LoopReport } from "../loop/loop-state";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { loadProjectConfig, mergeHandoffMax, type MergeMethod } from "../loop/project-config";
 import { medicClaimLockPath, ticketOf } from "../pr-medic/adoption";
+import { newestWait, waitOn, type Wait } from "../pr-medic/waiting";
 import { SLUG } from "../records/learnings";
 import { commonStatePath, leaseBlocksClaim, leasePathFromGit, readLeaseStore, releaseUnit, withLeaseStoreLockWaiting, writeLeaseStore } from "./claim-lease";
 import { HOLD_LABEL } from "./park-store";
@@ -183,6 +187,10 @@ export interface HandedOff {
   lastSaidMs: number;
   /** When the newest check still running started; 0 when none says. */
   checksSinceMs: number;
+  /** When the newest required check on the head started, finished or not; 0 when none says. */
+  newestCheckMs: number;
+  /** The newest wait a medic wrote on it, whether or not it still stands. */
+  wait: Wait | null;
   /** `queueTimedOutAt`. */
   timedOutAt: number | null;
 }
@@ -201,11 +209,14 @@ export function parseHandedOff(raw: unknown, required: readonly string[]): Hande
   const labels = (pr.labels as { name?: unknown }[]).map((label) => label?.name).filter((name): name is string => typeof name === "string");
   const rollup = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
   const checks = relevantChecks(rollup.map(parseCheck).filter((check): check is Check => check !== null), required);
-  const waiting = new Set(checks.filter((check) => check.state === "pending").map((check) => check.name));
-  const started = rollup
-    .filter((entry) => waiting.has(parseCheck(entry)?.name ?? ""))
-    .map((entry) => Date.parse(String((entry as { startedAt?: unknown }).startedAt)))
-    .filter((at) => !Number.isNaN(at));
+  const newestStart = (among: readonly Check[]): number => {
+    const names = new Set(among.map((check) => check.name));
+    const started = rollup
+      .filter((entry) => names.has(parseCheck(entry)?.name ?? ""))
+      .map((entry) => Date.parse(String((entry as { startedAt?: unknown }).startedAt)))
+      .filter((at) => !Number.isNaN(at));
+    return Math.max(0, ...started);
+  };
   const owner = /^([a-z][a-z0-9]*)\//.exec(branch)?.[1] ?? null;
   const mergeStateStatus = text(pr.mergeStateStatus);
   const mergeable = text(pr.mergeable);
@@ -226,7 +237,9 @@ export function parseHandedOff(raw: unknown, required: readonly string[]): Hande
     comments: Array.isArray(pr.comments) ? pr.comments.length : 0,
     closedAt: text(pr.closedAt),
     lastSaidMs: lastSaid(pr.comments),
-    checksSinceMs: Math.max(0, ...started),
+    checksSinceMs: newestStart(checks.filter((check) => check.state === "pending")),
+    newestCheckMs: newestStart(checks),
+    wait: newestWait(pr.comments),
     timedOutAt: queueTimedOutAt(pr.comments),
   };
 }
@@ -238,6 +251,13 @@ export interface MedicView {
   running: boolean | null;
 }
 
+/** The pull request another one waits for: still open, or when it closed. */
+export interface Blocker {
+  open: boolean;
+  /** 0 when it is open or GitHub does not say. */
+  closedAtMs: number;
+}
+
 export interface JudgeContext {
   nowMs: number;
   medics: readonly MedicView[];
@@ -247,6 +267,8 @@ export interface JudgeContext {
   holds: (medic: string) => boolean | null;
   /** Asked only about a green pull request outside the queue: it costs a read. */
   openThreads: () => boolean | null;
+  /** Null when it could not be read. Asked only about a pull request a medic put down: it costs a read. */
+  blocker: (pr: number) => Blocker | null;
 }
 
 export type Action =
@@ -298,7 +320,7 @@ export function judge(pr: HandedOff, context: JudgeContext): Action {
   const longer = (sinceMs: number): boolean => nowMs - Math.max(pr.lastSaidMs, sinceMs) > STALE_MS;
   if (context.queued === null) return wait("whether it is queued could not be read");
   if (context.queued) {
-    if (has(MERGE_RESCUE_LABEL)) return { do: "unrescue" };
+    if (has(MERGE_RESCUE_LABEL) || has(WAITS_ON_PR_LABEL)) return { do: "unrescue" };
     return longer(0) ? notice(`queued ${pr.head}`, "it has been in the merge queue for over 3 hours") : wait("in the merge queue");
   }
 
@@ -306,7 +328,21 @@ export function judge(pr: HandedOff, context: JudgeContext): Action {
     const asked = pr.markers.filter((one) => one.kind === "rescue");
     if (!medics.some((medic) => medic.running === true)) return { do: "return", reason: `${reason}, and no pr-medic is running` };
     if (has(MERGE_RESCUE_LABEL)) {
-      if (nowMs - (asked.at(-1)?.atMs ?? 0) <= RESCUE_CLAIM_MS) return wait(`${reason}; waiting for a pr-medic`);
+      let sinceMs = asked.at(-1)?.atMs ?? 0;
+      const put = pr.wait;
+      if (put !== null && put.atMs > sinceMs) {
+        // Read for a wait a push ended too: where both happened, the later one
+        // is when a medic could first take it.
+        const blocker = context.blocker(put.on);
+        if (blocker === null) return wait(`${reason}; whether #${put.on}, which it waits for, is still open could not be read`);
+        if (blocker.open && waitOn(pr.labels, put, pr.head) !== null) {
+          const why = `#${pr.number} waits for #${put.on} to merge or close`;
+          return nowMs - put.atMs > STALE_MS ? notice(`waits-on ${put.on} ${pr.head}`, `${why}, and has for over 3 hours`) : wait(why);
+        }
+        // The hour a medic has to come was no hour while none could take it.
+        sinceMs = Math.max(put.atMs, blocker.closedAtMs, pr.newestCheckMs);
+      }
+      if (nowMs - sinceMs <= RESCUE_CLAIM_MS) return wait(`${reason}; waiting for a pr-medic`);
       return { do: "return", reason: `${reason}, and no pr-medic took it within an hour` };
     }
     if (asked.length >= MAX_RESCUES) return { do: "return", reason: `${reason} again, after ${asked.length} rescues` };
@@ -410,6 +446,20 @@ function queued(deps: HandoffDeps, pr: HandedOff): boolean | null {
   if (pr.state !== "OPEN") return false;
   const ran = deps.gh(inQueueArgs(String(pr.number), null));
   return ran.status === 0 ? parseInQueue(ran.stdout) : null;
+}
+
+/** What `judge` asks of the pull request another one waits for. */
+function readBlocker(deps: HandoffDeps, pr: number): Blocker | null {
+  const ran = deps.gh(["pr", "view", String(pr), "--json", "state,closedAt"]);
+  try {
+    const { state, closedAt } = JSON.parse(ran.status === 0 ? ran.stdout : "null") as { state?: unknown; closedAt?: unknown };
+    if (state === "OPEN") return { open: true, closedAtMs: 0 };
+    if (state !== "CLOSED" && state !== "MERGED") return null;
+    const at = Date.parse(String(closedAt));
+    return { open: false, closedAtMs: Number.isNaN(at) ? 0 : at };
+  } catch {
+    return null;
+  }
 }
 
 function openThreads(deps: HandoffDeps, pr: number): boolean | null {
@@ -564,7 +614,7 @@ async function settle(deps: HandoffDeps, pr: HandedOff): Promise<void> {
     const ran = deps.harness("records/publish-journal.ts", ["--close", slug, "--pr", String(pr.number), "--scope", scope], owner ?? undefined);
     if (ran.status !== 0) deps.log(`#${pr.number}: the learning ${slug} could not be retired`);
   }
-  unlabel(deps, pr, [MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL], owner === null || !deps.coders.includes(owner) ? undefined : doneLabelFor(owner));
+  unlabel(deps, pr, [MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL], owner === null || !deps.coders.includes(owner) ? undefined : doneLabelFor(owner));
   await push(deps, "pr-merged", `pr-merged:${pr.number}`, `PR #${pr.number} merged${ticket === null ? "" : ` for #${ticket}`}`, pr.url, ticket);
 }
 
@@ -590,7 +640,7 @@ async function closed(deps: HandoffDeps, pr: HandedOff): Promise<void> {
       await push(deps, "ticket-blocked", `merge-handoff:closed:${pr.number}`, `PR #${pr.number} was closed without merging`, `${pr.url}\n#${ticket} waits for you.`, ticket);
     }
   }
-  unlabel(deps, pr, [MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL]);
+  unlabel(deps, pr, [MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL]);
 }
 
 /**
@@ -611,6 +661,7 @@ async function giveBack(deps: HandoffDeps, pr: HandedOff, reason: string, strip:
     const labels = (live.labels ?? []).map((label) => label.name).filter((name): name is string => typeof name === "string");
     const taken = deps.medics.find((medic) => labels.includes(wipLabelFor(medic)) && (medic !== strip || deps.running(medic) !== false));
     if (!labels.includes(MERGE_HANDOFF_LABEL)) return "somebody gave it back already";
+    if (labels.includes(WAITS_ON_PR_LABEL) && !pr.labels.includes(WAITS_ON_PR_LABEL)) return "a medic has just put it down to wait on another pull request";
     if (live.state !== "OPEN" || taken !== undefined) return taken === undefined ? "it is no longer open" : `${taken} has it now`;
     if (!pr.markers.some((one) => one.kind === "returned")) {
       comment(deps, pr.number, `This pull request goes back to **${owner ?? "whoever opened it"}**: ${reason}.\n\n${mark("returned", pr.head)}`);
@@ -619,7 +670,7 @@ async function giveBack(deps: HandoffDeps, pr: HandedOff, reason: string, strip:
       must(deps.harness("tracker/tracker.ts", ["label", "add", String(ticket), READY_LABEL], owner), `labelling #${ticket}`);
       must(deps.harness("tracker/tracker.ts", ["label", "remove", String(ticket), doneLabelFor(owner)], owner), `unlabelling #${ticket}`);
     }
-    unlabel(deps, { ...pr, labels }, [MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL, ...(strip === undefined ? [] : [wipLabelFor(strip)])]);
+    unlabel(deps, { ...pr, labels }, [MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL, ...(strip === undefined ? [] : [wipLabelFor(strip)])]);
     return null;
   });
   if (done !== null) return done;
@@ -655,7 +706,7 @@ async function act(deps: HandoffDeps, pr: HandedOff, action: Action): Promise<st
       unlabel(deps, pr, [], MERGE_RESCUE_LABEL);
       return `${action.reason}; asked for a pr-medic`;
     case "unrescue":
-      unlabel(deps, pr, [MERGE_RESCUE_LABEL]);
+      unlabel(deps, pr, [MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL]);
       return "back in the merge queue; no rescue needed";
     case "return": {
       const kept = await giveBack(deps, pr, action.reason, action.strip);
@@ -691,6 +742,7 @@ export async function sweep(deps: HandoffDeps): Promise<void> {
         queued: queued(deps, one),
         holds: (medic) => ticket !== null && deps.holds(medic, ticket),
         openThreads: () => openThreads(deps, number),
+        blocker: (other) => readBlocker(deps, other),
       });
     try {
       let action: Action | null = pr.comments >= LISTED_COMMENTS ? null : verdict(pr);
