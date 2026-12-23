@@ -9,7 +9,7 @@
  * show any of that.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -20,12 +20,16 @@ import {
   enabledPlugins,
   eventFromFlags,
   healthLine,
+  hostPluginsPath,
   offer,
   offerEvents,
   parsePluginHealth,
   parsePluginList,
+  pluginsForHook,
+  readHostPlugins,
   runPlugin,
 } from "./plugins";
+import { DISABLE_REPAIR, repair, runDoctor } from "./plugin-doctor";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs plugin hooks through bash and bun");
@@ -37,6 +41,12 @@ interface Host {
   root: string;
   dir: string;
   env: Record<string, string>;
+  /** The scratch `XDG_CONFIG_HOME`, so no test reads the operator's own list. */
+  config: string;
+  /** Write a project config that turns these plugins on. */
+  project: (plugins: string[]) => void;
+  /** Write the host's list: a value as JSON, or a string as it is. Returns its path. */
+  hostList: (value: unknown) => string;
   /** Write `plugins/<name>/plugin.ts` with this body. */
   plugin: (name: string, body: string) => void;
   /** What the plugin wrote to its marker file, one line per invocation. */
@@ -50,10 +60,39 @@ function host(label: string): Host {
   const dir = join(root, "plugins");
   mkdirSync(join(root, ".ralph", "logs"), { recursive: true });
   mkdirSync(dir);
+  const config = join(root, "xdg");
   return {
     root,
     dir,
-    env: { PATH: process.env.PATH ?? "", RALPH_PLUGINS_DIR: dir, RALPH_STATE_ROOT: root, RALPH_RUN_ID: "run-1" },
+    config,
+    project: (plugins) =>
+      writeFileSync(
+        join(root, ".ralph", "config.json"),
+        JSON.stringify({
+          repo: "o/r",
+          owner: "o",
+          baseBranch: "main",
+          displayName: "P",
+          secrets: { runner: "none", withhold: [] },
+          refuseFiles: [],
+          envCheck: [],
+          requiredChecks: [],
+          gates: {},
+          promptFragment: ".ralph/prompt.md",
+          coderFragment: ".ralph/coder.md",
+          plan: ".ralph/plan.md",
+          journal: { dir: "journal" },
+          loops: ["ralph"],
+          plugins,
+        }),
+      ),
+    hostList: (value) => {
+      const path = join(config, "ralph", "plugins.json");
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, typeof value === "string" ? value : JSON.stringify(value));
+      return path;
+    },
+    env: { XDG_CONFIG_HOME: config, PATH: process.env.PATH ?? "", RALPH_PLUGINS_DIR: dir, RALPH_STATE_ROOT: root, RALPH_RUN_ID: "run-1" },
     plugin: (name, body) => {
       mkdirSync(join(dir, name), { recursive: true });
       writeFileSync(join(dir, name, "plugin.ts"), body);
@@ -80,35 +119,27 @@ const recording = (name: string, answer = '{"ok":true}', extra = ""): string =>
     `console.log(${JSON.stringify(answer)});`,
   ].join("\n");
 
+const BUN = spawnSync("bash", ["-c", "command -v bun"], { encoding: "utf8" }).stdout.trim() || "bun";
+const cli = (h: Host, args: string[], env: Record<string, string> = {}) =>
+  spawnSync(BUN, [join(dirname(__dirname), "plugins/plugins.ts"), ...args], {
+    encoding: "utf8",
+    cwd: h.root,
+    env: { ...process.env, ...h.env, RALPH_LOOP_NAME: "ralph", ...env },
+    timeout: 30_000,
+  });
+
 describe("which plugins are enabled", () => {
   it("is none by default", () => {
     const h = host("default");
     h.plugin("board", recording("board"));
-    expect(enabledPlugins(h.root, { RALPH_PLUGINS_DIR: h.dir }).names).toEqual([]);
+    expect(enabledPlugins(h.root, { XDG_CONFIG_HOME: h.config, RALPH_PLUGINS_DIR: h.dir }).names).toEqual([]);
   });
 
   it("is what the project turned on", () => {
     const h = host("project");
     h.plugin("board", recording("board"));
-    const config = {
-      repo: "o/r",
-      owner: "o",
-      baseBranch: "main",
-      displayName: "P",
-      secrets: { runner: "none", withhold: [] },
-      refuseFiles: [],
-      envCheck: [],
-      requiredChecks: [],
-      gates: {},
-      promptFragment: ".ralph/prompt.md",
-      coderFragment: ".ralph/coder.md",
-      plan: ".ralph/plan.md",
-      journal: { dir: "journal" },
-      loops: ["ralph"],
-      plugins: ["board"],
-    };
-    writeFileSync(join(h.root, ".ralph", "config.json"), JSON.stringify(config));
-    expect(enabledPlugins(h.root, { RALPH_PLUGINS_DIR: h.dir })).toMatchObject({
+    h.project(["board"]);
+    expect(enabledPlugins(h.root, { XDG_CONFIG_HOME: h.config, RALPH_PLUGINS_DIR: h.dir })).toMatchObject({
       names: ["board"],
       source: "project",
     });
@@ -316,15 +347,6 @@ describe("offering a hook", () => {
 });
 
 describe("the CLI a supervisor calls", () => {
-  const BUN = spawnSync("bash", ["-c", "command -v bun"], { encoding: "utf8" }).stdout.trim() || "bun";
-  const cli = (h: Host, args: string[], env: Record<string, string> = {}) =>
-    spawnSync(BUN, [join(dirname(__dirname), "plugins/plugins.ts"), ...args], {
-      encoding: "utf8",
-      cwd: h.root,
-      env: { ...process.env, ...h.env, RALPH_LOOP_NAME: "ralph", ...env },
-      timeout: 30_000,
-    });
-
   it("hands a recorded event over, prints nothing, and exits 0 whatever the plugin did", () => {
     const h = host("cli");
     h.plugin("board", recording("board"));
@@ -390,5 +412,315 @@ describe("the CLI a supervisor calls", () => {
     // A plugin's own panel lines, under the health line.
     h.plugin("panel", 'if (process.argv[2] === "status") console.log("panel: showing run 7");');
     expect(cli(h, ["status", "--line"], { RALPH_PLUGINS: "panel" }).stdout).toBe("Plugins: panel ok\n  panel: showing run 7\n");
+  });
+});
+
+describe("the host's list (#868)", () => {
+  const list = (...plugins: string[]) => ({ version: 1, plugins });
+  const MALFORMED: [string, unknown][] = [
+    ["not JSON", "{nope"],
+    ["empty", ""],
+    ["an array", ["pager"]],
+    ["null", null],
+    ["another version", { version: 2, plugins: ["pager"] }],
+    ["no version", { plugins: ["pager"] }],
+    ["a name for a list", { version: 1, plugins: "pager" }],
+    ["one bad name among good ones", list("pager", "../escape")],
+    ["a name that is not text", { version: 1, plugins: ["pager", 7] }],
+  ];
+
+  it("lives in the host's config folder", () => {
+    expect(hostPluginsPath({ XDG_CONFIG_HOME: "/x" })).toBe("/x/ralph/plugins.json");
+    expect(hostPluginsPath({ XDG_CONFIG_HOME: " " })).toMatch(/\/\.config\/ralph\/plugins\.json$/);
+  });
+
+  it("gives a plugin only it names the alerts, and nothing else", () => {
+    const h = host("host-only");
+    h.plugin("pager", recording("pager"));
+    h.hostList(list("pager", "pager", "ghost"));
+    const enabled = enabledPlugins(h.root, h.env);
+    expect(enabled).toEqual({ names: ["pager"], unknown: ["ghost"], source: "default", hostOnly: ["pager", "ghost"], hostWhy: null });
+    expect(pluginsForHook(enabled, "on-event")).toEqual({ names: [], unknown: [] });
+    expect(pluginsForHook(enabled, "notify")).toEqual({ names: ["pager"], unknown: ["ghost"] });
+
+    expect(offer(h.root, "on-event", { events: [] }, { env: h.env, urgent: true })).toEqual([]);
+    expect(offer(h.root, "inbox", {}, { env: h.env })).toEqual([]);
+    expect(h.seen("pager")).toEqual([]);
+    expect(h.health()).toBeNull();
+
+    expect(offer(h.root, "notify", { alert: {} }, { env: h.env })).toEqual([
+      { plugin: "ghost", ran: false, ok: false, why: expect.stringMatching(/not installed/) },
+      { plugin: "pager", ran: true, ok: true, why: null },
+    ]);
+    expect(h.seen("pager")).toHaveLength(1);
+    expect(h.seen("pager")[0]).toMatch(/^notify /);
+  });
+
+  it("starts no pulse for a plugin only it names", () => {
+    const h = host("host-pulse");
+    h.plugin("pager", recording("pager"));
+    h.hostList(list("pager"));
+    const ran = cli(h, ["pulse", "--watch"], { RALPH_SUPERVISOR_PID: String(process.pid) });
+    expect(ran.status).toBe(0);
+    expect(ran.signal).toBeNull();
+    expect(h.seen("pager")).toEqual([]);
+  });
+
+  it("leaves a plugin in both lists the project's: every hook, once per alert", () => {
+    const h = host("host-both");
+    h.plugin("board", recording("board"));
+    h.plugin("pager", recording("pager"));
+    h.project(["board"]);
+    h.hostList(list("pager", "board"));
+    expect(enabledPlugins(h.root, h.env)).toMatchObject({ names: ["board", "pager"], source: "project", hostOnly: ["pager"] });
+    offer(h.root, "notify", { alert: {} }, { env: h.env });
+    offer(h.root, "on-event", { events: [] }, { env: h.env });
+    expect(h.seen("board").map((line) => line.split(" ")[0])).toEqual(["notify", "on-event"]);
+    expect(h.seen("pager").map((line) => line.split(" ")[0])).toEqual(["notify"]);
+  });
+
+  it("is ignored whenever RALPH_PLUGINS is set, valid or not", () => {
+    const h = host("host-override");
+    h.plugin("board", recording("board"));
+    h.plugin("pager", recording("pager"));
+    for (const value of [list("pager"), "{nope"]) {
+      h.hostList(value);
+      expect(enabledPlugins(h.root, { ...h.env, RALPH_PLUGINS: "" })).toEqual({ names: [], unknown: [], source: "run" });
+      expect(enabledPlugins(h.root, { ...h.env, RALPH_PLUGINS: "board" })).toEqual({ names: ["board"], unknown: [], source: "run" });
+      expect(cli(h, ["status", "--line"], { RALPH_PLUGINS: "" }).stdout).toBe("Plugins: none enabled\n");
+    }
+  });
+
+  it("is added to the project's list as the run started with it", () => {
+    const h = host("host-started");
+    for (const name of ["board", "extra", "pager"]) h.plugin(name, recording(name));
+    h.project(["board"]);
+    h.hostList(list("pager"));
+    const started = (value: string) => enabledPlugins(h.root, { ...h.env, RALPH_PROJECT_PLUGINS: value });
+    expect(started("extra board")).toMatchObject({ names: ["extra", "board", "pager"], source: "project", hostOnly: ["pager"] });
+    expect(started("")).toMatchObject({ names: ["pager"], source: "default", hostOnly: ["pager"] });
+    expect(started("pager")).toMatchObject({ names: ["pager"], source: "project", hostOnly: [] });
+  });
+
+  it("still counts when the project's config is broken", () => {
+    const h = host("host-broken-project");
+    h.plugin("pager", recording("pager"));
+    h.hostList(list("pager"));
+    writeFileSync(join(h.root, ".ralph", "config.json"), "{nope");
+    expect(enabledPlugins(h.root, h.env)).toMatchObject({ names: ["pager"], source: "default", hostOnly: ["pager"] });
+  });
+
+  it("costs only its own names when it is missing, malformed or unreadable, or names a plugin nobody installed", () => {
+    const h = host("host-broken");
+    h.plugin("board", recording("board"));
+    h.plugin("pager", recording("pager"));
+    h.project(["board"]);
+    let alerts = 0;
+    const delivers = (status: string): void => {
+      expect(readHostPlugins(h.env).status).toBe(status);
+      expect(offer(h.root, "notify", { alert: {} }, { env: h.env })).toContainEqual({ plugin: "board", ran: true, ok: true, why: null });
+      alerts += 1;
+      // Alerts only: `status` runs the plugin too, for its panel.
+      expect(h.seen("board").filter((line) => line.startsWith("notify "))).toHaveLength(alerts);
+      expect(h.seen("pager")).toEqual([]);
+    };
+    delivers("missing");
+    for (const [label, value] of MALFORMED) {
+      const path = h.hostList(value);
+      const read = readHostPlugins(h.env);
+      expect(read, label).toMatchObject({ names: [], status: "malformed" });
+      expect(read.why, label).toContain(path);
+      expect(read.why, label).not.toContain("\n");
+      delivers("malformed");
+    }
+    const broken = cli(h, ["status", "--line"]);
+    expect(broken.status).toBe(0);
+    expect(broken.stdout.split("\n")[0]).toBe("Plugins: board ok");
+    expect(broken.stdout.split("\n")[1]).toMatch(/^ {2}the host's plugin list .* is malformed/);
+
+    const path = h.hostList(list("ghost"));
+    delivers("ok");
+    expect(cli(h, ["enabled"])).toMatchObject({ status: 0, stdout: "board\n" });
+
+    rmSync(path);
+    mkdirSync(path);
+    delivers("unreadable");
+    expect(cli(h, ["status"])).toMatchObject({ status: 0, stdout: expect.stringContaining("is unreadable: not a regular file") });
+  });
+
+  it("does not wait on a FIFO in its place", () => {
+    const h = host("host-fifo");
+    const path = h.hostList("");
+    rmSync(path);
+    expect(spawnSync("mkfifo", [path]).status).toBe(0);
+    const ran = cli(h, ["enabled"]);
+    expect(ran.signal).toBeNull();
+    expect(ran).toMatchObject({ status: 0, stdout: "\n", stderr: expect.stringContaining("is unreadable") });
+  });
+
+  it("is edited one name at a time, keeping the others and their order", () => {
+    const h = host("host-edit");
+    for (const name of ["board", "pager"]) h.plugin(name, recording(name));
+    const path = hostPluginsPath(h.env);
+    const read = (): unknown => JSON.parse(readFileSync(path, "utf8"));
+    const run = (...args: string[]): string => {
+      const ran = cli(h, args);
+      expect(ran).toMatchObject({ status: 0, stderr: "" });
+      expect(ran.stdout.trim().split("\n")).toHaveLength(1);
+      expect(ran.stdout).toContain(path);
+      return ran.stdout;
+    };
+
+    expect(run("host-remove", "pager")).toContain("nothing changed");
+    expect(existsSync(path)).toBe(false);
+    expect(run("host-add", "pager")).toContain("added 'pager'");
+    expect(read()).toEqual(list("pager"));
+    expect(run("host-add", "pager")).toContain("nothing changed");
+    expect(read()).toEqual(list("pager"));
+
+    // A listed plugin that is not installed here is kept, and can be taken out.
+    h.hostList(list("zeta", "pager", "alpha"));
+    run("host-add", "board");
+    expect(read()).toEqual(list("zeta", "pager", "alpha", "board"));
+    expect(run("host-add", "zeta")).toContain("nothing changed");
+    expect(run("host-remove", "pager")).toContain("removed 'pager'");
+    expect(run("host-remove", "pager")).toContain("nothing changed");
+    run("host-remove", "zeta");
+    expect(read()).toEqual(list("alpha", "board"));
+  });
+
+  it("is edited where it points when it is a symlink", () => {
+    const h = host("host-symlink");
+    h.plugin("pager", recording("pager"));
+    const path = h.hostList("");
+    const target = join(h.root, "dotfiles.json");
+    writeFileSync(target, JSON.stringify(list()));
+    rmSync(path);
+    symlinkSync(target, path);
+    expect(cli(h, ["host-add", "pager"]).status).toBe(0);
+    expect(lstatSync(path).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(target, "utf8"))).toEqual(list("pager"));
+  });
+
+  it("refuses an edit it cannot make safely, says why, and leaves the file alone", () => {
+    const h = host("host-refuse");
+    h.plugin("pager", recording("pager"));
+    const refused = (args: string[], why: RegExp): void => {
+      const ran = cli(h, args);
+      expect(ran).toMatchObject({ status: 1, stdout: "" });
+      expect(ran.stderr).toMatch(why);
+    };
+    refused(["host-add", "ghost"], /not installed/);
+    expect(existsSync(hostPluginsPath(h.env))).toBe(false);
+
+    const good = '{ "version": 1,   "plugins": ["pager"] }';
+    const path = h.hostList(good);
+    refused(["host-add", "ghost"], /not installed/);
+    refused(["host-add", "Bad Name"], /not a plugin name/);
+    refused(["host-add"], /usage/);
+    refused(["host-remove"], /usage/);
+    expect(readFileSync(path, "utf8")).toBe(good);
+
+    const broken = '{"version":1,"plugins":["pager","Bad Name"]}';
+    h.hostList(broken);
+    refused(["host-add", "pager"], /malformed/);
+    refused(["host-remove", "pager"], /malformed/);
+    expect(readFileSync(path, "utf8")).toBe(broken);
+
+    rmSync(path);
+    mkdirSync(path);
+    refused(["host-add", "pager"], /unreadable/);
+    refused(["host-remove", "pager"], /unreadable/);
+  });
+
+  it("reports a write that failed", () => {
+    const h = host("host-write");
+    h.plugin("pager", recording("pager"));
+    // `ralph` dangles into a folder that is not there: the list reads as
+    // missing, and creating its folder fails, whoever runs the test.
+    mkdirSync(h.config);
+    symlinkSync(join(h.root, "nowhere", "ralph"), join(h.config, "ralph"));
+    const ran = cli(h, ["host-add", "pager"]);
+    expect(ran).toMatchObject({ status: 1, stdout: "" });
+    expect(ran.stderr).toMatch(/^host-add: /);
+  });
+
+  it("is named wherever the enabled list is shown", () => {
+    const h = host("host-shown");
+    h.plugin("board", 'if (process.argv[2] === "status") console.log("board: panel");');
+    h.plugin("pager", recording("pager"));
+    h.project(["board"]);
+
+    // No list on this host: the form every loop prints at start is unchanged.
+    expect(cli(h, ["status", "--line"]).stdout).toBe("Plugins: board ok\n  board: panel\n");
+    expect(cli(h, ["status"]).stdout).toMatch(
+      /^Plugins: board ok\n {2}board: panel\n {2}from \.ralph\/config\.json: board\n {2}the host's plugin list .* is missing\n$/,
+    );
+
+    const path = h.hostList(list());
+    expect(cli(h, ["status", "--line"]).stdout).toBe("Plugins: board ok\n  board: panel\n");
+
+    h.hostList(list("board", "pager"));
+    expect(cli(h, ["status", "--line"]).stdout.split("\n").slice(0, 3)).toEqual([
+      "Plugins: board ok; pager ok",
+      `  from the host's ${path}, notify only: pager`,
+      "  board: panel",
+    ]);
+    const full = cli(h, ["status"]).stdout;
+    expect(full).toContain("  from .ralph/config.json: board\n");
+    expect(full).toContain(`  from the host's ${path}: board (already the project's), pager (notify only)\n`);
+    expect(JSON.parse(cli(h, ["status", "--json"]).stdout).enabled).toEqual({
+      names: ["board", "pager"],
+      unknown: [],
+      source: "project",
+      hostOnly: ["pager"],
+      hostWhy: null,
+    });
+
+    const enabled = cli(h, ["enabled"]);
+    expect(enabled.stdout).toBe("board pager\n");
+    expect(enabled.stderr).toContain("from .ralph/config.json: board");
+    expect(enabled.stderr).toContain("pager (notify only)");
+    const run = cli(h, ["enabled"], { RALPH_PLUGINS: "board" });
+    expect(run.stdout).toBe("board\n");
+    expect(run.stderr).toBe("from RALPH_PLUGINS for this run: board\n");
+    expect(cli(h, ["status"], { RALPH_PLUGINS: "board" }).stdout).toContain("  from RALPH_PLUGINS for this run: board\n");
+  });
+
+  it("is in the doctor's list, and named by the repair that turns a plugin off", () => {
+    const h = host("host-doctor");
+    const check = {
+      id: "reach",
+      label: "Reach",
+      status: "fail",
+      detail: "no answer",
+      repairs: [{ id: DISABLE_REPAIR, label: "Turn it off", default: false }],
+    };
+    h.plugin("pager", `console.log(${JSON.stringify(JSON.stringify({ ok: true, title: "Pager", checks: [check] }))});`);
+    const path = h.hostList(list("pager"));
+    const off = (env: Record<string, string> = {}) =>
+      repair(h.root, "pager", "reach", DISABLE_REPAIR, { env: { ...h.env, ...env } }).step;
+
+    expect(runDoctor(h.root, [], h.env)).toMatchObject({ enabled: ["pager"], plugins: [{ plugin: "pager", supported: true }] });
+
+    // Only the host's, whether the project's config is absent or fine.
+    for (const prepare of [() => {}, () => h.project([])]) {
+      prepare();
+      const step = off();
+      expect(step.result).toBe("not-repairable");
+      expect(step.why).toContain(path);
+      expect(step.why).toContain("plugins.ts host-remove pager");
+      expect(step.why).not.toContain("RALPH_PLUGINS");
+    }
+    expect(off({ RALPH_PLUGINS: "pager" }).why).toContain("RALPH_PLUGINS");
+
+    // In both: out of the project's, and the host's part is said to remain.
+    h.project(["pager"]);
+    const both = off();
+    expect(both.result).toBe("repaired");
+    expect(both.why).toContain(path);
+    expect(both.why).toContain("alerts");
+    expect(JSON.parse(readFileSync(join(h.root, ".ralph", "config.json"), "utf8"))).not.toHaveProperty("plugins");
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(list("pager"));
   });
 });

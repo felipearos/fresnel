@@ -35,33 +35,51 @@
  * - **Failures are the plugin's health, never the loop's.** A crash, a
  *   timeout, garbage, or a plugin's own `ok:false` is written to
  *   `.ralph/logs/plugins.json` under that plugin's name. The host never throws
- *   and its CLI always exits 0, so no failure path can hold, stop or fail a
- *   loop.
+ *   and every command a loop calls exits 0, so no failure path can hold, stop
+ *   or fail a loop.
  *
  * A plugin runs as the loop's own user with the loop's own environment, so it
  * cannot gain a permission the loop does not have. What it may do with those
  * permissions is the plugin's own allowlist to hold.
  *
  * Which plugins are enabled: `RALPH_PLUGINS` for this run when it is set (an
- * empty value means none), otherwise the project's `plugins` list in
- * `.ralph/config.json`, otherwise none. Off by default.
+ * empty value means none, and the host's list is not read). Otherwise two
+ * lists together, both empty by default:
+ *
+ *   the project's   `plugins` in `.ralph/config.json`, or
+ *                   `RALPH_PROJECT_PLUGINS`, the copy of it the supervisor
+ *                   takes at start so the list is fixed for the run. Every hook.
+ *   the host's      `$XDG_CONFIG_HOME/ralph/plugins.json` (else
+ *                   `~/.config/ralph/plugins.json`), one list for every
+ *                   project on this machine (#868). The `notify` hook only: an
+ *                   alert channel is the operator's, while a plugin that hears
+ *                   every event or writes commands is the project's to choose.
+ *
+ * A host's file that is missing or broken costs the host's names and nothing
+ * else.
  *
  * Usage:
  *   plugins.ts event --event <name> [the flags `loop-state.ts record` takes]
  *   plugins.ts pulse [--watch]
  *   plugins.ts enabled
  *   plugins.ts status [--line | --json]
+ *   plugins.ts host-add <name>
+ *   plugins.ts host-remove <name>
  *
+ * `enabled` prints the names on stdout, and where they came from on stderr.
  * `status` prints one health line, then each enabled plugin's own panel lines
- * (`plugin.ts status`) indented beneath it.
+ * (`plugin.ts status`) indented beneath it, then where the list came from.
+ * `host-add` and `host-remove` edit the host's list. They are an operator's
+ * commands, not a loop's, so they alone exit 1 when they refuse or fail.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { currentLoop } from "../frontier/next-tasks";
 import { STAGES, STOP_KINDS, writeJsonAtomically, type Stage, type StopKind } from "../loop/loop-state";
-import { RALPH_HOME, projectRoot } from "../loop/paths";
+import { CONFIG_RELATIVE_PATH, RALPH_HOME, projectRoot } from "../loop/paths";
 import { PLUGIN_NAME, loadProjectConfig } from "../loop/project-config";
 
 type Env = Record<string, string | undefined>;
@@ -107,38 +125,105 @@ export function parsePluginList(raw: string): string[] {
   return [...new Set(names)];
 }
 
+/** The host's own list, for every project on this machine (#868). */
+export const hostPluginsPath = (env: Env = process.env): string =>
+  join(env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "ralph", "plugins.json");
+
+export interface HostPlugins {
+  path: string;
+  names: string[];
+  status: "ok" | "missing" | "unreadable" | "malformed";
+  /** Why there are no names to use, in one line. Null when there are some. */
+  why: string | null;
+}
+
+/**
+ * Read the host's list. Never throws: every loop on the host reads this file,
+ * so a mistake in it must cost its own names and not a loop.
+ */
+export function readHostPlugins(env: Env = process.env): HostPlugins {
+  const path = hostPluginsPath(env);
+  const none = (status: HostPlugins["status"], why: string): HostPlugins => ({
+    path,
+    names: [],
+    status,
+    why: `the host's plugin list ${path} ${why}`,
+  });
+  let raw: string;
+  try {
+    // Asked before reading: opening a FIFO blocks until somebody writes to it.
+    if (!statSync(path).isFile()) return none("unreadable", "is unreadable: not a regular file");
+    raw = readFileSync(path, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
+    return code === "ENOENT" ? none("missing", "is missing") : none("unreadable", `is unreadable (${code})`);
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return none("malformed", "is malformed: not valid JSON");
+  }
+  if (!isRecord(value)) return none("malformed", "is malformed: not a JSON object");
+  if (value.version !== 1) return none("malformed", "is malformed: 'version' must be 1");
+  if (!Array.isArray(value.plugins)) return none("malformed", "is malformed: 'plugins' must be an array");
+  if (!value.plugins.every((name): name is string => typeof name === "string" && PLUGIN_NAME.test(name))) {
+    return none("malformed", "is malformed: 'plugins' may hold only plugin names (lowercase kebab-case)");
+  }
+  const names = [...new Set(value.plugins)];
+  return names.length === 0 ? none("ok", "names no plugin") : { path, names, status: "ok", why: null };
+}
+
 export interface EnabledPlugins {
-  /** Installed and enabled, in the order they were named. */
+  /** Installed and enabled, in the order they were named: the project's, then the host's. */
   names: string[];
   /** Enabled but not installed. Reported, never run. */
   unknown: string[];
-  /** Where the list came from. */
+  /** Where the project's part of the list came from. */
   source: "run" | "project" | "default";
+  /**
+   * The names only the host's list has, installed or not. They get `notify`
+   * and no other hook. Absent when RALPH_PLUGINS decided, as is `hostWhy`.
+   */
+  hostOnly?: string[];
+  /** Why the host's list gave no names, or null when it gave some. */
+  hostWhy?: string | null;
+}
+
+/** The project's own list: the supervisor's copy from its start, else the config. */
+function projectPlugins(root: string, env: Env): string[] {
+  if (env.RALPH_PROJECT_PLUGINS !== undefined) return parsePluginList(env.RALPH_PROJECT_PLUGINS);
+  try {
+    return loadProjectConfig(root).plugins ?? [];
+  } catch {
+    // No config, or a broken one: the loop refuses to start on that itself,
+    // and a display reading it must not be the thing that throws.
+    return [];
+  }
 }
 
 export function enabledPlugins(root: string, env: Env = process.env): EnabledPlugins {
-  let requested: string[];
-  let source: EnabledPlugins["source"];
-  if (env.RALPH_PLUGINS !== undefined) {
-    requested = parsePluginList(env.RALPH_PLUGINS);
-    source = "run";
-  } else {
-    try {
-      requested = loadProjectConfig(root).plugins ?? [];
-      source = requested.length > 0 ? "project" : "default";
-    } catch {
-      // No config, or a broken one: the loop refuses to start on that itself,
-      // and a display reading it must not be the thing that throws.
-      requested = [];
-      source = "default";
-    }
-  }
   const installed = new Set(availablePlugins(pluginsDir(env)));
-  return {
+  const split = (requested: string[]): Pick<EnabledPlugins, "names" | "unknown"> => ({
     names: requested.filter((name) => installed.has(name)),
     unknown: requested.filter((name) => !installed.has(name)),
-    source,
+  });
+  if (env.RALPH_PLUGINS !== undefined) return { ...split(parsePluginList(env.RALPH_PLUGINS)), source: "run" };
+  const project = projectPlugins(root, env);
+  const host = readHostPlugins(env);
+  const hostOnly = host.names.filter((name) => !project.includes(name));
+  return {
+    ...split([...project, ...hostOnly]),
+    source: project.length > 0 ? "project" : "default",
+    hostOnly,
+    hostWhy: host.why,
   };
+}
+
+/** Which of the enabled plugins get this hook: a host-only one gets `notify` alone. */
+export function pluginsForHook(enabled: EnabledPlugins, hook: PluginHook): Pick<EnabledPlugins, "names" | "unknown"> {
+  const gets = (name: string): boolean => hook === "notify" || !(enabled.hostOnly ?? []).includes(name);
+  return { names: enabled.names.filter(gets), unknown: enabled.unknown.filter(gets) };
 }
 
 /* --------------------------------------------------------------------------
@@ -392,16 +477,17 @@ export interface OfferOptions {
 }
 
 /**
- * Offer one hook to every enabled plugin, in order, and record how each did.
+ * Offer one hook to every enabled plugin that gets it, in order, and record
+ * how each did.
  *
  * Never throws. With no plugin enabled it returns at once, having made no
  * subprocess and written nothing.
  */
 export function offer(root: string, hook: PluginHook, payload: unknown, options: OfferOptions = {}): HookResult[] {
   const env = options.env ?? process.env;
-  let enabled: EnabledPlugins;
+  let enabled: Pick<EnabledPlugins, "names" | "unknown">;
   try {
-    enabled = enabledPlugins(root, env);
+    enabled = pluginsForHook(enabledPlugins(root, env), hook);
   } catch {
     return [];
   }
@@ -557,12 +643,12 @@ function supervisorAlive(env: Env): boolean {
  *
  * `record` only fires at the boundaries around a runner's turn, and that turn
  * holds for tens of minutes; a plugin showing liveness needs something that
- * moves in between. Ends at once when nothing is enabled, and on the first
+ * moves in between. Ends at once when nothing enabled hears events, and on the first
  * pulse after its supervisor is gone, so it never reports a dead loop as
  * working.
  */
 function runPulse(root: string, argv: string[]): void {
-  if (enabledPlugins(root).names.length === 0) return;
+  if (pluginsForHook(enabledPlugins(root), "on-event").names.length === 0) return;
   if (!supervisorAlive(process.env)) return;
   const pulse = (): void => {
     offerEvents(root, [baseEvent(root, "pulse")]);
@@ -605,6 +691,34 @@ function pluginPanel(root: string, plugin: string, env: Env): string[] {
     .map((line) => `  ${line}`);
 }
 
+/** Where each part of the enabled list came from, one line each. */
+function originLines(enabled: EnabledPlugins, env: Env): string[] {
+  const list = (names: string[]): string => (names.length === 0 ? "none" : names.join(", "));
+  const all = [...enabled.names, ...enabled.unknown];
+  if (enabled.source === "run") return [`from RALPH_PLUGINS for this run: ${list(all)}`];
+  const hostOnly = enabled.hostOnly ?? [];
+  const project = all.filter((name) => !hostOnly.includes(name));
+  const taken = env.RALPH_PROJECT_PLUGINS === undefined ? "" : " (as the run started with it)";
+  const host = readHostPlugins(env);
+  const names = host.names.map((name) => `${name} (${hostOnly.includes(name) ? "notify only" : "already the project's"})`);
+  return [
+    `from ${CONFIG_RELATIVE_PATH}${taken}: ${list(project)}`,
+    host.why ?? `from the host's ${host.path}: ${list(names)}`,
+  ];
+}
+
+/**
+ * The one line `status --line` adds about the host's list, or null. Every loop
+ * prints this form at start, so a host that never made a list sees no change.
+ */
+function hostLine(enabled: EnabledPlugins, env: Env): string | null {
+  if (enabled.source === "run") return null;
+  const host = readHostPlugins(env);
+  if (host.status === "malformed" || host.status === "unreadable") return host.why;
+  const hostOnly = enabled.hostOnly ?? [];
+  return hostOnly.length === 0 ? null : `from the host's ${host.path}, notify only: ${hostOnly.join(", ")}`;
+}
+
 function runStatus(root: string, argv: string[]): void {
   const enabled = enabledPlugins(root);
   const record = readHealth(root);
@@ -613,10 +727,14 @@ function runStatus(root: string, argv: string[]): void {
     return;
   }
   console.log(healthLine(record, enabled.names, enabled.unknown));
+  const brief = argv.includes("--line");
+  const added = brief ? hostLine(enabled, process.env) : null;
+  if (added !== null) console.log(`  ${added}`);
   for (const name of enabled.names) {
     for (const line of pluginPanel(root, name, process.env)) console.log(line);
   }
-  if (argv.includes("--line")) return;
+  if (brief) return;
+  for (const line of originLines(enabled, process.env)) console.log(`  ${line}`);
   for (const name of enabled.names) {
     for (const [hook, entry] of Object.entries(record.plugins[name]?.hooks ?? {})) {
       console.log(`  ${name} ${hook}: ${entry.ok ? "ok" : `failed — ${entry.why ?? "no reason"}`} at ${entry.at}`);
@@ -624,17 +742,64 @@ function runStatus(root: string, argv: string[]): void {
   }
 }
 
+/**
+ * Add a name to the host's list, or take one out, and say what happened.
+ *
+ * Throws its refusal. A list that cannot be read is refused rather than
+ * started again, because writing a new one would drop the names it held.
+ */
+function editHostPlugins(command: "host-add" | "host-remove", args: string[], env: Env): string {
+  const [name] = args;
+  if (name === undefined || args.length !== 1) throw new Error(`usage: plugins.ts ${command} <name>`);
+  const host = readHostPlugins(env);
+  if (host.status === "malformed" || host.status === "unreadable") {
+    throw new Error(`${host.why}; left as it is, so fix or remove it first`);
+  }
+  const listed = host.names.includes(name);
+  if (command === "host-add") {
+    if (listed) return `'${name}' is already in ${host.path}; nothing changed`;
+    if (!PLUGIN_NAME.test(name)) throw new Error(`'${name}' is not a plugin name (lowercase kebab-case); ${host.path} is unchanged`);
+    const installed = availablePlugins(pluginsDir(env));
+    if (!installed.includes(name)) {
+      throw new Error(
+        `plugin '${name}' is not installed in ${pluginsDir(env)} (installed: ${installed.join(", ") || "none"}); ${host.path} is unchanged`,
+      );
+    }
+  } else if (!listed) {
+    return `'${name}' is not in ${host.path}; nothing changed`;
+  }
+  const plugins = command === "host-add" ? [...host.names, name] : host.names.filter((other) => other !== name);
+  // The write renames over its target, so a list kept as a symlink (dotfiles)
+  // is written where it points rather than replaced by a plain file.
+  writeJsonAtomically(host.status === "missing" ? host.path : realpathSync(host.path), { version: 1, plugins });
+  return command === "host-add"
+    ? `added '${name}' to ${host.path}: it gets the alerts of every project on this host`
+    : `removed '${name}' from ${host.path}`;
+}
+
 function main(): void {
-  const root = process.env.RALPH_STATE_ROOT ?? projectRoot();
   const argv = process.argv.slice(2);
   const command = argv[0];
+  if (command === "host-add" || command === "host-remove") {
+    try {
+      console.log(editHostPlugins(command, argv.slice(1), process.env));
+    } catch (error) {
+      console.error(`${command}: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+  const root = process.env.RALPH_STATE_ROOT ?? projectRoot();
   if (command === "event") {
     const event = eventFromFlags(argv.slice(1), process.env, loopName(root, process.env));
     if (event !== null) offerEvents(root, [event]);
   } else if (command === "pulse") {
     runPulse(root, argv.slice(1));
   } else if (command === "enabled") {
-    console.log(enabledPlugins(root).names.join(" "));
+    const enabled = enabledPlugins(root);
+    console.log(enabled.names.join(" "));
+    // On stderr: scripts read stdout as the list itself.
+    for (const line of originLines(enabled, process.env)) console.error(line);
   } else if (command === "status" || command === undefined) {
     runStatus(root, argv.slice(1));
   }
