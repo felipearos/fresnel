@@ -148,7 +148,9 @@ folder by what it does; tests sit beside their sources.
   and `ci-doctor/retry-wiring.ts` (the jittered wait and the CI retry the
   pr-medic's gate shares) and the bounded `gh` in `tracker/command.ts`.
 - `plugins/` — the plugin host and `plugin-doctor.ts`; the `slack` and
-  `discord` (#165) notify plugins, which can be on together.
+  `discord` (#165) notify plugins, which can be on together. A project turns
+  plugins on in its config; `~/.config/ralph/plugins.json` turns one on for the
+  whole host, for alerts only (#868).
 - `automations/` — `automations.ts` (scheduled loop actions and agent
   prompts, per project or across all of them, fired by the
   `ralph-automations` systemd user timer running `automations.ts tick`) and

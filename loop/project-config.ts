@@ -225,7 +225,8 @@ export interface ProjectConfig {
   /**
    * Plugins this project turns on, by directory name under the harness's
    * `plugins/`. Optional and empty by default: the loop needs none of them.
-   * `RALPH_PLUGINS` overrides it for one run.
+   * `RALPH_PLUGINS` overrides it for one run, and a host can add plugins that
+   * hear alerts only, in its own file (`plugins/plugins.ts`, #868).
    */
   plugins?: string[];
   /**

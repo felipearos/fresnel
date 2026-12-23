@@ -121,7 +121,7 @@ function recorded(label: string): { handler: (request: Request) => Promise<Respo
   const { root, runtime } = checkout(label, ["mirror"]);
   const { exec, calls } = createRecordingExecutor({ fallback: { status: 0, stdout: JSON.stringify(ANSWER), stderr: "" } });
   const doctor: DoctorFactory = ({ worktree }) =>
-    createDoctorAdapter({ cliDir: HARNESS, root: worktree, bunPath: "/bin/bun", env: { RALPH_PLUGINS: "mirror" }, exec });
+    createDoctorAdapter({ cliDir: HARNESS, root: worktree, bunPath: "/bin/bun", env: { RALPH_PLUGINS: "mirror", RALPH_PROJECT_PLUGINS: "mirror" }, exec });
   const handler = createHandler({ adapter: { read: vi.fn(async () => runtime) }, shell: "", clock: () => ({ nowMs: 0 }), doctor });
   return { handler, calls, root };
 }
@@ -141,8 +141,9 @@ describe("POST /api/doctor", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.invocation).toMatchObject({ command: "/bin/bun", args: [join(HARNESS, "plugins/plugin-doctor.ts")], cwd: root });
     expect(calls[0]?.invocation.env.RALPH_STATE_ROOT).toBe(root);
-    // A page is not a run: the project's config says which plugins are on.
+    // A page is not a run: the lists on disk say which plugins are on.
     expect(calls[0]?.invocation.env).not.toHaveProperty("RALPH_PLUGINS");
+    expect(calls[0]?.invocation.env).not.toHaveProperty("RALPH_PROJECT_PLUGINS");
   });
 
   it("names the plugin, check and repair it was asked for, and Fix all by its flag", async () => {
