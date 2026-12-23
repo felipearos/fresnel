@@ -110,6 +110,7 @@
       { "label": "buildkite-token", "pattern": "\\bbkua_[A-Za-z0-9]{20,}" },
       { "label": "slack-token", "pattern": "\\bxox[abposre]-[A-Za-z0-9-]{10,}" },
       { "label": "discord-webhook", "pattern": "https://(?:(?:ptb|canary)\\.)?discord(?:app)?\\.com/api(?:/v[0-9]+)?/webhooks/[0-9]+/[A-Za-z0-9_-]+" },
+      { "label": "push-endpoint", "pattern": "https://(?:fcm\\.googleapis|[a-z0-9.-]+\\.(?:push\\.services\\.mozilla|push\\.apple|notify\\.windows))\\.com(?::[0-9]+)?/[^\\s\"'<>\\\\]+" },
       { "label": "atlassian-token", "pattern": "\\bATATT[A-Za-z0-9_=-]{20,}" },
       { "label": "connection-string", "pattern": "\\b[a-z][a-z0-9+.-]*://[^\\s:/@]+:[^\\s/@]+@[^\\s]+" },
       { "label": "private-key", "pattern": "-----BEGIN [A-Z ]*PRIVATE KEY-----" }
