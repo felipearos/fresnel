@@ -17,12 +17,15 @@ import { paginate, type Page } from "./pager-model";
 
 export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
 
-export const DELIVERY_TONE: Record<DeliveryView["state"], Tone> = {
+const DELIVERY_TONE: Record<DeliveryView["state"], Tone> = {
   delivered: "good",
   failed: "bad",
   skipped: "warn",
   unconfirmed: "warn",
 };
+
+/** An alert nobody asked for is the operator's own choice, not a warning. */
+export const deliveryTone = ({ state, unasked }: Pick<DeliveryView, "state" | "unasked">): Tone => (unasked ? "neutral" : DELIVERY_TONE[state]);
 
 export const DELIVERY_WORD: Record<DeliveryView["state"], string> = {
   delivered: "delivered",

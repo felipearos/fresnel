@@ -9,7 +9,7 @@
  * and the tests look for them in everything that is kept, answered or logged.
  */
 import { createECDH, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -54,6 +54,8 @@ const MIGRATION = read("migrations/20261223-push-device-command.sql");
 
 async function rig(over: Partial<RelayOptions> = {}) {
   const home = mkdtempSync(join(tmpdir(), "ralph-push-relay-"));
+  mkdirSync(join(home, "ralph"));
+  writeFileSync(join(home, "ralph", "projects.json"), JSON.stringify([{ id: "acme-app" }, { id: "acme-shop" }]));
   const store = await createTestStore();
   onTestFinished(async () => {
     await store.close();
@@ -107,6 +109,8 @@ async function rig(over: Partial<RelayOptions> = {}) {
     );
   const rows = () => store.owner<{ id: string; project: string; state: string; body: unknown; why: string | null }>("select * from ralph.command order by created_at, id");
   return {
+    home,
+    local,
     store,
     bridge,
     relay,
@@ -202,6 +206,28 @@ describe("a device registered from the hosted page", () => {
     expect((await click(r, { action: "remove", device })).result).toMatchObject({ ok: true, value: { removed: true, alerts: { on: false } } });
     // The machine's refusal comes back as it was said.
     expect((await click(r, { action: "rename", device, name: "Ghost" })).result).toMatchObject({ ok: false, error: { kind: "PushRefused", message: `there is no device ${device}` } });
+  });
+
+  it("is sent what was chosen for it: on the host, in the next published read and in the local one", async () => {
+    const r = await rig();
+    const added = await click(r, phone().body);
+    const device = (added.result as { value: { device: string } }).value.device;
+    const choices = { kinds: { "pr-merged": true, "ci-incident": false }, projects: ["acme-shop"] };
+    expect((await click(r, { action: "choose", device, ...choices })).result).toMatchObject({ ok: true, value: { action: "choose", device, choices } });
+    expect(r.machine.runs.at(-1)).toBe(`choose ${device}`);
+
+    expect(JSON.parse(readFileSync(join(r.home, "ralph", "push", "devices", `${device}.json`), "utf8"))).toMatchObject({ choices });
+    await r.bridge.tick();
+    const published = await r.published();
+    expect(published).toMatchObject({ projects: ["acme-app", "acme-shop"], devices: [{ id: device, choices }] });
+    expect(published.kinds).toContainEqual({ id: "pr-merged", name: "PR merged", on: false });
+    expect(await (await r.local(new Request(`${LOCAL}/api/push`))).json()).toEqual(published);
+
+    // What the host does not have is the machine's refusal, not the hosted function's.
+    expect((await click(r, { action: "choose", device, projects: ["acme-gone"] })).result).toMatchObject({
+      ok: false,
+      error: { kind: "PushRefused", message: "'projects' names a project this host does not have" },
+    });
   });
 
   it("runs the host's commands one at a time and in order, whatever name a body carries", async () => {

@@ -220,6 +220,8 @@ export type FeedLine =
       ran?: boolean;
       /** Why it did not arrive, redacted; null when it did. */
       why: string | null;
+      /** For a plugin that failed at nothing and sent it to nobody: why, redacted. */
+      unsent?: string;
       /** For the ticket comment: how the comment ended. */
       outcome?: CommentFeedOutcome;
     };
@@ -772,8 +774,8 @@ export function push(root: string, input: PushInput, soleSender = false): boolea
       root,
       raisedLine(answers.map((answer) => answer.plugin), "absent", "the notification record could not be written; offered to the plugins without it"),
     );
-    // With no plugin on, the feed is all there is to tell.
-    return answers.length === 0 ? fed : answers.some((answer) => answer.ok);
+    // With no plugin on, or none with anybody to send it to, the feed is all there is to tell.
+    return answers.every((answer) => answer.unsent !== undefined) ? fed : answers.some((answer) => answer.ok && answer.unsent === undefined);
   }
   if (claimed === "failed") {
     // The record could not be claimed, so nothing may be sent (it could be a
@@ -820,6 +822,7 @@ export function push(root: string, input: PushInput, soleSender = false): boolea
         ok: answer.ok,
         ran: answer.ran,
         why: answer.ok ? null : clean(answer.why ?? "the plugin gave no reason"),
+        ...(answer.unsent === undefined ? {} : { unsent: clean(answer.unsent) }),
       });
     }
   }

@@ -2,7 +2,7 @@
 
 Alerts can reach the operator's own phone or desktop as push notifications. A
 Device is registered once on the host, under `~/.config/ralph/push/`, and hears
-of every project there. It is not a Connector: a Connector joins one project to
+of every project there unless it chose some. It is not a Connector: a Connector joins one project to
 an outside app and is switched on in that project's committed config, while a
 Device is one person's phone, and which phone that is says nothing about a
 project.

@@ -260,7 +260,7 @@ const EXPECTED: Record<RelayedCommandKind, Verdict[]> = {
     ...BODIES.slice(4).map((body) => bad(`unknown key(s) ${Object.keys(body as object).filter((key) => key !== "id").map((key) => `'${key}'`).join(", ")}: only ${EDIT_NAMES} can be edited`)),
   ],
   // No body above names one of its actions.
-  "push-device": [NOT_OBJECT, NOT_OBJECT, NOT_OBJECT, ...Array.from({ length: 35 }, () => bad("'action' must be one of register, rename, remove, test"))],
+  "push-device": [NOT_OBJECT, NOT_OBJECT, NOT_OBJECT, ...Array.from({ length: 35 }, () => bad("'action' must be one of register, rename, choose, remove, test"))],
 };
 
 describe("COMMAND_PARSERS", () => {

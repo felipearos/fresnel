@@ -5,8 +5,8 @@
  *
  * Run by the plugin host (`plugins/plugins.ts`) as `plugin.ts <hook>` with the
  * payload on stdin, and answers with one JSON line. Only `notify` does
- * anything: an alert of a kind that is on (`push/kinds.ts`) becomes one
- * encrypted push to every device. `on-event` and `inbox` answer ok and do
+ * anything: an alert becomes one encrypted push to every device that wants its
+ * kind and project (`push/choices.ts`). `on-event` and `inbox` answer ok and do
  * nothing. It is on the host's plugin list while there is a device.
  *
  * The alert's body is never sent: it may hold a log or a command's output,
@@ -18,7 +18,7 @@
  */
 import { readFileSync } from "node:fs";
 import { projectRoot } from "../../loop/paths";
-import { currentProjectId } from "../../loop/project-id";
+import { isAlertKind, registeredProject, wants } from "../../push/choices";
 import { ALERT_KINDS } from "../../push/kinds";
 import { reason } from "../../push/push";
 import { type PushMessage, SEND_BUDGET_MS, type SendDeps, sendToDevices } from "../../push/send";
@@ -28,6 +28,8 @@ import { ticketRef } from "../slack/plugin";
 interface Answer {
   ok: boolean;
   why?: string;
+  /** Why nobody was sent it, though nothing failed. */
+  unsent?: string;
 }
 
 const SUBJECT_LIMIT = 120;
@@ -68,8 +70,7 @@ function pullRequest(subject: string, body: string): number | null {
 }
 
 /** The push for one alert, whose tap opens the dashboard at the address the device was registered from. */
-function messageFor(root: string, kind: keyof typeof ALERT_KINDS, alert: Record<string, unknown>, env: Env): (device: Device) => PushMessage {
-  const project = currentProjectId(root, env);
+function messageFor(root: string, project: string, kind: keyof typeof ALERT_KINDS, alert: Record<string, unknown>, env: Env): (device: Device) => PushMessage {
   const loop = env.RALPH_LOOP_NAME?.trim() || null;
   const subject = String(alert.subject ?? "");
   const pr = pullRequest(subject, String(alert.body ?? ""));
@@ -106,15 +107,18 @@ export async function notify(root: string, alert: Record<string, unknown>, deps:
   const env = deps.env ?? process.env;
   try {
     const kind = String(alert.kind ?? "");
-    if (!Object.hasOwn(ALERT_KINDS, kind)) return { ok: false, why: `there is no alert kind '${fitSubject(kind)}' in push/kinds.ts` };
-    const known = kind as keyof typeof ALERT_KINDS;
-    if (!ALERT_KINDS[known].on) return { ok: true };
-    const message = messageFor(root, known, alert, env);
-    const { sent, skipped } = await sendToDevices(message, { budgetMs: budgetLeft(process.uptime() * 1000), ...deps, env });
-    if (sent.some(({ outcome }) => outcome === "delivered") || sent.length + skipped.length === 0) return { ok: true };
+    if (!isAlertKind(kind)) return { ok: false, why: `there is no alert kind '${fitSubject(kind)}' in push/kinds.ts` };
+    const project = registeredProject(root, env);
+    const message = messageFor(root, project, kind, alert, env);
+    const asked = (device: Device): PushMessage | null => (wants(device.choices, kind, project) ? message(device) : null);
+    const { sent, skipped } = await sendToDevices(asked, { budgetMs: budgetLeft(process.uptime() * 1000), ...deps, env });
+    if (sent.some(({ outcome }) => outcome === "delivered")) return { ok: true };
+    // What a broken file chose is unknown, so it counts as the default.
+    const broken = ALERT_KINDS[kind].on ? skipped.length : 0;
+    if (sent.length + broken === 0) return { ok: true, unsent: "no device asked for it" };
     const reasons = sent.slice(0, NAMED_FAILURES).map(({ name, why }) => `${name}: ${why}`);
     if (sent.length > NAMED_FAILURES) reasons.push(`${sent.length - NAMED_FAILURES} more devices failed`);
-    if (skipped.length > 0) reasons.push(unusable(skipped.length));
+    if (broken > 0) reasons.push(unusable(broken));
     return { ok: false, why: reasons.join("; ") };
   } catch (error) {
     return { ok: false, why: reason(error) };
