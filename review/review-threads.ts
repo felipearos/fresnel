@@ -33,14 +33,20 @@
  * So a throttle is waited out here on the frontier's retry policy, and only
  * when it outlasts that budget does the tool exit 75, which the prompt hands
  * back to the supervisor as a wait.
+ *
+ * Every read asks for `--include`, because only the response headers tell the
+ * hourly quota from a burst limit and say when it resets. Exit 75 then names
+ * the spent quota and that time, so nobody has to guess how long to wait (#939).
  */
 import { spawnSync } from "node:child_process";
 import {
   classifyRateLimit,
   isRateLimited,
+  parseIncluded,
   RATE_LIMITED_EXIT,
   retryPolicy,
   withRateLimitRetry,
+  type RateLimitSignal,
   type RetryBudget,
   type RetryDeps,
 } from "../frontier/github-rate-limit";
@@ -121,6 +127,7 @@ const QUERY = `
 query($owner: String!, $name: String!, $pr: Int!, $after: String) {
   viewer { login }
   repository(owner: $owner, name: $name) {
+    nameWithOwner
     pullRequest(number: $pr) {
       reviewThreads(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
@@ -161,6 +168,8 @@ const comment = (raw: RawComment): ThreadComment => ({
 /** One page of the GraphQL answer, narrowed. Throws on a shape it does not know. */
 export function parsePage(raw: string): {
   viewer: string;
+  /** The repository's own name for itself; null when the answer left it out. */
+  repo: string | null;
   threads: ReviewThread[];
   next: string | null;
 } {
@@ -168,6 +177,7 @@ export function parsePage(raw: string): {
     data?: {
       viewer?: { login?: string };
       repository?: {
+        nameWithOwner?: string;
         pullRequest?: {
           reviewThreads?: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: RawThread[] };
         } | null;
@@ -193,12 +203,27 @@ export function parsePage(raw: string): {
       },
     ];
   });
-  return { viewer, threads, next: page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null };
+  const repo = parsed.data?.repository?.nameWithOwner || null;
+  return { viewer, repo, threads, next: page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null };
+}
+
+/** A failed `gh` call, with the stdout where `--include` left the headers. */
+class GhError extends Error {
+  constructor(
+    message: string,
+    readonly stdout: string,
+  ) {
+    super(message);
+    this.name = "GhError";
+  }
 }
 
 function gh(args: string[]): string {
   const run = spawnSync("gh", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
-  if (run.status !== 0) throw new Error(`gh ${args[0]} failed: ${(run.stderr || run.error?.message || "").trim()}`);
+  if (run.status !== 0) {
+    // stdout stays out of the message: it is a whole response, not a reason.
+    throw new GhError(`gh ${args[0]} failed: ${(run.stderr || run.error?.message || "").trim()}`, run.stdout ?? "");
+  }
   return run.stdout;
 }
 
@@ -207,7 +232,39 @@ const retryDeps: RetryDeps = {
   random: Math.random,
 };
 
-const classifyGhFailure = (error: unknown) => classifyRateLimit(error instanceof Error ? error.message : String(error));
+/** One run's patience, shared by all its reads, and what the latest refusal said. */
+interface Patience {
+  budget: RetryBudget;
+  /** Set when the latest refusal was a spent hourly quota; `resetsAt` is null when GitHub gave no usable time. */
+  spentQuota: { resetsAt: string | null; detail: string } | null;
+}
+
+/** An `x-ratelimit-reset` header as a UTC time, or null when it does not name one. */
+function resetTime(header: string | undefined): string | null {
+  if (header === undefined || !/^\d+$/.test(header)) return null;
+  const at = new Date(Number(header) * 1000);
+  // toISOString throws on a time Date cannot represent, and a bad header must
+  // not turn "throttled" into "unreadable".
+  return Number.isNaN(at.getTime()) ? null : at.toISOString().replace(".000Z", "Z");
+}
+
+/**
+ * Classify a failed read, and note what it said about the hourly quota. The
+ * note is rewritten on every refusal, so an earlier one's reset never explains
+ * a later one. It is kept here because `RateLimitedError` carries only a wait,
+ * and that is a mere backoff step when GitHub named none.
+ */
+function classifyGhFailure(error: unknown, patience: Patience): RateLimitSignal | null {
+  const detail = error instanceof Error ? error.message : String(error);
+  // Only the status and headers: gh's stderr already carries GitHub's reason,
+  // and a partial answer's body holds reviewers' words, which may well talk
+  // about a rate limit without there being one.
+  const response = error instanceof GhError ? { ...parseIncluded(error.stdout), body: "" } : null;
+  const signal = classifyRateLimit(detail, response);
+  patience.spentQuota =
+    signal?.kind === "quota" ? { resetsAt: resetTime(response?.headers["x-ratelimit-reset"]), detail } : null;
+  return signal;
+}
 
 /**
  * The most seconds one run sleeps on a throttle, whatever the frontier's
@@ -220,32 +277,48 @@ const MAX_WAIT_SECONDS = 60;
 
 /**
  * One `gh` read that rides out a throttle. The budget is the whole run's, so
- * the repo lookup and every thread page together wait at most the policy's
- * budget, never once per call.
+ * all the thread pages together wait at most the policy's budget, never once
+ * per call.
  */
-function ghPatiently(args: string[], budget: RetryBudget): Promise<string> {
+function ghPatiently(args: string[], patience: Patience): Promise<string> {
   const policy = retryPolicy(process.env);
   const capped = { ...policy, budgetSeconds: Math.min(policy.budgetSeconds, MAX_WAIT_SECONDS) };
-  return withRateLimitRetry(async () => gh(args), classifyGhFailure, retryDeps, capped, budget);
+  return withRateLimitRetry(
+    async () => gh(args),
+    (error) => classifyGhFailure(error, patience),
+    retryDeps,
+    capped,
+    patience.budget,
+  );
 }
 
-async function readThreads(pr: number, repo: string, budget: RetryBudget): Promise<{ viewer: string; threads: ReviewThread[] }> {
-  const [owner, name] = repo.split("/");
+async function readThreads(
+  pr: number,
+  asked: string | null,
+  patience: Patience,
+): Promise<{ viewer: string; repo: string; threads: ReviewThread[] }> {
+  // Without a repo, gh fills the placeholders from the checkout it runs in,
+  // which saves a `gh repo view`: a call that shows no headers when throttled.
+  const [owner, name] = asked === null ? ["{owner}", "{repo}"] : asked.split("/");
+  let repo = asked;
   const threads: ReviewThread[] = [];
   let viewer = "";
   let after: string | null = null;
   // A PR with more than a few hundred threads is not one a loop should merge
   // on its own anyway; the cap only keeps a malformed cursor from looping.
   for (let page = 0; page < 10; page++) {
-    const args = ["api", "graphql", "-f", `query=${QUERY}`, "-F", `owner=${owner}`, "-F", `name=${name}`, "-F", `pr=${pr}`];
+    const args = ["api", "graphql", "--include", "-f", `query=${QUERY}`, "-F", `owner=${owner}`, "-F", `name=${name}`, "-F", `pr=${pr}`];
     if (after !== null) args.push("-F", `after=${after}`);
-    const read = parsePage(await ghPatiently(args, budget));
+    const read = parsePage(parseIncluded(await ghPatiently(args, patience)).body);
     viewer = read.viewer;
+    repo ??= read.repo;
     threads.push(...read.threads);
     after = read.next;
     if (after === null) break;
   }
-  return { viewer, threads };
+  // The reply commands are built on this name; without it they would be wrong.
+  if (repo === null) throw new Error("no nameWithOwner in the answer; pass --repo owner/name");
+  return { viewer, repo, threads };
 }
 
 export function render(pr: number, repo: string, open: OpenThread[]): string {
@@ -285,18 +358,23 @@ export async function main(argv: string[]): Promise<number> {
     console.error(options);
     return 64;
   }
-  const budget: RetryBudget = { waitedSeconds: 0 };
+  const patience: Patience = { budget: { waitedSeconds: 0 }, spentQuota: null };
   try {
-    const repo =
-      options.repo ??
-      (await ghPatiently(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], budget)).trim();
-    const { viewer, threads } = await readThreads(options.pr, repo, budget);
+    const { viewer, repo, threads } = await readThreads(options.pr, options.repo, patience);
     const open = openThreads(threads, viewer);
     console.log(options.json ? JSON.stringify({ pr: options.pr, repo, self: viewer, open }) : render(options.pr, repo, open));
     return open.length === 0 ? 0 : 1;
   } catch (error) {
     if (isRateLimited(error)) {
       // Not "unreadable": the read is fine, GitHub asked us to come back later.
+      if (patience.spentQuota !== null) {
+        // Worded here, not from error.message: its wait is a backoff step when
+        // the reset is unknown, and nonsense when the header was.
+        const { resetsAt, detail } = patience.spentQuota;
+        const when = resetsAt === null ? "GitHub gave no usable reset time" : `it resets at ${resetsAt}`;
+        console.error(`review-threads: GitHub's hourly quota is spent; ${when}. Retry later: ${detail}`);
+        return RATE_LIMITED_EXIT;
+      }
       // The message already carries the wait the retry gave up on.
       console.error(`review-threads: GitHub throttled the read and the wait outlasted its budget. ${error.message}`);
       return RATE_LIMITED_EXIT;
