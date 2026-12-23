@@ -54,11 +54,11 @@ function cacheControls(pathname: string): string[] {
 }
 
 /**
- * The build's files with a fixed name (#857): what makes the dashboard
- * installable. Listed by hand, so a file added without a hash fails below
- * until it has a rule in `vercel.json`.
+ * The build's files with a fixed name: what makes the dashboard installable
+ * (#857), and its service worker (#858). Listed by hand, so a file added
+ * without a hash fails below until it has a rule in `vercel.json`.
  */
-const FIXED_NAMES = ["/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/favicon.svg"];
+const FIXED_NAMES = ["/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/favicon.svg", "/sw.js"];
 
 /**
  * The shell's production build, run once for every test that walks it: a
@@ -125,7 +125,7 @@ describe("vercel.json", () => {
     expect(rewrite("/index-abc123.css")).toBeNull();
     expect(rewrite("/usage-abc123.js")).toBeNull();
     expect(rewrite("/logo-abc123.svg")).toBeNull();
-    // The files without a hash: the manifest and the icons.
+    // The files without a hash: the manifest, the icons and the service worker.
     for (const path of FIXED_NAMES) expect(rewrite(path), path).toBeNull();
     // The sources are anchored: a name that starts like a page is not the page.
     expect(rewrite("/usage-report")).toBeNull();

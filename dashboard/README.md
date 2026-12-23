@@ -283,13 +283,43 @@ sign in if it asks, then:
 To remove it, delete it as any other app; nothing on the host changes.
 
 The demo and the open intake deployment (`RALPH_REMOTE_SURFACE=intake`) have no
-manifest and are not offered as an app. Neither is `bun run dashboard:dev`.
+manifest and no service worker, and are not offered as an app.
+Neither is `bun run dashboard:dev`.
 
 The icons are drawn from the landing page's mark,
 `dashboard/site/public/favicon.svg`. After changing it, run
 `bun run dashboard:icons` and commit the PNGs in `dashboard/app-icons/`; never
 edit one by hand. A new file with a fixed name goes in the list in
 `app-install.ts` and in the `no-cache` rule of `vercel.json`.
+
+### The service worker
+
+The page registers a service worker, `/sw.js` (`app-worker/worker.ts`, #858).
+It does two things:
+
+- **It says when there is no connection.** It passes every page navigation to
+  the network as it came, redirects included, so the Vercel login still works.
+  When the network fails it answers a small "No connection" page held in the
+  script, with **Try again** and no loop state. It leaves every other request
+  alone: API reads, scripts and styles go out as if it were not there.
+- **It says when a newer build is out.** The script carries the build's id, a
+  hash of the whole build that the document holds too
+  (`<meta name="ralph-build">`). The page looks for a newer script when it loads,
+  when it becomes visible again and once an hour while open. When the ids
+  differ it shows **A new version is ready**, with **Reload** and **Dismiss**.
+  It never reloads by itself, since a form may hold a draft.
+
+**It stores nothing**: no Cache Storage, no IndexedDB. A stored page could show
+old loop state as if it were live, keep a login redirect, or hold the app on an
+old build, and none of these can happen with nothing stored. It is also why a
+new worker may take over at once, with pages still open. Keep it that way: do
+not add a cache to make the app work offline.
+
+`/sw.js` is served `no-cache`, by the local server and by `vercel.json`. The
+page registers it only when its document has `<meta name="ralph-installable">`,
+and a registration that fails changes nothing else. `ui/new-version-model.ts`
+holds the rules of the notice, and `app-worker.e2e.test.ts` drives it all in
+chromium.
 
 ## Configuration
 
@@ -2447,8 +2477,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   is checked in or written to disk. Assets are emitted at the top level with
   content-hashed names and absolute links, so a nested deep link resolves
   them and the server can cache them as immutable. The exceptions are the
-  files of `app-install.ts` (the manifest, the icons and the head tags that link
-  them; see "The installed app"): their names are fixed, so each `Asset` says
+  files of `app-install.ts` (the manifest, the icons, the head tags that link
+  them, and the service worker, compiled from `app-worker/`; see "The installed app"): their names are fixed, so each `Asset` says
   whether it is immutable and these are sent `no-cache`. `app-icons/` holds the
   PNGs and `render.ts`, which draws them. The build puts the
   process's `NODE_ENV` back afterwards, since the loops the dashboard starts
@@ -2557,7 +2587,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   as the collector pushed them, with a stand-in bridge that applies queued
   commands. `remote-ui.e2e.test.ts` drives it in chromium: each bridge banner
   state, the stale snapshot stamp, the control lock, a relayed command's
-  queued answer, and the local-only affordances.
+  queued answer, and the local-only affordances. `app-worker.e2e.test.ts`
+  drives it too, through the hooks that answer a redirect and change the
+  build id.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
   simulated factory that runs entirely in the browser, with no server.
   `world.ts` is the simulation: its seed and elapsed simulated time, replayed

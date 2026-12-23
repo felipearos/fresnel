@@ -4,6 +4,7 @@ import { RouterProvider } from "@tanstack/react-router";
 
 import { isIntakeSurface } from "./api";
 import { initializeIntakeTheme } from "./intake-theme";
+import { NewVersion } from "./new-version";
 import { shellPage } from "./project-model";
 import { router } from "./router";
 import { Toaster } from "./toast";
@@ -22,6 +23,8 @@ if (page.kind !== "dashboard") initializeIntakeTheme();
 createRoot(root).render(
   <StrictMode>
     <RouterProvider router={router} />
-    <Toaster />
+    <Toaster>
+      <NewVersion />
+    </Toaster>
   </StrictMode>,
 );
