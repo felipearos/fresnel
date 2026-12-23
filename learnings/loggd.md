@@ -16,6 +16,7 @@ split.
 - **Seen:** 2026-12-23: #5902, #5905, #5908, #5913 and #5925 all added a `drizzle/0125_*` migration. #5902 merged at 15:47Z. #5905 moved to 0126 at 15:53Z, while #5908, #5913 and #5925 still carried 0125.
 - **Workaround:** before renumbering, list the `drizzle/0*.sql` files of the other open PRs (`gh pr view <pr> --json files`). If one already holds the next free number and is green or in CI, do not take the same number: write retry-blocker.json with that PR in `clearedBy`, end RETRY_LATER, and regenerate once it is on main. If that PR is red or parked, take the number, unless production already holds its row.
 - **Fix:** https://github.com/felipearos/loggd/issues/5988
+- **Seen again:** 2026-12-23
 
 ### The E2E job dies before any test because the TMDB stub's port is taken (2026-12-23)
 <!-- learning: e2e-tmdb-stub-port-in-ephemeral-range -->
