@@ -120,6 +120,11 @@ UNIT_PROJECT="${RALPH_PROJECT_ID:-}"
 UNIT_LOOP="${START_LOOP_NAME:-ralph}"
 UNIT="ralph-loop-${UNIT_PROJECT//[^A-Za-z0-9_.-]/-}-${UNIT_LOOP//[^A-Za-z0-9_.-]/-}"
 SCOPE="${UNIT}.scope"
+# All loops of the host run inside this one slice, which carries the memory
+# limit they share (#957): a limit on each scope would not bound the total. No
+# dash in the name, because systemd reads one as nesting: `ralph-loops.slice`
+# would sit inside a second slice, `ralph.slice`.
+LOOP_SLICE="ralphloops.slice"
 
 # RALPH_LOOP_SCOPE=off is how the test suite keeps the real start.sh from
 # creating, or stopping, ralph-loop-* units on the host of the live loops.
@@ -168,23 +173,71 @@ await_pid() {
   fi
 }
 
-# Does the scope hold a live supervisor? The guard above has ruled out this
-# worktree's recorded one, but a unit name is not proof of ownership: a second
-# worktree of one project with no loop name of its own also defaults to
-# `ralph`, and `-` joins parts that may contain `-`. A supervisor in the scope
-# is then ANOTHER loop's (or one this worktree's pid file lost), and stopping
-# the scope would kill it. Orphans of a dead supervisor (claude, vitest, a
-# build) are not supervisors, so they do not hold the name. A cgroup that
-# cannot be read counts as held: not stopping is the safe side.
-scope_holds_supervisor() {
-  local cgroup procs proc args arg named
+# What the slice and the second unit name add to a start, all together: every
+# call they make takes its time from this one budget, so the bounded waits of
+# this script stay inside the dashboard's 30 s start timeout however many of
+# them hang. The last 100 ms of a call are for killing it.
+added_ms=6000
+
+# Both run a command and leave what it printed in `answer`. Not `x="$(…)"` at
+# the call: that would run in a subshell and lose what it took from the budget.
+#   bounded <ms> <command…>   at most that long, and never past the budget;
+#                             124 when it was cut short or there was none left
+#   unbounded <command…>
+answer=""
+bounded() {
+  local cap="$1" began took status=0
+  shift
+  answer=""
+  if [ "$cap" -gt $((added_ms - 100)) ]; then cap=$((added_ms - 100)); fi
+  [ "$cap" -gt 0 ] || return 124
+  began="${EPOCHREALTIME//[!0-9]/}"
+  # The braces silence bash's own "Killed" line, as in supervisor_alive.
+  { answer="$(timeout -k 0.1 "$(printf '%d.%03d' $((cap / 1000)) $((cap % 1000)))" "$@" 2>/dev/null)" || status=$?; } 2>/dev/null
+  took=$(((${EPOCHREALTIME//[!0-9]/} - began) / 1000))
+  # A clock set back must not add to the budget.
+  if [ "$took" -gt 0 ]; then added_ms=$((added_ms - took)); fi
+  return "$status"
+}
+unbounded() {
+  local status=0
+  answer="$("$@" 2>/dev/null)" || status=$?
+  return "$status"
+}
+
+# What a scope holds, in `scope_state`. $1 is the scope; the rest says how to
+# ask systemctl (`unbounded`, or `bounded <ms>`).
+#   free     no such unit
+#   own      this worktree's live supervisor, its pid in `held_pid`
+#   other    a live supervisor of another worktree
+#   stale    a unit with no supervisor left in it
+#   unknown  systemctl did not answer
+# A unit name is not proof of ownership: a second worktree of one project with
+# no loop name of its own also defaults to `ralph`, two projects can both have
+# a `rafa-loop`, and `-` joins parts that may contain `-`. Stopping a scope
+# with a supervisor in it would kill another loop. Orphans of a dead supervisor
+# (claude, vitest, a build) are not supervisors, so they do not hold the name.
+# A cgroup that cannot be read counts as another's: not stopping is the safe
+# side. So is launching on `unknown`: systemd-run refuses a name still held.
+probe_scope() {
+  local scope="$1" procs proc args arg named
+  shift
   held_pid=""
-  cgroup="$(systemctl --user show -p ControlGroup --value "$SCOPE" 2>/dev/null || true)"
+  scope_state="unknown"
+  "$@" systemctl --user show -p LoadState --value "$scope" || return 0
+  scope_state="free"
+  [ "$answer" = "loaded" ] || return 0
+  scope_state="unknown"
+  "$@" systemctl --user show -p ControlGroup --value "$scope" || return 0
+  scope_state="stale"
   # A loaded unit with no cgroup has nothing running in it.
-  [ -n "$cgroup" ] || return 1
+  [ -n "$answer" ] || return 0
   # RALPH_CGROUP_ROOT exists for start.test.ts, which cannot fake /sys/fs/cgroup.
-  procs="${RALPH_CGROUP_ROOT:-/sys/fs/cgroup}${cgroup}/cgroup.procs"
-  [ -r "$procs" ] || return 0
+  procs="${RALPH_CGROUP_ROOT:-/sys/fs/cgroup}${answer}/cgroup.procs"
+  if [ ! -r "$procs" ]; then
+    scope_state="other"
+    return 0
+  fi
   while IFS= read -r proc; do
     [[ "$proc" =~ ^[1-9][0-9]*$ ]] || continue
     args="$({ tr '\0' '\n' < "/proc/${proc}/cmdline"; } 2>/dev/null)" || continue
@@ -194,35 +247,116 @@ scope_holds_supervisor() {
       if [ "$arg" = "ralph.sh" ] || [[ "$arg" == */ralph.sh ]]; then named=1; fi
     done <<< "$args"
     if [ -n "$named" ]; then
-      held_pid="$proc"
+      if [ "$({ realpath "/proc/${proc}/cwd"; } 2>/dev/null || true)" = "$(pwd -P)" ]; then
+        scope_state="own"
+        held_pid="$proc"
+      else
+        scope_state="other"
+      fi
       return 0
     fi
   done < "$procs"
-  return 1
+}
+
+# This worktree's own supervisor, which its pid file lost: it runs.
+exit_if_own() {
+  [ "$scope_state" = "own" ] || return 0
+  printf '%s\n' "$held_pid" > "$PID_FILE"
+  echo "Ralph supervisor already running (pid ${held_pid})."
+  exit 0
+}
+
+# Sets the limit all loops share on their slice (#957). Every start sets it
+# again, so a changed setting holds for all of them from the next start of any.
+# Nothing here is fatal: a loop with no limit beats a loop that did not start.
+limit_loop_memory() {
+  local high="50%" swap="25%" key value
+  # The kill of last resort goes first, so that the limit is never on without
+  # it: loops held at the limit with nothing left to reclaim would wait all
+  # night. systemd-oomd then ends one loop's scope and the dashboard starts it
+  # again. Five minutes, because Fedora's default for every user slice kills
+  # after 20 seconds of exactly the pressure the limit makes. The duration
+  # needs systemd 257; without it, no kill beats a 20-second one.
+  bounded 1000 systemctl --user set-property --runtime "$LOOP_SLICE" \
+      ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=80% ManagedOOMMemoryPressureDurationSec=5min \
+    || bounded 1000 systemctl --user set-property --runtime "$LOOP_SLICE" ManagedOOMMemoryPressure=auto \
+    || log_line "could not set the kill of last resort on ${LOOP_SLICE}"
+
+  if bounded 2000 bun "${RALPH_HOME}/loop/loop-memory.ts" \
+    && [[ "$answer" =~ ^(infinity|[0-9]+[%G])\ (infinity|[0-9]+[%G])$ ]]; then
+    high="${BASH_REMATCH[1]}"
+    swap="${BASH_REMATCH[2]}"
+  else
+    # The limits of a running slice hold for every loop in it, so a setting
+    # nobody could read must not replace them. The word decides, not the exit
+    # code: that is also non-zero when no manager answered.
+    bounded 1000 systemctl --user is-active "$LOOP_SLICE" || true
+    case "$answer" in
+      inactive | failed)
+        log_line "could not read the loopMemory setting; using the default memory limit" ;;
+      "")
+        log_line "could not read the loopMemory setting, nor whether ${LOOP_SLICE} is active; memory limit not confirmed"
+        return 0 ;;
+      *)
+        log_line "could not read the loopMemory setting; leaving the memory limit of the active ${LOOP_SLICE} as it is"
+        return 0 ;;
+    esac
+  fi
+
+  # Bytes, so the result does not depend on what a systemd version takes a
+  # swap percentage of. With no SwapTotal to read, systemd's reading is left.
+  if [[ "$swap" == *% ]]; then
+    while read -r key value _; do
+      if [ "$key" = "SwapTotal:" ] && [[ "$value" =~ ^[0-9]+$ ]]; then
+        swap=$((value * 1024 * ${swap%\%} / 100))
+        break
+      fi
+    done < <(cat /proc/meminfo 2>/dev/null)
+  fi
+  # No MemoryMax: a kill in the middle of an iteration costs more than a slow
+  # one. The swap limit is what keeps MemoryHigh from pushing the loops into
+  # swap, which slows the whole host.
+  if bounded 1000 systemctl --user set-property --runtime "$LOOP_SLICE" "MemoryHigh=${high}" "MemorySwapMax=${swap}"; then
+    log_line "memory limit of ${LOOP_SLICE}: MemoryHigh=${high} MemorySwapMax=${swap}"
+  else
+    log_line "could not set the limit of ${LOOP_SLICE}; memory limit not confirmed"
+  fi
 }
 
 if [ -z "$scope_unavailable" ]; then
-  # The supervisor is gone (the guard above), yet its unit can be held: a
-  # kill -9 on it leaves its children (claude, vitest) alive in the scope,
-  # and systemd-run would refuse the name. Never fatal — the fallback launch
-  # below catches a name still held.
-  load_state="$(systemctl --user show -p LoadState --value "$SCOPE" 2>/dev/null || true)"
-  if [ "$load_state" = "loaded" ] \
-    || systemctl --user is-active --quiet "$SCOPE" 2>/dev/null \
-    || systemctl --user is-failed --quiet "$SCOPE" 2>/dev/null; then
-    if scope_holds_supervisor; then
-      # This worktree's own supervisor, which its pid file lost: it runs.
-      if [ -n "$held_pid" ] \
-        && [ "$({ realpath "/proc/${held_pid}/cwd"; } 2>/dev/null || true)" = "$(pwd -P)" ]; then
-        printf '%s\n' "$held_pid" > "$PID_FILE"
-        echo "Ralph supervisor already running (pid ${held_pid})."
-        exit 0
-      fi
-      scope_unavailable="unit ${SCOPE} holds a live supervisor this worktree does not own"
+  # A second name for when another worktree's loop holds the first, such as
+  # another project's `rafa-loop`: without it the loop would run outside the
+  # slice (#957). Named by the worktree's real path, so only this one has it.
+  path_hash="$(printf '%s' "$(pwd -P)" | sha256sum || true)"
+  SECOND_UNIT="${UNIT}-${path_hash:0:8}"
+  SECOND_SCOPE="${SECOND_UNIT}.scope"
+
+  # Both names are looked at before anything is stopped or launched: this
+  # worktree's loop may run under the second while the first is free again.
+  probe_scope "$SCOPE" unbounded
+  exit_if_own
+  first_state="$scope_state"
+  probe_scope "$SECOND_SCOPE" bounded 1000
+  exit_if_own
+  second_state="$scope_state"
+
+  if [ "$first_state" = "other" ]; then
+    if [ "$second_state" = "other" ]; then
+      scope_unavailable="units ${SCOPE} and ${SECOND_SCOPE} each hold a live supervisor this worktree does not own"
+    else
+      log_line "unit ${SCOPE} holds a live supervisor this worktree does not own; using ${SECOND_SCOPE}"
+      UNIT="$SECOND_UNIT"
+      SCOPE="$SECOND_SCOPE"
+    fi
+  elif [ "$first_state" = "stale" ]; then
+    # The supervisor is gone, yet its unit can be held: a kill -9 on it leaves
+    # its children (claude, vitest) alive in the scope, and systemd-run would
+    # refuse the name. Never fatal — the fallback launch below catches a name
+    # still held.
     # Bounded: a scope stop waits out its children's SIGTERM (90 s by
     # default), longer than the dashboard waits for this script. A stop cut
     # short goes on in the manager, and a name still held falls back below.
-    elif timeout 10 systemctl --user stop "$SCOPE" >> "$LOG" 2>&1; then
+    if timeout 10 systemctl --user stop "$SCOPE" >> "$LOG" 2>&1; then
       log_line "stopped stale unit ${SCOPE} left by a dead supervisor"
     else
       log_line "could not stop stale unit ${SCOPE}; launching anyway"
@@ -231,15 +365,30 @@ if [ -z "$scope_unavailable" ]; then
   fi
 fi
 
+if [ -z "$scope_unavailable" ]; then
+  limit_loop_memory
+  # After the limit, so that a slow stop cannot use up the limit's time. Under
+  # the first name too: what a dead supervisor left would work on beside the
+  # new one in this same worktree.
+  if [ "$second_state" = "stale" ]; then
+    if bounded "$added_ms" systemctl --user stop "$SECOND_SCOPE"; then
+      log_line "stopped stale unit ${SECOND_SCOPE} left by a dead supervisor"
+    else
+      log_line "could not stop stale unit ${SECOND_SCOPE} in time; launching anyway"
+    fi
+    bounded 500 systemctl --user reset-failed "$SECOND_SCOPE" || true
+  fi
+fi
+
 unit_note=""
 if [ -z "$scope_unavailable" ]; then
   log_line "launching in transient unit ${SCOPE}"
-  launch systemd-run --user --scope --quiet --collect --unit "$UNIT"
+  launch systemd-run --user --scope --quiet --collect --slice="$LOOP_SLICE" --unit "$UNIT"
   # Longer than the plain launch: systemd-run registers the scope over D-Bus
   # first, which on a loaded host can take more than the default 2 s. A
   # refusal still ends the wait at once, as the wrapper exits. 5 s, so the
-  # bounded stale stop, this wait and a fallback stay inside the dashboard's
-  # 30 s start timeout.
+  # bounded stale stop (10), the slice's budget (6), this wait and a fallback
+  # stay inside the dashboard's 30 s start timeout.
   await_pid 100
   if [ -z "$pid" ]; then
     # systemd-run refused (name still held, access denied) and ran nothing,
@@ -253,7 +402,7 @@ if [ -z "$scope_unavailable" ]; then
       kill "$wrapper" 2>/dev/null || true
     fi
     wait "$wrapper" || status=$?
-    log_line "systemd-run refused or stalled on unit ${SCOPE} (status ${status}); falling back to nohup setsid"
+    log_line "systemd-run refused or stalled on unit ${SCOPE} (status ${status}); falling back to nohup setsid, no memory limit"
     : > "$PID_FILE"
     launch
     await_pid
@@ -261,7 +410,7 @@ if [ -z "$scope_unavailable" ]; then
     unit_note=" in unit ${SCOPE}"
   fi
 else
-  log_line "launching with nohup setsid (systemd-run --user unavailable: ${scope_unavailable})"
+  log_line "launching with nohup setsid (systemd-run --user unavailable: ${scope_unavailable}); no memory limit"
   launch
   await_pid
 fi

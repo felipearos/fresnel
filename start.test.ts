@@ -1,11 +1,13 @@
 // @vitest-environment node
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -342,7 +344,13 @@ describe("the daily Ralph starter", () => {
  * records its argv, then execs the command after its options, as the real
  * `--scope` does; with FAKE_SYSTEMD_RUN_FAIL set it refuses and runs nothing.
  * `systemctl` answers `show-environment`, reports FAKE_UNIT_LOADSTATE for the
- * unit and records every other call.
+ * unit and records every other call. The unit's second name, which ends in a
+ * hash of the worktree's path, answers from FAKE_SECOND_LOADSTATE and
+ * FAKE_SECOND_CGROUP instead. FAKE_SET_PROPERTY says what a `set-property`
+ * does (`fail`, `hang`, or `old`: fails on what systemd 257 added), and
+ * FAKE_SLICE_STATE what `is-active` prints for the slice. `bun` stands in for
+ * the loop-memory CLI alone, which has a time limit a loaded host could pass:
+ * FAKE_LOOP_MEMORY is its line, `fail` or `hang`.
  */
 function fakeSystemd(root: string): { runLog: string; ctlLog: string } {
   const bin = join(root, "bin");
@@ -373,6 +381,10 @@ function fakeSystemd(root: string): { runLog: string; ctlLog: string } {
     join(bin, "systemctl"),
     [
       "#!/usr/bin/env bash",
+      'if [[ "$*" =~ -[0-9a-f]{8}\\.scope$ ]]; then',
+      '  FAKE_UNIT_LOADSTATE="${FAKE_SECOND_LOADSTATE:-}" FAKE_UNIT_CGROUP="${FAKE_SECOND_CGROUP:-}"',
+      '  [ -n "${FAKE_SECOND_HANG:-}" ] && exec sleep 60',
+      "fi",
       'case "$*" in',
       "  *show-environment*) exit 0 ;;",
       '  *"show -p LoadState"*) echo "${FAKE_UNIT_LOADSTATE:-not-found}"; exit 0 ;;',
@@ -380,7 +392,12 @@ function fakeSystemd(root: string): { runLog: string; ctlLog: string } {
       "esac",
       `printf '%s\\n' "$*" >> ${JSON.stringify(ctlLog)}`,
       'case "$*" in',
-      "  *is-active*|*is-failed*) exit 1 ;;",
+      '  *is-active*) echo "${FAKE_SLICE_STATE:-inactive}"; [ "${FAKE_SLICE_STATE:-}" = active ]; exit ;;',
+      '  *set-property*) case "${FAKE_SET_PROPERTY:-}" in',
+      "    fail) exit 1 ;;",
+      "    hang) exec sleep 60 ;;",
+      '    old) [[ "$*" != *DurationSec* ]]; exit ;;',
+      "  esac ;;",
       "esac",
       "exit 0",
       "",
@@ -388,6 +405,20 @@ function fakeSystemd(root: string): { runLog: string; ctlLog: string } {
   );
   chmodSync(join(bin, "systemd-run"), 0o755);
   chmodSync(join(bin, "systemctl"), 0o755);
+  writeFileSync(
+    join(bin, "bun"),
+    [
+      "#!/usr/bin/env bash",
+      `[[ "$*" == *loop/loop-memory.ts ]] || PATH="\${PATH#${bin}:}" exec bun "$@"`,
+      'case "${FAKE_LOOP_MEMORY:=50% 25%}" in',
+      "  fail) exit 1 ;;",
+      "  hang) exec sleep 60 ;;",
+      "esac",
+      'echo "$FAKE_LOOP_MEMORY"',
+      "",
+    ].join("\n"),
+  );
+  chmodSync(join(bin, "bun"), 0o755);
   return { runLog, ctlLog };
 }
 
@@ -437,7 +468,7 @@ describe("the supervisor's systemd unit", () => {
     expect(run.stdout).toMatch(/^Started Ralph supervisor \(pid \d+\);/);
     expect(publishedPid(work.root)).toBeGreaterThan(0);
     expect(loopLog(work.root)).toContain(
-      "start.sh: launching with nohup setsid (systemd-run --user unavailable: systemd-run not on PATH)",
+      "start.sh: launching with nohup setsid (systemd-run --user unavailable: systemd-run not on PATH); no memory limit",
     );
   });
 
@@ -450,7 +481,7 @@ describe("the supervisor's systemd unit", () => {
     const run = start(work.root, { RALPH_LOOP_SCOPE: "", RALPH_PROJECT_ID: "soft ware/x" });
     expect(run.status).toBe(0);
     const argv = readFileSync(fakes.runLog, "utf8");
-    expect(argv).toMatch(/^--user --scope --quiet --collect --unit ralph-loop-soft-ware-x-codo bash -c /);
+    expect(argv).toMatch(/^--user --scope --quiet --collect --slice=ralphloops\.slice --unit ralph-loop-soft-ware-x-codo bash -c /);
     const pid = publishedPid(work.root);
     expect(recordedInvocation(work.argvFile)).toContain(`pid=${pid}`);
     expect(() => process.kill(pid, 0)).not.toThrow();
@@ -485,7 +516,7 @@ describe("the supervisor's systemd unit", () => {
   // The same unit name can belong to another worktree's loop (a worktree with
   // no loop name defaults to `ralph`): its live supervisor must survive.
   it.each([
-    ["leaves a scope holding another loop's live supervisor alone, and starts on the fallback", "supervisor"],
+    ["leaves a scope holding another loop's live supervisor alone, and starts under the second name", "supervisor"],
     ["still stops a scope that holds only a dead supervisor's orphans", "orphan"],
   ] as const)("%s", (_label, kind) => {
     const work = scratchStarter();
@@ -518,10 +549,8 @@ describe("the supervisor's systemd unit", () => {
     const calls = readFileSync(fakes.ctlLog, "utf8");
     if (kind === "supervisor") {
       expect(calls).not.toMatch(/\bstop\b/);
-      expect(readFileSync(fakes.runLog, "utf8")).toBe("");
-      expect(loopLog(work.root)).toContain(
-        "launching with nohup setsid (systemd-run --user unavailable: unit ralph-loop-project-ralph.scope holds a live supervisor this worktree does not own)",
-      );
+      expect(readFileSync(fakes.runLog, "utf8")).toContain(` --slice=ralphloops.slice --unit ${secondUnit(work.root)} `);
+      expect(loopLog(work.root)).toContain(`launching in transient unit ${secondUnit(work.root)}.scope`);
       expect(() => process.kill(heldPid, 0)).not.toThrow();
     } else {
       expect(calls).toContain("--user stop ralph-loop-project-ralph.scope");
@@ -612,8 +641,164 @@ describe("the supervisor's systemd unit", () => {
     expect(run.stdout).toMatch(/^Started Ralph supervisor \(pid \d+\);/);
     expect(publishedPid(work.root)).toBeGreaterThan(0);
     expect(loopLog(work.root)).toContain(
-      "start.sh: systemd-run refused or stalled on unit ralph-loop-project-ralph.scope (status 1); falling back to nohup setsid",
+      "start.sh: systemd-run refused or stalled on unit ralph-loop-project-ralph.scope (status 1); falling back to nohup setsid, no memory limit",
     );
+  });
+});
+
+/** The unit name a worktree's loop takes when another worktree's holds the first. */
+function secondUnit(root: string): string {
+  return `ralph-loop-project-ralph-${createHash("sha256").update(realpathSync(root)).digest("hex").slice(0, 8)}`;
+}
+
+/**
+ * A live process whose command line is a supervisor's, working in `cwd`, and a
+ * cgroup under `cgroupRoot` that holds it. Returns its pid and the cgroup.
+ */
+function heldScope(cgroupRoot: string, name: string, cwd: string): { pid: number; cgroup: string } {
+  mkdirSync(cwd, { recursive: true });
+  const script = join(cgroupRoot, `${name}-bin`, "ralph.sh");
+  mkdirSync(join(script, ".."), { recursive: true });
+  writeFileSync(script, "#!/usr/bin/env bash\nsleep 30\n");
+  const held = spawn("bash", [script, "50"], { cwd, stdio: "ignore", detached: true });
+  held.unref();
+  const pid = held.pid ?? 0;
+  childPids.push(pid);
+  awaitCmdline(pid, "/ralph.sh");
+  const cgroup = `/ralphloops.slice/${name}.scope`;
+  mkdirSync(join(cgroupRoot, cgroup), { recursive: true });
+  writeFileSync(join(cgroupRoot, cgroup, "cgroup.procs"), `${pid}\n`);
+  return { pid, cgroup };
+}
+
+describe("the unit's second name", () => {
+  it("starts nothing beside this worktree's supervisor under it, when the pid file is empty and the first name is free", () => {
+    const work = scratchStarter();
+    const fakes = fakeSystemd(work.root);
+    const cgroupRoot = join(work.root, "cgroup");
+    const own = heldScope(cgroupRoot, "second", work.root);
+    const run = start(work.root, {
+      RALPH_LOOP_SCOPE: "",
+      RALPH_CGROUP_ROOT: cgroupRoot,
+      FAKE_SECOND_LOADSTATE: "loaded",
+      FAKE_SECOND_CGROUP: own.cgroup,
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe(`Ralph supervisor already running (pid ${own.pid}).\n`);
+    expect(readFileSync(fakes.runLog, "utf8")).toBe("");
+    expect(readFileSync(fakes.ctlLog, "utf8")).toBe("");
+    expect(readFileSync(work.argvFile, "utf8")).toBe("");
+    expect(publishedPid(work.root)).toBe(own.pid);
+  });
+
+  it("falls back to nohup setsid when other worktrees hold both names", () => {
+    const work = scratchStarter();
+    const fakes = fakeSystemd(work.root);
+    const cgroupRoot = join(work.root, "cgroup");
+    const first = heldScope(cgroupRoot, "first", join(work.root, "..", "other"));
+    const second = heldScope(cgroupRoot, "second", join(work.root, "..", "third"));
+    const run = start(work.root, {
+      RALPH_LOOP_SCOPE: "",
+      RALPH_CGROUP_ROOT: cgroupRoot,
+      FAKE_UNIT_LOADSTATE: "loaded",
+      FAKE_UNIT_CGROUP: first.cgroup,
+      FAKE_SECOND_LOADSTATE: "loaded",
+      FAKE_SECOND_CGROUP: second.cgroup,
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toMatch(/^Started Ralph supervisor \(pid \d+\);/);
+    publishedPid(work.root);
+    expect(readFileSync(fakes.runLog, "utf8")).toBe("");
+    expect(readFileSync(fakes.ctlLog, "utf8")).toBe("");
+    expect(loopLog(work.root)).toContain(
+      `launching with nohup setsid (systemd-run --user unavailable: units ralph-loop-project-ralph.scope and ${secondUnit(work.root)}.scope each hold a live supervisor this worktree does not own); no memory limit`,
+    );
+    for (const { pid } of [first, second]) expect(() => process.kill(pid, 0)).not.toThrow();
+  });
+
+  it("stops what a dead supervisor left under it, after the limit is set", () => {
+    const work = scratchStarter();
+    const fakes = fakeSystemd(work.root);
+    const run = start(work.root, { RALPH_LOOP_SCOPE: "", FAKE_SECOND_LOADSTATE: "loaded" });
+    expect(run.status).toBe(0);
+    publishedPid(work.root);
+    const calls = readFileSync(fakes.ctlLog, "utf8");
+    const stop = calls.indexOf(`--user stop ${secondUnit(work.root)}.scope`);
+    expect(stop).toBeGreaterThan(calls.indexOf("MemoryHigh="));
+    expect(readFileSync(fakes.runLog, "utf8")).toContain("--unit ralph-loop-project-ralph ");
+  });
+});
+
+describe("the memory limit all loops share", () => {
+  const LIMIT = "--user set-property --runtime ralphloops.slice";
+  const KILL = `${LIMIT} ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=80% ManagedOOMMemoryPressureDurationSec=5min`;
+
+  /** `percent` of this host's swap in bytes, as start.sh works it out; systemd's own reading where /proc/meminfo has none. */
+  function swapBytes(percent: number): string {
+    const kib = /^SwapTotal:\s+(\d+)/m.exec(readFileSync("/proc/meminfo", "utf8"))?.[1];
+    return kib === undefined ? `${percent}%` : String(Math.floor((Number(kib) * 1024 * percent) / 100));
+  }
+
+  /** Starts a loop on the fakes with `env`, and returns the set-property calls, the log and what systemd-run was given. */
+  function limited(env: Record<string, string>): { set: string[]; log: string; ran: string } {
+    const work = scratchStarter();
+    const fakes = fakeSystemd(work.root);
+    const run = start(work.root, { RALPH_LOOP_SCOPE: "", ...env });
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+    expect(run.stdout).toMatch(/^Started Ralph supervisor \(pid \d+\) in unit ralph-loop-project-ralph\.scope;/);
+    publishedPid(work.root);
+    const ran = readFileSync(fakes.runLog, "utf8");
+    expect(ran).toContain("--slice=ralphloops.slice ");
+    const set = readFileSync(fakes.ctlLog, "utf8").split("\n").filter((call) => call.includes("set-property"));
+    return { set, log: loopLog(work.root), ran };
+  }
+
+  it("sets the default limit and, in a call of its own, the kill of last resort, and no MemoryMax", () => {
+    const { set, log } = limited({});
+    expect(set).toEqual([KILL, `${LIMIT} MemoryHigh=50% MemorySwapMax=${swapBytes(25)}`]);
+    expect(log).not.toContain("not confirmed");
+    // Set before the launch, so the scope is never in a slice without a limit.
+    expect(log.indexOf("memory limit of ralphloops.slice")).toBeLessThan(log.indexOf("launching in transient unit"));
+    expect(log).toContain("memory limit of ralphloops.slice");
+  });
+
+  it.each([
+    ["60% 10%", `MemoryHigh=60% MemorySwapMax=${swapBytes(10)}`],
+    ["12G 0G", "MemoryHigh=12G MemorySwapMax=0G"],
+    ["infinity infinity", "MemoryHigh=infinity MemorySwapMax=infinity"],
+  ])("sets what the setting says: %s", (line, properties) => {
+    expect(limited({ FAKE_LOOP_MEMORY: line }).set).toEqual([KILL, `${LIMIT} ${properties}`]);
+  });
+
+  it("turns the kill of last resort off when its duration is refused, rather than leave a 20-second one", () => {
+    const { set, log } = limited({ FAKE_SET_PROPERTY: "old" });
+    expect(set.slice(0, 2)).toEqual([KILL, `${LIMIT} ManagedOOMMemoryPressure=auto`]);
+    expect(set[2]).toContain("MemoryHigh=50%");
+    expect(log).not.toContain("not confirmed");
+  });
+
+  it.each(["fail", "hang", "12G; reboot"])("leaves an active slice's limits alone when the setting cannot be read: %s", (cli) => {
+    const { set, log } = limited({ FAKE_LOOP_MEMORY: cli, FAKE_SLICE_STATE: "active" });
+    expect(set).toEqual([KILL]);
+    expect(log).toContain("leaving the memory limit of the active ralphloops.slice as it is");
+  });
+
+  it.each(["fail", "hang"])("sets the defaults on a slice that is not active when the setting cannot be read: %s", (cli) => {
+    const { set, log } = limited({ FAKE_LOOP_MEMORY: cli, FAKE_SLICE_STATE: "inactive" });
+    expect(set).toEqual([KILL, `${LIMIT} MemoryHigh=50% MemorySwapMax=${swapBytes(25)}`]);
+    expect(log).toContain("using the default memory limit");
+  });
+
+  it.each(["fail", "hang"])("starts in the slice, saying so, when the limit cannot be set: %s", (how) => {
+    expect(limited({ FAKE_SET_PROPERTY: how }).log).toContain("memory limit not confirmed");
+  });
+
+  // Every fake sleeps a minute, twice the suite's own limit: a call with no
+  // time limit of its own, or one outside the shared budget, fails here.
+  it("still starts when every call it added hangs", () => {
+    const { log } = limited({ FAKE_SET_PROPERTY: "hang", FAKE_LOOP_MEMORY: "hang", FAKE_SECOND_HANG: "1" });
+    expect(log).toContain("memory limit not confirmed");
   });
 });
 
