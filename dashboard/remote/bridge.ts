@@ -290,6 +290,8 @@ export interface Bridge {
   relay(hooks: RelayHooks): void;
   /** Make a project hot: as a viewer (with a full push at once) or for attention. */
   markHot(project: string, why: "viewer" | "attention"): void;
+  /** Read the `_/` keys at the next tick, whatever their cadence. */
+  refreshHost(): void;
   state(): BridgeState;
   /**
    * Stop for good and give up the lease, if held. Waits for a beat in flight,
@@ -407,6 +409,8 @@ export function createBridge(options: BridgeOptions): Bridge {
   /** Row keys a hot project's change stream named since they were last read. */
   const dirty = new Set<string>();
 
+  /** Whether the `_/` keys are owed a read before their cadence comes round. */
+  let hostOwed = false;
   const hotUntil = (project: string, at = now()): number | null => {
     const until = Math.max(viewerUntil.get(project) ?? 0, attentionUntil.get(project) ?? 0);
     return until > at ? until : null;
@@ -703,11 +707,14 @@ export function createBridge(options: BridgeOptions): Bridge {
       return at >= last.at + Math.max(cadence, 2 * last.readMs);
     };
     const globalsHot = anyHot(at);
+    const owed = hostOwed;
+    // Spent when the read starts, as a stream's mark is: one asked for while it runs is owed again.
+    hostOwed = false;
     const targets: SnapshotTarget[] = [];
     for (const route of SNAPSHOT_ROUTES) {
       if (route.scope !== "global") continue;
       const target = targetFor(route, null);
-      if (ready(target, globalsHot)) targets.push(target);
+      if (owed || ready(target, globalsHot)) targets.push(target);
     }
     for (const project of projects) {
       const hot = hotUntil(project, at) !== null;
@@ -813,6 +820,9 @@ export function createBridge(options: BridgeOptions): Bridge {
     markHot(project, why) {
       if (why === "viewer") sawViewer(project, now() + timings.viewerMs);
       else attentionUntil.set(project, Math.max(attentionUntil.get(project) ?? 0, now() + timings.attentionMs));
+    },
+    refreshHost() {
+      hostOwed = true;
     },
     state() {
       const at = now();
@@ -930,6 +940,7 @@ export async function main(env: Record<string, string | undefined> = process.env
       controls,
       localUp: () => bridge.state().local !== "dashboard-down",
       markHot: (project) => bridge.markHot(project, "viewer"),
+      refreshHost: () => bridge.refreshHost(),
     }),
   );
   const wake = startWake({
