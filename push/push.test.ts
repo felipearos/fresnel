@@ -6,20 +6,21 @@
  * for in everything the CLI prints.
  */
 import { spawn } from "node:child_process";
-import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto";
+import { createPublicKey, verify } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { hostPluginsPath, offer, readHostPlugins } from "../plugins/plugins";
 import type { Fetch } from "../reporter/types";
+import { type Browser, browser, fetchPreload, pushService } from "../test-support/push-service";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { runPush } from "./push";
 import { SEND_BUDGET_MS, VAPID_CONTACT, sendToDevices } from "./send";
-import { MAX_DEVICES, deviceId, endpointProblem, pushDir } from "./store";
+import { MAX_DEVICES, endpointProblem, pushDir } from "./store";
 
 subprocessSuite("bun push/push.ts");
 
@@ -28,63 +29,6 @@ const CLI = join(__dirname, "push.ts");
 
 type Env = { XDG_CONFIG_HOME: string };
 const scratchEnv = (): Env => ({ XDG_CONFIG_HOME: scratchDir("push-") });
-
-/** A browser's side of a subscription: it holds the private key. */
-function browser(label: string, endpoint = `https://fcm.googleapis.com/fcm/send/${label}:planted-endpoint-secret`) {
-  const pair = createECDH("prime256v1");
-  pair.generateKeys();
-  const auth = randomBytes(16);
-  const keys = { p256dh: pair.getPublicKey("base64url"), auth: auth.toString("base64url") };
-  return {
-    id: deviceId(endpoint),
-    endpoint,
-    keys,
-    input: { endpoint, keys, name: label, origin: "https://fresnel.example" },
-    /** RFC 8291 over RFC 8188: one aes128gcm record. */
-    decrypt(body: Buffer): string {
-      const salt = body.subarray(0, 16);
-      const sender = body.subarray(21, 21 + body[20]!);
-      const sealed = body.subarray(21 + body[20]!);
-      const derive = (ikm: Buffer, from: Buffer, info: Buffer | string, length: number) => Buffer.from(hkdfSync("sha256", ikm, from, info, length));
-      const ikm = derive(pair.computeSecret(sender), auth, Buffer.concat([Buffer.from("WebPush: info\0"), pair.getPublicKey(), sender]), 32);
-      const cipher = createDecipheriv("aes-128-gcm", derive(ikm, salt, "Content-Encoding: aes128gcm\0", 16), derive(ikm, salt, "Content-Encoding: nonce\0", 12));
-      cipher.setAuthTag(sealed.subarray(-16));
-      const plain = Buffer.concat([cipher.update(sealed.subarray(0, -16)), cipher.final()]);
-      return plain.subarray(0, plain.lastIndexOf(2)).toString("utf8");
-    },
-  };
-}
-type Browser = ReturnType<typeof browser>;
-
-interface Received {
-  url: string;
-  headers: IncomingMessage["headers"];
-  body: Buffer;
-}
-
-/** A push service on this machine. `answers` gives a device's status by its name; 201 for the rest. */
-async function pushService(answers: Record<string, number> = {}) {
-  const received: Received[] = [];
-  const server = createServer((request, response) => {
-    const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
-      received.push({ url: request.url!, headers: request.headers, body: Buffer.concat(chunks) });
-      const label = Object.keys(answers).find((name) => request.url!.includes(`/${name}:`));
-      const status = label === undefined ? 201 : answers[label]!;
-      // The body quotes the address, as a real service's may.
-      response.writeHead(status, status === 302 ? { Location: "/redirected" } : {}).end(`about ${request.url}`);
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  onTestFinished(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const fetcher: Fetch = (url, init) => fetch(url.replace(/^https:\/\/[^/]+/, origin), init);
-  return { origin, received, fetcher };
-}
 
 const run = async (env: Env, argv: string[], stdin: unknown = "", deps: { fetcher?: Fetch; budgetMs?: number } = {}) => {
   const { code, stdout } = await runPush(argv, { env, stdin: () => (typeof stdin === "string" ? stdin : JSON.stringify(stdin)), ...deps });
@@ -319,14 +263,7 @@ describe("a send", () => {
     await register(env, phone);
     const service = await pushService();
     // Bun runs the real thing: its crypto and its fetch, with only the host swapped.
-    const preload = join(scratchDir("push-preload-"), "fetch.ts");
-    writeFileSync(
-      preload,
-      `const real = globalThis.fetch;
-globalThis.fetch = ((url: string, init: RequestInit) => real(url.replace(/^https:\\/\\/[^/]+/, process.env.FAKE_PUSH!), init)) as typeof fetch;
-`,
-    );
-    const tested = await cli(env, ["test"], "", ["--preload", preload], { FAKE_PUSH: service.origin });
+    const tested = await cli(env, ["test"], "", ["--preload", fetchPreload()], { FAKE_PUSH: service.origin });
     expect(tested.code, tested.stderr).toBe(0);
     expect(JSON.parse(tested.stdout)).toEqual({ ok: true, sent: [{ id: phone.id, name: "phone", outcome: "delivered", why: null }], skipped: [] });
     expectNoSecret(tested.stdout + tested.stderr, env, phone);

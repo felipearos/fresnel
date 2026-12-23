@@ -27,6 +27,14 @@ The dashboard page where a project adds, connects and removes its Connectors,
 grouped by Slot.
 _Avoid_: apps modal, integrations page
 
+## Alerts
+
+**Device**:
+One phone or desktop browser of the operator's, registered on this host to get
+alerts as push notifications. It belongs to the host and hears of every
+project, so it is not a Connector and fills no Slot.
+_Avoid_: subscription, client, push connector
+
 ## Merging
 
 **Hand-off**:
