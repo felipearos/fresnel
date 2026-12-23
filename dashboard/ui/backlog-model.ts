@@ -13,10 +13,9 @@ import type {
   FrontierTreeGroup,
   FrontierTreeNode,
   FrontierView,
-  HumanReason,
   StuckReason,
 } from "../contracts";
-import { parkLive, parkText } from "./blocked-model";
+import { type NextActor, parkText, type TicketActor, yours } from "./blocked-model";
 import { matchesQuery } from "./pager-model";
 
 export type BacklogLoop = Pick<DashboardLoop, "loop" | "supervisor" | "claims" | "issue" | "phase" | "lastEvent">;
@@ -96,50 +95,18 @@ export function stuckTip(reason: StuckReason | undefined, nowMs: number): string
   return why === undefined ? `stuck for ${age}` : `${why}\n\nstuck for ${age}`;
 }
 
-/**
- * Whether a block reason says a person has to act: the loop finished what it
- * could and wrote that the rest is a human's (an on-device pass, a manual
- * check). Such a ticket is the operator's as much as a `ready-for-human` one.
- */
-const HUMAN_WORDS = /\b(needs?|requires?|waits? (on|for)) (a |an )?(human|person|operator|manual)\b|\bmanual(ly)? (pass|check|test|step|verification)\b/i;
-
-export const needsHuman = (reason: StuckReason): boolean => reason.reason !== null && HUMAN_WORDS.test(reason.reason);
+/** One row of the For you list: a ticket that waits on the operator, with who acts next and why. */
+export type ForYouRow = TicketActor & { actor: NextActor };
 
 /**
- * Whether a stuck ticket is the operator's: a live park keeps it off whatever
- * its reason says (a probe watches it), a spent one puts it on (the condition
- * never held), and without a park the reason's words decide. One rule for the
- * For you list and the Stuck panel's chip, so the two cannot disagree.
+ * The tickets waiting on the operator, the ones labelled for a person first; a
+ * ticket appears once. Who they are is `whoActs`'s to say, so this list, the
+ * factory's and the side panel's hold the same ones (#942).
  */
-export const forPerson = (reason: StuckReason, nowMs: number): boolean =>
-  reason.park === null ? needsHuman(reason) : !parkLive(reason.park, nowMs);
-
-/** One row of the For you list: labelled for a person, or stuck on a step only a person can take. */
-export type ForYouRow =
-  | { number: number; title: string; kind: "human"; reason: HumanReason }
-  | { number: number; title: string; kind: "stuck"; stuck: StuckReason };
-
-/**
- * The tickets waiting on the operator, labelled ones first; a ticket appears
- * once. A live park keeps a stuck ticket off the list whatever its reason says
- * — a probe watches it, nobody waits on a person yet — and a spent one puts it
- * on, since the condition never held and only a person can move it now.
- */
-export function forYouRows(view: FrontierView, nowMs: number): ForYouRow[] {
-  const rows: ForYouRow[] = view.human.map((ticket) => ({
-    number: ticket.number,
-    title: ticket.title,
-    kind: "human",
-    reason: ticket.reason,
-  }));
-  const listed = new Set(rows.map((row) => row.number));
-  for (const reason of view.stuckReasons) {
-    if (listed.has(reason.number)) continue;
-    if (!forPerson(reason, nowMs)) continue;
-    listed.add(reason.number);
-    rows.push({ number: reason.number, title: reason.title, kind: "stuck", stuck: reason });
-  }
-  return rows;
+export function forYouRows(actors: ReadonlyMap<number, TicketActor>): ForYouRow[] {
+  const rows = yours(actors);
+  const labelled = (row: ForYouRow): boolean => row.actor.because === "human";
+  return [...rows.filter(labelled), ...rows.filter((row) => !labelled(row))];
 }
 
 /**

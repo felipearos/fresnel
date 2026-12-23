@@ -10,9 +10,9 @@
  *
  * Pure, so the views can be tested without a DOM or a server.
  */
-import type { DashboardLoop, FrontierTreeNode, HumanReason, LoopRole, Phase, PullState, TicketLabelEventView, TicketTrailView } from "../contracts";
+import type { DashboardLoop, FrontierTreeNode, LoopRole, Phase, PullState, TicketLabelEventView, TicketTrailView } from "../contracts";
 import { duration } from "./backlog-model";
-import { parkLive, parkText, stuckReasonsByNumber } from "./blocked-model";
+import { HUMAN_WHY, type NextActor, type TicketActor, ticketActors, yours } from "./blocked-model";
 import {
   AGENT_STATES,
   type AgentCell,
@@ -173,13 +173,6 @@ export interface AttentionItem {
   at: string | null;
 }
 
-const HUMAN_WHY: Record<HumanReason, string> = {
-  "ready-for-human": "triaged for a person",
-  "needs-info": "waits on its reporter",
-  held: "held out of scope",
-  untriaged: "untriaged, and no triager runs",
-};
-
 const walk = (nodes: readonly FrontierTreeNode[]): FrontierTreeNode[] =>
   nodes.flatMap((node) => [node, ...walk(node.children)]);
 
@@ -192,50 +185,71 @@ export interface TicketAsk {
   key: string;
   project: string;
   why: string;
+  /** `detail` is the ticket's own reason; null for one that waits on a person by its labels, where `why` already says it. */
   tickets: { number: number; title: string; url: string | null; detail: string | null }[];
   /** The project's backlog, where these are worked. */
   href: string;
 }
 
+const MIGRATION_ASK = "needs a migration";
+const STUCK_ASK = "stuck on a blocked label";
+const PARK_ASK = "park ran out";
+const PULL_ASK = "a pull request needs a person";
+
 /** The order the reasons are listed in: the ones only a person can clear first. */
-const ASK_ORDER = ["triaged for a person", "waits on its reporter", "stuck on a blocked label", "park ran out", "untriaged, and no triager runs"];
+const ASK_ORDER = [
+  HUMAN_WHY["ready-for-human"],
+  HUMAN_WHY["needs-info"],
+  MIGRATION_ASK,
+  STUCK_ASK,
+  PULL_ASK,
+  PARK_ASK,
+  HUMAN_WHY.untriaged,
+];
 
 /**
- * Every ticket that waits on a person, grouped by project and reason. A held
- * ticket is the operator's own decision, already made, so it asks nothing;
- * nor does a stuck ticket under a live park, which a model-free probe watches
- * (#777). A spent park asks under its own reason, naming the condition that
- * never held.
+ * Who acts next on every open ticket of one project; empty until both of its
+ * reads are in. Its PRs count only where the tickets are GitHub issues: they
+ * are tied to tickets by GitHub's closing references, whose numbers are not a
+ * Linear or Jira project's tickets.
+ */
+export function projectActors({ dashboard, frontier }: ProjectRead, nowMs: number): Map<number, TicketActor> {
+  const view = frontier?.view ?? null;
+  if (dashboard === null || view === null) return new Map();
+  const linked = (dashboard.tracker?.kind ?? "github") === "github";
+  return ticketActors(view, linked ? frontier?.prs : null, dashboard.loops, nowMs);
+}
+
+/** The group a ticket of the operator's is asked under; null for a held one, which asks nothing. */
+function askWhy({ actor, human, reason }: TicketActor & { actor: NextActor }): string | null {
+  if (actor.because === "human") return human === null || human === "held" ? null : HUMAN_WHY[human];
+  if (actor.because === "park") return PARK_ASK;
+  if (actor.because === "pull") return PULL_ASK;
+  return reason?.kind === "migration" ? MIGRATION_ASK : STUCK_ASK;
+}
+
+/**
+ * Every ticket that waits on the operator, grouped by project and reason: the
+ * same tickets as the Backlog's For you and the side panel's Needs you (#942),
+ * less the held ones. A held ticket is the operator's own decision, already
+ * made, so it asks nothing.
  */
 export function ticketAsks(reads: readonly ProjectRead[], nowMs: number): TicketAsk[] {
   const asks: TicketAsk[] = [];
-  for (const { id, dashboard, frontier } of reads) {
-    // The human and stuck tickets are read off the tree, which only the full frontier carries (#67).
-    const view = frontier?.view;
-    if (!dashboard || !view) continue;
-    const repoUrl = dashboard.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null;
+  for (const read of reads) {
+    const { id, dashboard } = read;
+    const repoUrl = dashboard?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null;
     const byWhy = new Map<string, TicketAsk>();
-    const seen = new Set<number>();
-    const add = (number: number, title: string, why: string, detail: string | null) => {
-      if (seen.has(number)) return;
-      seen.add(number);
+    for (const ticket of yours(projectActors(read, nowMs))) {
+      const why = askWhy(ticket);
+      if (why === null) continue;
       const ask = byWhy.get(why) ?? { key: `${id}:${why}`, project: id, why, tickets: [], href: `/p/${encodeURIComponent(id)}/backlog` };
-      ask.tickets.push({ number, title, url: issueHref(repoUrl, number), detail });
+      const detail = ticket.actor.because === "human" ? null : ticket.actor.line;
+      ask.tickets.push({ number: ticket.number, title: ticket.title, url: issueHref(repoUrl, ticket.number), detail });
       byWhy.set(why, ask);
-    };
-    for (const ticket of view.human) if (ticket.reason !== "held") add(ticket.number, ticket.title, HUMAN_WHY[ticket.reason], null);
-    const reasons = stuckReasonsByNumber(view);
-    for (const node of view.tree.flatMap((group) => walk(group.roots))) {
-      if (node.stuck === null || node.state === "done") continue;
-      const park = reasons.get(node.number)?.park ?? null;
-      if (park === null) add(node.number, node.title, "stuck on a blocked label", node.stuck);
-      else if (!parkLive(park, nowMs)) add(node.number, node.title, "park ran out", parkText(park, nowMs));
     }
-    asks.push(
-      ...[...byWhy.values()].sort((x, y) => ASK_ORDER.indexOf(x.why) - ASK_ORDER.indexOf(y.why)),
-    );
+    asks.push(...[...byWhy.values()].sort((x, y) => ASK_ORDER.indexOf(x.why) - ASK_ORDER.indexOf(y.why)));
   }
-  for (const ask of asks) ask.tickets.sort((x, y) => x.number - y.number);
   return asks;
 }
 
@@ -305,6 +319,8 @@ export interface TicketChip {
   shippedAt: string | null;
   /** How a claimed ticket has gone since its claim; null when it is not in flight or nothing was read. */
   trail: ChipTrail | null;
+  /** Who acts next on it (`whoActs`); null when nothing needs saying, and for a shipped ticket. */
+  act: NextActor | null;
 }
 
 /** Why a queued ticket waits, in the order the queue groups them: a person first, since only they can move it. */
@@ -532,7 +548,8 @@ export interface PipelineRow {
  */
 export function pipeline(reads: readonly ProjectRead[], nowMs: number): PipelineRow[] {
   const rows: PipelineRow[] = [];
-  for (const { id, dashboard, frontier } of reads) {
+  for (const read of reads) {
+    const { id, dashboard, frontier } = read;
     if (dashboard === null) continue;
     // The tree and the PRs are the full frontier's (#67); the overview has neither.
     const view = frontier?.view ?? null;
@@ -542,6 +559,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
     const prs = frontier?.prs ?? [];
     const openPr = new Map(prs.filter((pull) => pull.state !== "merged").map((pull) => [pull.issue, pull]));
     const columns = Object.fromEntries(STAGE_COLUMNS.map((column) => [column, [] as TicketChip[]])) as Record<StageColumn, TicketChip[]>;
+    const actors = projectActors(read, nowMs);
     const trails = new Map((frontier?.trails ?? []).map((trail) => [trail.issue, trail]));
     const trailOf = (number: number) => {
       const trail = trails.get(number);
@@ -575,6 +593,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         heldKind,
         shippedAt: null,
         trail: held === null ? trailOf(number) : null,
+        act: actors.get(number)?.actor ?? null,
       };
     };
 
@@ -637,6 +656,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         heldKind: null,
         shippedAt: pull.mergedAt,
         trail: null,
+        act: null,
       });
     }
     // Next-up first in the queue; newest first among the shipped, as the PR numbers order them.

@@ -268,7 +268,7 @@ function blockedActor({ reason, pull }: ActorTicket, loops: readonly ActorLoop[]
     if (doctor !== undefined) return { who: "doctor", name: doctor.loop, running: alive(doctor), line: "flaky test", because: "block" };
   }
   const parts: string[] = [];
-  if (park !== null) parts.push(`park ran out: ${conditionText(park.condition)} never held`);
+  if (park !== null) parts.push(parkText(park, nowMs));
   if (why !== null) parts.push(why);
   else if (park === null) parts.push("no block reason found");
   if (reason?.kind === "migration" && reason.migration !== null && !why?.includes(reason.migration)) parts.push(reason.migration);
@@ -329,7 +329,8 @@ export function whoActs(ticket: ActorTicket, loops: readonly ActorLoop[], nowMs:
 
   // A ticket in flight only because its PR or branch exists is held by nobody.
   if (ticket.claim !== null && !/^(PR #\d+$|branch )/.test(ticket.claim.claim)) {
-    const { loop, claim } = ticket.claim;
+    const { claim } = ticket.claim;
+    const loop = ticket.claim.loop ?? owners([claim], "-wip")[0] ?? null;
     if (loop !== null) return byLoop(loop, claim, loops, "works on it");
     return { who: "person", name: claim.replace(/^assigned to /, ""), running: null, line: "works on it", because: "claim" };
   }

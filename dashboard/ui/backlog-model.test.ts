@@ -25,15 +25,14 @@ import {
   rootIndexOf,
   standaloneRoots,
   treeNumbers,
-  forPerson,
   forYouRows,
   inFlightTip,
-  needsHuman,
   runningTickets,
   since,
   staleNote,
   stuckTip,
 } from "./backlog-model";
+import { ticketActors } from "./blocked-model";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
 const minutesAgo = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
@@ -186,57 +185,58 @@ describe("stuck hover text", () => {
 });
 
 describe("for you", () => {
-  it("reads a block reason that hands the rest to a person", () => {
-    expect(needsHuman(stuck(2280, "blocked: PR #2348 green; AC3 on-device Android emulator pass needs a human"))).toBe(true);
-    expect(needsHuman(stuck(1, "blocked: needs a manual emulator pass"))).toBe(true);
-    expect(needsHuman(stuck(1, "blocked: PR #1276 red twice"))).toBe(false);
-    expect(needsHuman(stuck(1, null))).toBe(false);
-  });
+  const rowsOf = (patch: Partial<FrontierView>) => forYouRows(ticketActors(view(patch), null, [{ loop: "cido", role: "ci-doctor", supervisor: "alive" }], NOW));
 
-  it("lists labelled tickets first, then stuck ones a person must clear, each once", () => {
-    const rows = forYouRows(
-      view({
-        human: [{ number: 2317, title: "Sign in with Apple", reason: "ready-for-human" }],
-        stuckReasons: [
-          stuck(2280, "AC3 needs a human"),
-          stuck(2317, "needs a human too"),
-          stuck(1109, "PR #1276 red twice"),
-        ],
-      }),
-      NOW,
-    );
-    expect(rows.map((row) => [row.number, row.kind])).toEqual([
-      [2317, "human"],
-      [2280, "stuck"],
+  it("lists labelled tickets first, then stuck ones, each part in number order and each ticket once", () => {
+    const rows = rowsOf({
+      human: [
+        { number: 2317, title: "Sign in with Apple", reason: "ready-for-human" },
+        { number: 2100, title: "Out of scope", reason: "held" },
+      ],
+      stuckReasons: [stuck(2280, "AC3 needs a human"), stuck(1109, "PR #1276 red twice")],
+    });
+    expect(rows.map((row) => [row.number, row.actor.because, row.actor.line])).toEqual([
+      [2100, "human", "held out of scope"],
+      [2317, "human", "triaged for a person"],
+      [1109, "block", "PR #1276 red twice"],
+      [2280, "block", "AC3 needs a human"],
     ]);
   });
-});
 
-describe("for you, with parks", () => {
+  it("lists a ticket both labelled and stuck once, by its block", () => {
+    const rows = rowsOf({
+      human: [{ number: 2317, title: "Sign in with Apple", reason: "ready-for-human" }],
+      stuckReasons: [stuck(2317, "needs a human too")],
+    });
+    expect(rows.map((row) => [row.number, row.actor.line])).toEqual([[2317, "needs a human too"]]);
+  });
+
+  it("lists a block whatever its words, and one with none, but not a flake the ci-doctor has", () => {
+    const rows = rowsOf({
+      stuckReasons: [
+        stuck(1, "blocked: draft PR #9 is code-complete, but nobody has seen it on an emulator or device"),
+        stuck(2, null),
+        { ...stuck(3, "needs-migration: PR #8"), kind: "migration" },
+        { ...stuck(4, "blocked: needs a human"), kind: "ci-flake" },
+      ],
+    });
+    expect(rows.map((row) => row.number)).toEqual([1, 2, 3]);
+  });
+
   it("leaves a live park off even when its reason needs a human, and lists a spent one", () => {
-    const rows = forYouRows(
-      view({
-        stuckReasons: [
-          parked(stuck(1, "AC3 needs a human")),
-          parked(stuck(2, "PR red twice"), { expired: true, budgetUntil: minutesAgo(5) }),
-          parked(stuck(3, "PR red twice"), { budgetUntil: minutesAgo(1) }),
-          parked(stuck(4, null), { expired: true, escalatedAt: minutesAgo(1), budgetUntil: minutesAgo(5) }),
-        ],
-      }),
-      NOW,
-    );
-    expect(rows.map((row) => [row.number, row.kind])).toEqual([
-      [2, "stuck"],
-      [3, "stuck"],
-      [4, "stuck"],
+    const rows = rowsOf({
+      stuckReasons: [
+        parked(stuck(1, "AC3 needs a human")),
+        parked(stuck(2, "PR red twice"), { expired: true, budgetUntil: minutesAgo(5) }),
+        parked(stuck(3, "PR red twice"), { budgetUntil: minutesAgo(1) }),
+        parked(stuck(4, null), { expired: true, escalatedAt: minutesAgo(1), budgetUntil: minutesAgo(5) }),
+      ],
+    });
+    expect(rows.map((row) => [row.number, row.actor.because])).toEqual([
+      [2, "park"],
+      [3, "park"],
+      [4, "park"],
     ]);
-  });
-
-  it("decides the Stuck panel's chip by the same rule, so the chip and the list agree", () => {
-    expect(forPerson(parked(stuck(1, "AC3 needs a human")), NOW)).toBe(false);
-    expect(forPerson(parked(stuck(2, "PR red twice"), { expired: true, budgetUntil: minutesAgo(5) }), NOW)).toBe(true);
-    expect(forPerson(stuck(3, "AC3 needs a human"), NOW)).toBe(true);
-    expect(forPerson(stuck(4, "PR red twice"), NOW)).toBe(false);
   });
 });
 

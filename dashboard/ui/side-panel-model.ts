@@ -8,6 +8,7 @@
  * from the same open `gh pr list` read that colours the backlog's chips.
  */
 import type { FrontierTreeNode, FrontierView, HumanReason, PullRowView, PullState, PullStatusView, TreeState } from "../contracts";
+import { type ActorLoop, type NextActor, ticketActors, yours } from "./blocked-model";
 
 /* ------------------------------------------------------------------ sizing */
 
@@ -133,21 +134,40 @@ export interface TicketRow {
   /** Its parent spec, when it has one. */
   spec: { number: number; title: string | null } | null;
   pull: PullStatusView | null;
+  /** Who acts next on it (`whoActs`); null when nothing needs saying. */
+  act: NextActor | null;
 }
 
-function groupOf(state: TreeState, human: HumanReason | null, stuck: string | null): TicketGroup {
-  if (human !== null) return "needs-you";
-  if (state === "blocked" || stuck !== null) return "blocked";
+function groupOf(state: TreeState, stuck: boolean, act: NextActor | null): TicketGroup {
+  if (act?.who === "you") return "needs-you";
+  if (state === "blocked" || stuck) return "blocked";
   if (state === "in-flight") return "in-flight";
   if (state === "ready" || state === "occupied") return "ready";
   return "waiting";
 }
 
-/** Every open ticket the frontier's tree holds, then any in flight outside it, once each, grouped and in that order. Closed ones are left out. */
-export function ticketRows(view: FrontierView, pulls: readonly PullStatusView[] | null | undefined): TicketRow[] {
-  const loops = new Map(view.inFlight.map((ticket) => [ticket.number, ticket.loop]));
+/**
+ * Every open ticket the frontier's tree holds, then any in flight outside it,
+ * then any of the operator's in neither, so "Needs you" holds the same tickets
+ * as the other two lists of them (#942). Once each, grouped and in that order.
+ * Closed ones are left out.
+ */
+export function ticketRows(
+  view: FrontierView,
+  pulls: readonly PullStatusView[] | null | undefined,
+  loops: readonly ActorLoop[],
+  nowMs: number,
+): TicketRow[] {
+  const actors = ticketActors(view, pulls, loops, nowMs);
+  const loopOf = new Map(view.inFlight.map((ticket) => [ticket.number, ticket.loop]));
   const blockers = new Map(view.blocked.map((ticket) => [ticket.number, ticket.blockers]));
   const pullOf = new Map((pulls ?? []).map((pull) => [pull.issue, pull]));
+  /** Who acts on a ticket, and the group that puts it in. A block record alone makes it stuck: its label may not have been read. */
+  const placed = (number: number, state: TreeState, stuck: string | null): Pick<TicketRow, "group" | "act"> => {
+    const found = actors.get(number);
+    const act = found?.actor ?? null;
+    return { group: groupOf(state, stuck !== null || found?.reason !== undefined, act), act };
+  };
   const seen = new Set<number>();
   const rows: TicketRow[] = [];
   for (const group of view.tree) {
@@ -158,9 +178,9 @@ export function ticketRows(view: FrontierView, pulls: readonly PullStatusView[] 
       rows.push({
         number: group.spec.number,
         title: group.spec.title ?? "",
-        group: groupOf(group.spec.state, null, group.spec.stuck),
+        ...placed(group.spec.number, group.spec.state, group.spec.stuck),
         state: group.spec.state,
-        loop: loops.get(group.spec.number) ?? null,
+        loop: loopOf.get(group.spec.number) ?? null,
         detail: group.spec.detail,
         human: null,
         stuck: group.spec.stuck,
@@ -175,9 +195,9 @@ export function ticketRows(view: FrontierView, pulls: readonly PullStatusView[] 
         rows.push({
           number: node.number,
           title: node.title,
-          group: groupOf(node.state, node.human, node.stuck),
+          ...placed(node.number, node.state, node.stuck),
           state: node.state,
-          loop: loops.get(node.number) ?? null,
+          loop: loopOf.get(node.number) ?? null,
           detail: node.detail,
           human: node.human,
           stuck: node.stuck,
@@ -193,8 +213,17 @@ export function ticketRows(view: FrontierView, pulls: readonly PullStatusView[] 
   for (const { number, title, loop, claim } of view.inFlight) {
     if (seen.has(number)) continue;
     seen.add(number);
+    const { stuck = null, human = null } = actors.get(number) ?? {};
     rows.push({
-      number, title, group: "in-flight", state: "in-flight", loop, detail: claim, human: null, stuck: null, blockers: [], spec: null,
+      number, title, ...placed(number, "in-flight", stuck), state: "in-flight", loop, detail: claim, human, stuck, blockers: [], spec: null,
+      pull: pullOf.get(number) ?? null,
+    });
+  }
+  for (const { number, title, stuck, human } of yours(actors)) {
+    if (seen.has(number)) continue;
+    const state = blockers.has(number) ? "blocked" : "open";
+    rows.push({
+      number, title, ...placed(number, state, stuck), state, loop: null, detail: null, human, stuck, blockers: blockers.get(number) ?? [], spec: null,
       pull: pullOf.get(number) ?? null,
     });
   }

@@ -225,7 +225,7 @@ describe("who acts next", () => {
     ["4: a migration names its file", blocked({ kind: "migration", reason: "needs-migration: draft PR #50 ready", migration: "migrations/1.sql" }), "you | You | needs-migration: draft PR #50 ready · migrations/1.sql"],
     ["4: a migration already naming it", blocked({ kind: "migration", reason: "needs-migration: apply migrations/1.sql", migration: "migrations/1.sql" }), "you | You | needs-migration: apply migrations/1.sql"],
     ["4: a spent park", blocked({ park: SPENT[0]![1] }), "you | You | park ran out: #700 to land never held · blocked: PR #50 red twice"],
-    ["4: a spent park on a flake", blocked({ kind: "ci-flake", reason: null, park: SPENT[1]![1] }), "you | You | park ran out: #700 to land never held"],
+    ["4: a spent park on a flake", blocked({ kind: "ci-flake", reason: null, park: SPENT[1]![1] }), "you | You | park ran out: #700 to land never held · escalated"],
     ["4: no reason", blocked({ kind: "unknown", reason: null }), "you | You | no block reason found"],
     ["4: a label with no record at all", { stuck: "rafa-blocked" }, "you | You | no block reason found"],
     // 5: a human reason
@@ -259,6 +259,7 @@ describe("who acts next", () => {
     ["11: a loop", claimed("rafa-wip", "rafa"), "loop | rafa | works on it"],
     ["11: a loop that is down", claimed("rita-wip", "rita"), "loop | rita (not running) | works on it"],
     ["11: a loop nobody knows", claimed("gone-wip", "gone"), "loop | gone-wip | works on it"],
+    ["11: a claim label with no loop read off it", claimed("gone-wip"), "loop | gone-wip | works on it"],
     ["11: a person", claimed("assigned to octocat"), "person | octocat | works on it"],
     ["11: only a PR", claimed("PR #50"), null],
     ["11: only a branch", claimed("branch rafa/7-x"), null],

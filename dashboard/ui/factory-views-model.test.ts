@@ -217,7 +217,7 @@ describe("the attention inbox", () => {
     // A held ticket asks nothing; a closed one is not stuck any more.
     expect(ticketAsks(reads, NOW).map((ask) => [ask.why, ask.tickets.map((ticket) => [ticket.number, ticket.detail]), ask.href])).toEqual([
       ["waits on its reporter", [[5, null]], "/p/loggd/backlog"],
-      ["stuck on a blocked label", [[4, "rafa-blocked"], [7, "ralph-blocked"]], "/p/loggd/backlog"],
+      ["stuck on a blocked label", [[4, "no block reason found"], [7, "no block reason found"]], "/p/loggd/backlog"],
     ]);
     // The freshest moving agent first.
     expect(groups.moving.map((item) => item.loop)).toEqual(["rafa", "ralph"]);
@@ -278,12 +278,12 @@ describe("ticket asks on a parked ticket", () => {
       },
     ];
     expect(ticketAsks(reads, NOW).map((ask) => [ask.why, ask.tickets.map((ticket) => [ticket.number, ticket.detail])])).toEqual([
-      ["stuck on a blocked label", [[5, "ralph-blocked"]]],
+      ["needs a migration", [[5, "no block reason found"]]],
       [
         "park ran out",
         [
           [2, "park ran out: #700 to land never held"],
-          [3, "park ran out: #700 to land never held · escalated"],
+          [3, "park ran out: #700 to land never held"],
           [4, "park ran out: label needs-design removed never held"],
         ],
       ],
@@ -333,6 +333,9 @@ describe("the pipeline", () => {
     expect(row!.bench.map((agent) => agent.loop)).toEqual(["tria"]);
     expect(row!.columns.queued.map((chip) => chip.heldKind)).toEqual([null, "blocked"]);
     expect(row!.columns.shipped[0]!.shippedAt).toBe("2026-10-13T10:00:00Z");
+    expect(row!.columns.coding[0]!.act).toMatchObject({ who: "loop", name: "ralph", running: true, line: "works on it" });
+    expect(row!.columns.queued.map((chip) => chip.act)).toEqual([null, null]);
+    expect(row!.columns.shipped[0]!.act).toBeNull();
   });
 
   it("leaves out a project with no tickets and nothing running", () => {
@@ -352,6 +355,7 @@ describe("the pipeline's expanded view", () => {
     heldKind: null,
     shippedAt: null,
     trail: null,
+    act: null,
     ...over,
   });
   const trail = (over: Partial<NonNullable<TicketChip["trail"]>>): NonNullable<TicketChip["trail"]> => ({
