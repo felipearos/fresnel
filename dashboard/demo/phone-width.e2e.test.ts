@@ -2596,6 +2596,117 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
+  describe("Learnings (#1061)", () => {
+    async function openLearnings(project: string, screen: { width: number; height: number }, check: (page: Page) => Promise<void>): Promise<void> {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(screen);
+        await page.goto(`${demo!.origin}/p/${project}/learnings`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+        await settled(page, screen.width);
+        await check(page);
+      } finally {
+        await context.close();
+      }
+    }
+    const rowsOf = (page: Page): Locator => page.locator('button[data-slot="record-row"]');
+
+    it.each(SCREENS)("shows each title whole, how often it was seen and where its fix stands at $width px", async (screen) => {
+      await openLearnings(SHOWCASE_ID, screen, async (page) => {
+        const seen = await rowsOf(page).evaluateAll((rows) =>
+          rows.map((row) => ({
+            cut: [...row.querySelectorAll<HTMLElement>("span")].some((part) => (part.scrollHeight > part.clientHeight + 1 || part.scrollWidth > part.clientWidth + 1) && getComputedStyle(part).overflow === "hidden"),
+            low: row.getBoundingClientRect().height < 44,
+            text: row.textContent ?? "",
+          })),
+        );
+        expect(seen.map(({ cut, low }) => cut || low)).toEqual([false, false, false, false]);
+        const wanted = [/flakes on CI.*Seen 4 times · #4138/, /2 000 lines.*Seen 2 times · Queued · Harness/, /a week behind.*Seen 2 times · No ticket/, /applies it.*Seen once · Queued/];
+        wanted.forEach((words, index) => expect(seen[index]!.text).toMatch(words));
+      });
+    });
+
+    it("keeps what a refused filing said, in the sheet and on the row once it is closed", async () => {
+      await openLearnings(SHOWCASE_ID, SCREENS[0], async (page) => {
+        const sheet = page.locator("[data-detail-sheet]");
+        const row = rowsOf(page).filter({ hasText: "A migration PR" });
+        await row.tap();
+        await sheet.getByRole("button", { name: "File now" }).tap();
+        await sheet.getByRole("button", { name: "Retry" }).waitFor();
+        expect(await sheet.innerText()).toMatch(/Not filed: \S/);
+        await sheet.getByRole("button", { name: "Close" }).tap();
+        await sheet.waitFor({ state: "detached" });
+        expect(await row.innerText()).toContain("Not filed");
+        // The entry's own: no other row changed, and the sheet opens on it again.
+        expect(await rowsOf(page).filter({ hasText: "Not filed" }).count()).toBe(1);
+        await row.tap();
+        await sheet.getByRole("button", { name: "Retry" }).waitFor();
+      });
+    });
+
+    it("keeps the action in view, 44 px high, while a long entry scrolls", async () => {
+      await openLearnings(SHOWCASE_ID, { width: 390, height: 500 }, async (page) => {
+        await rowsOf(page).filter({ hasText: "The correctness reviewer" }).tap();
+        const sheet = page.locator("[data-detail-sheet]");
+        const action = sheet.getByRole("button", { name: "File now" });
+        await action.waitFor();
+        await still(page);
+        const field = sheet.locator("dd").first();
+        await field.evaluate((element) => {
+          element.textContent = "What to do until it is fixed. ".repeat(80);
+        });
+        for (const end of ["top", "bottom"] as const) {
+          const box = await sheet.evaluate((element, to) => {
+            const body = element.querySelector(".overflow-y-auto")!;
+            body.scrollTop = to === "top" ? 0 : body.scrollHeight;
+            const button = [...element.querySelectorAll("button")].find((one) => one.textContent === "File now")!.getBoundingClientRect();
+            return { scrolls: body.scrollHeight > body.clientHeight, height: button.height, bottom: button.bottom };
+          }, end);
+          expect(box.scrolls).toBe(true);
+          expect(box.height).toBeGreaterThanOrEqual(44);
+          expect(box.bottom).toBeLessThanOrEqual(500);
+        }
+      });
+    });
+
+    it("keeps the sheet of an entry that a refresh takes away", async () => {
+      await openLearnings(SHOWCASE_ID, SCREENS[0], async (page) => {
+        const sheet = page.locator("[data-detail-sheet]");
+        await rowsOf(page).filter({ hasText: "The staging database" }).tap();
+        await sheet.waitFor();
+        // From here on every answer lacks the entry, as when a loop has closed it.
+        await page.evaluate(() => {
+          const answered = window.fetch;
+          window.fetch = (async (...asked: Parameters<typeof window.fetch>) => {
+            const response = await answered(...asked);
+            const text = await response.clone().text();
+            if (!text.includes("The staging database is a week behind")) return response;
+            const body = JSON.parse(text, (_key, value: unknown) =>
+              Array.isArray(value) ? value.filter((one: { title?: unknown } | null) => one?.title !== "The staging database is a week behind") : value,
+            );
+            return new Response(JSON.stringify(body), { status: response.status, headers: response.headers });
+          }) as typeof window.fetch;
+        });
+        await sheet.getByText("This is no longer in the list.").waitFor();
+        await expect.poll(() => page.locator('[data-slot="record-row"]').count(), { timeout: RENDER_TIMEOUT_MS }).toBe(3);
+        expect(await sheet.innerText()).toContain("Cannot be filed yet: the entry has no id and no workaround.");
+      });
+    });
+
+    it("shows 10 of a long list, and the rest on a tap", async () => {
+      await openLearnings("storefront", SCREENS[0], async (page) => {
+        expect(await rowsOf(page).count()).toBe(10);
+        const all = page.getByRole("button", { name: "Show all 11" });
+        expect((await all.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        await all.tap();
+        await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(11);
+      });
+    });
+  });
+
   describe("the sheets", () => {
     type Opener = (page: Page) => Promise<void>;
     const press = (name: string | RegExp): Opener => (page) => page.getByRole("button", { name }).first().click();
@@ -2666,6 +2777,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "ci incident", path: ofProject("/ci"), open: [press(/^the CI agents are not picking up/)], save: null },
       { sheet: "gallery form", path: ofProject("/states"), open: [press(/^Nightly review/)], save: /^Save$/ },
       { sheet: "gallery filters", path: ofProject("/states"), open: [press("Filter, 3 active")], save: /^Show 2$/ },
+      // A learning in each state its foot has in the demo (#1061); a row is found by its title, or by where its fix stands.
+      { sheet: "learning with a ticket to open", path: ofProject("/learnings"), open: [press(/^The 10 000-row import test/)], save: null },
+      { sheet: "learning to file now", path: ofProject("/learnings"), open: [press(/^The correctness reviewer/)], save: /^File now$/, asksNothing: true },
+      { sheet: "learning that cannot be filed", path: ofProject("/learnings"), open: [press(/^The staging database/)], save: null },
+      { sheet: "learning not filed", path: ofProject("/learnings"), open: [press(/^A migration PR/), press("File now"), (page) => page.getByRole("button", { name: "Retry" }).waitFor()], save: /^Retry$/, asksNothing: true },
+      { sheet: "learning to file", path: "/p/storefront/learnings", open: [press(/^The preview deploy/)], save: /^File ticket$/, asksNothing: true },
+      { sheet: "learning with a ticket that has no address", path: "/p/storefront/learnings", open: [press(/^The cart e2e/)], save: null },
+      { sheet: "learning for a person", path: "/p/storefront/learnings", open: [press("Show all 11"), press(/Operator$/)], save: /^File ticket$/, asksNothing: true },
+      { sheet: "learning copied from another", path: "/p/storefront/learnings", open: [press("Show all 11"), press(/Duplicate$/)], save: null },
     ];
 
     async function openSheet(page: Page, path: string, open: readonly Opener[]): Promise<void> {
