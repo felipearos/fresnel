@@ -213,7 +213,7 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
   mkdirSync(join(root, 'scripts'), { recursive: true });
   mkdirSync(join(home, 'frontier'), { recursive: true });
   // The harness's folders (#organize-root): the copies below land in them.
-  for (const dir of ['backtest', 'ci', 'claims', 'evals', 'loop', 'models', 'prompts', 'records', 'review', 'roles', 'runners', 'test-support', 'tools', 'usage']) mkdirSync(join(home, dir), { recursive: true });
+  for (const dir of ['backtest', 'ci', 'claims', 'evals', 'loop', 'models', 'projects', 'prompts', 'records', 'review', 'roles', 'runners', 'test-support', 'tools', 'usage']) mkdirSync(join(home, dir), { recursive: true });
   mkdirSync(join(home, 'triage'), { recursive: true });
   mkdirSync(join(home, 'dashboard', 'ui'), { recursive: true });
   // The frontier reads every tracker through `tracker/` (#330), whole, so an
@@ -241,6 +241,9 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // guard's own glob matcher, a leaf that imports nothing.
     'executor-guard/diff-guard.ts',
     'loop/project-id.ts',
+    // Whether the checkout is one of a project's several repositories (#916), a
+    // leaf the project id and the config are both read through.
+    'projects/project-file.ts',
     'roles/roles.ts',
     // The supervisor evals this one at startup for the role's sigils, phases,
     // secrets, invariant and host lease (#140), so a scratch harness without

@@ -25,6 +25,7 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { hasPendingControl } from "./control-inbox";
 import { blindLimitSeconds, blindStorePath, notePollInFile, UNNAMED_SOURCE, type Alert, type Poll, type Unread } from "./gate-blind";
 import { harnessPath } from "./paths";
+import { projectProblem } from "./project-config";
 
 /** `4500` → `1h15m`. Short enough to sit at the end of a status line. */
 export function formatDuration(seconds: number): string {
@@ -280,6 +281,8 @@ export interface GateWorld {
   notePoll?: (poll: Poll) => Promise<Alert | null>;
   /** Send the operator that alert. */
   tellBlind?: (gate: string, alert: Alert) => void;
+  /** Why the checkout cannot say which project it is (#916), or null. Absent: never asked. */
+  projectProblem?: () => string | null;
 }
 
 /** The world a gate run by `ralph.sh` lives in. */
@@ -296,6 +299,7 @@ export function realWorld(root: string): GateWorld {
     writeOutcome: writeOutcomeFile,
     notePoll: (poll) => notePollInFile(blindStorePath(process.env), poll),
     tellBlind: pushBlindAlert,
+    projectProblem: () => projectProblem(root),
   };
 }
 
@@ -462,10 +466,19 @@ async function watchBlindness(gate: string, answer: PollAnswer, waitSeconds: num
 export async function runGate(gate: GateDefinition, argv: string[], world: GateWorld): Promise<GateOutcome> {
   const interval = pollSeconds(argv.find((arg) => !arg.startsWith("--")), gate.defaultPollSeconds);
 
+  // Asked before every poll, not once: the file is on the host and can break or
+  // be mended during a wait of hours, and a poll that ran anyway would read the
+  // checkout as a project of its own and offer it its siblings' tickets (#916).
+  const poll = async (context: PollContext): Promise<PollAnswer> => {
+    const problem = world.projectProblem?.() ?? null;
+    if (problem === null) return gate.poll(context);
+    return { kind: "idle", reason: problem, unread: { source: "the project file", detail: problem } };
+  };
+
   if (argv.includes("--once")) {
     let answer: PollAnswer;
     try {
-      answer = await gate.poll({ once: true, poll: 1, intervalSeconds: interval });
+      answer = await poll({ once: true, poll: 1, intervalSeconds: interval });
     } catch (error) {
       return { kind: "broken", reason: messageOf(error) };
     }
@@ -483,7 +496,7 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
   for (let count = firstPoll; ; count++) {
     let answer: PollAnswer;
     try {
-      answer = await gate.poll({ once: false, poll: count, intervalSeconds: interval });
+      answer = await poll({ once: false, poll: count, intervalSeconds: interval });
     } catch (error) {
       // A failed read is one bad poll, not the end of an overnight wait.
       // Which source it was asking is not known here; a gate that knows
@@ -653,4 +666,22 @@ export function finishGate(name: string, outcome: GateOutcome, world: GateWorld)
 /** A gate's `main`: run it, print how it ended, set the exit status. */
 export async function gateMain(gate: GateDefinition, argv: string[], world: GateWorld): Promise<void> {
   process.exitCode = finishGate(gate.name, await runGate(gate, argv, world), world);
+}
+
+/**
+ * For a gate's `main`, before it reads its own config: true when the run ended
+ * while the checkout's project could not be read, so `main` returns. A gate is
+ * wired from the roster and the tracker, and wiring one with neither throws,
+ * which the supervisor counts as a broken gate and stops on after a few tries.
+ * So the wait comes first (#916). Readable, which every checkout without a
+ * marker is, it answers at once and prints nothing.
+ */
+export async function projectHeld(name: string, argv: string[], root: string, defaultPollSeconds: number): Promise<boolean> {
+  const world = realWorld(root);
+  if ((world.projectProblem?.() ?? null) === null) return false;
+  const readable = async (): Promise<PollAnswer> => ({ kind: "work", case: "the project file can be read again" });
+  const outcome = await runGate({ name, defaultPollSeconds, poll: readable }, argv, world);
+  if (outcome.kind === "work") return false;
+  process.exitCode = finishGate(name, outcome, world);
+  return true;
 }

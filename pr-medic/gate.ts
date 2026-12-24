@@ -76,7 +76,7 @@ import { matchesGlob } from "../executor-guard/diff-guard";
 import { classifyRateLimit, unreadOf } from "../frontier/github-rate-limit";
 import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
 import { withClaimLock } from "../frontier/next-tasks";
-import { gateMain, realWorld, type GateDefinition, type PollAnswer, type PollContext, type WorkFields } from "../loop/gate-runner";
+import { gateMain, projectHeld, realWorld, type GateDefinition, type PollAnswer, type PollContext, type WorkFields } from "../loop/gate-runner";
 import { projectRoot } from "../loop/paths";
 import { PR_MEDIC_DEFAULTS, loadProjectConfig, type ProjectConfig } from "../loop/project-config";
 import { judgeChecks, parseCheck, relevantChecks, type Check } from "../ci/check-reading";
@@ -1334,6 +1334,7 @@ async function main(): Promise<void> {
   process.chdir(projectRoot());
   const root = process.cwd();
   const argv = process.argv.slice(2);
+  if (await projectHeld(PREFIX, argv, root, DEFAULT_POLL_SECONDS)) return;
   const loop = process.env.RALPH_LOOP_NAME?.trim() || "medi";
   // A dry run is the gate's wiring, not the runner's: no claim, no retry.
   const deps = wire(root, loop, process.env, argv.includes("--once") && argv.includes("--dry-run"));

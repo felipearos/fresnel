@@ -77,6 +77,11 @@
  * string entry as `role: "coder"`, and every reader that wants names (the
  * claim fences, the dashboard) keeps reading `loops`.
  *
+ * In a checkout that is one of a project's several repositories, `--json`,
+ * `--export` and the `-of` questions answer with the project's own `tracker` and
+ * `loops` (`projects/project-file.ts`). `--at` and the edits are about the file,
+ * so they never do.
+ *
  * The project is `RALPH_PROJECT`, else the git toplevel of the cwd.
  * Exit 1 means the config is missing or invalid; the reason is on stderr.
  */
@@ -87,6 +92,7 @@ import { basename, isAbsolute, join, normalize, resolve } from "node:path";
 import type { IssueType } from "../clerk/plan";
 import { DEFAULT_NEVER_TOUCH, matchesGlob } from "../executor-guard/diff-guard";
 import { CONFIG_RELATIVE_PATH, projectRoot } from "./paths";
+import { membershipOf, type ProjectFile } from "../projects/project-file";
 import { currentProjectId } from "./project-id";
 import { DEFAULT_ROLE, ROLES, isRole, roleDescriptor, type Role } from "../roles/roles";
 import type { AppLabels } from "../triage/intake";
@@ -3449,7 +3455,57 @@ function resolveProdExplain(block: unknown): ProdExplainConfig | null {
   };
 }
 
-/** The project's config, read from `<root>/.ralph/config.json`. */
+/**
+ * Every problem with the blocks a project file holds for its repositories
+ * (`projects/project-file.ts` judges the rest of it). The same rules as in
+ * `.ralph/config.json`, where the blocks are spelled the same way.
+ */
+export function projectBlockProblems(project: Pick<ProjectFile, "tracker" | "loops">): string[] {
+  return [
+    ...(project.loops === undefined ? [] : loopsProblems(project.loops)),
+    ...(project.tracker === undefined ? [] : trackerProblems(project.tracker, project.loops)),
+  ];
+}
+
+/**
+ * Why the checkout at `root` cannot say which project it is, or null when it
+ * can. Only a checkout marked as one of a project's repositories (#916) can
+ * have a problem here: anything else is its own project, as always. Nothing may
+ * be claimed while there is one, so the gate runner waits on this. Never throws.
+ */
+export function projectProblem(root: string = projectRoot()): string | null {
+  const membership = membershipOf(root);
+  if (membership.kind === "none") return null;
+  if (membership.kind === "unreadable") return membership.reason;
+  const problems = projectBlockProblems(membership.project);
+  return problems.length === 0 ? null : `project '${membership.project.id}' is invalid: ${problems.join("; ")}`;
+}
+
+/**
+ * `config` with the blocks its project holds for all its repositories: the
+ * tracker and the roster. The repository's file was validated on its own
+ * before this, so a role it has no block for is refused there only when it
+ * rosters that role itself.
+ */
+function withProject(config: ProjectConfig, root: string): ProjectConfig {
+  const membership = membershipOf(root);
+  if (membership.kind === "none") return config;
+  const problem = projectProblem(root);
+  if (problem !== null || membership.kind !== "member") throw new ProjectConfigError(problem ?? "the project cannot be read");
+  const { tracker, loops } = membership.project;
+  const roster = loops === undefined ? config.roster : rosterEntries(loops as LoopEntry[]);
+  return {
+    ...config,
+    loops: roster.map((entry) => entry.name),
+    roster,
+    ...(tracker === undefined ? {} : { tracker: resolveTracker(tracker) }),
+  };
+}
+
+/**
+ * The project's config, read from `<root>/.ralph/config.json`, with the tracker
+ * and roster of the project it belongs to when that has several repositories.
+ */
 export function loadProjectConfig(root: string = projectRoot()): ProjectConfig {
   const path = join(root, CONFIG_RELATIVE_PATH);
   let text: string;
@@ -3461,7 +3517,7 @@ export function loadProjectConfig(root: string = projectRoot()): ProjectConfig {
         "a project opts in to the harness by committing .ralph/config.json",
     );
   }
-  return parseProjectConfig(text, path);
+  return withProject(parseProjectConfig(text, path), root);
 }
 
 /** Single-quoted for `eval`, with the one escape that form needs. */

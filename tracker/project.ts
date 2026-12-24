@@ -12,13 +12,21 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
 import { RALPH_HOME } from "../loop/paths";
-import { loadProjectConfig, type TrackerConfig } from "../loop/project-config";
+import { loadProjectConfig, projectProblem, type TrackerConfig } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { createTracker } from "./index";
-import type { Tracker } from "./types";
+import { TrackerUnavailableError, type Tracker } from "./types";
 
-/** The project's tracker block, or null when the checkout has no readable config. */
+/**
+ * The project's tracker block, or null when the checkout has no readable config.
+ *
+ * Throws `TrackerUnavailableError` for one of a project's several repositories
+ * when that project cannot be read (#916). Null means GitHub to every caller,
+ * and that would send a Linear ticket's number to the repository's own issues.
+ */
 export function projectTrackerConfig(root: string): TrackerConfig | null {
+  const problem = projectProblem(root);
+  if (problem !== null) throw new TrackerUnavailableError(problem, "not-connected");
   try {
     return loadProjectConfig(root).tracker;
   } catch {

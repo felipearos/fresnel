@@ -35,10 +35,12 @@ import { jiraClient, parseJiraToken, type JiraClient } from "../clerk/jira";
 import { writeInboxCommand } from "../loop/control-inbox";
 import { runFrontierGate } from "../frontier/frontier-gate";
 import { identityOf } from "../frontier/relations";
+import { projectHeld } from "../loop/gate-runner";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, triageRules, type ProjectConfig, type TriageJira } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { push, type NotificationKind } from "../loop/push-notification";
+import { roleDescriptor } from "../roles/roles";
 import { closedCensusPath, fileClosedCensusStore } from "../tracker/closed-census";
 import { createGithubTracker } from "../tracker/github";
 import { createTracker, TrackerUnavailableError, type Tracker } from "../tracker/index";
@@ -466,6 +468,8 @@ function wire(root: string, config: ProjectConfig, rules: TriageJira, env: NodeJ
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const root = projectRoot();
+  // Named as the coder's gate it wraps, whose lines and outcome these are.
+  if (await projectHeld("frontier-gate", argv, root, roleDescriptor("triager").pollSeconds)) return;
   const config = loadProjectConfig(root);
   const rules = triageRules(config).jira;
   await runFrontierGate(argv, {
