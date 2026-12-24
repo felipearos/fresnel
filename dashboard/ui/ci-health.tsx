@@ -515,7 +515,8 @@ export function CiHealthPanel({
 }) {
   const panel = ciHealthPanel(data, repo);
   const tf = useTimeFormat();
-  const sheet = useDetailSheet("ci-records");
+  // By repository: a reload comes back to the home one, where another's record is not to be found.
+  const sheet = useDetailSheet(repo === undefined ? "ci-records" : `ci-records:${repo}`);
   if (panel === null) return null;
   // Every loop works one repo; any loop's link is the ticket's.
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
@@ -525,9 +526,9 @@ export function CiHealthPanel({
   // On a phone the incidents are in "Needs you".
   const phoneAttention = counts === null ? null : attentionSummary({ ...counts, incidents: 0 });
   const retries = health === null ? null : retryLine(health.retries);
-  const retriesToday = retries !== null && <p className={cn("text-sm md:hidden", retries.tone === "warn" ? TONE_TEXT.warn : "text-muted-foreground")}>{retries.text}</p>;
+  const retriesToday = retries === null ? null : <p className={cn("text-sm md:hidden", retries.tone === "warn" ? TONE_TEXT.warn : "text-muted-foreground")}>{retries.text}</p>;
   return (
-    <div data-thumb-links className="space-y-4">
+    <div data-thumb-links className="flex flex-col gap-4 *:min-w-0">
       <div className="flex items-baseline justify-between gap-3 max-md:contents">
         <h2 className="text-sm font-semibold max-md:sr-only">CI health</h2>
         {/* Every other project-scoped panel dates its picture; this is the one
@@ -755,7 +756,7 @@ export function CiHealthPanel({
         </div>
       </PanelCard>}
       {/* Another repository's doctors are not known here, but what they retried is. */}
-      {panel.doctors.length === 0 && retriesToday !== false && (
+      {panel.doctors.length === 0 && retriesToday !== null && (
         <PanelCard title="Retries" id={CI_PLACES.doctors} className="md:hidden">
           {retriesToday}
         </PanelCard>

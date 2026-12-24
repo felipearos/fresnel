@@ -739,8 +739,9 @@ export interface MainBlockView {
 function redLine(regression: CiCaseView | null): NonNullable<MainBlockView["line"]> {
   if (regression === null) return { text: "No regression found yet", tone: "neutral" };
   const { name } = testName(regression.subject);
-  if (regression.heldBy !== null) return { text: `${regression.heldBy} is on it: ${name}`, tone: "neutral" };
+  // First: the doctor's lease outlives the hand-off, for as long as its run renews it.
   if (regression.state === "handed-off") return { text: `Handed to a person: ${name}`, tone: "neutral" };
+  if (regression.heldBy !== null) return { text: `${regression.heldBy} is on it: ${name}`, tone: "neutral" };
   return { text: `No doctor is on it: ${name}`, tone: "warn" };
 }
 
@@ -776,9 +777,9 @@ export function ciCounters(health: CiHealthView): CiCounter[] {
   const { incidents, retries, parked, cases, lostTime } = health;
   const noun = (count: number, word: string): string => (count === 1 ? word : `${word}s`);
   const handedOff = needsYou(health).filter((row) => row.type !== "incident").length;
-  // Reds that could not be timed still cost something: the count says so where the minutes cannot.
+  // Reds that could not be timed, or took under a minute, still cost something: the count says so where the minutes cannot.
   const lost: Pick<CiCounter, "count" | "label"> =
-    lostTime.minutes === null
+    lostTime.minutes === null || lostTime.minutes === 0
       ? { count: lostTime.reds, label: noun(lostTime.reds, "flake red") }
       : { count: lostTime.minutes, label: "min lost" };
   const all: CiCounter[] = [

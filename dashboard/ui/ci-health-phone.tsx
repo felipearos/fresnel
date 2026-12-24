@@ -1,9 +1,9 @@
 /**
  * The top of the CI health page on a phone (#1030): which repository, main's
  * colour and who is on it, the counters, and the short list only a person can
- * move. A row opens a sheet with all the page knows of it. What the words say
- * is decided in `ci-health-model.ts`; `ci-health.tsx` draws the rest of the
- * page, and all of it on a wider screen.
+ * move. What those say is decided in `ci-health-model.ts`. A row opens a sheet
+ * with all the page knows of it, laid out here. `ci-health.tsx` draws the rest
+ * of the page, and all of it on a wider screen.
  */
 import type { ReactNode } from "react";
 import { ChevronRight, OctagonX, TriangleAlert } from "lucide-react";

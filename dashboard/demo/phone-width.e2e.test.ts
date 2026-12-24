@@ -1083,7 +1083,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await settled(page, screen.width);
         const seen = await measure();
         // The zero each of the first four carries is not among them.
-        expect(seen.map(({ count }) => count)).toEqual([1, 5, 12, 12, 4]);
+        expect(seen.map(({ count }) => count)).toEqual([1, 5, 12, 12, 5]);
         for (const strip of seen) {
           expect(strip, `at ${screen.width}px`).toMatchObject({ height: 44, rows: 1 });
           if (strip.more && strip.start === 0) expect(strip.cut, `${strip.name} at ${screen.width}px`).toBe(true);
@@ -2006,7 +2006,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
 
     /** Puts `answer` in the place of the full dashboard's, which the demo gives inside the page. */
-    async function answerWith(page: Page, answer: "unreadable" | "never"): Promise<void> {
+    async function answerWith(page: Page, answer: "unreadable" | "parked" | "never"): Promise<void> {
       await page.evaluate(
         ({ how, url }) => {
           const real = window.fetch;
@@ -2015,12 +2015,32 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             if (asked.pathname !== url) return real(input, init);
             if (how === "never") return new Promise<Response>(() => {});
             const full = await (await real(input, init)).json();
+            // With no case left, the parked ticket stands for itself.
+            if (how === "parked") return Response.json({ ...full, ciHealth: { ...full.ciHealth, view: { ...full.ciHealth.view, cases: [] } } });
             return Response.json({ ...full, ciHealth: { readAt: full.ciHealth.readAt, view: null, problem: "could not read /w/doc/.git" } });
           }) as typeof window.fetch;
         },
         { how: answer, url: `/api/p/${SHOWCASE_ID}/dashboard` },
       );
     }
+
+    it("opens a parked ticket with its reason and every unpark", async () => {
+      await onEachScreen(CI, async (page) => {
+        await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+        await answerWith(page, "parked");
+        const row = place(page, "ci-needs-you").getByRole("button", { name: /^out of budget: a person's now/ });
+        await row.tap();
+        await still(page);
+        const sheet = page.locator("[data-detail-sheet]");
+        expect(await sheet.locator("dt").allInnerTexts()).toEqual(["Waits for", "State", "Held by", "Unparked"]);
+        expect(await words(sheet)).toMatch(/Parked ticket #4097 .*out of budget: a person's now .*\d{4}.* the deploy step never ran/);
+        expect((await boxOf(sheet.getByRole("link", { name: "Open ticket #4097" }))).height).toBeGreaterThanOrEqual(44);
+        expect(await page.evaluate(auditPage)).toEqual([]);
+        // The next screen loads the same address, and an open sheet outlives that.
+        await sheet.getByRole("button", { name: "Close" }).tap();
+        await sheet.waitFor({ state: "detached" });
+      });
+    });
 
     it("says CI health is unknown and why when the store cannot be read, with no counters and no list", async () => {
       await onEachScreen(CI, async (page) => {

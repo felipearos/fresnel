@@ -672,8 +672,8 @@ describe("the phone's Main block (#1030)", () => {
 
   it.each([
     ["the doctor that holds the regression", { heldBy: "doc" }, "doc is on it: exports a month", "neutral"],
-    ["the doctor even when it was handed over", { heldBy: "doc", state: "handed-off" }, "doc is on it: exports a month", "neutral"],
     ["a person it was handed to", { state: "handed-off" }, "Handed to a person: exports a month", "neutral"],
+    ["the person even while the doctor's lease lasts", { heldBy: "doc", state: "handed-off" }, "Handed to a person: exports a month", "neutral"],
     ["nobody, as a warning", {}, "No doctor is on it: exports a month", "warn"],
   ] as const)("names %s, and opens the case", (_, over, text, tone) => {
     const entry = regression(over);
@@ -755,6 +755,8 @@ describe("the phone's counters (#1030)", () => {
     const untimed = (reds: number) => words(view({ retries: { ...full.retries, count: 0 }, lostTime: { reds, medianBuildMinutes: null, minutes: null } }));
     expect(untimed(6)).toEqual(["6 flake reds"]);
     expect(untimed(1)).toEqual(["1 flake red"]);
+    const short = view({ retries: { ...full.retries, count: 0 }, lostTime: { reds: 1, medianBuildMinutes: 0.4, minutes: 0 } });
+    expect(words(short)).toEqual(["1 flake red"]);
   });
 
   it("take the colours of the desktop's tiles", () => {
