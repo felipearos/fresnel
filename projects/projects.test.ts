@@ -40,7 +40,7 @@ it("shows the project of a checkout, from a linked worktree too, and why it cann
 
   const alone = show(loop, "show");
   expect(alone.status, alone.stderr).toBe(0);
-  expect(JSON.parse(alone.stdout)).toEqual({ id: "acme-web", name: null, repo: null, home: null, repos: [] });
+  expect(JSON.parse(alone.stdout)).toEqual({ id: "acme-web", name: null, repo: null, home: null, repos: [], maxOpenPullRequests: null });
 
   const file = join(parent, "config", "ralph", "projects", "acme-api.json");
   mkdirSync(join(file, ".."), { recursive: true });
