@@ -333,6 +333,13 @@ is the whole reason §4 tells you to dry-run; get the name right and you never m
 the refusal. **When in doubt, share the group:** a missed parallelism costs time, a collision costs a
 dequeue and a rebase.
 
+**Repository.** In a project with several repositories, one repository label
+(`repo:…` unless the project named another) says where a ticket is built, and a
+person sets it. You never add, change or remove one: a plan that does is
+refused, and a split's children get the label of the ticket they came from. When
+the ticket has none, or two, say so in your comment, with where you think it
+belongs, so that a person can set it.
+
 **Routing.** Exactly one of the project's difficulty labels per ticket, and say
 why for each in your comment and your journal.
 

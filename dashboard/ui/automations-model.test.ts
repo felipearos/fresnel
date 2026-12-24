@@ -26,6 +26,7 @@ import {
   scopeFilterValue,
   specOf,
   TEMPLATES,
+  type AutomationDraft,
   workspaceLabel,
 } from "./automations-model";
 
@@ -234,6 +235,18 @@ describe("the dialog's spec", () => {
     const result = specOf(draftOf(saved));
     const { createdAt: _c, updatedAt: _u, nextRunAt: _n, lastRun: _l, ...rest } = saved;
     expect(result).toEqual({ ok: true, spec: rest });
+  });
+
+  it("keeps the repository an automation runs in through an edit, and none without a project", () => {
+    const draft: AutomationDraft = { ...emptyDraft("acme-shop"), name: "Audit", prompt: "audit", repo: "web" };
+    const repoIn = (over: Partial<AutomationDraft>) => {
+      const result = specOf({ ...draft, ...over });
+      if (!result.ok || result.spec.action.kind !== "prompt") throw new Error("no prompt spec");
+      return result.spec.action;
+    };
+    expect(repoIn({}).repo).toBe("web");
+    expect(repoIn({ project: null })).not.toHaveProperty("repo");
+    expect(repoIn({ repo: null })).not.toHaveProperty("repo");
   });
 
   it("gives every template a valid spec that keeps the draft's project", () => {

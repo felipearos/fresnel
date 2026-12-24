@@ -100,6 +100,7 @@ function harness(
     comments?: object[];
     failPost?: boolean;
     tracker?: FakeTracker | null;
+    repoLabels?: string[];
   } = {},
 ) {
   const storePath = join(scratchDir("reviewer-gate-"), "ralph", "reviewer-pulls.json");
@@ -115,7 +116,7 @@ function harness(
     now: () => now,
     holder: { run: "rev-run-1", loop: "rev", pid: process.pid, host: "box" },
     gh,
-    filing: tracker === null ? { tracker: null, why: "the tracker is not connected" } : { tracker },
+    filing: tracker === null ? { tracker: null, why: "the tracker is not connected" } : { tracker, repoLabels: over.repoLabels },
     log: (line) => lines.push(line),
   });
   return {
@@ -394,6 +395,13 @@ describe("publishing", () => {
     expect(h.tracker!.issues.size).toBe(1);
     expect(h.tracker!.writes.filter((write) => write.startsWith("create"))).toHaveLength(1);
     expect(h.record()!.state).toBe("posted");
+  });
+
+  it("labels the ticket with the reviewed repository, in a project with several (#922)", async () => {
+    const h = harness({ rules: { mode: "comment" }, repoLabels: ["repo:web"] });
+    await reviewed(h, three(), "comment");
+    await h.poll();
+    expect([...h.tracker!.issues.values()].map((issue) => issue.labels)).toEqual([["needs-triage", "repo:web"]]);
   });
 
   it("adopts the ticket a failed post already filed, rather than filing it twice", async () => {

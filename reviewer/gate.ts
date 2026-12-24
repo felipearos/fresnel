@@ -49,6 +49,7 @@ import { unreadOf } from "../frontier/github-rate-limit";
 import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
 import { formatDuration, gateMain, pollSeconds, projectHeld, realWorld, type PollAnswer, type WorkFields } from "../loop/gate-runner";
 import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
+import { ownRepoLabels } from "../frontier/repo-route";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, reviewerRules, type ProjectConfig, type ReviewerRules } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
@@ -114,7 +115,7 @@ export interface PollDeps {
    * Null with the reason when no tracker could be built: the review is still
    * posted, and the log line says the tickets were not filed.
    */
-  filing?: { tracker: Tracker } | { tracker: null; why: string };
+  filing?: { tracker: Tracker; /** The label of the reviewed repository, in a project with several (#922). */ repoLabels?: readonly string[] } | { tracker: null; why: string };
   /** Where the gate says what it posted or would have; stdout by default. */
   log?: (line: string) => void;
 }
@@ -389,14 +390,14 @@ export const FOLLOW_UP_LABEL = "needs-triage";
  * failed post files nothing twice; refuse when the label cannot exist. A
  * tracker error propagates, and the post that waits on it fails with it.
  */
-async function fileFollowUp(tracker: Tracker, ticket: { title: string; body: string; token: string }): Promise<{ number: number; created: boolean }> {
+async function fileFollowUp(tracker: Tracker, ticket: { title: string; body: string; token: string }, repoLabels: readonly string[]): Promise<{ number: number; created: boolean }> {
   const found = await tracker.findByBodyMarker(ticket.token);
   if (found[0] !== undefined) return { number: found[0].number, created: false };
   const { missing } = await tracker.ensureLabels([FOLLOW_UP_LABEL]);
   if (missing.includes(FOLLOW_UP_LABEL)) {
     throw new Error(`the tracker has no '${FOLLOW_UP_LABEL}' label and could not create it; refusing to file a P1 follow-up`);
   }
-  const created = await tracker.create({ title: ticket.title, body: ticket.body, labels: [FOLLOW_UP_LABEL] });
+  const created = await tracker.create({ title: ticket.title, body: ticket.body, labels: [FOLLOW_UP_LABEL, ...repoLabels] });
   return { number: created.number, created: true };
 }
 
@@ -467,7 +468,7 @@ async function publishOne(
         // ticket: its token is the key, so a second filing would only adopt it.
         if (tickets.has(findingKey(finding))) continue;
         const ticket = followUpTicket(finding, { repo: deps.repo, pr: record.number, head: record.head, panel });
-        const outcome = await fileFollowUp(filing.tracker, ticket);
+        const outcome = await fileFollowUp(filing.tracker, ticket, filing.repoLabels ?? []);
         if (outcome.created) filed += 1;
         tickets.set(findingKey(finding), filing.tracker.ref(outcome.number));
       }
@@ -536,7 +537,7 @@ export function wire(root: string, env: NodeJS.ProcessEnv = process.env, config:
  */
 function filingOf(root: string, env: NodeJS.ProcessEnv, config: ProjectConfig): NonNullable<PollDeps["filing"]> {
   try {
-    return { tracker: createTracker(config, { projectId: currentProjectId(root, env), github: { gh: boundedGh(root) } }) };
+    return { tracker: createTracker(config, { projectId: currentProjectId(root, env), github: { gh: boundedGh(root) } }), repoLabels: ownRepoLabels(root, env) };
   } catch (error) {
     return { tracker: null, why: firstLine((error as Error)?.message ?? String(error)) };
   }

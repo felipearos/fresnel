@@ -38,6 +38,7 @@ import {
 } from "../runners/runner-failure";
 import { writeJsonAtomically } from "./loop-state";
 import { RALPH_HOME, projectRoot } from "./paths";
+import { severalReposKey } from "../projects/project-file";
 import { projectTrackerConfig, runTrackerCli } from "../tracker/project";
 
 export const PUSH_STATE_RELATIVE_PATH = ".ralph/logs/push-notifications.json";
@@ -734,7 +735,9 @@ export function push(root: string, input: PushInput, soleSender = false): boolea
   const signalConfig = loadSignalConfig();
   const redactable = hasPatterns(signalConfig);
   const redact = buildRedactor(process.env, signalConfig);
-  const subject = redactable ? redact(input.subject) : `Ralph ${input.kind}`;
+  // In a project with several repositories the loop's name does not say which one it is about (#922).
+  const repo = severalReposKey(root);
+  const subject = `${repo === null ? "" : `${repo}: `}${redactable ? redact(input.subject) : `Ralph ${input.kind}`}`;
   const body = redactable
     ? redact(input.body)
     : "Details withheld because runner-signals.json could not be read.";

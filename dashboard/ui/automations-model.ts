@@ -346,6 +346,8 @@ export interface AutomationDraft {
   runner: AutomationRunnerView;
   base: string;
   keepWorkspace: boolean;
+  /** The repository the prompt runs in, carried through an edit; null for the home one. */
+  repo: string | null;
   schedule: ScheduleForm;
   timezone: string;
   graceMinutes: number;
@@ -366,6 +368,7 @@ export function emptyDraft(project: string | null): AutomationDraft {
     runner: "claude",
     base: "",
     keepWorkspace: false,
+    repo: null,
     schedule: { preset: "weekdays", hour: 9, minute: 0, weekday: 1, cron: "0 9 * * 1-5" },
     timezone: DEFAULT_TIMEZONE,
     graceMinutes: 720,
@@ -386,7 +389,7 @@ export function draftOf(automation: AutomationView): AutomationDraft {
     kind: action.kind,
     ...(action.kind === "loop"
       ? { op: action.op, loops: [...action.loops] }
-      : { prompt: action.prompt, runner: action.runner, base: action.base ?? "", keepWorkspace: action.keepWorkspace }),
+      : { prompt: action.prompt, runner: action.runner, base: action.base ?? "", keepWorkspace: action.keepWorkspace, repo: action.repo ?? null }),
     schedule: scheduleFormOf(automation.schedule),
     timezone: automation.timezone,
     graceMinutes: automation.graceMinutes,
@@ -414,6 +417,8 @@ export function specOf(draft: AutomationDraft): { ok: true; spec: AutomationSpec
     draft.kind === "loop"
       ? { kind: "loop", op: draft.op, loops: takesLoops ? draft.loops : [] }
       : { kind: "prompt", prompt, runner: draft.runner, base: draft.base.trim() === "" ? null : draft.base.trim(), keepWorkspace: draft.keepWorkspace };
+  // The dialog drops it when the project is changed: another one has other repositories.
+  if (action.kind === "prompt" && draft.repo !== null && draft.project !== null) action.repo = draft.repo;
   const precheck = draft.precheck.trim();
   return {
     ok: true,

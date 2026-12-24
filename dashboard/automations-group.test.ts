@@ -135,6 +135,13 @@ describe("POST /api/automations narrows its body to a spec", () => {
     expect(spec.project).toBeNull();
   });
 
+  it("passes on the repository a prompt runs in", async () => {
+    const { calls, send } = harness(() => ok({ automation: AUTOMATION }));
+    const action = { kind: "prompt", prompt: "/improve", runner: "codex", base: null, keepWorkspace: false, repo: "web" };
+    await send("POST", "/api/automations", { ...SPEC, action });
+    expect(JSON.parse(calls[0]!.input!).action).toEqual(action);
+  });
+
   it.each([
     ["no name", { ...SPEC, name: " " }],
     ["a two-line name", { ...SPEC, name: "a\nb" }],

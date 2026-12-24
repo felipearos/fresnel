@@ -56,6 +56,16 @@ export function repoScopeOf(root: string, env: Record<string, string | undefined
   };
 }
 
+/**
+ * The labels of a ticket a role files about its own repository (a red `main`, a
+ * finding on a pull request): that repository's, or none in a project of one.
+ * Never throws: with none, the ticket waits for a person to route it.
+ */
+export function ownRepoLabels(root: string, env: Record<string, string | undefined> = process.env): string[] {
+  const membership = membershipOf(root, env);
+  return membership.kind === "member" && membership.project.repos.length > 1 ? [membership.repo.label] : [];
+}
+
 const routeTo = (scope: RepoScope, key: string): RepoRoute =>
   key === scope.own ? { kind: "here", repo: key } : { kind: "elsewhere", repo: key };
 

@@ -48,6 +48,7 @@ import { unreadOf } from "../frontier/github-rate-limit";
 import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
 import { gateMain, pollSeconds, projectHeld, realWorld, type PollAnswer } from "../loop/gate-runner";
 import { push, type PushInput } from "../loop/push-notification";
+import { ownRepoLabels } from "../frontier/repo-route";
 import { projectRoot } from "../loop/paths";
 import { currentProjectId, currentRepoId } from "../loop/project-id";
 import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
@@ -384,6 +385,7 @@ async function reportPass(deps: PollDeps): Promise<string[]> {
           language: deps.rules.language,
           now: deps.now,
           repo: deps.repoSlug,
+          repoLabels: ownRepoLabels(projectRoot()),
           act: deps.act ?? null,
         }),
         deps.trackerTimeoutMs ?? (reverting ? ACT_REVERT_TIMEOUT_MS : TRACKER_TIMEOUT_MS),
