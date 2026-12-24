@@ -54,6 +54,8 @@ import {
 import { emptyFloorLine, floorNotes, NO_AGENTS, projectRead } from "./floor-reads-model";
 import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
+import { PageProse, useOldData } from "./page-frame";
+import { oldDataOf, oldest, type OldData } from "./page-frame-model";
 import { projectMarks } from "./project-rail-model";
 import { FLOOR_POLL_MS } from "./reads";
 import { TabStrip } from "./tab-strip";
@@ -90,7 +92,7 @@ const TASK_WORD: Record<CellState, string> = {
   shipped: "shipped",
 };
 
-function useFloor(projects: readonly ProjectView[] | null): { reads: ProjectRead[]; failed: string[]; loaded: boolean } {
+function useFloor(projects: readonly ProjectView[] | null): { reads: ProjectRead[]; failed: string[]; loaded: boolean; old: OldData | null } {
   const ids = (projects ?? []).map((project) => project.id);
   const { reads: snapshot } = useDashboards(ids);
   // The tree and the PRs the cells draw are the full frontier's (#67), read at the floor's pace beside the overview.
@@ -124,6 +126,7 @@ function useFloor(projects: readonly ProjectView[] | null): { reads: ProjectRead
       // answered the coder lane is empty, after it the cells are the last frontier's, stale.
       failed: list.filter((_id, index) => snapshot[index]?.state === "error" || frontierReads[index]?.state === "error"),
       loaded: list.length > 0 && everLoaded.current,
+      old: oldest([...snapshot, ...frontierReads].map((read) => oldDataOf(read))),
     };
   }, [snapshot, frontierReads, key]);
 }
@@ -156,7 +159,7 @@ function Lanes({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number 
 
   if (floor.lanes.length === 0) {
     return (
-      <p className="rounded-xl border px-4 py-8 text-center text-sm text-muted-foreground">
+      <p data-page-bleed className="rounded-xl border px-4 py-8 text-center text-sm text-muted-foreground">
         {emptyFloorLine(reads, NO_AGENTS)}
       </p>
     );
@@ -165,7 +168,7 @@ function Lanes({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number 
     <div className="space-y-3">
       {/* One frame, a section per agent type split by rules, each as wide as
           its share of the agents. On a narrow screen they stack. */}
-      <div className="flex flex-col overflow-hidden rounded-xl border md:flex-row">
+      <div data-page-bleed className="flex flex-col overflow-hidden rounded-xl border md:flex-row">
         {floor.lanes.map((lane, index) => {
           const tasks = Object.fromEntries(
             CELL_STATES.map((state) => [state, lane.cells.filter((cell) => cell.state === state).length]),
@@ -226,7 +229,7 @@ function Lanes({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number 
 function LanesLoading() {
   return (
     <div className="space-y-3">
-      <Loading label="Reading every project…" className="flex flex-col overflow-hidden rounded-xl border md:flex-row">
+      <Loading data-page-bleed label="Reading every project…" className="flex flex-col overflow-hidden rounded-xl border md:flex-row">
         {[0, 1, 2].map((lane) => (
           <div key={lane} className={cn("min-w-0 flex-1 space-y-3 p-4 md:min-w-[9rem]", lane > 0 && "border-t md:border-t-0 md:border-l")}>
             <div className="space-y-1.5">
@@ -300,7 +303,8 @@ function useHistory(reads: readonly ProjectRead[], loaded: boolean, nowMs: numbe
 const isView = (value: string): value is View => VIEWS.some(([id]) => id === value);
 
 export function Factory({ projects }: { projects: readonly ProjectView[] | null }) {
-  const { reads, failed, loaded } = useFloor(projects);
+  const { reads, failed, loaded, old } = useFloor(projects);
+  useOldData(old);
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => setNowMs(Date.now()), [reads]);
   const history = useHistory(reads, loaded, nowMs);
@@ -326,11 +330,12 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
     <FloorContext.Provider value={look}>
       <section data-thumb data-thumb-links className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-medium">All projects</h2>
-            <p className="text-sm text-muted-foreground">
-              Every project&apos;s agents on one page: what needs you, who is on what and where each ticket stands.
-            </p>
+          <div className="max-md:contents">
+            <h2 className="text-sm font-medium max-md:sr-only">All projects</h2>
+            <PageProse
+              className="text-sm text-muted-foreground"
+              text="Every project's agents on one page: what needs you, who is on what and where each ticket stands."
+            />
           </div>
           {loaded ? (
             <p className="text-xs text-muted-foreground tabular-nums">

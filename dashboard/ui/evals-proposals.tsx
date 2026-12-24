@@ -29,6 +29,7 @@ import { isTestSetProposal, proposalLabel, proposalOpensPr, proposalStatus, prop
 import { evalsScreen } from "./evals-screen-model";
 import { Quiet } from "./label";
 import { SkeletonTable } from "./loading";
+import { PageProse } from "./page-frame";
 import { ReadNote } from "./read-note";
 import { useEvalProposals, useTimeFormat } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
@@ -160,7 +161,7 @@ export function EvalProposalsScreen({ onOpenRun, onOpenTab }: { onOpenRun: (id: 
   const screen = evalsScreen(read, (view) => view.proposals.length, (view) => view.problems.length);
   return (
     <div className="space-y-4">
-      <p className="text-xs text-muted-foreground">What the improver proposed from a run, and the runs and verdict that settle each proposal.</p>
+      <PageProse className="text-xs text-muted-foreground" text="What the improver proposed from a run, and the runs and verdict that settle each proposal." />
       {screen.stale && <ReadNote read={read} />}
       {screen.show === "problem" && (
         <Alert className="bg-transparent">

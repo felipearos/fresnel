@@ -19,9 +19,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useIsMobile } from "@/hooks/use-mobile";
 import type { ProjectSleepView } from "../contracts";
 import { send, useCommand, useCommandAvailability } from "./command";
 import { Loading } from "./loading";
+import { NoticeWords } from "./page-frame";
 import {
   asleepLine,
   settleToggle,
@@ -242,7 +244,7 @@ export function ProjectSleepToggle({ project, compact = false }: { project: stri
   if (read.state === "loading" && why !== LOCAL_ONLY) {
     return (
       <Loading label="Checking sleep…">
-        <Skeleton className="h-8 w-28" />
+        <Skeleton className="h-8 w-28 max-md:w-8" />
       </Loading>
     );
   }
@@ -418,21 +420,28 @@ export function ProjectSleepButton({ project }: { project: string }) {
 /** The strip under the top bar while the project sleeps; nothing otherwise. */
 export function ProjectSleepBanner({ project }: { project: string }) {
   const tf = useTimeFormat();
+  const phone = useIsMobile();
   const state = sleepState(useProjectSleep(project).read, tf.stamp, tf.zone);
   if (state.kind !== "asleep") return null;
+  const since = state.by === null ? state.since : `${state.since}, by ${state.by}`;
   return (
-    <Tip content={state.by === null ? state.since : `${state.since}, by ${state.by}`}>
+    // On a phone the opened notice says it: a tap there would focus its button and open the tooltip over the header.
+    <Tip content={phone ? null : since}>
       <div
         role="status"
         aria-label="Project asleep"
         data-sleep-banner
-        className="sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-status-info/25 bg-status-info/[0.06] px-4 py-1.5 text-xs backdrop-blur"
+        className="sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-status-info/25 bg-status-info/[0.06] px-4 py-1.5 text-xs backdrop-blur max-md:py-0"
       >
-        <span className="inline-flex items-center gap-2 text-foreground">
-          <Moon className="size-3.5 text-status-info" />
-          {state.line}
-        </span>
-        <span className="text-muted-foreground">Agents wait before their next iteration until you wake the project.</span>
+        <NoticeWords>
+          <span className="inline-flex items-center gap-2 text-foreground max-md:inline">
+            <Moon className="size-3.5 text-status-info max-md:mr-2 max-md:inline" />
+            {state.line}
+          </span>
+          <span className="text-muted-foreground max-md:ml-2">Agents wait before their next iteration until you wake the project.</span>
+          {/* The tooltip's words, which a finger never sees. */}
+          <span className="ml-2 text-muted-foreground md:hidden">{since}.</span>
+        </NoticeWords>
       </div>
     </Tip>
   );

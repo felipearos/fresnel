@@ -365,7 +365,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
   return (
     // The anchor a proposal's run link and a fresh start scroll to (#874): runs are named by id.
     <Collapsible id={`eval-run-${run.id}`} open={open} onOpenChange={setOpen}>
-      <Card className={cn("gap-3 py-4 shadow-none transition-shadow", highlighted && "ring-2 ring-status-info")}>
+      <Card data-item-card className={cn("gap-3 py-4 shadow-none transition-shadow", highlighted && "ring-2 ring-status-info")}>
         <CardHeader className="px-5">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <CollapsibleTrigger className="text-left text-sm font-medium hover:underline">{sourceLabel(run)}</CollapsibleTrigger>

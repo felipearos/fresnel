@@ -17,6 +17,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { isRemote } from "./api";
 import { Quiet } from "./label";
 import { SkeletonRows } from "./loading";
+import { PageProse, useOldData } from "./page-frame";
+import { oldDataOf } from "./page-frame-model";
 import { LOCAL_ONLY } from "./remote-model";
 import { createCommand, labelHref, labelsPage, swatch } from "./labels-model";
 import { useLabels } from "./use-reads";
@@ -89,6 +91,7 @@ export function LabelsPage() {
  */
 function LabelsList() {
   const { read, refresh, busy } = useLabels();
+  useOldData(oldDataOf(read));
   const loading = read.state === "loading";
   const view = loading ? null : read.data;
   // Not loading and no data can only be a first read that failed.
@@ -101,14 +104,18 @@ function LabelsList() {
   // `null` only while the first read is out: the intro, Refresh and the card
   // frame draw at once, and placeholders hold the rows and the count.
   const page = view === null ? null : labelsPage(view);
+  const repo = view?.repo ?? "the repository";
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
-        <p className="text-sm text-muted-foreground">
+        <PageProse
+          className="text-sm text-muted-foreground"
+          text={`The labels this project's loops need — each loop's preflight, and the frontier labels every coder reads — checked against ${repo}.`}
+        >
           The labels this project's loops need — each loop's preflight, and the frontier labels every coder reads —
           checked against{" "}
-          <span className="font-mono">{view?.repo ?? "the repository"}</span>.
-        </p>
+          <span className="font-mono">{repo}</span>.
+        </PageProse>
         <Button size="sm" variant="outline" className="ml-auto" disabled={busy || loading} onClick={refresh}>
           <RotateCw className="size-3.5" />
           Refresh

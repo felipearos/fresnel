@@ -95,6 +95,8 @@ import { IntakeThemeSelector } from "./intake-theme";
 import { TabStrip } from "./tab-strip";
 import { intakeSignal } from "./intake-signal-model";
 import { IntakeSignalIcon } from "./intake-signal";
+import { OldDataLine, PageFrame, PageHelpButton, PageProse, useOldData } from "./page-frame";
+import { oldDataOf } from "./page-frame-model";
 import { SessionEndedStrip } from "./remote";
 import { useSessionEnded } from "./session";
 import { Tip } from "./tip";
@@ -109,8 +111,11 @@ function shown<T>(read: Read<T>): T | null {
   return read.state === "loading" ? null : read.data;
 }
 
+const REFRESH_NOTE = "Actualización automática cada minuto";
+
 /** A refresh failed but earlier data is still on screen: say so, quietly. */
 function Stale<T>({ read }: { read: Read<T> }) {
+  useOldData(oldDataOf(read));
   if (read.state !== "error" || read.data === null) return null;
   return <p className="text-xs text-muted-foreground">No se pudo actualizar: {read.message}</p>;
 }
@@ -164,7 +169,7 @@ function DataTable<T>({ columns, data, empty, resetKey, loading = false }: {
           Cargando…
         </span>
       )}
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden border [&>[data-slot=table-container]]:min-h-0 [&>[data-slot=table-container]]:overflow-auto">
+      <div data-page-box className="flex min-h-0 min-w-0 flex-1 overflow-hidden border max-md:border-x-0 [&>[data-slot=table-container]]:min-h-0 [&>[data-slot=table-container]]:overflow-auto">
         <Table>
           <TableHeader className="sticky top-0 z-10 bg-background">
             {table.getHeaderGroups().map((group) => (
@@ -488,7 +493,8 @@ const NO_TICKETS: IntakeTicketView[] = [];
  * at once (they need no data, and what is typed into them stays when the
  * read lands), the counts and rows as placeholders.
  */
-function Tickets({ view }: { view: IntakeView | null }) {
+/** `shown`: it is the section on the screen. It stays mounted behind the other, and must not speak for it in the header's help. */
+function Tickets({ view, shown }: { view: IntakeView | null; shown: boolean }) {
   const [tab, setTab] = useState<IntakeTab>("recientes");
   const [filters, setFilters] = useState<IntakeFilters>(NO_FILTERS);
   const tickets = view?.tickets ?? NO_TICKETS;
@@ -527,10 +533,11 @@ function Tickets({ view }: { view: IntakeView | null }) {
         </TabStrip>
         {TICKET_TABS.map((entry) => (
           <TabsContent key={entry.id} value={entry.id} className="flex min-h-0 flex-col gap-2 overflow-hidden">
-            {entry.id === "recientes" && view !== null && view.canvasRowCap !== null && (
-              <p className="text-xs text-muted-foreground">
-                Los mismos tickets que muestra el canvas del canal, que tiene un máximo de {view.canvasRowCap} filas por sección.
-              </p>
+            {shown && entry.id === "recientes" && view !== null && view.canvasRowCap !== null && (
+              <PageProse
+                className="text-xs text-muted-foreground"
+                text={`Los mismos tickets que muestra el canvas del canal, que tiene un máximo de ${view.canvasRowCap} filas por sección.`}
+              />
             )}
             <DataTable columns={TICKET_COLUMNS} data={ticketsOf(entry.id, filtered)} empty={entry.empty} resetKey={JSON.stringify(filters)} loading={view === null} />
           </TabsContent>
@@ -801,7 +808,7 @@ function Login({ onDone }: { onDone: () => void }) {
     onDone();
   };
   return (
-    <Card className="max-h-full min-h-0 w-full max-w-md overflow-y-auto">
+    <Card className="max-h-full min-h-0 w-full max-w-md overflow-y-auto max-md:rounded-none max-md:bg-transparent max-md:shadow-none max-md:ring-0 max-md:[--card-spacing:--spacing(1)]">
       <CardHeader>
         <CardTitle>Métricas protegidas</CardTitle>
         <CardDescription>Ingresa la contraseña de las métricas para verlas.</CardDescription>
@@ -930,7 +937,8 @@ function Metrics({ project }: { project: string }) {
   }
   if (access === "locked") {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+      // On a phone the card has no box; the 4px it keeps are for the ring of a focused field, which its scrolling would cut.
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden max-md:-mx-1">
         <Login onDone={again} />
       </div>
     );
@@ -1058,7 +1066,7 @@ function IntakeSidebar({
         ))}
       </SidebarContent>
       <SidebarFooter className="border-t p-4 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
-        Actualización automática cada minuto
+        {REFRESH_NOTE}
       </SidebarFooter>
     </Sidebar>
   );
@@ -1088,7 +1096,21 @@ export function IntakeNotFound({ project }: { project: string | null }) {
   );
 }
 
-export function IntakePage({ project }: { project: string }) {
+/** The frame's clock here is Chile's, as every time on this page. */
+const CLOCK = { date: chileDate, time: chileTime, dayTime: chileDateTime };
+
+const oldDataText = (time: string | null): string =>
+  time === null ? "Datos antiguos, la última lectura falló" : `Datos ${time.includes(" ") ? "del" : "de las"} ${time}, la última lectura falló`;
+
+export function IntakePage(props: { project: string }) {
+  return (
+    <PageFrame>
+      <Intake {...props} />
+    </PageFrame>
+  );
+}
+
+function Intake({ project }: { project: string }) {
   const tickets = useIntake(project).read;
   const view = shown(tickets);
   const sessionEnded = useSessionEnded();
@@ -1119,10 +1141,12 @@ export function IntakePage({ project }: { project: string }) {
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-3">
             <Badge variant="outline" className="hidden sm:inline-flex">{section === "tickets" ? "Tickets" : "Métricas"}</Badge>
+            <PageHelpButton label="Acerca de esta página" after={`${REFRESH_NOTE}.`} />
             <IntakeThemeSelector />
           </div>
         </header>
         {sessionEnded && <SessionEndedStrip text="Tu sesión terminó." action="Iniciar sesión" />}
+        {!sessionEnded && <OldDataLine clock={CLOCK} words={oldDataText} />}
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-4 py-3 md:px-6">
           <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
             <h2 className="text-base font-medium">{section === "tickets" ? "Tickets" : "Métricas"}</h2>
@@ -1133,7 +1157,7 @@ export function IntakePage({ project }: { project: string }) {
             )}
           </div>
           <div className={section === "tickets" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"}>
-            <Stale read={tickets} />
+            {section === "tickets" && <Stale read={tickets} />}
             {/* Loading and ready draw the same `Tickets` in the same slot, so
                 filters typed before the read lands survive it. */}
             {view === null && tickets.state === "error" ? (
@@ -1147,7 +1171,7 @@ export function IntakePage({ project }: { project: string }) {
                 <AlertDescription>{view.reason ?? "Todavía no hay tickets."}</AlertDescription>
               </Alert>
             ) : (
-              <Tickets view={view} />
+              <Tickets view={view} shown={section === "tickets"} />
             )}
           </div>
           {section === "metrics" && <Metrics project={project} />}

@@ -238,6 +238,23 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await page.context().close();
   });
 
+  it("keeps the machine's status to one line on a phone, and shows all of it on a tap (#990)", async () => {
+    await drive("bridge", { local: "redactor-degraded", wake: "poll-only" });
+    const page = await openPage("/p/preview/backlog", 390, 844);
+    try {
+      const height = async (): Promise<number> => (await banner(page).boundingBox())!.height;
+      await banner(page).getByText(/redactor is failing/).waitFor();
+      expect(await height()).toBeLessThanOrEqual(32);
+      await banner(page).getByRole("button", { expanded: false }).click();
+      await banner(page).getByRole("button", { expanded: true }).waitFor();
+      expect(await height()).toBeGreaterThan(32);
+      expect(await banner(page).innerText()).toContain("Commands may take up to 30 s");
+    } finally {
+      // Left open it polls on, and the suites below count every request.
+      await page.context().close();
+    }
+  });
+
   it("stamps the feed with the snapshot's push time, and calls it stale past a minute", async () => {
     const page = await openPage("/p/preview/");
     const stamp = page.locator("header").getByText(/^Updated /);

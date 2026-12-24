@@ -26,6 +26,8 @@ import { ConnectorMark } from "./connector-marks";
 import { connectorsPage, type ConnectorRow } from "./connectors-model";
 import { Quiet } from "./label";
 import { Loading, SkeletonCard } from "./loading";
+import { PageProse, useOldData } from "./page-frame";
+import { oldDataOf } from "./page-frame-model";
 import { LOCAL_ONLY } from "./remote-model";
 import { useConnectors } from "./use-reads";
 
@@ -104,6 +106,7 @@ export function ConnectorsPage() {
  */
 function ConnectorsList() {
   const { read, refresh, busy } = useConnectors();
+  useOldData(oldDataOf(read));
   const [adding, setAdding] = useState(false);
   // The started Create with agent chat, with a fresh key per press.
   const [creating, setCreating] = useState<(CreateWithAgentStart & { key: number }) | null>(null);
@@ -136,7 +139,7 @@ function ConnectorsList() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
-        <p className="text-xs text-muted-foreground">Tokens are kept on this machine, for this project only.</p>
+        <PageProse className="text-xs text-muted-foreground" text="Tokens are kept on this machine, for this project only." />
         {creating !== null && (
           <span className="ml-auto">
             <CreateChat key={creating.key} start={{ app: creating.app, slot: creating.slot, title: creating.title }} onStatus={onCreateStatus} />

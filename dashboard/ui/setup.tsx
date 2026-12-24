@@ -49,6 +49,7 @@ import {
   type SetupForm,
   type TrackerDraft,
 } from "./onboarding-model";
+import { PageProse } from "./page-frame";
 import { SecretsSlotSection, TrackerSlotSection } from "./setup-connectors";
 import {
   addCheck,
@@ -118,12 +119,14 @@ function PendingCard({ pr, baseBranch }: { pr: SetupPrView; baseBranch: string }
   const steps = pendingSteps(pr, baseBranch);
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="max-md:gap-0">
         <CardTitle className="flex items-center gap-2">
           <GitPullRequest className="size-4 text-status-info" />
           Setup {pr.number === null ? "PR" : `PR #${pr.number}`} open
         </CardTitle>
-        <CardDescription>This page follows the PR by itself, and agents can start once it merges.</CardDescription>
+        <CardDescription className="max-md:contents">
+          <PageProse text="This page follows the PR by itself, and agents can start once it merges." />
+        </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
         <ol className="grid gap-1.5 text-sm" aria-label="Where the setup stands">
@@ -577,6 +580,7 @@ function SetupFormCard({ project, repo, baseBranch, onSubmitted }: { project: st
   const current = checked !== null && checked.candidate === candidate ? checked : null;
   // The branch the PR targets as the form now names it: a guessed one may have been corrected.
   const base = form?.baseBranch.trim() || baseBranch;
+  const after = repo === undefined ? "Agents start working the backlog once it merges." : "Its tickets are released once it merges.";
   const general = (problems ?? []).filter((problem) => problemSection(problem) === null);
 
   return (
@@ -584,10 +588,9 @@ function SetupFormCard({ project, repo, baseBranch, onSubmitted }: { project: st
       <CardHeader>
         <CardTitle>Set up {repo?.slug ?? project}</CardTitle>
         <CardDescription className="grid gap-3">
-          <p className="text-foreground/85">
-            One PR into <code className="font-mono">{base}</code>.{" "}
-            {repo === undefined ? "Agents start working the backlog once it merges." : "Its tickets are released once it merges."}
-          </p>
+          <PageProse className="text-foreground/85" text={`One PR into ${base}. ${after}`}>
+            One PR into <code className="font-mono">{base}</code>. {after}
+          </PageProse>
           {statuses !== null && !setup.disabled && <Checklist statuses={statuses} />}
           <Collapsible>
             <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">

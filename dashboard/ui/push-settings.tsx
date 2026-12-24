@@ -19,6 +19,8 @@ import { plainNotice, type CommandError } from "./command-model";
 import { readAnswer, settleWrite } from "./form-draft-session";
 import { FormSection } from "./form-section";
 import { SkeletonLines, SkeletonRows } from "./loading";
+import { useOldData } from "./page-frame";
+import { oldDataOf } from "./page-frame-model";
 import { askPermission, currentSubscription, readSurface, subscribe, unsubscribe, type CurrentSubscription } from "./push-browser";
 import { ChoicesForm } from "./push-choices";
 import { alertsWarning, cannotTurnOn, choicesText, defaultName, deviceId, deviceState, outcomeText, REPAIR_TEXT, sameKey, STORE_OUTDATED, storeOutdated, type Blocked, type ChoicePatch } from "./push-model";
@@ -46,6 +48,7 @@ function refusalText(error: CommandError): string {
 
 export function PushSettings() {
   const { read, refresh } = usePush();
+  useOldData(oldDataOf(read));
   const command = useCommand(PATH);
   const [facts, setFacts] = useState(readSurface);
   /** Undefined until the browser has been asked. */

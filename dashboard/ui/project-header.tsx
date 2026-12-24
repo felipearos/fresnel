@@ -70,14 +70,16 @@ export function ProjectCrumb({
   const own = tiles.find((tile) => tile.id === project);
   const name = own?.name ?? project;
   return (
-    <div className="flex min-w-0 items-center gap-1.5 text-sm">
+    <div className="flex min-w-0 items-center gap-1.5 text-sm max-md:gap-1">
       <DropdownMenu>
         <DropdownMenuTrigger
-          className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          // Where both do not fit, the project's name gives way: its mark still says which it is, and the page draws no title of its own (#990).
+          // Not past its mark and its chevron, which cannot shrink and would be drawn over the title.
+          className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 max-md:min-w-14.5 max-md:shrink-[999] max-md:px-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           aria-label={`Project ${name}, switch project`}
         >
           {own && <Mark tile={own} />}
-          <span className="max-w-56 min-w-[6ch] truncate font-medium" title={name}>
+          <span className="max-w-56 min-w-[6ch] truncate max-md:min-w-0 font-medium" title={name}>
             {name}
           </span>
           <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />

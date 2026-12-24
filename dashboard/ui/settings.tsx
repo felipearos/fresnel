@@ -109,6 +109,8 @@ import {
 import { HelpTip } from "./help-tip";
 import { InAppLink } from "./in-app-link";
 import { Loading, SkeletonFields } from "./loading";
+import { useOldData } from "./page-frame";
+import { oldDataOf } from "./page-frame-model";
 import { FilterChips } from "./pager";
 import { gateRunUrl, ofRepo, worktreesCheckUrl } from "./reads";
 import {
@@ -234,6 +236,7 @@ function RepositorySettings({
   const tf = useTimeFormat();
   const settings = useProjectSettings(project, repo);
   const read = settings.read;
+  useOldData(oldDataOf(read));
   const view = read.state === "loading" ? null : read.data;
   useEffect(() => {
     if (view !== null) onRepos(view.repos ?? []);
@@ -511,7 +514,7 @@ function SettingsPrStrip({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <GitPullRequest className={cn("size-4 shrink-0", item.stage === "open" ? TONE_TEXT.info : TONE_TEXT.warn)} aria-hidden />
             <span className="min-w-0 flex-1">
-              <a className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline" href={item.url} target="_blank" rel="noreferrer">
+              <a className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline max-md:min-h-8" href={item.url} target="_blank" rel="noreferrer">
                 #{item.number} {item.title}
                 <ExternalLink className="size-3" aria-hidden />
               </a>
@@ -1831,6 +1834,7 @@ function WorktreesFolder({ project, view, reload }: { project: string; view: Pro
 function Prompts({ project, repo }: { project: string; repo?: string }) {
   const prompts = useProjectPrompts(project, repo);
   const read = prompts.read;
+  useOldData(oldDataOf(read));
   const [role, setRole] = useState<string | null>(null);
   const model = read.state === "loading" || read.data === null ? null : promptsModel(read.data, role);
   return (

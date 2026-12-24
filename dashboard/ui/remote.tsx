@@ -15,6 +15,7 @@ import { createContext } from "react";
 import type { BridgeStatusView } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { NoticeWords } from "./page-frame";
 import { bridgeBanner, type BannerTone } from "./remote-model";
 import { signIn } from "./session";
 import { useTimeFormat } from "./use-reads";
@@ -43,7 +44,10 @@ const TONE_TEXT: Record<BannerTone, string> = {
   bad: "text-status-bad",
 };
 
-const STRIP = "sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-1.5 text-xs backdrop-blur";
+const STRIP = "sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-1.5 text-xs backdrop-blur max-md:flex-nowrap max-md:py-0";
+
+/** A line's tone. Beside its words on a phone, where they are one run of text. */
+const DOT = "inline-flex size-2 shrink-0 rounded-full max-md:mr-2";
 
 /**
  * In place of the machine's status, which nobody can read once the session has
@@ -53,9 +57,11 @@ const STRIP = "sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 bo
 export function SessionEndedStrip({ text, action = "Sign in" }: { text: string; action?: string }) {
   return (
     <div data-bridge-banner className={cn(STRIP, TONE_STRIP.warn)}>
-      <span role="status" aria-label="Session" className="inline-flex items-center gap-2 text-foreground">
-        <span className={cn("inline-flex size-2 shrink-0 rounded-full", TONE_DOT.warn)} />
-        {text}
+      <span role="status" aria-label="Session" className="inline-flex min-w-0 items-center gap-2 text-foreground max-md:flex-1">
+        <NoticeWords>
+          <span className={cn(DOT, TONE_DOT.warn)} />
+          {text}
+        </NoticeWords>
       </span>
       {/* 44px high where a finger presses it. */}
       <Button size="sm" className="max-sm:h-11 max-sm:px-4 pointer-coarse:h-11 pointer-coarse:px-4" onClick={signIn}>
@@ -93,12 +99,14 @@ export function BridgeBanner({
       data-bridge-banner
       className={cn(STRIP, TONE_STRIP[lines[0]!.tone])}
     >
-      {lines.map((line) => (
-        <span key={line.text} data-tone={line.tone} className={cn("inline-flex items-center gap-2", TONE_TEXT[line.tone])}>
-          <span className={cn("inline-flex size-2 shrink-0 rounded-full", TONE_DOT[line.tone])} />
-          {line.text}
-        </span>
-      ))}
+      <NoticeWords>
+        {lines.map((line) => (
+          <span key={line.text} data-tone={line.tone} className={cn("inline-flex items-center gap-2 max-md:mr-3 max-md:inline", TONE_TEXT[line.tone])}>
+            <span className={cn(DOT, TONE_DOT[line.tone])} />
+            {line.text}
+          </span>
+        ))}
+      </NoticeWords>
     </div>
   );
 }
