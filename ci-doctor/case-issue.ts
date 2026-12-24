@@ -46,6 +46,7 @@ import {
   writeLeaseStore,
 } from "../claims/claim-lease";
 import { isRateLimited, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
+import { ownRepoLabels } from "../frontier/repo-route";
 import { projectRoot } from "../loop/paths";
 
 import { takeCaseLease } from "./case-lease";
@@ -105,6 +106,8 @@ export const issueBodyWithCaseMarker = (body: string, key: string): string => `$
 
 export interface CaseIssueIo {
   gh: Gh;
+  /** The label of the repository whose CI this is, in a project with several (#922). */
+  repoLabels?: readonly string[];
   /** `claim-lease.ts claim <n> --label <l>`, injected to stay out of the frontier's import cycle. */
   claim: (issue: number, label: string) => Promise<{ claimed: boolean; refusal: string | null }>;
   /**
@@ -393,7 +396,7 @@ export async function ensureCaseIssue(request: EnsureRequest, io: CaseIssueIo): 
     };
   }
   const args = ["issue", "create", "--title", request.title, "--body", issueBodyWithCaseMarker(request.body, request.key)];
-  for (const label of DOCTOR_CASE_LABELS) args.push("--label", label);
+  for (const label of [...DOCTOR_CASE_LABELS, ...(io.repoLabels ?? [])]) args.push("--label", label);
   const ran = await write(io, args);
   const number = issueNumberOf(ran.stdout);
   if (number === null) throw new Error(`could not read the new issue number from ${ran.stdout.trim()}`);
@@ -417,7 +420,7 @@ export async function ensureCaseIssue(request: EnsureRequest, io: CaseIssueIo): 
  */
 export async function fileForCoders(
   request: FileRequest & { loop?: string },
-  io: Pick<CaseIssueIo, "gh" | "release">,
+  io: Pick<CaseIssueIo, "gh" | "release" | "repoLabels">,
 ): Promise<{ issue: number | null; created: boolean; opened: boolean }> {
   const existing = await lookUp(request, io);
   if (existing === "unreadable") return { issue: null, created: false, opened: false };
@@ -439,7 +442,7 @@ export async function fileForCoders(
     return { issue: existing.number, created: false, opened };
   }
   const args = ["issue", "create", "--title", request.title, "--body", issueBodyWithCaseMarker(request.body, request.key)];
-  for (const label of CODER_FILING_LABELS) args.push("--label", label);
+  for (const label of [...CODER_FILING_LABELS, ...(io.repoLabels ?? [])]) args.push("--label", label);
   const ran = await write(io, args);
   const number = issueNumberOf(ran.stdout);
   if (number === null) throw new Error(`could not read the new issue number from ${ran.stdout.trim()}`);
@@ -950,7 +953,7 @@ const realRelease: CaseIssueIo["release"] = async (issue) => {
  * resolves for itself.
  */
 export function liveCaseIssueIo(storePath: string): CaseIssueIo {
-  return { gh: realGh, claim: realClaim, lease: realLease(storePath), release: realRelease };
+  return { gh: realGh, claim: realClaim, lease: realLease(storePath), release: realRelease, repoLabels: ownRepoLabels(projectRoot()) };
 }
 
 async function main(): Promise<number> {

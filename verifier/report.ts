@@ -25,6 +25,8 @@ export interface ReportDeps {
   now: () => Date;
   /** `owner/repo` of the watched PRs: scopes the fix-ticket marker, since two repos can share one tracker project. */
   repo: string;
+  /** The label of that repository, in a project with several (#922). */
+  repoLabels?: readonly string[];
   /**
    * What act mode needs to revert (#568); null or absent where it cannot, and
    * an act watch's revert verdict is then written as report mode's would-be revert.
@@ -425,7 +427,7 @@ async function fileFixTicket(
   const found = await step("fix-ticket", () => tracker.findByBodyMarker(marker));
   let number = found[0]?.number;
   if (number === undefined) {
-    const labels = wouldRevert ? [READY_LABEL, URGENT_LABEL] : [READY_LABEL];
+    const labels = [READY_LABEL, ...(wouldRevert ? [URGENT_LABEL] : []), ...(deps.repoLabels ?? [])];
     await step("fix-ticket", () => ensured(tracker, labels));
     const created = await step("fix-ticket", () =>
       tracker.create({

@@ -654,7 +654,7 @@ function AutomationDialog({
               <SectionLabel htmlFor="automation-project">Project</SectionLabel>
               <Select
                 value={draft.project ?? GLOBAL_PROJECT}
-                onValueChange={(value) => set({ project: value === GLOBAL_PROJECT ? null : value })}
+                onValueChange={(value) => set({ project: value === GLOBAL_PROJECT ? null : value, repo: null })}
               >
                 <SelectTrigger id="automation-project" className="w-full">
                   <SelectValue />

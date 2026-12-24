@@ -464,6 +464,16 @@ export interface RoleDescriptor {
    */
   hostLease: boolean;
   /**
+   * Whether this role works on the project's backlog as a whole, and so runs
+   * only in the home repository of a project with several (#922).
+   *
+   * False for a role that works on one repository's pull requests or `main`:
+   * it runs in each repository that lists it. Started in another repository, a
+   * home-only role's gate says so and waits, or two of them would sort one
+   * backlog, or file one report twice.
+   */
+  homeOnly: boolean;
+  /**
    * Whether this role's intake gate holds on an unchanged verdict (#771).
    *
    * True for a gate that reads `claims/gate-verdict-store.ts`: it answers "no work"
@@ -599,6 +609,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     preflight: { checks: [...PREFLIGHT_CHECKS], verdicts: {}, labels: ["migration-applied"], requiresDifficultyLabels: false },
     invariant: null,
     hostLease: true,
+    homeOnly: false,
     gateHolds: true,
     orchestratorSettings: null,
     // `start.sh`'s long-standing default, unchanged: the number every
@@ -658,6 +669,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     },
     invariant: "clean-detached",
     hostLease: false,
+    homeOnly: true,
     gateHolds: true,
     orchestratorSettings: null,
     // Twice the coder's. Its bucket answers "what has nobody looked at",
@@ -735,6 +747,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     },
     invariant: null,
     hostLease: true,
+    homeOnly: false,
     gateHolds: false,
     // Its own rails (#277): denied approving, closing and merging around the
     // queue, which its prompt forbids; `ralph.sh` adds `gh pr merge` itself
@@ -824,6 +837,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // state rather than a violation.
     invariant: null,
     hostLease: true,
+    homeOnly: false,
     gateHolds: false,
     // The push fence's other half (felipearos/ralph#247): `pr-medic/push.ts` is
     // the only route to the operator's branch, so the session is denied the
@@ -900,6 +914,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // outside the session, and the plan lives under `.ralph/logs/`.
     invariant: "clean-detached",
     hostLease: false,
+    homeOnly: true,
     gateHolds: false,
     // Its own rails (felipearos/ralph#318): the harness's, plus no web tools,
     // no `curl` and no `wget`. The session needs no network — everything it
@@ -977,6 +992,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // ticket and in the journal under `.ralph/logs/`.
     invariant: "clean-detached",
     hostLease: false,
+    homeOnly: false,
     gateHolds: false,
     // It checks production as the test account (felipearos/ralph#566), so
     // its rails deny every database client and hand-made requests, and it
@@ -1039,6 +1055,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // It writes nothing to the repository: its drafts go under `.ralph/logs/`.
     invariant: "clean-detached",
     hostLease: false,
+    homeOnly: true,
     gateHolds: false,
     // Its own rails: the harness's, plus no edits, no tracker writes and no
     // network — production errors are data, and the reporter token is the
@@ -1092,6 +1109,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // base branch; its records go under `.ralph/logs/`.
     invariant: "clean-detached",
     hostLease: false,
+    homeOnly: false,
     gateHolds: false,
     // No edits, no pushes and no GitHub writes from the session: the gate is
     // the one writer, and only in `comment` mode.

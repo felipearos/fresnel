@@ -671,6 +671,11 @@ status (#325): a field the answer leaves out is not applicable, its printed
 lines are for the operator, and exit 0 with no usable file is retried and then
 stops the loop as a broken gate (docs/operations.md, "The outcome file").
 
+A role that works on the backlog, rather than on one repository's code or pull
+requests, says `homeOnly: true` in its descriptor: in a project with several
+repositories it runs in the home one only, and the runner holds it anywhere else
+(docs/operations.md, "A project with several repositories", #922).
+
 You want `preflight: ready — N checks passed`. Warnings (e.g. `buildkite-logs`)
 don't stop the start. The gate prints either `work available — frontier
 ticket #…` or that there is nothing ready. Nothing ready is fine for a gated

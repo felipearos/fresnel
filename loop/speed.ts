@@ -29,7 +29,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { sharedStateDir } from "../projects/project-file";
+import { severalReposKey, sharedStateDir } from "../projects/project-file";
 
 export const SPEED_KINDS = [
   "claimed",
@@ -48,6 +48,8 @@ export interface SpeedEvent {
   kind: SpeedKind;
   loop: string;
   project: string | null;
+  /** The repository it worked in, only in a project with several (#922). */
+  repo?: string;
   ticket: string | null;
   session: string | null;
   run: string | null;
@@ -124,6 +126,7 @@ export function parseSpeedLine(line: string): SpeedEvent | null {
     kind: r.kind as SpeedKind,
     loop: r.loop,
     project: stringOrNull(r.project),
+    ...(typeof r.repo === "string" && r.repo !== "" ? { repo: r.repo } : {}),
     ticket: typeof r.ticket === "number" ? String(r.ticket) : stringOrNull(r.ticket),
     session: stringOrNull(r.session),
     run: stringOrNull(r.run),
@@ -251,12 +254,14 @@ export function recordSpeedEvent(kind: SpeedKind, fields: RecordFields = {}, dep
       readFileEvents(join(dir, `${loop}.jsonl`), ledger);
       ticket = resolveIterationTicket(ledger.events, loop, run, iteration);
     }
+    const repo = severalReposKey(cwd);
     const event: SpeedEvent = {
       v: 1,
       at: (deps.now ?? (() => new Date()))().toISOString(),
       kind,
       loop,
       project: envOrNull(env, "RALPH_PROJECT_ID"),
+      ...(repo === null ? {} : { repo }),
       ticket,
       session: envOrNull(env, "RALPH_SESSION_ID"),
       run,

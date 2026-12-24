@@ -32,6 +32,7 @@ import { frontierOf, parsePlanFences, readGithubCensus } from "../frontier/next-
 import { planLocation } from "../frontier/plan";
 import { identityOf } from "../frontier/relations";
 import type { JavRoster } from "../models/jav";
+import { repoScopeOf } from "../frontier/repo-route";
 import { harnessPath, projectRoot } from "../loop/paths";
 import { loadProjectConfig, triageRules, type ProjectConfig } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
@@ -342,6 +343,7 @@ async function main(argv: string[]): Promise<number> {
     ledger: ledgerPath(plan.unit),
     spacingMs: writeSpacingMs(),
     state: stateFromCensus(census.open),
+    repoLabels: repoScopeOf(projectRoot())?.repos.map((repo) => repo.label) ?? [],
   });
   const created = Object.fromEntries(applied.created);
 

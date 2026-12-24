@@ -64,7 +64,21 @@ export interface ApplyContext {
   spacingMs: number;
   /** The census's view of every issue the plan writes to. */
   state: Map<number, IssueState>;
+  /** The project's repository labels, in a project with several (#922). */
+  repoLabels?: readonly string[];
 }
+
+/**
+ * The repository label a split's child is opened with: the one on the ticket it
+ * came from. That is a person's choice carried on, never the triager's: with
+ * none on it, or two, the child gets none and waits for one.
+ */
+function inheritedRepoLabel(context: ApplyContext): string[] {
+  const named = (context.repoLabels ?? []).filter((label) => hasLabel(context.state.get(context.plan.unit)?.labels, label));
+  return named.length === 1 ? named : [];
+}
+const hasLabel = (labels: ReadonlySet<string> | undefined, label: string): boolean =>
+  [...(labels ?? [])].some((name) => name.toLowerCase() === label.toLowerCase());
 
 export interface ApplyReport {
   outcome: "applied" | "rate-limited" | "failed";
@@ -203,14 +217,15 @@ async function perform(op: ApplyOp, context: ApplyContext, report: ApplyReport):
       // later set-section on the child edits a body GitHub never received.
       const body = issueBodyWithOpMarker(op.body, op.opId, splitSpecOf(context.plan));
       const args = ["issue", "create", "--title", op.title, "--body", body];
-      for (const label of op.labels ?? []) args.push("--label", label);
+      const labels = [...(op.labels ?? []), ...inheritedRepoLabel(context)];
+      for (const label of labels) args.push("--label", label);
       const result = await run(context, args);
       const number = issueNumberOf(result.stdout);
       if (number === null) throw new Error(`could not read the new issue number from ${result.stdout.trim()}`);
       report.created.set(op.ref, number);
       context.state.set(number, {
         body,
-        labels: new Set(op.labels ?? []),
+        labels: new Set(labels),
       });
       return { op: op.op, result: "applied", issue: number };
     }

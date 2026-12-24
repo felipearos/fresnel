@@ -2734,6 +2734,8 @@ export type AutomationActionView =
       base: string | null;
       /** Keep the run's worktree afterwards even when the agent left it clean. */
       keepWorkspace: boolean;
+      /** The repository it runs in, in a project with several; absent for the home one. */
+      repo?: string;
     };
 
 /** A shell check run before the action; a non-zero exit skips the run. */
