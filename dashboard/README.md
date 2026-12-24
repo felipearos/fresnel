@@ -1895,8 +1895,10 @@ them, and refuses the writes.
   every alert of that loop at or before `through` is read. The page sends the
   newest unread alert's time, so one raised meanwhile stays unread. The mark is
   `.ralph/control/notifications-read.json` in the loop's checkout; it only moves
-  forward, and it records nothing but what the operator has seen. No
-  confirmation. Client errors are the control route's kinds.
+  forward, and it records nothing but what the operator has seen. The
+  route asks for no confirmation; the Notifications page asks before it marks
+  every loop's alerts, and a loop's own page does not. Client errors are the
+  control route's kinds.
 - `GET /api/loops/:name/history` — the loop's audit history, `{ loop,
   generatedAt, entries, runs, problems }`, newest first, at most 100. `runs` is
   `{ runs, problem }`: the loop's last 50 runs from `.ralph/logs/runs.jsonl`
@@ -2391,9 +2393,10 @@ subject, ticket, iteration, time, the redacted body, and a chip per channel that
 says whether it got it and why not — with **Mark read**. **History** lists what
 operators did to the loop, newest first: each command, Stop now and plugin
 repair with its outcome, the operator's reason, the recorded answer and, for a
-refused Stop now, the check that failed. The overview's **Notifications** panel
-shows the newest alerts across every loop. With no records, each panel says so;
-a record that cannot be read is a sentence in its panel, never a failed page.
+refused Stop now, the check that failed. The **Notifications** page shows the
+newest alerts across every loop, and its **Mark all N read** asks first, saying
+how many are high priority. With no records, each panel says so; a record that
+cannot be read is a sentence in its panel, never a failed page.
 
 When a plugin is enabled for the project or the host, the loop page shows a **Fix** panel
 per plugin: its checks in order, whether each passed and what failed, a button
@@ -4211,7 +4214,8 @@ sheet under the same notch. It also
 measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab; the loop page's Pause, Stop,
-their menus and Models; and its Details, each row opened.
+their menus and Models; its Details, each row opened; and the Notifications
+page's confirmation before marking every alert read, opened at both widths.
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every
