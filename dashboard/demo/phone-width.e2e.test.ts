@@ -1353,6 +1353,99 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
+  describe("the Intake page's tabs (#1075)", () => {
+    /** The tab of `row` named `name`: whether it is whole between the row's edges, and its middle. */
+    const placeOf = (row: Locator, name: string): Promise<{ whole: boolean; x: number; y: number }> =>
+      row.getByRole("tab", { name }).evaluate((tab) => {
+        const box = tab.getBoundingClientRect();
+        const outer = tab.closest('[role="tablist"]')!.getBoundingClientRect();
+        const left = Math.max(outer.left, 0);
+        const right = Math.min(outer.right, window.innerWidth);
+        return { whole: box.left >= left - 1 && box.right <= right + 1, x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      });
+
+    /**
+     * One finger dragged sideways over the row, `by` px. Touch events and not a
+     * script's scroll, which moves a box that no finger can.
+     */
+    async function swipe(page: Page, row: Locator, by: number): Promise<void> {
+      const box = (await row.boundingBox())!;
+      const middle = Math.min(box.x + box.width, page.viewportSize()!.width) / 2;
+      const y = box.y + box.height / 2;
+      const devtools = await page.context().newCDPSession(page);
+      try {
+        const touch = (type: "touchStart" | "touchMove" | "touchEnd", x?: number) =>
+          devtools.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y }] });
+        await touch("touchStart", middle - by / 2);
+        for (let step = 1; step <= 10; step += 1) await touch("touchMove", middle - by / 2 + (by * step) / 10);
+        await touch("touchEnd");
+      } finally {
+        await devtools.detach();
+      }
+    }
+
+    /** Swipes until the tab is whole, then taps where it is: a locator's own tap would scroll to it first. */
+    async function reach(page: Page, row: Locator, name: string, by: number): Promise<void> {
+      for (let swipes = 0; swipes < 6 && !(await placeOf(row, name)).whole; swipes += 1) {
+        await row.evaluate((list) => {
+          list.removeAttribute("data-rested");
+          list.addEventListener("scrollend", () => list.setAttribute("data-rested", ""), { once: true });
+        });
+        await swipe(page, row, by);
+        // At rest before the next one: a swipe past the row's start is the browser's own "back".
+        const rested = await expect.poll(() => row.getAttribute("data-rested"), { timeout: 10_000 }).toBe("").then(() => true, () => false);
+        // A row no finger moves is told by the assertion below.
+        if (!rested) break;
+      }
+      expect((await placeOf(row, name)).whole, `${name} is whole after swiping`).toBe(true);
+      const { x, y } = await placeOf(row, name);
+      await page.touchscreen.tap(x, y);
+      const tab = row.getByRole("tab", { name });
+      await expect.poll(() => tab.getAttribute("aria-selected"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+      await expect.poll(async () => (await placeOf(row, name)).whole, { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+      expect(await page.evaluate(() => [window.scrollX, document.scrollingElement!.scrollLeft]), "the page stays").toEqual([0, 0]);
+    }
+
+    it.each(SCREENS)("are all reached by a finger at $width px, and only their row moves", async (screen) => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(screen);
+        await page.goto(`${demo!.origin}${ofProject("/intake")}`);
+        expect(await rendered(page)).toBe(true);
+        await settled(page, screen.width);
+
+        const rows = page.getByRole("tabpanel").getByRole("row");
+        const tickets = page.getByRole("tablist");
+        expect((await placeOf(tickets, "Recientes")).whole).toBe(true);
+        for (const name of ["Historial", "Todos"]) {
+          await reach(page, tickets, name, -200);
+          // The header's row, and at least one ticket's.
+          await expect.poll(() => rows.count(), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(1);
+        }
+        await reach(page, tickets, "Recientes", 200);
+
+        await page.getByRole("button", { name: "Mostrar u ocultar menú" }).tap();
+        await page.getByRole("navigation", { name: "Navegación principal" }).getByRole("button", { name: /^Métricas/ }).tap();
+        const metrics = page.getByRole("tablist").filter({ has: page.getByRole("tab", { name: "Por reportero" }) });
+        await metrics.waitFor();
+        expect(await rendered(page)).toBe(true);
+        // The menu's sheet lies over the row until it has slid away.
+        await expect.poll(() => page.locator('[data-slot="sheet-overlay"]').count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+        expect((await placeOf(metrics, "Por reportero")).whole).toBe(true);
+        for (const name of ["Por app", "Por semana", "Participación", "Precisión"]) await reach(page, metrics, name, -200);
+
+        const precision = page.getByRole("tablist").filter({ has: page.getByRole("tab", { name: "Por campo" }) });
+        expect((await placeOf(precision, "Por campo")).whole).toBe(true);
+        for (const name of ["Por semana", "Correcciones"]) await reach(page, precision, name, -200);
+        await reach(page, metrics, "Por reportero", 200);
+      } finally {
+        await context.close();
+      }
+    });
+  });
+
   describe("the sheets", () => {
     type Opener = (page: Page) => Promise<void>;
     const press = (name: string | RegExp): Opener => (page) => page.getByRole("button", { name }).first().click();

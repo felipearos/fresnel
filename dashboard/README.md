@@ -4261,7 +4261,8 @@ a link takes `data-chip`, which keeps its small look and gives it a 32 px hit
 area (#865). What a page lays out differently on a phone it
 says with Tailwind's `max-md:`, the same breakpoint. A row of view tabs is a
 `TabStrip` (`ui/tab-strip.tsx`): on a phone it scrolls sideways in one row and
-keeps the chosen tab in view.
+keeps the chosen tab in view. Its `default` variant is the filled bar of the
+Intake page, which scrolls from its first tab wherever it does not fit (#1075).
 
 ### Phone pieces
 
