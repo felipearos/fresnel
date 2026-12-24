@@ -4442,7 +4442,7 @@ measures and drives them there.
   page. A row whose text may be cut must have one of them: there is no `CutText`
   in a row, the sheet or the page shows the whole. `strong` is for a record
   nobody has read; with `firstGives` the first fact is the one cut, so the ones
-  after it stay whole.
+  after it stay whole, and `factLines={2}` gives line two a second line.
 - `RecordList` (same file): rows under small group headings, the `first` few and
   a "Show all N" button. A page that opens the list from elsewhere holds its
   state with `all` and `onAll`.

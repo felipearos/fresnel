@@ -724,6 +724,7 @@ export function Controls({
   onSent,
   initial,
   contextMenu = false,
+  part,
   navigate,
   children,
 }: {
@@ -732,9 +733,15 @@ export function Controls({
   onSent: () => void;
   initial?: Partial<ControlsState>;
   contextMenu?: boolean;
+  /**
+   * One half of what `contextMenu` draws, for a phone (#996): `menu` is the
+   * row with its long press, `hold` what the loop is held for with its
+   * buttons, for the sheet the row opens. Each shows the answers to its own.
+   */
+  part?: "menu" | "hold";
   navigate?: (path: string) => void;
   // The loop's heading; the action buttons sit to its right.
-  children: React.ReactNode;
+  children?: React.ReactNode;
 }) {
   const [state, dispatch] = useReducer(controlsReducer, initial, initialControls);
   const tf = useTimeFormat();
@@ -773,8 +780,8 @@ export function Controls({
     nothingApplies,
   } = controlsFor(entry, status);
   // The sidebar and the agent cards are narrow: there a hold's decision buttons
-  // must sit side by side without crowding the question they answer.
-  const holdSize = contextMenu ? "xs" : "sm";
+  // must sit side by side without crowding the question they answer. The sheet has the room.
+  const holdSize = contextMenu && part !== "hold" ? "xs" : "sm";
 
   const send = useCallback(
     async (action: Action, body: Record<string, unknown> = {}): Promise<Answer | null> => {
@@ -923,7 +930,7 @@ export function Controls({
   return (
     // On a card (contextMenu) the wrapper fills its grid cell, so every card in a row ends level.
     <div className={contextMenu ? "flex h-full flex-col gap-3" : "space-y-3"}>
-      <div className={cn("flex flex-wrap items-start justify-between gap-4", contextMenu && "flex-1")}>
+      {part !== "hold" && <div className={cn("flex flex-wrap items-start justify-between gap-4", contextMenu && "flex-1")}>
         {contextMenu ? (
           <ContextMenu>
             <ContextMenuTrigger asChild>
@@ -1112,7 +1119,7 @@ export function Controls({
             </span>
           )}
         </div>
-      </div>
+      </div>}
 
       <ConfirmDialog
         entry={entry}
@@ -1294,7 +1301,7 @@ export function Controls({
         </Notice>
       )}
 
-      {hold && (!contextMenu || canDecide) && (
+      {hold && part !== "menu" && (!contextMenu || canDecide || part === "hold") && (
         <Notice
           tone="warn"
           icon={hold.kind === "pause" ? Pause : TriangleAlert}

@@ -26,9 +26,9 @@ export function AgentsAdminLoading() {
   return (
     <section className="space-y-3" aria-label="Add and set up agents" aria-busy="true">
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <span className="flex items-center gap-2">
+        <span className="flex items-center gap-2 max-md:w-full max-md:flex-col max-md:items-stretch">
           <LocalOnlyNote route="/api/agents" />
-          <Button size="sm" disabled>
+          <Button size="sm" className="max-md:h-11" disabled>
             <Plus className="size-3.5" />
             Add agent
           </Button>

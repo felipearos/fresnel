@@ -609,6 +609,39 @@ export function useUnreadAlerts(wanted: boolean): number | null {
   const { read } = usePolled(wanted ? notificationsRead(shellProject(), FIRST_ALERT_PAGE) : null);
   return read.state === "loading" ? null : (read.data?.unread ?? null);
 }
+
+/** One answer for several loops at once, so its identity holds until one of the reads changes. */
+function bindLoopControls(store: () => ReadStore, project: string | null, loops: readonly string[]) {
+  const bindings = loops.map((loop) => bindLoopControl(store, project, loop, controlsFallback));
+  let last: readonly Read<ControlView>[] = NO_READS;
+  return {
+    subscribe(listener: () => void) {
+      const unsubscribes = bindings.map((binding) => binding.subscribe(listener));
+      return () => {
+        for (const unsubscribe of unsubscribes) unsubscribe();
+      };
+    },
+    getSnapshot() {
+      const reads = bindings.map((binding) => binding.getSnapshot());
+      if (reads.length !== last.length || reads.some((read, index) => read !== last[index])) last = reads;
+      return last;
+    },
+    refresh(loop: string) {
+      bindings[loops.indexOf(loop)]?.refresh();
+    },
+  };
+}
+
+/** Every loop's control view, for a page that orders its loops by what they wait for (#996). The reads are in the order of `loops`. */
+export function useLoopControls(loops: readonly string[]): { reads: readonly Read<ControlView>[]; refresh: (loop: string) => void } {
+  const store = useQueryStore();
+  const project = shellProject();
+  // The names, not the array: callers build a fresh one each render.
+  const key = JSON.stringify(loops);
+  const binding = useMemo(() => bindLoopControls(store, project, JSON.parse(key) as string[]), [store, project, key]);
+  const reads = useSyncExternalStore(binding.subscribe, binding.getSnapshot, emptySnapshot);
+  return { reads, refresh: binding.refresh };
+}
 export const useNotifications = (query: AlertPageQuery = FIRST_ALERT_PAGE): Polled<NotificationsView> =>
   usePolled(notificationsRead(shellProject(), query));
 export const useLoopNotifications = (loop: string): Polled<NotificationFeed> => usePolled(loopNotificationsRead(shellProject(), loop));
@@ -658,11 +691,11 @@ export const useModelUpdates = (): OneShot<ModelUpdatesView> =>
   useOneShot(isRemote() ? null : modelUpdatesRead(shellProject()));
 export const useVerifier = (): OneShot<VerifierView> => useOneShot(verifierRead(shellProject()));
 export const useSentinel = (): OneShot<SentinelView> => useOneShot(sentinelRulesRead(shellProject()));
-/** The rules alone, for the agent card's Off line: no open-PR lookup behind it (#65). */
-export const useSentinelRules = (): OneShot<SentinelView> => useOneShot(rulesOnlyRead(shellProject(), "sentinel"));
-export const useVerifierRules = (): OneShot<VerifierView> => useOneShot(rulesOnlyRead(shellProject(), "verifier"));
+/** The rules alone, for the agent card's Off line: no open-PR lookup behind it (#65). Nothing is read while `wanted` is false. */
+export const useSentinelRules = (wanted = true): OneShot<SentinelView> => useOneShot(wanted ? rulesOnlyRead(shellProject(), "sentinel") : null);
+export const useVerifierRules = (wanted = true): OneShot<VerifierView> => useOneShot(wanted ? rulesOnlyRead(shellProject(), "verifier") : null);
 export const useReviewer = (): OneShot<ReviewerView> => useOneShot(reviewerRulesRead(shellProject()));
-export const useReviewerRules = (): OneShot<ReviewerView> => useOneShot(rulesOnlyRead(shellProject(), "reviewer"));
+export const useReviewerRules = (wanted = true): OneShot<ReviewerView> => useOneShot(wanted ? rulesOnlyRead(shellProject(), "reviewer") : null);
 /**
  * Re-reads the agent card's rules-only read after a save, as the sheet's own
  * reload does for its read: the two are separate URLs. A no-op while no card shows.
