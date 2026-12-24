@@ -88,7 +88,8 @@ export function FilterSheet({ id, groups, count, onClear, texts, className }: Fi
         aria-haspopup="dialog"
         aria-label={active > 0 ? `${words.filter}, ${words.active(active)}` : words.filter}
         onClick={onOpen}
-        className={cn("min-h-11", className)}
+        // A height, not a least one: `phone.css` sets a lower least height on many pages, and outranks this.
+        className={cn("h-11", className)}
       >
         <ListFilter aria-hidden />
         {words.filter}

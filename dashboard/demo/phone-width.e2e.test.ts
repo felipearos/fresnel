@@ -1511,6 +1511,17 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(problems, problems.join("\n")).toEqual([]);
       }));
 
+      it.concurrent("keeps the button 44 px high on the pages whose controls are 32", inGallery(async ({ expect, gallery }) => {
+        const height = (mark: string): Promise<number> =>
+          gallery.evaluate((section, name) => {
+            section.setAttribute(name, "");
+            const { height } = section.querySelector('[data-slot="filter-button"]')!.getBoundingClientRect();
+            section.removeAttribute(name);
+            return Math.round(height);
+          }, mark);
+        for (const mark of ["data-thumb", "data-report-page"]) expect(await height(mark), mark).toBe(44);
+      }));
+
       it.concurrent("counts each pick at once, keeps the picks when it closes, and Clear brings back everything", inGallery(async ({ expect, page, gallery, sheet, inSheet, focused }) => {
         const figure = example(gallery, "none active");
         const button = figure.locator('[data-slot="filter-button"]');
@@ -2081,6 +2092,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "gallery second view", path: ofProject("/states"), open: [press(/^Keep the streaming region/), press("Read the log")], save: null },
       { sheet: "gallery without a foot", path: ofProject("/states"), open: [press(/^Nightly backup/)], save: null },
       { sheet: "gallery form", path: ofProject("/states"), open: [press(/^Nightly review/)], save: /^Save$/ },
+      { sheet: "gallery filters", path: ofProject("/states"), open: [press("Filter, 3 active")], save: /^Show 2$/ },
     ];
 
     async function openSheet(page: Page, path: string, open: readonly Opener[]): Promise<void> {

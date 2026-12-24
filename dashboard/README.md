@@ -4393,11 +4393,13 @@ must carry `keptSheetState`, or the sheet closes.
 
 `SHEETS` in the phone suite has a row for each form of the sheet.
 
+A page's filters go in that same sheet:
+
 ```tsx
 <FilterSheet
   id="issues-filters"
   count={shown.length}
-  onClear={() => setFilter(NO_FILTER)}
+  onClear={() => setFilter({ ...NO_FILTER, sort: filter.sort })}
   groups={[
     { id: "state", label: "State", kind: "one", rest: "all", value: filter.state, choices: states, onChange: (state) => change({ state }) },
     { id: "loops", label: "Loops", kind: "many", value: filter.loops, choices: loops, onChange: (loops) => change({ loops }) },
@@ -4409,6 +4411,8 @@ must carry `keptSheetState`, or the sheet closes.
 The page holds what is chosen, and a pick applies at once. The button counts the
 groups that filter: `one` is off at its `rest` choice, `many` with none chosen,
 and a `sort` never counts. `onClear` is one call for all of them; it takes off
-the page's search too, so that Clear brings back every result. A page that keeps
-its filters in the address must carry `keptSheetState` when it changes them.
-The words are set with `texts`, together with the sheet's own.
+the page's search too, so that Clear brings back every result, and leaves the
+order, which hides none. Keep the filters in the page's state, not in its
+address: closing the sheet is a step back in the history, to the address from
+before the picks. The words are set with `texts`, together with the sheet's own.
+What counts as on is in `ui/filter-sheet-model.ts`.

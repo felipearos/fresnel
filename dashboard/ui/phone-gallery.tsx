@@ -79,7 +79,7 @@ export function PhoneGallery() {
       <FormExample />
       <FilterExample name="filter sheet · none active" id="gallery-filters" first={NO_FILTER} />
       <FilterExample name="filter sheet · three active" id="gallery-filters-on" first={{ ...NO_FILTER, state: "failed", loops: ["ada", "bruno"], kind: "nightly" }} />
-      <FilterExample name="filter sheet · a page in Spanish" id="gallery-filters-es" first={NO_FILTER} texts={SPANISH} />
+      <FilterExample name="filter sheet · a page in Spanish" id="gallery-filters-es" first={NO_FILTER} texts={SPANISH} names={SPANISH_NAMES} />
     </section>
   );
 }
@@ -391,15 +391,27 @@ const SPANISH: FilterSheetProps["texts"] = {
   clear: "Limpiar",
   close: "Cerrar",
 };
+const SPANISH_NAMES: Readonly<Record<string, string>> = {
+  State: "Estado",
+  Loops: "Agentes",
+  Kind: "Tipo",
+  "Sort by": "Ordenar por",
+  all: "todos",
+  failed: "con errores",
+  passed: "aprobados",
+  "newest first": "primero los más recientes",
+  "oldest first": "primero los más antiguos",
+};
 
 /** The button beside a search, over a list that both of them cut. */
-function FilterExample({ name, id, first, texts }: { name: string; id: string; first: CheckFilter; texts?: FilterSheetProps["texts"] }) {
+function FilterExample({ name, id, first, texts, names = {} }: { name: string; id: string; first: CheckFilter; texts?: FilterSheetProps["texts"]; names?: Readonly<Record<string, string>> }) {
   const [filter, setFilter] = useState(first);
   const change = (next: Partial<CheckFilter>) => setFilter({ ...filter, ...next });
   const facet = (field: "state" | "loop" | "kind") =>
     [...new Set(CHECKS.map((check) => check[field]))].map((value) => ({ value, label: value, count: CHECKS.filter((check) => check[field] === value).length }));
   const every = { value: "all", label: "all" };
-  const groups: FilterGroup[] = [
+  const named = <T extends { label: string }>(thing: T): T => ({ ...thing, label: names[thing.label] ?? thing.label });
+  const drawn: FilterGroup[] = [
     { id: "state", label: "State", kind: "one", rest: "all", value: filter.state, choices: [every, ...facet("state")], onChange: (state) => change({ state }) },
     { id: "loops", label: "Loops", kind: "many", value: filter.loops, choices: facet("loop"), onChange: (loops) => change({ loops }) },
     { id: "kind", label: "Kind", kind: "one", rest: "all", value: filter.kind, choices: [every, ...facet("kind")], onChange: (kind) => change({ kind }) },
@@ -415,6 +427,7 @@ function FilterExample({ name, id, first, texts }: { name: string; id: string; f
       onChange: (sort) => change({ sort }),
     },
   ];
+  const groups = drawn.map((group) => ({ ...named(group), choices: group.choices.map(named) }));
   const fits = (check: Check): boolean =>
     check.title.toLowerCase().includes(filter.query.toLowerCase()) &&
     (filter.state === "all" || check.state === filter.state) &&
