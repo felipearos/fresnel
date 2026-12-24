@@ -16,6 +16,7 @@ import type { ForeignBlocker, ForeignIssueState } from "../tracker/types";
 import type { BranchClaim } from "./branch-claims";
 import type { BlockerRef, ClosedIssue, OpenPullRequest, RawIssue } from "./next-tasks";
 import type { ProjectIdentity } from "./relations";
+import type { RepoScope } from "./repo-route";
 
 /** A native blocker in the project's own repository or tracker. */
 export interface LocalBlocker {
@@ -52,6 +53,8 @@ export interface Census {
    * not in `open` may then still be open.
    */
   openCut: boolean;
+  /** The project's repositories, by which each ticket is sent to one (#918); null in a project of one. */
+  repos: RepoScope | null;
 }
 
 /** The claims kept on this host rather than in the tracker. */

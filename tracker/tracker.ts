@@ -19,7 +19,8 @@
  *   bun tracker.ts create --title <text> (--body <text> | --body-file <path|->) [--label <name>]...
  *                                           open one issue; prints `<ref>\t<url>`
  *   bun tracker.ts label add|remove <n> <label>...
- *   bun tracker.ts claimed [--loop <name>]  open issues carrying <loop>-wip, one number per line
+ *   bun tracker.ts claimed [--loop <name>]  open issues carrying <loop>-wip, one number per line;
+ *                                           with several repositories, those claimed in this one
  *   bun tracker.ts done <n> [--loop <name>] [--pr <url>]     close it, drop every *-wip, add <loop>-done
  *   bun tracker.ts handoff <n> [--loop <name>] [--pr <url>]  leave it open for a person to merge: drop <loop>-wip and
  *                                                            ready-for-agent, add <loop>-done, move it to the review state
@@ -53,9 +54,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { defaultNotify } from "../loop/backoff";
+import { leasePathFromGit, readLeaseStore, type ClaimLease } from "../claims/claim-lease";
 import { recordBlockPark, type BlockParkDeps } from "../claims/block-park";
 import { RATE_LIMITED_EXIT, isRateLimited } from "../frontier/github-rate-limit";
 import { READY_LABEL, currentLoop, doneLabelFor, stuckLabelFor, wipLabelFor } from "../frontier/next-tasks";
+import { claimsHere, repoScopeOf, type RepoScope } from "../frontier/repo-route";
 import { projectRoot } from "../loop/paths";
 import { sectionIfPresent } from "../prompts/sections";
 import { configuredParkStorePath } from "../claims/park-store";
@@ -91,6 +94,10 @@ export interface CliDeps {
   tracker?: () => Tracker;
   /** This loop's name; `currentLoop()` when omitted. */
   loop?: () => string;
+  /** The project's repositories, and null in a project of one; read from the checkout when omitted (#918). */
+  repos?: () => RepoScope | null;
+  /** The host's claim leases, read only in a project of several repositories. */
+  leases?: () => Readonly<Record<string, ClaimLease>>;
   out?: (line: string) => void;
   err?: (line: string) => void;
   readFile?: (path: string) => string;
@@ -395,7 +402,13 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
       case "claimed": {
         const loop = loopOf();
         onlyPositional(args, 0, "claimed takes no issue number");
-        for (const issue of await tracker().withLabel(wipLabelFor(loop), { state: "open" })) out(String(issue.number));
+        const claimed = await tracker().withLabel(wipLabelFor(loop), { state: "open" });
+        const here = await claimsHere(claimed, wipLabelFor(loop), (deps.repos ?? (() => repoScopeOf(projectRoot())))(), {
+          leases: deps.leases ?? (() => readLeaseStore(leasePathFromGit(projectRoot())).leases),
+          labelsOf: async (number) => (await tracker().live(number)).labels,
+          say: (line) => err(`tracker: ${line}`),
+        });
+        for (const issue of here) out(String(issue.number));
         return EXIT.ok;
       }
       case "done":

@@ -1686,6 +1686,7 @@ export const HARNESS_FILES = [
   "frontier/relations.ts",
   "frontier/census.ts",
   "frontier/plan.ts",
+  "frontier/repo-route.ts",
   "models/jav.ts",
   "claims/block-reason.ts",
 ];

@@ -68,6 +68,7 @@ import {
   type LiveIssue,
   type LoopName,
 } from "../frontier/next-tasks";
+import { routeObstruction } from "../frontier/repo-route";
 import { projectRoot } from "../loop/paths";
 
 /** What a linked PR says about itself: whether it is open, and whose it is. */
@@ -126,13 +127,15 @@ export async function claimRace(ticket: number, loop: LoopName, io: RaceIo): Pro
   // session: that counts one disagreement rather than excusing it, which the
   // hold's own budget bounds — far better than the endless re-naming of a
   // refuted rescue this replaces.
-  const rescuable = mayRescue(loop) ? rescuableBlocks() : [];
+  const anyRepo = mayRescue(loop);
+  const rescuable = anyRepo ? rescuableBlocks() : [];
 
   let live: LiveIssue;
   let obstruction: string | null;
   try {
     live = await io.readLive(ticket);
-    obstruction = await loopClaimObstruction(live, isOpenPr, { rescuable });
+    // A triager's claim is not tied to a repository, as in `takeOne`.
+    obstruction = await loopClaimObstruction(live, isOpenPr, { rescuable, anyRepo });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
@@ -149,6 +152,9 @@ export async function claimRace(ticket: number, loop: LoopName, io: RaceIo): Pro
   // that closed after the gate read it is lost to that close, not a
   // disagreement and not this loop's own claim.
   if (live.state === "closed") return lost(ticket, "closed", obstruction);
+  const misrouted = anyRepo ? null : routeObstruction(live.route);
+  if (misrouted !== null) return lost(ticket, "its repository label", misrouted);
+  if (live.siblingPullRequests?.length) return lost(ticket, live.siblingPullRequests[0]!, obstruction);
   const assignees = live.assignees.map((a) => a.login);
   if (assignees.length > 0) return lost(ticket, assignees.join(", "), obstruction);
 

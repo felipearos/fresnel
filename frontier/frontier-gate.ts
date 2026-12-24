@@ -114,6 +114,7 @@ import {
   verdictSubject,
   type HeldVerdict,
 } from "../claims/gate-verdict-store";
+import { leasePathFromGit, readLeaseStore } from "../claims/claim-lease";
 import { spawnSweep } from "../claims/merge-handoff";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import type { Unread } from "../loop/gate-blind";
@@ -122,6 +123,7 @@ import { DEFAULT_ROLE, readOnlyCheckout, roleDescriptor, shepherds, type Role } 
 import { roleOf } from "../models/roster";
 import { adoptedBy, provenance, shepherdable, type PullRequest } from "./pull-requests";
 import { planIdentity, planLocation } from "./plan";
+import { claimsHere, parentsHere, repoScopeOf } from "./repo-route";
 import { isRateLimited, retryPolicy, unreadOf } from "./github-rate-limit";
 
 // Generous rather than tuned: past this many open pull requests the shepherd
@@ -1118,7 +1120,13 @@ async function probeOpenClaims(loop: LoopName, limits: ProbeLimits): Promise<Ans
   if (tracker !== "github") {
     return trackerRead(async () => {
       const issues = await tracker.withLabel(`${loop}-wip`, { state: "open", limit: ISSUE_LIMIT });
-      return issues.map(({ number }) => ({ number }));
+      // With several repositories, only the claims made in this one (#918): another's is its own supervisor's to resume.
+      const here = await claimsHere(issues, `${loop}-wip`, repoScopeOf(projectRoot()), {
+        leases: () => readLeaseStore(leasePathFromGit()).leases,
+        labelsOf: async (number) => (await tracker.live(number)).labels,
+        say: (line) => console.error(`frontier-gate: ${line}`),
+      });
+      return here.map(({ number }) => ({ number }));
     }, limits);
   }
   return ghList<ClaimedIssue>(
@@ -1434,8 +1442,9 @@ async function probeForClaim(
       // Out-of-scope parents excluded, as the frontier's own closure pick
       // excludes them (#810): a verdict the iteration's `--exclude` refuses
       // would hold the gate on work no iteration can take.
+      // Those of another repository too (#918), for the same reason.
       closableParent: closableParent(
-        fences.closureParents.filter((n) => !fences.outOfScope.includes(n)),
+        parentsHere(fences.closureParents, open, repoScopeOf(projectRoot())).filter((n) => !fences.outOfScope.includes(n)),
         open,
         planIdentity(),
       ),

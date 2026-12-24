@@ -303,6 +303,24 @@ stores are about one repository's pull requests, and stay in its own. A claim
 lease records the `repo` it was taken in; one without it is the home
 repository's.
 
+**Which repository builds a ticket** is said by exactly one of the project's repo
+labels on it, and by nothing else (`frontier/repo-route.ts`, #918). None, two,
+a `repo:` label the project does not have, or one whose clone is not on this
+host: no loop claims the ticket, on any path, and the frontier lists it under
+**NO CLEAR REPOSITORY** (`human` with the reason `no-repository` and a `detail`
+in its JSON), as the Backlog page does under "For you". A parent's label is not
+inherited and no repository is the default. A spec needs no label unless a plan
+lists it for closing.
+
+- A loop is offered only the tickets of the repository its checkout is in.
+  Every other ticket still counts as a blocker, so a web ticket waits for the
+  api ticket it names.
+- Once claimed, the claim decides: moving the label halfway does not move the
+  work, and an unfinished claim is resumed only where it was made. A ticket
+  with an open pull request in one repository is not claimed in another.
+- The triager may claim an unlabelled ticket, since it builds nothing; it
+  does not choose the repository.
+
 **When the project file cannot be read** (missing, malformed, from a newer
 harness, or not listing this checkout), nothing falls back to a project of one
 repository. Every role's gate waits, printing the reason, and asks again at its

@@ -887,10 +887,11 @@ export type TreeState = (typeof TREE_STATES)[number];
 /**
  * Why a ticket waits on the operator rather than a loop, as
  * `frontier/next-tasks.ts`'s `humanReason` decides it: triaged for a person,
- * waiting on its reporter, held by `plan.md`'s out-of-scope list, or untriaged
- * with no triager to triage it.
+ * waiting on its reporter, held by `plan.md`'s out-of-scope list, untriaged
+ * with no triager to triage it, or not saying which of the project's
+ * repositories it is built in (#918).
  */
-export const HUMAN_REASONS = ["ready-for-human", "needs-info", "held", "untriaged"] as const;
+export const HUMAN_REASONS = ["ready-for-human", "needs-info", "held", "untriaged", "no-repository"] as const;
 export type HumanReason = (typeof HUMAN_REASONS)[number];
 
 /** One ticket in the by-spec tree, nested under the sibling that blocks it. */
@@ -976,7 +977,7 @@ export interface FrontierView {
    * Open tickets that wait on the operator rather than a loop, and why — the
    * tree's `human` marks, flat. Empty from a frontier that predates the field.
    */
-  human: (FrontierTicket & { reason: HumanReason })[];
+  human: (FrontierTicket & { reason: HumanReason; /** What is wrong with its repository label; `no-repository` only. */ detail?: string })[];
   /**
    * Open tickets with a reference under `## Blocked by` or `## Parent` the
    * frontier does not count as an edge (another repository's or tracker's), so
