@@ -9,6 +9,9 @@
  * carrying its name and message; anything else propagates to the server's
  * 500. The dispatcher owns the paths and the 405s.
  *
+ * A project whose roster is its own (#927) is answered by `crew.ts`, which acts
+ * in each of its repositories.
+ *
  * Without the agents adapter no roster row is served, nor is `POST
  * /api/agents/start` without a lifecycle or the removal row without a
  * registry. The Settings rows are `settings-group.ts`'s.
@@ -49,6 +52,7 @@ import {
   type ProjectRegistryWrite,
   type RulesReadOptions,
 } from "./agents";
+import { addToCrew, createCrewCheckouts, deleteFromCrew, hasCrew, listCrew, relabelCrew, removeCrewProject, rerunCrewSetup } from "./crew";
 import type { LifecycleFactory } from "./lifecycle-group";
 import { NOT_SERVED, type RouteRefusal, type RouteRequest, type RouteWorld } from "./route-table";
 
@@ -203,17 +207,22 @@ function rosterRows(roster: AgentsRosterDeps | undefined): Pick<AgentsRosterRows
   }
   const { lifecycle } = roster;
   return {
-    "GET /api/agents": refusing(async () => ({ body: await listPendingAgents(roster.agents()) })),
+    "GET /api/agents": refusing(async () => {
+      const deps = roster.agents();
+      return { body: hasCrew(deps) ? await listCrew(deps) : await listPendingAgents(deps) };
+    }),
     "POST /api/agents": refusing(async ({ context }) => {
       const deps = roster.agents();
       const { body, name } = parseAgentName(await readBody(context.request));
-      return { body: await addAgent(deps, { name, role: requireRole(body) }) };
+      const request = { name, role: requireRole(body) };
+      return { body: hasCrew(deps) ? await addToCrew(deps, request) : await addAgent(deps, request) };
     }),
     "POST /api/agents/delete": refusing(async ({ context }) => {
       const deps = roster.agents();
       const { body, name } = parseAgentName(await readBody(context.request));
       confirmed(body, "deleting an agent's worktree removes its checkout and opens a PR taking it out of the roster");
       if ("deleteLabels" in body && typeof body.deleteLabels !== "boolean") throw invalid("'deleteLabels' must be true or false");
+      if (hasCrew(deps)) return { body: await deleteFromCrew(deps, { name }) };
       return { body: await deleteAgent(deps, { name, deleteLabels: body.deleteLabels === true }) };
     }),
     "POST /api/agents/start":
@@ -261,7 +270,7 @@ function rosterRows(roster: AgentsRosterDeps | undefined): Pick<AgentsRosterRows
     "POST /api/agents/labels": refusing(async ({ context }) => {
       const deps = roster.agents();
       const { name } = parseAgentName(await readBody(context.request));
-      return { body: await retryAgentLabels(deps, { name }) };
+      return { body: hasCrew(deps) ? await relabelCrew(deps, { name }) : await retryAgentLabels(deps, { name }) };
     }),
     "POST /api/agents/roster-pr": refusing(async ({ context }) => {
       const deps = roster.agents();
@@ -272,12 +281,12 @@ function rosterRows(roster: AgentsRosterDeps | undefined): Pick<AgentsRosterRows
     "POST /api/agents/checkout": refusing(async ({ context }) => {
       const deps = roster.agents();
       const { name } = parseAgentName(await readBody(context.request));
-      return { body: await createCheckout(deps, { name }) };
+      return { body: hasCrew(deps) ? await createCrewCheckouts(deps, { name }) : await createCheckout(deps, { name }) };
     }),
     "POST /api/agents/setup": refusing(async ({ context }) => {
       const deps = roster.agents();
       const { name } = parseAgentName(await readBody(context.request));
-      return { body: await rerunWorktreeSetup(deps, { name }) };
+      return { body: hasCrew(deps) ? await rerunCrewSetup(deps, { name }) : await rerunWorktreeSetup(deps, { name }) };
     }),
     "GET /api/agents/verifier": refusing(async ({ search }) => {
       const verifier = await readVerifier(roster.agents(), rulesReadOptions(search));
@@ -324,7 +333,8 @@ function removalRow(removal: ProjectRemovalDeps | undefined): Pick<AgentsRosterR
       if (id === null) throw invalid("'project' is required: name the project to remove");
       confirmed(raw, "removing a project unregisters it from the dashboard");
       if (!(await removal.projects()).includes(id)) throw new ControlRouteError(404, "UnknownProject", `no project '${id}'`);
-      return { body: await removeProject(removal.agents(id), removal.registry) };
+      const deps = removal.agents(id);
+      return { body: hasCrew(deps) ? await removeCrewProject(deps, removal.registry) : await removeProject(deps, removal.registry) };
     }),
   };
 }

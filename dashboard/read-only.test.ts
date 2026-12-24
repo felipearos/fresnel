@@ -97,7 +97,7 @@ const ALLOWED: Record<string, string[]> = {
   "local-world.ts": ["./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./contracts", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./harness-version", "./harness-version-group", "./host-settings-group", "./intake-adapter", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-repos-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./push-adapter", "./push-group", "./records-group", "./remote-only-group", "./settings-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
   // The Agents roster rows and project removal (#359): decisions over the
   // agents adapter's dispatch, like `settings-group.ts`, answered through the route table.
-  "agents-roster-group.ts": ["./contracts", "./command-requests", "./agents", "./lifecycle-group", "./route-table"],
+  "agents-roster-group.ts": ["./contracts", "./command-requests", "./agents", "./crew", "./lifecycle-group", "./route-table"],
   // The automations rows (#306): body validation over the adapter's read and
   // four writes; `./command-requests` for the body reader and its refusal.
   "automations-group.ts": ["./automations-adapter", "./command-requests", "./contracts", "./local-world", "./route-table"],
@@ -106,7 +106,7 @@ const ALLOWED: Record<string, string[]> = {
   "connectors-group.ts": ["./command-requests", "./connectors-adapter", "./contracts", "./local-world", "./route-table"],
   // The control command's registry handler (#356): request validation over
   // dispatch, nothing more; `./local-world` for its context type alone.
-  "control-group.ts": ["./command-requests", "./contracts", "./control-adapter", "./dispatch", "./local-world", "./route-table"],
+  "control-group.ts": ["./command-requests", "./contracts", "./control-adapter", "./crew-view", "./dispatch", "./local-world", "./route-table"],
   "doctor-group.ts": ["./command-requests", "./contracts", "./control-group", "./doctor-adapter", "./local-world", "./route-table"],
   // The project's reads (#354): each group reaches the
   // one module whose function it calls, and `./local-world` for its context type.
@@ -138,7 +138,9 @@ const ALLOWED: Record<string, string[]> = {
   "pull-detail-group.ts": ["./contracts", "./pull-detail-adapter", "./route-table"],
   // The overview projection behind `/api/loops` (#67): the route table calls it, so it reaches only the contracts.
   "overview.ts": ["./contracts"],
-  "aggregate.ts": ["./contracts"],
+  "aggregate.ts": ["./contracts", "./crew-view"],
+  // An agent's supervisors in a project of several repositories (#927): pure, over the contracts alone.
+  "crew-view.ts": ["./contracts"],
   // `./ci-health` is the ci-doctor's store, read off the checkout's own `.git`
   // with `node:fs` alone — no subprocess, no ralph module. Its own entry below
   // pins that. `./issue-list-cache` is pure: its own entry pins it imports nothing.
@@ -342,7 +344,7 @@ const ALLOWED: Record<string, string[]> = {
   "ticket-trails.ts": ["node:fs", "node:path", "./ci-health", "./ci-health-fold", "./contracts"],
   // Project health: a pure fold over reads it is handed (the adapter's local
   // read and `controls status`). No subprocess, no filesystem, no `gh`.
-  "health.ts": ["./contracts", "./control-adapter"],
+  "health.ts": ["./contracts", "./control-adapter", "./crew-view"],
   // The live pane: it reads iteration logs and runs the harness's redactor as
   // a filter, and reaches no ralph module by import.
   "iteration-output.ts": ["node:child_process", "node:fs", "node:path", "./contracts"],
@@ -464,7 +466,9 @@ const ALLOWED: Record<string, string[]> = {
   // `./gate-run` runs a new worktree's setup steps (#694) under the same
   // group-kill time limit the Settings page's gate runs use.
   "agents-adapter.ts": ["node:fs", "node:os", "node:path", "./adapter", "./check-reading", "./contracts", "./control-adapter", "./gate-run", "./lifecycle-adapter"],
-  "agents.ts": ["node:crypto", "./contracts", "./control-adapter", "./agents-adapter", "./lifecycle"],
+  "agents.ts": ["node:crypto", "./contracts", "./control-adapter", "./agents-adapter", "./crew", "./lifecycle"],
+  // The same for a project whose roster is its own (#927): each repository's adapter, and `agents.ts`'s steps.
+  "crew.ts": ["./agents", "./agents-adapter", "./contracts", "./crew-view"],
   // The Settings overview: built over the agents adapter alone, like `agents.ts`.
   "settings.ts": ["./agents", "./agents-adapter", "./contracts"],
   // The Settings Prompts section (#695): its fragment reads and renders go through the adapter too.
@@ -795,8 +799,8 @@ describe("the declared read surfaces are a closed list", () => {
   // four edit the host's device files through `push/push.ts` (#871); its `test`
   // sends one push to each and records how it went. The harness reading's
   // `told` adds one episode to the host's file of what the operator was told
-  // (#941), through `loop/harness-version.ts`. The repositories' four
-  // (#926) change the project file, a repository's marker or a ticket's
+  // (#941), through `loop/harness-version.ts`. The repositories' six
+  // (#926, #927) change the project file, a repository's marker or a ticket's
   // repository label through `projects/projects.ts`, which refuses what is not
   // safe; with `--dry-run` each only says what it would do.
   const WRITES = [
@@ -820,6 +824,8 @@ describe("the declared read surfaces are a closed list", () => {
     "repos.add",
     "repos.remove",
     "repos.route",
+    "repos.addLoop",
+    "repos.removeLoop",
     "automations.save",
     "automations.remove",
     "automations.enable",
@@ -866,7 +872,9 @@ describe("the declared read surfaces are a closed list", () => {
       "push.test",
       "push.view",
       "repos.add",
+      "repos.addLoop",
       "repos.remove",
+      "repos.removeLoop",
       "repos.rename",
       "repos.route",
       "runtime.claims",
@@ -947,6 +955,9 @@ describe("the declared read surfaces are a closed list", () => {
       "repos.add": { script: "projects/projects.ts", args: ["add"] },
       "repos.remove": { script: "projects/projects.ts", args: ["remove"] },
       "repos.route": { script: "projects/projects.ts", args: ["route"] },
+      // An agent on or off the project's roster (#927): the name after `--`, the role as one of the known ones.
+      "repos.addLoop": { script: "projects/projects.ts", args: ["add-loop"] },
+      "repos.removeLoop": { script: "projects/projects.ts", args: ["remove-loop"] },
       "sleep.status": { script: "loop/project-sleep.ts", args: ["status", "--json"] },
       // The two writes, each one verb; a sleep adds only `--why` and `--by dashboard`.
       "sleep.sleep": { script: "loop/project-sleep.ts", args: ["sleep", "--json"] },
@@ -1002,7 +1013,7 @@ describe("the declared read surfaces are a closed list", () => {
     const writes = Object.keys(declared).filter(
       (name) =>
         declared[name]!.args.includes("--save") ||
-        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign", "save", "enable", "disable", "run", "register", "rename", "choose", "told", "route"].includes(
+        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign", "save", "enable", "disable", "run", "register", "rename", "choose", "told", "route", "add-loop", "remove-loop"].includes(
           declared[name]!.args[0]!,
         ) ||
         // By name: a Connector's `test` only reads.
@@ -2385,6 +2396,7 @@ describe("only adapters call an Executor (#640)", () => {
       "lifecycle.ts",
       "interrupt.ts",
       "agents.ts",
+      "crew.ts",
       "chat-handback.ts",
       "chat-fix.ts",
       "onboarding.ts",

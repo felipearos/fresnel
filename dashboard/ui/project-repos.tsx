@@ -16,18 +16,20 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import type { ProjectReposRequest, ProjectReposResult, ProjectRepoView } from "../contracts";
+import type { CreateCheckoutResult, ProjectReposRequest, ProjectReposResult, ProjectRepoView } from "../contracts";
+import { checkoutNotice, type Notice } from "./agents-model";
 import { AnswerLine, CommandNotice, useCommand } from "./command";
-import type { CommandError } from "./command-model";
-import { settleCommand } from "./form-draft-session";
+import { noticeText, type CommandError } from "./command-model";
+import { namesOf } from "./crew-model";
+import { readAnswer, settleCommand, settleWrite } from "./form-draft-session";
 import { FormSection } from "./form-section";
 import { lazyDialog } from "./lazy";
 import { SkeletonFields } from "./loading";
-import { addBody, EMPTY_ADD, offered, repoState, sentence, type AddDraft } from "./project-repos-model";
+import { addBody, agentsWithout, EMPTY_ADD, offered, repoState, sentence, type AddDraft, type MissingCheckout } from "./project-repos-model";
 import { SetupPanel } from "./setup";
 import { Dot, TONE_TEXT } from "./shell-parts";
 import { toast } from "./toast";
-import { useProjectRepos, useProjects } from "./use-reads";
+import { useDashboard, useProjectRepos, useProjects } from "./use-reads";
 
 const AddProjectDialog = lazyDialog(() => import("./add-project"), "AddProjectDialog");
 
@@ -292,10 +294,62 @@ function RepositoryRow({ repo, several, onRemove, onChanged }: { repo: ProjectRe
   );
 }
 
+/**
+ * The agents a repository joined after, and the worktrees they need in it
+ * (#927). One at a time: each runs its repository's setup steps.
+ */
+function MissingCheckouts({ agents, onMade }: { agents: readonly MissingCheckout[]; onMade: () => void }) {
+  const command = useCommand("/api/agents/checkout");
+  const [making, setMaking] = useState<string | null>(null);
+  const [troubles, setTroubles] = useState<Notice[]>([]);
+  if (agents.length === 0 && troubles.length === 0) return null;
+  const make = async () => {
+    const found: Notice[] = [];
+    for (const { loop } of agents) {
+      setMaking(loop);
+      const settled = settleWrite(await command.send<CreateCheckoutResult>({ name: loop }), readAnswer<CreateCheckoutResult>, onMade);
+      if (settled === null) break;
+      const notice: Notice = settled.ok ? checkoutNotice(settled.answer) : { tone: "bad", title: `${loop}'s worktrees were not made`, detail: noticeText(settled.error) };
+      if (notice.tone !== "good") found.push(notice);
+    }
+    setMaking(null);
+    setTroubles(found);
+  };
+  return (
+    <div className="grid gap-2 rounded-lg border p-3 text-sm" data-missing-checkouts>
+      {agents.length > 0 && (
+        <>
+          <p className="text-muted-foreground">An agent takes a repository's tickets once it has a worktree there.</p>
+          <ul className="space-y-1">
+            {agents.map(({ loop, repos }) => (
+              <li key={loop}>
+                <span className="font-medium">{loop}</span> has none in {namesOf(repos)}
+              </li>
+            ))}
+          </ul>
+          <div>
+            <Button type="button" size="sm" disabled={making !== null || command.disabled} onClick={() => void make()}>
+              {making !== null && <Loader2 className="animate-spin" />}
+              {making === null ? "Create their worktrees" : `Creating ${making}'s…`}
+            </Button>
+          </div>
+        </>
+      )}
+      {troubles.map(({ tone, title, detail }) => (
+        <div key={title} className="text-xs">
+          <p className={cn("font-medium", TONE_TEXT[tone])}>{title}</p>
+          <p className="break-words text-muted-foreground">{detail}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function ProjectRepositories({ project }: { project: string }) {
   const { read, refresh } = useProjectRepos(project);
   // Adding a repository that was a project of its own takes it off the rail.
   const { refresh: refreshProjects } = useProjects();
+  const crew = useDashboard(project);
   const view = read.state === "loading" ? null : read.data;
   const [picking, setPicking] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
@@ -305,6 +359,7 @@ export function ProjectRepositories({ project }: { project: string }) {
     refreshProjects();
   };
   const several = view !== null && view.repos.length > 1;
+  const without = several && crew.read.state !== "loading" && crew.read.data != null ? agentsWithout(crew.read.data.loops, view.repos) : [];
   return (
     <FormSection
       title="Repositories"
@@ -324,6 +379,7 @@ export function ProjectRepositories({ project }: { project: string }) {
               <RepositoryRow key={repo.key ?? repo.path} repo={repo} several={several} onRemove={() => setRemoving(repo)} onChanged={refresh} />
             ))}
           </ul>
+          {several && <MissingCheckouts agents={without} onMade={crew.refresh} />}
           <div>
             <Button type="button" size="sm" variant="outline" onClick={() => setPicking(true)}>
               <Plus />

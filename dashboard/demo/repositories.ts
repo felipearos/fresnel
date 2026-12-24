@@ -20,7 +20,7 @@ import {
 } from "../contracts";
 import { MINUTE, HOUR } from "./sim";
 
-/** The tickets `web` builds: ready ones, one its own loop has in flight, one it gave up on, and one blocked by an `api` ticket. */
+/** The tickets `web` builds: ready ones, one an agent has in flight there, one it gave up on, and one blocked by an `api` ticket. */
 const WEB: ReadonlySet<number> = new Set([4113, 4114, 4118, 4155, 4156]);
 /** What is asked of whoever filed a ticket nobody can place, as the frontier words it. */
 const UNPLACED: ReadonlyMap<number, string> = new Map([
@@ -53,8 +53,8 @@ function placed(view: FrontierView, ago: (ms: number) => string): FrontierView {
     ...view,
     ready: view.ready.map((group) => ({ ...group, tickets: group.tickets.map(place) })),
     occupied: view.occupied.map(place),
-    // `wes` is web's own loop: this page's agents are the home repository's.
-    inFlight: [...view.inFlight, { ...own(4155), loop: "wes", claim: "wes-wip", queued: true }].map(place),
+    // `wes` is at work there; its supervisor at home waits its turn.
+    inFlight: [...view.inFlight.filter((ticket) => ticket.number !== 4155), { ...own(4155), loop: "wes", claim: "wes-wip", queued: true }].map(place),
     blocked: view.blocked.map(place),
     stuck: [...view.stuck, { ...own(4156), label: "wes-blocked" }].map(place),
     stuckReasons: [...view.stuckReasons, stuck].map(place),

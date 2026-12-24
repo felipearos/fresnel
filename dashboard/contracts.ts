@@ -539,6 +539,8 @@ export interface LoopRetryView {
  */
 export interface RuntimeLoop {
   worktree: string;
+  /** The repository this worktree is of, by key; absent in a project of one. */
+  repo?: string;
   identity: string | null;
   loopStatus: LoopStatus;
   worktreeStatus: WorktreeStatus;
@@ -635,7 +637,7 @@ export interface TrackerLinkView {
  */
 export interface LocalSnapshot {
   roster: readonly RosterLoop[];
-  loops: Pick<RuntimeLoop, "worktree" | "identity" | "loopStatus" | "worktreeStatus" | "state" | "supervisor">[];
+  loops: Pick<RuntimeLoop, "worktree" | "repo" | "identity" | "loopStatus" | "worktreeStatus" | "state" | "supervisor">[];
 }
 
 /** One durable claim lease, narrowed from `claim-lease status --json`. */
@@ -1425,8 +1427,35 @@ export interface Clock {
  * One loop panel in the dashboard. `present` is false for a roster loop with no
  * attributed worktree, and such a panel says `unknown` rather than success.
  */
+/**
+ * One of an agent's supervisors in a project of several repositories (#927).
+ * `none` is a repository it has no checkout in.
+ */
+export interface LoopSupervisorView {
+  /** The repository, by key. */
+  repo: string;
+  worktree: string | null;
+  supervisor: Liveness | "none";
+  loopStatus: LoopStatus;
+  run: string | null;
+  stopReason: StopReason | null;
+}
+
+/** What one repository's supervisor answered to a command sent to all of an agent's. */
+export interface RepoAnswer {
+  repo: string;
+  /** It did as told, or had no need to. */
+  ok: boolean;
+  outcome: string;
+  why: string;
+}
+
 export interface DashboardLoop {
   loop: string;
+  /** The repository whose supervisor this row reads: the one at work, or the one that needs a look. Absent in a project of one. */
+  repo?: string;
+  /** Its supervisor in every repository its role runs in, home's first; absent in a project of one. */
+  supervisors?: LoopSupervisorView[];
   /** The role the roster gives this loop; a loop the config names as a bare string is a coder. */
   role: LoopRole;
   present: boolean;
@@ -2359,6 +2388,8 @@ export interface ControlResult {
   why: string;
   at: string;
   stop: { kind: StopKind; confirmation: ControlStopConfirmation } | null;
+  /** Each repository's own answer, when the agent has a supervisor in more than one (#927). */
+  repos?: RepoAnswer[];
 }
 
 /**
@@ -2461,6 +2492,8 @@ export interface StartResult {
   pid: number | null;
   why: string;
   at: string;
+  /** Each repository's own answer, when the agent has a supervisor in more than one (#927). */
+  repos?: RepoAnswer[];
 }
 
 /** What a restart would leave in the worktree — reported, never repaired. */
@@ -2501,6 +2534,8 @@ export interface RestartResult {
   confirmation: ControlStopConfirmation | null;
   start: { outcome: StartOutcome; pid: number | null; why: string } | null;
   checkout: CheckoutReport | null;
+  /** Each repository's own answer, when the agent has a supervisor in more than one (#927). */
+  repos?: RepoAnswer[];
 }
 
 /**
@@ -2653,6 +2688,8 @@ export interface StopNowResult {
   stop: { kind: StopKind; confirmation: ControlStopConfirmation; iteration: number | null; issue: number | null } | null;
   /** The worktree-relative file every signal and refusal is appended to. */
   audit: string;
+  /** Each repository's own answer, when the agent has a supervisor in more than one (#927). */
+  repos?: RepoAnswer[];
 }
 
 /**
@@ -2669,6 +2706,8 @@ export interface ResumeWorkResult {
   why: string;
   at: string;
   checkout: CheckoutReport | null;
+  /** Each repository's own answer, when the agent has a supervisor in more than one (#927). */
+  repos?: RepoAnswer[];
 }
 
 /**
@@ -3744,6 +3783,12 @@ export interface AgentsView {
   roster: { name: string; role: LoopRole | null }[];
   /** Why the base branch's roster could not be read; every agent then reads as pending. */
   problem: string | null;
+  /**
+   * The project's repositories, home first, when its roster is its own (#927):
+   * an agent then gets a worktree in each and is on the roster at once, with no
+   * pull request. Absent for a project whose one repository's config is the roster.
+   */
+  repos?: { key: string; home: boolean }[];
 }
 
 /**
@@ -3837,7 +3882,9 @@ export interface AddAgentResult {
   /**
    * `added`: the worktree exists and the roster PR is open. `pr-failed`: the
    * worktree exists but the PR could not be opened (`why` says where it
-   * stopped). `refused`: nothing was created.
+   * stopped). `refused`: nothing was created. A project of several repositories
+   * has its own roster and no PR: `added` is then on it already (`ready`), and
+   * `pr-failed` is made but not on it.
    */
   outcome: "added" | "pr-failed" | "refused";
   status: AgentStatus | null;
@@ -3857,6 +3904,8 @@ export interface AddAgentResult {
    */
   setup: WorktreeSetupRecord | null;
   why: string;
+  /** Each repository's own part, in a project of several (#927). */
+  repos?: RepoAnswer[];
 }
 
 /**
@@ -3884,6 +3933,8 @@ export interface CreateCheckoutResult {
   /** The worktree's `worktreeSetup` run (#694), or null when the config has no steps or no worktree was made. */
   setup: WorktreeSetupRecord | null;
   why: string;
+  /** Each repository's own part, in a project of several (#927). */
+  repos?: RepoAnswer[];
 }
 
 /** `POST /api/agents/delete`'s answer. */
@@ -3915,6 +3966,8 @@ export interface DeleteAgentResult {
    */
   deletedLabels?: string[];
   why: string;
+  /** Each repository's own part, in a project of several (#927). */
+  repos?: RepoAnswer[];
 }
 
 /** `POST /api/agents/merge`'s answer: a new agent's roster PR, squash-merged from the dashboard. */

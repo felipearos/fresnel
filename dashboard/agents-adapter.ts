@@ -35,7 +35,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameS
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { ADAPTER_ENV, COMMAND_SURFACE, configCheckout, defaultBunPath, isRecord, narrowRoster, narrowSnapshot } from "./adapter";
+import { ADAPTER_ENV, COMMAND_SURFACE, configCheckout, defaultBunPath, isRecord, narrowRoster, narrowSnapshot, PROJECT_CONFIG_PATH } from "./adapter";
 import { readStanding } from "./check-reading";
 import { REVIEWER_MODES, REVIEWER_PULL_STATES, SENTINEL_ISSUE_STATES, SENTINEL_MODES, VERIFIER_MODES } from "./contracts";
 import type {
@@ -660,6 +660,8 @@ export interface AgentsAdapterConfig {
    * when set it replaces `<workspaces>/<project>`.
    */
   worktreesDir?: string;
+  /** Set for a repository other than the project's first (#927): its worktrees go in a folder of this name inside the project's. */
+  repo?: string;
   bunPath?: string;
   env?: Env;
   /** Runs every command; wrapped in `guarded` so a throw is a failed step, never a rejection. */
@@ -1450,7 +1452,8 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
   const surface = AGENT_SURFACE;
   const run = guarded(config.exec);
   const defaultWorktreesDir = join(workspaces, config.project);
-  const worktreesDir = config.worktreesDir === undefined ? defaultWorktreesDir : resolve(config.worktreesDir);
+  const projectDir = config.worktreesDir === undefined ? defaultWorktreesDir : resolve(config.worktreesDir);
+  const worktreesDir = config.repo === undefined ? projectDir : join(projectDir, config.repo);
 
   const bun = (args: string[], at: string = root): Invocation => ({
     command: bunPath,
@@ -1538,19 +1541,23 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
     cwd: root,
     env: { ...baseEnv, [ADAPTER_ENV.loopStateRoot]: root },
   });
-  const labelsInvocation = (name: string, role: LoopRole): Invocation => ({
-    command: bunPath,
-    args: [
-      join(cliDir, surface.preflight.script),
-      surface.preflight.labels,
-      surface.preflight.loop,
-      name,
-      surface.preflight.role,
-      role,
-    ],
-    cwd: root,
-    env: { ...baseEnv, [ADAPTER_ENV.project]: root },
-  });
+  const labelsInvocation = (name: string, role: LoopRole): Invocation => {
+    // A clone from before its setup merged has no config; the worktree just made from the base branch does.
+    const at = existsSync(join(root, PROJECT_CONFIG_PATH)) ? root : configCheckout(root);
+    return {
+      command: bunPath,
+      args: [
+        join(cliDir, surface.preflight.script),
+        surface.preflight.labels,
+        surface.preflight.loop,
+        name,
+        surface.preflight.role,
+        role,
+      ],
+      cwd: at,
+      env: { ...baseEnv, [ADAPTER_ENV.project]: at },
+    };
+  };
   // In the agent's OWN worktree: preflight chdirs to the project root it
   // finds itself in, and every check it makes is about that checkout.
   const preflightInvocation = (worktree: string, name: string): Invocation => ({

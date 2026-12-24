@@ -37,8 +37,10 @@ import {
 } from "../ci-doctor/store";
 import { SPEED_KINDS } from "../loop/speed";
 import { MARKER_NAME as HARNESS_MARKER_NAME, membershipOf as harnessMembershipOf, projectFilePath as harnessProjectFilePath, sharedStateDir as harnessSharedStateDir } from "../projects/project-file";
+import { roleDescriptor } from "../roles/roles";
 import { scratchDir } from "../test-support/test-scratch";
 import { sharedStateDir } from "./adapter";
+import { HOME_ONLY_ROLES } from "./crew-view";
 import { projectFileOf } from "./repositories";
 import { CLOSES_CLAIM, SPEED_RELATIVE_PATH } from "./ticket-trails";
 import {
@@ -160,6 +162,7 @@ import {
   type IntakeMetricsView as ContractIntakeMetrics,
   type IntakeParticipationRow as ContractParticipationRow,
   type IntakeTicketView as ContractIntakeTicket,
+  LOOP_ROLES,
   HANDBACK_STEPS as CONTRACT_HANDBACK_STEPS,
   type ChatEvent as ContractChatEvent,
   type ChatMode as ContractChatMode,
@@ -273,6 +276,11 @@ describe("the dashboard's copies of the harness enumerations", () => {
       if (text !== null) writeFileSync(join(dir, HARNESS_MARKER_NAME), text);
       expect(sharedStateDir(dir), String(text)).toBe(harnessSharedStateDir(dir));
     }
+  });
+
+  it("knows which roles run in a project's first repository alone (#927)", () => {
+    const homeOnly = LOOP_ROLES.filter((role) => roleDescriptor(role).homeOnly);
+    expect([...HOME_ONLY_ROLES].sort()).toEqual([...homeOnly].sort());
   });
 
   it("reads a project of several repositories as the harness does (#925)", () => {

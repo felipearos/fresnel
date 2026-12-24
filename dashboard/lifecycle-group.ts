@@ -31,6 +31,10 @@
  * Resume work needs no confirmation: like start, it is refused over a live
  * supervisor.
  *
+ * An agent of a project with several repositories has a supervisor in each
+ * (#927). A command goes to all of them, each decides for itself, and the answer
+ * names the repository of one that did not do as told.
+ *
  * Without a lifecycle factory no row is served; without an interrupt factory
  * only Stop now is not.
  */
@@ -42,8 +46,8 @@ import {
   parseStopNowRequest,
   readBody,
 } from "./command-requests";
-import type { Dashboard, StartResult } from "./contracts";
-import { targetFor, type ControlTarget } from "./control-group";
+import type { Dashboard, RestartResult, ResumeWorkResult, StartResult, StopNowResult } from "./contracts";
+import { runOf, targetFor, targetsFor, toEach, type ControlTarget } from "./control-group";
 import { stopNow, type InterruptDeps } from "./interrupt";
 import { readCheckout, restartToApply, resumeWork, start, type LifecycleDeps } from "./lifecycle";
 import type { LocalContext } from "./local-world";
@@ -75,6 +79,8 @@ export interface LifecycleGroupDeps {
   dashboard: () => Promise<Dashboard>;
   now?: () => Date;
 }
+
+const isUp = ({ outcome }: { outcome: string }): boolean => outcome === "started" || outcome === "already-running";
 
 type LifecycleRows = Pick<
   RouteWorld<LocalContext>,
@@ -121,16 +127,18 @@ export function lifecycleGroup(deps: LifecycleGroupDeps | undefined): LifecycleR
     "POST /api/start": ({ context }) =>
       refusing(async () => {
         const command = parseStartRequest(await readBody(context.request));
-        const target = await targetFor(deps.dashboard, command.loop);
-        const lifecycle = depsFor(target);
-        const result = deps.gatedStart === undefined ? await start(lifecycle, command) : await deps.gatedStart(target, lifecycle);
-        return { body: result };
+        const begin = (target: ControlTarget): Promise<StartResult> => {
+          const lifecycle = depsFor(target);
+          return deps.gatedStart === undefined ? start(lifecycle, command) : deps.gatedStart(target, lifecycle);
+        };
+        return { body: await toEach(await targetsFor(deps.dashboard, command.loop), ({ supervisor }) => supervisor !== "alive", begin, isUp) };
       }),
     "POST /api/restart": ({ context }) =>
       refusing(async () => {
         const command = parseRestartRequest(await readBody(context.request));
-        const target = await targetFor(deps.dashboard, command.loop);
-        return { body: await restartToApply(depsFor(target), command) };
+        const targets = await targetsFor(deps.dashboard, command.loop);
+        const restart = (target: ControlTarget): Promise<RestartResult> => restartToApply(depsFor(target), runOf(command, targets, target));
+        return { body: await toEach(targets, () => true, restart, isUp) };
       }),
     "POST /api/stop-now":
       interrupt === undefined
@@ -138,19 +146,22 @@ export function lifecycleGroup(deps: LifecycleGroupDeps | undefined): LifecycleR
         : ({ context }) =>
             refusing(async () => {
               const command = parseStopNowRequest(await readBody(context.request));
-              const target = await targetFor(deps.dashboard, command.loop);
-              const signals: InterruptDeps = {
-                ...interrupt(target),
-                loop: target.loop,
-                ...(deps.now === undefined ? {} : { now: deps.now }),
+              const targets = await targetsFor(deps.dashboard, command.loop);
+              const signal = (target: ControlTarget): Promise<StopNowResult> => {
+                const signals: InterruptDeps = {
+                  ...interrupt(target),
+                  loop: target.loop,
+                  ...(deps.now === undefined ? {} : { now: deps.now }),
+                };
+                return stopNow(signals, runOf(command, targets, target));
               };
-              return { body: await stopNow(signals, command) };
+              return { body: await toEach(targets, ({ supervisor }) => supervisor !== "dead", signal, ({ outcome }) => outcome === "interrupted") };
             }),
     "POST /api/resume-work": ({ context }) =>
       refusing(async () => {
         const command = parseResumeWorkRequest(await readBody(context.request));
-        const target = await targetFor(deps.dashboard, command.loop);
-        return { body: await resumeWork(depsFor(target), command) };
+        const resume = (target: ControlTarget): Promise<ResumeWorkResult> => resumeWork(depsFor(target), command);
+        return { body: await toEach(await targetsFor(deps.dashboard, command.loop), ({ supervisor }) => supervisor !== "alive", resume, isUp) };
       }),
     // The dispatcher decoded the loop segment; a malformed escape never reaches here.
     "GET /api/loops/<loop>/checkout": ({ loop }) =>
