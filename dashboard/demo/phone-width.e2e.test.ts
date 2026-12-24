@@ -152,6 +152,10 @@ const FACTORY_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline", "L
  * shortens a page lowers it, and none is raised to let a page grow. Every page
  * and every tab has a line; a sheet may have one, as those
  * did that were over two screens when the check was added (#989).
+ *
+ * A length still differs by a few px from host to host: `FONTS` holds the
+ * latin letters only, so an arrow has the width of the host's own, and a line
+ * may wrap for it. A page that close under a number takes the next one.
  */
 const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/": 24,
@@ -181,7 +185,8 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/evals tab Test set": 15,
   "/evals tab Suggestions": 8.5,
   "/evals tab Inbox": 4.5,
-  "/evals tab Proposals": 7,
+  // 6.98 screens with one host's arrow and 7.01 with another's, as on CI: see above.
+  "/evals tab Proposals": 7.5,
   "/usage tab Tasks": 4.5,
   "/usage tab Loops": 4.5,
   "/usage tab Models": 4,

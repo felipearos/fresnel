@@ -4279,7 +4279,11 @@ raised to let a page grow.
 The pages come from `PHONE_PAGES`, compared with `ui/route-tree.ts`: a new
 route goes there, with a line in `PHONE_BUDGET`, or in `NOT_AUDITED` with the
 reason. The demo's own banner is hidden while measuring, and the suite brings
-its own fonts, so the result does not depend on the host's.
+its own fonts, so the letters do not depend on the host's. Those fonts are
+latin only: an arrow (`→`) still comes from the host, and a line that wraps for
+it makes a page a few px longer there. So a page within a few px of its number
+takes the next half screen (`"/evals tab Proposals"` was 5888 px with one host's
+fonts and 5920 px with Liberation alone, around a budget of 5908; CI was over).
 
 `ui/phone.css` holds the phone rules of the frame, of the controls in its
 dialogs and side sheets, and of the marked pages. All of it sits inside media
