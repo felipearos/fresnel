@@ -2428,7 +2428,12 @@ how many are high priority. On a phone an alert is a row of two lines (#1020):
 its subject, then the loop, the ticket, a short age and "not delivered" when a
 channel failed. A tap opens a sheet with the whole alert, where it was sent, and
 buttons to its pull request (the one a push about it opens), its ticket and its
-loop. With no records, each panel says so; a record that
+loop. There the **Notifications** page has no pager (#1021): it opens on the
+unread alerts of high priority, with the other unread ones and those already read
+folded under them, 8 of each until **Show all**. A search, or a loop, a kind or
+"Unread" picked under **Filter**, gives one flat list instead, built from the
+loops' feeds the page already has; the mark button is hidden meanwhile, since it
+marks every alert. With no records, each panel says so; a record that
 cannot be read is a sentence in its panel, never a failed page.
 
 When a plugin is enabled for the project or the host, the loop page shows a **Fix** panel
@@ -4250,8 +4255,9 @@ measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab; the loop page's Pause, Stop,
 their menus and Models; its Details, each row opened; the Notifications
-page's confirmation before marking every alert read, opened at both widths, and
-an alert's sheet, its actions and the way back to the list (#1020); and
+page's confirmation before marking every alert read, opened at both widths,
+an alert's sheet, its actions and the way back to the list (#1020), and its
+sections, search and filters, with the page loading, failing and empty (#1021); and
 the Intake page's tab rows, swiped with touch events (#1075).
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
