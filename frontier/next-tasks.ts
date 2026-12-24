@@ -95,13 +95,13 @@ import { configuredParkStorePath, listStore, type ListedPark } from "../claims/p
 import { isRoutingExempt, javLabelsFor, javPath, readJav, routeByDifficulty, type JavConfig } from "../models/jav";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, projectProblem } from "../loop/project-config";
-import { sharedStateDir } from "../projects/project-file";
+import { membershipOf, sharedStateDir } from "../projects/project-file";
 import { sectionIfPresent } from "../prompts/sections";
 import { originProblem } from "../loop/push-fence";
 import { recordSpeedEvent } from "../loop/speed";
 import { claimedRouteOf, frontierRouteOf, parentsHere, repoRouteOf, repoScopeOf, routeObstruction, type RepoRoute, type RepoScope } from "./repo-route";
 import { currentProjectId, loopsWithRole, projectRosterEntries, type RosterEntry } from "../models/roster";
-import { DEFAULT_ROLE, isRole, ROLES, roleDescriptor, type Role } from "../roles/roles";
+import { DEFAULT_ROLE, isRole, ROLES, roleDescriptor, shepherds, type Role } from "../roles/roles";
 import {
   RATE_LIMITED_EXIT,
   frontierConcurrency,
@@ -115,6 +115,8 @@ import { branchClaimMaxAgeMs, readBranchClaims, type BranchClaim } from "./branc
 import { censusIssue, type Census, type HostClaims } from "./census";
 import { escapeKey, identityOf, readReferences, relationsOf, type DroppedReference, type ProjectIdentity } from "./relations";
 import { planIdentity } from "./plan";
+import { capText, claimedTickets, countOpen, isFull, readCapPulls, type CapCount, type CapPull } from "./pr-cap";
+import { provenance } from "./pull-requests";
 import { CommandError, run } from "../tracker/command";
 import {
   classifyDependencyFailure,
@@ -1929,6 +1931,9 @@ export interface ReportGroup {
   tickets: (ReportTicket & { frees: number; stuck: string | null; urgent?: true })[];
 }
 
+/** The project's open pull requests against its cap (`pr-cap.ts`), or why they could not be counted. */
+export type CapReport = CapCount | { unread: string };
+
 /**
  * The frontier as one JSON document — the same buckets `render` prints, in
  * the same order, so a page drawing it and a person reading the terminal see
@@ -1936,6 +1941,8 @@ export interface ReportGroup {
  * never writes.
  */
 export interface FrontierReport {
+  /** Only in a project that has a cap. */
+  cap?: CapReport;
   ready: ReportGroup[];
   occupied: (ReportTicket & { heldBy: number })[];
   specs: (ReportTicket & { children: number })[];
@@ -4677,6 +4684,8 @@ export function renderTakeOne(
     held?: HeldTickets | null;
     /** From `placeOf`; printed only in a project with several repositories. */
     place?: number[];
+    /** The project's cap on open pull requests, when it is what withheld every ticket. */
+    cap?: CapCount | null;
   },
 ): string {
   const { ticket, obstructed } = outcome;
@@ -4687,6 +4696,7 @@ export function renderTakeOne(
   const waiting = {
     ...(explainsEmpty && options.waitingOnOperator != null ? { waitingOnOperator: options.waitingOnOperator } : {}),
     ...(explainsEmpty && options.held != null ? { held: options.held } : {}),
+    ...(explainsEmpty && options.cap != null ? { cap: options.cap } : {}),
   };
 
   return JSON.stringify({
@@ -4724,6 +4734,57 @@ export function renderTakeOne(
     rateLimited: options.rateLimit != null,
     retryAfterSeconds: options.rateLimit?.retryAfterSeconds ?? null,
   });
+}
+
+/** One repository's open pull requests as the cap reads them. `own`: this checkout's, whose closing references are the project's tickets on GitHub. */
+async function readRepoCapPulls(slug: string, own: boolean): Promise<CapPull[]> {
+  const tracker = frontierTracker();
+  const github = tracker.kind === "github";
+  const fields = `number,isDraft,headRefName,body${github && own ? ",closingIssuesReferences" : ""}`;
+  // Above the census bound: a pull request the cut hid would open a place that is taken.
+  const prs = JSON.parse(await readGh(["pr", "list", "--repo", slug, "--state", "open", "--limit", "1000", "--json", fields])) as
+    (OpenPullRequestHead & { isDraft: boolean; closingIssuesReferences?: { number: number }[] })[];
+  // On GitHub no body names a ticket by key, so the branch and the closing references say it.
+  const linked = linkKeyedPullRequests(prs, github ? "" : tracker.ref(1).replace(/-\d+$/, ""), loopRoster());
+  return prs.map((pr, at) => ({
+    isDraft: pr.isDraft,
+    body: pr.body,
+    tickets: [...linked[at]!.closingIssuesReferences, ...(pr.closingIssuesReferences ?? [])].map((ref) => ref.number),
+  }));
+}
+
+/**
+ * The project's open pull requests against its cap (#921), or null without
+ * one, which is every project with no project file: then nothing is read.
+ */
+export async function readCap(
+  tickets: ReadonlyMap<number, Ticket>,
+  { containers }: Pick<Frontier, "containers">,
+  censusMs: number,
+  readPulls: (slug: string, own: boolean) => Promise<CapPull[]> = readRepoCapPulls,
+): Promise<CapCount | null> {
+  const membership = membershipOf(projectRoot());
+  if (membership.kind !== "member" || membership.project.maxOpenPullRequests === undefined) return null;
+  const { project, repo } = membership;
+  const pulls = await readCapPulls(project.repos.map((entry) => entry.slug), (slug) => readPulls(slug, slug === repo.slug));
+  const held = claimedTickets({
+    tickets: new Map([...tickets].map(([number, ticket]) => [number, { labels: ticket.labels, spec: containers.has(number) }])),
+    leases: readLeaseStore(leasePathFromGit()).leases,
+    labels: loopRosterEntries().filter((entry) => shepherds(entry.role)).map((entry) => wipLabelFor(entry.name)),
+    censusMs,
+    clock: { nowMs: Date.now() },
+  });
+  return countOpen(project.maxOpenPullRequests!, pulls, held, provenance());
+}
+
+/** The cap as the report has it. A picture of the backlog is worth having while a repository cannot be read. */
+async function capReport(tickets: ReadonlyMap<number, Ticket>, frontier: Frontier, censusMs: number): Promise<{ cap?: CapReport }> {
+  try {
+    const cap = await readCap(tickets, frontier, censusMs);
+    return cap === null ? {} : { cap };
+  } catch (error) {
+    return { cap: { unread: error instanceof Error ? error.message : String(error) } };
+  }
 }
 
 /** This host's claims, read from the project's git and its common directory. */
@@ -5005,6 +5066,7 @@ async function main(): Promise<void> {
     return;
   }
 
+  const censusMs = Date.now();
   let census: Census;
   try {
     census = await readProjectCensus();
@@ -5147,9 +5209,16 @@ async function main(): Promise<void> {
               claim: (n: number): Promise<void> => writeClaim(n, claimLabel, { move: false }),
             }
           : null;
-      const outcome = dryRun
-        ? await takeOneOrClosure(units, io, closure, { dryRun })
-        : await withClaimLock(await claimLockPath(), () => takeOneOrClosure(units, io, closure, { dryRun }));
+      // The cap on open pull requests (#921) withholds new tickets, and nothing
+      // else: a spec to close may still be handed over. Counted inside the claim
+      // lock, so two loops cannot both take the last place.
+      let full: CapCount | null = null;
+      const hand = async (): Promise<TakeOneOutcome> => {
+        const cap = units.length > 0 && roleDescriptor(role).frontierBucket === "ready" ? await readCap(tickets, frontier, censusMs) : null;
+        full = cap !== null && isFull(cap) ? cap : null;
+        return takeOneOrClosure(full === null ? units : [], io, closure, { dryRun });
+      };
+      const outcome = dryRun ? await hand() : await withClaimLock(await claimLockPath(), hand);
       // The start of the claim-to-hand-off clock (#578). A triager's claim is
       // routing work, not a ticket being built, so it starts no clock. The
       // recorder never throws and writes only to stderr, so stdout stays the
@@ -5175,7 +5244,7 @@ async function main(): Promise<void> {
       const held = roleDescriptor(role).frontierBucket === "ready" ? heldTickets(frontier) : null;
       const picked = census.repos === null || outcome.ticket === null ? undefined : tickets.get(outcome.ticket.number);
       const place = picked === undefined ? {} : { place: placeOf(picked, frontier.dependents, outcome.closure === true) };
-      console.log(renderTakeOne(outcome, { dryRun, loop, route, waitingOnOperator: waiting, held, ...place }));
+      console.log(renderTakeOne(outcome, { dryRun, loop, route, waitingOnOperator: waiting, held, cap: full, ...place }));
     } catch (error) {
       reportTakeOneFailure(error, { dryRun });
     }
@@ -5186,21 +5255,18 @@ async function main(): Promise<void> {
   // supervisor reads `--take-one`, and it is the same buckets `render` prints.
   if (asJson) {
     const reasons = await readStuckReasons(stuckNumbers(tickets));
-    console.log(
-      JSON.stringify(
-        frontierReport(
-          tickets,
-          frontier,
-          census,
-          reasons,
-          reportJavLabels(),
-          owner(),
-          await readOwnership(),
-          triageKeyed(),
-          readParks(),
-        ),
-      ),
+    const report = frontierReport(
+      tickets,
+      frontier,
+      census,
+      reasons,
+      reportJavLabels(),
+      owner(),
+      await readOwnership(),
+      triageKeyed(),
+      readParks(),
     );
+    console.log(JSON.stringify({ ...report, ...(await capReport(tickets, frontier, censusMs)) } satisfies FrontierReport));
     return;
   }
 
@@ -5211,6 +5277,10 @@ async function main(): Promise<void> {
       ? renderTree(tickets, frontier, buildTree(tickets, frontier, census, await readOwnership()))
       : render(tickets, frontier, dryRun ? reportJavLabels() : []),
   );
+  const { cap } = await capReport(tickets, frontier, censusMs);
+  if (cap !== undefined) {
+    console.log("unread" in cap ? yellow(`No new claims: ${cap.unread}`) : `${capText(cap)}${isFull(cap) ? yellow(" — no new claims until one closes") : ""}`);
+  }
 
   if (dryRun) {
     console.log("");

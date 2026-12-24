@@ -375,6 +375,25 @@ repository has no turn and no file. Outside the home repository the systemd unit
 of a supervisor has the repository's key at the end:
 `ralph-loop-<project>-<loop>-<key>`.
 
+**A cap on open pull requests** (`frontier/pr-cap.ts`, #921). With
+`maxOpenPullRequests` in the project file, no loop claims a new ticket while that
+many are open. It works for a project file with one repository too. Without it
+there is no cap, and nothing more is asked of GitHub.
+
+- Counted, over all the repositories: open pull requests that carry a loop's
+  stamp, waiting for a person included, and live claims that have none yet.
+- Not counted: drafts, pull requests people opened, the claim of a loop that
+  died, and a spec claimed to be closed.
+- Only new tickets are held. A loop goes on with the work it has, hand-offs and
+  spec closing go on, and so do the other roles.
+- The gate's line says `no new ticket: 6 of 6 open (5 pull requests, 1 claim
+  without one)`. `next.ts --dry-run` ends with the same count, and its JSON has
+  it as `cap`.
+- The count is made again under the claim lock, so two loops cannot both take
+  the last place. A dead loop that comes back to its ticket can go one over.
+- A repository whose pull requests cannot be read holds new claims. The gate
+  names it, asks again, and the `gate-blind` alert covers it.
+
 **When the project file cannot be read** (missing, malformed, from a newer
 harness, or not listing this checkout), nothing falls back to a project of one
 repository. Every role's gate waits, printing the reason, and asks again at its
