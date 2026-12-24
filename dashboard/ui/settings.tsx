@@ -85,7 +85,7 @@ import { Answer, Confirming, RemoveProject, saidOf, type Said } from "./agents";
 import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
 import { isRemote } from "./api";
-import { AnswerLine, CommandNotice, useCommand, useCommandAvailability } from "./command";
+import { AnswerLine, CommandNotice, useCommand, useCommandAvailability, type SendOptions } from "./command";
 import { noticeText, type CommandError, type CommandPath } from "./command-model";
 import { ConnectorsPage } from "./connectors";
 import { useFormDraft } from "./form-draft";
@@ -109,7 +109,8 @@ import {
 import { HelpTip } from "./help-tip";
 import { InAppLink } from "./in-app-link";
 import { Loading, SkeletonFields } from "./loading";
-import { gateRunUrl, worktreesCheckUrl } from "./reads";
+import { FilterChips } from "./pager";
+import { gateRunUrl, ofRepo, worktreesCheckUrl } from "./reads";
 import {
   fieldProblems,
   gateVar,
@@ -138,7 +139,7 @@ import {
 } from "./settings-form-model";
 import { promptsModel, type PromptBody } from "./prompts-model";
 import { LOCAL_ONLY } from "./remote-model";
-import { settingsModel, type SettingsField, type SettingsModel } from "./settings-model";
+import { MERGE_LABEL, settingsModel, type SettingsField, type SettingsModel } from "./settings-model";
 import {
   blockingFileOffers,
   copyConflicts,
@@ -156,9 +157,9 @@ import { cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, typ
 import { Tip } from "./tip";
 
 /** The chip that says where a section's changes go: a PR to the project's config, or this machine. */
-function ProjectScope({ project, via }: { project: string; via: "pr" | "machine" | "read" }) {
+function ProjectScope({ project, repo, via }: { project: string; repo?: string; via: "pr" | "machine" | "read" }) {
   const Icon = via === "pr" ? GitPullRequest : via === "machine" ? Monitor : FileText;
-  const text = via === "pr" ? `${project} · changes open a PR to .ralph` : via === "machine" ? `${project} · saved on this machine` : `${project} · read only`;
+  const text = via === "pr" ? `${repo ?? project} · changes open a PR to .ralph` : via === "machine" ? `${project} · saved on this machine` : `${project} · read only`;
   return (
     <span
       className={cn(
@@ -186,27 +187,74 @@ const SECTION_VIA: Record<ProjectSectionId, "pr" | "machine" | "read"> = {
 /** A proposal's answer, as the PendingBar shows it. */
 type Sent = { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError };
 
+/** A command about one of the project's other repositories; absent, the first (#928). */
+const ofCommand = (repo: string | undefined): SendOptions => (repo === undefined ? {} : { params: { repo } });
+
+type Repositories = NonNullable<ProjectSettingsView["repos"]>;
+
+/** The project's settings. Another repository's are another form: nothing typed for one may be sent to the other (#928). */
 export function ProjectSettings({ project, section }: { project: string; section: ProjectSectionId }) {
+  const [repo, setRepo] = useState<string | undefined>(undefined);
+  // Kept from the last read, so the choice stays while another repository's settings load, and when they cannot be read.
+  const [repos, setRepos] = useState<Repositories>([]);
+  return <RepositorySettings key={repo ?? ""} project={project} section={section} repo={repo} onRepo={setRepo} repos={repos} onRepos={setRepos} />;
+}
+
+/** Which repository the page shows. Held while something typed for the one on screen is not sent. */
+function RepositoryChooser({ repos, repo, held, onRepo }: { repos: Repositories; repo?: string; held: boolean; onRepo: (repo: string | undefined) => void }) {
+  if (repos.length < 2) return null;
+  return (
+    <div className="space-y-1" data-repository-chooser>
+      <FilterChips
+        label="Show the settings of"
+        value={repo ?? repos.find((each) => each.home)?.key ?? ""}
+        onChange={(key) => !held && onRepo(repos.find((each) => each.key === key)?.home === true ? undefined : key)}
+        options={repos.map(({ key }) => ({ value: key, label: key }))}
+      />
+      {held && <p className="text-xs text-muted-foreground">Propose or discard what you changed here to see another repository.</p>}
+    </div>
+  );
+}
+
+function RepositorySettings({
+  project,
+  section,
+  repo,
+  onRepo,
+  repos,
+  onRepos,
+}: {
+  project: string;
+  section: ProjectSectionId;
+  repo?: string;
+  onRepo: (repo: string | undefined) => void;
+  repos: Repositories;
+  onRepos: (repos: Repositories) => void;
+}) {
   const tf = useTimeFormat();
-  const settings = useProjectSettings(project);
+  const settings = useProjectSettings(project, repo);
   const read = settings.read;
   const view = read.state === "loading" ? null : read.data;
+  useEffect(() => {
+    if (view !== null) onRepos(view.repos ?? []);
+  }, [view, onRepos]);
   const proposing = useCommand("/api/settings/project");
+  const proposal = { ...proposing, send: (body: unknown) => proposing.send(body, ofCommand(repo)) };
   // Every config edit is one route, so its lock is the whole draft's. It is
   // relayed (9B): the remote page proposes the same PR through the machine,
   // and is read only only while the machine is not there to take it.
   const readOnly = proposing.disabled;
   // The worktrees folder never relays: locked as local-only, this is the remote page.
   const remote = useCommandAvailability("/api/settings/worktrees").why === LOCAL_ONLY;
-  const gateRun = useGateRun(project);
-  const suggestionsRead = useSettingsSuggestions(project).read;
+  const gateRun = useGateRun(project, repo);
+  const suggestionsRead = useSettingsSuggestions(project, repo).read;
   const suggestions = suggestionsRead.state === "loading" ? null : suggestionsRead.data;
   const [dismissedPrs, dismissPr] = useDismissedPrs(project);
 
   // The form draft session (#332) seeds the draft from the first read and
   // carries it onto each later one per key, so a poll landing mid-edit never
   // wipes what was typed; a landed proposal takes the sent keys back to the view.
-  const { state, session } = useFormDraft(settingsFields, read, proposing, settings.reload);
+  const { state, session } = useFormDraft(settingsFields, read, proposal, settings.reload);
   const draft = state.draft;
   const change: ChangeDraft = useCallback(
     (update) => {
@@ -254,7 +302,8 @@ export function ProjectSettings({ project, section }: { project: string; section
 
   return (
     <section className="max-w-4xl space-y-8" aria-label={`Project settings: ${page.title}`}>
-      <SettingsHeading title={page.title} blurb={page.blurb} scope={<ProjectScope project={project} via={SECTION_VIA[section]} />} />
+      <SettingsHeading title={page.title} blurb={page.blurb} scope={<ProjectScope project={project} repo={draftSection ? view?.repo : undefined} via={SECTION_VIA[section]} />} />
+      {(draftSection || section === "prompts") && !remote && <RepositoryChooser repos={repos} repo={repo} held={edit !== null || proposing.pending} onRepo={onRepo} />}
       {remote && (
         <Alert className="bg-transparent">
           <Monitor className={TONE_TEXT.info} />
@@ -313,6 +362,7 @@ export function ProjectSettings({ project, section }: { project: string; section
                 <p className="text-sm text-muted-foreground">The config has problems (see General), so there are no gates to show. Fix it on the base branch.</p>
               ) : (
                 <GatesBand
+                  repo={repo}
                   view={view}
                   draft={draft}
                   change={change}
@@ -334,6 +384,7 @@ export function ProjectSettings({ project, section }: { project: string; section
               ) : (
                 <WorktreesBand
                   project={project}
+                  repo={repo}
                   view={view}
                   model={model}
                   draft={draft}
@@ -351,7 +402,7 @@ export function ProjectSettings({ project, section }: { project: string; section
         {section === "connectors" && <ConnectorsPage />}
         {section === "prompts" && (
           <FormSection title="Prompt fragments" blurb="From the project's .ralph folder, and the prompt they render to." icon={FileText}>
-            <Prompts project={project} />
+            <Prompts project={project} repo={repo} />
           </FormSection>
         )}
         {section === "danger" &&
@@ -648,7 +699,7 @@ function ProjectBand({
 }) {
   // Repository and owner come from the config but are not edited here; the
   // checkout's own facts are the registry's, shown whatever the config's state.
-  const facts = [...(model.fields ?? []).filter((field) => field.label === "Repository" || field.label === "Owner"), ...model.location.slice(0, 2)];
+  const facts = [...(model.fields ?? []).filter((field) => field.label === "Repository" || field.label === "Owner" || field.label === MERGE_LABEL), ...model.location.slice(0, 2)];
   const nameProblems = problemsFor(problems, (field) => field.kind === "displayName");
   const branchProblems = problemsFor(problems, (field) => field.kind === "baseBranch");
   return (
@@ -721,7 +772,7 @@ function ProjectBand({
  * another tab shows) and again every couple of seconds while it is in flight.
  * Never on the remote page: the route is local-only there and answers 403.
  */
-function useGateRun(project: string) {
+function useGateRun(project: string, repo?: string) {
   const [run, setRun] = useState<GateRunView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const remote = isRemote();
@@ -729,7 +780,7 @@ function useGateRun(project: string) {
   const read = useCallback(
     async (signal: AbortSignal) => {
       try {
-        const response = await fetch(gateRunUrl(project), { signal, cache: "no-store" });
+        const response = await fetch(gateRunUrl(project) + ofRepo(repo), { signal, cache: "no-store" });
         if (!response.ok) {
           setProblem(`The last run could not be read (HTTP ${response.status})`);
           return;
@@ -743,7 +794,7 @@ function useGateRun(project: string) {
         setProblem(`The last run could not be read: ${error instanceof Error ? error.message : String(error)}`);
       }
     },
-    [project],
+    [project, repo],
   );
 
   useEffect(() => {
@@ -800,6 +851,7 @@ const readGateRun = <T extends { run: GateRunView | null }>(value: unknown): T |
 };
 
 function GatesBand({
+  repo,
   view,
   draft,
   change,
@@ -808,6 +860,7 @@ function GatesBand({
   gateRun,
   suggestions,
 }: {
+  repo?: string;
   view: ProjectSettingsView;
   draft: SettingsDraft;
   change: ChangeDraft;
@@ -832,7 +885,7 @@ function GatesBand({
 
   const start = async (body: { gate: string } | { all: true }) => {
     setRefusal(null);
-    const result = await running.send<unknown>(body);
+    const result = await running.send<unknown>(body, ofCommand(repo));
     // Refreshed whatever the answer: a refused start may be another tab's run, which must still be seen.
     const settled = settleWrite(result, readGateRun<GateRunAnswer>, refresh);
     if (settled === null) return;
@@ -846,7 +899,7 @@ function GatesBand({
 
   const stop = async () => {
     setRefusal(null);
-    const result = await stopping.send<unknown>({});
+    const result = await stopping.send<unknown>({}, ofCommand(repo));
     // Refreshed whatever the answer: a refused or cancelled stop may still have landed.
     const settled = settleWrite(result, readGateRun<GateRunStopAnswer>, refresh);
     if (settled === null) return;
@@ -1187,6 +1240,7 @@ function ListField({
 
 function WorktreesBand({
   project,
+  repo,
   view,
   model,
   draft,
@@ -1197,6 +1251,7 @@ function WorktreesBand({
   suggestions,
 }: {
   project: string;
+  repo?: string;
   view: ProjectSettingsView;
   model: SettingsModel;
   draft: SettingsDraft | null;
@@ -1208,13 +1263,19 @@ function WorktreesBand({
 }) {
   return (
     <div className="space-y-6">
-      <WorktreesFolder project={project} view={view} reload={reload} />
+      {repo === undefined ? (
+        <WorktreesFolder project={project} view={view} reload={reload} />
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          New worktrees of {repo} go in <span className="font-mono text-xs break-all text-foreground">{view.worktreesDir}</span>, inside the project's folder.
+        </p>
+      )}
       {view.config !== null && draft !== null && (
         <SetupSteps view={view} draft={draft} change={change} problems={problems} readOnly={readOnly} suggestions={suggestions} />
       )}
       <div className="space-y-2">
         <h4 className="text-xs font-medium text-muted-foreground">Worktrees on this machine</h4>
-        <CleanUpWorktrees view={view} reload={reload} />
+        <CleanUpWorktrees view={view} repo={repo} reload={reload} />
         <WorktreeTable model={model} />
       </div>
     </div>
@@ -1514,7 +1575,7 @@ function WorktreeTable({ model }: { model: SettingsModel }) {
  * server re-checks each path and skips an orphaned (locked) worktree or one a
  * loop runs in, so the outcome lists what it skipped and why.
  */
-function CleanUpWorktrees({ view, reload }: { view: ProjectSettingsView; reload: () => void }) {
+function CleanUpWorktrees({ view, repo, reload }: { view: ProjectSettingsView; repo?: string; reload: () => void }) {
   const candidates = cleanUpCandidates(view);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Said | null>(null);
@@ -1551,7 +1612,7 @@ function CleanUpWorktrees({ view, reload }: { view: ProjectSettingsView; reload:
                   setFailure(null);
                   setOutcome(null);
                   const paths = candidates.map((candidate) => candidate.path);
-                  const result = await command.send<CleanUpWorktreesResult>({ paths, confirm: true });
+                  const result = await command.send<CleanUpWorktreesResult>({ paths, confirm: true }, ofCommand(repo));
                   setBusy(false);
                   // The shared settle step (#336): the list is re-read whatever the answer.
                   const settled = settleWrite(result, readAnswer<CleanUpWorktreesResult>, reload);
@@ -1767,8 +1828,8 @@ function WorktreesFolder({ project, view, reload }: { project: string; view: Pro
 /* ------------------------------------------------------------ Prompts */
 
 /** Read-only: a fragment changes by a PR to the project, not from here. */
-function Prompts({ project }: { project: string }) {
-  const prompts = useProjectPrompts(project);
+function Prompts({ project, repo }: { project: string; repo?: string }) {
+  const prompts = useProjectPrompts(project, repo);
   const read = prompts.read;
   const [role, setRole] = useState<string | null>(null);
   const model = read.state === "loading" || read.data === null ? null : promptsModel(read.data, role);

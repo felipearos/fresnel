@@ -10,9 +10,10 @@
  *
  * Pure, so the views can be tested without a DOM or a server.
  */
-import type { DashboardLoop, FrontierTreeNode, LoopRole, Phase, PullState, PullStatusView, TicketLabelEventView, TicketTrailView } from "../contracts";
+import type { DashboardLoop, FrontierTreeNode, LoopRole, Phase, PullCap, PullState, PullStatusView, TicketLabelEventView, TicketTrailView } from "../contracts";
 import { duration } from "./backlog-model";
 import { HUMAN_WHY, type NextActor, type TicketActor, ticketActors, yours } from "./blocked-model";
+import { capHeld, capOf } from "./cap-model";
 import {
   AGENT_STATES,
   type AgentCell,
@@ -48,7 +49,7 @@ const AGENT_ORDER: Record<AgentState, number> = { blocked: 0, working: 1, waitin
 /** The supervisor's wait events, as an operator would say them. */
 const WAIT_WORD: Record<string, string> = { "pr-wait": "PR wait", "ci-wait": "CI wait", "merge-wait": "merge wait" };
 
-function doing(loop: DashboardLoop, state: AgentState): string {
+function doing(loop: DashboardLoop, state: AgentState, cap: PullCap | undefined): string {
   if (state === "working") return loop.phase ?? "working";
   if (state === "waiting") {
     const name = loop.lastEvent?.name ?? "";
@@ -56,12 +57,13 @@ function doing(loop: DashboardLoop, state: AgentState): string {
   }
   if (state === "paused") return "paused";
   if (state === "blocked") return loop.stopReason?.why ?? loop.loopStatus;
-  if (state === "idle") return loop.lastEvent?.name === "frontier-wait" ? "nothing to take" : "between tickets";
+  if (state === "idle") return capHeld(loop, cap) ?? (loop.lastEvent?.name === "frontier-wait" ? "nothing to take" : "between tickets");
   if (loop.stopReason !== null) return loop.stopReason.kind;
   return loop.supervisor === "alive" ? loop.loopStatus : "not running";
 }
 
-export function agentLine(id: string, loop: DashboardLoop, nowMs: number): AgentLine {
+/** `cap`: the project's open pull requests against its cap, which is what an idle coder may be held by (#928). */
+export function agentLine(id: string, loop: DashboardLoop, nowMs: number, cap?: PullCap): AgentLine {
   const cell = agentCell(id, loop, nowMs);
   // A live loop between tickets keeps its last issue number; only a busy one is on it.
   const busy = cell.state === "working" || cell.state === "waiting" || cell.state === "blocked";
@@ -74,7 +76,7 @@ export function agentLine(id: string, loop: DashboardLoop, nowMs: number): Agent
     title,
     issueUrl: issue === null ? null : issueHref(loop.repoUrl, issue),
     phase: cell.state === "working" ? loop.phase : null,
-    doing: doing(loop, cell.state),
+    doing: doing(loop, cell.state, cap),
     lastAt: loop.lastEvent?.at ?? loop.heartbeat,
   };
 }
@@ -112,7 +114,7 @@ const zero = <K extends string>(keys: readonly K[]): Record<K, number> =>
 
 export function projectSummary(read: ProjectRead, nowMs: number): ProjectSummary {
   const { id, dashboard, outcome } = read;
-  const agents = (dashboard?.loops ?? []).map((loop) => agentLine(id, loop, nowMs)).sort(byAgentOrder);
+  const agents = (dashboard?.loops ?? []).map((loop) => agentLine(id, loop, nowMs, capOf(read.frontier))).sort(byAgentOrder);
   const states = zero(AGENT_STATES);
   for (const agent of agents) states[agent.state] += 1;
   const tickets = zero(CELL_STATES);
@@ -274,10 +276,10 @@ export function attention(reads: readonly ProjectRead[], nowMs: number): Record<
     idle: "idle",
     down: "down",
   };
-  for (const { id, dashboard } of reads) {
+  for (const { id, dashboard, frontier } of reads) {
     if (dashboard === null) continue;
     for (const loop of dashboard.loops) {
-      const agent = agentLine(id, loop, nowMs);
+      const agent = agentLine(id, loop, nowMs, capOf(frontier));
       groups[GROUP_OF[agent.state]].push({
         key: agent.key,
         project: id,
@@ -669,7 +671,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
 
     const bench = dashboard.loops
       .filter((loop) => !onTicket.has(loop.loop))
-      .map((loop) => agentLine(id, loop, nowMs))
+      .map((loop) => agentLine(id, loop, nowMs, capOf(frontier)))
       .sort(byAgentOrder);
     rows.push({ id, columns, bench });
   }

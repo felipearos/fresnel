@@ -35,6 +35,11 @@
  * and `POST /api/projects/remove` are registry decisions in
  * `agents-roster-group.ts`.
  *
+ * In a project of several repositories (#928) the rows about one config or one
+ * clone take `?repo=<key>`: the overview, the prompts, a settings proposal, the
+ * gate runs, the suggestions and the cleanup. Without it they are the home
+ * repository's. The worktrees folder and the tracker are the project's.
+ *
  * Each handler validates, calls `agents.ts` and answers its typed result;
  * whether an action went ahead or was refused is agent dispatch's answer, a
  * 200 whose `outcome` says so. A client error (`ControlRouteError`) is a
@@ -45,6 +50,7 @@
  * rows without a gate runner or the worktrees folder rows without a registry.
  */
 import type { SetWorktreesResult } from "./contracts";
+import { hasCrew, repositoryDeps } from "./crew";
 import { ControlRouteError, invalid, optionalText, parseConnectorEdit, parseProjectEdit, readBody } from "./command-requests";
 import { proposeConnector, proposeProject, reviewerPanel, type AgentsDeps, type ProjectRegistryWrite } from "./agents";
 import { forgetSettingsPrs, projectSettings } from "./settings";
@@ -99,6 +105,17 @@ type SettingsRowId =
 
 type SettingsRows = Pick<RouteWorld<SettingsRouteContext>, SettingsRowId>;
 
+/** What a request is about: the project's home repository, or the one `?repo=` names, with its main checkout. */
+function targetOf(settings: SettingsGroupDeps, search: URLSearchParams): { deps: AgentsDeps; checkout: string; key: string | null } {
+  const deps = settings.agents();
+  const key = search.get("repo");
+  const home = hasCrew(deps) ? deps.crew.repos.find((repo) => repo.home)?.key : undefined;
+  if (key === null || key === home) return { deps, checkout: settings.registered?.path ?? deps.agents.root, key: home ?? null };
+  const repository = hasCrew(deps) ? repositoryDeps(deps, key) : null;
+  if (repository === null) throw new ControlRouteError(404, "UnknownRepository", `this project has no repository '${key}'`);
+  return { deps: repository, checkout: repository.agents.root, key };
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -148,16 +165,11 @@ function gateRows(settings: SettingsGroupDeps, runner: GateRunner | undefined): 
     };
   }
   // The main checkout is both where the gate runs and the runner's key,
-  // so projects sharing one runner never refuse each other.
-  const checkoutOf = (deps: AgentsDeps): string => settings.registered?.path ?? deps.agents.root;
+  // so projects, and repositories, sharing one runner never refuse each other.
   return {
-    "GET /api/settings/gates/run": refusing(async () => {
-      const deps = settings.agents();
-      return { body: { run: runner.current(checkoutOf(deps)) } };
-    }),
-    "POST /api/settings/gates/run": refusing(async ({ context }) => {
-      const deps = settings.agents();
-      const checkout = checkoutOf(deps);
+    "GET /api/settings/gates/run": refusing(async ({ search }) => ({ body: { run: runner.current(targetOf(settings, search).checkout) } })),
+    "POST /api/settings/gates/run": refusing(async ({ context, search }) => {
+      const { deps, checkout } = targetOf(settings, search);
       const raw = await readBody(context.request);
       if (!isObject(raw)) throw invalid("the body must be a JSON object with 'gate', or with \"all\": true");
       const all = raw.all === true;
@@ -191,11 +203,8 @@ function gateRows(settings: SettingsGroupDeps, runner: GateRunner | undefined): 
       if (!started.started) throw new ControlRouteError(409, "GateRunInFlight", started.reason);
       return { body: { run: started.view } };
     }),
-    "POST /api/settings/gates/stop": refusing(async () => {
-      const deps = settings.agents();
-      // Answered once the run has settled, so `stopped` says what ended it.
-      return { body: await runner.stop(checkoutOf(deps)) };
-    }),
+    // Answered once the run has settled, so `stopped` says what ended it.
+    "POST /api/settings/gates/stop": refusing(async ({ search }) => ({ body: await runner.stop(targetOf(settings, search).checkout) })),
   };
 }
 
@@ -278,30 +287,32 @@ export function settingsGroup(settings: SettingsGroupDeps | undefined): Settings
     };
   }
   return {
-    "POST /api/settings/project": refusing(async ({ context }) => {
-      const deps = settings.agents();
+    "POST /api/settings/project": refusing(async ({ context, search }) => {
+      const { deps } = targetOf(settings, search);
       const result = await proposeProject(deps, parseProjectEdit(await readBody(context.request)));
       // The strip lists settings PRs from a minute-long cache; the PR this
       // opened must show on the read that follows, not a minute later.
       if (result.outcome === "proposed" || result.outcome === "reused") forgetSettingsPrs();
       return { body: result };
     }),
-    "GET /api/settings": refusing(async () => {
-      const deps = settings.agents();
+    "GET /api/settings": refusing(async ({ search }) => {
+      const { deps, checkout, key } = targetOf(settings, search);
       const registered = settings.registered ?? { id: settings.project ?? deps.agents.project, path: deps.agents.root, addedAt: null };
-      return { body: await projectSettings(deps, registered) };
+      const view = await projectSettings(deps, { ...registered, path: checkout });
+      const project = settings.agents();
+      if (key === null || !hasCrew(project)) return { body: view };
+      return { body: { ...view, repo: key, repos: project.crew.repos.map(({ key, home }) => ({ key, home })) } };
     }),
-    "GET /api/settings/prompts": refusing(async () => ({ body: await projectPrompts(settings.agents()) })),
+    "GET /api/settings/prompts": refusing(async ({ search }) => ({ body: await projectPrompts(targetOf(settings, search).deps) })),
     "GET /api/reviewer": refusing(async () => ({ body: await reviewerPanel(settings.agents()) })),
     ...gateRows(settings, settings.gates),
-    "GET /api/settings/suggestions": refusing(async () => {
-      const deps = settings.agents();
-      const checkout = settings.registered?.path ?? deps.agents.root;
+    "GET /api/settings/suggestions": refusing(async ({ search }) => {
+      const { deps, checkout } = targetOf(settings, search);
       return { body: await projectSuggestions(deps, checkout) };
     }),
     ...worktreesFolderRows(settings, settings.registry),
-    "POST /api/settings/worktrees/cleanup": refusing(async ({ context }) => {
-      const deps = settings.agents();
+    "POST /api/settings/worktrees/cleanup": refusing(async ({ context, search }) => {
+      const { deps } = targetOf(settings, search);
       const raw = await readBody(context.request);
       if (!isObject(raw)) throw invalid("the body must be a JSON object with 'paths' and 'confirm'");
       confirmed(raw, "cleaning up worktrees removes git's registration of each stale worktree listed");

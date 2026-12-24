@@ -636,12 +636,12 @@ export function useRulesOnlyRefresh(kind: "sentinel" | "verifier" | "reviewer"):
 }
 export const useJav = (): OneShot<JavView> => useOneShot(javRead(shellProject()));
 /** Scoped to the project the Settings page is open on, which the page is handed. */
-export const useProjectSettings = (project: string): OneShot<ProjectSettingsView> => useOneShot(settingsRead(project));
+export const useProjectSettings = (project: string, repo?: string): OneShot<ProjectSettingsView> => useOneShot(settingsRead(project, repo));
 /** The Prompts section's read, scoped like the overview's to the page's project. */
-export const useProjectPrompts = (project: string): OneShot<ProjectPromptsView> => useOneShot(promptsRead(project));
+export const useProjectPrompts = (project: string, repo?: string): OneShot<ProjectPromptsView> => useOneShot(promptsRead(project, repo));
 /** What Settings offers to add; local-only, so the remote page never asks. */
-export const useSettingsSuggestions = (project: string): OneShot<SettingsSuggestionsView> =>
-  useOneShot(isRemote() ? null : settingsSuggestionsRead(project));
+export const useSettingsSuggestions = (project: string, repo?: string): OneShot<SettingsSuggestionsView> =>
+  useOneShot(isRemote() ? null : settingsSuggestionsRead(project, repo));
 export const useAgentGuide = (): OneShot<GuideView> => useOneShot(agentGuideRead(shellProject()));
 /** The defaults come from the checkout the PR is opened from; the remote page has neither. */
 export const useSetupDefaults = (repo?: string): OneShot<SetupDefaultsView> =>

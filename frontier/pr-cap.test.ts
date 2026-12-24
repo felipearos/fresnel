@@ -184,6 +184,10 @@ describe("a claim in a project with a cap", () => {
     const report = await p.run(p.repos.web, "rafa", ["--dry-run", "--json"]);
     expect(JSON.parse(report.out).cap, report.err).toEqual({ max: 2, open: 2, pulls: 2, claims: 0 });
     expect((await p.run(p.repos.web, "rafa", ["--dry-run"])).out).toContain("2 of 2 open (2 pull requests)");
+    // The dashboard draws the report's count, so it is the gate's own, from either repository (#928).
+    const [picked, drawn] = await Promise.all([p.run(p.repos.web, "rafa", ["--take-one", "--dry-run"]), p.run(p.repos.api, "ralph", ["--dry-run", "--json"])]);
+    expect(JSON.parse(picked.out).cap, picked.err).toEqual(JSON.parse(report.out).cap);
+    expect(JSON.parse(drawn.out).cap, drawn.err).toEqual(JSON.parse(report.out).cap);
   });
 
   it("goes to one of two loops that race for the last place", async () => {

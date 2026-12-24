@@ -374,6 +374,8 @@ export function projectSaveNotice(result: ProposeProjectResult): ProjectSaveNoti
       return { tone: "bad", text: `Not proposed: ${result.why}` };
     case "pr-failed":
       return { tone: "warn", text: `The settings branch may be pushed, but the PR was not opened: ${result.why}` };
+    case "saved":
+      return { tone: "good", text: "Saved." };
   }
 }
 

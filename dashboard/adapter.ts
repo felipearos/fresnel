@@ -113,6 +113,7 @@ import {
   TREE_STATES,
   HUMAN_REASONS,
   type HumanReason,
+  type PullCap,
   type TreeState,
   type RuntimeSnapshot,
   type Stage,
@@ -911,6 +912,7 @@ export function narrowFrontier(value: unknown): FrontierView {
   const numbers = (path: string, entries: unknown): number[] =>
     list(path, entries).map((n, at) => integer(contract, `${path}[${at}]`, n));
   return {
+    ...pullCapOf(raw.cap),
     ready: list("$.ready", raw.ready).map((entry, index) => {
       const path = `$.ready[${index}]`;
       const group = asRecord(contract, path, entry);
@@ -1146,6 +1148,15 @@ function parkReasonOf(contract: string, path: string, value: unknown): ParkReaso
     expired: boolean(contract, `${path}.expired`, raw.expired),
     escalatedAt: nullableString(contract, `${path}.escalatedAt`, raw.escalatedAt),
   };
+}
+
+/** Off-shape, it is left out: a count nobody can read must not take the backlog with it. */
+function pullCapOf(value: unknown): { cap?: PullCap } {
+  if (!isRecord(value)) return {};
+  if (typeof value.unread === "string") return { cap: { unread: value.unread } };
+  const { max, open, pulls, claims } = value;
+  const counts = [max, open, pulls, claims].every((each) => typeof each === "number" && Number.isInteger(each) && each >= 0);
+  return counts ? { cap: { max, open, pulls, claims } as PullCap } : {};
 }
 
 function humanReasonOf(contract: string, path: string, value: unknown): HumanReason {

@@ -399,6 +399,22 @@ export function draftOf(automation: AutomationView): AutomationDraft {
   };
 }
 
+/**
+ * What the repository picker of a prompt offers, or null where there is nothing
+ * to pick: a project of one repository, and one not read yet unless the prompt
+ * already names a repository, which is then never hidden (#928).
+ */
+export function repositoryChoices(
+  repos: readonly { key: string | null; home: boolean }[] | null,
+  chosen: string | null,
+): { keys: string[]; home: string | null; value: string } | null {
+  const home = repos?.find((repo) => repo.home)?.key ?? null;
+  const keys = (repos ?? []).flatMap(({ key }) => (key === null ? [] : [key]));
+  if (chosen !== null && !keys.includes(chosen)) keys.push(chosen);
+  const value = chosen ?? home;
+  return value === null || (keys.length < 2 && chosen === null) ? null : { keys, home, value };
+}
+
 /** The draft as the route takes it, or what is wrong with it, one sentence each. */
 export function specOf(draft: AutomationDraft): { ok: true; spec: AutomationSpecView } | { ok: false; problems: string[] } {
   const problems: string[] = [];

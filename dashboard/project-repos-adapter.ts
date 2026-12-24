@@ -19,6 +19,8 @@ export const PROJECTS_SCRIPT = "projects/projects.ts";
 /** Every verb the page runs; the read-only suite pins the list. Each is followed by its values, its options and `--json`. */
 export const PROJECT_REPOS_SURFACE = {
   rename: { script: PROJECTS_SCRIPT, args: ["rename"] },
+  cap: { script: PROJECTS_SCRIPT, args: ["cap"] },
+  tracker: { script: PROJECTS_SCRIPT, args: ["tracker"] },
   add: { script: PROJECTS_SCRIPT, args: ["add"] },
   remove: { script: PROJECTS_SCRIPT, args: ["remove"] },
   route: { script: PROJECTS_SCRIPT, args: ["route"] },
@@ -36,6 +38,8 @@ export interface ProjectReposAdapter {
   run(request: ProjectReposRequest): Promise<ProjectReposAnswer>;
   /** Put an agent on the project's roster, or take it off (#927). Not a request of the page's: `crew.ts` asks. */
   loop(edit: { add: string; role: LoopRole } | { remove: string }, dryRun: boolean): Promise<ProjectReposAnswer>;
+  /** Set the tracker its repositories share, by its block; null is GitHub issues (#928). */
+  tracker(block: Record<string, unknown> | null): Promise<ProjectReposAnswer>;
 }
 
 export interface ProjectReposAdapterConfig {
@@ -55,6 +59,8 @@ export function projectReposArgs(request: ProjectReposRequest): string[] {
   switch (request.action) {
     case "rename":
       return [...PROJECT_REPOS_SURFACE.rename.args, "--json", ...dryRun, "--", request.name];
+    case "cap":
+      return [...PROJECT_REPOS_SURFACE.cap.args, "--json", ...dryRun, "--", request.max === null ? "none" : String(request.max)];
     case "add": {
       const { path, key, label, homeKey, homeLabel } = request;
       return [...PROJECT_REPOS_SURFACE.add.args, "--json", ...dryRun, ...option("key", key), ...option("label", label), ...option("home-key", homeKey), ...option("home-label", homeLabel), "--", path];
@@ -105,6 +111,7 @@ export function createProjectReposAdapter(config: ProjectReposAdapterConfig): Pr
   };
   return {
     run: (request) => call(request.action, projectReposArgs(request)),
+    tracker: (block) => call("tracker", [...PROJECT_REPOS_SURFACE.tracker.args, "--json", "--", block === null ? "github" : JSON.stringify(block)]),
     loop: (edit, dryRun) => {
       const flags = ["--json", ...(dryRun ? ["--dry-run"] : [])];
       return "add" in edit
