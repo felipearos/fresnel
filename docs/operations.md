@@ -5244,8 +5244,11 @@ carries it is offered before every other READY NOW ticket, and within a
 staffing group it is picked over a sibling that frees more work. It reorders
 and nothing more: a claimed, stuck, blocked, spec or `--exclude`-fenced ticket
 stays unofferable, and an urgent ticket whose staffing group already has one in
-flight waits like any other. Jav difficulty routing filters after the ordering
-but **exempts** a `priority:urgent` or `ci-health` ticket that carries no
+flight waits like any other. A `--exclude`-fenced ticket (the plan's Out of
+scope list) that is not in flight does not hold its staffing group either: the
+group offers its next sibling, and the claim is refused with `staffing group
+held by #n` if another loop or a person took one of the group since. Jav
+difficulty routing filters after the ordering but **exempts** a `priority:urgent` or `ci-health` ticket that carries no
 difficulty label at all (felipearos/ralph#233), so such a ticket is still
 offered — the lane would otherwise be the one thing routing hid, which is the
 opposite of its purpose. See
