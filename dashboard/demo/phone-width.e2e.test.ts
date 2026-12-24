@@ -2856,7 +2856,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await namesIn(needs)).toEqual(NEEDS);
         const question = needs.getByText("this removes a public endpoint two partners still call; ship it now or wait for the deprecation window?");
         const { y, height } = await boxOf(question);
-        expect(y + height).toBeLessThan(500);
+        expect(y + (await page.evaluate(() => window.scrollY)) + height).toBeLessThan(500);
         expect(await rowOf(page, "gus").innerText()).toMatch(/^gus\s+Decision \d+[mh]\s/);
         expect(await rowOf(page, "ivy").innerText()).toMatch(/Failed \d+m\s+retrying, attempt 2 of 5$/);
 
@@ -2892,6 +2892,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it("opens an agent from any part of its row, and its sheet cuts nothing for any state", async () => {
       await onEachScreen(AGENTS, async (page, width) => {
         for (const [loop, x] of [["gus", 4], ["jax", width - 4]] as const) {
+          // The second screen can come back scrolled to where the first was left.
+          await rowOf(page, loop).evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }));
           const row = await boxOf(rowOf(page, loop));
           await page.touchscreen.tap(x, row.y + row.height / 2);
           await sheetOf(page).getByRole("heading", { name: loop, exact: true }).waitFor();

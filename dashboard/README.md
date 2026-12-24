@@ -4548,3 +4548,22 @@ sheet has every loop that needs the label, by role, and one action: "Copy
 command" for a missing label, "Open on GitHub" for any other. It closes when a
 read no longer has its label. The lists and the words are in
 `ui/labels-model.ts`; from `md` up the page keeps its two cards.
+
+### The Agents page on a phone
+
+`ui/agents-phone.tsx` draws the page under 768 px (#996); wider, it is the cards
+of `ui/app.tsx`. `ui/agent-rows-model.ts` gives each agent its group, its place
+and its two lines, from the overview, its control view and the cap:
+
+- *Needs you*: held for a decision, failed, failed and retrying, orphaned,
+  interrupted, blocked, stale, unknown, paused, in that order and the oldest
+  first. Twelve show before "Show all N".
+- *Running*: the others with a live supervisor, coders first. Six show.
+- *Not running*: completed, idle, and those with no checkout, in a closed fold.
+
+A counter of the strip goes to the first agent it counts, or to the page that
+lists its tickets. A tap on a row opens a sheet with every fact of the card,
+uncut (`ui/loop-parts.tsx` holds the parts both draw); a long press opens the
+card's menu. `Controls` draws the two halves of what sits on a card apart, with
+`part="menu"` on the row and `part="hold"` in the sheet. The rows wait for the
+control views for four seconds at most, so a read that hangs hides nobody.
