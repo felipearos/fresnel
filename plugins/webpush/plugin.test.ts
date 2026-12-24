@@ -15,11 +15,12 @@ import { ALERT_KINDS } from "../../push/kinds";
 import { runPush } from "../../push/push";
 import { SEND_BUDGET_MS } from "../../push/send";
 import { pushDir, recordResult } from "../../push/store";
+import { ALERT_PULLS } from "../../test-support/alert-pulls";
 import { type Browser, browser, fetchPreload, pushService } from "../../test-support/push-service";
 import { scratchDir } from "../../test-support/test-scratch";
 import { subprocessSuite } from "../../test-support/test-timeouts";
 import { readHealth, setHostPlugin } from "../plugins";
-import { budgetLeft, notify, plainLine, statusLine } from "./plugin";
+import { budgetLeft, notify, plainLine, pullRequest, statusLine } from "./plugin";
 
 subprocessSuite("bun loop/push-notification.ts, which runs the plugin");
 
@@ -326,6 +327,13 @@ describe("notify", () => {
 
   it("takes Bun's start off the send's budget, down to a floor", () => {
     expect([0, 1_234, 60_000].map(budgetLeft)).toEqual([SEND_BUDGET_MS, SEND_BUDGET_MS - 1_300, 1_000]);
+  });
+});
+
+describe("the pull request an alert is about", () => {
+  // The dashboard's copy of the rule runs the same cases (`dashboard/ui/feed-model.test.ts`).
+  it.each(ALERT_PULLS)("$what: $pull", ({ subject, body, pull }) => {
+    expect(pullRequest(subject, body)).toBe(pull);
   });
 });
 

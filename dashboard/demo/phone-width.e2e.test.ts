@@ -1623,7 +1623,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
   describe("Notifications and Backlog (#865)", () => {
     /** Runs `check` on `path` of the showcase, drawn on `screen`, with touch. */
-    async function onPhone(path: string, screen: (typeof SCREENS)[number], check: (page: Page) => Promise<void>): Promise<void> {
+    async function onPhone(path: string, screen: { width: number; height: number }, check: (page: Page) => Promise<void>): Promise<void> {
       const context = await phone();
       try {
         const page = await context.newPage();
@@ -1647,25 +1647,246 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     /** How many alerts the Unread chip counts. */
     const unreadOn = (page: Page): Promise<number> => numberIn(page.getByRole("button", { name: /^Unread/ }));
 
-    it("give a long alert at most three lines, and a screen at least three alerts", async () => {
-      await onPhone("/notifications", SCREENS[0], async (page) => {
-        const { lines, whole } = await page.evaluate(() => {
-          const rows = [...document.querySelectorAll("li:has([data-alert-subject])")];
-          const whole = rows.filter((row) => row.getBoundingClientRect().bottom <= window.innerHeight).length;
-          const subject = document.querySelector("[data-alert-subject]")!;
-          subject.textContent = "The nightly import has failed three times on the same record".padEnd(60, ".");
-          const range = document.createRange();
-          range.selectNodeContents(subject);
-          return { lines: new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size, whole };
+    const alertRows = (page: Page): Locator => page.locator('[data-slot="record-row"]');
+    const alertSheet = (page: Page): Locator => page.locator("[data-detail-sheet]");
+    const scrollOf = (page: Page): Promise<number> => page.evaluate(() => window.scrollY);
+    /** The second line of a row, under its title. */
+    const factsOf = (row: Locator): Promise<string> =>
+      row.evaluate((element) => element.querySelector(".line-clamp-2")!.parentElement!.nextElementSibling!.textContent!.replace(/\s+/g, " ").trim());
+
+    /** What the open sheet lists, value by label. */
+    const fieldsOf = (page: Page): Promise<Record<string, string>> =>
+      alertSheet(page)
+        .locator("dl > div")
+        .evaluateAll((fields) => Object.fromEntries(fields.map((field) => [field.querySelector("dt")!.textContent!, (field.querySelector("dd") as HTMLElement).innerText])));
+
+    /** Waits until the sheet of the alert named `subject` is open and stands still. */
+    async function sheetOpen(page: Page, subject: string): Promise<void> {
+      await alertSheet(page).getByRole("heading", { name: subject, exact: true }).waitFor();
+      await still(page);
+    }
+
+    /** Taps the row in the middle of the screen, clear of the bars; returns its subject and where the page was scrolled to. */
+    async function openAlert(page: Page, row: Locator): Promise<{ subject: string; at: number }> {
+      const subject = await row.locator(".line-clamp-2").innerText();
+      await row.evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }));
+      const at = await scrollOf(page);
+      await row.tap();
+      await sheetOpen(page, subject);
+      return { subject, at };
+    }
+
+    /** Back closes the sheet, and the list is where it was. */
+    async function backToList(page: Page, at: number): Promise<void> {
+      await page.goBack();
+      await alertSheet(page).waitFor({ state: "detached" });
+      await expect.poll(() => scrollOf(page), { timeout: RENDER_TIMEOUT_MS }).toBe(at);
+    }
+
+    /** Types into the list's search box by touch, and waits until `count` rows are left. */
+    async function search(page: Page, text: string, count: number): Promise<void> {
+      await page.getByRole("searchbox", { name: "Search alerts" }).tap();
+      await page.keyboard.type(text);
+      await expect.poll(() => alertRows(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(count);
+    }
+
+    const RED = "CI is red on PR #7102";
+    const UNSENT = "ivy stopped: the API kept answering 529";
+
+    it.each(SCREENS)("give an alert two short lines at $width px, and a screen at least three alerts", async (screen) => {
+      await onPhone("/notifications", screen, async (page) => {
+        const rows = await alertRows(page).evaluateAll((all) =>
+          all.map((row) => {
+            const lines = (element: Element) => Math.round(element.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(element).lineHeight));
+            const title = row.querySelector(".line-clamp-2")!;
+            const { height, bottom } = row.getBoundingClientRect();
+            return { subject: title.textContent, height, bottom, title: lines(title), facts: lines(title.parentElement!.nextElementSibling!) };
+          }),
+        );
+        const short = rows.filter(({ title }) => title === 1);
+        expect(short.length).toBeGreaterThan(0);
+        expect(short.filter(({ height }) => height > 68)).toEqual([]);
+        expect(rows.filter(({ facts }) => facts !== 1)).toEqual([]);
+        expect(rows.filter(({ bottom }) => bottom <= screen.height).length).toBeGreaterThanOrEqual(3);
+
+        // The loop's name is the one that gives: a failed delivery must not be what is cut.
+        await search(page, "529", 1);
+        const seen = await alertRows(page).evaluate((row) => {
+          row.scrollIntoView({ block: "center", behavior: "instant" });
+          const texts = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+          let name = texts.nextNode();
+          while (name !== null && name.nodeValue !== "ivy") name = texts.nextNode();
+          name!.nodeValue = "a-loop-with-a-very-long-name-".repeat(4);
+          const failed = [...row.querySelectorAll("span")].find((span) => span.childElementCount === 0 && span.textContent === "not delivered")!;
+          const { left, right, top, height } = failed.getBoundingClientRect();
+          // Asked of the screen, which knows what an ancestor cuts off.
+          const shown = [left + 1, (left + right) / 2, right - 1].map((x) => document.elementFromPoint(x, top + height / 2) === failed);
+          const facts = row.querySelector(".line-clamp-2")!.parentElement!.nextElementSibling!;
+          return { shown, inside: right <= row.getBoundingClientRect().right, oneLine: facts.getBoundingClientRect().height <= 21, cut: name!.parentElement!.scrollWidth > name!.parentElement!.clientWidth };
         });
-        expect(lines).toBeLessThanOrEqual(3);
-        expect(whole).toBeGreaterThanOrEqual(3);
+        expect(seen).toEqual({ shown: [true, true, true], inside: true, oneLine: true, cut: true });
+      });
+    });
+
+    it.each(SCREENS)("open an alert from either edge of its row at $width px", async (screen) => {
+      await onPhone("/notifications", screen, async (page) => {
+        for (const [index, edge] of (["left", "right"] as const).entries()) {
+          const row = alertRows(page).nth(index);
+          const subject = await row.locator(".line-clamp-2").innerText();
+          const box = await boxOf(row);
+          // The card's edges, not the row's: a row narrower than its card would leave a strip that does nothing.
+          const card = await boxOf(page.locator('[data-slot="card"]', { has: row }));
+          await page.touchscreen.tap(edge === "left" ? card.x + 4 : card.x + card.width - 4, box.y + box.height / 2);
+          await sheetOpen(page, subject);
+          await page.goBack();
+          await alertSheet(page).waitFor({ state: "detached" });
+        }
+      });
+    });
+
+    it.each(SCREENS)("say everything about an alert in its sheet, and why it was not delivered, at $width px", async (screen) => {
+      await onPhone("/notifications", screen, async (page) => {
+        // Words of the body, which the row does not show.
+        await search(page, "refused as overloaded", 1);
+        expect(await factsOf(alertRows(page))).toMatch(/^ivy · #4108 · \d+[mh] · not delivered$/);
+        await openAlert(page, alertRows(page));
+        await alertSheet(page).getByRole("heading", { name: UNSENT, exact: true }).waitFor();
+        const { Raised: raised, "Sent to": sentTo, ...fields } = await fieldsOf(page);
+        expect(fields).toEqual({ Loop: "ivy", Kind: "backoff-exhausted", Priority: "high", Ticket: "#4108", Iteration: "6" });
+        expect(raised).toMatch(/\d.*, \d+[mh] ago$/);
+        expect(sentTo).toMatch(/^slack: /);
+        expect(sentTo).toMatch(/^ticket comment: .* — GitHub answered 502$/m);
+        const body = alertSheet(page).getByText("three attempts in a row were refused as overloaded; the loop stopped rather than burn the ticket's budget.", { exact: true });
+        expect(await body.evaluate((text) => text.scrollHeight <= text.clientHeight && text.scrollWidth <= text.clientWidth)).toBe(true);
+      });
+    });
+
+    it.each(SCREENS)("open an alert's pull request and ticket over its sheet at $width px, and Back returns step by step", async (screen) => {
+      await onPhone("/notifications", screen, async (page) => {
+        const { at } = await openAlert(page, alertRows(page).filter({ hasText: RED }));
+        expect(at).toBeGreaterThan(0);
+        const actions = alertSheet(page).locator("[data-sheet-foot] :is(a, button)");
+        expect(await actions.allInnerTexts()).toEqual(["Open PR #7102", "Open #4102", "Open bo"]);
+        for (const action of await actions.all()) expect((await boxOf(action)).height).toBeGreaterThanOrEqual(44);
+
+        const panel = page.locator("[data-panel-sheet]");
+        for (const [name, query] of [["Open PR #7102", "?pull=7102"], ["Open #4102", "?ticket=4102"]] as const) {
+          await alertSheet(page).getByRole("link", { name, exact: true }).tap();
+          await panel.waitFor();
+          expect(new URL(page.url()).search).toBe(query);
+          await page.goBack();
+          await panel.waitFor({ state: "detached" });
+          expect(new URL(page.url()).search).toBe("");
+          await sheetOpen(page, RED);
+        }
+        await backToList(page, at);
+        expect(new URL(page.url()).pathname).toBe(ofProject("/notifications"));
+      });
+    });
+
+    it("return from an alert's loop to the list as it was left, and start a fresh visit unfiltered", async () => {
+      await onPhone("/notifications", SCREENS[0], async (page) => {
+        const pager = page.getByRole("navigation", { name: "alerts pages" });
+        const clear = page.getByRole("button", { name: "Clear filters" });
+        /** Opens the row's loop from its sheet, and gives the way back. */
+        const visitLoop = async (row: Locator): Promise<() => Promise<void>> => {
+          const { subject, at } = await openAlert(page, row);
+          const { Loop: loop } = await fieldsOf(page);
+          await alertSheet(page).getByRole("button", { name: `Open ${loop}`, exact: true }).tap();
+          await expect.poll(() => new URL(page.url()).pathname, { timeout: RENDER_TIMEOUT_MS }).toBe(ofProject(`/loops/${loop}`));
+          await alertSheet(page).waitFor({ state: "detached" });
+          return async () => {
+            await page.goBack();
+            await sheetOpen(page, subject);
+            await backToList(page, at);
+          };
+        };
+
+        await pager.getByRole("button", { name: "Next page" }).tap();
+        await pager.getByText(/^2 \/ /).waitFor();
+        // The rows follow the pager once their page is read.
+        await alertRows(page).filter({ hasText: RED }).waitFor({ state: "detached" });
+        const second = await alertRows(page).locator(".line-clamp-2").allInnerTexts();
+        await (await visitLoop(alertRows(page).nth(8)))();
+        await pager.getByText(/^2 \/ /).waitFor();
+        expect(await alertRows(page).locator(".line-clamp-2").allInnerTexts()).toEqual(second);
+
+        await page.getByRole("combobox", { name: "Kind" }).tap();
+        await page.getByRole("option", { name: /^gate-failure/ }).tap();
+        await clear.waitFor();
+        await alertRows(page).filter({ hasText: RED }).waitFor();
+        const narrowed = await alertRows(page).locator(".line-clamp-2").allInnerTexts();
+        await (await visitLoop(alertRows(page).filter({ hasText: RED })))();
+        await clear.waitFor();
+        expect(await page.getByRole("combobox", { name: "Kind" }).innerText()).toContain("gate-failure");
+        await expect.poll(() => alertRows(page).locator(".line-clamp-2").allInnerTexts(), { timeout: RENDER_TIMEOUT_MS }).toEqual(narrowed);
+
+        // By a link of the loop's page, in the same document: what was kept for Back is still there.
+        await visitLoop(alertRows(page).filter({ hasText: RED }));
+        await unfoldAlerts(page);
+        await page.getByText("Every loop's notifications").tap();
+        await expect.poll(() => new URL(page.url()).pathname, { timeout: RENDER_TIMEOUT_MS }).toBe(ofProject("/notifications"));
+        await pager.getByText(/^1 \/ /).waitFor();
+        expect(await clear.count()).toBe(0);
+        expect(await alertSheet(page).count()).toBe(0);
+      });
+    });
+
+    /** Opens the Notifications row of a loop's page. */
+    async function unfoldAlerts(page: Page): Promise<void> {
+      const fold = page.locator('[data-slot="collapsible-trigger"]').filter({ has: page.getByText("Notifications", { exact: true }) });
+      await fold.waitFor();
+      if ((await fold.getAttribute("data-state")) === "closed") await fold.tap();
+      await alertRows(page).first().waitFor();
+    }
+
+    it("keep an alert's sheet open when a refresh takes its row off the list", async () => {
+      await onPhone("/notifications", SCREENS[0], async (page) => {
+        const row = alertRows(page).filter({ hasText: RED });
+        const unread = page.getByRole("button", { name: /^Unread/ });
+        await unread.tap();
+        await expect.poll(() => unread.getAttribute("aria-pressed"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+        await openAlert(page, row);
+
+        // Read on another device: only the list's own refresh can tell this page.
+        await page.evaluate(async ({ project, subject }) => {
+          const feed = (await (await fetch(`/api/p/${project}/notifications?offset=0&limit=15`)).json()) as { recent: { loop: string; subject: string; at: string }[] };
+          const { loop, at } = feed.recent.find((alert) => alert.subject === subject)!;
+          const answer = await fetch(`/api/p/${project}/notifications/read`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ loop, through: at }) });
+          if (!answer.ok) throw new Error(`the mark was refused: ${answer.status}`);
+        }, { project: SHOWCASE_ID, subject: RED });
+        await row.waitFor({ state: "detached" });
+
+        expect(await alertSheet(page).getByRole("heading", { name: RED, exact: true }).count()).toBe(1);
+        expect((await fieldsOf(page)).Loop).toBe("bo");
+        // The alert itself is not gone, so its sheet does not say so and its actions still work.
+        expect(await alertSheet(page).getByText("no longer in the list").count()).toBe(0);
+        expect(await alertSheet(page).getByRole("button", { name: "Open bo", exact: true }).isEnabled()).toBe(true);
+      });
+    });
+
+    it.each(SCREENS)("draw a loop's own alerts the same way without its name, at $width px", async (screen) => {
+      await onPhone("/loops/bo", screen, async (page) => {
+        await unfoldAlerts(page);
+        const row = alertRows(page).filter({ hasText: RED });
+        expect(await factsOf(row)).toMatch(/^#4102 · \d+[mh]$/);
+        expect(await page.locator("[data-alert-subject]").count()).toBe(0);
+        await openAlert(page, row);
+        expect(Object.keys(await fieldsOf(page))).toEqual(["Kind", "Priority", "Ticket", "Iteration", "Raised", "Sent to"]);
+        expect(await alertSheet(page).locator("[data-sheet-foot] :is(a, button)").allInnerTexts()).toEqual(["Open PR #7102", "Open #4102"]);
+      });
+    });
+
+    it("keep the wide rows on a wide screen", async () => {
+      await onPhone("/notifications", { width: 1280, height: 800 }, async (page) => {
+        expect(await page.locator("li:has([data-alert-subject])").count()).toBeGreaterThan(0);
+        expect(await alertRows(page).count()).toBe(0);
       });
     });
 
     it.each(SCREENS)("filter, search, mark read and turn the page by touch at $width px", async (screen) => {
       await onPhone("/notifications", screen, async (page) => {
-        const rows = page.locator("li:has([data-alert-subject])");
+        const rows = alertRows(page);
         const pager = page.getByRole("navigation", { name: "alerts pages" });
 
         const first = await rows.first().innerText();
@@ -1676,22 +1897,27 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await pager.getByText(/^1 \/ /).waitFor();
 
         await page.getByRole("combobox", { name: "Kind" }).tap();
-        await page.getByRole("option", { name: /^gate-failure/ }).tap();
-        const kinds = async () => [...new Set(await rows.evaluateAll((all) => all.map((row) => row.querySelector('[data-slot="badge"]')!.textContent)))];
-        await expect.poll(kinds, { timeout: RENDER_TIMEOUT_MS }).toEqual(["gate-failure"]);
+        const option = page.getByRole("option", { name: /^gate-failure/ });
+        const count = await numberIn(option);
+        await option.tap();
+        await expect.poll(() => rows.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(count);
+        // The row does not say its kind; the sheet does.
+        const { at } = await openAlert(page, rows.first());
+        expect((await fieldsOf(page)).Kind).toBe("gate-failure");
+        await backToList(page, at);
         await page.getByRole("button", { name: "Clear filters" }).tap();
 
-        const search = page.getByRole("searchbox", { name: "Search alerts" });
-        await search.tap();
-        await page.keyboard.type("preflight");
+        const box = page.getByRole("searchbox", { name: "Search alerts" });
+        await box.tap();
+        await page.keyboard.type("jax");
         const found = async () => {
           const texts = await rows.allInnerTexts();
-          return { some: texts.length > 0, all: texts.every((text) => text.includes("preflight")) };
+          return { some: texts.length > 0, all: texts.every((text) => text.includes("jax")) };
         };
         await expect.poll(found, { timeout: RENDER_TIMEOUT_MS }).toEqual({ some: true, all: true });
         await page.getByRole("button", { name: "Clear search" }).tap();
         await expect.poll(found, { timeout: RENDER_TIMEOUT_MS }).toEqual({ some: true, all: false });
-        expect(await search.inputValue()).toBe("");
+        expect(await box.inputValue()).toBe("");
 
         const unread = page.getByRole("button", { name: /^Unread/ });
         await unread.tap();
@@ -1973,6 +2199,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // The demo's fullest of each kind: one with a precheck and a branch, one with loops as chips.
       { sheet: "automation editor, an existing prompt", path: AUTOMATIONS, open: [press(/^Nightly flake hunt/), press(/^More options/)], save: /^Save$/ },
       { sheet: "automation editor, an existing loop action", path: AUTOMATIONS, open: [press(/^Pause two coders/), press(/^More options/)], save: /^Save$/ },
+      // The alert with the most to open: a pull request, a ticket and its loop.
+      { sheet: "alert", path: ofProject("/notifications"), open: [press(/CI is red on PR #7102/)], save: null },
       { sheet: "gallery record", path: ofProject("/states"), open: [press(/^Keep the streaming region/)], save: null },
       { sheet: "gallery second view", path: ofProject("/states"), open: [press(/^Keep the streaming region/), press("Read the log")], save: null },
       { sheet: "gallery without a foot", path: ofProject("/states"), open: [press(/^Nightly backup/)], save: null },

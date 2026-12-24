@@ -9,25 +9,32 @@
  * failed and when the data is from (`read-note.tsx`).
  */
 import { useRef, useState, type ReactNode } from "react";
-import { Bell, CheckCheck, History, LoaderCircle, Rocket } from "lucide-react";
+import { Bell, CheckCheck, History, LoaderCircle, Rocket, TriangleAlert } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import type { Liveness, NotificationFeed, NotificationsPage, NotificationsView, NotificationView } from "../contracts";
 import {
   deliveryLine,
   deliveryTone,
   ALERTS_PER_PAGE,
+  alertKey,
   alertListView,
+  alertMark,
   alertPageQuery,
+  alertPullPage,
   emptyFeed,
+  FEED_ONLY,
+  findAlert,
   historyNotes,
   NO_ALERT_FILTER,
   type AlertFilter,
   newestAt,
+  notDelivered,
   outcomeTone,
   refusalLine,
   runOutcome,
@@ -42,14 +49,21 @@ import {
 import { AnswerLine, CommandNotice, useCommand, type Command } from "./command";
 import type { CommandError } from "./command-model";
 import { readAnswer, settleResult } from "./form-draft-session";
+import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
+import { issueHref, issueRef } from "./issue-link";
 import { RELAY_QUEUED } from "./remote-model";
-import { CutText, IssueLink } from "./label";
+import { IssueLink } from "./label";
 import { SkeletonRows } from "./loading";
 import { FacetSelect, FilterChips, Pager, SearchBox } from "./pager";
 import { dataOf } from "./full-lists-model";
 import { PageProse } from "./page-frame";
+import { PanelLink } from "./panel-link";
 import type { Read } from "./query-reads";
 import { ReadNote } from "./read-note";
+import { RecordRow } from "./record-row";
+import { pullTab, repositories } from "./repositories";
+import { shortAge } from "./side-panel-model";
+import { useDetailSheet, type DetailSheetControl } from "./use-detail-sheet";
 import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, type Polled } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
 
@@ -237,6 +251,10 @@ function MarkAllReadButton({ feeds, onDone }: { feeds: NotificationFeed[]; onDon
   );
 }
 
+/** Whether the body says more than the subject does. */
+const hasBody = ({ subject, body }: NotificationView): boolean => body !== "" && body !== subject;
+
+/** An alert on a wider screen; a phone draws `AlertRecord`. */
 function AlertRow({
   alert,
   repoUrl,
@@ -248,56 +266,42 @@ function AlertRow({
   onLoop?: (loop: string) => void;
 }) {
   return (
-    <li data-thumb-links className="space-y-1.5 py-3 first:pt-0 last:pb-0 max-md:space-y-1 max-md:py-2">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm max-md:relative max-md:gap-y-0 max-md:pl-4">
+    <li className="space-y-1.5 py-3 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         <span
           aria-label={alert.read ? "read" : "unread"}
-          className={cn("size-2 shrink-0 rounded-full max-md:absolute max-md:top-3 max-md:left-0", alert.read ? "bg-transparent" : "bg-status-info")}
+          className={cn("size-2 shrink-0 rounded-full", alert.read ? "bg-transparent" : "bg-status-info")}
         />
-        <Badge variant="outline" className={cn("font-mono text-[11px] max-md:my-1.5", TONE_TINT[alert.priority === "high" ? "warn" : "neutral"])}>
+        <Badge variant="outline" className={cn("font-mono text-[11px]", TONE_TINT[alert.priority === "high" ? "warn" : "neutral"])}>
           {alert.kind}
         </Badge>
         {onLoop !== undefined && (
           <Button
             type="button"
             variant="link"
-            className="h-auto border-0 p-0 text-sm font-medium tracking-normal text-current no-underline normal-case hover:underline max-md:h-8"
+            className="h-auto border-0 p-0 text-sm font-medium tracking-normal text-current no-underline normal-case hover:underline"
             onClick={() => onLoop(alert.loop)}
           >
             {alert.loop}
           </Button>
         )}
-        {/* On a phone the subject takes its own line, under what it is about and from when. */}
-        <span
-          data-alert-subject
-          className={cn(
-            "min-w-0 flex-1 break-words max-md:order-last max-md:basis-full",
-            alert.read ? "text-muted-foreground" : "font-medium",
-          )}
-        >
+        <span data-alert-subject className={cn("min-w-0 flex-1 break-words", alert.read ? "text-muted-foreground" : "font-medium")}>
           {alert.subject}
         </span>
-        <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground max-md:contents">
+        <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
           {alert.ticket !== null && <IssueLink repoUrl={repoUrl} issue={alert.ticket} />}
           <span>{alert.iteration === null ? "no iteration" : `iteration ${alert.iteration}`}</span>
           <When iso={alert.at} />
         </span>
       </div>
-      {alert.body !== "" && alert.body !== alert.subject && (
-        <CutText
-          cut="max-md:line-clamp-3"
-          className="block pl-4 text-xs break-words whitespace-pre-wrap text-muted-foreground md:line-clamp-3"
-        >
-          {alert.body}
-        </CutText>
-      )}
+      {hasBody(alert) && <p className="line-clamp-3 pl-4 text-xs break-words whitespace-pre-wrap text-muted-foreground">{alert.body}</p>}
       <div className="flex flex-wrap gap-1.5 pl-4">
         {alert.unsent !== null ? (
           <Badge variant="outline" className={cn("h-auto max-w-full text-[11px] font-normal whitespace-normal", TONE_TINT.warn)}>
             Sent nowhere else: {alert.unsent}
           </Badge>
         ) : alert.deliveries.length === 0 ? (
-          <span className="text-[11px] text-muted-foreground">Feed only: no plugin or ticket comment was due.</span>
+          <span className="text-[11px] text-muted-foreground">{FEED_ONLY}</span>
         ) : (
           alert.deliveries.map((delivery) => (
             <Badge
@@ -314,6 +318,129 @@ function AlertRow({
   );
 }
 
+/** An alert as a phone's row: what it is and from when. The sheet it opens has the rest. */
+function AlertRecord({ alert, sheet, showLoop = false }: { alert: NotificationView; sheet: DetailSheetControl; showLoop?: boolean }) {
+  return (
+    <li>
+      <RecordRow
+        className="px-4"
+        title={alert.subject}
+        strong={!alert.read}
+        firstGives={showLoop}
+        facts={[
+          showLoop && alert.loop,
+          alert.ticket !== null && issueRef(alert.ticket),
+          shortAge(alert.at, Date.now()),
+          notDelivered(alert) && <span className="text-status-bad">not delivered</span>,
+        ]}
+        leading={
+          <span className="flex size-4 items-center justify-center">
+            {alert.priority === "high" ? (
+              <TriangleAlert aria-hidden className={cn("size-4", alert.read ? "text-muted-foreground" : "text-status-warn")} />
+            ) : (
+              <span aria-hidden className={cn("size-2 rounded-full", alert.read ? "bg-muted-foreground/50" : "bg-status-info")} />
+            )}
+            <span className="sr-only">{alertMark(alert)}</span>
+          </span>
+        }
+        {...sheet.row(alertKey(alert))}
+      />
+    </li>
+  );
+}
+
+/** Where an alert went besides the feed, a line for each. */
+function SentTo({ alert }: { alert: NotificationView }) {
+  if (alert.unsent !== null) return <span className={TONE_TEXT.warn}>Sent nowhere else: {alert.unsent}</span>;
+  if (alert.deliveries.length === 0) return <span className={TONE_TEXT.neutral}>{FEED_ONLY}</span>;
+  return alert.deliveries.map((delivery) => (
+    <span key={`${delivery.channel}:${delivery.name}`} className={cn("block", TONE_TEXT[deliveryTone(delivery)])}>
+      {deliveryLine(delivery)}
+    </span>
+  ));
+}
+
+/** What can be opened from an alert, the first as the main button; null when there is nothing. */
+function alertFoot(alert: NotificationView, repoUrl: string | null, onLoop?: () => void): ReactNode {
+  const pull = alertPullPage(alert, repoUrl, repositories());
+  const ticketUrl = alert.ticket === null ? null : issueHref(repoUrl, alert.ticket);
+  const actions: ((variant: "default" | "outline") => ReactNode)[] = [];
+  if (pull !== null) {
+    actions.push((variant) => (
+      <Button key="pull" asChild variant={variant}>
+        <PanelLink href={pull.href} tab={pullTab(pull.pull, pull.repo)}>
+          Open PR #{pull.pull}
+        </PanelLink>
+      </Button>
+    ));
+  }
+  if (alert.ticket !== null && ticketUrl !== null) {
+    const ticket = alert.ticket;
+    actions.push((variant) => (
+      <Button key="ticket" asChild variant={variant}>
+        <PanelLink href={ticketUrl} tab={{ kind: "ticket", number: ticket }}>
+          Open {issueRef(ticket)}
+        </PanelLink>
+      </Button>
+    ));
+  }
+  if (onLoop !== undefined) {
+    actions.push((variant) => (
+      <Button key="loop" type="button" variant={variant} className="max-w-full" onClick={onLoop}>
+        <span className="truncate">Open {alert.loop}</span>
+      </Button>
+    ));
+  }
+  return actions.length === 0 ? null : actions.map((draw, index) => draw(index === 0 ? "default" : "outline"));
+}
+
+/** The sheet a phone's row opens: the whole alert, and what it is about a tap away. */
+function AlertSheet({
+  sheet,
+  find,
+  error,
+  repoUrlOf,
+  onLoop,
+}: {
+  sheet: DetailSheetControl;
+  /** Why the feed could not be read: a reload can open the sheet before any read, and it covers the page's own line. */
+  error: string | null;
+  find: (record: string) => NotificationView | null | undefined;
+  repoUrlOf: (alert: NotificationView) => string | null;
+  /** Set on the overview, where the loop is named and its page can be opened. */
+  onLoop?: (alert: NotificationView) => void;
+}) {
+  const tf = useTimeFormat();
+  const detail = (alert: NotificationView): SheetRecord => {
+    const age = shortAge(alert.at, Date.now());
+    return {
+      title: alert.subject,
+      body: (
+        <div className="space-y-4">
+          <DetailFields
+            fields={[
+              ...(onLoop === undefined ? [] : [{ label: "Loop", value: alert.loop }]),
+              { label: "Kind", value: alert.kind },
+              { label: "Priority", value: alert.priority },
+              ...(alert.ticket === null ? [] : [{ label: "Ticket", value: issueRef(alert.ticket) }]),
+              { label: "Iteration", value: alert.iteration ?? "none" },
+              { label: "Raised", value: [tf.stamp(alert.at), age === "now" ? "just now" : age && `${age} ago`].filter(Boolean).join(", ") },
+            ]}
+          />
+          {hasBody(alert) && <p className="text-sm leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap">{alert.body}</p>}
+          <DetailFields fields={[{ label: "Sent to", value: <SentTo alert={alert} /> }]} />
+        </div>
+      ),
+      foot: alertFoot(alert, repoUrlOf(alert), onLoop && (() => onLoop(alert))),
+    };
+  };
+  return (
+    <DetailSheet sheet={sheet} find={find} texts={error === null ? undefined : { loading: `The feed could not be loaded: ${error}` }}>
+      {detail}
+    </DetailSheet>
+  );
+}
+
 /**
  * A feed with its filter bar and pager: unread or all, by loop (on the
  * overview), by kind, and by text. Its filter and page are the caller's, so
@@ -323,6 +450,7 @@ function AlertRow({
 function AlertList({
   alerts,
   showLoop,
+  phone,
   row,
   filter,
   onFilter,
@@ -332,6 +460,8 @@ function AlertList({
 }: {
   alerts: NotificationView[];
   showLoop: boolean;
+  /** The rows are a phone's, which reach the edges of the page. */
+  phone: boolean;
   row: (alert: NotificationView) => ReactNode;
   filter: AlertFilter;
   onFilter: (filter: AlertFilter) => void;
@@ -380,7 +510,7 @@ function AlertList({
       {view.page.rows.length === 0 ? (
         <Quiet>No alert matches.</Quiet>
       ) : (
-        <ul className="divide-y">{view.page.rows.map(row)}</ul>
+        <ul data-page-bleed={phone || undefined} className="divide-y">{view.page.rows.map(row)}</ul>
       )}
       <Pager page={view.page} onPage={onAt} noun="alerts" />
     </div>
@@ -392,6 +522,9 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
   const { read, data, error, reload } = recordOf(useLoopNotifications(loop));
   const [filter, setFilter] = useState<AlertFilter>(NO_ALERT_FILTER);
   const [at, setAt] = useState(0);
+  // Read here, not in a row: its first answer is always false.
+  const phone = useIsMobile();
+  const sheet = useDetailSheet("loop-alerts");
   const through = data === null ? null : newestAt(data.notifications.filter((alert) => !alert.read));
 
   return (
@@ -429,13 +562,23 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
             at={at}
             onAt={setAt}
             showLoop={false}
-            row={(alert) => <AlertRow key={alert.id} alert={alert} repoUrl={repoUrl} />}
+            phone={phone}
+            row={(alert) => (phone ? <AlertRecord key={alert.id} alert={alert} sheet={sheet} /> : <AlertRow key={alert.id} alert={alert} repoUrl={repoUrl} />)}
           />
         )}
       </CardContent>
+      {/* Outside the list, which a filter can empty under an open sheet. */}
+      <AlertSheet sheet={sheet} error={error} find={(record) => (data === null ? undefined : findAlert(record, [data], []))} repoUrlOf={() => repoUrl} />
     </Card>
   );
 }
+
+/**
+ * The list an alert's sheet was left from for its loop's page. Back lands on
+ * the entry with the sheet still open, but the overview is mounted anew, and
+ * the reader would close the sheet on an unfiltered first page.
+ */
+let leftFrom: { record: string; filter: AlertFilter; at: number } | null = null;
 
 /** Every loop's newest alerts, on the overview. */
 export function NotificationsOverview({
@@ -445,8 +588,14 @@ export function NotificationsOverview({
   repoUrls: Record<string, string | null>;
   navigate: (path: string) => void;
 }) {
-  const [filter, setFilter] = useState<AlertFilter>(NO_ALERT_FILTER);
-  const [at, setAt] = useState(0);
+  // Read here, not in a row: its first answer is always false.
+  const phone = useIsMobile();
+  const sheet = useDetailSheet("alerts");
+  // Only for the sheet it was left from: a fresh visit starts unfiltered, on page one.
+  const [start] = useState(() => (sheet.isOpen && sheet.record === leftFrom?.record ? leftFrom : null));
+  const [filter, setFilter] = useState<AlertFilter>(start?.filter ?? NO_ALERT_FILTER);
+  const [at, setAt] = useState(start?.at ?? 0);
+  const openLoop = (loop: string) => navigate(`/loops/${encodeURIComponent(loop)}`);
   const { read, data: fresh, error, reload } = recordOf(useNotifications(alertPageQuery(filter, at)));
   // A new filter or page is a new URL, which starts out loading: keep drawing
   // the last answer until it lands, so the list does not blink back to placeholders.
@@ -499,14 +648,14 @@ export function NotificationsOverview({
             at={at}
             onAt={setAt}
             showLoop
-            row={(alert) => (
-              <AlertRow
-                key={`${alert.loop}:${alert.id}`}
-                alert={alert}
-                repoUrl={repoUrls[alert.loop] ?? null}
-                onLoop={(loop) => navigate(`/loops/${encodeURIComponent(loop)}`)}
-              />
-            )}
+            phone={phone}
+            row={(alert) =>
+              phone ? (
+                <AlertRecord key={alertKey(alert)} alert={alert} sheet={sheet} showLoop />
+              ) : (
+                <AlertRow key={alertKey(alert)} alert={alert} repoUrl={repoUrls[alert.loop] ?? null} onLoop={openLoop} />
+              )
+            }
           />
         )}
         {unreadable.map((feed) => (
@@ -515,6 +664,17 @@ export function NotificationsOverview({
           </Quiet>
         ))}
       </CardContent>
+      {/* Outside the list, which a filter can empty under an open sheet. */}
+      <AlertSheet
+        sheet={sheet}
+        error={error}
+        find={(record) => (data === null ? undefined : findAlert(record, data.loops, data.recent))}
+        repoUrlOf={(alert) => repoUrls[alert.loop] ?? null}
+        onLoop={(alert) => {
+          leftFrom = { record: alertKey(alert), filter, at };
+          openLoop(alert.loop);
+        }}
+      />
     </Card>
   );
 }

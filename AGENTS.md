@@ -238,6 +238,7 @@ folder by what it does; tests sit beside their sources.
   `test-ralph-fixture.ts` (the scratch worktree the `ralph-*.test.ts` suites
   drive `ralph.sh` against), `fake-gate-bin.ts` (fake `gh`, `bun` and `git`
   a frontier gate polls through in the gate contract suites);
+  `alert-pulls.ts` (which pull request an alert is about, for the push plugin and the dashboard);
   `census.ts` (a census out of one list of issues, for the frontier and triage
   suites); `two-repos.ts` (a project of two repositories, on disk, #917); `stalling-server.ts` (a local server that never finishes an answer);
   `push-service.ts` (a fake push service, and a browser that decrypts what it

@@ -2418,7 +2418,11 @@ operators did to the loop, newest first: each command, Stop now and plugin
 repair with its outcome, the operator's reason, the recorded answer and, for a
 refused Stop now, the check that failed. The **Notifications** page shows the
 newest alerts across every loop, and its **Mark all N read** asks first, saying
-how many are high priority. With no records, each panel says so; a record that
+how many are high priority. On a phone an alert is a row of two lines (#1020):
+its subject, then the loop, the ticket, a short age and "not delivered" when a
+channel failed. A tap opens a sheet with the whole alert, where it was sent, and
+buttons to its pull request (the one a push about it opens), its ticket and its
+loop. With no records, each panel says so; a record that
 cannot be read is a sentence in its panel, never a failed page.
 
 When a plugin is enabled for the project or the host, the loop page shows a **Fix** panel
@@ -4240,7 +4244,8 @@ measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab; the loop page's Pause, Stop,
 their menus and Models; its Details, each row opened; the Notifications
-page's confirmation before marking every alert read, opened at both widths; and
+page's confirmation before marking every alert read, opened at both widths, and
+an alert's sheet, its actions and the way back to the list (#1020); and
 the Intake page's tab rows, swiped with touch events (#1075).
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
@@ -4340,7 +4345,9 @@ measures and drives them there.
   facts, and optionally a status (an icon and its word), a value at the right, a
   face at the left, an indent and a thin bar. With `onOpen` the whole row is one
   button, at least 44 px high. A row whose text may be cut must have it: there
-  is no `CutText` in a row, the sheet shows the whole.
+  is no `CutText` in a row, the sheet shows the whole. `strong` is for a record
+  nobody has read; with `firstGives` the first fact is the one cut, so the ones
+  after it stay whole.
 - `RecordList` (same file): rows under small group headings, the `first` few and
   a "Show all N" button.
 - `DetailSheet` (`ui/detail-sheet.tsx`) with `useDetailSheet(id)`
