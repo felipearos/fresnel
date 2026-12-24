@@ -11,7 +11,7 @@
 import { join, resolve } from "node:path";
 
 import { defaultBunPath, isRecord } from "./adapter";
-import type { Env, ProjectReposRequest, ProjectReposResult } from "./contracts";
+import type { Env, LoopRole, ProjectReposRequest, ProjectReposResult } from "./contracts";
 import { guarded, type Executor } from "./executor";
 
 export const PROJECTS_SCRIPT = "projects/projects.ts";
@@ -22,6 +22,8 @@ export const PROJECT_REPOS_SURFACE = {
   add: { script: PROJECTS_SCRIPT, args: ["add"] },
   remove: { script: PROJECTS_SCRIPT, args: ["remove"] },
   route: { script: PROJECTS_SCRIPT, args: ["route"] },
+  addLoop: { script: PROJECTS_SCRIPT, args: ["add-loop"] },
+  removeLoop: { script: PROJECTS_SCRIPT, args: ["remove-loop"] },
 } as const;
 
 /** The first repository's open tickets are labelled one by one when a second joins, so a long backlog takes minutes. */
@@ -32,6 +34,8 @@ export type ProjectReposAnswer = { ok: true; value: ProjectReposResult } | { ok:
 
 export interface ProjectReposAdapter {
   run(request: ProjectReposRequest): Promise<ProjectReposAnswer>;
+  /** Put an agent on the project's roster, or take it off (#927). Not a request of the page's: `crew.ts` asks. */
+  loop(edit: { add: string; role: LoopRole } | { remove: string }, dryRun: boolean): Promise<ProjectReposAnswer>;
 }
 
 export interface ProjectReposAdapterConfig {
@@ -75,30 +79,37 @@ const lines = (value: unknown): string[] | null => (Array.isArray(value) && valu
 export function createProjectReposAdapter(config: ProjectReposAdapterConfig): ProjectReposAdapter {
   const cliDir = resolve(config.cliDir);
   const exec = guarded(config.exec);
+  const call = async (verb: string, args: string[]): Promise<ProjectReposAnswer> => {
+    const { RALPH_PROJECT: _checkout, RALPH_PROJECT_ID: _id, ...env } = { ...process.env, ...config.env };
+    const result = await exec({
+      command: config.bunPath ?? defaultBunPath(),
+      args: [join(cliDir, PROJECTS_SCRIPT), ...args],
+      cwd: config.root,
+      env,
+    });
+    const said = result.stderr.trim().split("\n").filter((line) => line !== "").at(-1);
+    const failed = (what: string): ProjectReposAnswer => ({ ok: false, failed: `projects.ts ${verb} ${what}${said === undefined ? "" : `: ${said}`}` });
+    if (result.status === null) return failed("did not finish. Run it again: it goes on where it stopped");
+    let answer: unknown;
+    try {
+      answer = JSON.parse(result.stdout);
+    } catch {
+      return failed(`exited ${result.status} with no answer`);
+    }
+    if (!isRecord(answer)) return failed("printed an unexpected shape");
+    const [refusals, steps, notes] = [lines(answer.refusals), lines(answer.steps), lines(answer.notes)];
+    if (refusals === null || steps === null || notes === null) return failed("printed an unexpected shape");
+    if (answer.ok === false && refusals.length > 0) return { ok: false, refusals };
+    if (answer.ok !== true || result.status !== 0) return failed(`exited ${result.status}`);
+    return { ok: true, value: { dryRun: answer.dryRun === true, steps, notes, repos: reposIn(answer.project) } };
+  };
   return {
-    run: async (request) => {
-      const { RALPH_PROJECT: _checkout, RALPH_PROJECT_ID: _id, ...env } = { ...process.env, ...config.env };
-      const result = await exec({
-        command: config.bunPath ?? defaultBunPath(),
-        args: [join(cliDir, PROJECTS_SCRIPT), ...projectReposArgs(request)],
-        cwd: config.root,
-        env,
-      });
-      const said = result.stderr.trim().split("\n").filter((line) => line !== "").at(-1);
-      const failed = (what: string): ProjectReposAnswer => ({ ok: false, failed: `projects.ts ${request.action} ${what}${said === undefined ? "" : `: ${said}`}` });
-      if (result.status === null) return failed("did not finish. Run it again: it goes on where it stopped");
-      let answer: unknown;
-      try {
-        answer = JSON.parse(result.stdout);
-      } catch {
-        return failed(`exited ${result.status} with no answer`);
-      }
-      if (!isRecord(answer)) return failed("printed an unexpected shape");
-      const [refusals, steps, notes] = [lines(answer.refusals), lines(answer.steps), lines(answer.notes)];
-      if (refusals === null || steps === null || notes === null) return failed("printed an unexpected shape");
-      if (answer.ok === false && refusals.length > 0) return { ok: false, refusals };
-      if (answer.ok !== true || result.status !== 0) return failed(`exited ${result.status}`);
-      return { ok: true, value: { dryRun: answer.dryRun === true, steps, notes, repos: reposIn(answer.project) } };
+    run: (request) => call(request.action, projectReposArgs(request)),
+    loop: (edit, dryRun) => {
+      const flags = ["--json", ...(dryRun ? ["--dry-run"] : [])];
+      return "add" in edit
+        ? call("add-loop", [...PROJECT_REPOS_SURFACE.addLoop.args, ...flags, `--role=${edit.role}`, "--", edit.add])
+        : call("remove-loop", [...PROJECT_REPOS_SURFACE.removeLoop.args, ...flags, "--", edit.remove]);
     },
   };
 }

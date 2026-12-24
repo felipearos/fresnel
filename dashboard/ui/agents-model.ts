@@ -208,13 +208,19 @@ export function addNotice(result: AddAgentResult): Notice {
         ? { tone: "good", title: `Added ${result.name}`, detail: result.why }
         : { tone: "warn", title: `Added ${result.name}, but its labels need a hand`, detail: result.why };
     case "pr-failed":
-      return { tone: "warn", title: `Added ${result.name}, but the roster PR was not opened`, detail: result.why };
+      return { tone: "warn", title: `Added ${result.name}, but ${result.repos === undefined ? "the roster PR was not opened" : "not to the project's roster"}`, detail: result.why };
     case "refused":
       return { tone: "bad", title: "Add agent refused, nothing was created", detail: result.why };
   }
 }
 
 export function deleteNotice(result: DeleteAgentResult): Notice {
+  // A project of several repositories takes an agent off its own roster, with no PR (#927).
+  if (result.repos !== undefined && result.outcome !== "refused") {
+    return result.outcome === "deleted"
+      ? { tone: "good", title: `Retired ${result.name}`, detail: result.why }
+      : { tone: "warn", title: `${result.name} is not fully removed`, detail: result.why };
+  }
   switch (result.outcome) {
     case "deleted":
       // An open PR first: it can still be merged, which outweighs a branch left behind.
@@ -341,6 +347,9 @@ export const FLOW_STEP_LABELS: Record<FlowStep, string> = {
   merge: "Merge PR",
   start: "Start",
 };
+
+/** The steps in a project whose roster is its own: there is no PR to merge (#927). */
+export const CREW_FLOW_STEPS: readonly FlowStep[] = ["create", "start"];
 
 /** Add agent's steps as its checklist names them. */
 export const ADD_STEP_LABELS: Record<AddStepKey, string> = {

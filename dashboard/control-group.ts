@@ -26,8 +26,9 @@
  * process. Without controls configured the row is not served.
  */
 import { ControlRouteError, parseControlRequest, readBody } from "./command-requests";
-import type { Dashboard, Liveness } from "./contracts";
+import type { ControlCommand, ControlResult, Dashboard, Liveness } from "./contracts";
 import type { ControlAdapter } from "./control-adapter";
+import { joinAnswers } from "./crew-view";
 import { DispatchRequestError, dispatch } from "./dispatch";
 import type { LocalContext } from "./local-world";
 import { NOT_SERVED, type RouteWorld } from "./route-table";
@@ -47,6 +48,20 @@ export interface ControlTarget {
   project?: string;
 }
 
+/** One of an agent's supervisors, in the repository `repo` of its project. */
+export interface RepoTarget extends ControlTarget {
+  repo: string;
+  /** The run on its record: a command that names the run the operator saw names each supervisor's own. */
+  run: string | null;
+}
+
+/** An agent as a command finds it: the supervisor its row reads, and all of them when its project has several repositories (#927). */
+export interface AgentTargets {
+  shown: ControlTarget;
+  /** Null in a project of one repository: the command goes to `shown`, as it always did. */
+  supervisors: RepoTarget[] | null;
+}
+
 /** Build the adapter dispatch runs against for one loop's checkout; it owns its executor. */
 export type ControlsFactory = (target: ControlTarget) => { adapter: ControlAdapter };
 
@@ -58,7 +73,10 @@ export interface ControlGroupDeps {
 }
 
 /** Resolve a roster loop to the checkout its commands are anchored at. */
-export async function targetFor(dashboard: () => Promise<Dashboard>, loop: string): Promise<ControlTarget> {
+export const targetFor = async (dashboard: () => Promise<Dashboard>, loop: string): Promise<ControlTarget> => (await targetsFor(dashboard, loop)).shown;
+
+/** The same, with its supervisors in the project's other repositories. */
+export async function targetsFor(dashboard: () => Promise<Dashboard>, loop: string): Promise<AgentTargets> {
   const panel = (await dashboard()).loops.find((entry) => entry.loop === loop);
   if (panel === undefined) {
     throw new ControlRouteError(404, "UnknownLoop", `no loop '${loop}' in the roster`);
@@ -66,8 +84,46 @@ export async function targetFor(dashboard: () => Promise<Dashboard>, loop: strin
   if (!panel.present || panel.worktree === null) {
     throw new ControlRouteError(409, "LoopNotAddressable", `loop '${loop}' has no checkout to address`);
   }
-  return { loop: panel.loop, worktree: panel.worktree, supervisor: panel.supervisor };
+  const supervisors = panel.supervisors?.flatMap(({ repo, worktree, supervisor, run }): RepoTarget[] =>
+    worktree === null || supervisor === "none" ? [] : [{ loop: panel.loop, repo, worktree, supervisor, run }],
+  );
+  return { shown: { loop: panel.loop, worktree: panel.worktree, supervisor: panel.supervisor }, supervisors: supervisors ?? null };
 }
+
+/**
+ * Send one command to every supervisor of the agent that `wants` picks, at
+ * once, and answer for all of them. One that refuses, or fails, stops none of
+ * the others. When none is picked it goes to the one the row reads, whose own
+ * answer says why there was nothing to do.
+ */
+export async function toEach<Result extends { outcome: string; why: string }>(
+  { shown, supervisors }: AgentTargets,
+  wants: (target: RepoTarget) => boolean,
+  send: (target: ControlTarget & { run?: string | null }) => Promise<Result>,
+  done: (result: Result) => boolean,
+): Promise<Result> {
+  if (supervisors === null) return send(shown);
+  const picked = supervisors.filter(wants);
+  if (picked.length === 0) return send(shown);
+  const settled = await Promise.allSettled(picked.map((target) => send(target)));
+  const answers = settled.flatMap((answer, at) => (answer.status === "fulfilled" ? [{ repo: picked[at]!.repo, result: answer.value, ok: done(answer.value) }] : []));
+  // Nothing was answered at all: the server's own error mapping says so, as for one supervisor.
+  const lost = settled.flatMap((answer, at) => (answer.status === "rejected" ? [{ repo: picked[at]!.repo, reason: answer.reason as unknown }] : []));
+  if (answers.length === 0) throw lost[0]!.reason;
+  const failed = lost.map(({ repo, reason }) => ({ repo, ok: false, result: { ...answers[0]!.result, outcome: "failed", why: reason instanceof Error ? reason.message : String(reason) } }));
+  return joinAnswers([...answers, ...failed]);
+}
+
+/** The commands about the agent rather than about one ticket or one question: each of its supervisors gets them. */
+const FOR_EVERY_SUPERVISOR: readonly ControlCommand[] = ["pause", "resume", "stop", "arm-gate", "disarm-gate"];
+
+/**
+ * The command as `target` is to get it. The page names the run its row shows;
+ * a sibling is told its own, which is the same protection: a run that was
+ * replaced since the page read it is not stopped in its place.
+ */
+export const runOf = <Command extends { run?: string | null }>(command: Command, { shown }: AgentTargets, target: ControlTarget & { run?: string | null }): Command =>
+  command.run == null || target.worktree === shown.worktree || target.run === undefined ? command : { ...command, run: target.run };
 
 type ControlRows = Pick<RouteWorld<LocalContext>, "POST /api/control">;
 
@@ -82,17 +138,20 @@ export function controlGroup(deps: ControlGroupDeps | undefined): ControlRows {
     "POST /api/control": async ({ context }) => {
       try {
         const command = parseControlRequest(await readBody(context.request));
-        const target = await targetFor(deps.dashboard, command.loop);
-        const result = await dispatch(
-          {
-            ...deps.controls(target),
-            loop: target.loop,
-            supervisor: target.supervisor,
-            ...(deps.now === undefined ? {} : { now: deps.now }),
-          },
-          command,
-        );
-        return { body: result };
+        const targets = await targetsFor(deps.dashboard, command.loop);
+        const send = (target: ControlTarget & { run?: string | null }) =>
+          dispatch(
+            {
+              ...deps.controls(target),
+              loop: target.loop,
+              supervisor: target.supervisor,
+              ...(deps.now === undefined ? {} : { now: deps.now }),
+            },
+            runOf(command, targets, target),
+          );
+        if (!FOR_EVERY_SUPERVISOR.includes(command.action)) return { body: await send(targets.shown) };
+        // Nothing reads the inbox of one that is not running, and its next start would obey what it finds there.
+        return { body: await toEach<ControlResult>(targets, ({ supervisor }) => supervisor !== "dead", send, ({ outcome }) => outcome === "applied" || outcome === "replayed" || outcome === "deferred") };
       } catch (error) {
         if (error instanceof ControlRouteError) {
           return { status: error.status, error: error.name, message: error.message };
