@@ -18,6 +18,8 @@ export type Counter = {
   count: number;
   /** The word after the number. */
   label: string;
+  /** What stands in for the number, after the word: `Retries 6/6`. */
+  value?: string;
   tone?: Tone;
 } & ({ href: string } | { onJump: () => void } | { filter: true });
 
@@ -46,15 +48,14 @@ function CounterItem({ counter, chosen, onTap }: { counter: Counter; chosen: boo
     "inline-flex h-full cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted",
     chosen ? "border-foreground bg-accent" : "hover:bg-muted/50",
   );
+  const figure = (
+    <span className={cn("font-semibold tabular-nums", counter.tone ? TONE_TEXT[counter.tone] : "text-foreground")}>{counter.value ?? counter.count}</span>
+  );
+  const word = <span className="text-muted-foreground">{counter.label}</span>;
   const content = (
     <>
       {/* Inline inside, so the space between the two is a real one. */}
-      <span>
-        <span className={cn("font-semibold tabular-nums", counter.tone ? TONE_TEXT[counter.tone] : "text-foreground")}>
-          {counter.count}
-        </span>{" "}
-        <span className="text-muted-foreground">{counter.label}</span>
-      </span>
+      <span>{counter.value === undefined ? <>{figure} {word}</> : <>{word} {figure}</>}</span>
       {chosen && <X className="size-3.5 shrink-0" aria-hidden />}
     </>
   );

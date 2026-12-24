@@ -13,11 +13,13 @@
  * in this file.
  */
 import {
+  CI_CASE_KINDS,
   doctors,
   type CiCaseView,
   type CiHealthView,
   type CiMainState,
   type CiMetricsView,
+  type CiParkedView,
   type CiRetriesView,
   type CiWaitsView,
   type Dashboard,
@@ -641,3 +643,170 @@ export const costParts = (kase: CiCaseView): CiCostParts => ({
   mainTone: caseTone(kase),
   dequeues: plural(kase.dequeues, "dequeue"),
 });
+
+/* ------------------------------------------- the top of the phone page (#1030) */
+
+/** The regression to name while main is red: the list is worst first, and a finished one no longer explains anything. */
+export const worstRegression = (health: CiHealthView): CiCaseView | null =>
+  health.cases.find((entry) => entry.kind === "regression" && entry.state !== "fixed" && entry.state !== "retired") ?? null;
+
+/** One row of "Needs you": what only a person can move. */
+export type NeedRow =
+  | { type: "incident"; key: string; entry: CiCaseView }
+  | { type: "case"; key: string; entry: CiCaseView }
+  | { type: "parked"; key: string; entry: CiParkedView };
+
+/** The record key of a parked ticket, which is the store's own. */
+export const parkedKey = (entry: CiParkedView): string => `parked:${entry.issue}`;
+
+/**
+ * What waits for a person: the open incidents, those nobody was told about
+ * first, then what the doctor handed over. A ticket parked on a case that was
+ * handed over too is one thing to do, so only the case shows.
+ */
+export function needsYou(health: CiHealthView): NeedRow[] {
+  const incident = (entry: CiCaseView): NeedRow => ({ type: "incident", key: entry.key, entry });
+  const cases = health.cases.filter((entry) => entry.state === "handed-off");
+  const ticketsOfCases = new Set(cases.map((entry) => entry.issue));
+  return [
+    ...health.incidents.filter((entry) => !entry.notified).map(incident),
+    ...health.incidents.filter((entry) => entry.notified).map(incident),
+    ...cases.map((entry): NeedRow => ({ type: "case", key: entry.key, entry })),
+    ...health.parked
+      .filter((entry) => entry.state === "handed-off" && !ticketsOfCases.has(entry.issue))
+      .map((entry): NeedRow => ({ type: "parked", key: parkedKey(entry), entry })),
+  ];
+}
+
+/**
+ * A parked ticket's reason. It is a case key or a sentence, and a sentence may
+ * hold a colon of its own, which `subjectOf` would cut at.
+ */
+export const ruleText = (rule: string): string =>
+  CI_CASE_KINDS.some((kind) => rule.startsWith(`${kind}:`)) ? subjectOf(rule) : rule;
+
+/** `5 reds in 72 h`. */
+export const redsText = (entry: CiCaseView): string => `${plural(entry.redBuilds, "red")} in 72 h`;
+
+/** Whether anybody was told of an incident, which is the whole of the doctor's response to one. */
+export const reportedText = (entry: CiCaseView): { text: string; tone?: "warn" } =>
+  entry.notified ? { text: "reported" } : { text: "not reported yet", tone: "warn" };
+
+export interface NeedText {
+  title: string;
+  /** Without the ticket's number, which the tracker spells. */
+  facts: { text: string; tone?: "warn" }[];
+  tone: "bad" | "warn";
+}
+
+/** A "Needs you" row in words. */
+export function needText(row: NeedRow): NeedText {
+  switch (row.type) {
+    case "incident":
+      return {
+        title: row.entry.subject,
+        facts: [{ text: row.entry.kind }, reportedText(row.entry), { text: redsText(row.entry) }],
+        tone: incidentTone(row.entry),
+      };
+    case "case":
+      return {
+        title: testName(row.entry.subject).name,
+        facts: [{ text: row.entry.kind }, { text: stateWord(row.entry.state) }],
+        tone: caseTone(row.entry) === "bad" ? "bad" : "warn",
+      };
+    case "parked":
+      return {
+        title: row.entry.rule === null ? "Parked ticket" : ruleText(row.entry.rule),
+        facts: [{ text: "parked" }, { text: stateWord(row.entry.state) }],
+        tone: "warn",
+      };
+  }
+}
+
+/** The first thing on the phone page: main's colour, and who is on it. */
+export interface MainBlockView {
+  title: string;
+  tone: "good" | "bad" | "warn" | "neutral";
+  /** `5h`, beside the title; null when nobody recorded since when. */
+  age: string | null;
+  build: string | null;
+  line: { text: string; tone: "warn" | "neutral" } | null;
+  /** The case a tap opens; null when the block is no control. */
+  opens: string | null;
+}
+
+/** "is on it" and not "caused by": the store knows the open regressions, not which one turned this build red. */
+function redLine(regression: CiCaseView | null): NonNullable<MainBlockView["line"]> {
+  if (regression === null) return { text: "No regression found yet", tone: "neutral" };
+  const { name } = testName(regression.subject);
+  // First: the doctor's lease outlives the hand-off, for as long as its run renews it.
+  if (regression.state === "handed-off") return { text: `Handed to a person: ${name}`, tone: "neutral" };
+  if (regression.heldBy !== null) return { text: `${regression.heldBy} is on it: ${name}`, tone: "neutral" };
+  return { text: `No doctor is on it: ${name}`, tone: "warn" };
+}
+
+export function mainBlock({ health, problem }: Pick<CiHealthPanelView, "health" | "problem">, nowMs: number): MainBlockView {
+  if (health === null) {
+    const line = { text: problem ?? "The store could not be read.", tone: "warn" } as const;
+    return { title: "CI health is unknown", tone: "warn", age: null, build: null, line, opens: null };
+  }
+  const { state, since, build } = health.main;
+  const regression = state === "red" ? worstRegression(health) : null;
+  const calm = state === "green" && needsYou(health).length === 0;
+  return {
+    title: `Main is ${mainWord(state)}`,
+    tone: mainTone(state),
+    age: since === null ? null : spanSince(since, nowMs),
+    build: build === null ? "no build recorded" : `build #${build}`,
+    line: state === "red" ? redLine(regression) : calm ? { text: "Nothing needs you.", tone: "neutral" } : null,
+    opens: regression?.key ?? null,
+  };
+}
+
+export interface CiCounter {
+  id: "incidents" | "handed-off" | "retries" | "parked" | "tests" | "lost";
+  count: number;
+  label: string;
+  /** What stands in for the number, after the word: `Retries 6/6`. */
+  value?: string;
+  tone: "bad" | "warn" | "neutral";
+}
+
+/** The phone's counters in their order, zeros left out. The colours are the ones of the desktop's tiles. */
+export function ciCounters(health: CiHealthView): CiCounter[] {
+  const { incidents, retries, parked, cases, lostTime } = health;
+  const noun = (count: number, word: string): string => (count === 1 ? word : `${word}s`);
+  const handedOff = needsYou(health).filter((row) => row.type !== "incident").length;
+  // Reds that could not be timed, or took under a minute, still cost something: the count says so where the minutes cannot.
+  const lost: Pick<CiCounter, "count" | "label"> =
+    lostTime.minutes === null || lostTime.minutes === 0
+      ? { count: lostTime.reds, label: noun(lostTime.reds, "flake red") }
+      : { count: lostTime.minutes, label: "min lost" };
+  const all: CiCounter[] = [
+    { id: "incidents", count: incidents.length, label: noun(incidents.length, "incident"), tone: incidents.some((entry) => incidentTone(entry) === "bad") ? "bad" : "warn" },
+    { id: "handed-off", count: handedOff, label: "handed off", tone: "warn" },
+    // Another day's count says nothing of what the doctor can still do today.
+    { id: "retries", count: retries.today ? retries.count : 0, label: "Retries", value: `${retries.count}/${retries.cap}`, tone: retryTone(retries) },
+    { id: "parked", count: parked.length, label: "parked", tone: "neutral" },
+    { id: "tests", count: cases.length, label: noun(cases.length, "test"), tone: "neutral" },
+    { id: "lost", ...lost, tone: "neutral" },
+  ];
+  return all.filter((counter) => counter.count > 0);
+}
+
+/** The day's retries as a sentence: on a desktop they are a tile. */
+export function retryLine(retries: CiRetriesView): { text: string; tone: "neutral" | "warn" } {
+  const { count, cap, day, today } = retries;
+  if (day === null && count === 0) return { text: "No retry recorded yet", tone: "neutral" };
+  if (!today) return { text: `${count} of ${cap} retries spent on ${day ?? "an unrecorded day"}, not today`, tone: "neutral" };
+  return { text: `${count} of ${cap} retries spent today`, tone: retryTone(retries) };
+}
+
+/** Each repository's main colour, for the picker; null when it was not measured or not read. */
+export function repoMains(data: Dashboard, repos: readonly { key: string; home: boolean }[]): Record<string, "red" | "green" | null> {
+  const colour = (repo: { key: string; home: boolean }): "red" | "green" | null => {
+    const state = ciHealthPanel(data, repo.home ? undefined : repo.key)?.health?.main.state;
+    return state === "red" || state === "green" ? state : null;
+  };
+  return Object.fromEntries(repos.map((repo) => [repo.key, colour(repo)]));
+}
