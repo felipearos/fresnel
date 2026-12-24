@@ -318,7 +318,8 @@ function addBanner(): void {
   new ResizeObserver(() => {
     // Hidden by a test, it has none.
     if (banner.offsetHeight > 0) document.documentElement.style.setProperty("--demo-banner-height", `${banner.offsetHeight}px`);
-  }).observe(banner);
+    // The border box: the room for the home bar is padding, which the default does not watch.
+  }).observe(banner, { box: "border-box" });
 }
 
 if (document.body) addBanner();
