@@ -29,12 +29,14 @@ export interface ReposHost {
   env: NodeJS.ProcessEnv;
   git: (cwd: string, ...args: string[]) => string;
   labels: () => Record<number, string[]>;
+  /** Every label made in a repository, as `gh` was asked for it. */
+  labelsMade: () => string[];
   /** The config on the setup branch of `web`, or null before it is pushed. */
   setupConfig: () => Record<string, unknown> | null;
   /** Merge `web`'s setup pull request, as GitHub would: its checkout stays behind. */
   mergeSetup: () => void;
-  /** A supervisor in `web`, as far as the process table tells. */
-  runLoopInWeb: () => ChildProcess;
+  /** A supervisor in `web`, or in the checkout given, as far as the process table tells. */
+  runLoopInWeb: (at?: string) => ChildProcess;
 }
 
 export function reposHost(parent: string): ReposHost {
@@ -70,6 +72,8 @@ export function reposHost(parent: string): ReposHost {
     const root = join(home, name);
     git(home, "clone", "-q", `https://github.com/example-org/${name}.git`, name);
     writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+    // What the operations manual has every project ignore: an agent's worktree is clean with them in it.
+    writeFileSync(join(root, ".gitignore"), ".ralph/logs/\n.ralph/loop-name\n");
     if (configured) {
       cpSync(join(HARNESS, "fixtures", "loggd", ".ralph"), join(root, ".ralph"), { recursive: true });
       const path = join(root, ".ralph", "config.json");
@@ -99,6 +103,8 @@ case "$1 $2" in
   "repo list") echo '[{"nameWithOwner":"example-org/acme-api"},{"nameWithOwner":"example-org/acme-web"}]' ;;
   "api user") echo octo ;;
   "pr list") if [ -e "$pulls" ]; then cat "$pulls"; else echo '[]'; fi ;;
+  "label list") echo '[]' ;;
+  "label create") echo "$*" >>${JSON.stringify(join(parent, "labels-made"))} ;;
   "pr view") echo '{"statusCheckRollup":[]}' ;;
   "pr create")
     echo "[{\\"number\\":7,\\"url\\":\\"https://github.com/example-org/$name/pull/7\\",\\"headRefName\\":\\"ralph-setup\\",\\"baseRefName\\":\\"main\\",\\"state\\":\\"OPEN\\"}]" >"$pulls"
@@ -123,6 +129,7 @@ esac
     git,
     labels: () =>
       Object.fromEntries((JSON.parse(readFileSync(tickets, "utf8")) as { issues: { number: number; labels: string[] }[] }).issues.map(({ number, labels }) => [number, labels])),
+    labelsMade: () => (existsSync(join(parent, "labels-made")) ? readFileSync(join(parent, "labels-made"), "utf8").trim().split("\n") : []),
     setupConfig: () => {
       const shown = spawnSync("git", ["show", "ralph-setup:.ralph/config.json"], { cwd: bareWeb, encoding: "utf8", env });
       return shown.status === 0 ? (JSON.parse(shown.stdout) as Record<string, unknown>) : null;
@@ -131,6 +138,6 @@ esac
       git(bareWeb, "update-ref", "refs/heads/main", "refs/heads/ralph-setup");
       if (existsSync(join(pulls, "acme-web.json"))) writeFileSync(join(pulls, "acme-web.json"), "[]");
     },
-    runLoopInWeb: () => spawn("bash", [supervisor, "10"], { cwd: web, env, stdio: ["pipe", "ignore", "ignore"] }),
+    runLoopInWeb: (at = web) => spawn("bash", [supervisor, "10"], { cwd: at, env, stdio: ["pipe", "ignore", "ignore"] }),
   };
 }

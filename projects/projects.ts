@@ -10,6 +10,8 @@
  *   bun projects/projects.ts add <path> [--key <key>] [--label <label>]
  *                                       [--home-key <key>] [--home-label <label>]
  *   bun projects/projects.ts remove <key>
+ *   bun projects/projects.ts add-loop <name> [--role <role>]   put a loop on the roster its repositories share
+ *   bun projects/projects.ts remove-loop <name>
  *   bun projects/projects.ts route <ticket> <key>   label an open ticket for one repository, and for no other
  *
  * Each of those takes `--dry-run`, which says what it would do and writes
@@ -32,6 +34,7 @@ import { parseArgs } from "node:util";
 import { projectRoot } from "../loop/paths";
 import { projectProblem } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
+import { DEFAULT_ROLE, isRole } from "../roles/roles";
 import { gitCommonDir, membershipOf, sharedStateDir } from "./project-file";
 import type { Plan } from "./project-store";
 
@@ -75,7 +78,8 @@ const READS: Record<string, (root: string) => number> = { show, "state-dir": sta
 const USAGE = `usage: bun projects/projects.ts show | state-dir | sibling-key
        bun projects/projects.ts create [--name <name>] [--key <key>] | rename <name> | cap <n>|none
                               | add <path> [--key <key>] [--label <label>] [--home-key <key>] [--home-label <label>]
-                              | remove <key> | route <ticket> <key>   [--dry-run] [--json]`;
+                              | remove <key> | add-loop <name> [--role <role>] | remove-loop <name>
+                              | route <ticket> <key>   [--dry-run] [--json]`;
 
 /** The options each verb takes beside `--dry-run` and `--json`, and how many values. */
 const WRITES: Record<string, { values: number; options: string[] }> = {
@@ -84,6 +88,8 @@ const WRITES: Record<string, { values: number; options: string[] }> = {
   cap: { values: 1, options: [] },
   add: { values: 1, options: ["key", "label", "home-key", "home-label"] },
   remove: { values: 1, options: [] },
+  "add-loop": { values: 1, options: ["role"] },
+  "remove-loop": { values: 1, options: [] },
   route: { values: 2, options: [] },
 };
 
@@ -105,7 +111,8 @@ async function write(verb: string, args: string[], root: string): Promise<number
   const cap = verb === "cap" ? (positionals[0] === "none" ? null : Number(positionals[0])) : null;
   // `12`, `#12` or the tracker's own `ACM-12`.
   const ticket = verb === "route" ? Number(/^(?:#|[A-Za-z][A-Za-z0-9]*-)?([1-9]\d*)$/.exec(positionals[0] ?? "")?.[1]) : 0;
-  if (positionals.length !== takes || Number.isNaN(cap) || Number.isNaN(ticket)) {
+  const role = text("role") ?? DEFAULT_ROLE;
+  if (positionals.length !== takes || Number.isNaN(cap) || Number.isNaN(ticket) || !isRole(role)) {
     console.error(USAGE);
     return 2;
   }
@@ -120,6 +127,8 @@ async function write(verb: string, args: string[], root: string): Promise<number
     if (verb === "rename") return store.planRename(root, positionals[0]!, world);
     if (verb === "cap") return store.planCap(root, cap, world);
     if (verb === "remove") return store.planRemove(root, positionals[0]!, world);
+    if (verb === "add-loop") return store.planAddLoop(root, positionals[0]!, role, world);
+    if (verb === "remove-loop") return store.planRemoveLoop(root, positionals[0]!, world);
     if (verb === "route") return store.planRoute(root, ticket, positionals[1]!, world);
     return store.planAdd(root, resolve(positionals[0]!), { key: text("key"), label: text("label"), homeKey: text("home-key"), homeLabel: text("home-label") }, world);
   };

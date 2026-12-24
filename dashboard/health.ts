@@ -24,6 +24,7 @@ import type {
   Stage,
 } from "./contracts";
 import type { ControlStatusRead } from "./control-adapter";
+import { supervisorShown } from "./crew-view";
 
 /** How long one project's health is served before it is read again. */
 export const HEALTH_TTL_MS = 30_000;
@@ -34,6 +35,8 @@ const CONTROL_READS_AT_ONCE = 4;
 /** One roster loop's checkout, as the health read sees it. */
 export interface HealthLoop {
   loop: string;
+  /** The repository of the checkout, by key; absent in a project of one. */
+  repo?: string;
   loopStatus: LoopStatus;
   control: ControlStatusRead;
   supervisor: Liveness;
@@ -59,18 +62,40 @@ const DEGRADED_STATUSES: readonly LoopStatus[] = ["stale", "orphaned", "unknown"
 
 /** Fold one project's loops into its health. Pure: the read time is an argument. */
 export function projectHealth(project: string, loops: readonly HealthLoop[], readAt: string): ProjectHealthView {
-  const needs = loops.flatMap((loop) => {
-    const reason = needsYouFor(loop);
-    return reason === null ? [] : [{ loop: loop.loop, reason }];
+  const crew = byLoop(loops);
+  const needs = crew.flatMap(({ loop, supervisors }) => {
+    const reason = supervisors.map(needsYouFor).find((each) => each !== null) ?? null;
+    return reason === null ? [] : [{ loop, reason }];
   });
-  const running = loops.filter((loop) => loop.loopStatus === "running").length;
+  const running = crew.filter(({ supervisors }) => supervisors.some((loop) => loop.loopStatus === "running")).length;
   const degraded = loops.some(
     (loop) => DEGRADED_STATUSES.includes(loop.loopStatus) || loop.control.kind === "unreadable",
   );
   const health: ProjectHealth =
     needs.length > 0 ? "needs-you" : degraded ? "degraded" : running > 0 ? "running" : "idle";
-  const agents = loops.map(({ loop, loopStatus, supervisor, stage, lastEvent }) => ({ loop, loopStatus, supervisor, stage, lastEvent }));
-  return { project, readAt, health, needsYou: needs.length, needs, loops: loops.length, running, agents, problem: null };
+  const agents = crew.map(({ supervisors }) => {
+    const { loop, loopStatus, supervisor, stage, lastEvent } = supervisors[0]!;
+    return { loop, loopStatus, supervisor, stage, lastEvent };
+  });
+  return { project, readAt, health, needsYou: needs.length, needs, loops: crew.length, running, agents, problem: null };
+}
+
+/**
+ * One entry per agent, whatever number of repositories it has a supervisor in
+ * (#927), with the supervisor its row reads first. In a project of one
+ * repository two checkouts of one name stay two, as before.
+ */
+function byLoop(loops: readonly HealthLoop[]): { loop: string; supervisors: HealthLoop[] }[] {
+  const crew: { loop: string; supervisors: HealthLoop[] }[] = [];
+  for (const loop of loops) {
+    const same = loop.repo === undefined ? undefined : crew.find((entry) => entry.loop === loop.loop);
+    if (same === undefined) crew.push({ loop: loop.loop, supervisors: [loop] });
+    else same.supervisors.push(loop);
+  }
+  return crew.map(({ loop, supervisors }) => {
+    const shown = supervisorShown(supervisors.map((entry) => ({ entry, loopStatus: entry.loopStatus, supervisor: entry.supervisor, state: entry.stage === null ? null : { stage: entry.stage } })));
+    return { loop, supervisors: [...supervisors].sort((a, b) => Number(b === shown?.entry) - Number(a === shown?.entry)) };
+  });
 }
 
 /**
@@ -151,6 +176,7 @@ export async function readProjectHealth({
       ...(await Promise.all(
         batch.map(async (entry) => ({
           loop: entry.identity,
+          ...(entry.repo === undefined ? {} : { repo: entry.repo }),
           loopStatus: entry.loopStatus,
           supervisor: entry.supervisor,
           stage: entry.state?.stage ?? null,

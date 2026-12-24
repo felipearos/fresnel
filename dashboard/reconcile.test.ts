@@ -1137,6 +1137,42 @@ describe("the walk over the registry's projects", () => {
   });
 });
 
+describe("a project of several repositories (#927)", () => {
+  it("restarts a supervisor that crashed in the second repository as one at home is", async () => {
+    const [home, web] = [harness("api", { liveness: "alive" }), harness("web")];
+    const lines: string[] = [];
+    const targets = [{ ...home.target, repo: "api" }, { ...web.target, repo: "web" }];
+    const pass = await reconcile({ ...web.deps, targets: () => targets, log: (line) => lines.push(line) });
+    expect(pass.attempts).toMatchObject([{ outcome: "restarted", loop: "ralph" }]);
+    expect([startCalls(home).length, startCalls(web).length]).toEqual([0, 1]);
+    expect(startCalls(web)[0]!.cwd).toBe(web.worktree);
+    // The same name runs in both, so the line and the alert say which one.
+    expect(lines.join("\n")).toContain("software-factory/ralph in web restarted");
+    expect(restarts(web)[0]!.subject).toBe("ralph (software-factory, web): restart restarted");
+  });
+
+  it("bounds each repository's supervisor on its own", async () => {
+    const [home, web] = [harness("api-bound"), harness("web-bound")];
+    for (const minutes of [30, 20, 10]) web.pastAttempt(new Date(web.nowMs() - minutes * 60_000).toISOString());
+    const pass = await reconcile({ ...web.deps, targets: () => [{ ...home.target, repo: "api" }, { ...web.target, repo: "web" }] });
+    expect(pass.capped).toHaveLength(1);
+    expect([startCalls(home).length, startCalls(web).length]).toEqual([1, 0]);
+  });
+
+  it("walks an agent once in each repository, and watches the migrations of each at a root of its own", async () => {
+    const read = async () => ({
+      roster: [{ name: "ralph", role: "coder" as const }],
+      loops: [{ identity: "ralph", worktree: "/w/ralph", repo: "api" }, { identity: "ralph", worktree: "/w/web/ralph", repo: "web" }],
+    });
+    const targets = await targetsFrom([{ project: "acme", read }], () => ({ lifecycle: {} as never, agents: {} as never }));
+    expect(targets.map(({ repo, loop, worktree }) => [repo, loop, worktree])).toEqual([["api", "ralph", "/w/ralph"], ["web", "ralph", "/w/web/ralph"]]);
+    expect(await watchProjectsFrom([{ project: "acme", read }], () => {})).toEqual([
+      { project: "acme", repo: "api", root: { loop: "ralph", worktree: "/w/ralph" } },
+      { project: "acme", repo: "web", root: { loop: "ralph", worktree: "/w/web/ralph" } },
+    ]);
+  });
+});
+
 describe("the migration watchdog's walk over the registry's projects", () => {
   it("gives each project one root, the roster's first loop, and skips a project whose read fails", async () => {
     const lines: string[] = [];
@@ -1773,6 +1809,19 @@ describe("the migration-applied stall watchdog", () => {
     expect(reads[0]?.args).toEqual([...RECONCILE_SURFACE.gh.list]);
     expect(reads[1]?.args).toContain("repos/{owner}/{repo}/issues/77/events");
     expect(reads[1]?.args).not.toContain("--slurp");
+  });
+
+  it("tells the same number in two repositories of a project apart (#927)", async () => {
+    const f = fake();
+    const web = { loop: "ralph", worktree: "/w/web/ralph" };
+    const pass = await watchMigrations(deps(f, { projects: [{ project: "acme", repo: "api", root: ROOT }, { project: "acme", repo: "web", root: web }], pushed: new Set() }));
+    expect(pass.alerted).toEqual([{ project: "acme/api", pr: 77 }, { project: "acme/web", pr: 77 }]);
+    expect(pushes(f).map((call) => [flag(call, "--occurrence"), call.cwd])).toEqual([
+      [`migration-applied-stalled:api:77:${APPLIED}`, ROOT.worktree],
+      [`migration-applied-stalled:web:77:${APPLIED}`, web.worktree],
+    ]);
+    // The alert is the project's: its id is what the page and the devices know.
+    expect(pushes(f).map((call) => call.env[RECONCILE_SURFACE.push.env.project])).toEqual(["acme", "acme"]);
   });
 
   it("lists open PRs only, so a merged or closed one never pages", async () => {

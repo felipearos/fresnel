@@ -45,11 +45,12 @@ const ROSTER = [
 ] as const;
 
 /**
- * Every key a `DashboardLoop` carries. `retry` and `harness` are optional and left out. A
- * `Record` over the interface's keys, so a key added to the contract and not
- * here fails the typecheck rather than passing the shape check unnoticed.
+ * Every key a `DashboardLoop` carries. `retry` and `harness` are optional and left out, as
+ * are the two a project of several repositories adds. A `Record` over the interface's keys, so a
+ * key added to the contract and not here fails the typecheck rather than passing the shape check
+ * unnoticed.
  */
-const LOOP_KEYS: Record<Exclude<keyof DashboardLoop, "retry" | "harness">, true> = {
+const LOOP_KEYS: Record<Exclude<keyof DashboardLoop, "retry" | "harness" | "repo" | "supervisors">, true> = {
   loop: true,
   role: true,
   present: true,

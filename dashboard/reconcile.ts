@@ -260,6 +260,8 @@ export interface ReconcileTarget {
   project: string;
   loop: string;
   worktree: string;
+  /** The repository the worktree is of; absent in a project of one (#927). An agent has a target in each. */
+  repo?: string;
   /** The same deps `/api/start` builds for this loop's checkout. */
   lifecycle: LifecycleDeps;
   /** The same deps the start route gates with. */
@@ -409,7 +411,7 @@ export interface ReconcileProject {
    * The project's local read (`loop-state status --json` plus the roster,
    * no `gh`), as `createRalphAdapter(...).readLocal()` answers it.
    */
-  read: () => Promise<{ loops: readonly { identity: string | null; worktree: string }[] }>;
+  read: () => Promise<{ loops: readonly { identity: string | null; worktree: string; repo?: string }[] }>;
 }
 
 /**
@@ -431,7 +433,7 @@ export async function targetsFrom(
   const found = await Promise.all(
     projects.map(async (entry): Promise<ReconcileTarget[]> => {
       const key = `read:${entry.project}`;
-      let loops: readonly { identity: string | null; worktree: string }[];
+      let loops: readonly { identity: string | null; worktree: string; repo?: string }[];
       try {
         loops = (await entry.read()).loops;
       } catch (error) {
@@ -450,7 +452,7 @@ export async function targetsFrom(
         // name, and `start.sh` would refuse it; it is not a target.
         if (loop.identity === null) return [];
         const target = { project: entry.project, loop: loop.identity, worktree: loop.worktree };
-        return [{ ...target, ...build(target) }];
+        return [{ ...target, ...(loop.repo === undefined ? {} : { repo: loop.repo }), ...build(target) }];
       });
     }),
   );
@@ -476,11 +478,12 @@ function sayOnce(said: Said, key: string, reason: string, line: string, log: (li
 /** A project as the watchdog walk reads it: the local read with its roster. */
 export interface WatchProject {
   project: string;
-  read: () => Promise<{ roster: readonly RosterLoop[]; loops: readonly { identity: string | null; worktree: string }[] }>;
+  read: () => Promise<{ roster: readonly RosterLoop[]; loops: readonly { identity: string | null; worktree: string; repo?: string }[] }>;
 }
 
 /**
- * The migration watchdog's projects: one entry per registered project, with
+ * The migration watchdog's projects: one entry per registered project, or per
+ * repository of one that has several (each has pull requests of its own), with
  * the root `watchRoot` picks from its roster and worktrees. A project whose
  * read fails is logged and left out of this pass — the next tick reads it
  * again — so one broken project never keeps the others from being watched.
@@ -496,6 +499,10 @@ export async function watchProjectsFrom(
       try {
         const { roster, loops } = await entry.read();
         said?.delete(key);
+        const repos = [...new Set(loops.flatMap(({ repo }) => (repo === undefined ? [] : [repo])))];
+        if (repos.length > 1) {
+          return repos.map((repo) => ({ project: entry.project, repo, root: watchRoot(loops.filter((loop) => loop.repo === repo), rosterNames(roster)) }));
+        }
         return [{ project: entry.project, root: watchRoot(loops, rosterNames(roster)) }];
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
@@ -715,6 +722,9 @@ const outcomeOf = (result: StartResult): RestartOutcome => {
   }
 };
 
+/** A target as the log names it: with its repository, when its project has several. */
+const named = ({ project, loop, repo }: Pick<ReconcileTarget, "project" | "loop" | "repo">): string => `${project}/${loop}${repo === undefined ? "" : ` in ${repo}`}`;
+
 const bodyOf = (attempt: ReconcileAttempt, reason: string): string =>
   [
     `project: ${attempt.project}`,
@@ -769,7 +779,7 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
      */
     const declined = (why: string): void => {
       skip(why);
-      log(`reconcile: ${target.project}/${target.loop} is down and was NOT restarted: ${why}`);
+      log(`reconcile: ${named(target)} is down and was NOT restarted: ${why}`);
     };
     try {
       // Through the loop's OWN lifecycle adapter, the one the start route
@@ -778,11 +788,11 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
       // for every other loop.
       const report = await target.lifecycle.lifecycle.loopState();
       const verdict = decide(report, bootMs);
-      const saidKey = `loop:${target.project}/${target.loop}`;
+      const saidKey = `loop:${named(target)}`;
       // Keyed on the run as well as the reason, so a loop restarted by hand
       // that dies again the same way between two passes is said again.
       const sayLoop = (reason: string, line: string): void => {
-        if (deps.said !== undefined) sayOnce(deps.said, saidKey, `${report.run ?? ""}\0${reason}`, `reconcile: ${target.project}/${target.loop} ${line}`, log);
+        if (deps.said !== undefined) sayOnce(deps.said, saidKey, `${report.run ?? ""}\0${reason}`, `reconcile: ${named(target)} ${line}`, log);
       };
       // A loop that is up again, or that the pass acts on, forgets what was
       // said about it, so a later identical death is said again.
@@ -852,7 +862,7 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
         continue;
       }
       if (verdict.shutdown === true) {
-        log(`reconcile: ${target.project}/${target.loop} was stopped by the host shutdown before this boot — restarting`);
+        log(`reconcile: ${named(target)} was stopped by the host shutdown before this boot — restarting`);
       }
       const at = now().toISOString();
       const started = await startTarget(target);
@@ -881,7 +891,7 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
       await push(deps, {
         kind: RECONCILE_SURFACE.push.kinds.restarted,
         occurrence: `${RECONCILE_SURFACE.push.kinds.restarted}:${target.project}:${target.loop}:${at}`,
-        subject: `${target.loop} (${target.project}): restart ${attempt.outcome}`,
+        subject: `${target.loop} (${target.project}${target.repo === undefined ? "" : `, ${target.repo}`}): restart ${attempt.outcome}`,
         body: bodyOf(attempt, verdict.reason),
         priority: attempt.outcome === "restarted" ? "normal" : "high",
         worktree: target.worktree,
@@ -889,7 +899,7 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
         loop: target.loop,
         run: dead,
       });
-      log(`reconcile: ${target.project}/${target.loop} ${attempt.outcome}: ${attempt.why}`);
+      log(`reconcile: ${named(target)} ${attempt.outcome}: ${attempt.why}`);
     } catch (error) {
       skip(`could not be reconciled: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -1032,7 +1042,7 @@ async function retryStopped(
       await push(deps, {
         kind: kinds.retryCapped,
         occurrence: `${kinds.retryCapped}:${target.project}:${target.loop}:${boundary}`,
-        subject: `${target.loop} (${target.project}): retries capped`,
+        subject: `${target.loop} (${target.project}${target.repo === undefined ? "" : `, ${target.repo}`}): retries capped`,
         body: [
           `project: ${target.project}`,
           `loop: ${target.loop}`,
@@ -1085,7 +1095,7 @@ async function retryStopped(
   await push(deps, {
     kind: kinds.retried,
     occurrence: `${kinds.retried}:${target.project}:${target.loop}:${at}`,
-    subject: `${target.loop} (${target.project}): retry ${String(attemptNo)} of ${String(of)} ${attempt.outcome}`,
+    subject: `${target.loop} (${target.project}${target.repo === undefined ? "" : `, ${target.repo}`}): retry ${String(attemptNo)} of ${String(of)} ${attempt.outcome}`,
     body: [bodyOf(attempt, why), `cause: ${cause}`, `attempt: ${String(attemptNo)} of ${String(of)}`].join("\n"),
     priority: attempt.outcome === "restarted" ? "normal" : "high",
     worktree: target.worktree,
@@ -1094,7 +1104,7 @@ async function retryStopped(
     run,
     retry,
   });
-  log(`reconcile: ${target.project}/${target.loop} retry ${String(attemptNo)} of ${String(of)} ${attempt.outcome}: ${attempt.why}`);
+  log(`reconcile: ${named(target)} retry ${String(attemptNo)} of ${String(of)} ${attempt.outcome}: ${attempt.why}`);
 }
 
 /**
@@ -1180,7 +1190,7 @@ async function raiseCap(
   await push(deps, {
     kind: RECONCILE_SURFACE.push.kinds.capped,
     occurrence: `${RECONCILE_SURFACE.push.kinds.capped}:${target.project}:${target.loop}:${newest}`,
-    subject: `${target.loop} (${target.project}): restarts capped`,
+    subject: `${target.loop} (${target.project}${target.repo === undefined ? "" : `, ${target.repo}`}): restarts capped`,
     body: [
       `project: ${target.project}`,
       `loop: ${target.loop}`,
@@ -1247,8 +1257,8 @@ export function watchRoot(
 }
 
 export interface MigrationWatchDeps {
-  /** One entry per project — not per loop — with the root its reads run in. */
-  projects: readonly { project: string; root: WatchRoot | null }[];
+  /** One entry per project — not per loop — with the root its reads run in; one per repository of a project of several. */
+  projects: readonly { project: string; repo?: string; root: WatchRoot | null }[];
   adapter: ReconcileAdapter;
   alertSeconds: number;
   /** Epoch milliseconds; defaults to `Date.now`. */
@@ -1309,7 +1319,8 @@ export async function watchMigrations(deps: MigrationWatchDeps): Promise<Migrati
   const log = deps.log ?? ((): void => undefined);
   const kind = RECONCILE_SURFACE.push.kinds.migrationStalled;
   const pass: MigrationWatchPass = { alerted: [], skipped: [] };
-  for (const { project, root } of deps.projects) {
+  for (const { project: id, repo, root } of deps.projects) {
+    const project = repo === undefined ? id : `${id}/${repo}`;
     if (root === null) {
       pass.skipped.push({ project, pr: null, why: "no loop worktree to read gh in" });
       continue;
@@ -1335,7 +1346,7 @@ export async function watchMigrations(deps: MigrationWatchDeps): Promise<Migrati
       if (age < deps.alertSeconds * 1000) continue;
       // Keyed by the apply time AS READ, so a re-apply is a new page and the
       // same apply never is — across ticks and, through the fixed run, restarts.
-      const occurrence = `${kind}:${String(pr.number)}:${appliedAt}`;
+      const occurrence = `${kind}:${repo === undefined ? "" : `${repo}:`}${String(pr.number)}:${appliedAt}`;
       if (deps.pushed?.has(occurrence) === true) {
         pass.alerted.push({ project, pr: pr.number });
         continue;
@@ -1353,7 +1364,7 @@ export async function watchMigrations(deps: MigrationWatchDeps): Promise<Migrati
         ].join("\n"),
         priority: "high",
         worktree: root.worktree,
-        project,
+        project: id,
         loop: root.loop,
         run: RECONCILE_SURFACE.watchdog.run,
       });

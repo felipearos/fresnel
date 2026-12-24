@@ -46,7 +46,13 @@ describe("the project a clone belongs to", () => {
         { key: "web", path: "/w/web", slug: "example-org/web", label: "repo:web", home: false },
       ],
       coders: ["ralph", "wes"],
+      ownRoster: true,
     });
+  });
+
+  it("has a roster of its own only when its file says one", () => {
+    const { loops: _loops, ...rosterless } = FILE;
+    expect(host("rosterless", { ...rosterless, repos: [FILE.repos[1]] }, { version: 1, project: "acme", repo: "api" })).toMatchObject({ coders: [], ownRoster: false });
   });
 
   it("is none for a clone with no marker, whatever project files the host has", () => {
