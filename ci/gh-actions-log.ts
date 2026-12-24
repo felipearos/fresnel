@@ -258,6 +258,13 @@ export function readRun(gh: Gh, repo: string, run: string): ActionsRun {
   return readJson<ActionsRun>(gh, repo, ["api", `repos/${repo}/actions/runs/${run}`]);
 }
 
+/** The newest runs of a commit, every workflow's; a page of 100 is far more than one commit gets. */
+export function readRunsOf(gh: Gh, repo: string, sha: string): ActionsRun[] {
+  const path = `repos/${repo}/actions/runs?head_sha=${encodeURIComponent(sha)}&per_page=100`;
+  const body = readJson<{ workflow_runs?: ActionsRun[] }>(gh, repo, ["api", path]);
+  return Array.isArray(body.workflow_runs) ? body.workflow_runs : [];
+}
+
 const JOBS_PER_PAGE = 100;
 // A matrix past 2000 jobs is not a run a session reads; the cap keeps a
 // misbehaving API from paging forever.

@@ -4887,6 +4887,17 @@ pushes an empty commit to start a build instead of diagnosing a failure. A build
 with a failed job is `red` even when it was cancelled afterwards, and so is
 anything Buildkite does not answer clearly, a missing token included.
 
+The CI wait asks GitHub the same about a failed GitHub Actions check. Marking a
+pull request ready can start a second run at the same head, and the workflow's
+concurrency group then cancels the first one, whose checks stay on the head as
+failed. If no job of the cancelled run failed and a newer run of the same
+workflow exists at that head, the wait judges the newer run's checks and goes on
+until they report. The check stays `red` when a job or step of the cancelled run
+failed, when there is no newer run or it ended without that check, and when the
+first read of the runs fails. A summary job that runs with `if: always()`
+and fails because the jobs it needs were cancelled counts as a failed job. The
+pr-medic and the verifier do not ask this yet.
+
 The pr-medic's gate and its `case.ts` (`status` and `done`) use the same reading (#605). While
 another build replaces the cancelled one, the PR counts as still running and is
 not handed over. With no replacement it is handed over as `cancelled: build <n>`,
