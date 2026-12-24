@@ -26,6 +26,7 @@ import {
   ListTodo,
   PanelRight,
   RotateCcw,
+  Menu,
   Tag,
   TriangleAlert,
   UserRound,
@@ -83,6 +84,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { ActivityFeed } from "./activity";
 import { LabelsPage } from "./labels";
@@ -136,9 +138,13 @@ import {
   useProjects,
   useProjectsHealth,
   useProjectSleep,
+  useLoopHolds,
   useTimeFormat,
+  useUnreadAlerts,
   useUsage,
 } from "./use-reads";
+import { awaitsApproval, BAR_PAGES, badgeCount, barPageOf, needsOperator } from "./bottom-bar-model";
+import { type BarPlace, PhoneDock } from "./bottom-bar";
 import { landingProject, pagePath, parseLocation, projectName } from "./project-model";
 import { AddProjectButton, ProjectRail } from "./project-rail";
 import { HealthPills, ProjectCrumb } from "./project-header";
@@ -1988,6 +1994,62 @@ function LoopDetail({
 
 /* ------------------------------------------------------------------- app */
 
+/**
+ * The sheet of a phone, which holds two menus in Settings: the project's pages,
+ * from the bar's More, and the sections, from the header's title (#991). Each
+ * way in says which one it opens; a wider sidebar always shows the sections.
+ */
+interface PhoneMenu {
+  pages: boolean;
+  openPages: () => void;
+  openSections: () => void;
+}
+
+const PhoneMenuContext = createContext<PhoneMenu>({ pages: false, openPages: () => {}, openSections: () => {} });
+
+function PhoneMenuProvider({ children }: { children: React.ReactNode }) {
+  const { setOpenMobile } = useSidebar();
+  const [pages, setPages] = useState(false);
+  const menu = useMemo<PhoneMenu>(() => {
+    const open = (next: boolean) => () => {
+      setPages(next);
+      setOpenMobile(true);
+    };
+    return { pages, openPages: open(true), openSections: open(false) };
+  }, [pages, setOpenMobile]);
+  return <PhoneMenuContext.Provider value={menu}>{children}</PhoneMenuContext.Provider>;
+}
+
+/** What the bottom bar and the phone's sidebar say of the project, from one read each. */
+interface PhoneMarks {
+  /** Null while unknown. */
+  unread: number | null;
+  needsYou: boolean;
+}
+
+/** Read on a phone only: a wider sidebar shows neither, so there it costs no request. */
+function usePhoneMarks(loops: readonly DashboardLoop[], wanted: boolean): PhoneMarks {
+  const unread = useUnreadAlerts(wanted);
+  const holds = useLoopHolds(wanted ? loops.map((entry) => entry.loop) : []);
+  return { unread, needsYou: wanted && loops.some((entry) => needsOperator(entry, holds.get(entry.loop) ?? null)) };
+}
+
+/** The bottom bar of a project's pages. All projects has none until it gives its own places. */
+function ProjectDock({ project, screen, marks, children }: { project: string; screen: Screen; marks: PhoneMarks; children: React.ReactNode }) {
+  const { openMobile } = useSidebar();
+  const { openPages } = useContext(PhoneMenuContext);
+  const here = barPageOf(screen.page);
+  const places: BarPlace[] = BAR_PAGES.map(({ page: id, label }) => {
+    const { path, icon } = PAGES.find((entry) => entry.id === id)!;
+    const place = { id, label, icon, current: here === id, href: pagePath(project, path) };
+    if (id === "agents") return { ...place, mark: { dot: marks.needsYou, says: "an agent needs you" } };
+    if (id === "notifications") return { ...place, mark: { count: marks.unread ?? 0, says: `${marks.unread ?? 0} unread` } };
+    return place;
+  });
+  places.push({ id: "more", label: "More", icon: Menu, current: here === null, onTap: openPages, expanded: openMobile });
+  return <PhoneDock places={screen.page === "factory" ? null : places}>{children}</PhoneDock>;
+}
+
 /** A sidebar link: navigates in place and closes the mobile sheet. */
 function NavLink({
   to,
@@ -2051,12 +2113,17 @@ function PageNavLink({
  * nothing on the page to say that there are other sections.
  */
 function SettingsLink({ project, children, ...props }: Omit<React.ComponentProps<"a">, "href" | "onClick"> & { project: string }) {
+  const { isMobile } = useSidebar();
+  const { openSections } = useContext(PhoneMenuContext);
   return (
     <RouterLink
       {...props}
       to="/p/$project/settings/$section"
       params={{ project, section: "general" }}
-      onClick={scrollTopOnPlainClick}
+      onClick={(event) => {
+        scrollTopOnPlainClick(event);
+        if (isMobile) openSections();
+      }}
     >
       {children}
     </RouterLink>
@@ -2068,7 +2135,8 @@ function SettingsLink({ project, children, ...props }: Omit<React.ComponentProps
  * a phone the rail is not drawn there either, so without this there is none.
  */
 function FloorSettingsLink() {
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile } = useSidebar();
+  const { openSections } = useContext(PhoneMenuContext);
   return (
     <Tip content={SETTINGS_TITLE}>
       <Button asChild variant="ghost" size="icon" className="size-8 text-muted-foreground">
@@ -2079,7 +2147,7 @@ function FloorSettingsLink() {
           onClick={(event) => {
             scrollTopOnPlainClick(event);
             // The Settings menu, as from a project's sidebar.
-            if (isMobile) setOpenMobile(true);
+            if (isMobile) openSections();
           }}
         >
           <SettingsIcon className="size-4" />
@@ -2115,7 +2183,7 @@ function SidebarLoop({
   }, [refreshControl, onSent]);
   // The one state the sidebar animates: a live loop held for an approval wants you.
   const hold = control.read.state === "loading" ? null : (control.read.data?.hold ?? null);
-  const awaiting = entry.supervisor === "alive" && hold?.kind === "approval";
+  const awaiting = awaitsApproval(entry, hold?.kind ?? null);
   return (
     <SidebarMenuItem>
       <Controls entry={entry} status={control.read.state === "loading" ? null : control.read.data} onSent={refresh} contextMenu navigate={navigate}>
@@ -2159,6 +2227,7 @@ function AppSidebar({
   setup,
   go,
   onSent,
+  unread,
 }: {
   screen: Screen;
   feed: Feed<DashboardOverview>;
@@ -2172,10 +2241,14 @@ function AppSidebar({
   /** Where the project's setup stands; null when it is ready or not known. */
   setup: SetupStamp | null;
   go: (path: string) => void;
+  /** The unread alerts, on a phone; null elsewhere, and while unknown. */
+  unread: number | null;
 }) {
+  const { isMobile } = useSidebar();
+  const menu = useContext(PhoneMenuContext);
   const view = overviewView(feed, setup);
   const data = view.kind === "data" ? view.data : null;
-  const badges: Partial<Record<Page, number>> = data
+  const badges: Partial<Record<Page, number | string>> = data
     ? {
         agents: data.loops.length,
         ownership: data.ownership.contested.length || undefined,
@@ -2185,8 +2258,9 @@ function AppSidebar({
             unattributedRows(data.unattributed).length || undefined,
       }
     : {};
+  if (unread !== null && unread > 0) badges.notifications = badgeCount(unread);
   const onFloor = screen.page === "factory";
-  const settingsMode = isSettingsScreen(screen);
+  const settingsMode = isSettingsScreen(screen) && !(isMobile && menu.pages);
   const sectionChanges = useSectionChanges();
   const path = projects?.find((entry) => entry.id === project)?.path ?? null;
   // shadcn's nested-sidebar layout: the project rail is a fixed column, the
@@ -2580,7 +2654,8 @@ function usePanelAddress(): { tab: AddressTab | null; open: (tab: AddressTab) =>
 function SettingsCrumb({ screen, project }: { screen: Extract<Screen, { page: "settings" | "host-settings" }>; project: string }) {
   const factory = screen.page === "host-settings";
   const section = factory ? factorySection(screen.section).title : projectSection(screen.section).title;
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile } = useSidebar();
+  const { openSections } = useContext(PhoneMenuContext);
   const crumb = (
     <>
       <span className="text-muted-foreground">{SETTINGS_TITLE}</span>
@@ -2594,7 +2669,7 @@ function SettingsCrumb({ screen, project }: { screen: Extract<Screen, { page: "s
   if (isMobile) {
     return (
       <h1 className="min-w-0 text-sm">
-        <button type="button" className="flex h-9 max-w-full items-center gap-1.5" aria-haspopup="dialog" onClick={() => setOpenMobile(true)}>
+        <button type="button" className="flex h-9 max-w-full items-center gap-1.5" aria-haspopup="dialog" onClick={openSections}>
           {crumb}
           <ChevronsUpDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
@@ -2639,6 +2714,10 @@ function ProjectApp({
   }
   const { read: setup, refresh: refreshSetup } = useProjectSetup(project);
   const stamp = setupStamp(dataOf(setup));
+  const phone = useIsMobile();
+  const overview = overviewView(feed, stamp);
+  // The loops the sidebar draws: none while the project is not set up.
+  const marks = usePhoneMarks(overview.kind === "data" ? overview.data.loops : [], phone && screen.page !== "factory");
   // Every other project, read locally for the switcher. The server reads each
   // at most every 30 seconds however often this asks; while the stream is
   // live it is refreshed when another project's hub reports a change (`_/health`).
@@ -2748,6 +2827,7 @@ function ProjectApp({
             } as React.CSSProperties
           }
         >
+          <PhoneMenuProvider>
           <AppSidebar
             screen={screen}
             feed={feed}
@@ -2758,11 +2838,14 @@ function ProjectApp({
             setup={stamp}
             go={go}
             onSent={refresh}
+            unread={marks.unread}
           />
+          <ProjectDock project={project} screen={screen} marks={marks}>
           <SidebarInset ref={setInset}>
             <header data-frame-header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
               {/* The floor's sidebar is the rail alone, which collapsing would not change. */}
-              {screen.page !== "factory" && <SidebarTrigger className="-ml-1" />}
+              {/* On a phone the bottom bar's More opens it. */}
+              {screen.page !== "factory" && <SidebarTrigger className="-ml-1 max-md:hidden" />}
               {screen.page === "factory" ? (
                 <h1 className="truncate text-sm font-medium">{screenTitle(screen)}</h1>
               ) : settingsMode ? (
@@ -2888,6 +2971,8 @@ function ProjectApp({
               onClose={closeAddress}
             />
           </SidebarInset>
+          </ProjectDock>
+          </PhoneMenuProvider>
         </SidebarProvider>
       </BridgeContext.Provider>
     </ProjectSleepsContext.Provider>

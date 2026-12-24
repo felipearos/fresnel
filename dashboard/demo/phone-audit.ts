@@ -50,6 +50,7 @@ export function auditPage(): Finding[] {
     "[data-bridge-banner]",
     "[data-old-data]",
     "[data-page-help]",
+    "[data-phone-dock]",
     '[data-slot="sidebar"]',
     '[data-slot="dialog-content"]',
     TOASTS,
@@ -403,7 +404,7 @@ export interface Insets {
 export function controlsUnderInsets(insets: Insets): string[] {
   // More than `auditPage` calls the frame: the insets are kept by every side sheet and corner note.
   const FRAME =
-    '[data-frame-header], [data-sleep-banner], [data-bridge-banner], [data-slot="sidebar"], [data-slot="dialog-content"], [data-slot="sheet-content"], [data-corner-note]';
+    '[data-frame-header], [data-sleep-banner], [data-bridge-banner], [data-phone-dock], [data-slot="sidebar"], [data-slot="dialog-content"], [data-slot="sheet-content"], [data-corner-note]';
   const CONTROLS = 'button, [role="button"], [role="tab"], [role="menuitem"], a[href], input, select, textarea';
   // The demo's bar goes, and its stylesheet with it: that lifts the sidebar and
   // the toasts clear of the bar, and so of the home bar, which the real page

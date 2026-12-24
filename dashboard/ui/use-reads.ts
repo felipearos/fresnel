@@ -14,6 +14,7 @@
  * page's only read layer.
  */
 import type { AlertPageQuery } from "../alert-filter";
+import type { HoldKind } from "./bottom-bar-model";
 import { FIRST_ALERT_PAGE } from "./feed-model";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
@@ -570,6 +571,43 @@ export function useLoopControl(loop: string): Polled<ControlView> {
   );
   const read = useSyncExternalStore(binding.subscribe, binding.getSnapshot, loadingSnapshot);
   return { read, refresh: binding.refresh };
+}
+/**
+ * What each of `loops` is held for, by the same binding as `useLoopControl`,
+ * so it adds no request where a loop's row is drawn too.
+ */
+export function useLoopHolds(loops: readonly string[]): ReadonlyMap<string, HoldKind> {
+  const supplied = useContext(ReadStoreContext);
+  const project = shellProject();
+  // The names, not the array: callers build a fresh one each render.
+  const names = JSON.stringify(loops);
+  const bound = useMemo(() => {
+    const bindings = (JSON.parse(names) as string[]).map(
+      (loop) => [loop, bindLoopControl(() => supplied ?? getDefaultQueryReads(), project, loop, controlsFallback)] as const,
+    );
+    return {
+      subscribe: (listener: () => void) => {
+        const stops = bindings.map(([, binding]) => binding.subscribe(listener));
+        return () => stops.forEach((stop) => stop());
+      },
+      // A text, so that a read which changes no hold draws nothing again.
+      getSnapshot: () =>
+        JSON.stringify(
+          bindings.flatMap(([loop, binding]) => {
+            const read = binding.getSnapshot();
+            const hold = read.state === "loading" ? null : (read.data?.hold ?? null);
+            return hold === null ? [] : [[loop, hold.kind]];
+          }),
+        ),
+    };
+  }, [supplied, project, names]);
+  const holds = useSyncExternalStore(bound.subscribe, bound.getSnapshot, () => "[]");
+  return useMemo(() => new Map(JSON.parse(holds) as [string, HoldKind][]), [holds]);
+}
+/** How many alerts of the project are unread, by the read its Notifications page opens with; null while unknown, or not `wanted`. */
+export function useUnreadAlerts(wanted: boolean): number | null {
+  const { read } = usePolled(wanted ? notificationsRead(shellProject(), FIRST_ALERT_PAGE) : null);
+  return read.state === "loading" ? null : (read.data?.unread ?? null);
 }
 export const useNotifications = (query: AlertPageQuery = FIRST_ALERT_PAGE): Polled<NotificationsView> =>
   usePolled(notificationsRead(shellProject(), query));
