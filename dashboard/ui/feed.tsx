@@ -22,12 +22,11 @@ import {
   deliveryLine,
   deliveryTone,
   ALERTS_PER_PAGE,
-  alertAge,
   alertKey,
   alertListView,
   alertMark,
   alertPageQuery,
-  alertPull,
+  alertPullPage,
   emptyFeed,
   FEED_ONLY,
   findAlert,
@@ -62,7 +61,8 @@ import { PanelLink } from "./panel-link";
 import type { Read } from "./query-reads";
 import { ReadNote } from "./read-note";
 import { RecordRow } from "./record-row";
-import { pullHref, pullTab, repositories } from "./repositories";
+import { pullTab, repositories } from "./repositories";
+import { shortAge } from "./side-panel-model";
 import { useDetailSheet, type DetailSheetControl } from "./use-detail-sheet";
 import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, type Polled } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
@@ -330,7 +330,7 @@ function AlertRecord({ alert, sheet, showLoop = false }: { alert: NotificationVi
         facts={[
           showLoop && alert.loop,
           alert.ticket !== null && issueRef(alert.ticket),
-          alertAge(alert.at, Date.now()),
+          shortAge(alert.at, Date.now()),
           notDelivered(alert) && <span className="text-status-bad">not delivered</span>,
         ]}
         leading={
@@ -362,17 +362,14 @@ function SentTo({ alert }: { alert: NotificationView }) {
 
 /** What can be opened from an alert, the first as the main button; null when there is nothing. */
 function alertFoot(alert: NotificationView, repoUrl: string | null, onLoop?: () => void): ReactNode {
-  const pull = alertPull(alert);
-  // A body that is only the link says which repository: the same number in another one is somebody else's pull request.
-  const repo = repositories().find(({ url }) => url !== null && alert.body.trim() === `${url}/pull/${pull}`)?.key;
-  const pullUrl = pull === null ? null : pullHref(repoUrl, pull, repo);
+  const pull = alertPullPage(alert, repoUrl, repositories());
   const ticketUrl = alert.ticket === null ? null : issueHref(repoUrl, alert.ticket);
   const actions: ((variant: "default" | "outline") => ReactNode)[] = [];
-  if (pull !== null && pullUrl !== null) {
+  if (pull !== null) {
     actions.push((variant) => (
       <Button key="pull" asChild variant={variant}>
-        <PanelLink href={pullUrl} tab={pullTab(pull, repo)}>
-          Open PR #{pull}
+        <PanelLink href={pull.href} tab={pullTab(pull.pull, pull.repo)}>
+          Open PR #{pull.pull}
         </PanelLink>
       </Button>
     ));
@@ -401,10 +398,13 @@ function alertFoot(alert: NotificationView, repoUrl: string | null, onLoop?: () 
 function AlertSheet({
   sheet,
   find,
+  error,
   repoUrlOf,
   onLoop,
 }: {
   sheet: DetailSheetControl;
+  /** Why the feed could not be read: a reload can open the sheet before any read, and it covers the page's own line. */
+  error: string | null;
   find: (record: string) => NotificationView | null | undefined;
   repoUrlOf: (alert: NotificationView) => string | null;
   /** Set on the overview, where the loop is named and its page can be opened. */
@@ -412,7 +412,7 @@ function AlertSheet({
 }) {
   const tf = useTimeFormat();
   const detail = (alert: NotificationView): SheetRecord => {
-    const age = alertAge(alert.at, Date.now());
+    const age = shortAge(alert.at, Date.now());
     return {
       title: alert.subject,
       body: (
@@ -424,7 +424,7 @@ function AlertSheet({
               { label: "Priority", value: alert.priority },
               ...(alert.ticket === null ? [] : [{ label: "Ticket", value: issueRef(alert.ticket) }]),
               { label: "Iteration", value: alert.iteration ?? "none" },
-              { label: "Raised", value: age === "" ? tf.stamp(alert.at) : `${tf.stamp(alert.at)}, ${age} ago` },
+              { label: "Raised", value: [tf.stamp(alert.at), age === "now" ? "just now" : age && `${age} ago`].filter(Boolean).join(", ") },
             ]}
           />
           {hasBody(alert) && <p className="text-sm leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap">{alert.body}</p>}
@@ -435,7 +435,7 @@ function AlertSheet({
     };
   };
   return (
-    <DetailSheet sheet={sheet} find={find}>
+    <DetailSheet sheet={sheet} find={find} texts={error === null ? undefined : { loading: `The feed could not be loaded: ${error}` }}>
       {detail}
     </DetailSheet>
   );
@@ -568,7 +568,7 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
         )}
       </CardContent>
       {/* Outside the list, which a filter can empty under an open sheet. */}
-      <AlertSheet sheet={sheet} find={(record) => (data === null ? undefined : findAlert(record, [data], []))} repoUrlOf={() => repoUrl} />
+      <AlertSheet sheet={sheet} error={error} find={(record) => (data === null ? undefined : findAlert(record, [data], []))} repoUrlOf={() => repoUrl} />
     </Card>
   );
 }
@@ -667,6 +667,7 @@ export function NotificationsOverview({
       {/* Outside the list, which a filter can empty under an open sheet. */}
       <AlertSheet
         sheet={sheet}
+        error={error}
         find={(record) => (data === null ? undefined : findAlert(record, data.loops, data.recent))}
         repoUrlOf={(alert) => repoUrls[alert.loop] ?? null}
         onLoop={(alert) => {

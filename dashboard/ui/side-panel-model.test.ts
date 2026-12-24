@@ -307,6 +307,19 @@ describe("filtering and ages", () => {
     expect(shortAge(null, NOW)).toBeNull();
     expect(shortAge("garbage", NOW)).toBeNull();
   });
+
+  it.each([
+    [60_000 - 1, "now"],
+    [60_000, "1m"],
+    [3_600_000 - 1, "59m"],
+    [3_600_000, "1h"],
+    [24 * 3_600_000 - 1, "23h"],
+    [24 * 3_600_000, "1d"],
+    // A loop's clock ahead of the browser's.
+    [-5 * 60_000, "now"],
+  ])("rounds an age of %i ms down to %s", (ago, age) => {
+    expect(shortAge(new Date(NOW - ago).toISOString(), NOW)).toBe(age);
+  });
 });
 
 describe("pageHasPanel", () => {

@@ -4,12 +4,12 @@ import { describe, expect, it } from "vitest";
 import type { HistoryView, LoopRunView, NotificationFeed, NotificationView } from "../contracts";
 import { ALERT_PULLS } from "../../test-support/alert-pulls";
 import {
-  alertAge,
   alertFacet,
   alertKey,
   alertListView,
   alertMark,
   alertPull,
+  alertPullPage,
   deliveryLine,
   deliveryTone,
   emptyFeed,
@@ -104,38 +104,37 @@ describe("the feed's words", () => {
   });
 });
 
-describe("an alert's age", () => {
-  const NOW = Date.parse("2026-09-22T12:00:00Z");
-  const SECOND = 1000;
-  const MINUTE = 60 * SECOND;
-  const HOUR = 60 * MINUTE;
-
-  it.each([
-    { ago: 0, age: "0s" },
-    { ago: 40 * SECOND, age: "40s" },
-    { ago: MINUTE - 1, age: "59s" },
-    { ago: MINUTE, age: "1m" },
-    { ago: 37 * MINUTE + 59 * SECOND, age: "37m" },
-    { ago: HOUR - 1, age: "59m" },
-    { ago: HOUR, age: "1h" },
-    { ago: 24 * HOUR - 1, age: "23h" },
-    { ago: 24 * HOUR, age: "1d" },
-    { ago: 71 * HOUR, age: "2d" },
-    // A loop's clock ahead of the browser's.
-    { ago: -5 * MINUTE, age: "0s" },
-  ])("is $age after $ago ms", ({ ago, age }) => {
-    expect(alertAge(new Date(NOW - ago).toISOString(), NOW)).toBe(age);
-  });
-
-  it("is empty for a time that cannot be read", () => {
-    expect(alertAge("not a time", NOW)).toBe("");
-  });
-});
-
 describe("the pull request an alert is about", () => {
   // The web push plugin's copy of the rule runs the same cases (`plugins/webpush/plugin.test.ts`).
   it.each(ALERT_PULLS)("$what: $pull", ({ subject, body, pull }) => {
     expect(alertPull({ subject, body })).toBe(pull);
+  });
+
+  describe("in a project of several repositories", () => {
+    const API = "https://github.com/example-org/acme-api";
+    const WEB = "https://github.com/example-org/acme-web";
+    const REPOS = [
+      { key: "api", slug: "example-org/acme-api", home: true, url: API },
+      { key: "web", slug: "example-org/acme-web", home: false, url: WEB },
+      { key: "docs", slug: "example-org/acme-docs", home: false, url: null },
+    ];
+    const red = { subject: "CI failed for PR #41", body: "test  fail" };
+
+    it("is in the one the loop works in, when only the subject names it", () => {
+      expect(alertPullPage(red, WEB, REPOS)).toEqual({ pull: 41, href: `${WEB}/pull/41`, repo: "web" });
+      expect(alertPullPage(red, API, REPOS)).toEqual({ pull: 41, href: `${API}/pull/41`, repo: "api" });
+    });
+
+    it("is in the one its link names, wherever the loop works", () => {
+      expect(alertPullPage({ subject: "Opened", body: `${API}/pull/42` }, WEB, REPOS)).toEqual({ pull: 42, href: `${API}/pull/42`, repo: "api" });
+      expect(alertPullPage({ subject: "Opened", body: `${WEB}/pull/42` }, API, REPOS)).toEqual({ pull: 42, href: `${WEB}/pull/42`, repo: "web" });
+    });
+
+    it("needs no list in a project of one, and is nowhere without a page or a number", () => {
+      expect(alertPullPage(red, API, [])).toEqual({ pull: 41, href: `${API}/pull/41`, repo: undefined });
+      expect(alertPullPage(red, null, REPOS)).toBeNull();
+      expect(alertPullPage({ subject: "The gate failed", body: "" }, API, REPOS)).toBeNull();
+    });
   });
 });
 

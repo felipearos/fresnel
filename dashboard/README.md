@@ -4220,7 +4220,8 @@ measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab; the loop page's Pause, Stop,
 their menus and Models; its Details, each row opened; the Notifications
-page's confirmation before marking every alert read, opened at both widths; and
+page's confirmation before marking every alert read, opened at both widths, and
+an alert's sheet, its actions and the way back to the list (#1020); and
 the Intake page's tab rows, swiped with touch events (#1075).
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,

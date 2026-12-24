@@ -16,6 +16,7 @@ import type {
 } from "../contracts";
 import { alertFacet, filterAlerts, NO_ALERT_FILTER, type AlertFilter, type AlertPageQuery } from "../alert-filter";
 import { paginate, type Page } from "./pager-model";
+import type { Repositories } from "./repositories";
 
 export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
 
@@ -53,22 +54,6 @@ export const notDelivered = ({ deliveries }: Pick<NotificationView, "deliveries"
 export const alertMark = ({ priority, read }: Pick<NotificationView, "priority" | "read">): string =>
   `${priority === "high" ? "high priority, " : ""}${read ? "read" : "unread"}`;
 
-/**
- * An alert's age in one unit, rounded down, because a phone row has no room for
- * more: `37m`. A time ahead of this clock is `0s`, and one that cannot be read
- * is empty.
- */
-export function alertAge(iso: string, nowMs: number): string {
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return "";
-  const seconds = Math.max(0, Math.floor((nowMs - at) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
-}
-
 const positive = (value: string | undefined): number | null => {
   const number = Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
@@ -82,6 +67,24 @@ const positive = (value: string | undefined): number | null => {
  */
 export function alertPull({ subject, body }: Pick<NotificationView, "subject" | "body">): number | null {
   return positive(/^https:\/\/\S+\/pull\/(\d+)$/.exec(body.trim())?.[1]) ?? positive(/\bPR #(\d+)\b/.exec(subject)?.[1]);
+}
+
+/**
+ * Where that pull request is. A project of several repositories can have the
+ * same number in each: the link says which, else it is the one the loop works
+ * in, whose page is `loopPage`. Null when there is none, or no page to open.
+ */
+export function alertPullPage(
+  alert: Pick<NotificationView, "subject" | "body">,
+  loopPage: string | null,
+  repos: Repositories,
+): { pull: number; href: string; repo: string | undefined } | null {
+  const pull = alertPull(alert);
+  if (pull === null) return null;
+  const at = (page: string): string => `${page}/pull/${pull}`;
+  const repo = repos.find(({ url }) => url !== null && at(url) === alert.body.trim()) ?? repos.find(({ url }) => url !== null && url === loopPage);
+  const page = repo?.url ?? loopPage;
+  return page === null ? null : { pull, href: at(page), repo: repo?.key };
 }
 
 /** Names one alert among every loop's: its id is unique only within its loop. */
