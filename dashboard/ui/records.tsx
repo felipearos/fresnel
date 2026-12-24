@@ -24,6 +24,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { IssueLink, Quiet } from "./label";
 import { SkeletonTable } from "./loading";
+import { PageProse } from "./page-frame";
 import type { TimeFormat } from "./time-format";
 import { compactTokens } from "./usage";
 import { useTimeFormat } from "./use-reads";
@@ -114,11 +115,12 @@ export function Ownership({
   repoUrls: Record<string, string | null>;
 }) {
   const intro = (
-    <div>
-      <h2 className="text-sm font-medium">Ownership</h2>
-      <p className="text-sm text-muted-foreground">
-        Claimed and in-flight tickets across every loop on this machine, and which loop owns each.
-      </p>
+    <div className="max-md:contents">
+      <h2 className="text-sm font-medium max-md:sr-only">Ownership</h2>
+      <PageProse
+        className="text-sm text-muted-foreground"
+        text="Claimed and in-flight tickets across every loop on this machine, and which loop owns each."
+      />
     </div>
   );
   if (ownership === null) {
@@ -147,7 +149,7 @@ export function Ownership({
       {ownership.issues.length === 0 ? (
         <Quiet>No claimed or in-flight tickets.</Quiet>
       ) : (
-        <div className="overflow-x-auto rounded-xl border">
+        <div data-page-box className="overflow-x-auto rounded-xl border">
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">

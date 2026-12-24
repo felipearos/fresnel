@@ -71,7 +71,7 @@ export function ConnectorTile({
   children?: ReactNode;
 }) {
   return (
-    <li className="grid gap-3 rounded-lg border px-3 py-2.5">
+    <li data-item-card className="grid gap-3 rounded-lg border px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         {mark ?? <ConnectorMark id={id} className="size-5 shrink-0" />}
         <span className="flex flex-col">

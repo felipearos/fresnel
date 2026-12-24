@@ -47,6 +47,7 @@ import { CutText, IssueLink } from "./label";
 import { SkeletonRows } from "./loading";
 import { FacetSelect, FilterChips, Pager, SearchBox } from "./pager";
 import { dataOf } from "./full-lists-model";
+import { PageProse } from "./page-frame";
 import type { Read } from "./query-reads";
 import { ReadNote } from "./read-note";
 import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, type Polled } from "./use-reads";
@@ -454,22 +455,28 @@ export function NotificationsOverview({
   if (fresh !== null) last.current = read;
   const data = last.current === null ? null : dataOf(last.current);
   const unreadable = data?.loops.filter((feed) => feed.problem?.kind === "unreadable") ?? [];
+  const marks = data === null ? [] : unreadMarks(data.loops);
+  // Nothing to count or mark: a phone, whose header has the title, would keep an empty box.
+  const bare = marks.length === 0 && (data === null || data.unread === 0);
 
   return (
     <Card className="gap-4 py-5 shadow-none">
-      <CardHeader className="px-5">
+      <CardHeader className={cn("px-5", bare && "max-md:contents max-md:*:contents")}>
         <CardTitle className="flex items-center gap-2 text-sm">
-          <Bell className="size-4" />
-          Notifications
+          <span className="max-md:sr-only md:contents">
+            <Bell className="size-4" />
+            Notifications
+          </span>
           {data !== null && data.unread > 0 && (
             <Badge variant="outline" className={TONE_TINT.info}>
               {data.unread} unread
             </Badge>
           )}
         </CardTitle>
-        <CardDescription className="text-xs max-md:col-span-2">The newest alerts across every loop.</CardDescription>
-        {/* On a phone the count makes the button too wide to sit beside the title: it takes its own line. */}
-        <CardAction className="max-md:col-span-2 max-md:col-start-1 max-md:row-span-1 max-md:row-start-3 max-md:mt-1 max-md:justify-self-start">
+        <CardDescription className="text-xs max-md:contents">
+          <PageProse text="The newest alerts across every loop." />
+        </CardDescription>
+        <CardAction>
           <MarkAllReadButton feeds={data?.loops ?? []} onDone={reload} />
         </CardAction>
       </CardHeader>

@@ -297,3 +297,59 @@
     min-height: 2rem;
   }
 }
+
+/*
+ * One gutter (#990): the page body holds it, so a card that is a section of
+ * the page gives up its box, or its text would sit two gutters in. A card
+ * that is one item of a list keeps it, since the box is what tells one item
+ * from the next; it says so with `data-item-card`. A bordered box that is no
+ * `Card` (a table's, a settings group's) is flat with
+ * `data-page-box`, or with `data-page-bleed` when its rows bring the padding.
+ * Only in the page body: a card in a sheet or a dialog has that one's padding.
+ */
+@media (width < 48rem) {
+  [data-page-body] [data-slot="card"]:not([data-item-card], [data-item-card] *, [data-slot="card"] *) {
+    /* A cell that covers what scrolls under it is painted in the card's colour. */
+    --card: var(--background);
+    padding: 0;
+    overflow: visible;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  [data-page-body]
+    [data-slot="card"]:not([data-item-card], [data-item-card] *, [data-slot="card"] *)
+    > :is([data-slot="card-header"], [data-slot="card-content"], [data-slot="card-footer"]) {
+    padding-inline: 0;
+  }
+  /* Without a box a line tells one section from the one before it. */
+  [data-page-body] [data-slot="card"]:not([data-item-card], [data-item-card] *, [data-slot="card"] *, :first-child) {
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+
+  [data-page-body] [data-page-box] {
+    padding-inline: 0;
+    background: none;
+    border-inline: 0;
+    border-radius: 0;
+  }
+  /* A box whose rows have a padding of their own reaches both edges instead, so that padding is the gutter. */
+  [data-page-body] [data-page-bleed] {
+    margin-inline: -1rem;
+    border-inline: 0;
+    border-radius: 0;
+  }
+  [data-page-box] [data-slot="table-row"] > :first-child:not([colspan]) {
+    padding-left: 0;
+  }
+  [data-page-box] [data-slot="table-row"] > :last-child:not([colspan]) {
+    padding-right: 0;
+  }
+
+  /* The first item's text is as near the header as the rest of the page's. */
+  [data-page-body] [data-item-card] > [data-slot="card"] {
+    padding-block: 1rem;
+  }
+}

@@ -106,6 +106,8 @@ import {
 import { copyText } from "./copy-text";
 import { Quiet } from "./label";
 import { SkeletonTable } from "./loading";
+import { PageProse, useOldData } from "./page-frame";
+import { oldDataOf } from "./page-frame-model";
 import { LOCAL_ONLY } from "./remote-model";
 import { Dot } from "./shell-parts";
 import { useAutomations, useProjectRepos, useProjects, useTimeFormat } from "./use-reads";
@@ -127,6 +129,7 @@ export function AutomationsPage({ project, opening }: { project: string; opening
 
 function Automations({ project, opening }: { project: string; opening: ScopeFilter }) {
   const { read, refresh, busy } = useAutomations();
+  useOldData(oldDataOf(read));
   const projectsRead = useProjects().read;
   const projects = projectsRead.state === "loading" ? [] : (projectsRead.data?.projects.map((entry) => entry.id) ?? []);
   const [tab, setTab] = useState<Tab>("automations");
@@ -152,7 +155,7 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="mr-auto max-w-prose text-xs text-muted-foreground">They run on this machine whether or not this page is open.</p>
+        <PageProse className="mr-auto max-w-prose text-xs text-muted-foreground" text="They run on this machine whether or not this page is open." />
         <Button size="sm" variant="outline" disabled={busy || loading} onClick={refresh} aria-label="Refresh">
           <RotateCw className={cn("size-3.5", busy && "animate-spin")} />
         </Button>
@@ -460,7 +463,7 @@ function RunStatsCards({ runs, nowMs }: { runs: AutomationRunView[] | null; nowM
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
       {cards.map((card) => (
-        <Card key={card.label} className="py-3">
+        <Card key={card.label} data-item-card className="py-3">
           <CardContent className="px-4">
             <div className="text-xs text-muted-foreground">{card.label}</div>
             {card.value === null ? (

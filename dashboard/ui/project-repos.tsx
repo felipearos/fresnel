@@ -26,6 +26,8 @@ import { readAnswer, settleCommand, settleWrite } from "./form-draft-session";
 import { FormSection } from "./form-section";
 import { lazyDialog } from "./lazy";
 import { SkeletonFields } from "./loading";
+import { useOldData } from "./page-frame";
+import { oldDataOf } from "./page-frame-model";
 import { addBody, agentsWithout, EMPTY_ADD, offered, repoState, sentence, type AddDraft, type MissingCheckout } from "./project-repos-model";
 import { SetupPanel } from "./setup";
 import { Dot, TONE_TEXT } from "./shell-parts";
@@ -388,7 +390,7 @@ function MissingCheckouts({ agents, onMade }: { agents: readonly MissingCheckout
     setTroubles(found);
   };
   return (
-    <div className="grid gap-2 rounded-lg border p-3 text-sm" data-missing-checkouts>
+    <div className="grid gap-2 rounded-lg border p-3 text-sm" data-page-box data-missing-checkouts>
       {agents.length > 0 && (
         <>
           <p className="text-muted-foreground">An agent takes a repository's tickets once it has a worktree there.</p>
@@ -419,6 +421,7 @@ function MissingCheckouts({ agents, onMade }: { agents: readonly MissingCheckout
 
 export function ProjectRepositories({ project }: { project: string }) {
   const { read, refresh } = useProjectRepos(project);
+  useOldData(oldDataOf(read));
   // Adding a repository that was a project of its own takes it off the rail.
   const { refresh: refreshProjects } = useProjects();
   const crew = useDashboard(project);

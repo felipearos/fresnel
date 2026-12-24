@@ -465,18 +465,21 @@ function Unparks({ entry }: { entry: CiParkedView }) {
 /** One of the panel's cards, in the weight every other dashboard card has. */
 const PanelCard = ({
   title,
+  repeated = false,
   action,
   actionTitle,
   children,
 }: {
   title: string;
+  /** The title is the page's own, which a phone's header already says; only for a card with no `action`. */
+  repeated?: boolean;
   action?: string | null;
   actionTitle?: string;
   children: React.ReactNode;
 }) => (
   <Card className="gap-4 py-5 shadow-none">
-    <CardHeader className="px-5">
-      <CardTitle className="text-sm">{title}</CardTitle>
+    <CardHeader className={cn("px-5", repeated && "max-md:contents")}>
+      <CardTitle className={cn("text-sm", repeated && "max-md:sr-only")}>{title}</CardTitle>
       {action != null && (
         <Tip content={actionTitle}>
           <CardAction className="text-xs tabular-nums text-muted-foreground">
@@ -520,8 +523,8 @@ export function CiHealthPanel({
         });
   return (
     <div data-thumb-links className="space-y-4">
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-sm font-semibold">CI health</h2>
+      <div className={cn("flex items-baseline justify-between gap-3", panel.readAt === null && "max-md:contents")}>
+        <h2 className="text-sm font-semibold max-md:sr-only">CI health</h2>
         {/* Every other project-scoped panel dates its picture; this is the one
             read taken fresh on every poll, so saying when is cheap and the
             operator should not have to assume it. */}
@@ -535,7 +538,7 @@ export function CiHealthPanel({
       </div>
 
       {health === null ? (
-        <PanelCard title="CI health">
+        <PanelCard title="CI health" repeated>
           <Quiet>CI health is unknown: {panel.problem ?? "the store could not be read."}</Quiet>
         </PanelCard>
       ) : (
@@ -746,8 +749,8 @@ const STRIP_LABELS = ["Main", "Infra incidents", "CI time lost · 24h", "Retries
 export function CiHealthLoading() {
   return (
     <div className="space-y-4">
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-sm font-semibold">CI health</h2>
+      <div className="flex items-baseline justify-between gap-3 max-md:contents">
+        <h2 className="text-sm font-semibold max-md:sr-only">CI health</h2>
       </div>
       <Loading label="Loading CI health…" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {STRIP_LABELS.map((label) => (
@@ -800,8 +803,8 @@ function CiHealthOf({ data, repoUrls, repo }: { data: Dashboard; repoUrls: Recor
   if (ciHealthPanel(data, repo) === null) {
     return (
       <Card className="gap-4 py-5 shadow-none">
-        <CardHeader className="px-5">
-          <CardTitle className="text-sm">CI health</CardTitle>
+        <CardHeader className="px-5 max-md:contents">
+          <CardTitle className="text-sm max-md:sr-only">CI health</CardTitle>
         </CardHeader>
         <CardContent className="px-5">
           <Quiet>

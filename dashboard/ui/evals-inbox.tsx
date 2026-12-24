@@ -21,6 +21,7 @@ import { inboxCost } from "./evals-model";
 import { evalsScreen } from "./evals-screen-model";
 import { Quiet } from "./label";
 import { SkeletonTable } from "./loading";
+import { PageProse } from "./page-frame";
 import { ReadNote } from "./read-note";
 import { useEvalInbox, useEvals, useTimeFormat } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
@@ -139,7 +140,7 @@ export function EvalInboxScreen({ onOpenRun }: { onOpenRun: (id: string) => void
   const entries = screen.view?.entries ?? [];
   return (
     <div className="space-y-4">
-      <p className="text-xs text-muted-foreground">Runs recommended by an agent or a person, waiting for you to start or dismiss them.</p>
+      <PageProse className="text-xs text-muted-foreground" text="Runs recommended by an agent or a person, waiting for you to start or dismiss them." />
       {screen.stale && <ReadNote read={read} />}
       {screen.show === "problem" && (
         <Alert className="bg-transparent">

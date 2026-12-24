@@ -3605,7 +3605,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `DisabledTip` for a disabled control's reason. A mark or caption that only
   explains takes `HelpTip` or `TapTooltip` (`ui/help-tip.tsx`) instead: a plain
   tooltip opens on hover and focus, so a finger never sees it, and these open on
-  a tap too. A native `title` is kept
+  a tap too. A page's intro is longer than a tip and takes `PageProse`. A native `title` is kept
   only where it finishes truncated text.
 
   The config is edited in place, with no read-only copy beside a form:
@@ -3995,7 +3995,8 @@ can stay up to ten minutes after an update or a restart.
 The strip under the top bar (`ui/harness-notice.tsx`) shows when a checkout is
 missing merged changes, when a running loop runs older code than its checkout
 holds, or when the check could not be made. It opens to the changes, the update
-command and the loops that need a restart. The page never updates anything.
+command and the loops that need a restart. The page never updates anything. On a
+phone it is one line, and a tap shows all of it ("Phone width", below).
 
 After each reconcile pass `watchHarness` raises one `harness-behind` alert for the
 host when a checkout with a running loop has been missing a change for more than
@@ -4265,6 +4266,37 @@ says with Tailwind's `max-md:`, the same breakpoint. A row of view tabs is a
 keeps the chosen tab in view. With `variant="default"` (without one it is
 `line`) it is the filled bar of the Intake page, which scrolls from its first
 tab wherever it does not fit (#1075).
+
+#### The frame of a page on a phone
+
+`ui/page-frame.tsx` (#990) is the frame around every page, the intake's own
+included, so that a page's content starts right under the header. It changes
+nothing at 768 px or wider. A page tells the frame what it needs to:
+
+| A page has | It uses | On a phone |
+| --- | --- | --- |
+| an intro | `<PageProse text="…">` | the text is behind the `?` in the header (`PageHelpButton`); a tab with an intro of its own changes it |
+| a title the header already shows | `max-md:sr-only` on its heading | only a screen reader finds it |
+| a read that can fail and keep its data | `useOldData(oldDataOf(read))` | one amber line under the header, "Data from 10:42, the last read failed", until a read succeeds; `ReadNote` says it already |
+| a notice across the page | `<NoticeWords>` around its words | one 32 px line, which a tap opens; the harness notice folds more than its words, so it takes `ONE_LINE` alone |
+
+The footer's "Refreshes every 5 seconds" is in the help text there too.
+The page body (`data-page-body`) holds the one gutter, 16 px a side and 12 px
+under the header. So in `ui/phone.css` a `Card` that is a section of a page
+loses its box and side padding. The exceptions say so with a mark:
+
+- `data-item-card`: one item of a list, which keeps its box, since that is what
+  tells it from the next.
+- `data-page-box`: a bordered box that is no `Card`, such as a table's, made
+  flat like one.
+- `data-page-bleed`: a box whose rows have a 16 px padding of their own. It
+  reaches both edges, and that padding is the gutter.
+
+`auditPageFrame` (`demo/phone-audit.ts`) runs on every page of the walk. It fails
+when the first line of content is more than 110 px from the top, when a notice
+is over 32 px high, when a title is cut or drawn twice, when an intro is left
+on the page, or when page-level text starts more than 16 px from the edge.
+The walk runs with the harness notice shown.
 
 ### Phone pieces
 

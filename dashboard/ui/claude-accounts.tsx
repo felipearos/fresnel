@@ -68,6 +68,8 @@ import {
   type SpentAlert,
 } from "./claude-accounts-model";
 import { SkeletonTable } from "./loading";
+import { useOldData } from "./page-frame";
+import { oldDataOf } from "./page-frame-model";
 import { LOCAL_ONLY } from "./remote-model";
 import { Dot, TONE_TEXT } from "./shell-parts";
 import { useClaudeAccounts, useTimeFormat } from "./use-reads";
@@ -134,6 +136,8 @@ function AccountsLink({ children }: { children: React.ReactNode }) {
 
 export function ClaudeAccounts({ project, show, className }: { project: string; show: Show; className?: string }) {
   const { read, refresh } = useClaudeAccounts(project);
+  // A 404 draws nothing, so there is no old data on the screen either.
+  useOldData(read.state === "error" && read.status === 404 ? null : oldDataOf(read));
   // The route is local only, so its lock says whether this is the remote page.
   const remote = useCommandAvailability(PATH).why === LOCAL_ONLY;
   // The remote page (which reads nothing, so stays loading), or a server without the route.

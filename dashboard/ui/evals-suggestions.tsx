@@ -23,6 +23,7 @@ import { evalsScreen } from "./evals-screen-model";
 import { AddCaseCard } from "./evals-set";
 import { Quiet } from "./label";
 import { SkeletonCards } from "./loading";
+import { PageProse } from "./page-frame";
 import { ReadNote } from "./read-note";
 import { useEvalSuggestions, useTimeFormat } from "./use-reads";
 import { Tip } from "./tip";
@@ -31,7 +32,7 @@ function SuggestionRow({ suggestion, onChanged, onAdded }: { suggestion: EvalSug
   const tf = useTimeFormat();
   const [adding, setAdding] = useState(false);
   return (
-    <Card className="gap-3 py-4 shadow-none">
+    <Card data-item-card className="gap-3 py-4 shadow-none">
       <CardContent className="space-y-2 px-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-0.5">
@@ -85,9 +86,10 @@ export function EvalSuggestionsScreen() {
   const missing = screen.view === null ? null : missingLine(screen.view.missing);
   return (
     <div className="space-y-4">
-      <p className="text-xs text-muted-foreground">
-        Merged PRs the loops struggled with, most telling first. Add the ones worth replaying to the test set.
-      </p>
+      <PageProse
+        className="text-xs text-muted-foreground"
+        text="Merged PRs the loops struggled with, most telling first. Add the ones worth replaying to the test set."
+      />
       {screen.stale && <ReadNote read={read} />}
       {screen.show === "problem" && (
         <Alert className="bg-transparent">

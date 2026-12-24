@@ -28,6 +28,8 @@ import type { DraftSnapshot } from "./form-draft-session";
 import { browserTimeZone, hostTimeZoneFields, isKnownTimeZone, sameZone, timeZoneOptions, wantedZone, zoneClock, type TimeZoneForm } from "./host-settings-model";
 import { Loading } from "./loading";
 import { loopMemoryFieldProblems, loopMemoryFields, type LoopMemoryForm } from "./loop-memory-model";
+import { useOldData } from "./page-frame";
+import { oldDataOf } from "./page-frame-model";
 import { TONE_TEXT } from "./shell-parts";
 import { useHostSettings, useTimeZone } from "./use-reads";
 import { DisabledTip } from "./tip";
@@ -64,6 +66,8 @@ function ZoneClock({ zone, now, label }: { zone: string; now: Date; label: strin
 
 /** The Factory's General page: what is set once for this machine. */
 export function HostSettings() {
+  // Here once: both sections draw this one read.
+  useOldData(oldDataOf(useHostSettings().read));
   return (
     <section className="space-y-8" aria-label="General">
       <TimeZoneSection />

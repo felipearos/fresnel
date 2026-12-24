@@ -16,13 +16,19 @@ import { cn } from "@/lib/utils";
 const LINE_WIDTHS = ["w-3/4", "w-1/2", "w-2/3", "w-5/12", "w-7/12"] as const;
 
 /** Announces a read in flight to a screen reader; the shapes inside are decoration. */
-export function Loading({ label = "Loading…", className, children }: { label?: string; className?: string; children: ReactNode }) {
+export function Loading({
+  label = "Loading…",
+  className,
+  children,
+  ...marks
+}: { label?: string; className?: string; children: ReactNode } & { [mark: `data-${string}`]: string | boolean | undefined }) {
   return (
     <div role="status" aria-busy="true" aria-live="polite">
       <span className="sr-only">{label}</span>
       {/* The layout classes go here, beside the shapes they space: on the
-          status element they would also space the hidden label. */}
-      <div aria-hidden="true" className={className}>
+          status element they would also space the hidden label. A `data-` mark
+          says how that box is drawn, so it goes with them. */}
+      <div aria-hidden="true" className={className} {...marks}>
         {children}
       </div>
     </div>
@@ -61,7 +67,7 @@ export function SkeletonRows({ count = 4, className }: { count?: number; classNa
 /** A table whose header is known before its rows: the real headings, placeholder cells. */
 export function SkeletonTable({ columns, rows = 5, className }: { columns: readonly string[]; rows?: number; className?: string }) {
   return (
-    <Loading className={cn("overflow-x-auto rounded-xl border", className)}>
+    <Loading data-page-box className={cn("overflow-x-auto rounded-xl border", className)}>
       <Table>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
