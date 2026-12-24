@@ -27,11 +27,12 @@ export const PAGE_MIN_SIZE = 420;
 /**
  * The pages that draw tickets or pull requests, and so carry the panel and its
  * toggle: the agents and a loop's page (what each is working), the backlog,
- * CI, notifications (each alert names its ticket or PR), ownership and
- * reconciliation. Elsewhere (usage, settings, learnings,
+ * CI, notifications (each alert names its ticket or PR), ownership,
+ * reconciliation, and the gallery of states, whose detail sheet opens a
+ * ticket over itself (#993). Elsewhere (usage, settings, learnings,
  * labels and the rest) the panel and its `]` shortcut are absent.
  */
-export const PANEL_PAGES = ["agents", "loop", "backlog", "ci", "notifications", "ownership", "reconciliation"] as const;
+export const PANEL_PAGES = ["agents", "loop", "backlog", "ci", "notifications", "ownership", "reconciliation", "states"] as const;
 
 export const pageHasPanel = (page: string): boolean => (PANEL_PAGES as readonly string[]).includes(page);
 

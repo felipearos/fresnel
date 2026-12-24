@@ -162,6 +162,11 @@
     padding-block: max(0px, (2rem - 1lh) / 2);
   }
 
+  /* The actions of a detail sheet are the page's main ones (#993). */
+  [data-slot="sheet-content"] [data-sheet-foot] :is(button, a)[data-size]:not([data-variant="link"]) {
+    min-height: 2.75rem;
+  }
+
   /* The checkbox's own hit area comes out a hair under what a thumb needs. */
   :is([data-slot="dialog-content"], [data-slot="sheet-content"], [data-thumb-checks]) [data-slot="checkbox"]::after {
     inset-block: -0.625rem;

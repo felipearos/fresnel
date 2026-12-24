@@ -33,7 +33,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright-core";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type TestContext } from "vitest";
 
 import type { FrontierRead } from "../contracts";
 import { findChromium } from "../e2e-chromium";
@@ -102,7 +102,7 @@ const NOT_AUDITED: Readonly<Record<string, string>> = {
   "/p/$project/factory": "redirects to /factory",
   "/p/$project/settings": "redirects to the project's General settings",
   "/p/$project/intake": "stands alone, in a frame of its own",
-  "/p/$project/states": "the gallery of every state, for whoever builds the pages",
+  "/p/$project/states": "the gallery of every state; the pieces of the phone pages in it have tests of their own",
 };
 
 /**
@@ -738,6 +738,273 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
+  describe("the record row and the detail sheet, in the gallery (#993)", () => {
+    const STATES = ofProject("/states");
+    const LONG = /^Keep the streaming region/;
+
+    /** The gallery open on a phone, and what the tests do on it. */
+    async function openGallery(context: BrowserContext) {
+      const page = await context.newPage();
+      page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+      const crashes: string[] = [];
+      page.on("pageerror", (error) => crashes.push(error.message));
+      const gallery = page.locator("[data-phone-gallery]");
+      const sheet = page.locator("[data-detail-sheet]");
+      const row = (name: string | RegExp) => gallery.getByRole("button", { name });
+      /** What scrolls inside the sheet: the view in front. */
+      const body = sheet.locator(".overflow-y-auto:not([hidden])");
+
+      await page.goto(`${demo!.origin}${STATES}`, { timeout: RENDER_TIMEOUT_MS });
+      expect(await rendered(page)).toBe(true);
+      await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+      await gallery.waitFor();
+      // The rest is the gallery of the loop's header: no phone page's, and slow to draw again at each step.
+      await gallery.evaluate((section) => {
+        for (const other of section.parentElement!.children) if (other !== section) (other as HTMLElement).style.display = "none";
+      });
+      return {
+        page,
+        crashes,
+        gallery,
+        sheet,
+        row,
+        inSheet: (name: string) => sheet.getByRole("button", { name, exact: true }),
+        focused: (locator: Locator): Promise<boolean> => locator.evaluate((element) => element === document.activeElement),
+        scrolled: (): Promise<number> => body.evaluate((element) => element.scrollTop),
+        scrollSheet: (to: number): Promise<void> => body.evaluate(
+            (element, top) =>
+              new Promise<void>((done) => {
+                // The event comes a frame later, and a finger is never faster than it.
+                element.addEventListener("scroll", () => done(), { once: true });
+                element.scrollTop = top;
+              }),
+            to,
+          ),
+        openRow: async (name: string | RegExp): Promise<void> => {
+          await row(name).tap();
+          await sheet.waitFor();
+        },
+      };
+    }
+
+    /** Each test has a phone of its own, so they need not wait for one another. */
+    const inGallery = (run: (on: Awaited<ReturnType<typeof openGallery>> & Pick<TestContext, "expect">) => Promise<void>) => async ({ expect }: TestContext): Promise<void> => {
+      const context = await phone();
+      try {
+        const on = await openGallery(context);
+        // The test's own: `expect.poll` of tests that run at once cannot tell whose it is.
+        await run({ ...on, expect });
+        expect(on.crashes).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    };
+
+    it.concurrent("has no fault at either width, folded and with every row shown", inGallery(async ({ expect, page, gallery }) => {
+      const problems: string[] = [];
+      for (const unfold of [false, true]) {
+        if (unfold) await gallery.getByRole("button", { name: "Show all 7" }).tap();
+        for (const screen of SCREENS) {
+          await page.setViewportSize(screen);
+          await settled(page, screen.width);
+          for (const { rule, element, detail } of await page.evaluate(auditPage)) problems.push(`${screen.width}px: ${rule}: ${element} (${detail})`);
+          const low = await gallery.locator('[data-slot="record-row"]').evaluateAll((rows) => rows.filter((one) => one.getBoundingClientRect().height < 44).length);
+          if (low > 0) problems.push(`${screen.width}px: ${low} rows under 44px`);
+        }
+      }
+      expect(problems, problems.join("\n")).toEqual([]);
+      expect(await gallery.getByRole("button", { name: "Show fewer" }).count()).toBe(1);
+      expect(await gallery.getByText("Finished", { exact: true }).count()).toBe(1);
+    }));
+
+    it.concurrent("draws a title of 120 characters on two lines in the row, and whole in the sheet", inGallery(async ({ expect, page, sheet, row, openRow }) => {
+      for (const screen of SCREENS) {
+        await page.setViewportSize(screen);
+        await settled(page, screen.width);
+        const title = row(LONG).getByText(LONG);
+        const lines = await title.evaluate((text) => text.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(text).lineHeight));
+        expect(Math.round(lines), `at ${screen.width}px`).toBe(2);
+        await openRow(LONG);
+        const heading = sheet.getByRole("heading", { name: LONG });
+        expect((await heading.innerText()).length).toBe(120);
+        expect(await heading.evaluate((text) => text.scrollHeight <= text.clientHeight && text.scrollWidth <= text.clientWidth)).toBe(true);
+        await page.goBack();
+        await sheet.waitFor({ state: "detached" });
+      }
+    }));
+
+    it.concurrent("goes back one step at a time: the second view, the sheet, and only then the page", inGallery(async ({ expect, page, sheet, row, inSheet, focused, scrolled, scrollSheet, openRow }) => {
+      await openRow(LONG);
+      await scrollSheet(200);
+      const button = inSheet("Read the log");
+      await button.scrollIntoViewIfNeeded();
+      const at = await scrolled();
+      expect(at).toBeGreaterThan(0);
+      await button.tap();
+      await sheet.getByRole("heading", { name: /^Log of/ }).waitFor();
+      await scrollSheet(50);
+
+      await page.goBack();
+      await sheet.getByRole("heading", { name: LONG }).waitFor();
+      expect(await scrolled()).toBe(at);
+      expect(await focused(button)).toBe(true);
+
+      await page.goBack();
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+      await expect.poll(() => focused(row(LONG)), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+
+      // The blank page the tab opened on.
+      await page.goBack();
+      await expect.poll(() => page.url(), { timeout: RENDER_TIMEOUT_MS }).toBe("about:blank");
+    }));
+
+    it.concurrent("closes from the second view in one tap, leaves nothing for Back, and opens again", inGallery(async ({ expect, page, sheet, inSheet, openRow }) => {
+      await openRow(LONG);
+      await inSheet("Read the log").tap();
+      await inSheet("Back").waitFor();
+      // Twice in one turn, as an impatient thumb does.
+      await inSheet("Close").evaluate((button) => {
+        (button as HTMLElement).click();
+        (button as HTMLElement).click();
+      });
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+      await openRow("Rebuild the search index");
+      expect(await sheet.getByRole("heading", { name: "Rebuild the search index" }).count()).toBe(1);
+      await page.keyboard.press("Escape");
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+    }));
+
+    it.concurrent("keeps its place through a refresh, and stays open over a record that is gone", inGallery(async ({ expect, sheet, row, inSheet, scrolled, scrollSheet, openRow }) => {
+      await openRow(LONG);
+      await scrollSheet(120);
+      await inSheet("Refresh").tap();
+      await sheet.getByText("2 times").waitFor();
+      expect(await scrolled()).toBe(120);
+
+      await inSheet("Take off the list").tap();
+      await sheet.getByRole("status").getByText("no longer in the list").waitFor();
+      expect(await row(LONG).count()).toBe(0);
+      expect(await sheet.getByRole("heading", { name: LONG }).count()).toBe(1);
+      expect(await scrolled()).toBe(120);
+      expect(await inSheet("Refresh").isDisabled()).toBe(true);
+      await inSheet("Close").tap();
+      await sheet.waitFor({ state: "detached" });
+    }));
+
+    it.concurrent("swaps to another record without closing, and gives the focus to that one's row", inGallery(async ({ expect, page, sheet, row, inSheet, focused, scrolled, scrollSheet, openRow }) => {
+      await openRow(LONG);
+      await scrollSheet(120);
+      await inSheet("Next").tap();
+      await sheet.getByRole("heading", { name: "Nightly backup of the shared store" }).waitFor();
+      expect(await scrolled()).toBe(0);
+      // This one has nothing to do, so no foot.
+      expect(await sheet.locator("[data-sheet-foot]").count()).toBe(0);
+      await page.goBack();
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+      await expect.poll(() => focused(row(/^Nightly backup/)), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+    }));
+
+    it.concurrent("lies under a ticket opened from it, also after a reload, and Back returns to it", inGallery(async ({ expect, page, gallery, sheet, openRow }) => {
+      const ticket = page.locator("[data-panel-sheet]");
+      await openRow(LONG);
+      await sheet.getByRole("link", { name: /^#\d+$/ }).tap();
+      await ticket.waitFor();
+      expect(await sheet.count()).toBe(1);
+      await page.goBack();
+      await ticket.waitFor({ state: "detached" });
+      await sheet.getByRole("heading", { name: LONG }).waitFor();
+
+      await sheet.getByRole("link", { name: /^#\d+$/ }).tap();
+      await ticket.waitFor();
+      await page.reload();
+      await ticket.waitFor();
+      await gallery.waitFor({ state: "attached" });
+      expect(await sheet.count()).toBe(0);
+      await page.goBack();
+      await sheet.getByRole("heading", { name: LONG }).waitFor();
+      await page.goBack();
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+    }));
+
+    it.concurrent("opens straight on a second view, and leaves it in one Close", inGallery(async ({ expect, page, sheet, inSheet, row, openRow }) => {
+      const before = await page.evaluate(() => history.length);
+      await openRow(/^Sweep of every/);
+      await inSheet("Back").waitFor();
+      expect(await page.evaluate(() => history.length)).toBe(before + 2);
+      await inSheet("Close").tap();
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+      expect(await row(/^Sweep of every/).count()).toBe(1);
+    }));
+
+    it.concurrent("opens and stays usable where the address names a ticket and the panel has room for it", inGallery(async ({ expect, page, sheet, openRow }) => {
+      await page.setViewportSize({ width: 1600, height: 900 });
+      await page.goto(`${demo!.origin}${STATES}?ticket=4160`, { timeout: RENDER_TIMEOUT_MS });
+      expect(await rendered(page)).toBe(true);
+      await openRow(LONG);
+      await page.reload();
+      await sheet.getByRole("heading", { name: LONG }).waitFor();
+      expect(await sheet.count()).toBe(1);
+    }));
+
+    it.concurrent("gives a swapped record its own place, not the one of the record before", inGallery(async ({ expect, page, sheet, inSheet, scrolled, scrollSheet, openRow }) => {
+      await openRow("Rebuild the search index");
+      await scrollSheet(200);
+      await inSheet("Read the log").evaluate((button) => (button as HTMLElement).click());
+      await inSheet("Back").tap();
+      await inSheet("Next").waitFor();
+      expect(await scrolled()).toBe(200);
+      await inSheet("Next").tap();
+      await sheet.getByRole("heading", { name: "Export the month's invoices" }).waitFor();
+      await inSheet("Read the log").evaluate((button) => (button as HTMLElement).click());
+      await sheet.getByRole("heading", { name: /^Log of Export/ }).waitFor();
+      await page.goBack();
+      await inSheet("Next").waitFor();
+      // After the router has put back what it remembers, which is a frame or two later.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await scrolled()).toBe(0);
+    }));
+
+    it.concurrent("stays under the notch when it stands on the demo's bar", inGallery(async ({ expect, page, sheet, openRow }) => {
+      await page.addStyleTag({ content: ":root { --safe-top: 59px !important; --demo-banner-height: 94px !important }" });
+      const edges = () => sheet.evaluate((element) => [element.getBoundingClientRect().top, element.getBoundingClientRect().bottom].map(Math.round));
+      for (const name of [LONG, /^Nightly review/]) {
+        await openRow(name);
+        await expect.poll(async () => (await edges())[1], { timeout: RENDER_TIMEOUT_MS }).toBe(844 - 94);
+        expect((await edges())[0]).toBeGreaterThanOrEqual(59);
+        await page.goBack();
+        await sheet.waitFor({ state: "detached" });
+      }
+    }));
+
+    it.concurrent("keeps the foot above the keyboard and clear of the home bar, inside the screen", inGallery(async ({ expect, page, sheet, openRow }) => {
+      await page.addStyleTag({ content: ":root { --safe-top: 59px !important; --safe-bottom: 34px !important }" });
+      const foot = () => sheet.locator("[data-sheet-foot]").evaluate((element) => Math.round(element.getBoundingClientRect().bottom));
+      const box = () => sheet.evaluate((element) => ({ top: Math.round(element.getBoundingClientRect().top), height: Math.round(element.getBoundingClientRect().height) }));
+      await openRow(LONG);
+      await expect.poll(foot, { timeout: RENDER_TIMEOUT_MS }).toBe(844 - 34);
+      expect((await box()).height).toBeLessThanOrEqual(Math.ceil(844 * 0.9));
+      await page.goBack();
+      await sheet.waitFor({ state: "detached" });
+
+      await openRow(/^Nightly review/);
+      await expect.poll(foot, { timeout: RENDER_TIMEOUT_MS }).toBe(844 - 34);
+      expect((await box()).top).toBeGreaterThanOrEqual(59);
+      // What a phone does when its keyboard opens: the page stays as tall, and less of it is seen.
+      await page.evaluate(() => {
+        Object.defineProperty(window.visualViewport!, "height", { configurable: true, value: 500 });
+        window.visualViewport!.dispatchEvent(new Event("resize"));
+      });
+      await expect.poll(foot, { timeout: RENDER_TIMEOUT_MS }).toBe(500);
+      expect((await box()).top).toBeGreaterThanOrEqual(59);
+    }));
+  });
+
   describe("the address of a ticket and of a pull request (#862)", () => {
     const AGENTS = ofProject("/");
     const LOOP = `/p/${SHOWCASE_ID}/loops/${SHOWCASE_ROSTER[0]!.name}`;
@@ -1061,6 +1328,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // The demo's fullest of each kind: one with a precheck and a branch, one with loops as chips.
       { sheet: "automation editor, an existing prompt", path: AUTOMATIONS, open: [press(/^Nightly flake hunt/), press(/^More options/)], save: /^Save$/ },
       { sheet: "automation editor, an existing loop action", path: AUTOMATIONS, open: [press(/^Pause two coders/), press(/^More options/)], save: /^Save$/ },
+      { sheet: "gallery record", path: ofProject("/states"), open: [press(/^Keep the streaming region/)], save: null },
+      { sheet: "gallery second view", path: ofProject("/states"), open: [press(/^Keep the streaming region/), press("Read the log")], save: null },
+      { sheet: "gallery without a foot", path: ofProject("/states"), open: [press(/^Nightly backup/)], save: null },
+      { sheet: "gallery form", path: ofProject("/states"), open: [press(/^Nightly review/)], save: /^Save$/ },
     ];
 
     /**
