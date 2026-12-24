@@ -288,8 +288,8 @@ describe("the pages measured at phone width", () => {
     expect(budgetFaults({ "/ci": 2, "/evals tab Runs": 1.5, "/ sheet reviewer": 1 }, lines)).toEqual([]);
     expect(budgetFaults({ "/ci": 2 }, lines)).toEqual(["/evals tab Runs: has no line in PHONE_BUDGET"]);
     expect(budgetFaults({ "/ci": 2, "/evals tab Runs": 1, "/gone": 3 }, lines)).toEqual(["/gone: names a page, a tab or a sheet that is gone"]);
-    for (const screens of [0.7, 0, -1, Infinity, NaN]) {
-      expect(budgetFaults({ "/ci": screens, "/evals tab Runs": 1 }, lines)).toEqual([`/ci: ${screens} is not a positive multiple of 0.5`]);
+    for (const screens of [0.75, 0, -1, Infinity, NaN]) {
+      expect(budgetFaults({ "/ci": screens, "/evals tab Runs": 1 }, lines)).toEqual([`/ci: ${screens} is not a positive multiple of 0.1`]);
     }
   });
 });

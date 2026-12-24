@@ -4285,8 +4285,9 @@ factory stands still meanwhile, so a slow host measures the same page. A sheet m
 one, by its name in `SHEETS` (`"/ sheet verifier"`). A missing line fails the
 suite, and so does one for something that is gone. The first numbers are the
 lengths of the day the check was added, rounded up to the next half screen. A
-line only goes down: the ticket that shortens a page lowers it, and none is
-raised to let a page grow.
+line only goes down: the ticket that shortens a page lowers it, to a tenth of a
+screen at the finest (`"/notifications"` is 1.3), and none is raised to let a
+page grow.
 
 The pages come from `PHONE_PAGES`, compared with `ui/route-tree.ts`: a new
 route goes there, with a line in `PHONE_BUDGET`, or in `NOT_AUDITED` with the
