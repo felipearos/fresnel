@@ -612,8 +612,9 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
    * The simulated instant a page's `through` names while the alerts stand still (#100): the loop's
    * oldest alert at or after the stamp read back as if the page had read it
    * at this click, its earliest possible reading. Stamps are ms, so a ms of
-   * slack. No such alert (a stamp from before the pause, or none) maps back
-   * from the pause instant, the latest possible reading, as before.
+   * slack. No such alert (a stamp from before they stopped, or none) maps back
+   * from the instant they stopped (`alertsStoppedAt`), the latest
+   * possible reading, as before.
    */
   const pausedMark = (facts: DemoProjectFacts, loop: string, elapsed: number, nowMs: number, throughMs: number): number => {
     const latest = elapsed - Math.max(0, alertsStoppedAt(facts, nowMs) - throughMs);

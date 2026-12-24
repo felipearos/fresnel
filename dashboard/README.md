@@ -3002,7 +3002,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   /api/notifications/read`, #105) is answered on every project: the body is
   judged by the live parser, a loop off the roster is `404 UnknownLoop`, and
   the mark joins the edit log in simulated time (by the alert's age in a project
-  whose ages are fixed, #1077), so it covers the same alerts at every read and both notification feeds show them read; a mark behind
+  whose ages are fixed, #1077), so it covers the same alerts at every read and
+  both notification feeds show them read; a mark behind
   the standing one keeps it, as live. A loop keeps one mark entry, moved
   forward in its slot, and a re-save of a project's lineup replaces its newest
   saved view when the file reads the same, so neither fills the log. The chat panel (#105, `demo/chat.ts`)

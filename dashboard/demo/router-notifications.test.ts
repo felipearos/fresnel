@@ -5,9 +5,25 @@
  * slept on — and the visitor's storage is an in-memory store, so a second
  * router over it is a reload.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MarkReadResult, NotificationFeed, NotificationsView } from "../contracts";
 import { createDemoRouter, DEMO_MAX_EDITS, type DemoStore } from "./router";
+
+/** Raw feed lines the next reads of `kitchen-sink` add to `ada`'s own: its gallery is fixed, so a test raises an alert here. */
+const raised = vi.hoisted(() => ({ lines: null as ((nowMs: number) => string) | null }));
+vi.mock("./showcase", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./showcase")>();
+  return {
+    ...real,
+    showcaseFacts: (nowMs: number) => {
+      const facts = real.showcaseFacts(nowMs);
+      return raised.lines === null ? facts : { ...facts, notifications: { ...facts.notifications, ada: `${facts.notifications.ada}\n${raised.lines(nowMs)}\n` } };
+    },
+  };
+});
+afterEach(() => {
+  raised.lines = null;
+});
 
 const BASE = "http://demo.local";
 /** A fixed real instant the demo's clock starts from. */
@@ -240,4 +256,22 @@ describe.each(["kitchen-sink", "night-batch"])("the demo's mark notifications re
       }
     }
   });
+});
+
+it("shows an alert raised in kitchen-sink after the mark as unread (#1077)", async () => {
+  const time = clock();
+  const router = createDemoRouter({ now: time.now, store: memoryStore() });
+  const path = "/api/p/kitchen-sink/notifications";
+  const ada = async (): Promise<NotificationFeed> => (await get<NotificationsView>(router, path)).loops.find((feed) => feed.loop === "ada")!;
+  const before = await ada();
+  await post(router, `${path}/read`, { loop: "ada", through: before.notifications[0]!.at });
+  expect((await ada()).unread).toBe(0);
+
+  raised.lines = (nowMs) => JSON.stringify({ event: "raised", id: "raised-later", at: new Date(nowMs - SECOND).toISOString(), kind: "gate-failure", subject: "Raised later", body: "", priority: "high" });
+  for (const step of [0, 5 * SECOND, 7 * MINUTE + 3]) {
+    time.step(step);
+    const after = await ada();
+    expect(after.notifications).toHaveLength(before.notifications.length + 1);
+    expect(after.notifications.filter((alert) => !alert.read).map((alert) => alert.id), `${step} ms on`).toEqual(["raised-later"]);
+  }
 });
