@@ -2987,7 +2987,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   alert of every kind the harness pages delivered every way, a History from
   every source and the dirty, unpushed and unreadable checkouts
   (`showcase.test.ts` pins each against the contract's own lists, so a state
-  added to a list fails there until the showcase shows it) — and, in
+  added to a list fails there until the showcase shows it). Three of its tickets
+  (4102, 4094, 4099) and four of its pull requests (7102, 7103, 7107, 7099) open in
+  full, with description, comments, checks, timeline and patch
+  (`demo/full-reads.ts`, #1014; its test holds them to the backlog's title, state,
+  branch and size); any other number is refused with its reason — and, in
   `demo/quiet.ts`, `night-batch`, the crew engine's world frozen at the
   moment its operator put it to sleep (loops parked and holding their
   tickets, the rail's moon), and `status-page`, waiting on its setup PR with
@@ -3094,7 +3098,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   rules and the Claude accounts (`demo/settings-pages.ts`); every evals
   screen, a relayed patch included (`demo/evals-pages.ts`); the intake board
   at `/p/<project>/intake`, its metrics and a session that needs no login
-  (`demo/intake-pages.ts`). The Connectors page is laid out the same way
+  (`demo/intake-pages.ts`); and the full reads of a few tickets and pull
+  requests, on `kitchen-sink` alone (`demo/full-reads.ts`). The Connectors page is laid out the same way
   (`demo/connectors.ts`, from the project's tracker and roster). On each, `kitchen-sink` shows
   every state and the other projects a smaller set that differs from one to
   the next, an empty page among them. One POST that only reads is
@@ -4255,7 +4260,9 @@ spend scope, and there a text that ends in an ellipsis fails too (#866).
 It also opens the sheets the settings are edited in (#867): models, difficulty
 routing, verifier, sentinel, reviewer, add agent, add project, add connector,
 the review of a settings change, and the automation editor, new and existing,
-with a loop action and with an agent prompt (#1046). Each passes the same rules at both widths, and
+with a loop action and with an agent prompt (#1046). The ticket and the pull
+request open there too, by address, on the full reads of ticket 4102 and of each
+tab of pull request 7102 (#1014). Each passes the same rules at both widths, and
 at 390 by 500 px, about what an open keyboard leaves, every field and the save
 button can be scrolled clear of whatever covers them. A new sheet gets a row in
 `SHEETS`. The remove button of
@@ -4270,7 +4277,8 @@ Every page has a line (`"/backlog"`, `"factory:/factory"`), and so has every tab
 of Evals, Usage and the All projects page (`"/evals tab Proposals"`); Usage's
 other spend scopes and the tabs of other pages are not measured. The simulated
 factory stands still meanwhile, so a slow host measures the same page. A sheet may have
-one, by its name in `SHEETS` (`"/ sheet verifier"`). A missing line fails the
+one, by its name in `SHEETS` (`"/ sheet verifier"`,
+`"/backlog?pull=7102 sheet Code"`), measured on its own scroll. A missing line fails the
 suite, and so does one for something that is gone. The first numbers are the
 lengths of the day the check was added, rounded up to the next half screen. A
 line only goes down: the ticket that shortens a page lowers it, and none is
