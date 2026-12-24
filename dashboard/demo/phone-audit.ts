@@ -41,12 +41,14 @@ export function auditPage(): Finding[] {
   const CONTROLS = 'button, [role="button"], [role="tab"], [role="menuitem"], [aria-haspopup], summary, a[href]';
   const FIELDS = "input, textarea, select";
   const TOASTS = 'ol[aria-label="Notifications"]';
-  const MODALS = '[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="sidebar"][data-mobile="true"]';
+  const MODALS = '[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="sidebar"][data-mobile="true"], [data-page-help]';
   const FRAME = [
     "[data-frame-header]",
     "[data-sleep-banner]",
     "[data-harness-notice]",
     "[data-bridge-banner]",
+    "[data-old-data]",
+    "[data-page-help]",
     '[data-slot="sidebar"]',
     '[data-slot="dialog-content"]',
     TOASTS,
@@ -443,4 +445,82 @@ export function verdict(path: string, findings: readonly WidthFinding[], knownFa
     }
   }
   return problems;
+}
+
+/** How far down a page's first line may start on a phone, under the header and the harness notice (#990). */
+export const FIRST_LINE_MAX = 110;
+
+/** The one gutter between the edge of a phone's screen and the page's text. */
+export const GUTTER = 16;
+
+/**
+ * What the page puts between the frame and its content that the frame already
+ * says or gives (#990): a late first line, a second gutter, a title drawn
+ * twice, an intro still on the page. Sent as source text like `auditPage`, so
+ * everything it needs is inside it or in `limits`.
+ */
+export function auditPageFrame(limits: { firstLine: number; gutter: number }): string[] {
+  const faults: string[] = [];
+  const width = document.documentElement.clientWidth;
+  const body = document.querySelector("[data-page-body]");
+  const title = document.querySelector<HTMLElement>("[data-frame-header] h1");
+  if (body === null || title === null) return ["the page has no body or no header"];
+  const words = (element: Element): string => (element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
+
+  /** The texts a person sees under `root`, by the box of their lines; what is there for a screen reader is 1px wide. */
+  const texts = (root: Element): { text: string; box: DOMRect }[] => {
+    const seen: { text: string; box: DOMRect }[] = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const parent = node.parentElement!;
+      if ((node.textContent ?? "").trim() === "" || parent.closest(".sr-only, .max-md\\:sr-only, [aria-hidden='true']") !== null) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const box = range.getBoundingClientRect();
+      if (box.width > 1 && box.height > 1) seen.push({ text: words(parent), box });
+    }
+    return seen;
+  };
+
+  const notice = document.querySelector("[data-harness-notice]");
+  if (notice === null) faults.push("the harness notice is not shown, so the first line proves nothing");
+  else if (notice.getBoundingClientRect().height > 32) faults.push(`the harness notice is ${notice.getBoundingClientRect().height}px high`);
+
+  const first = texts(body).sort((a, b) => a.box.top - b.box.top)[0];
+  const scrolled = window.scrollY;
+  if (first === undefined) faults.push("the page has no text");
+  else if (first.box.top + scrolled > limits.firstLine) faults.push(`the first line, "${first.text}", starts at ${Math.round(first.box.top + scrolled)}px`);
+
+  // The project's name is what gives way: the page says its own nowhere else.
+  if (title.scrollWidth > title.clientWidth + 1) faults.push(`the header cuts the title "${words(title)}"`);
+  const HEADINGS = 'h1, h2, h3, h4, [data-slot="card-title"]';
+  for (const heading of body.querySelectorAll(HEADINGS)) {
+    if (words(heading) === words(title) && texts(heading).length > 0) faults.push(`the title "${words(title)}" is drawn again`);
+  }
+  for (const prose of body.querySelectorAll("[data-page-prose]")) {
+    if (prose.getClientRects().length > 0) faults.push(`an intro is still on the page: "${words(prose)}"`);
+  }
+
+  // A section of the page: a flat card or box, or any box as wide as the page with a heading in it.
+  const ITEM = "[data-item-card]";
+  const wide = width - 2 * limits.gutter - 1;
+  for (const element of body.querySelectorAll<HTMLElement>("*")) {
+    if (element.closest(`${ITEM}, [data-slot="alert"]`) !== null) continue;
+    const marked = element.matches('[data-slot="card"], [data-page-box], [data-page-bleed]');
+    const style = getComputedStyle(element);
+    const boxed = parseFloat(style.borderLeftWidth) > 0 || /(^|[^-\d.])0px 0px 0px 1px/.test(style.boxShadow);
+    if (!marked && !(boxed && element.querySelector(HEADINGS) !== null)) continue;
+    const box = element.getBoundingClientRect();
+    if (box.width < wide || box.height === 0) continue;
+    if (boxed) faults.push(`a page-level box is inside the gutter: "${words(element)}"`);
+    // An icon or a face may lead the line; the text is then beside it, not in a second gutter.
+    const marks = [...element.querySelectorAll("svg, img, canvas, input, button")].map((mark) => mark.getBoundingClientRect()).filter((mark) => mark.width > 1);
+    // A letter in a round mark or a chip is placed by what it is drawn on.
+    const chips = [...element.querySelectorAll<HTMLElement>("*")].filter((chip) => chip.childElementCount === 0 && getComputedStyle(chip).borderTopLeftRadius !== "0px");
+    marks.push(...chips.map((chip) => chip.getBoundingClientRect()).filter((chip) => chip.width > 1));
+    const left = Math.min(...[...texts(element).map((text) => text.box), ...marks].map((mark) => mark.left));
+    if (left > limits.gutter + 1 && left !== Infinity) faults.push(`"${words(element)}" starts ${Math.round(left)}px from the edge`);
+  }
+  return [...new Set(faults)];
 }

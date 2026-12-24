@@ -44,7 +44,7 @@ import { FACTORY_SECTIONS, PROJECT_SECTIONS } from "../ui/settings-sections";
 import { TOAST_MS } from "../ui/toast-model";
 import { RENDER_TIMEOUT_MS, rendered, serve, type BuiltDemo } from "./built-demo";
 import { SHOWCASE_ID } from "./page-context";
-import { auditPage, controlsUnderInsets, type Insets, PHONE_RULES, ruleLine, verdict, type WidthFinding } from "./phone-audit";
+import { auditPage, auditPageFrame, controlsUnderInsets, FIRST_LINE_MAX, GUTTER, type Insets, PHONE_RULES, ruleLine, verdict, type WidthFinding } from "./phone-audit";
 import { SHOWCASE_ROSTER } from "./showcase";
 
 subprocessSuite("builds the demo with bun, serves it and drives a headless chromium", 240_000);
@@ -289,6 +289,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   /** The problems of one page: loaded once, measured on every screen. A page that never drew is one, not a pass. */
   async function walk(page: Page, path: string): Promise<string[]> {
     const findings: WidthFinding[] = [];
+    // Never excused, so apart from the rules KNOWN_FAULTS can name.
+    const frame: string[] = [];
     const deadline = Date.now() + PAGE_DEADLINE_MS;
     const inTime = (): void => {
       if (Date.now() > deadline) throw new Error(`its ${PAGE_DEADLINE_MS}ms were up`);
@@ -305,11 +307,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         inTime();
         await settled(page, screen.width);
         findings.push(...(await page.evaluate(auditPage)).map((finding) => ({ ...finding, width: screen.width })));
+        const limits = { firstLine: FIRST_LINE_MAX, gutter: GUTTER };
+        frame.push(...(await page.evaluate(auditPageFrame, limits)).map((fault) => `${path} at ${screen.width}px: ${fault}`));
       }
     } catch (error) {
       return [`${path}: could not be measured: ${error instanceof Error ? error.message : String(error)}`];
     }
-    return verdict(path, findings, KNOWN_FAULTS);
+    return [...verdict(path, findings, KNOWN_FAULTS), ...frame];
   }
 
   it("has no fault on any page beyond the known ones", async () => {
@@ -718,6 +722,177 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         problems.push(...(await frameProblems(page, "automation editor", screen.width)));
 
         expect(problems, problems.join("\n")).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("puts a page's first line right under the notch, the header and the notice", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        await open(page, ofProject("/backlog"));
+        await withInsets(page, UPRIGHT);
+        // The notch pushes the page down by its own height, and by nothing else.
+        expect(await page.evaluate(auditPageFrame, { firstLine: FIRST_LINE_MAX + UPRIGHT.top, gutter: GUTTER })).toEqual([]);
+        expect((await boxOf(page.locator("[data-harness-notice]"))).y).toBe(48 + UPRIGHT.top);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("cuts the sleep and the harness notice to one line, and a tap shows all of it", async () => {
+      await onEachScreen("/p/night-batch/", async (page, width) => {
+        for (const selector of ["[data-sleep-banner]", "[data-harness-notice]"]) {
+          const notice = page.locator(selector);
+          await notice.getByRole("button", { expanded: false }).waitFor();
+          expect((await boxOf(notice)).height, `${selector} at ${width}px`).toBeLessThanOrEqual(32);
+          await notice.getByRole("button", { expanded: false }).tap();
+          await notice.getByRole("button", { expanded: true }).waitFor();
+          expect((await boxOf(notice)).height, `${selector} opened at ${width}px`).toBeGreaterThan(32);
+          const cut = await notice.evaluate((box) =>
+            [...box.querySelectorAll("button *")].filter((part) => part.scrollWidth > part.clientWidth + 1 && getComputedStyle(part).overflow === "hidden").map((part) => part.textContent),
+          );
+          expect(cut).toEqual([]);
+        }
+        const sleep = await page.locator("[data-sleep-banner]").innerText();
+        expect(sleep).toContain("Agents wait before their next iteration until you wake the project.");
+        const problems = await frameProblems(page, "opened notices", width);
+        expect(problems, problems.join("\n")).toEqual([]);
+      });
+    });
+
+    describe("the help button", () => {
+      const REFRESHES = "Refreshes every 5 seconds.";
+      /** Every page with an intro, and words of it. */
+      const INTROS: Readonly<Record<string, string>> = {
+        [ofProject("/notifications")]: "The newest alerts across every loop.",
+        [ofProject("/backlog")]: "The frontier as the loops read it",
+        [ofProject("/usage")]: "What the loops cost",
+        [ofProject("/ownership")]: "Claimed and in-flight tickets",
+        [ofProject("/reconciliation")]: "Checkouts Git still lists",
+        [ofProject("/labels")]: "The labels this project's loops need",
+        "/factory": "Every project's agents on one page",
+        ...Object.fromEntries(PROJECT_SECTIONS.map(({ id, blurb }) => [ofProject(`/settings/${id}`), blurb])),
+        ...Object.fromEntries(FACTORY_SECTIONS.map(({ id, blurb }) => [`/settings/${id}`, blurb])),
+      };
+      const help = (page: Page): Locator => page.locator("[data-frame-header]").getByRole("button", { name: "About this page" });
+
+      it("is on the intake too, in its language, with the text of the open tab", async () => {
+        const context = await phone();
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await open(page, ofProject("/intake"));
+          const button = page.locator("[data-frame-header]").getByRole("button", { name: "Acerca de esta página" });
+          const said = page.locator("[data-page-help]");
+          const ofRecent = "Los mismos tickets que muestra el canvas del canal";
+          await button.tap();
+          expect(await said.innerText()).toContain(ofRecent);
+          expect(await said.innerText()).toContain("Actualización automática cada minuto.");
+          await page.keyboard.press("Escape");
+          await said.waitFor({ state: "detached" });
+          await page.getByRole("tab", { name: /^Backlog/ }).tap();
+          await button.tap();
+          expect(await said.innerText()).not.toContain(ofRecent);
+        } finally {
+          await context.close();
+        }
+      });
+
+      it("shows the intro of every page that has one, and how the page refreshes", async () => {
+        const problems: string[] = [];
+        const waiting = Object.entries(INTROS);
+        const worker = async (): Promise<void> => {
+          const context = await phone();
+          try {
+            const page = await context.newPage();
+            page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+            for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
+              const [path, intro] = next;
+              await open(page, path);
+              await help(page).tap();
+              const said = await page.locator("[data-page-help]").innerText();
+              if (!said.includes(intro)) problems.push(`${path}: the help does not say "${intro}": ${said}`);
+              // Settings has never had the note: nothing there is drawn from the loops' feed.
+              if (!path.includes("/settings/") && !said.includes(REFRESHES)) problems.push(`${path}: the help does not say how it refreshes`);
+            }
+          } finally {
+            await context.close();
+          }
+        };
+        await Promise.all(Array.from({ length: PAGES_AT_ONCE }, worker));
+        expect(problems, problems.join("\n")).toEqual([]);
+      });
+
+      it("changes with the page's tab, and passes the rules of the frame", async () => {
+        await onEachScreen(ofProject("/evals"), async (page, width) => {
+          const text = page.locator("[data-page-help]");
+          for (const [tab, intro] of [["Suggestions", "Merged PRs the loops struggled with"], ["Proposals", "What the improver proposed"]] as const) {
+            await page.getByRole("tab", { name: tab }).tap();
+            await help(page).tap();
+            await text.getByText(intro).waitFor();
+            expect(await text.locator("p").count()).toBe(2);
+            // Until it stands still: it opens by growing.
+            await text.evaluate((box) => Promise.all(box.getAnimations().map(({ finished }) => finished)));
+            const problems = await frameProblems(page, `help of ${tab}`, width);
+            expect(problems, problems.join("\n")).toEqual([]);
+            await page.keyboard.press("Escape");
+            await text.waitFor({ state: "detached" });
+          }
+        });
+      });
+    });
+
+    it("says when a page shows old data, on a project's pages and on All projects, until a good read", async () => {
+      // All projects polls every 15 seconds and a loaded host reads slowly: two polls and some.
+      const POLLED_MS = 60_000;
+      const context = await phone();
+      try {
+        await Promise.all(
+          [ofProject("/"), ofProject("/backlog"), ofProject("/ci"), "/factory"].map(async (path) => {
+            const page = await context.newPage();
+            page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+            await open(page, path);
+            const line = page.locator("[data-old-data]");
+            expect(await line.count(), path).toBe(0);
+            // The demo answers `fetch` inside the page, so the failure is put there too.
+            await page.evaluate(() => {
+              const real = window.fetch;
+              const seen = window as Window & { __mend?: () => void };
+              window.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+                String(input instanceof Request ? input.url : input).includes("/api/")
+                  ? Promise.resolve(Response.json({ message: "the host is away" }, { status: 500 }))
+                  : real(input, init)) as typeof window.fetch;
+              seen.__mend = () => void (window.fetch = real);
+            });
+            await line.waitFor({ timeout: POLLED_MS });
+            expect(await line.innerText(), path).toMatch(/^Data from \d{1,2}:\d{2}.*, the last read failed$/);
+            const { y, height } = await boxOf(line);
+            expect([y, height], path).toEqual([48, 32]);
+            const problems = (await page.evaluate(auditPage)).filter(({ region }) => region === "frame");
+            expect(problems, path).toEqual([]);
+            // What was read before is still there, under it.
+            expect((await page.locator("[data-page-body]").innerText()).length, path).toBeGreaterThan(100);
+            await page.evaluate(() => (window as Window & { __mend?: () => void }).__mend!());
+            await line.waitFor({ state: "detached", timeout: POLLED_MS });
+          }),
+        );
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("is not on a desktop: the intro, the title and the footer stay on the page", async () => {
+      const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await open(page, ofProject("/backlog"));
+        await page.locator("[data-page-body]").getByRole("heading", { name: "Backlog", exact: true }).waitFor();
+        await page.getByText("The frontier as the loops read it").waitFor();
+        await page.locator("footer", { hasText: "Refreshes every 5 seconds." }).waitFor();
+        expect(await page.getByRole("button", { name: "About this page" }).count()).toBe(0);
       } finally {
         await context.close();
       }
