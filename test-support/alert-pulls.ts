@@ -1,7 +1,7 @@
 /**
  * Which pull request an alert is about, case by case. The rule is written
- * twice, because the dashboard may not import harness code: `pullRequest` in
- * `plugins/webpush/plugin.ts` and `alertPull` in `dashboard/ui/feed-model.ts`.
+ * twice, because the dashboard may not import harness code: `pullRequest` in the
+ * web push plugin and `alertPull` in `dashboard/ui/feed-model.ts`.
  * Both suites run every case, so the two cannot drift apart.
  */
 const LINK = "https://github.com/example-org/acme-shop/pull/42";

@@ -76,7 +76,7 @@ const positive = (value: string | undefined): number | null => {
 
 /**
  * The pull request an alert is about: a body that is nothing but its link, else
- * the one its subject names. `pullRequest` in `plugins/webpush/plugin.ts` is the
+ * the one its subject names. The web push plugin's `pullRequest` is the
  * same rule, written again because the dashboard may not import harness code:
  * change both, and the cases both suites run (`test-support/alert-pulls.ts`).
  */
