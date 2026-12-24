@@ -2,18 +2,26 @@
 import { describe, expect, it } from "vitest";
 
 import type { HistoryView, LoopRunView, NotificationFeed, NotificationView } from "../contracts";
+import { ALERT_PULLS } from "../../test-support/alert-pulls";
 import {
+  alertAge,
   alertFacet,
+  alertKey,
   alertListView,
+  alertMark,
+  alertPull,
   deliveryLine,
   deliveryTone,
   emptyFeed,
+  FEED_ONLY,
   filterAlerts,
+  findAlert,
   historyNotes,
   markAllLabel,
   markAllQuestion,
   newestAt,
   NO_ALERT_FILTER,
+  notDelivered,
   outcomeTone,
   runOutcome,
   unreadCounts,
@@ -93,6 +101,87 @@ describe("the feed's words", () => {
   it("explains an empty feed by its cause", () => {
     expect(emptyFeed({ kind: "missing", detail: "" }).text).toMatch(/no alerts yet/);
     expect(emptyFeed({ kind: "unreadable", detail: "EACCES" })).toEqual({ text: "The feed could not be read: EACCES", tone: "warn" });
+  });
+});
+
+describe("an alert's age", () => {
+  const NOW = Date.parse("2026-09-22T12:00:00Z");
+  const SECOND = 1000;
+  const MINUTE = 60 * SECOND;
+  const HOUR = 60 * MINUTE;
+
+  it.each([
+    { ago: 0, age: "0s" },
+    { ago: 40 * SECOND, age: "40s" },
+    { ago: MINUTE - 1, age: "59s" },
+    { ago: MINUTE, age: "1m" },
+    { ago: 37 * MINUTE + 59 * SECOND, age: "37m" },
+    { ago: HOUR - 1, age: "59m" },
+    { ago: HOUR, age: "1h" },
+    { ago: 24 * HOUR - 1, age: "23h" },
+    { ago: 24 * HOUR, age: "1d" },
+    { ago: 71 * HOUR, age: "2d" },
+    // A loop's clock ahead of the browser's.
+    { ago: -5 * MINUTE, age: "0s" },
+  ])("is $age after $ago ms", ({ ago, age }) => {
+    expect(alertAge(new Date(NOW - ago).toISOString(), NOW)).toBe(age);
+  });
+
+  it("is empty for a time that cannot be read", () => {
+    expect(alertAge("not a time", NOW)).toBe("");
+  });
+});
+
+describe("the pull request an alert is about", () => {
+  // The web push plugin's copy of the rule runs the same cases (`plugins/webpush/plugin.test.ts`).
+  it.each(ALERT_PULLS)("$what: $pull", ({ subject, body, pull }) => {
+    expect(alertPull({ subject, body })).toBe(pull);
+  });
+});
+
+describe("an alert's row and sheet", () => {
+  const AT = "2026-09-22T10:00:00Z";
+  const delivery = (state: NotificationView["deliveries"][number]["state"]): NotificationView["deliveries"][number] => ({
+    channel: "plugin",
+    name: "slack",
+    state,
+    why: null,
+    at: null,
+  });
+
+  it("is not delivered when any channel failed, and only then", () => {
+    expect(notDelivered({ deliveries: [delivery("delivered"), delivery("failed")] })).toBe(true);
+    expect(notDelivered({ deliveries: [delivery("delivered"), delivery("skipped"), delivery("unconfirmed")] })).toBe(false);
+    expect(notDelivered({ deliveries: [] })).toBe(false);
+  });
+
+  it("says its marks in words", () => {
+    expect(alertMark({ priority: "high", read: false })).toBe("high priority, unread");
+    expect(alertMark({ priority: "high", read: true })).toBe("high priority, read");
+    expect(alertMark({ priority: "normal", read: false })).toBe("unread");
+    expect(alertMark({ priority: "normal", read: true })).toBe("read");
+  });
+
+  it("says when the feed was the only channel", () => {
+    expect(FEED_ONLY).toBe("Feed only: no plugin or ticket comment was due.");
+  });
+
+  it("tells two loops' alerts with one id apart", () => {
+    const mine = alert("run-1:one", AT);
+    const theirs = { ...mine, loop: "rafa" };
+    expect(alertKey(mine)).toBe("ralph:run-1:one");
+    expect(findAlert(alertKey(theirs), [feed("ralph", [mine]), feed("rafa", [theirs])], [])).toBe(theirs);
+  });
+
+  it("is found in the feeds first, else in the shown page, else nowhere", () => {
+    const inFeed = alert("a", AT, true);
+    const onPage = alert("a", AT);
+    const older = alert("b", AT);
+    const feeds = [feed("ralph", [inFeed])];
+    expect(findAlert("ralph:a", feeds, [])).toBe(inFeed);
+    expect(findAlert("ralph:a", feeds, [onPage])).toBe(inFeed);
+    expect(findAlert("ralph:b", feeds, [onPage, older])).toBe(older);
+    expect(findAlert("ralph:c", feeds, [onPage, older])).toBeNull();
   });
 });
 

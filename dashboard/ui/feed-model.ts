@@ -43,6 +43,60 @@ export function deliveryLine(delivery: DeliveryView): string {
   return delivery.why === null ? `${name}: ${word}` : `${name}: ${word} — ${delivery.why}`;
 }
 
+/** What an alert with no deliveries and no reason says: the feed was its only channel. */
+export const FEED_ONLY = "Feed only: no plugin or ticket comment was due.";
+
+/** Whether a channel failed to take the alert. One that was not asked, or not confirmed, is no failure. */
+export const notDelivered = ({ deliveries }: Pick<NotificationView, "deliveries">): boolean => deliveries.some(({ state }) => state === "failed");
+
+/** What a screen reader hears for the marks a phone row only draws. */
+export const alertMark = ({ priority, read }: Pick<NotificationView, "priority" | "read">): string =>
+  `${priority === "high" ? "high priority, " : ""}${read ? "read" : "unread"}`;
+
+/**
+ * An alert's age in one unit, rounded down, because a phone row has no room for
+ * more: `37m`. A time ahead of this clock is `0s`, and one that cannot be read
+ * is empty.
+ */
+export function alertAge(iso: string, nowMs: number): string {
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return "";
+  const seconds = Math.max(0, Math.floor((nowMs - at) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+const positive = (value: string | undefined): number | null => {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+};
+
+/**
+ * The pull request an alert is about: a body that is nothing but its link, else
+ * the one its subject names. `pullRequest` in `plugins/webpush/plugin.ts` is the
+ * same rule, written again because the dashboard may not import harness code:
+ * change both, and the cases both suites run (`test-support/alert-pulls.ts`).
+ */
+export function alertPull({ subject, body }: Pick<NotificationView, "subject" | "body">): number | null {
+  return positive(/^https:\/\/\S+\/pull\/(\d+)$/.exec(body.trim())?.[1]) ?? positive(/\bPR #(\d+)\b/.exec(subject)?.[1]);
+}
+
+/** Names one alert among every loop's: its id is unique only within its loop. */
+export const alertKey = ({ loop, id }: Pick<NotificationView, "loop" | "id">): string => `${loop}:${id}`;
+
+/**
+ * The alert `key` names. The feeds come first: they hold every loop's alerts,
+ * while a filter or a new alert can push one off the shown page. The page is
+ * for one the feeds do not hold.
+ */
+export function findAlert(key: string, feeds: readonly NotificationFeed[], shown: readonly NotificationView[]): NotificationView | null {
+  const named = (alert: NotificationView): boolean => alertKey(alert) === key;
+  return feeds.flatMap((feed) => feed.notifications).find(named) ?? shown.find(named) ?? null;
+}
+
 /** The newest alert's time: what "mark read" marks through, so an alert arriving meanwhile stays unread. */
 export function newestAt(alerts: NotificationView[]): string | null {
   let newest: string | null = null;

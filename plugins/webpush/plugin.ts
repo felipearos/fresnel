@@ -64,8 +64,13 @@ const positive = (value: unknown): number | null => {
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 };
 
-/** The PR an alert is about: a body that is nothing but its link (`pr-opened`), else the one its subject names. */
-function pullRequest(subject: string, body: string): number | null {
+/**
+ * The PR an alert is about: a body that is nothing but its link (`pr-opened`),
+ * else the one its subject names. `alertPull` in `dashboard/ui/feed-model.ts`
+ * is the same rule, written again because the dashboard may not import this:
+ * change both, and the cases both suites run (`test-support/alert-pulls.ts`).
+ */
+export function pullRequest(subject: string, body: string): number | null {
   return positive(/^https:\/\/\S+\/pull\/(\d+)$/.exec(body.trim())?.[1]) ?? positive(/\bPR #(\d+)\b/.exec(subject)?.[1]);
 }
 
