@@ -93,7 +93,7 @@ import { isUntriagedReport } from "../triage/intake";
 import { configuredParkStorePath, listStore, type ListedPark } from "../claims/park-store";
 import { isRoutingExempt, javLabelsFor, javPath, readJav, routeByDifficulty, type JavConfig } from "../models/jav";
 import { projectRoot } from "../loop/paths";
-import { loadProjectConfig } from "../loop/project-config";
+import { loadProjectConfig, projectProblem } from "../loop/project-config";
 import { sectionIfPresent } from "../prompts/sections";
 import { recordSpeedEvent } from "../loop/speed";
 import { currentProjectId, loopsWithRole, projectRosterEntries, type RosterEntry } from "../models/roster";
@@ -120,7 +120,7 @@ import {
 } from "../tracker/github";
 import { closedCensusPath, fileClosedCensusStore, type ClosedCensusStore } from "../tracker/closed-census";
 import { createTracker } from "../tracker/index";
-import { foreignRefKey, type ForeignBlocker, type ForeignIssueState, type ForeignRef, type Tracker } from "../tracker/types";
+import { foreignRefKey, TrackerUnavailableError, type ForeignBlocker, type ForeignIssueState, type ForeignRef, type Tracker } from "../tracker/types";
 import { withoutCode } from "../prompts/markdown-code";
 
 // Moved to the tracker seam (felipearos/ralph#330); re-exported so existing
@@ -533,6 +533,10 @@ let cachedTracker: Tracker | null = null;
 export function frontierTracker(): Tracker {
   if (cachedTracker !== null) return cachedTracker;
   const root = projectRoot();
+  // Not connected, rather than the bare error callers read as "a GitHub
+  // project with no config" and answer from the repository's own issues (#916).
+  const problem = projectProblem(root);
+  if (problem !== null) throw new TrackerUnavailableError(problem, "not-connected");
   const config = loadProjectConfig(root);
   cachedTracker =
     config.tracker.kind === "github"

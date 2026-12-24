@@ -47,7 +47,7 @@
  */
 import { unreadOf } from "../frontier/github-rate-limit";
 import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
-import { formatDuration, gateMain, pollSeconds, realWorld, type PollAnswer, type WorkFields } from "../loop/gate-runner";
+import { formatDuration, gateMain, pollSeconds, projectHeld, realWorld, type PollAnswer, type WorkFields } from "../loop/gate-runner";
 import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, reviewerRules, type ProjectConfig, type ReviewerRules } from "../loop/project-config";
@@ -546,6 +546,7 @@ async function main(): Promise<void> {
   process.chdir(projectRoot());
   const root = process.cwd();
   const argv = process.argv.slice(2);
+  if (await projectHeld(PREFIX, argv, root, DEFAULT_POLL_SECONDS)) return;
   const start = freshestConfig(root, "reviewer");
   let deps = wire(root, process.env, start.config);
   // The runner reads the same interval for its wait; the live rules need it

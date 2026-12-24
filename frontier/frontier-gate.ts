@@ -93,6 +93,7 @@ import {
   gateMain,
   outcomeLine,
   parseInterval,
+  projectHeld,
   realWorld,
   runnerWaitingLine,
   type GateDefinition,
@@ -1704,6 +1705,7 @@ export async function runFrontierGate(argv: string[], hooks: FrontierGateHooks =
   // must fail loudly instead (`main` prints it, exit 2).
   const interval = once ? roleDescriptor(DEFAULT_ROLE).pollSeconds : parseInterval(argv[0], GATE_NAME);
   const root = process.cwd();
+  if (await projectHeld(GATE_NAME, argv, root, interval)) return;
   // Once, outside the poll: see `intakeRole`.
   const role = intakeRole(currentLoopName());
   const limits = probeLimits(process.env);

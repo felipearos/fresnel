@@ -67,7 +67,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
 import { LOGS_RELATIVE_DIR, projectRoot } from "../loop/paths";
-import { currentProjectId } from "../loop/project-id";
+import { currentRepoId } from "../loop/project-id";
 import { loadProjectConfig, type ScreenshotsConfig, type ScreenshotViewport } from "../loop/project-config";
 
 export const EXIT = {
@@ -805,7 +805,7 @@ function setup(): Setup {
     return { ok: false, exit: EXIT.off, error: (error as Error).message };
   }
   if (!project.screenshots) return { ok: false, exit: EXIT.off, error: "this project takes no screenshots (no 'screenshots' block in .ralph/config.json)" };
-  return { ok: true, root, config: project.screenshots, repo: project.repo, baseBranch: project.baseBranch, projectId: currentProjectId(root) };
+  return { ok: true, root, config: project.screenshots, repo: project.repo, baseBranch: project.baseBranch, projectId: currentRepoId(root) };
 }
 
 export function readCredential(

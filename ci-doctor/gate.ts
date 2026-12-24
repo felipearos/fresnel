@@ -85,7 +85,7 @@ import { retryOnce, type RetryResult } from "./retry";
 import { projectCi, retryWiring } from "./retry-wiring";
 import { jittered, throttleWaitSeconds } from "./wait-policy";
 import { GitFacts, NO_ACTIONS_CHECKS, defaultScanOptions, gitIn, scan } from "./scan";
-import { gateMain, realWorld, type GateDefinition, type PollAnswer, type PollContext, type WorkFields } from "../loop/gate-runner";
+import { gateMain, projectHeld, realWorld, type GateDefinition, type PollAnswer, type PollContext, type WorkFields } from "../loop/gate-runner";
 /**
  * Deliberately `frontier/pull-requests.ts`'s `shepherdable` rather than a second
  * implementation: a doctor that read pull-request ownership differently from
@@ -1243,6 +1243,7 @@ async function main(): Promise<void> {
   // `gh` and `git` probe answers for whatever directory this was invoked from.
   process.chdir(projectRoot());
   const root = process.cwd();
+  if (await projectHeld(PREFIX, process.argv.slice(2), root, DEFAULT_POLL_SECONDS)) return;
   const loop = process.env.RALPH_LOOP_NAME?.trim() || "ralph";
   const wired = deps(root, loop);
   let config: unknown = null;

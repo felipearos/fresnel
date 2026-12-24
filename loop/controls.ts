@@ -1352,7 +1352,12 @@ type LabelRemoval = { ok: true; removed: boolean } | { ok: false; why: string };
 function removeClaimLabel(root: string, issue: number, label: string): LabelRemoval {
   // A Linear or Jira project's claim is on its own tracker (#334); GitHub keeps
   // the two `gh` calls below, argv for argv.
-  const tracker = projectTrackerConfig(root);
+  let tracker: ReturnType<typeof projectTrackerConfig>;
+  try {
+    tracker = projectTrackerConfig(root);
+  } catch (error) {
+    return { ok: false, why: (error as Error).message };
+  }
   if (tracker !== null && tracker.kind !== "github") return removeTrackerLabel(root, issue, label);
   const gh = (args: string[]): { ok: true; stdout: string } | { ok: false; why: string } => {
     // Two calls must fit inside the dashboard's 30s recovery poll, or the page

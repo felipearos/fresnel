@@ -54,6 +54,11 @@ folder by what it does; tests sit beside their sources.
   `model-updates.ts`.
 - `roles/` — `roles.ts` (coder, triager, ci-doctor, pr-medic, …), each role's
   behaviour and its leases.
+- `projects/` — a project with several repositories (#914, ADR 0003):
+  `project-file.ts` (the host's project file, the marker in a member clone, and
+  `membershipOf`, the one question the rest asks; filesystem reads only, since
+  the project id is read through it) and `projects.ts`, the CLI, read-only so
+  far. A checkout with no marker is a project of its own and reads neither file.
 - `loop/` — the supervisor's TypeScript half: `paths.ts` (where `RALPH_HOME`
   is), `project-config.ts`, `preflight.ts`, `phase.ts`, `backoff.ts`,
   `controls.ts` / `control-inbox.ts` (the operator command inbox),

@@ -53,7 +53,7 @@
  */
 import { unreadOf } from "../frontier/github-rate-limit";
 import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
-import { gateMain, pollSeconds, realWorld, type PollAnswer } from "../loop/gate-runner";
+import { gateMain, pollSeconds, projectHeld, realWorld, type PollAnswer } from "../loop/gate-runner";
 import { projectRoot } from "../loop/paths";
 import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
 import { loadProjectConfig, sentinelRules, type ProjectConfig, type SentinelRules } from "../loop/project-config";
@@ -787,6 +787,7 @@ async function main(): Promise<void> {
   process.chdir(projectRoot());
   const root = process.cwd();
   const argv = process.argv.slice(2);
+  if (await projectHeld(PREFIX, argv, root, DEFAULT_POLL_SECONDS)) return;
   // The freshest config the last gate held, when it is newer than the
   // worktree: a restart after a hand-over must not fall back to old rules.
   const start = freshestConfig(root, "sentinel");
