@@ -12,8 +12,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
+import { FilterSheet, type FilterSheetProps } from "./filter-sheet";
+import type { FilterGroup } from "./filter-sheet-model";
 import { Fold, useFold } from "./fold";
 import { IssueLink } from "./label";
+import { SearchBox } from "./pager";
 import { RecordList, RecordRow, type RecordStatus } from "./record-row";
 import { goToPlace } from "./scroll-to-place";
 import type { Tone } from "./shell-parts";
@@ -66,7 +69,7 @@ export function PhoneGallery() {
     <section id="phone-pieces" data-phone-gallery className="scroll-mt-6 space-y-6">
       <div>
         <h2 className="text-lg font-semibold">Phone pieces</h2>
-        <p className="text-sm text-muted-foreground">The strip of counters, the fold, and the row and the sheet that stand in for a table on a phone.</p>
+        <p className="text-sm text-muted-foreground">The strip of counters, the fold, the filters, and the row and the sheet that stand in for a table on a phone.</p>
       </div>
       <StripForms />
       <FoldForms />
@@ -74,6 +77,9 @@ export function PhoneGallery() {
       <RowForms />
       <RunsExample />
       <FormExample />
+      <FilterExample name="filter sheet · none active" id="gallery-filters" first={NO_FILTER} />
+      <FilterExample name="filter sheet · three active" id="gallery-filters-on" first={{ ...NO_FILTER, state: "failed", loops: ["ada", "bruno"], kind: "nightly" }} />
+      <FilterExample name="filter sheet · a page in Spanish" id="gallery-filters-es" first={NO_FILTER} texts={SPANISH} />
     </section>
   );
 }
@@ -355,5 +361,77 @@ function FormExample() {
         })}
       </DetailSheet>
     </>
+  );
+}
+
+const CHECKS = Array.from({ length: 9 }, (_, at) => ({
+  title: `Check ${at + 1}`,
+  loop: ["ada", "bruno", "carla"][at % 3]!,
+  state: at % 4 === 0 ? "failed" : "passed",
+  kind: at < 5 ? "nightly" : "a check that runs only when somebody asks for it by hand",
+  hours: ((at * 5) % 9) + 1,
+}));
+type Check = (typeof CHECKS)[number];
+
+interface CheckFilter {
+  query: string;
+  state: string;
+  loops: string[];
+  kind: string;
+  sort: string;
+}
+const NO_FILTER: CheckFilter = { query: "", state: "all", loops: [], kind: "all", sort: "newest" };
+
+const SPANISH: FilterSheetProps["texts"] = {
+  filter: "Filtrar",
+  active: (count) => `${count} ${count === 1 ? "activo" : "activos"}`,
+  title: "Filtros",
+  show: (count) => `Ver ${count}`,
+  none: "Sin resultados",
+  clear: "Limpiar",
+  close: "Cerrar",
+};
+
+/** The button beside a search, over a list that both of them cut. */
+function FilterExample({ name, id, first, texts }: { name: string; id: string; first: CheckFilter; texts?: FilterSheetProps["texts"] }) {
+  const [filter, setFilter] = useState(first);
+  const change = (next: Partial<CheckFilter>) => setFilter({ ...filter, ...next });
+  const facet = (field: "state" | "loop" | "kind") =>
+    [...new Set(CHECKS.map((check) => check[field]))].map((value) => ({ value, label: value, count: CHECKS.filter((check) => check[field] === value).length }));
+  const every = { value: "all", label: "all" };
+  const groups: FilterGroup[] = [
+    { id: "state", label: "State", kind: "one", rest: "all", value: filter.state, choices: [every, ...facet("state")], onChange: (state) => change({ state }) },
+    { id: "loops", label: "Loops", kind: "many", value: filter.loops, choices: facet("loop"), onChange: (loops) => change({ loops }) },
+    { id: "kind", label: "Kind", kind: "one", rest: "all", value: filter.kind, choices: [every, ...facet("kind")], onChange: (kind) => change({ kind }) },
+    {
+      id: "sort",
+      label: "Sort by",
+      kind: "sort",
+      value: filter.sort,
+      choices: [
+        { value: "newest", label: "newest first" },
+        { value: "oldest", label: "oldest first" },
+      ],
+      onChange: (sort) => change({ sort }),
+    },
+  ];
+  const fits = (check: Check): boolean =>
+    check.title.toLowerCase().includes(filter.query.toLowerCase()) &&
+    (filter.state === "all" || check.state === filter.state) &&
+    (filter.loops.length === 0 || filter.loops.includes(check.loop)) &&
+    (filter.kind === "all" || check.kind === filter.kind);
+  const shown = CHECKS.filter(fits).sort((a, b) => (filter.sort === "newest" ? a.hours - b.hours : b.hours - a.hours));
+  return (
+    <Example name={name}>
+      <div className="flex items-center gap-2 p-3">
+        {/* As tall as the button beside it. */}
+        <SearchBox value={filter.query} onChange={(query) => change({ query })} placeholder="Check" label={`Search, ${name}`} className="min-w-0 flex-1 [&_input]:h-11" />
+        {/* The search goes too, so Clear brings back every result; the order hides none, so it stays. */}
+        <FilterSheet id={id} groups={groups} count={shown.length} onClear={() => setFilter({ ...NO_FILTER, sort: filter.sort })} texts={texts} />
+      </div>
+      {shown.map((check) => (
+        <RecordRow key={check.title} title={check.title} facts={[check.loop, check.state]} value={`${check.hours}h`} />
+      ))}
+    </Example>
   );
 }

@@ -4325,7 +4325,7 @@ The walk runs with the harness notice shown.
 ### Phone pieces
 
 What every phone page of #988 is made of: a strip of counters and a fold (#992),
-and the phone form of a table or a list (#993). The gallery at
+the phone form of a table or a list (#993), and a sheet of filters (#994). The gallery at
 `/states` draws their forms (`ui/phone-gallery.tsx`), and the phone suite
 measures and drives them there.
 
@@ -4345,6 +4345,8 @@ measures and drives them there.
   a "Show all N" button.
 - `DetailSheet` (`ui/detail-sheet.tsx`) with `useDetailSheet(id)`
   (`ui/use-detail-sheet.ts`): the bottom sheet a row opens.
+- `FilterSheet` (`ui/filter-sheet.tsx`): one Filter button that says how many
+  filters are on, and the detail sheet with all of them as choices.
 
 ```tsx
 const issues = useFold();
@@ -4390,3 +4392,23 @@ the sheet lies over it. What else rewrites the entry while a sheet may be open
 must carry `keptSheetState`, or the sheet closes.
 
 `SHEETS` in the phone suite has a row for each form of the sheet.
+
+```tsx
+<FilterSheet
+  id="issues-filters"
+  count={shown.length}
+  onClear={() => setFilter(NO_FILTER)}
+  groups={[
+    { id: "state", label: "State", kind: "one", rest: "all", value: filter.state, choices: states, onChange: (state) => change({ state }) },
+    { id: "loops", label: "Loops", kind: "many", value: filter.loops, choices: loops, onChange: (loops) => change({ loops }) },
+    { id: "sort", label: "Sort by", kind: "sort", value: filter.sort, choices: orders, onChange: (sort) => change({ sort }) },
+  ]}
+/>
+```
+
+The page holds what is chosen, and a pick applies at once. The button counts the
+groups that filter: `one` is off at its `rest` choice, `many` with none chosen,
+and a `sort` never counts. `onClear` is one call for all of them; it takes off
+the page's search too, so that Clear brings back every result. A page that keeps
+its filters in the address must carry `keptSheetState` when it changes them.
+The words are set with `texts`, together with the sheet's own.
