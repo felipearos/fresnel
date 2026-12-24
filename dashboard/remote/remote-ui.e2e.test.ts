@@ -325,7 +325,7 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
 
     // The handler waits 1 s for the machine; the stand-in bridge holds the mark for longer.
     refuse = false;
-    await drive("relay", { delayMs: 2000 });
+    await drive("relay", { delayMs: 3000 });
     await markAll.click();
     await dialog.getByRole("button", { name: "Mark all read" }).click();
     await page.getByText("Sent to the machine, waiting for it to apply…").waitFor();

@@ -63,7 +63,9 @@ export function unreadMarks(feeds: NotificationFeed[]): { loop: string; through:
 /**
  * How many alerts "mark all read" would mark, and how many of them are high
  * priority. Over the loops' whole feeds, as `unreadMarks` is: `recent` is one
- * filtered page, and the marks reach past it.
+ * filtered page, and the marks reach past it. The server sends each loop's
+ * newest 100 alerts only (`FEED_LIMIT`, `dashboard/records.ts`), so a loop with
+ * more unread is counted as 100, as the unread badge does.
  */
 export function unreadCounts(feeds: NotificationFeed[]): { total: number; high: number } {
   const unread = feeds.flatMap((feed) => feed.notifications.filter((alert) => !alert.read));

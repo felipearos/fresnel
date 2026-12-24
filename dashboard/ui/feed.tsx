@@ -215,17 +215,20 @@ function MarkAllReadButton({ feeds, onDone }: { feeds: NotificationFeed[]; onDon
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button
-              disabled={command.disabled}
-              onClick={() => {
-                // Still on screen while it animates out: a second tap, or one after Cancel, sends nothing.
-                if (!open) return;
-                setOpen(false);
-                void send(asked.marks);
-              }}
-            >
-              Mark all read
-            </Button>
+            <DisabledTip why={command.why} disabled={command.disabled} className="max-sm:w-full">
+              <Button
+                className="max-sm:w-full"
+                disabled={command.disabled}
+                onClick={() => {
+                  // Still on screen while it animates out: a second tap, or one after Cancel, sends nothing.
+                  if (!open) return;
+                  setOpen(false);
+                  void send(asked.marks);
+                }}
+              >
+                Mark all read
+              </Button>
+            </DisabledTip>
           </DialogFooter>
         </DialogContent>
       )}
