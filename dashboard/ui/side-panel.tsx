@@ -969,8 +969,12 @@ function PullList({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {shown.length === 0 && <Quiet>{pulls.length === 0 ? "No open pull requests." : "No pull request matches."}</Quiet>}
-        {/* One repository's list can fail while the others' read: say whose is missing. */}
-        {problem !== null && repositories().length > 1 && <p className="px-1 pt-2 text-[11px] break-words text-status-warn">Not every repository's pull requests could be read: {problem}</p>}
+        {/* One repository's list can fail while the others' read: say whose. A project of one keeps its last good list (#1074). */}
+        {problem !== null && (
+          <p className="px-1 pt-2 text-[11px] break-words text-status-warn">
+            {repositories().length > 1 ? "Not every repository's pull requests could be read" : "The latest read failed, so this list may be out of date"}: {problem}
+          </p>
+        )}
         {capped && (
           <p className="px-1 pt-2 text-[11px] text-muted-foreground">The newest {OPEN_PULLS_LIMIT} open pull requests{perRepo.size > 1 ? " of each repository" : ""}; older ones are not listed.</p>
         )}

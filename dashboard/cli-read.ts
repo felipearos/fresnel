@@ -141,10 +141,15 @@ export interface CliReader {
  * load that rejects drops the value, so the next get loads in the foreground
  * and its caller sees the error; a key with no value always loads in the
  * foreground.
+ *
+ * `ttlMs` may be a function of the kept value, asked on every get: a value is
+ * judged by the TTL of the moment, so a change of pace holds from the next get on.
  */
-export function createTtlCache<V>(options: { ttlMs: number; now: () => number; staleWhileRevalidate?: boolean }): {
+export function createTtlCache<V>(options: { ttlMs: number | ((value: V) => number); now: () => number; staleWhileRevalidate?: boolean }): {
   get(key: string, load: () => Promise<V>): Promise<V>;
 } {
+  const { ttlMs } = options;
+  const ttl = typeof ttlMs === "function" ? ttlMs : () => ttlMs;
   const settled = new Map<string, { value: V; at: number }>();
   const inFlight = new Map<string, Promise<V>>();
   const start = (key: string, load: () => Promise<V>): Promise<V> => {
@@ -168,7 +173,7 @@ export function createTtlCache<V>(options: { ttlMs: number; now: () => number; s
   return {
     get(key, load) {
       const hit = settled.get(key);
-      if (hit !== undefined && options.now() - hit.at < options.ttlMs) return Promise.resolve(hit.value);
+      if (hit !== undefined && options.now() - hit.at < ttl(hit.value)) return Promise.resolve(hit.value);
       const pending = inFlight.get(key);
       if (hit !== undefined && options.staleWhileRevalidate === true) {
         // The background run's rejection is handled here: nobody awaits it,

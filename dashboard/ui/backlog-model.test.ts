@@ -266,7 +266,7 @@ describe("staleNote", () => {
   it("names a GitHub throttle, with the kept read's time", () => {
     const problem = "GitHub rate limit (unspecified) — retry later (in ~60s): gh issue list failed";
     expect(staleNote(read({ problem, failedAt: minutesAgo(1) }), time)).toBe(
-      "Stale since 13:58: GitHub is rate-limiting the read, retrying every minute.",
+      "Stale since 13:58: GitHub is rate-limiting the read, retrying on its own.",
     );
   });
 
@@ -277,7 +277,7 @@ describe("staleNote", () => {
 
   it("falls back to a plain failure for any other reason", () => {
     expect(staleNote(read({ problem: "gh: not logged in", failedAt: minutesAgo(1) }), time)).toBe(
-      "Stale since 13:58: the latest read failed, retrying every minute.",
+      "Stale since 13:58: the latest read failed, retrying on its own.",
     );
   });
 });
@@ -570,8 +570,8 @@ describe("a project of several repositories (#925)", () => {
     const [api, web] = read().repos!;
     const notes = repositoryNotes(read({ repos: [{ ...api!, problem: "gone" }, { ...web!, problem: "GitHub rate limit reached", staleSince: "13:40" }] }), String);
     expect(notes.map((note) => note.text)).toEqual([
-      "api could not be read, so what is ready or in flight there is missing. Retrying every minute.",
-      "web is stale since 13:40: GitHub is rate-limiting the read, retrying every minute.",
+      "api could not be read, so what is ready or in flight there is missing. Retrying on its own.",
+      "web is stale since 13:40: GitHub is rate-limiting the read, retrying on its own.",
     ]);
     // One that is not set up is no fault, and no retry will mend it (#926).
     const waits = repositoryNotes(read({ repos: [api!, { ...web!, problem: REPO_NOT_SET_UP }] }), String);

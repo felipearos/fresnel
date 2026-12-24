@@ -14,17 +14,27 @@
  * share `createTtlCache` in `cli-read.ts`, whose semantics differ.
  */
 
-export interface IssueListCacheOptions {
+export interface IssueListLimits {
   /** How long a read is served without asking again. */
   ttlMs: number;
   /** The oldest successful value ever served. */
   maxStaleMs: number;
+  /** How long after a degraded read it is tried again; `ttlMs` when absent. */
+  retryMs?: number;
+}
+
+export interface IssueListCacheOptions extends IssueListLimits {
   now: () => number;
 }
 
 export interface IssueListCache<T> {
-  /** `load` resolves the list, or null when the CLI could not run (degraded); a rejection is drift. */
-  get(key: string, load: () => Promise<T | null>): Promise<T | null>;
+  /**
+   * `load` resolves the list, or null when the CLI could not run (degraded); a
+   * rejection is drift. `limits` stand in for the cache's own for this get and
+   * the load it starts: how often a list is worth a read changes with the
+   * quota left (#1074).
+   */
+  get(key: string, load: () => Promise<T | null>, limits?: IssueListLimits): Promise<T | null>;
   /**
    * Labels may have moved: the next get reads afresh, for one key or (with
    * none) every key. A load already on the wire is neither shared nor stored.
@@ -64,9 +74,9 @@ export function createIssueListCache<T>(options: IssueListCacheOptions): IssueLi
   const keyGenerations = new Map<string, number>();
   const generationOf = (key: string): string => `${shared}:${keyGenerations.get(key) ?? 0}`;
 
-  const withinMaxStale = (entry: Entry<T>, at: number): boolean => at - entry.okAt <= options.maxStaleMs;
+  const withinMaxStale = (entry: Entry<T>, at: number, limits: IssueListLimits): boolean => at - entry.okAt <= limits.maxStaleMs;
 
-  const start = (key: string, load: () => Promise<T | null>): Pending<T> => {
+  const start = (key: string, load: () => Promise<T | null>, limits: IssueListLimits): Pending<T> => {
     const startedIn = generationOf(key);
     const release = () => {
       if (inFlight.get(key)?.promise === promise) inFlight.delete(key);
@@ -83,8 +93,8 @@ export function createIssueListCache<T>(options: IssueListCacheOptions): IssueLi
           return value;
         }
         const previous = entries.get(key);
-        if (previous !== undefined && withinMaxStale(previous, at)) {
-          // An outage keeps the last good list, and waits a TTL before trying
+        if (previous !== undefined && withinMaxStale(previous, at, limits)) {
+          // An outage keeps the last good list, and waits `retryMs` before trying
           // again instead of respawning the CLI on every poll.
           if (current) {
             previous.checkedAt = at;
@@ -115,23 +125,24 @@ export function createIssueListCache<T>(options: IssueListCacheOptions): IssueLi
   };
 
   return {
-    get(key, load) {
+    get(key, load, limits = options) {
       const at = options.now();
       const entry = entries.get(key);
       if (entry !== undefined && entry.generation === generationOf(key)) {
         // Capped by maxStaleMs too: a degraded attempt moves `checkedAt` but
         // not `okAt`, and must not stretch an outage's list one TTL past it.
-        if (at - entry.checkedAt < options.ttlMs && withinMaxStale(entry, at)) return Promise.resolve(entry.value);
-        if (withinMaxStale(entry, at)) {
+        const servedFor = entry.failing ? (limits.retryMs ?? limits.ttlMs) : limits.ttlMs;
+        if (at - entry.checkedAt < servedFor && withinMaxStale(entry, at, limits)) return Promise.resolve(entry.value);
+        if (withinMaxStale(entry, at, limits)) {
           if (joinable(key) === undefined) {
             // Nobody awaits a background load, so its rejection is handled
             // here; the error handler above already dropped the value.
-            start(key, load).promise.catch(() => undefined);
+            start(key, load, limits).promise.catch(() => undefined);
           }
           return Promise.resolve(entry.value);
         }
       }
-      return (joinable(key) ?? start(key, load)).promise;
+      return (joinable(key) ?? start(key, load, limits)).promise;
     },
     invalidate(key) {
       if (key === undefined) shared += 1;

@@ -24,7 +24,7 @@ status --json`, `gh issue list --state open --json …` (or `tracker/tracker.ts 
 --json` on a Linear or Jira project), `gh pr list --state open|merged --json
 …`, `project-config --json`, `usage/usage.py --json --no-record`, `timeline.ts
 --json`, `runners/runner-failure.ts status --json`, `frontier/next-tasks.ts --dry-run
---json`, `verifier/following.ts --json`, `sentinel/issues.ts --json`, `reviewer/pulls.ts --json`, and `git ls-tree` / `git cat-file
+--json`, `verifier/following.ts --json`, `frontier/github-quota.ts --json`, `sentinel/issues.ts --json`, `reviewer/pulls.ts --json`, and `git ls-tree` / `git cat-file
 --batch` / `git show` / `git remote get-url origin` against the harness's
 `origin/main`. Jav reads `models/jav.ts --json`, and its page has one write, `jav.ts
 --save`, the only declared entry outside the read set; the intake page has two
@@ -32,7 +32,8 @@ reads, `clerk/clerk-intake.ts --json` and `clerk/clerk-intake.ts --metrics --jso
 those three adapters imports `node:child_process`: they run through the
 executor (`executor.ts`), the one module on the read path that spawns. Beside them
 the observation routes run `controls status --json` and tail the loops' own
-logs for cost; they never start, stop, pause, claim, fetch, or write anything.
+logs for cost; they never start, stop, pause, claim, fetch, or write anything. The one
+record a read renews is the host's own of the GitHub quota, by the quota CLI.
 
 The operator's write paths are separate modules beside them. The loop controls
 are `control-adapter.ts` (the loop's local command inbox and the durable
@@ -472,8 +473,30 @@ every poll reads the list afresh, for up to `LEASE_LABEL_WAIT_MS` (60 s) from
 when that lease was first seen or until that lease is gone; not while the list
 is failing, when the failed refresh's backoff decides the next read and the
 wait resumes once one works. Each lease has its own deadline, so a later claim
-never extends an earlier one's wait. A
-malformed list is refused before it is kept. A request after a write never
+never extends an earlier one's wait.
+
+While the GitHub quota the host's loops share is low (#1074), these lists are
+read less often, so that what is left goes to the steps that merge. The adapter
+asks `frontier/github-quota.ts --json` in the background, at most once a
+minute; a CLI that is missing, fails or prints something else means not low.
+While it is low:
+
+- the frontier and the two pull request lists read with it are refreshed at
+  most every 10 minutes, and the last good read is served meanwhile, each list
+  on its own; while one of them has never been read, all are tried every minute;
+- the open-issue list is refreshed at most every 4 minutes. A refused refresh
+  is still tried again after 20 s, and the last list is kept for up to 10 min;
+- moving leases force a read of the issue list at most once a minute per
+  project. A claim or release seen in between is owed: the first poll after the
+  minute reads the list, and a new lease's label wait does not run out before it;
+- an operator write still reads the issue list at once.
+
+So a claim's label can show up to a minute late. The usual times return with
+the first poll after an answer that says not low, or after the reset time the
+last one named. A project whose tickets are in Linear or Jira keeps the usual
+times for its issue list, which GitHub does not serve.
+
+A malformed list is refused before it is kept. A request after a write never
 joins a snapshot read that began before it. That takes the issue list off a
 warm read's critical path but not below 200 ms: the per-loop reads
 (`observe.ts`, `usage.py`, `runner-failure.ts`, `loop-state.ts` per worktree)
@@ -4131,7 +4154,8 @@ bun x vitest run dashboard
 
 The runtime adapter suites (`adapter.test.ts`, `adapter-claims.test.ts`,
 `adapter-performance.test.ts`, `adapter-timeline-failure.test.ts`,
-`adapter-per-loop-cache.test.ts`, `adapter-ref-cache.test.ts`) spawn
+`adapter-per-loop-cache.test.ts`, `adapter-ref-cache.test.ts`,
+`adapter-quota.test.ts`) spawn
 nothing: `adapter-script.ts` builds a scripted world on the recording executor
 with a neutral, contract-valid answer for every surface a snapshot reads, a
 fixed clock, and a scratch root for what the adapter reads off disk. A test
