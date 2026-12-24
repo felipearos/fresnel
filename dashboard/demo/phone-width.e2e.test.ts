@@ -1531,7 +1531,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
     it.each([
       { counter: /no checkout$/, row: "Repositories" },
-      { counter: /in 7 days$/, row: "Cost" },
+      { counter: /^Last 7 days/, row: "Cost" },
     ])("open $row from its counter, with the header in sight under the page's", async ({ counter, row }) => {
       await afresh(ADA, async (page, width) => {
         const head = rowHead(page, row);
