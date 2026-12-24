@@ -11,6 +11,7 @@ split.
 - **Workaround:** before re-running CI on a load flake, read `uptime` and `/proc/pressure/io`. While load is above about 40 or I/O pressure is high, push nothing and end RETRY_LATER; a re-run then only adds a flake red.
 - **Fix:** https://github.com/felipearos/loggd/issues/6007
 - **Seen again:** 2026-12-23
+- **Seen again:** 2026-12-24
 
 
 
