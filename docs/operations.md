@@ -321,6 +321,32 @@ lists it for closing.
 - The triager may claim an unlabelled ticket, since it builds nothing; it
   does not choose the repository.
 
+**A loop pushes only to the repository its checkout is of** (`loop/push-fence.ts`,
+#919):
+
+- Before every poll, and again at the claim, `origin`'s fetch and push
+  addresses, the repository's own `.ralph/config.json` and the project file must
+  name the same repository. If they do not, the gate waits and says which one
+  to correct. The supervisor stays up and goes on once it is mended.
+- Every session runs with git set up, through its environment only, to send a
+  push for any other GitHub address, over HTTPS or SSH, to one that does not
+  exist (`ralph-push-refused://…`). `--no-verify` does not change that. No file
+  in the clone is touched, and its own hooks run as before.
+- The same environment adds a pre-push check of the exact address, beside the
+  clone's hooks and the name guard. It is what stops a remote that has a push
+  address of its own (`remote.<name>.pushurl`), which git exempts from the
+  rewrite; `--no-verify` does skip this one. It needs a git that reads hooks
+  from its config (`git hook list pre-push`; 2.55 does).
+- `GH_REPO` is set for the session, so a `gh pr create` that names no repository
+  goes to this one.
+
+The journal and learnings still go to the harness's own repository: the CLIs
+that write them drop the fence for that push alone.
+
+This stops mistakes. It is not a security boundary: the host's GitHub login can
+write to every repository, and nothing here takes that away. A token limited to
+one repository is the only real one.
+
 **When the project file cannot be read** (missing, malformed, from a newer
 harness, or not listing this checkout), nothing falls back to a project of one
 repository. Every role's gate waits, printing the reason, and asks again at its

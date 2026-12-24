@@ -97,6 +97,7 @@ import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, projectProblem } from "../loop/project-config";
 import { sharedStateDir } from "../projects/project-file";
 import { sectionIfPresent } from "../prompts/sections";
+import { originProblem } from "../loop/push-fence";
 import { recordSpeedEvent } from "../loop/speed";
 import { claimedRouteOf, frontierRouteOf, parentsHere, repoRouteOf, repoScopeOf, routeObstruction, type RepoRoute, type RepoScope } from "./repo-route";
 import { currentProjectId, loopsWithRole, projectRosterEntries, type RosterEntry } from "../models/roster";
@@ -3328,6 +3329,8 @@ export async function readLiveIssue(number: number): Promise<LiveIssue> {
           .filter((pr) => pr.closingIssuesReferences.some((ref) => ref.number === number))
           .map((pr) => pr.number);
   const scope = repoScopeOf(projectRoot());
+  // The last look before a claim, on every path: a checkout whose `origin` is another repository's builds nothing (#919).
+  const misplaced = scope === null ? null : originProblem(projectRoot());
   return {
     assignees: live.assignees.map((login) => ({ login })),
     labels: live.labels.map((name) => ({ name })),
@@ -3336,7 +3339,7 @@ export async function readLiveIssue(number: number): Promise<LiveIssue> {
     status: live.status,
     ...(scope === null
       ? {}
-      : { route: repoRouteOf(live.labels, scope), siblingPullRequests: await siblingPullRequests(number, tracker, scope) }),
+      : { route: misplaced === null ? repoRouteOf(live.labels, scope) : { kind: "unclear" as const, why: misplaced }, siblingPullRequests: await siblingPullRequests(number, tracker, scope) }),
   };
 }
 

@@ -6,14 +6,59 @@
  * its header says what these suites guard and how.
  */
 import { spawn } from 'node:child_process';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { WAIT_RESULT } from './dashboard/ci-health';
-import { writeExecutable, scratchWorktree, type Run, supervisorEnvironment, runSupervisor, gateCalls } from './test-support/test-ralph-fixture';
+import { FIXTURE_CONFIG, writeExecutable, scratchWorktree, type Run, supervisorEnvironment, runSupervisor, gateCalls } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');
+
+/** What a session may push to (#919). The fence itself is pinned by `loop/push-fence.test.ts`. */
+describe('the push fence of a session', () => {
+  const fences = (run: Run): string[] => run.argv.filter((line) => line.startsWith('claude push-fence='));
+  const asked = (run: Run): string[] => run.argv.filter((line) => line.includes('push-fence.ts'));
+  /** The scratch checkout as one of a project's two repositories. */
+  const ofTwo = () => {
+    const work = scratchWorktree();
+    const config = join(work.root, '..', 'config');
+    const gitDir = join(work.root, '.git');
+    mkdirSync(gitDir, { recursive: true });
+    mkdirSync(join(config, 'ralph', 'projects'), { recursive: true });
+    writeFileSync(join(config, 'ralph', 'projects', 'acme-api.json'), JSON.stringify({
+      version: 1, id: 'acme-api', name: 'Acme', home: 'api', tracker: { kind: 'github' }, loops: FIXTURE_CONFIG.loops,
+      repos: [
+        { key: 'api', path: work.root, slug: FIXTURE_CONFIG.repo },
+        { key: 'web', path: join(work.root, '..', 'web'), slug: 'example-org/acme-web' },
+      ],
+    }));
+    writeFileSync(join(gitDir, 'ralph-project.json'), JSON.stringify({ version: 1, project: 'acme-api', repo: 'api', homeGitDir: gitDir }));
+    return { work, env: { XDG_CONFIG_HOME: config, FAKE_COMMON_DIR: gitDir } };
+  };
+
+  it('is absent, and never asked about, in a project of one repository', () => {
+    const run = runSupervisor(scratchWorktree(), ['1']);
+    expect(run.status).toBe(0);
+    expect(fences(run)).toEqual(['claude push-fence=unset gh-repo=unset git-config=unset']);
+    expect(asked(run)).toEqual([]);
+  });
+
+  it('names the checkout\'s own repository in a project of several', () => {
+    const { work, env } = ofTwo();
+    const run = runSupervisor(work, ['1'], env);
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    expect(fences(run)).toEqual([`claude push-fence=${FIXTURE_CONFIG.repo} gh-repo=${FIXTURE_CONFIG.repo} git-config=https://github.com/`]);
+  });
+
+  it('refuses every push when it cannot be worked out, and the loop goes on', () => {
+    const { work, env } = ofTwo();
+    const run = runSupervisor(work, ['1'], { ...env, FAKE_PUSH_FENCE_BROKEN: '1' });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    expect(run.stdout).toContain('it may push to none');
+    expect(fences(run)).toEqual(['claude push-fence=unset gh-repo=unset git-config=https://github.com/']);
+  });
+});
 
 /**
  * A session that has pushed hands the wait to the supervisor and ends; the

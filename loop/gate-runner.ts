@@ -26,6 +26,7 @@ import { hasPendingControl } from "./control-inbox";
 import { blindLimitSeconds, blindStorePath, notePollInFile, UNNAMED_SOURCE, type Alert, type Poll, type Unread } from "./gate-blind";
 import { harnessPath } from "./paths";
 import { projectProblem } from "./project-config";
+import { originProblem } from "./push-fence";
 
 /** `4500` → `1h15m`. Short enough to sit at the end of a status line. */
 export function formatDuration(seconds: number): string {
@@ -283,6 +284,8 @@ export interface GateWorld {
   tellBlind?: (gate: string, alert: Alert) => void;
   /** Why the checkout cannot say which project it is (#916), or null. Absent: never asked. */
   projectProblem?: () => string | null;
+  /** Why it could push to another repository than its own (#919), or null. Absent: never asked. */
+  originProblem?: () => string | null;
 }
 
 /** The world a gate run by `ralph.sh` lives in. */
@@ -300,6 +303,7 @@ export function realWorld(root: string): GateWorld {
     notePoll: (poll) => notePollInFile(blindStorePath(process.env), poll),
     tellBlind: pushBlindAlert,
     projectProblem: () => projectProblem(root),
+    originProblem: () => originProblem(root),
   };
 }
 
@@ -471,8 +475,10 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
   // checkout as a project of its own and offer it its siblings' tickets (#916).
   const poll = async (context: PollContext): Promise<PollAnswer> => {
     const problem = world.projectProblem?.() ?? null;
-    if (problem === null) return gate.poll(context);
-    return { kind: "idle", reason: problem, unread: { source: "the project file", detail: problem } };
+    if (problem !== null) return { kind: "idle", reason: problem, unread: { source: "the project file", detail: problem } };
+    const origin = world.originProblem?.() ?? null;
+    if (origin !== null) return { kind: "idle", reason: origin, unread: { source: "which repository this checkout is", detail: origin } };
+    return gate.poll(context);
   };
 
   if (argv.includes("--once")) {

@@ -74,6 +74,7 @@ import { harnessLocation, journalLocation } from "./journal-home";
 import { commitSubject, JOURNAL_SIGNATURE } from "./journal-entry";
 import { LOGS_RELATIVE_DIR, projectRoot } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
+import { withoutPushFence } from "../loop/push-fence";
 
 export const DEFAULT_MAX_ATTEMPTS = 5;
 export const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
@@ -129,7 +130,7 @@ const commandTimeout = (): number => {
 
 /** A git environment that can neither prompt nor be redirected by an inherited repo. */
 const gitEnv = (): NodeJS.ProcessEnv => {
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -oBatchMode=yes" };
+  const env: NodeJS.ProcessEnv = { ...withoutPushFence(process.env), GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -oBatchMode=yes" };
   for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"]) delete env[name];
   return env;
 };

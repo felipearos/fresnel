@@ -71,6 +71,9 @@ folder by what it does; tests sit beside their sources.
   triager's wrapping the coder's is the one exception),
   `probe-run.ts` (one bounded command a gate asks, and a safe one-line reason
   when it fails, #633),
+  `push-fence.ts` (a loop in a project with several repositories pushes only to
+  its own: the `origin` check every gate waits on, and the git environment
+  `ralph.sh` starts a session with, #919),
   `gate-blind.ts` (which loops of the host cannot read what their gate polls,
   and the one alert that is owed for it, #634),
   `harness-version.ts` (which merged changes the checkout the loops run from is

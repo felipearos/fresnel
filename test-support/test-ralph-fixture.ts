@@ -313,6 +313,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'claims/host-lease.ts',
     // The control slice the lease's hold waits in, the gate runner's (#326), imported at load.
     'loop/gate-runner.ts',
+    // Asked by every gate, and for a session's environment in a project of several repositories (#919).
+    'loop/push-fence.ts',
     // Its record of gates that cannot read their source (#634).
     'loop/gate-blind.ts',
     'loop/locked-file.ts',
@@ -558,6 +560,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     `if [ -n "\${DOTENV_APP_URL:-}" ]; then t=set; else t=unset; fi; printf 'claude dotenv-app-url=%s\\n' "$t" >> ${JSON.stringify(argvFile)}`,
     // And whether the file's path did: the supervisor keeps it from children.
     `if [ -n "\${RALPH_SECRETS_FILE:-}" ]; then t=set; else t=unset; fi; printf 'claude secrets-file=%s\\n' "$t" >> ${JSON.stringify(argvFile)}`,
+    // The push fence of a project with several repositories (#919), and unset in every other.
+    `printf 'claude push-fence=%s gh-repo=%s git-config=%s\\n' "\${RALPH_PUSH_FENCE_REPO-unset}" "\${GH_REPO-unset}" "\${GIT_CONFIG_VALUE_0-unset}" >> ${JSON.stringify(argvFile)}`,
     // The first turn unlocks the fake keyring, after this turn's environment
     // was recorded above.
     `[ -n "\${FAKE_DOPPLER_LOCKED_UNTIL_TURN:-}" ] && : > ${JSON.stringify(dopplerUnlockedFile)}`,
@@ -682,6 +686,13 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '    "rev-parse --git-dir") echo .git; exit 0 ;;',
     '  esac',
     '  exit 0',
+    'fi',
+    // FAKE_COMMON_DIR is where a project's marker is looked for (#919); with it, `origin` has an address too.
+    'if [ -n "${FAKE_COMMON_DIR:-}" ]; then',
+    '  case "$*" in',
+    '    *--git-common-dir) echo "$FAKE_COMMON_DIR"; exit 0 ;;',
+    `    "remote get-url "*) echo "https://github.com/${FIXTURE_CONFIG.repo}.git"; exit 0 ;;`,
+    '  esac',
     'fi',
     'if [ "$1 $2" = "status --porcelain" ]; then printf \'%s\\n\' "${FAKE_DIRTY:-}"; exit 0; fi',
     // A diff with a BODY, so a test can tell a patch that was written from an
@@ -1239,6 +1250,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '    answer="$(printf \'%s\\n\' "${FAKE_USAGE_STOP:-}" | awk -F"|" -v n="$stops" \'{print $n}\')"',
     '    printf \'%b\\n\' "${answer:-run\\t0\\t-\\tno usage stop}"',
     '    exit 0 ;;',
+    // The push fence, pinned by `loop/push-fence.test.ts`, run for real; FAKE_PUSH_FENCE_BROKEN is a bun that failed.
+    `  *push-fence.ts) [ -n "\${FAKE_PUSH_FENCE_BROKEN:-}" ] && exit 1; exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
     // The account choice, pinned by `runners/claude-account.test.ts`, run for real.
     `  *claude-account.ts) exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
     'esac',
