@@ -185,6 +185,7 @@ export function neutralAnswers(loops: RosterFixture = DEFAULT_LOOPS, config: Rec
     runnerFailure: okText(JSON.stringify({ inFlight: [], settled: [] })),
     frontier: ok(EMPTY_FRONTIER),
     following: ok({ version: 1, watches: [] }),
+    githubQuota: ok({ low: false, resetAt: null }),
   };
 }
 

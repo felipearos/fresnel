@@ -472,8 +472,29 @@ every poll reads the list afresh, for up to `LEASE_LABEL_WAIT_MS` (60 s) from
 when that lease was first seen or until that lease is gone; not while the list
 is failing, when the failed refresh's backoff decides the next read and the
 wait resumes once one works. Each lease has its own deadline, so a later claim
-never extends an earlier one's wait. A
-malformed list is refused before it is kept. A request after a write never
+never extends an earlier one's wait.
+
+While the GitHub quota the host's loops share is low (#1074), these lists are
+read less often, so that what is left goes to the steps that merge. The adapter
+asks `frontier/github-quota.ts --json` in the background, at most once a
+minute; a CLI that is missing, fails or prints something else means not low.
+While it is low:
+
+- the frontier and the two pull request lists read with it are refreshed at
+  most every 10 minutes, and the last good read is served meanwhile;
+- the open-issue list is refreshed at most every 4 minutes. A refused refresh
+  is still tried again after 20 s, and the last list is kept for up to 10 min;
+- moving leases force a read of the issue list at most once a minute per
+  project. A claim or release seen in between is owed: the first poll after the
+  minute reads the list, and a new lease's label wait does not run out before it;
+- an operator write still reads the issue list at once.
+
+So a claim's label can show up to a minute late. The usual times return with
+the first poll after an answer that says not low, or after the reset time the
+last one named. A project whose tickets are in Linear or Jira keeps the usual
+times for its issue list, which GitHub does not serve.
+
+A malformed list is refused before it is kept. A request after a write never
 joins a snapshot read that began before it. That takes the issue list off a
 warm read's critical path but not below 200 ms: the per-loop reads
 (`observe.ts`, `usage.py`, `runner-failure.ts`, `loop-state.ts` per worktree)

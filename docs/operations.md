@@ -3762,6 +3762,8 @@ work, and the merge steps and the CI wait go on as before.
   read in the same poll counts as ever. It keeps an active hold, and gives the
   loop turn (#920) back when nothing is begun here. A poll that was offered a
   ticket and only waited for the turn asks again at the next one.
+- The dashboard asks the same command and refreshes its GitHub lists less often
+  while it says low (#1074; the times are in `dashboard/README.md`).
 - The 1,000 points and the 60 minutes are constants, not settings.
 
 The closed issues (the census that resolves a parent spec's children and
