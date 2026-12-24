@@ -9,8 +9,10 @@ import { ChevronRight, TriangleAlert } from "lucide-react";
 
 import { CopyButton } from "@/components/copy-button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { cn } from "@/lib/utils";
 import { dataOf } from "./full-lists-model";
 import { harnessNotice, type HarnessCheckoutNotice, type HarnessLoop } from "./harness-notice-model";
+import { ONE_LINE } from "./page-frame";
 import { useNow } from "./side-panel";
 import { useHarnessVersion, useTimeFormat } from "./use-reads";
 
@@ -79,7 +81,7 @@ export function HarnessNotice() {
         data-harness-notice
         className="border-b border-status-warn/30 bg-status-warn/[0.08] text-xs [overflow-wrap:anywhere]"
       >
-        <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2 px-4 py-1.5 text-left text-foreground hover:bg-status-warn/[0.06] max-md:-mb-px max-md:min-h-8 max-md:py-0 max-md:data-[state=open]:py-1.5">
+        <CollapsibleTrigger className={cn("group flex w-full cursor-pointer items-center gap-2 px-4 py-1.5 text-left text-foreground hover:bg-status-warn/[0.06] max-md:data-[state=open]:py-1.5", ONE_LINE)}>
           <TriangleAlert className="size-3.5 shrink-0 text-status-warn" aria-hidden />
           {/* One line on a phone, all of it once open. */}
           <span className="min-w-0 max-md:group-data-[state=closed]:truncate">{notice.line}</span>

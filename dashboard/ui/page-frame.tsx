@@ -14,6 +14,7 @@ import { createContext, useContext, useEffect, useId, useState, useSyncExternalS
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
+import { CutText } from "./label";
 import {
   createNotes,
   type FrameClock,
@@ -72,10 +73,15 @@ export function PageProse({ text, className, children }: { text: string; classNa
   );
 }
 
-/** The `?` in a header: the page's intros, then `after`, what the frame itself has to say. Nothing to say, no button. */
+/**
+ * The `?` in a header: the page's intros, then `after`, what the frame itself
+ * has to say. Nothing to say, no button. A popover and not a `HelpTip`, since
+ * it holds paragraphs, which may have to scroll.
+ */
 export function PageHelpButton({ label = "About this page", after = null }: { label?: string; after?: string | null }) {
   const said = useHeard(useContext(FrameContext)?.help);
-  const texts = after === null ? said : [...said, after];
+  // Two parts of a page may say the same, such as two repositories that each wait on a setup PR: once is enough.
+  const texts = [...new Set(after === null ? said : [...said, after])];
   if (texts.length === 0) return null;
   return (
     <Popover>
@@ -117,16 +123,18 @@ export function OldDataLine({
     <p
       role="status"
       data-old-data
-      className="flex h-8 shrink-0 items-center gap-2 border-b border-status-warn/30 bg-status-warn/[0.08] px-4 text-xs text-status-warn md:hidden"
+      className="flex min-h-8 shrink-0 items-center gap-2 border-b border-status-warn/30 bg-status-warn/[0.08] px-4 text-xs text-status-warn md:hidden"
     >
       <CloudOff aria-hidden className="size-3.5 shrink-0" />
-      <span className="min-w-0 truncate">{words(oldDataTime(old, new Date(), clock))}</span>
+      <CutText cut="max-md:line-clamp-1" className="min-w-0">
+        {words(oldDataTime(old, new Date(), clock))}
+      </CutText>
     </p>
   );
 }
 
 /** What makes a notice's button one 32px line on a phone, the notice's own border included. */
-const ONE_LINE = "max-md:-mb-px max-md:min-h-8 max-md:py-0";
+export const ONE_LINE = "max-md:-mb-px max-md:min-h-8 max-md:py-0";
 
 /**
  * The words of a notice. On a phone they are one line that ends in dots, and

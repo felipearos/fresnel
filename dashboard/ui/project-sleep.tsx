@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useIsMobile } from "@/hooks/use-mobile";
 import type { ProjectSleepView } from "../contracts";
 import { send, useCommand, useCommandAvailability } from "./command";
 import { Loading } from "./loading";
@@ -243,7 +244,7 @@ export function ProjectSleepToggle({ project, compact = false }: { project: stri
   if (read.state === "loading" && why !== LOCAL_ONLY) {
     return (
       <Loading label="Checking sleep…">
-        <Skeleton className="h-8 w-28" />
+        <Skeleton className="h-8 w-28 max-md:w-8" />
       </Loading>
     );
   }
@@ -419,11 +420,13 @@ export function ProjectSleepButton({ project }: { project: string }) {
 /** The strip under the top bar while the project sleeps; nothing otherwise. */
 export function ProjectSleepBanner({ project }: { project: string }) {
   const tf = useTimeFormat();
+  const phone = useIsMobile();
   const state = sleepState(useProjectSleep(project).read, tf.stamp, tf.zone);
   if (state.kind !== "asleep") return null;
   const since = state.by === null ? state.since : `${state.since}, by ${state.by}`;
   return (
-    <Tip content={since}>
+    // On a phone the opened notice says it: a tap there would focus its button and open the tooltip over the header.
+    <Tip content={phone ? null : since}>
       <div
         role="status"
         aria-label="Project asleep"

@@ -74,7 +74,8 @@ export function ProjectCrumb({
       <DropdownMenu>
         <DropdownMenuTrigger
           // Where both do not fit, the project's name gives way: its mark still says which it is, and the page draws no title of its own (#990).
-          className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 max-md:shrink-[999] max-md:px-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          // Not past its mark and its chevron, which cannot shrink and would be drawn over the title.
+          className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 max-md:min-w-14.5 max-md:shrink-[999] max-md:px-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           aria-label={`Project ${name}, switch project`}
         >
           {own && <Mark tile={own} />}

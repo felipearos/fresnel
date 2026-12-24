@@ -741,6 +741,24 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       }
     });
 
+    it("keeps the project's mark and chevron off the page's title where neither name fits", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        await page.setViewportSize({ width: 320, height: 568 });
+        await open(page, ofProject("/reconciliation"));
+        const crumb = page.locator("[data-frame-header]").getByRole("button", { name: /switch project$/ });
+        const right = async (part: Locator): Promise<number> => {
+          const { x, width } = await boxOf(part);
+          return x + width;
+        };
+        expect(await right(crumb.locator("svg").last())).toBeLessThanOrEqual(await right(crumb));
+        expect(await right(crumb)).toBeLessThanOrEqual((await boxOf(page.locator("[data-frame-header] h1"))).x);
+      } finally {
+        await context.close();
+      }
+    });
+
     it("cuts the sleep and the harness notice to one line, and a tap shows all of it", async () => {
       await onEachScreen("/p/night-batch/", async (page, width) => {
         for (const selector of ["[data-sleep-banner]", "[data-harness-notice]"]) {
@@ -755,6 +773,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           );
           expect(cut).toEqual([]);
         }
+        // Nothing hangs a hover text on it: a tap that focuses its button would open that over the header.
+        expect(await page.locator('[data-sleep-banner][data-slot="tooltip-trigger"]').count()).toBe(0);
         const sleep = await page.locator("[data-sleep-banner]").innerText();
         expect(sleep).toContain("Agents wait before their next iteration until you wake the project.");
         const problems = await frameProblems(page, "opened notices", width);
@@ -793,6 +813,19 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await page.keyboard.press("Escape");
           await said.waitFor({ state: "detached" });
           await page.getByRole("tab", { name: /^Backlog/ }).tap();
+          await button.tap();
+          expect(await said.innerText()).not.toContain(ofRecent);
+          await page.keyboard.press("Escape");
+          await said.waitFor({ state: "detached" });
+
+          // The tickets stay mounted behind the other section, which has a help of its own.
+          await page.getByRole("tab", { name: /^Recientes/ }).tap();
+          // No second gutter: the table's first heading is in line with the page's own.
+          expect(Math.round((await boxOf(page.locator("th button").first())).x)).toBe(GUTTER);
+          await page.locator('[data-sidebar="trigger"]').click();
+          await page.getByRole("button", { name: /Métricas/ }).click();
+          await page.getByRole("heading", { name: "Métricas", exact: true }).waitFor();
+          await page.locator('[data-slot="sidebar"][data-mobile="true"]').waitFor({ state: "detached" });
           await button.tap();
           expect(await said.innerText()).not.toContain(ofRecent);
         } finally {

@@ -168,7 +168,7 @@ function DataTable<T>({ columns, data, empty, resetKey, loading = false }: {
           Cargando…
         </span>
       )}
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden border [&>[data-slot=table-container]]:min-h-0 [&>[data-slot=table-container]]:overflow-auto">
+      <div data-page-box className="flex min-h-0 min-w-0 flex-1 overflow-hidden border max-md:border-x-0 [&>[data-slot=table-container]]:min-h-0 [&>[data-slot=table-container]]:overflow-auto">
         <Table>
           <TableHeader className="sticky top-0 z-10 bg-background">
             {table.getHeaderGroups().map((group) => (
@@ -492,7 +492,8 @@ const NO_TICKETS: IntakeTicketView[] = [];
  * at once (they need no data, and what is typed into them stays when the
  * read lands), the counts and rows as placeholders.
  */
-function Tickets({ view }: { view: IntakeView | null }) {
+/** `shown`: it is the section on the screen. It stays mounted behind the other, and must not speak for it in the header's help. */
+function Tickets({ view, shown }: { view: IntakeView | null; shown: boolean }) {
   const [tab, setTab] = useState<IntakeTab>("recientes");
   const [filters, setFilters] = useState<IntakeFilters>(NO_FILTERS);
   const tickets = view?.tickets ?? NO_TICKETS;
@@ -531,7 +532,7 @@ function Tickets({ view }: { view: IntakeView | null }) {
         </TabsList>
         {TICKET_TABS.map((entry) => (
           <TabsContent key={entry.id} value={entry.id} className="flex min-h-0 flex-col gap-2 overflow-hidden">
-            {entry.id === "recientes" && view !== null && view.canvasRowCap !== null && (
+            {shown && entry.id === "recientes" && view !== null && view.canvasRowCap !== null && (
               <PageProse
                 className="text-xs text-muted-foreground"
                 text={`Los mismos tickets que muestra el canvas del canal, que tiene un máximo de ${view.canvasRowCap} filas por sección.`}
@@ -804,7 +805,7 @@ function Login({ onDone }: { onDone: () => void }) {
     onDone();
   };
   return (
-    <Card className="max-h-full min-h-0 w-full max-w-md overflow-y-auto">
+    <Card className="max-h-full min-h-0 w-full max-w-md overflow-y-auto max-md:rounded-none max-md:bg-transparent max-md:shadow-none max-md:ring-0 max-md:[--card-spacing:--spacing(1)]">
       <CardHeader>
         <CardTitle>Métricas protegidas</CardTitle>
         <CardDescription>Ingresa la contraseña de las métricas para verlas.</CardDescription>
@@ -933,7 +934,8 @@ function Metrics({ project }: { project: string }) {
   }
   if (access === "locked") {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+      // On a phone the card has no box; the 4px it keeps are for the ring of a focused field, which its scrolling would cut.
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden max-md:-mx-1">
         <Login onDone={again} />
       </div>
     );
@@ -1166,7 +1168,7 @@ function Intake({ project }: { project: string }) {
                 <AlertDescription>{view.reason ?? "Todavía no hay tickets."}</AlertDescription>
               </Alert>
             ) : (
-              <Tickets view={view} />
+              <Tickets view={view} shown={section === "tickets"} />
             )}
           </div>
           {section === "metrics" && <Metrics project={project} />}

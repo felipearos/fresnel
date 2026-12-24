@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { createNotes, type FrameClock, oldDataOf, oldDataTime, oldDataWords, oldest, sameOldData } from "./page-frame-model";
+import { createNotes, type FrameClock, oldDataBehind, oldDataOf, oldDataTime, oldDataWords, oldest, sameOldData } from "./page-frame-model";
 import type { Read } from "./query-reads";
 
 const EARLY = new Date("2026-11-03T09:15:00.000Z");
@@ -58,6 +58,24 @@ describe("oldDataOf", () => {
   ];
   it.each(cases)("%s", (_name, read, old) => {
     expect(oldDataOf(read)).toEqual(old);
+  });
+});
+
+describe("oldDataBehind", () => {
+  const good: Read<unknown> = { state: "ready", data: { n: 1 }, at: EARLY, snapshotAt: null };
+  const failed: Read<unknown> = { state: "error", message: "adapter down", status: 503, data: null };
+  const stale: Read<unknown> = { ...failed, data: { n: 1 }, at: LATE };
+  const cases: [string, Read<unknown>, Read<unknown> | null, ReturnType<typeof oldDataBehind>][] = [
+    ["a filter that failed over another's good answer", failed, good, { at: EARLY }],
+    ["a filter that failed over another's old answer", failed, stale, { at: LATE }],
+    ["a filter that failed over its own answer", stale, good, { at: LATE }],
+    ["a filter still loading over a good answer", { state: "loading" }, good, null],
+    ["a filter still loading over an old answer", { state: "loading" }, stale, { at: LATE }],
+    ["a filter that answered", good, stale, null],
+    ["nothing kept", failed, null, null],
+  ];
+  it.each(cases)("%s", (_name, read, last, old) => {
+    expect(oldDataBehind(read, last)).toEqual(old);
   });
 });
 

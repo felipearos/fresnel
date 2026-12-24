@@ -1529,8 +1529,7 @@ function ViewToggle({ mode, onChange }: { mode: "tree" | "buckets"; onChange: (m
 
 /* ------------------------------------------------------------------ panel */
 
-/** The backlog's heading and what it is, with the read's own controls beside it; none of it waits on a read. */
-/** `bare`: nothing visible beside the prose, so on a phone the row takes no space. */
+/** The backlog's heading and what it is, with the read's own controls beside it; none of it waits on a read. `bare`: nothing visible beside the prose, so on a phone the row takes no space. */
 function BacklogIntro({ bare = false, children }: { bare?: boolean; children?: React.ReactNode }) {
   return (
     <div className={cn("flex flex-wrap items-end justify-between gap-2", bare && "max-md:contents")}>

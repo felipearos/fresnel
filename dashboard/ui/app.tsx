@@ -2584,7 +2584,7 @@ function SettingsCrumb({ screen, project }: { screen: Extract<Screen, { page: "s
       <span className="text-muted-foreground/60">/</span>
       <span className="truncate text-muted-foreground">{factory ? "Factory" : project}</span>
       <span className="text-muted-foreground/60">/</span>
-      <span className="shrink-0 font-medium">{section}</span>
+      <span data-frame-title className="shrink-0 font-medium">{section}</span>
     </>
   );
   // On a phone the menu of sections is in a closed sheet, so the title opens it, as the project's name opens the switcher.

@@ -390,7 +390,7 @@ function MissingCheckouts({ agents, onMade }: { agents: readonly MissingCheckout
     setTroubles(found);
   };
   return (
-    <div className="grid gap-2 rounded-lg border p-3 text-sm" data-missing-checkouts>
+    <div className="grid gap-2 rounded-lg border p-3 text-sm" data-page-box data-missing-checkouts>
       {agents.length > 0 && (
         <>
           <p className="text-muted-foreground">An agent takes a repository's tickets once it has a worktree there.</p>

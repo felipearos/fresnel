@@ -494,9 +494,11 @@ export function auditPageFrame(limits: { firstLine: number; gutter: number }): s
 
   // The project's name is what gives way: the page says its own nowhere else.
   if (title.scrollWidth > title.clientWidth + 1) faults.push(`the header cuts the title "${words(title)}"`);
+  // In Settings the header is a path, and its last part is the page's title.
+  const named = title.querySelector("[data-frame-title]") ?? title;
   const HEADINGS = 'h1, h2, h3, h4, [data-slot="card-title"]';
   for (const heading of body.querySelectorAll(HEADINGS)) {
-    if (words(heading) === words(title) && texts(heading).length > 0) faults.push(`the title "${words(title)}" is drawn again`);
+    if (words(heading) === words(named) && texts(heading).length > 0) faults.push(`the title "${words(named)}" is drawn again`);
   }
   for (const prose of body.querySelectorAll("[data-page-prose]")) {
     if (prose.getClientRects().length > 0) faults.push(`an intro is still on the page: "${words(prose)}"`);

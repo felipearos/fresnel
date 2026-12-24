@@ -47,6 +47,18 @@ export function oldDataOf(read: Read<unknown>): OldData | null {
   return read.state === "error" && read.data !== null ? { at: read.at ?? null } : null;
 }
 
+/**
+ * The same for a panel that keeps `last`, the answer of another filter or
+ * page, while `read` has none of its own: that data is old once `read` has
+ * failed, however good the read it came from was.
+ */
+export function oldDataBehind(read: Read<unknown>, last: Read<unknown> | null): OldData | null {
+  const own = oldDataOf(read);
+  if (own !== null || last === null || read.state === "ready") return own;
+  if (read.state === "error" && last.state === "ready") return { at: last.at };
+  return oldDataOf(last);
+}
+
 /** The oldest of them, the one the line names; one of unknown age only when no other has a time. */
 export function oldest(list: readonly (OldData | null)[]): OldData | null {
   let found: OldData | null = null;

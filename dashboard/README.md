@@ -3597,7 +3597,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `DisabledTip` for a disabled control's reason. A mark or caption that only
   explains takes `HelpTip` or `TapTooltip` (`ui/help-tip.tsx`) instead: a plain
   tooltip opens on hover and focus, so a finger never sees it, and these open on
-  a tap too. A native `title` is kept
+  a tap too. A page's intro is longer than a tip and takes `PageProse`. A native `title` is kept
   only where it finishes truncated text.
 
   The config is edited in place, with no read-only copy beside a form:
@@ -4234,18 +4234,36 @@ page takes `data-thumb-checks`, which gives each a 32 px hit area (#873). A page
 markup, and a text cut short there is a `CutText` (`ui/label.tsx`), which a tap
 opens.
 
+It also holds what the report pages share (Usage, Learnings, Evals, Ownership,
+Reconciliation and Labels: `REPORT_PAGES` in `ui/app.tsx`, marked
+`data-report-page`): controls a thumb can hit, 16 px fields, and wide tables
+that scroll under a first column that stays. A tab strip too long for a phone
+takes `data-tab-strip` to scroll in one row, on these pages only; keeping the
+chosen tab in view is the page's own effect (`ui/evals.tsx`).
+
+A page that is fit for a thumb is marked there too (#864). `data-thumb` on the
+page gives each `Button`, select and tab 32 px; a plain `<button>` or a
+link-variant one needs its own `max-md:min-h-8`. `data-thumb-links` does the same
+for the links in a list, a table or a page whose prose holds none, and is left
+off prose, where a taller link would push the lines apart. In it, a chip that is
+a link takes `data-chip`, which keeps its small look and gives it a 32 px hit
+area (#865). What a page lays out differently on a phone it
+says with Tailwind's `max-md:`, the same breakpoint. A row of view tabs is a
+`TabStrip` (`ui/tab-strip.tsx`): on a phone it scrolls sideways in one row and
+keeps the chosen tab in view.
+
 #### The frame of a page on a phone
 
 `ui/page-frame.tsx` (#990) is the frame around every page, the intake's own
-included, so that a page's content starts right under the header. None of it
-draws at 768 px or wider. A page tells the frame what it needs to:
+included, so that a page's content starts right under the header. It changes
+nothing at 768 px or wider. A page tells the frame what it needs to:
 
 | A page has | It uses | On a phone |
 | --- | --- | --- |
 | an intro | `<PageProse text="…">` | the text is behind the `?` in the header (`PageHelpButton`); a tab with an intro of its own changes it |
 | a title the header already shows | `max-md:sr-only` on its heading | only a screen reader finds it |
-| a read that can fail and keep its data | `useOldData(oldDataOf(read))` | one amber line under the header, "Data from 10:42, the last read failed", until a read succeeds |
-| a notice across the page | `<NoticeWords>` around its words | one 32 px line, which a tap opens |
+| a read that can fail and keep its data | `useOldData(oldDataOf(read))` | one amber line under the header, "Data from 10:42, the last read failed", until a read succeeds; `ReadNote` says it already |
+| a notice across the page | `<NoticeWords>` around its words | one 32 px line, which a tap opens; the harness notice folds more than its words, so it takes `ONE_LINE` alone |
 
 The footer's "Refreshes every 5 seconds" is in the help text there too.
 The page body (`data-page-body`) holds the one gutter, 16 px a side and 12 px
@@ -4264,21 +4282,3 @@ when the first line of content is more than 110 px from the top, when a notice
 is over 32 px high, when a title is cut or drawn twice, when an intro is left
 on the page, or when page-level text starts more than 16 px from the edge.
 The walk runs with the harness notice shown.
-
-It also holds what the report pages share (Usage, Learnings, Evals, Ownership,
-Reconciliation and Labels: `REPORT_PAGES` in `ui/app.tsx`, marked
-`data-report-page`): controls a thumb can hit, 16 px fields, and wide tables
-that scroll under a first column that stays. A tab strip too long for a phone
-takes `data-tab-strip` to scroll in one row, on these pages only; keeping the
-chosen tab in view is the page's own effect (`ui/evals.tsx`).
-
-A page that is fit for a thumb is marked there too (#864). `data-thumb` on the
-page gives each `Button`, select and tab 32 px; a plain `<button>` or a
-link-variant one needs its own `max-md:min-h-8`. `data-thumb-links` does the same
-for the links in a list, a table or a page whose prose holds none, and is left
-off prose, where a taller link would push the lines apart. In it, a chip that is
-a link takes `data-chip`, which keeps its small look and gives it a 32 px hit
-area (#865). What a page lays out differently on a phone it
-says with Tailwind's `max-md:`, the same breakpoint. A row of view tabs is a
-`TabStrip` (`ui/tab-strip.tsx`): on a phone it scrolls sideways in one row and
-keeps the chosen tab in view.
