@@ -104,6 +104,28 @@ describe("tracker/tracker.ts", () => {
     expect(out).toEqual([]);
   });
 
+  it("lists only the claims made in this repository, in a project with several", async () => {
+    const issues = [
+      { number: 3, labels: ["ralph-wip", "repo:web"] },
+      { number: 4, labels: ["ralph-wip", "repo:api"] },
+      { number: 5, labels: ["ralph-wip"] },
+    ];
+    const { tracker, out } = cli({ kind: "linear", key: "AND", issues });
+    const err: string[] = [];
+    const repos = ["api", "web"].map((key) => ({ key, slug: `example-org/acme-${key}`, label: `repo:${key}`, ready: true }));
+    const exit = await main(["claimed"], {
+      tracker: () => tracker,
+      loop: () => "ralph",
+      out: (line) => out.push(line),
+      err: (line) => err.push(line),
+      repos: () => ({ own: "web", home: "api", repos }),
+      leases: () => ({}),
+    });
+    expect(exit).toBe(EXIT.ok);
+    expect(out).toEqual(["3"]);
+    expect(err.join("\n")).toContain("#5 carries ralph-wip");
+  });
+
   it("finishes and parks with this loop's labels, and says where the ticket moved", async () => {
     const { tracker, out, run } = cli({ kind: "linear", key: "AND", issues: [{ number: 1, labels: ["ralph-wip"] }, { number: 2, labels: ["ralph-wip"] }] });
     expect(await run("done", "1")).toBe(EXIT.ok);

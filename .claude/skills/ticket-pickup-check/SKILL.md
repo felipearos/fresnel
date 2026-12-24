@@ -153,7 +153,7 @@ OUT="${TMPDIR:-/tmp}/ticket-pickup-check-$N"; mkdir -p "$OUT"
    | `stuck` | parked; `stuckReasons` says why |
    | `malformed` | the frontier cannot read its body |
    | `untriaged` | ready, but carries no difficulty label while routing is on |
-   | `human` | waits on a person (`reason`) |
+   | `human` | waits on a person (`reason`). `no-repository`: the project has several repositories and the ticket's repo labels do not name exactly one; `detail` says what is wrong, and no loop takes it |
    | `dropped` | a reference the frontier ignored: another repository's under `## Parent`, or another tracker's key on Linear or Jira. The ticket may only look unblocked (`references[].heading`, `.reference`, `.reason`) |
    | `tree` only, state `open` | not offered: usually no `ready-for-agent` |
 

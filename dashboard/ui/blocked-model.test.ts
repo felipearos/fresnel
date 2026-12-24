@@ -197,7 +197,7 @@ describe("who acts next", () => {
   });
   const claimed = (claim: string, loop: string | null = null): Partial<ActorTicket> => ({ claim: { loop, claim } });
   const act = (ticket: Partial<ActorTicket>, loops: readonly ActorLoop[] = LOOPS) =>
-    whoActs({ stuck: null, reason: undefined, human: null, claim: null, behind: false, pull: undefined, ...ticket }, loops, NOW);
+    whoActs({ stuck: null, reason: undefined, human: null, detail: null, claim: null, behind: false, pull: undefined, ...ticket }, loops, NOW);
   const said = (ticket: Partial<ActorTicket>, loops?: readonly ActorLoop[]): string | null => {
     const actor = act(ticket, loops);
     return actor === null ? null : `${actor.who} | ${actorName(actor)} | ${actor.line}`;
@@ -231,6 +231,8 @@ describe("who acts next", () => {
     // 5: a human reason
     ["5: triaged for a person", { human: "ready-for-human" }, "you | You | triaged for a person"],
     ["5: held", { human: "held" }, "you | You | held out of scope"],
+    ["5: no repository", { human: "no-repository" }, "you | You | does not say which repository builds it"],
+    ["5: two repositories", { human: "no-repository", detail: "more than one repository label: repo:api and repo:web" }, "you | You | more than one repository label: repo:api and repo:web"],
     // 6: hold and a give-up on the PR
     ["6: hold", pr(["hold"]), "you | You | `hold` is on PR #50"],
     ["6: a medic gave up", pr(["medi-blocked"]), "you | You | medi gave up on PR #50"],
@@ -329,11 +331,14 @@ describe("who acts next", () => {
         { number: 1, title: "#1", loop: null, claim: "PR #50", queued: true },
         { number: 3, title: "#3", loop: null, claim: "PR #51", queued: true },
       ],
-      human: [{ number: 4, title: "#4", reason: "needs-info" }],
+      human: [
+        { number: 4, title: "#4", reason: "needs-info" },
+        { number: 7, title: "#7", reason: "no-repository", detail: "no repository label: add repo:api or repo:web" },
+      ],
     };
     const pull = (issue: number, labels: string[]): PullStatusView => ({ issue, pr: issue + 50, state: "failing", draft: false, mergedAt: null, labels, branch: "x", waitsOn: null });
     const actors = ticketActors(backlog, [pull(1, []), pull(2, []), pull(3, ["hold"])], LOOPS, NOW);
-    expect([...actors.keys()].sort()).toEqual([1, 2, 3, 4, 5, 9]);
+    expect([...actors.keys()].sort()).toEqual([1, 2, 3, 4, 5, 7, 9]);
     // 2 is behind 1: a red PR there says nothing about who has it.
     expect(actors.get(2)!.actor).toBeNull();
     expect(yours(actors).map((entry) => [entry.number, entry.actor.because])).toEqual([
@@ -341,8 +346,10 @@ describe("who acts next", () => {
       [3, "pull"],
       [4, "human"],
       [5, "block"],
+      [7, "human"],
       [9, "block"],
     ]);
+    expect(actors.get(7)!.actor!.line).toBe("no repository label: add repo:api or repo:web");
   });
 
   it("puts no ticket of the operator's in a group that says nobody has to act", () => {

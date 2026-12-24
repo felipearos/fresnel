@@ -276,6 +276,7 @@ const HUMAN_WORD: Record<HumanReason, string> = {
   "needs-info": "needs info",
   held: "held by plan",
   untriaged: "to triage",
+  "no-repository": "no repository",
 };
 
 const HUMAN_TITLE: Record<HumanReason, string> = {
@@ -283,11 +284,12 @@ const HUMAN_TITLE: Record<HumanReason, string> = {
   "needs-info": "Labelled needs-info: waiting on an answer before anyone can start.",
   held: "Listed under Out of scope in plan.md: every loop skips it until the hold is lifted.",
   untriaged: "No triage label yet, and no triager runs: label it ready-for-agent or ready-for-human.",
+  "no-repository": "No loop takes this until exactly one repository label says where it is built.",
 };
 
-function HumanChip({ reason }: { reason: HumanReason }) {
+function HumanChip({ reason, detail }: { reason: HumanReason; detail?: string | null }) {
   return (
-    <Tip content={HUMAN_TITLE[reason]}>
+    <Tip content={reason === "no-repository" && detail ? `${HUMAN_TITLE[reason]} Now: ${detail}.` : HUMAN_TITLE[reason]}>
       <span className="shrink-0 rounded border border-foreground/40 bg-foreground/10 px-1 font-mono text-[10px] whitespace-nowrap text-foreground">
         {HUMAN_WORD[reason]}
       </span>
@@ -1126,7 +1128,7 @@ function TreeRow({
                 </span>
               </Tip>
             )}
-            {node.human && actor?.because !== "human" && <HumanChip reason={node.human} />}
+            {node.human && actor?.because !== "human" && <HumanChip reason={node.human} detail={node.detail} />}
             {dropped.has(node.number) && <DroppedChip references={dropped.get(node.number)!} />}
             {pull && node.state !== "done" && <PullChip pull={pull} repoUrl={repoUrl} />}
             {(blocked || notes.length > 0) && (
@@ -1671,7 +1673,7 @@ export function Backlog({
                         {/* "for you" is the section's own name; only a more specific reason earns a chip. */}
                         {row.actor.because === "human" && row.human !== null && row.human !== "ready-for-human" && (
                           <span className="ml-auto shrink-0">
-                            <HumanChip reason={row.human} />
+                            <HumanChip reason={row.human} detail={row.detail} />
                           </span>
                         )}
                       </div>

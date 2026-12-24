@@ -188,6 +188,8 @@ export interface ActorTicket {
   /** Its block record, when one was found. */
   reason: StuckReason | undefined;
   human: HumanReason | null;
+  /** What is wrong with its repository label, for `no-repository` (#918). */
+  detail: string | null;
   /** Its entry in `inFlight`. */
   claim: Pick<FrontierView["inFlight"][number], "loop" | "claim"> | null;
   /** It waits behind another open ticket, so the frontier never says whether it is claimed. */
@@ -202,6 +204,7 @@ export const HUMAN_WHY: Record<HumanReason, string> = {
   "needs-info": "waits on its reporter",
   held: "held out of scope",
   untriaged: "untriaged, and no triager runs",
+  "no-repository": "does not say which repository builds it",
 };
 
 /**
@@ -298,7 +301,7 @@ const owners = (labels: readonly string[], suffix: string): string[] =>
  */
 export function whoActs(ticket: ActorTicket, loops: readonly ActorLoop[], nowMs: number): NextActor | null {
   if (ticket.stuck !== null || ticket.reason !== undefined) return blockedActor(ticket, loops, nowMs);
-  if (ticket.human !== null) return you("human", HUMAN_WHY[ticket.human]);
+  if (ticket.human !== null) return you("human", ticket.detail ?? HUMAN_WHY[ticket.human]);
 
   const pull = ticket.pull !== undefined && ticket.pull.state !== "merged" ? ticket.pull : undefined;
   const labels = pull?.labels;
@@ -369,6 +372,7 @@ export interface TicketActor {
   stuck: string | null;
   reason: StuckReason | undefined;
   human: HumanReason | null;
+  detail: string | null;
   actor: NextActor | null;
 }
 
@@ -393,6 +397,7 @@ export function ticketActors(
       stuck: null,
       reason: undefined,
       human: null,
+      detail: null,
       claim: null,
       behind: false,
       pull: undefined,
@@ -406,6 +411,7 @@ export function ticketActors(
       const found = ticket(node.number, node.title);
       found.stuck ??= node.stuck;
       found.human ??= node.human;
+      if (node.human === "no-repository") found.detail ??= node.detail;
       found.behind ||= node.state === "blocked";
     }
     node.children.forEach(visit);
@@ -426,7 +432,11 @@ export function ticketActors(
     found.behind = true;
   }
   for (const entry of view.stuck) ticket(entry.number, entry.title).stuck ??= entry.label;
-  for (const entry of view.human) ticket(entry.number, entry.title).human ??= entry.reason;
+  for (const entry of view.human) {
+    const found = ticket(entry.number, entry.title);
+    found.human ??= entry.reason;
+    found.detail ??= entry.detail ?? null;
+  }
   for (const entry of view.stuckReasons) ticket(entry.number, entry.title).reason = entry;
   for (const pull of pulls ?? []) {
     const found = tickets.get(pull.issue);
@@ -443,6 +453,7 @@ export function ticketActors(
           stuck: entry.stuck,
           reason: entry.reason,
           human: entry.human,
+          detail: entry.detail,
           actor: whoActs(entry, loops, nowMs),
         },
       ]),

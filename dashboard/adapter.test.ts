@@ -484,6 +484,9 @@ describe("the frontier read", () => {
     });
 
     it("refuses a reason it does not know", () => {
+      // With several repositories, what is wrong with the ticket's label rides along (#918).
+      const unrouted = { number: 7, title: "Which one?", reason: "no-repository", detail: "no repository label: add repo:api or repo:web" };
+      expect(narrowFrontier({ ...empty, human: [unrouted] }).human).toEqual([unrouted]);
       expect(() => narrowFrontier({ ...empty, human: [{ number: 1, title: "x", reason: "later" }] })).toThrow(
         /human\[0\]\.reason/,
       );

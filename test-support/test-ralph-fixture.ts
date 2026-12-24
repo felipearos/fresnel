@@ -288,6 +288,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'frontier/census.ts',
     // Where the plan lives and whose tickets its fences name (#613).
     'frontier/plan.ts',
+    // Which of a project's repositories builds a ticket (#918).
+    'frontier/repo-route.ts',
     'loop/backoff.ts',
     // The backoff joins the shared blocker store on a settle (#430).
     'claims/blocker-store.ts',
