@@ -179,6 +179,8 @@ folder by what it does; tests sit beside their sources.
   `ci-doctor/gh.ts` (the doctor's `gh` runner), `ci-doctor/wait-policy.ts`
   and `ci-doctor/retry-wiring.ts` (the jittered wait and the CI retry the
   pr-medic's gate shares) and the bounded `gh` in `tracker/command.ts`.
+  `pr-medic/open-prs.ts` is the one GraphQL query the medic's gate lists the
+  open pull requests with, and the reading of its answer (#1073).
   `pr-medic/put-down.ts` is what `ralph.sh` runs when a medic's backoff budget
   is spent: the pull request becomes `<loop>-blocked` and the loop goes on (#940).
 - `plugins/` — the plugin host and `plugin-doctor.ts`; the `slack` and
