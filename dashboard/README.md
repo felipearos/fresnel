@@ -1048,9 +1048,13 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 
 The Automations page (Factory Settings, `/settings/automations`, `ui/automations.tsx`) draws
 them: an Automations tab grouped Active and Paused, a Runs tab with the last
-day's and week's successes and failures, and the dialog that creates or edits
-one, from scratch or a template. It opens on every automation; its filter
-narrows it to one project or the factory-wide ones. The demo answers
+day's and week's successes and failures, and the editor that creates or edits
+one, from scratch or a template. The editor is a dialog; under 768 px it is a
+full-height sheet of one column (#1046), with the timezone, grace, precheck and
+worktree folded into "More options", which opens by itself when a save fails on
+one of them. Only Cancel or a save closes the sheet; Escape and a tap outside do
+not. The page opens on every automation; its filter narrows it to one project or
+the factory-wide ones. The demo answers
 the read with a fixed fortnight of automations, a run in every status among
 them, and refuses the writes.
 
@@ -4181,7 +4185,7 @@ bun x vitest run dashboard/demo/phone-width.e2e.test.ts
 `demo/phone-width.e2e.test.ts` (#863; it serves the built demo with
 `demo/built-demo.ts`, as the click-through does) opens every main page of the demo's
 `kitchen-sink` project in headless Chromium with touch, at 390 px and then
-360 px, and checks six rules on each (`demo/phone-audit.ts`):
+360 px, and checks seven rules on each (`demo/phone-audit.ts`):
 
 | Rule | Fails when |
 | --- | --- |
@@ -4191,6 +4195,7 @@ bun x vitest run dashboard/demo/phone-width.e2e.test.ts
 | `covered` | another element lies over a control, or a tab spills out of its strip |
 | `tap-target` | a control is under 32 px high to a finger; an invisible hit area (`::after`, a label) counts, and a link in a sentence is exempt |
 | `input-zoom` | a field's text is under 16 px, so an iPhone zooms the page |
+| `overlap` | in an open sheet or dialog, a field lies over another field or a label (#1046) |
 
 A page that breaks a rule today has a line in `KNOWN_FAULTS`, one per page and
 rule (`"/backlog tap-target"`; a page outside a project is
@@ -4200,7 +4205,8 @@ add one for a page that passed. The frame around the pages (header, sleep and
 bridge banners, sidebar sheet, dialogs, toasts) cannot be listed. The suite
 opens each of these at both widths, except the bridge banner, which only the
 remote page draws, and also simulates a notch and a home bar. Of the
-frame's dialogs it opens two: Sleep project and the automation editor. It also
+frame's dialogs it opens Sleep project, and it checks the automation editor's
+sheet under the same notch. It also
 measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab; the loop page's Pause, Stop,
@@ -4211,8 +4217,9 @@ so the suite also goes through each of them, with every fold open and on every
 spend scope, and there a text that ends in an ellipsis fails too (#866).
 
 It also opens the sheets the settings are edited in (#867): models, difficulty
-routing, verifier, sentinel, reviewer, add agent, add project, add connector and
-the review of a settings change. Each passes the same rules at both widths, and
+routing, verifier, sentinel, reviewer, add agent, add project, add connector,
+the review of a settings change, and the automation editor, new and existing,
+with a loop action and with an agent prompt (#1046). Each passes the same rules at both widths, and
 at 390 by 500 px, about what an open keyboard leaves, every field and the save
 button can be scrolled clear of whatever covers them. A new sheet gets a row in
 `SHEETS`. The remove button of
