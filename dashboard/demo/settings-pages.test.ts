@@ -43,6 +43,7 @@ import {
   demoGateRun,
   demoLabels,
   demoSentinel,
+  demoRepository,
   demoSettings,
   demoSettingsPrompts,
   demoSettingsSuggestions,
@@ -141,6 +142,20 @@ describe("the showcase's Settings overview", () => {
     expect(worktrees.filter((entry) => entry.main)).toHaveLength(1);
     expect(worktrees.some((entry) => entry.branch === null)).toBe(true);
     expect(view.worktreesProblem).toBeNull();
+  });
+
+  it("has a page for each repository, one with another merge rule and one that cannot be read (#928)", () => {
+    const pages = ["api", "web", "docs"].map((key) => demoSettings(showcase(), key));
+    for (const page of pages) expect(page.repos).toEqual([{ key: "api", home: true }, { key: "web", home: false }, { key: "docs", home: false }]);
+    expect(pages.map((page) => page.repo)).toEqual(["api", "web", "docs"]);
+    expect(pages[0]).toEqual({ ...view, repo: "api" });
+    expect(pages[1]!.config!.repo).toBe(`${view.config!.repo}-web`);
+    expect(pages[1]!.config!.merge).not.toEqual(view.config!.merge);
+    expect(pages[2]!.config).toBeNull();
+    expect(pages[2]!.problems).not.toEqual([]);
+    expect(demoRepository(showcase(), "nope")).toBeNull();
+    // A project of one repository says nothing of repositories.
+    for (const context of others()) expect(demoSettings(context)).not.toHaveProperty("repos");
   });
 
   it("describes the roster it was given", () => {

@@ -28,6 +28,7 @@ import {
   TEMPLATES,
   type AutomationDraft,
   workspaceLabel,
+  repositoryChoices,
 } from "./automations-model";
 
 const NOW = Date.parse("2026-12-02T12:00:00.000Z");
@@ -247,6 +248,19 @@ describe("the dialog's spec", () => {
     expect(repoIn({}).repo).toBe("web");
     expect(repoIn({ project: null })).not.toHaveProperty("repo");
     expect(repoIn({ repo: null })).not.toHaveProperty("repo");
+  });
+
+  it("offers a repository only where there is one to pick, and never hides the one a prompt names (#928)", () => {
+    const repos = [{ key: "api", home: true }, { key: "web", home: false }];
+    expect(repositoryChoices(repos, null)).toEqual({ keys: ["api", "web"], home: "api", value: "api" });
+    expect(repositoryChoices(repos, "web")).toEqual({ keys: ["api", "web"], home: "api", value: "web" });
+    // One repository, named or not, and a project not read yet: nothing to pick.
+    expect(repositoryChoices([{ key: null, home: true }], null)).toBeNull();
+    expect(repositoryChoices([{ key: "api", home: true }], null)).toBeNull();
+    expect(repositoryChoices(null, null)).toBeNull();
+    // One that has left the project, or a list that did not load, still shows.
+    expect(repositoryChoices(repos, "gone")).toEqual({ keys: ["api", "web", "gone"], home: "api", value: "gone" });
+    expect(repositoryChoices(null, "web")).toEqual({ keys: ["web"], home: null, value: "web" });
   });
 
   it("gives every template a valid spec that keeps the draft's project", () => {

@@ -283,7 +283,7 @@ export const DEMO_WORLD_READS = {
     const { project, setup } = context.project();
     const slug = `example-org/${project.id}`;
     if (project.id === SHOWCASE_ID) return { body: showcaseRepos(slug, project.path, setup) };
-    return { body: { name: null, repos: [{ key: null, slug, label: null, path: project.path, home: true, setup, problem: null }] } };
+    return { body: { name: null, cap: null, repos: [{ key: null, slug, label: null, path: project.path, home: true, setup, problem: null }] } };
   },
   "GET /api/setup/defaults": ({ context }) => ({ body: setupDefaultsOf(context.project()) }),
   "GET /api/connectors": ({ context }) => ({ body: demoConnectors(pageContextOf(context.project(), context.nowMs)) }),

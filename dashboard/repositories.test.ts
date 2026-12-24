@@ -47,7 +47,10 @@ describe("the project a clone belongs to", () => {
       ],
       coders: ["ralph", "wes"],
       ownRoster: true,
+      ownTracker: false,
+      cap: null,
     });
+    expect(host("cap", { ...FILE, maxOpenPullRequests: 4, tracker: { kind: "linear", team: "ACM" } })).toMatchObject({ ownTracker: true, cap: 4 });
   });
 
   it("has a roster of its own only when its file says one", () => {

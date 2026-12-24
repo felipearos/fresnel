@@ -28,6 +28,7 @@ import { PROJECTIONS } from "../route-table";
 import type { DemoHandlers } from "./decisions";
 import { demoDoctor } from "./doctor";
 import { demoEvalInbox, demoEvalPatches, demoEvalProposals, demoEvals, demoEvalSet, demoEvalSetCase, demoEvalSuggestions } from "./evals-pages";
+import type { DemoPageContext } from "./page-context";
 import { demoIntake, demoIntakeMetrics, demoIntakeSession } from "./intake-pages";
 import { demoJav, demoUsage } from "./models-pages";
 import {
@@ -37,6 +38,7 @@ import {
   demoGateRun,
   demoLabels,
   demoSentinel,
+  demoRepository,
   demoReviewer,
   demoSettings,
   demoSettingsPrompts,
@@ -52,14 +54,25 @@ export const DOCTOR_REPAIR_REFUSED = "A repair would change the project's plugin
 const CASE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 
+/** The repository a settings read is about, refused as the live route refuses a name the project does not have (#928). */
+function settingsContext(context: DemoPageContext, search: URLSearchParams): DemoPageContext {
+  const key = search.get("repo");
+  const target = demoRepository(context, key);
+  if (target === null) throw new ControlRouteError(404, "UnknownRepository", `this project has no repository '${key}'`);
+  return target;
+}
+
 /** The page rows' handlers. */
 export const DEMO_PAGE_READS = {
   "GET /api/usage": ({ context }) => ({ body: demoUsage(context.page(), context.projectIds()) }),
   "GET /api/jav": ({ context }) => ({ body: demoJav(context.page()) }),
-  "GET /api/settings": ({ context }) => ({ body: demoSettings(context.page()) }),
-  "GET /api/settings/prompts": ({ context }) => ({ body: demoSettingsPrompts(context.page()) }),
-  "GET /api/settings/suggestions": ({ context }) => ({ body: demoSettingsSuggestions(context.page()) }),
-  "GET /api/settings/gates/run": ({ context }) => ({ body: demoGateRun(context.page()) }),
+  "GET /api/settings": ({ context, search }) => {
+    settingsContext(context.page(), search);
+    return { body: demoSettings(context.page(), search.get("repo")) };
+  },
+  "GET /api/settings/prompts": ({ context, search }) => ({ body: demoSettingsPrompts(settingsContext(context.page(), search)) }),
+  "GET /api/settings/suggestions": ({ context, search }) => ({ body: demoSettingsSuggestions(settingsContext(context.page(), search)) }),
+  "GET /api/settings/gates/run": ({ context, search }) => ({ body: demoGateRun(settingsContext(context.page(), search)) }),
   "GET /api/settings/worktrees/check": ({ context, search }) => {
     const folder = search.get("folder");
     if (folder === null || folder === "") throw invalid("'folder' is required: the folder to check");

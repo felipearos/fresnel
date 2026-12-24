@@ -105,6 +105,8 @@ export interface AgentsDeps {
   addProgress?: AddProgressStore;
   /** Set for a project whose roster is its own: its agents are `crew.ts`'s (#927). */
   crew?: Crew;
+  /** Set for a project whose tracker is its own: saves it there; null is GitHub issues (#928). */
+  projectTracker?: (block: Record<string, unknown> | null) => Promise<{ ok: true; notes: string[] } | { ok: false; why: string }>;
 }
 
 /**
@@ -2178,6 +2180,12 @@ export async function proposeConnector(deps: AgentsDeps, request: ConnectorConfi
     if (typeof current === "string" && current !== from && rivals.includes(current)) {
       return refused(`${base.value.baseBranch} now reads ${connectorName(current)}, not ${connectorName(from)}: reload the Connectors page`);
     }
+  }
+
+  // The tracker of a project of several repositories is in its own file: there is nothing to merge (#928).
+  if ("tracker" in edit && deps.projectTracker !== undefined) {
+    const saved = await deps.projectTracker(edit.tracker);
+    return saved.ok ? { outcome: "saved", notes: saved.notes } : refused(saved.why);
   }
 
   const edited = await agents.editConnectors(edit, baseRef(base.value));

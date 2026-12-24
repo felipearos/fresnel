@@ -15,6 +15,8 @@ describe("the argv of a change", () => {
         { action: "add", path: "/srv/acme-web", key: "--x", label: "web only", homeKey: "api", homeLabel: "repo:api", dryRun: true },
         ["add", "--json", "--dry-run", "--key=--x", "--label=web only", "--home-key=api", "--home-label=repo:api", "--", "/srv/acme-web"],
       ],
+      [{ action: "cap", max: 6 }, ["cap", "--json", "--", "6"]],
+      [{ action: "cap", max: null, dryRun: true }, ["cap", "--json", "--dry-run", "--", "none"]],
       [{ action: "remove", key: "-web", dryRun: true }, ["remove", "--json", "--dry-run", "--", "-web"]],
       [{ action: "route", ticket: 12, repo: "web" }, ["route", "--json", "--", "12", "web"]],
     ];
@@ -44,7 +46,7 @@ describe("the answer to a change", () => {
     expect(Object.keys(seen[0]!.env).filter((name) => name.startsWith("RALPH_PROJECT"))).toEqual([]);
   });
 
-  it("puts an agent on the project's roster, or takes it off, by its name after `--` (#927)", async () => {
+  it("puts an agent on the project's roster, or takes it off, and sets the tracker, each after `--` (#927, #928)", async () => {
     const calls: string[][] = [];
     const adapter = createProjectReposAdapter({
       cliDir: "/harness", root: "/srv/acme-api", bunPath: "bun", env: {},
@@ -56,10 +58,14 @@ describe("the answer to a change", () => {
     expect(await adapter.loop({ add: "nova", role: "coder" }, true)).toMatchObject({ ok: true });
     await adapter.loop({ add: "tia", role: "triager" }, false);
     await adapter.loop({ remove: "-nova" }, false);
+    await adapter.tracker({ kind: "linear", team: "ACM" });
+    await adapter.tracker(null);
     expect(calls).toEqual([
       ["add-loop", "--json", "--dry-run", "--role=coder", "--", "nova"],
       ["add-loop", "--json", "--role=triager", "--", "tia"],
       ["remove-loop", "--json", "--", "-nova"],
+      ["tracker", "--json", "--", '{"kind":"linear","team":"ACM"}'],
+      ["tracker", "--json", "--", "github"],
     ]);
   });
 

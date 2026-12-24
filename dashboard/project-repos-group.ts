@@ -6,6 +6,7 @@
  *   - `POST /api/repos` changes them, or with `dryRun: true` says what that
  *     would do and does nothing:
  *       {"action": "rename", "name": …}
+ *       {"action": "cap", "max": 6 | null}   the most open pull requests of its loops
  *       {"action": "add", "path": …, "key"?, "label"?, "homeKey"?, "homeLabel"?}
  *       {"action": "remove", "key": …}
  *       {"action": "route", "ticket": 12, "repo": "<key>"}   the repository a ticket is built in
@@ -52,6 +53,9 @@ export function parseProjectRepos(raw: unknown): ProjectReposRequest {
   switch (raw.action) {
     case "rename":
       return { action: "rename", name: text("name"), ...dryRun };
+    case "cap":
+      if (raw.max !== null && (!Number.isInteger(raw.max) || (raw.max as number) < 1)) throw invalid("'max' must be a whole number of at least 1, or null for no cap");
+      return { action: "cap", max: raw.max as number | null, ...dryRun };
     case "add":
       return { action: "add", path: text("path"), ...optional("key"), ...optional("label"), ...optional("homeKey"), ...optional("homeLabel"), ...dryRun };
     case "remove":
@@ -60,7 +64,7 @@ export function parseProjectRepos(raw: unknown): ProjectReposRequest {
       if (!Number.isInteger(raw.ticket) || (raw.ticket as number) < 1) throw invalid("'ticket' must be a ticket number");
       return { action: "route", ticket: raw.ticket as number, repo: text("repo"), ...dryRun };
     default:
-      throw invalid("'action' must be one of rename, add, remove, route");
+      throw invalid("'action' must be one of rename, cap, add, remove, route");
   }
 }
 
@@ -81,7 +85,7 @@ async function reposOf(project: ProjectView, onboarding: Onboarding): Promise<Pr
       }
     }),
   );
-  return { name: file?.name ?? null, repos };
+  return { name: file?.name ?? null, cap: file?.cap ?? null, repos };
 }
 
 /** The repository `key` of `project` as a project to set up, or null when it has none of that name. */

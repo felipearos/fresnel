@@ -74,6 +74,7 @@ describe("a project of one repository", () => {
 
     expect(await m.list()).toEqual({
       name: null,
+      cap: null,
       repos: [{ key: null, slug: "example-org/acme-api", label: null, path: m.api, home: true, setup: { project: "acme-api", status: "ready", baseBranch: expect.any(String), pr: null }, problem: null }],
     });
     // Looking at what a second repository would change makes none either.

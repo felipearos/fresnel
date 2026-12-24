@@ -7,6 +7,7 @@
  *                                        give a project of one repository a file of its own
  *   bun projects/projects.ts rename <name>
  *   bun projects/projects.ts cap <n>|none   the most open pull requests of its loops
+ *   bun projects/projects.ts tracker <block as JSON>|github   where a project of several repositories has its tickets
  *   bun projects/projects.ts add <path> [--key <key>] [--label <label>]
  *                                       [--home-key <key>] [--home-label <label>]
  *   bun projects/projects.ts remove <key>
@@ -77,6 +78,7 @@ const READS: Record<string, (root: string) => number> = { show, "state-dir": sta
 
 const USAGE = `usage: bun projects/projects.ts show | state-dir | sibling-key
        bun projects/projects.ts create [--name <name>] [--key <key>] | rename <name> | cap <n>|none
+                              | tracker <block as JSON>|github
                               | add <path> [--key <key>] [--label <label>] [--home-key <key>] [--home-label <label>]
                               | remove <key> | add-loop <name> [--role <role>] | remove-loop <name>
                               | route <ticket> <key>   [--dry-run] [--json]`;
@@ -86,6 +88,7 @@ const WRITES: Record<string, { values: number; options: string[] }> = {
   create: { values: 0, options: ["name", "key"] },
   rename: { values: 1, options: [] },
   cap: { values: 1, options: [] },
+  tracker: { values: 1, options: [] },
   add: { values: 1, options: ["key", "label", "home-key", "home-label"] },
   remove: { values: 1, options: [] },
   "add-loop": { values: 1, options: ["role"] },
@@ -112,6 +115,13 @@ async function write(verb: string, args: string[], root: string): Promise<number
   // `12`, `#12` or the tracker's own `ACM-12`.
   const ticket = verb === "route" ? Number(/^(?:#|[A-Za-z][A-Za-z0-9]*-)?([1-9]\d*)$/.exec(positionals[0] ?? "")?.[1]) : 0;
   const role = text("role") ?? DEFAULT_ROLE;
+  let tracker: unknown;
+  try {
+    tracker = verb !== "tracker" || positionals[0] === "github" ? { kind: "github" } : JSON.parse(positionals[0] ?? "");
+  } catch {
+    console.error(`projects: the tracker is not JSON\n${USAGE}`);
+    return 2;
+  }
   if (positionals.length !== takes || Number.isNaN(cap) || Number.isNaN(ticket) || !isRole(role)) {
     console.error(USAGE);
     return 2;
@@ -126,6 +136,7 @@ async function write(verb: string, args: string[], root: string): Promise<number
     if (verb === "create") return store.planCreate(root, { name: text("name"), key: text("key") }, world);
     if (verb === "rename") return store.planRename(root, positionals[0]!, world);
     if (verb === "cap") return store.planCap(root, cap, world);
+    if (verb === "tracker") return store.planTracker(root, tracker, world);
     if (verb === "remove") return store.planRemove(root, positionals[0]!, world);
     if (verb === "add-loop") return store.planAddLoop(root, positionals[0]!, role, world);
     if (verb === "remove-loop") return store.planRemoveLoop(root, positionals[0]!, world);
