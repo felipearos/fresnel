@@ -2921,7 +2921,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           const line = notesLine(page);
           const folded = async (): Promise<number> => {
             expect((await boxOf(line)).height).toBeLessThanOrEqual(32);
-            const said = /^No new claims: (\d+) of \1 open· \+(\d+)$/.exec((await line.textContent())!);
+            const said = /^No new claims: (\d+) of \1 open · \+(\d+)$/.exec((await line.textContent())!);
             expect(said, (await line.textContent())!).not.toBeNull();
             return Number(said![2]);
           };

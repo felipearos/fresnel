@@ -398,7 +398,7 @@ function NotesLine({ notes }: { notes: readonly [BacklogNote, ...BacklogNote[]] 
         </span>
       ) : (
         <>
-          <span className="min-w-0 truncate">{notes[0].short}</span>
+          <span className="min-w-0 truncate">{notes[0].short}</span>{" "}
           {notes.length > 1 && <span className="shrink-0">· +{notes.length - 1}</span>}
         </>
       )}
