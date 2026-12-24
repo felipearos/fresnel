@@ -439,8 +439,12 @@ than `NEEDS_TRIAGE` here because obstruction is self-clearing — another loop
 holds those tickets and will release or finish them — so the next iteration
 has a real chance of a different answer, which is not true of a fault.
 
-If it is empty with no obstructions AND `error` is null, the frontier truly
-offered nothing: write the journal entry (§6), output exactly
+If it is empty and carries `cap`, the project has as many pull requests open as
+it allows, so no new ticket is claimed until one of them closes. That is not an
+empty frontier: journal the count and end with `<ralph>RETRY_LATER</ralph>`.
+
+If it is empty with no obstructions and no `cap` AND `error` is null, the
+frontier truly offered nothing: write the journal entry (§6), output exactly
 `<ralph>ALL_BLOCKED</ralph>` as the last line, and stop. Do not pick a parent
 from the plan's **Parent closure exceptions** yourself: the frontier already
 offers a drained one as a claimed unit (below), and a parent closed without
