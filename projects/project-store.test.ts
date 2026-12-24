@@ -231,7 +231,7 @@ describe("adding a repository", () => {
   it("says what it does not carry over", async () => {
     h.setConfig(h.web, { tracker: { kind: "github" }, loops: ["ralph", "zoe"] });
     expect((await h.add()).notes).toEqual([
-      "tickets of example-org/acme-web in GitHub issues are not moved: the project's tickets are in Linear team ACM",
+      "tickets of example-org/acme-web in the GitHub issues of example-org/acme-web are not moved: the project's tickets are in Linear team ACM",
       "zoe of example-org/acme-web is not among the project's loops",
     ]);
   });
@@ -398,12 +398,59 @@ describe("the tracker of a project of several repositories", () => {
     for (const tracker of trackers()) expect(tracker).toMatchObject(LINEAR);
   });
 
-  it("is refused when it is no tracker, GitHub issues, or one repository's own", async () => {
+  it("is refused when it is no tracker, or one repository's own", async () => {
     expect(planTracker(h.api, { kind: "jira", project: "ACM" }, h.world).refusals[0]).toContain("'tracker.site'");
-    expect(planTracker(h.api, { kind: "github" }, h.world).refusals[0]).toContain("one repository for now (#924)");
     h.tracker.issues.delete(3);
     await carryOut(await h.remove("acme-web"));
     expect(planTracker(h.api, JIRA, h.world).refusals[0]).toContain("own .ralph/config.json");
+  });
+});
+
+describe("a project on GitHub issues", () => {
+  const GITHUB = { kind: "github", repo: "example-org/acme-api" };
+  const OWN = { kind: "github" };
+  const trackers = (): unknown[] => [h.api, h.web].map((root) => loadProjectConfig(root).tracker);
+
+  it("keeps the tickets of every repository in the home one's issues, and is its own again when alone", async () => {
+    for (const root of [h.api, h.web]) h.setConfig(root, { tracker: OWN });
+    const before = [h.api, h.web].map((root) => loadProjectConfig(root));
+    const plan = await h.add();
+    expect(plan).toMatchObject({ refusals: [], notes: ["tickets of example-org/acme-web in the GitHub issues of example-org/acme-web are not moved: the project's tickets are in the GitHub issues of example-org/acme-api"] });
+    await carryOut(plan);
+    expect(trackers()).toEqual([GITHUB, GITHUB]);
+    expect([h.api, h.web].map((root) => projectProblem(root))).toEqual([null, null]);
+
+    h.tracker.issues.delete(3);
+    await carryOut(await h.remove("acme-web"));
+    expect([h.api, h.web].map((root) => loadProjectConfig(root))).toEqual(before);
+    expect(JSON.parse(readFileSync(h.filePath, "utf8"))).not.toHaveProperty("tracker");
+  });
+
+  it("is moved to and from them, whichever repository the block or the command is about", async () => {
+    await carryOut(await h.add());
+    const plan = planTracker(h.web, OWN, h.world);
+    expect(plan.notes[0]).toMatch(/^the tickets in Linear team ACM are not moved: from now on the project's are in the GitHub issues of example-org\/acme-api, /);
+    await carryOut(plan);
+    expect(trackers()).toEqual([GITHUB, GITHUB]);
+    expect(planTracker(h.api, OWN, h.world)).toMatchObject({ refusals: [], steps: [], notes: [] });
+    expect(planTracker(h.api, { ...OWN, repo: "example-org/acme-web" }, h.world)).toMatchObject({ refusals: [], steps: [] });
+    await carryOut(planTracker(h.api, LINEAR, h.world));
+    for (const tracker of trackers()) expect(tracker).toMatchObject(LINEAR);
+  });
+
+  it("is trusted only when the file names the home repository, and one repository's own config names none", async () => {
+    for (const root of [h.api, h.web]) h.setConfig(root, { tracker: OWN });
+    await carryOut(await h.add());
+    const file = JSON.parse(readFileSync(h.filePath, "utf8")) as Record<string, unknown>;
+    for (const tracker of [OWN, { ...OWN, repo: "example-org/acme-web" }, { ...OWN, repo: 7 }]) {
+      writeFileSync(h.filePath, JSON.stringify({ ...file, tracker }));
+      expect(projectProblem(h.web)).toContain("'tracker.repo' must be the home repository example-org/acme-api");
+      expect(() => loadProjectConfig(h.api)).toThrow("'tracker.repo' must be the home repository");
+    }
+    writeFileSync(h.filePath, JSON.stringify({ ...file, tracker: { ...GITHUB, repo: "Example-Org/Acme-API" } }));
+    expect(projectProblem(h.web)).toBeNull();
+    h.setConfig(h.web, { tracker: { ...GITHUB, repo: "example-org/acme-web" } });
+    expect(() => loadProjectConfig(h.web)).toThrow("unknown key 'tracker.repo'");
   });
 });
 
@@ -418,7 +465,6 @@ describe("a repository that may not be added", () => {
     ["with a loop's open pull request", () => { h.pulls["example-org/acme-web"] = [{ number: 12, body: "🤖 Ralph loop" }, { number: 13, body: "by hand" }]; }, /^pull request #12 of example-org\/acme-web is a loop's and still open/],
     ["whose pull requests cannot be read", () => { h.world.pulls = async () => { throw new Error("HTTP 502"); }; }, /could not be read: HTTP 502$/],
     ["when its running loops cannot be told", () => { h.world.scan = () => null; }, /cannot be told whether a loop is running/],
-    ["to a project on GitHub issues", () => h.setConfig(h.api, { tracker: { kind: "github" } }), /GitHub issues can have one repository for now/],
     ["whose origin is another repository than its config says", () => void h.git(h.web, "remote", "set-url", "origin", "https://github.com/example-org/acme-api.git"), /says repository 'acme-web' is example-org\/acme-web, but origin is example-org\/acme-api/],
     ["with home's key", () => ({ key: "acme-api", label: "repo:other" }), /key' repeats 'acme-api'/],
     ["with home's label in other letters", () => ({ label: "Repo:Acme-API" }), /label' repeats 'repo:acme-api'/],

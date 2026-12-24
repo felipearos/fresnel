@@ -48,9 +48,11 @@ describe("the project a clone belongs to", () => {
       coders: ["ralph", "wes"],
       ownRoster: true,
       ownTracker: false,
+      issueRepo: null,
       cap: null,
     });
-    expect(host("cap", { ...FILE, maxOpenPullRequests: 4, tracker: { kind: "linear", team: "ACM" } })).toMatchObject({ ownTracker: true, cap: 4 });
+    expect(host("cap", { ...FILE, maxOpenPullRequests: 4, tracker: { kind: "linear", team: "ACM" } })).toMatchObject({ ownTracker: true, issueRepo: null, cap: 4 });
+    expect(host("issues", { ...FILE, tracker: { kind: "github", repo: "example-org/api" } })).toMatchObject({ ownTracker: true, issueRepo: "example-org/api" });
   });
 
   it("has a roster of its own only when its file says one", () => {

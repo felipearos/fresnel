@@ -290,7 +290,15 @@ export const planRename = (root: string, name: string, world: StoreWorld): Plan 
 export const planCap = (root: string, max: number | null, world: StoreWorld): Plan =>
   edited(root, world.env, ({ maxOpenPullRequests: _old, ...project }) => (max === null ? project : { ...project, maxOpenPullRequests: max }));
 
-const GITHUB_HOLDS_ONE = "a project whose tickets are GitHub issues can have one repository for now (#924): connect Linear or Jira first";
+/**
+ * `tracker` as the project file spells it. On GitHub the home repository holds
+ * the issues of all, and the file says so while there are others (#924): one
+ * repository alone reads its own, as a config with no tracker block does.
+ */
+function placed(tracker: unknown, { home, repos }: Pick<ProjectFile, "home" | "repos">): unknown {
+  if (!isObject(tracker) || tracker.kind !== "github") return tracker;
+  return { kind: "github", ...(repos.length > 1 ? { repo: repos.find((repo) => repo.key === home)!.slug } : {}) };
+}
 
 /**
  * Move the project to another tracker, or change how it reads the one it has
@@ -301,10 +309,9 @@ const GITHUB_HOLDS_ONE = "a project whose tickets are GitHub issues can have one
 export function planTracker(root: string, block: unknown, world: StoreWorld): Plan {
   const before = baseOf(root, world.env).project;
   if (before.tracker === undefined) return refused("this project's tracker is in its repository's own .ralph/config.json: change it there");
-  const plan = edited(root, world.env, (project) => ({ ...project, tracker: mergedTracker(project.tracker, block) }));
+  const plan = edited(root, world.env, (project) => ({ ...project, tracker: placed(mergedTracker(project.tracker, block), project) }));
   if (plan.project === null) return plan;
   const { project } = plan;
-  if (isObject(project.tracker) && project.tracker.kind === "github" && project.repos.length > 1) return refused(GITHUB_HOLDS_ONE);
   if (samePlace(before.tracker, project.tracker)) return plan;
   const held = (): string[] =>
     Object.values(readLeaseStore(leasePathFromGit(homeOf(project).path)).leases)
@@ -324,7 +331,7 @@ export function planTracker(root: string, block: unknown, world: StoreWorld): Pl
   const several = project.repos.length > 1;
   if (several) steps.unshift(labelStep(project, project.repos.map((repo) => repo.label), world));
   const waits = several ? `, and a loop takes only those with one of the labels ${project.repos.map((repo) => repo.label).join(", ")}` : "";
-  return { ...plan, steps, notes: [`the tickets in ${trackerOf(before.tracker)} are not moved: from now on the project's are in ${trackerOf(project.tracker)}${waits}`] };
+  return { ...plan, steps, notes: [`the tickets in ${trackerOf(before.tracker, homeOf(before).slug)} are not moved: from now on the project's are in ${trackerOf(project.tracker, homeOf(project).slug)}${waits}`] };
 }
 
 export interface AddOptions {
@@ -366,7 +373,7 @@ export async function planAdd(root: string, path: string, options: AddOptions, w
     const homeLabel = !alone ? home.label : (options.homeLabel ?? (home.label === defaultRepoLabel(home.key) ? (joined.scopeLabel ?? defaultRepoLabel(homeKey)) : home.label));
     const tracker = project.tracker ?? joined.tracker;
     // A label that already told its tickets from the team's others can go on doing it, with none of them edited.
-    const scope = isObject(tracker) && config !== null && trackerOf(tracker) === trackerOf(config.tracker) && "scopeLabel" in config.tracker ? config.tracker.scopeLabel : null;
+    const scope = isObject(tracker) && config !== null && trackerOf(tracker, home.slug) === trackerOf(config.tracker, config.repo) && "scopeLabel" in config.tracker ? config.tracker.scopeLabel : null;
     const key = options.key ?? keyOf(main);
     project = {
       ...project,
@@ -375,16 +382,13 @@ export async function planAdd(root: string, path: string, options: AddOptions, w
         ...project.repos.map((repo) => (repo === home ? { ...repo, key: homeKey, label: homeLabel } : repo)),
         { key, path: main, slug: config?.repo ?? slugOfClone(main), label: options.label ?? scope ?? defaultRepoLabel(key) },
       ],
-      tracker,
       loops: project.loops ?? joined.loops,
     };
+    project = { ...project, tracker: placed(tracker, project) };
   }
   const added = project.repos.find((repo) => cloneOf(repo.path) === clone)!;
 
   const refusals = problemsWith(project);
-  if (isObject(project.tracker) && project.tracker.kind === "github") {
-    refusals.push(GITHUB_HOLDS_ONE);
-  }
   if (refusals.length > 0) return refused(...refusals);
 
   const steps = written(project, base, env, (repo) => {
@@ -421,19 +425,20 @@ export async function planAdd(root: string, path: string, options: AddOptions, w
     notes.push(`${added.slug} is not set up yet: tickets labelled ${added.label} wait until its setup pull request is merged`);
     return { refusals, steps, notes, project };
   }
-  const ownTracker = trackerOf(config.tracker);
-  if (ownTracker !== trackerOf(project.tracker)) notes.push(`tickets of ${added.slug} in ${ownTracker} are not moved: the project's tickets are in ${trackerOf(project.tracker)}`);
+  const own = trackerOf(config.tracker, added.slug);
+  const shared = trackerOf(project.tracker, homeOf(project).slug);
+  if (own !== shared) notes.push(`tickets of ${added.slug} in ${own} are not moved: the project's tickets are in ${shared}`);
   const left = config.loops.filter((loop) => !rosterOf(project).includes(loop));
   if (left.length > 0) notes.push(`${left.join(", ")} of ${added.slug} ${left.length === 1 ? "is" : "are"} not among the project's loops`);
   return { refusals, steps, notes, project };
 }
 
-/** Where a tracker's tickets are, in words that are equal only for the same place. */
-function trackerOf(tracker: unknown): string {
-  if (!isObject(tracker)) return "GitHub issues";
+/** Where a tracker's tickets are, in words that are equal only for the same place. `slug`: the repository whose own issues it means when it names none. */
+function trackerOf(tracker: unknown, slug: string): string {
+  if (!isObject(tracker) || tracker.kind === "github") return `the GitHub issues of ${isObject(tracker) && typeof tracker.repo === "string" ? tracker.repo : slug}`;
   if (tracker.kind === "linear") return `Linear team ${String(tracker.team)}`;
   if (tracker.kind === "jira") return `Jira project ${String(tracker.project)}`;
-  return tracker.kind === "local" ? `the local file ${String(tracker.file)}` : "GitHub issues";
+  return `the local file ${String(tracker.file)}`;
 }
 
 /** Whether two tracker blocks read the same tickets, whatever else they say about them. */
@@ -513,6 +518,7 @@ export async function planRemove(root: string, key: string, world: StoreWorld): 
   if (refusals.length > 0) return refused(...refusals);
 
   let after: ProjectFile = { ...project, repos: project.repos.filter((entry) => entry !== repo) };
+  if (after.tracker !== undefined) after = { ...after, tracker: placed(after.tracker, after) };
   const notes: string[] = [];
   if (after.repos.length === 1) {
     // One repository speaks for itself again, unless the project has since moved away from what it says.
@@ -528,7 +534,7 @@ export async function planRemove(root: string, key: string, world: StoreWorld): 
   steps.push(...written(after, base, env));
   if (present) {
     const text = repoConfigText(repo.path);
-    const own = text === null ? "" : `, on ${trackerOf((JSON.parse(text) as Record<string, unknown>).tracker)} as its .ralph/config.json says`;
+    const own = text === null ? "" : `, on ${trackerOf((JSON.parse(text) as Record<string, unknown>).tracker, repo.slug)} as its .ralph/config.json says`;
     notes.push(`${repo.path} is a project of its own again${own}: add it to the dashboard to run loops there`);
   }
   return { refusals, steps, notes, project: after };

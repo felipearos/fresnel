@@ -812,7 +812,11 @@ export interface TrackerStates {
 }
 
 export type TrackerConfig =
-  | { kind: "github" }
+  /**
+   * `repo` is the repository whose issues they are, named only for a project
+   * of several repositories (#924). Without it they are the checkout's own.
+   */
+  | { kind: "github"; repo?: string }
   | { kind: "linear"; team: string; workspace: string; scopeLabel: string | null; states: TrackerStates }
   | { kind: "jira"; site: string; project: string; scopeLabel: string | null; states: TrackerStates }
   | { kind: "local"; key: string; file: string; scopeLabel: string | null; states: TrackerStates };
@@ -1447,8 +1451,12 @@ const LINEAR_TEAM = /^[A-Z][A-Z0-9]{0,9}$/;
 /** A Linear workspace URL key: `exampleorg` in `linear.app/exampleorg/...`. */
 const LINEAR_WORKSPACE = /^[a-z0-9][a-z0-9-]*$/;
 
-/** Every problem with a `tracker` block, in document order. */
-function trackerProblems(block: unknown, loops: unknown): string[] {
+/**
+ * Every problem with a `tracker` block, in document order. `ofProject`: it is a
+ * project file's, where alone a GitHub block may name a repository: a
+ * repository's own config says `repo` once, for its issues and its pull requests.
+ */
+function trackerProblems(block: unknown, loops: unknown, ofProject = false): string[] {
   if (!isObject(block)) return ["'tracker' must be an object with a 'kind'"];
   const kind = block.kind;
   if (kind !== "github" && kind !== "linear" && kind !== "jira" && kind !== "local") {
@@ -1457,7 +1465,7 @@ function trackerProblems(block: unknown, loops: unknown): string[] {
   const problems: string[] = [];
   const known =
     kind === "github"
-      ? ["kind"]
+      ? ofProject ? ["kind", "repo"] : ["kind"]
       : kind === "linear"
         ? ["kind", "team", "workspace", "scopeLabel", "states"]
         : kind === "jira"
@@ -1532,7 +1540,9 @@ function trackerProblems(block: unknown, loops: unknown): string[] {
 
 /** The tracker a validated file names, with the default filled in. */
 export function resolveTracker(block: unknown): TrackerConfig {
-  if (!isObject(block) || block.kind === "github") return { kind: "github" };
+  if (!isObject(block) || block.kind === "github") {
+    return { kind: "github", ...(isObject(block) && typeof block.repo === "string" ? { repo: block.repo } : {}) };
+  }
   const spelt = isObject(block.states) ? block.states : {};
   const states: TrackerStates = {
     claimed: (spelt.claimed as string | undefined) ?? TRACKER_STATE_DEFAULTS.claimed,
@@ -3460,12 +3470,37 @@ function resolveProdExplain(block: unknown): ProdExplainConfig | null {
  * (`projects/project-file.ts` judges the rest of it). The same rules as in
  * `.ralph/config.json`, where the blocks are spelled the same way.
  */
-export function projectBlockProblems(project: Pick<ProjectFile, "tracker" | "loops">): string[] {
+export function projectBlockProblems(project: Pick<ProjectFile, "tracker" | "loops" | "home" | "repos">): string[] {
   return [
     ...(project.loops === undefined ? [] : loopsProblems(project.loops)),
-    ...(project.tracker === undefined ? [] : trackerProblems(project.tracker, project.loops)),
+    ...(project.tracker === undefined ? [] : trackerProblems(project.tracker, project.loops, true)),
+    ...issueRepoProblems(project),
   ];
 }
+
+/**
+ * On GitHub issues the home repository holds them for all (#924): the roles
+ * that work on the tickets themselves run there. The block has to say so, or
+ * each repository would read the number of a ticket in its own issues.
+ */
+function issueRepoProblems({ tracker, home, repos }: Pick<ProjectFile, "tracker" | "home" | "repos">): string[] {
+  if (!isObject(tracker) || tracker.kind !== "github" || (repos.length < 2 && !("repo" in tracker))) return [];
+  const slug = repos.find((repo) => repo.key === home)?.slug;
+  return typeof tracker.repo === "string" && tracker.repo.toLowerCase() === slug?.toLowerCase()
+    ? []
+    : [`'tracker.repo' must be the home repository ${slug}, which holds the issues of every repository; got ${JSON.stringify(tracker.repo)}`];
+}
+
+/** Whether the tickets are the checkout's own GitHub issues, so that a bare `gh issue` run in it reaches them. */
+export const ownIssues = (tracker: TrackerConfig): boolean => tracker.kind === "github" && tracker.repo === undefined;
+
+/**
+ * The repository the tickets are GitHub issues of when it is not the checkout's
+ * (#924), else null. There `#12` is one of the checkout's own pull requests, and
+ * only `owner/name#12` is the ticket.
+ */
+export const issuesElsewhere = ({ repo, tracker }: Pick<ProjectConfig, "repo" | "tracker">): string | null =>
+  tracker.kind === "github" && tracker.repo !== undefined && tracker.repo.toLowerCase() !== repo.toLowerCase() ? tracker.repo : null;
 
 /**
  * Why the checkout at `root` cannot say which project it is, or null when it
@@ -3570,6 +3605,8 @@ export function exportLines(config: ProjectConfig, root: string, id: string = cu
     `export RALPH_TRACKER_KIND=${shellQuote(config.tracker.kind)}`,
     // The team or project key Linear and Jira identifiers start with; empty on GitHub.
     `export RALPH_TRACKER_KEY=${shellQuote(trackerKey(config.tracker) ?? "")}`,
+    // Where the tickets are GitHub issues of another repository of the project; empty when they are this one's (#924).
+    `export RALPH_ISSUE_REPO=${shellQuote(issuesElsewhere(config) ?? "")}`,
     // Empty when the project names no fence: the host lease drains on the checks (#90).
     `export RALPH_HOST_LEASE_BUILDKITE_ORG=${shellQuote(config.hostLease?.buildkite?.org ?? "")}`,
     `export RALPH_HOST_LEASE_BUILDKITE_QUEUES=${shellQuote((config.hostLease?.buildkite?.queues ?? []).join(" "))}`,

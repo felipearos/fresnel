@@ -181,7 +181,7 @@ show() {
     LOOPS_FOR_CLAIMS="$LOOPS"
   fi
   for loop in $LOOPS_FOR_CLAIMS; do
-    claimed="${claimed}$(gh issue list --repo "$REPO" --label "${loop}-wip" --state open \
+    claimed="${claimed}$(gh issue list --repo "${RALPH_ISSUE_REPO:-$REPO}" --label "${loop}-wip" --state open \
       --limit 20 --json number,title \
       -q ".[] | \"${loop}\t\(.number)\t\(.title)\"" 2>/dev/null)
 "

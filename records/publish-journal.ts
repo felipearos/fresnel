@@ -72,6 +72,7 @@ import { addEntry, closeEntry, findEntry, HARNESS_FILE, reviseEntry, SLUG, seenA
 import { projectFile } from "./learnings-read";
 import { harnessLocation, journalLocation } from "./journal-home";
 import { commitSubject, JOURNAL_SIGNATURE } from "./journal-entry";
+import { ownRepoLabels } from "../frontier/repo-route";
 import { LOGS_RELATIVE_DIR, projectRoot } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
 import { withoutPushFence } from "../loop/push-fence";
@@ -941,7 +942,8 @@ function main(args: string[]): number {
       },
       promote: (entry) => {
         if (process.env.RALPH_FINDINGS_DISABLED === "1" || !pendingFinding(entry)) return entry.text;
-        const config = loadProjectConfig(scope === "harness" ? home : project);
+        const root = scope === "harness" ? home : project;
+        const config = loadProjectConfig(root);
         // Findings file GitHub issues on the project's repo, so a project whose
         // tickets live in Linear or Jira keeps the learning and files nothing.
         if (config.tracker.kind !== "github") {
@@ -949,11 +951,14 @@ function main(args: string[]): number {
           return entry.text;
         }
         const where = at(scope);
+        // A ticket like any other: in the repository that holds the project's, and sent to this one (#924).
+        const repo = config.tracker.repo ?? config.repo;
+        const labels = ownRepoLabels(root);
         if (where.branch !== undefined) {
-          return promoteFinding(entry, { repo: config.repo, file: target.file, sourceRepo: config.repo, sourceBranch: where.branch });
+          return promoteFinding(entry, { repo, labels, file: target.file, sourceRepo: config.repo, sourceBranch: where.branch });
         }
         const sourceRepo = loadProjectConfig(home).repo;
-        return promoteFinding(entry, { repo: config.repo, file: target.file, sourceRepo });
+        return promoteFinding(entry, { repo, labels, file: target.file, sourceRepo });
       },
     });
     // The outcome kind leads, because the caller asked for an entry and may

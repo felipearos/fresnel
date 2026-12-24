@@ -12,12 +12,13 @@ import { buildSetSample, setSampleDeps } from "./eval-set-source";
 import { fetchIssue } from "../review/issue-spec";
 import { projectRosterEntries } from "../models/roster";
 import { keyedProjectTracker } from "../tracker/project";
+import { linkedIn, type LinkedNumber } from "../tracker/github";
 import type { Tracker } from "../tracker/types";
 
 export interface PrSampleDeps {
   gh: GhRunner;
   loopNames: readonly string[];
-  /** The ticket by its reference: `#12` is a GitHub issue of the source repo, `OA-12` a key of the project's tracker. */
+  /** The ticket by its reference: `#12` is a GitHub issue of the source repo, `owner/name#12` one of another, `OA-12` a key of the project's tracker. */
   readTicket(ref: string): Promise<BacktestTicketRead>;
 }
 
@@ -25,7 +26,7 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 
 /** The key the trial's local tracker files the ticket under: `OA-12` stays, GitHub's `#12` becomes `GH-12`. */
 export function caseKey(ref: string): string {
-  const github = /^#(\d+)$/.exec(ref);
+  const github = /^(?:[\w.-]+\/[\w.-]+)?#(\d+)$/.exec(ref);
   return github ? `GH-${github[1]}` : ref;
 }
 
@@ -64,17 +65,19 @@ export async function buildPrSample(config: BacktestConfig, deps: PrSampleDeps):
   let ref = source.ticket;
   if (ref === null) {
     // The issue the PR closes: GitHub keeps the link even after the branch is gone.
-    let closing: number[] = [];
+    let closing: string[] = [];
     try {
-      const out = JSON.parse(await deps.gh(["pr", "view", String(first.number), "--repo", source.repo, "--json", "closingIssuesReferences"])) as { closingIssuesReferences?: { number?: unknown }[] };
-      closing = (out.closingIssuesReferences ?? []).map((issue) => issue.number).filter((n): n is number => typeof n === "number");
+      const out = JSON.parse(await deps.gh(["pr", "view", String(first.number), "--repo", source.repo, "--json", "closingIssuesReferences"])) as { closingIssuesReferences?: LinkedNumber[] };
+      const refs = (out.closingIssuesReferences ?? []).filter((issue) => typeof issue.number === "number");
+      // The issues of a project of several repositories may be in another one (#924).
+      closing = refs.map((issue) => `${linkedIn([issue], source.repo).length === 0 ? `${issue.repository!.owner.login}/${issue.repository!.name}` : ""}#${issue.number}`);
     } catch (error) {
       throw new Error(`eval: cannot read which issue ${source.repo}#${first.number} closes: ${message(error)}`);
     }
     if (closing.length !== 1) {
       throw new Error(`eval: ${source.repo}#${first.number} closes ${closing.length === 0 ? "no issue" : `${closing.length} issues`}; name the ticket it resolved as source.ticket`);
     }
-    ref = `#${closing[0]}`;
+    ref = closing[0]!;
   }
   const fetched = await deps.readTicket(ref);
   if (!fetched.ok) throw new Error(`eval: cannot read ticket ${ref}: ${fetched.reason}`);
@@ -103,9 +106,9 @@ export function prSampleDeps(config: BacktestConfig): PrSampleDeps {
     gh: spawnGh,
     loopNames,
     async readTicket(ref) {
-      const github = /^#(\d+)$/.exec(ref);
+      const github = /^([\w.-]+\/[\w.-]+)?#(\d+)$/.exec(ref);
       if (github) {
-        const fetched = fetchIssue(github[1]!, source.repo);
+        const fetched = fetchIssue(github[2]!, github[1] ?? source.repo);
         if (!fetched.ok) return { ok: false, reason: fetched.error };
         return {
           ok: true, ref, title: fetched.issue.title, body: fetched.issue.body,

@@ -525,8 +525,9 @@ export function readKnown(build: Build, reports: readonly JobReport[], env: Node
       for (const failure of digest.failures) failures.push({ title: failure.title, files: digest.files, file: failure.file ?? null });
     }
     // `felipearos/loggd` → `loggd`: the slug is what a human reads an issue
-    // reference as, and it is the project's own name on both GitHub and here.
-    const repo = projectRepo(env) ?? "";
+    // reference as, and it is the project's own name on both GitHub and here. A
+    // case is filed where the project's tickets are, which may be another (#924).
+    const repo = env.RALPH_ISSUE_REPO?.trim() || (projectRepo(env) ?? "");
     const slash = repo.indexOf("/");
     const notes = knownNotes(store, failures, {
       branch: build.branch ?? null,

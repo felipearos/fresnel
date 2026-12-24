@@ -131,6 +131,13 @@ describe("narrowing gh pr list to one status per ticket", () => {
     });
   });
 
+  it("counts only a link to the repository the tickets are in, when the project says which (#924)", () => {
+    const link = (name: string, number: number) => ({ number, repository: { name, owner: { login: "example-org" } } });
+    const open = [{ number: 12, isDraft: false, closingIssuesReferences: [link("acme-web", 10), link("acme-api", 11)], statusCheckRollup: [] }];
+    expect(narrowPullStatuses(open, []).map(({ issue }) => issue)).toEqual([10, 11]);
+    expect(narrowPullStatuses(open, [], new Map(), "example-org/acme-api").map(({ issue }) => issue)).toEqual([11]);
+  });
+
   it("throws on a drifted shape rather than drawing a guess", () => {
     expect(() => narrowPullStatuses([null], [])).toThrow(RalphContractError);
     expect(() => narrowPullStatuses({}, [])).toThrow(RalphContractError);
@@ -209,6 +216,8 @@ describe("narrowing the open gh pr list to the side panel's rows", () => {
 
   it("reads an empty review decision as none, and an unknown one as drift", () => {
     expect(narrowPullRows([row({ reviewDecision: "" })])[0]?.review).toBeNull();
+    const closingIssuesReferences = ["web", "api"].map((name, at) => ({ number: 10 + at, repository: { name, owner: { login: "example-org" } } }));
+    expect(narrowPullRows([row({ closingIssuesReferences })], "example-org/api")[0]?.closes).toEqual([11]);
     expect(() => narrowPullRows([row({ reviewDecision: "SOMETHING_NEW" })])).toThrow(RalphContractError);
   });
 
