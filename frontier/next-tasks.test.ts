@@ -2265,6 +2265,50 @@ describe('takeOneCandidates', () => {
     it('offers nothing from a group whose every ticket is excluded', () => {
       expect(pickedWith(sharedGroup(['ready-for-agent']), [53, 147]).offered).toEqual([]);
     });
+
+    describe('when another loop reaches the excluded ticket after the census', () => {
+      const unitsWith = (numbers: number[]): FrontierUnit[] => {
+        const excluded = new Set(numbers);
+        const { tickets, frontier } = frontierOf(censusOf(sharedGroup(['ready-for-agent'])), excluded);
+        return roleUnits('coder', tickets, frontier, { excluded });
+      };
+
+      it('refuses the sibling, so two loops never share the group', async () => {
+        for (const hub of [
+          fakeHub({ 53: { labels: ['rafa-wip'] } }),
+          fakeHub({ 53: { assignees: ['someone'] } }),
+          fakeHub({ 53: { prs: [742] } }, [742]),
+        ]) {
+          const outcome = await takeOne(unitsWith([53]), hub.io);
+          expect(outcome.ticket).toBeNull();
+          expect(outcome.obstructed).toEqual([
+            { number: 147, reason: expect.stringContaining('staffing group held by #53') },
+          ]);
+          expect(hub.writes).toEqual([]);
+        }
+      });
+
+      it('claims the sibling when the excluded ticket is free, stuck or closed', async () => {
+        const closed = fakeHub();
+        const readLive = async (n: number): Promise<LiveIssue> => ({
+          ...(await closed.io.readLive(n)),
+          state: n === 53 ? 'closed' : 'open',
+        });
+        for (const hub of [fakeHub(), fakeHub({ 53: { labels: ['rafa-blocked'] } }), { ...closed, io: { ...closed.io, readLive } }]) {
+          expect((await takeOne(unitsWith([53]), hub.io)).ticket?.number).toBe(147);
+          expect(hub.writes).toEqual([147]);
+        }
+      });
+
+      it('reads no sibling on a dry run, nor when none was excluded', async () => {
+        const dry = fakeHub();
+        await takeOne(unitsWith([53]), dry.io, { dryRun: true });
+        expect(dry.reads).toEqual([147]);
+        const plain = fakeHub();
+        await takeOne(unitsWith([]), plain.io);
+        expect(plain.reads).toEqual([53]);
+      });
+    });
   });
 
   it('offers nothing when the frontier is empty', () => {

@@ -1265,9 +1265,9 @@ export function classify(
   // losing the pick IS being OCCUPIED (below), from this call and not from the
   // claim, so a sibling that frees more work waits for as long as the urgent
   // ticket remains its group's pick — until it is claimed and merged, or drops
-  // out of the queue. Even an urgent ticket nobody takes holds it. Accepted
-  // deliberately: the lane exists for a broken base branch, where nothing
-  // downstream is worth starting first.
+  // out of the queue. Even an urgent ticket nobody takes holds it, unless this
+  // caller excludes it (below). Accepted deliberately: the lane exists for a
+  // broken base branch, where nothing downstream is worth starting first.
   // An excluded sibling comes last, urgent or not: this caller will never take
   // it, so as the pick it would hold the whole group forever (#982). It is
   // still the pick when every member is excluded. One already in flight is not
@@ -1402,6 +1402,12 @@ export interface FrontierUnit {
   bucket: UnitBucket;
   /** Every ticket the unit claims. One, except for a triager's routing batch. */
   tickets: Ticket[];
+  /**
+   * The excluded siblings a coder's ticket was picked over (#982); absent when
+   * there are none. Another loop with another fence may be offered one of them
+   * from the same staffing group, so `takeOne` re-reads them before it claims.
+   */
+  passedOver?: Ticket[];
 }
 
 /**
@@ -3947,7 +3953,12 @@ export function roleUnits(
     takeOneCandidates(frontier, excluded),
     route,
     route === null ? [] : (options.javLabels?.() ?? []),
-  ).map((ticket) => ({ bucket: "ready" as const, tickets: [ticket] }));
+  ).map((ticket) => {
+    const passedOver = frontier.occluded.filter(
+      (t) => excluded.has(t.number) && frontier.occupiedByTicket.get(t.number)?.number === ticket.number,
+    );
+    return { bucket: "ready" as const, tickets: [ticket], ...(passedOver.length === 0 ? {} : { passedOver }) };
+  });
 }
 
 /**
@@ -3975,6 +3986,12 @@ export function roleUnits(
  * taken most of. One read per poll is the trade #143 asks for. The frontier gate polls this mode continuously, so re-reading a whole
  * batch on every poll would make a triager's poll cost ten times a coder's —
  * the one thing #143 says it must not.
+ *
+ * A ticket picked over an excluded sibling is claimed only if that sibling is
+ * still free on a live read. Loops do not share one `--exclude` list, so the
+ * ticket each is offered from a staffing group can differ, and re-reading only
+ * its own ticket would let two of them into one group (#982). A dry run skips
+ * these reads: it claims nothing, and its census is as fresh as they would be.
  */
 export async function takeOne(
   units: FrontierUnit[],
@@ -4041,6 +4058,13 @@ export async function takeOne(
           obstructed.push({ number: candidate.number, reason: leaseHeld });
           continue;
         }
+        if (!dryRun) {
+          const held = await heldSibling(unit.passedOver ?? [], io);
+          if (held !== null) {
+            obstructed.push({ number: candidate.number, reason: held });
+            continue;
+          }
+        }
         // The unit is named by the first ticket actually taken — the one the
         // caller sees as `ticket` — so an obstructed first candidate does not
         // name a unit nobody holds. A unit of one is its own unit.
@@ -4062,6 +4086,26 @@ export async function takeOne(
     return { ticket: tickets[0] ?? null, tickets, bucket: unit.bucket, claimed: !dryRun, obstructed };
   }
   return { ticket: null, tickets: [], bucket: null, claimed: false, obstructed };
+}
+
+/**
+ * Why a passed-over sibling now holds the staffing group, or null when none
+ * does. What holds a group is what `classify` counts as a claim, so a closed
+ * sibling, a stuck one and one whose claim has expired hold nothing.
+ */
+async function heldSibling(siblings: readonly Ticket[], io: Parameters<typeof takeOne>[1]): Promise<string | null> {
+  for (const { number } of siblings) {
+    const live = await io.readLive(number);
+    if (closedObstruction(live) !== null) continue;
+    const expired = io.isExpired?.(number) === true && io.canReclaimExpired?.(number, live) === true;
+    if (expired) continue;
+    const held =
+      (await loopClaimObstruction(live, io.isOpenPr, { rescuable: stuckLabels(), anyRepo: true })) ??
+      io.leaseObstruction?.(number) ??
+      null;
+    if (held !== null) return `staffing group held by #${number}: ${held}`;
+  }
+  return null;
 }
 
 /**
