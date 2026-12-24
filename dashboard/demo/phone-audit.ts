@@ -6,10 +6,10 @@
  * For tests only (`phone-width.e2e.test.ts`): nothing the demo ships imports it.
  */
 
-export type PhoneRule = "sideways" | "cut-off" | "squeezed" | "covered" | "tap-target" | "input-zoom";
+export type PhoneRule = "sideways" | "cut-off" | "squeezed" | "covered" | "tap-target" | "input-zoom" | "overlap";
 
 /** Every rule, in the order they are checked and reported. */
-export const PHONE_RULES: readonly PhoneRule[] = ["sideways", "cut-off", "squeezed", "covered", "tap-target", "input-zoom"];
+export const PHONE_RULES: readonly PhoneRule[] = ["sideways", "cut-off", "squeezed", "covered", "tap-target", "input-zoom", "overlap"];
 
 export interface Finding {
   rule: PhoneRule;
@@ -350,6 +350,33 @@ export function auditPage(): Finding[] {
     if (!typed) continue;
     const size = parseFloat(styleOf(element).fontSize);
     if (size < MIN_INPUT_FONT) report("input-zoom", element, `${size}px text; under ${MIN_INPUT_FONT}px iOS zooms the page in on focus`);
+  }
+
+  /* ---- overlap */
+
+  // A form squeezed into too little height lets its fields shrink onto each
+  // other. `covered` asks only of buttons and links, and only of points in them.
+  if (modal !== null) {
+    const BOXES = `${FIELDS}, [role="combobox"], [role="checkbox"], [role="radio"], [data-slot="toggle-group-item"], [data-slot="label"]`;
+    const boxes = shown
+      .filter((element) => element.matches(BOXES))
+      .map((element) => ({
+        element,
+        box: element.getBoundingClientRect(),
+        isLabel: element.matches('[data-slot="label"]'),
+        // Under a foot that stays put, a field of the list above it is only scrolled away.
+        scroller: containers(element).find((parent) => scrolls(styleOf(parent).overflowX) || scrolls(styleOf(parent).overflowY)),
+      }));
+    boxes.forEach((one, at) => {
+      for (const other of boxes.slice(at + 1)) {
+        if ((one.isLabel && other.isLabel) || one.scroller !== other.scroller) continue;
+        if (one.element.contains(other.element) || other.element.contains(one.element)) continue;
+        const across = Math.min(one.box.right, other.box.right) - Math.max(one.box.left, other.box.left);
+        const down = Math.min(one.box.bottom, other.box.bottom) - Math.max(one.box.top, other.box.top);
+        if (across <= TOLERANCE || down <= TOLERANCE) continue;
+        report("overlap", one.element, `covers ${nameOf(other.element)}, ${Math.round(across)} by ${Math.round(down)}px`);
+      }
+    });
   }
 
   style.remove();
