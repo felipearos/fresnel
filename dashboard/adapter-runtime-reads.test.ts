@@ -42,18 +42,23 @@ const isGitIn = (home: string, sub: readonly string[]) => (i: Invocation): boole
   i.command === "git" && ["-C", home, ...sub].every((arg, index) => i.args[index] === arg);
 const isGhIssues = (i: Invocation): boolean => i.command === "gh" && i.args[0] === "issue" && i.args[1] === "list";
 const isUsage = (i: Invocation): boolean => i.command === PYTHON && (i.args[0] ?? "").endsWith("usage/usage.py");
+const isQuota = isScript(COMMAND_SURFACE.githubQuota.script);
 
+const quotaNotLow: ExecResult = { status: 0, stdout: JSON.stringify({ low: false, resetAt: null }), stderr: "" };
 const down: ExecResult = { status: 1, stdout: "", stderr: "broken\n" };
 const nope: ExecResult = { status: 0, stdout: "nope", stderr: "" };
 
 /**
  * A recording executor answering only the given rules; anything else runs for
- * real, unrecorded, so `calls` holds the scripted reads alone.
+ * real, unrecorded, so `calls` holds the scripted reads alone. The GitHub
+ * quota is the exception, answered here and unrecorded too: the real CLI would
+ * call gh once more and write its answer to the host's own record.
  */
 const scripted = (rules: [(i: Invocation) => boolean, Answer][]): RecordingExecutor => {
   const rec = createRecordingExecutor();
   for (const [match, answer] of rules) rec.on(match, answer);
-  return fallThrough(rec, createProcessExecutor());
+  const real = createProcessExecutor();
+  return fallThrough(rec, async (invocation) => (isQuota(invocation) ? quotaNotLow : real(invocation)));
 };
 
 /** One loop worktree with a recorded run and session, registered under the fixture root. */

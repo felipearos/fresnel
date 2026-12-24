@@ -125,7 +125,7 @@ const RATE_LIMITED = /^GitHub rate limit\b/m;
  */
 export function staleNote(frontier: FrontierRead, time: (iso: string) => string): string | null {
   if (frontier.view === null || !frontier.failedAt) return null;
-  return `Stale since ${time(frontier.readAt)}: ${staleCause(frontier.problem)}, retrying every minute.`;
+  return `Stale since ${time(frontier.readAt)}: ${staleCause(frontier.problem)}, retrying on its own.`;
 }
 
 const staleCause = (problem: string | null): string => (RATE_LIMITED.test(problem ?? "") ? "GitHub is rate-limiting the read" : "the latest read failed");
@@ -138,8 +138,8 @@ export function repositoryNotes(frontier: FrontierRead, time: (iso: string) => s
     if (problem === REPO_NOT_SET_UP) return [{ repo: key, text: `${key} is not set up yet, so its tickets wait. Set it up in Settings, General.`, problem }];
     const text =
       staleSince === null
-        ? `${key} could not be read, so what is ready or in flight there is missing. Retrying every minute.`
-        : `${key} is stale since ${time(staleSince)}: ${staleCause(problem)}, retrying every minute.`;
+        ? `${key} could not be read, so what is ready or in flight there is missing. Retrying on its own.`
+        : `${key} is stale since ${time(staleSince)}: ${staleCause(problem)}, retrying on its own.`;
     return [{ repo: key, text, problem }];
   });
 }

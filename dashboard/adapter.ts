@@ -35,7 +35,7 @@ import { joinFrontiers, projectFileOf, projectFilePathOf, type ProjectRepository
 import { readTicketTrails } from "./ticket-trails";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
 import { createProcessExecutor, type Executor } from "./executor";
-import { createIssueListCache } from "./issue-list-cache";
+import { createIssueListCache, type IssueListLimits } from "./issue-list-cache";
 import { harnessOf } from "./records";
 import { blobBase, foldLearnings, HARNESS_FILE, type LearningsFileRead } from "./learnings";
 import {
@@ -193,6 +193,10 @@ export const COMMAND_SURFACE = {
   // The verifier's watch store as the Following view, under `RALPH_PROJECT`.
   // The script only reads: no lock, no write, a missing store is empty.
   following: { contract: "verifier-following", script: join("verifier", "following.ts"), args: ["--json"] },
+  // Whether little is left of the GitHub quota the host's loops share (#1003).
+  // It changes no loop's state: the CLI only renews the host's record of what
+  // GitHub answered, at most once a minute for the whole host.
+  githubQuota: { contract: "github-quota", script: join("frontier", "github-quota.ts"), args: ["--json"] },
 } as const;
 
 /** How long one frontier read is served before the tracker is asked again. */
@@ -211,6 +215,21 @@ export const ISSUES_MAX_STALE_MS = 5 * 60_000;
  * the roster, a failed write) costs a minute of uncached reads, not forever.
  */
 export const LEASE_LABEL_WAIT_MS = 60_000;
+
+/** How long one answer about the GitHub quota is used; the host asks GitHub no more often than this either. */
+export const QUOTA_TTL_MS = 60_000;
+
+/**
+ * The slower times while the GitHub quota is low (#1074). The loops of the
+ * host share that quota with this page, and once it is spent a green pull
+ * request cannot be merged, so the page's lists give way first.
+ */
+export const LOW_QUOTA_FRONTIER_TTL_MS = 10 * 60_000;
+export const LOW_QUOTA_ISSUES_TTL_MS = 4 * 60_000;
+/** Longer than usual, so one refused refresh does not blank the claims. */
+export const LOW_QUOTA_ISSUES_MAX_STALE_MS = 10 * 60_000;
+/** How often moving leases may force a read of the issue list; a change inside it is owed, not dropped. */
+export const LOW_QUOTA_FORCED_READ_MS = 60_000;
 
 /**
  * How long one loop's observer presence is served while its stamp holds.
@@ -880,6 +899,17 @@ export function narrowPullRows(open: unknown, issueRepo: string | null = null): 
       updatedAt: string(contract, `${path}.updatedAt`, pr.updatedAt),
     };
   });
+}
+
+/** `github-quota.ts --json`: when a low quota resets, epoch milliseconds, or null while it is not low. */
+export function narrowLowQuota(value: unknown): number | null {
+  const contract = "github-quota";
+  const { low, resetAt } = asRecord(contract, "$", value);
+  if (typeof low !== "boolean") fail(contract, "$.low", `expected a boolean, got ${describe(low)}`);
+  if (!low) return null;
+  const at = Date.parse(string(contract, "$.resetAt", resetAt));
+  if (Number.isNaN(at)) fail(contract, "$.resetAt", "expected a date");
+  return at;
 }
 
 /**
@@ -2069,17 +2099,39 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     return narrowRoster(value);
   };
 
+  // Every failure degrades: a quota nobody could read must not slow the page.
+  const quotaSurface: CliSurface<number | null> = {
+    ...COMMAND_SURFACE.githubQuota,
+    narrow: narrowLowQuota,
+    degrade: "any",
+    ttlMs: QUOTA_TTL_MS,
+  };
+  let quotaLowUntil: number | null = null;
+  /**
+   * Whether the GitHub quota is low, by the last answer. It asks again in the
+   * background and never waits: a slow GitHub must not hold up a poll to learn
+   * how often to poll. So a new answer counts from the next poll on.
+   */
+  const quotaLow = (): boolean => {
+    void reader.view(quotaSurface, { cwd: cliDir, env: baseEnv }).then(({ view }) => {
+      quotaLowUntil = view;
+    });
+    return quotaLowUntil !== null && now() < quotaLowUntil;
+  };
+
   const loopStateFor = (root: string) =>
     reader.read(loopStateSurface, { cwd: cliDir, env: { ...baseEnv, [ADAPTER_ENV.loopStateRoot]: root } });
 
   // One per adapter, raw values keyed by tracker kind and root: the list is
   // narrowed per call against the roster, and a project that switches tracker
   // never serves the other kind's list.
-  const issueLists = createIssueListCache<unknown>({
-    ttlMs: config.issuesTtlMs ?? ISSUES_TTL_MS,
-    maxStaleMs: ISSUES_MAX_STALE_MS,
-    now,
-  });
+  const issuesTtl = config.issuesTtlMs ?? ISSUES_TTL_MS;
+  const issueLists = createIssueListCache<unknown>({ ttlMs: issuesTtl, maxStaleMs: ISSUES_MAX_STALE_MS, now });
+  const lowQuotaIssues: IssueListLimits = {
+    ttlMs: Math.max(issuesTtl, LOW_QUOTA_ISSUES_TTL_MS),
+    maxStaleMs: LOW_QUOTA_ISSUES_MAX_STALE_MS,
+    retryMs: issuesTtl,
+  };
 
   // Each root's leases as last read, so a claim a loop took on its own (no
   // operator write to invalidate the list) is seen as soon as its lease is.
@@ -2090,10 +2142,15 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   // every lease was reset by each new claim, so steady claiming kept the list
   // uncached for minutes at a stretch (#155).
   const labelWaits = new Map<string, readonly { lease: LeaseView; until: number }[]>();
+  // The roots whose list was read before a label that has yet to show: a later
+  // poll reads it afresh. The next one, or while the quota is low the first
+  // one LOW_QUOTA_FORCED_READ_MS after the last read forced for this root.
+  const owedReads = new Set<string>();
+  const forcedAt = new Map<string, number>();
 
   /** A claim source that could not run is unknown (null); drift and bugs still throw. */
   const claimsFor = async (root: string, roster: readonly string[]): Promise<RuntimeClaims> => {
-    const listFor = async (): Promise<{ key: string; issues: unknown }> => {
+    const sourceFor = async () => {
       // A Linear or Jira project's claims are on its own tracker; GitHub keeps `gh`.
       const config = await projectConfigFor(root).catch(() => null);
       const kind = trackerKindOf(config);
@@ -2101,7 +2158,9 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       // repository's issues: the harness knows which one (#924).
       const issueRepo = issueRepoOf(config);
       const key = `${kind}:${issueRepo ?? ""}:${root}`;
-      const issues = await issueLists.get(key, async () => {
+      // A list kept by Linear or Jira spends none of GitHub's quota.
+      const low = kind === "github" && quotaLow();
+      const load = async () => {
         const value = await (kind !== "github" || issueRepo !== null
           ? reader.read(trackerIssuesSurface, {
               cwd: cliDir,
@@ -2113,20 +2172,32 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
         // filters, so an empty one checks every entry.
         if (value !== null) narrowGithubClaims(value, []);
         return value;
-      });
-      return { key, issues };
+      };
+      return { key, low, get: () => issueLists.get(key, load, low ? lowQuotaIssues : undefined) };
     };
-    const [leases, first] = await Promise.all([
+    const force = (key: string): void => {
+      issueLists.invalidate(key);
+      owedReads.delete(root);
+      forcedAt.set(root, now());
+    };
+    const [leases, { source, first }] = await Promise.all([
       reader.read(leasesSurface, { cwd: cliDir, env: { ...baseEnv, [ADAPTER_ENV.loopStateRoot]: root } }),
-      listFor(),
+      (async () => {
+        const source = await sourceFor();
+        // While the quota is low the list waits for the leases, which decide
+        // whether to force it: read beside them, it could be read twice.
+        if (source.low) return { source, first: null };
+        if (owedReads.has(root)) force(source.key);
+        return { source, first: await source.get() };
+      })(),
     ]);
-    let list = first;
+    let moved = false;
     if (leases !== null) {
       const ids = new Set(leases.map(leaseId));
       const previous = leaseIds.get(root);
       leaseIds.set(root, ids);
       const fresh = previous === undefined ? [] : leases.filter((lease) => !previous.has(leaseId(lease)));
-      const moved = previous !== undefined && (fresh.length > 0 || previous.size !== ids.size);
+      moved = previous !== undefined && (fresh.length > 0 || previous.size !== ids.size);
       // Pruned on every read, not only when a lease appears: a lease rolled
       // back or released before its label landed would otherwise keep forcing
       // fresh list reads until its wait ran out (#153).
@@ -2139,37 +2210,44 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       ];
       if (waiting.length === 0) labelWaits.delete(root);
       else labelWaits.set(root, waiting);
-      if (moved) {
-        // A lease appeared or moved since the last read: its label was most
-        // likely written with it, and a cached list would show the claim as
-        // "leased · no label" for a whole TTL. Read the labels afresh.
-        issueLists.invalidate(list.key);
-        list = await listFor();
-      }
     }
+    // A lease appeared or moved since the last read: its label was most likely
+    // written with it, and a cached list would show the claim as "leased · no
+    // label" for a whole TTL. Read the labels afresh. While the quota is low,
+    // with many loops claiming, that would be a read on nearly every poll: at
+    // most one a minute is forced, and a change in between is owed.
+    const forced = source.low
+      ? (moved || owedReads.has(root)) && now() - (forcedAt.get(root) ?? -Infinity) >= LOW_QUOTA_FORCED_READ_MS
+      : moved;
+    if (forced) force(source.key);
+    else if (moved) owedReads.add(root);
+    const issues = forced || source.low ? await source.get() : first;
     // Narrowed against the roster here, outside the read: its drift throws.
-    const github = list.issues === null ? null : narrowGithubClaims(list.issues, roster);
+    const github = issues === null ? null : narrowGithubClaims(issues, roster);
     // A kept list after a failed refresh is served, but the failure is still
     // reported, as it was before the cache.
-    const failing = issueLists.failing(list.key);
+    const failing = issueLists.failing(source.key);
     const claims: RuntimeClaims = failing ? { leases, github, githubFailing: true } : { leases, github };
     const waits = labelWaits.get(root);
     if (waits !== undefined && github !== null) {
       // A lease stops waiting once its label shows or its own deadline passes.
+      // The deadline is judged only on a poll free to read: while the quota is
+      // low it could otherwise pass before the read that would show the label.
       const at = now();
+      const postponed = source.low && !forced;
       const unlabeled = waits.filter(
         ({ lease, until }) =>
-          at < until && !github.some((claim) => claim.issue === lease.issue && claim.loop === lease.loop),
+          (at < until || postponed) && !github.some((claim) => claim.issue === lease.issue && claim.loop === lease.loop),
       );
       if (unlabeled.length === 0) labelWaits.delete(root);
       else {
         labelWaits.set(root, unlabeled);
-        // Read before the label landed: the next poll reads afresh rather
-        // than serving this list for a whole TTL. Not while the list is
+        // Read before the label landed: a fresh read is owed, rather than
+        // serving this list for a whole TTL. Not while the list is
         // failing, though: forcing a read then retries the outage on every
         // poll and skips the failed refresh's backoff (#154). The wait stays,
         // and forces reads again once a refresh succeeds.
-        if (!failing) issueLists.invalidate(list.key);
+        if (!failing) owedReads.add(root);
       }
     }
     return claims;
@@ -2224,7 +2302,8 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   /**
    * The backlog, read from one root checkout — every root is a worktree of
    * the same repository, so any root's answer is the project's — and kept for
-   * `frontierTtl` so the shell's polling never queues a census behind another.
+   * `frontierTtl` (longer while the GitHub quota is low, #1074) so the shell's
+   * polling never queues a census behind another.
    * A read in progress is shared by every caller that arrives before it
    * settles. Past the TTL the last census is served at once and one
    * background census refreshes it — the census takes ~11 s and the page
@@ -2234,7 +2313,14 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * Drift rejects and is not kept: a rejected background refresh drops the
    * cached census, so the next read loads in the foreground and throws.
    */
-  const frontierCache = createTtlCache<FrontierRead>({ ttlMs: frontierTtl, now, staleWhileRevalidate: true });
+  const frontierCache = createTtlCache<FrontierRead>({
+    // A read with a part that has never been read is tried again at the usual
+    // time, low or not: there is nothing to serve in its place meanwhile.
+    ttlMs: ({ view, prs, pulls }) =>
+      quotaLow() && view !== null && prs != null && pulls != null ? Math.max(frontierTtl, LOW_QUOTA_FRONTIER_TTL_MS) : frontierTtl,
+    now,
+    staleWhileRevalidate: true,
+  });
   /**
    * The last census that read, per root. A refresh that fails — most often a
    * GitHub rate limit that lifts on its own — serves it again, marked stale
@@ -2251,22 +2337,24 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
         // identity is picked up; the config from wherever one is. No
         // rate-limit patience: the script would sleep out a throttle past
         // this adapter's timeout and be killed with no reason printed, and
-        // the TTL above already retries it every minute.
+        // the TTL above already retries it.
         reader.view(frontierSurface, {
           cwd: root,
           env: { ...baseEnv, [ADAPTER_ENV.project]: configCheckout(root), [FRONTIER_RETRY_BUDGET_ENV]: "0" },
         }),
         pullsFor(root),
       ]);
+      const last = lastGoodFrontier.get(root);
+      // The PR lists are separate reads: each is this refresh's when it read,
+      // else the last good one, whatever became of the census.
+      const lists = { prs: prs ?? last?.prs ?? null, pulls: pulls ?? last?.pulls ?? null, pullsProblem };
       if (read.view !== null) {
-        const fresh: FrontierRead = { ...read, prs, pulls, pullsProblem, failedAt: null };
+        const fresh: FrontierRead = { ...read, ...lists, failedAt: null };
         lastGoodFrontier.set(root, fresh);
         return fresh;
       }
-      const last = lastGoodFrontier.get(root);
-      if (last === undefined) return { ...read, prs, pulls, pullsProblem, failedAt: null };
-      // The PR chips are separate reads: keep this refresh's when they read.
-      return { ...last, prs: prs ?? last.prs ?? null, pulls: pulls ?? last.pulls ?? null, pullsProblem, problem: read.problem, failedAt: read.readAt };
+      if (last === undefined) return { ...read, ...lists, failedAt: null };
+      return { ...last, ...lists, problem: read.problem, failedAt: read.readAt };
     });
 
   /**

@@ -260,6 +260,22 @@ describe("TTL cache", () => {
     expect(await cache.get("k", async () => ++loads)).toBe(2);
   });
 
+  it("createTtlCache asks a ttlMs function on every get, for a value already kept too", async () => {
+    const clock = { t: 0 };
+    let ttlMs = 1_000;
+    const cache = createTtlCache<number>({ ttlMs: () => ttlMs, now: () => clock.t });
+    let loads = 0;
+    const load = async () => ++loads;
+    expect(await cache.get("k", load)).toBe(1);
+    // Kept under one second, judged by five: a longer pace holds at once.
+    ttlMs = 5_000;
+    clock.t = 4_999;
+    expect(await cache.get("k", load)).toBe(1);
+    // And so does a shorter one, for the same value at the same moment.
+    ttlMs = 1_000;
+    expect(await cache.get("k", load)).toBe(2);
+  });
+
   it("staleWhileRevalidate serves the old value past ttl while one refresh runs", async () => {
     const clock = { t: 0 };
     const cache = createTtlCache<number>({ ttlMs: 1_000, now: () => clock.t, staleWhileRevalidate: true });

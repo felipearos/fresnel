@@ -17,7 +17,7 @@ const plural = (count: number, one: string): string => `${count} ${one}${count =
 
 /**
  * The count that goes with the cap now set, or undefined until there is one:
- * the backlog is read once a minute, so just after a change it still has the
+ * the backlog is read once a minute at most, so just after a change it still has the
  * count against the old one.
  */
 export const countFor = (cap: number | null, count: PullCap | undefined): PullCap | undefined =>
