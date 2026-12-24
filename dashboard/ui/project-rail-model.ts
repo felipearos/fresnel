@@ -28,6 +28,8 @@ export const RAIL_AGENTS = RAIL_AGENTS_PER_ROW * 2;
 
 export interface RailTile {
   id: string;
+  /** What it is called: its name when it has one, else its id. */
+  name: string;
   /** Two or three letters, unique across the rail. */
   mark: string;
   /** 0–359, from the name, for the letters' colour. */
@@ -210,6 +212,7 @@ export function railView({
     const asleep = known !== null && known.until != null && Date.parse(known.until) <= (now ?? new Date()).getTime() ? null : known;
     const tile: RailTile = {
       id: item.id,
+      name: item.label,
       mark: marks.get(item.id)!,
       hue: projectHue(item.id),
       href: item.href,
@@ -219,7 +222,7 @@ export function railView({
       more,
       columns: Math.min(drawn.length + (more > 0 ? 1 : 0), RAIL_AGENTS_PER_ROW),
       lines: [
-        item.id,
+        item.label,
         ...(asleep === null ? [] : [asleepLine(asleep, formatInstant, timeZone, now)]),
         ...(states === null ? [] : [census(states, asleep !== null)]),
         ...(healthLine === null ? [] : [healthLine]),

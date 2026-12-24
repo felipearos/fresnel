@@ -17,6 +17,7 @@
 import type { DashboardLoop, DashboardOverview, FrontierRead, FrontierTreeNode, LoopRole } from "../contracts";
 import { since } from "./backlog-model";
 import { issueHref } from "./issue-link";
+import { pullHref } from "./repositories";
 
 export const CELL_STATES = ["queued", "working", "waiting", "shipped"] as const;
 export type CellState = (typeof CELL_STATES)[number];
@@ -231,7 +232,7 @@ function coderCells(id: string, dashboard: DashboardOverview, frontier: Frontier
       title: titles.get(pull.issue) ?? `PR #${pull.pr}`,
       state: "shipped",
       why: `merged in PR #${pull.pr}`,
-      url: repoUrl === null ? null : `${repoUrl}/pull/${pull.pr}`,
+      url: pullHref(repoUrl, pull.pr, pull.repo, frontier?.repos ?? []),
     });
   }
   return [...cells.values()];

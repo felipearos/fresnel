@@ -7,6 +7,7 @@
  */
 import { discountLeftoverRules } from "../check-reading";
 import type { PullCheckView, PullDetailView, PullRowView, PullThreadView } from "../contracts";
+import type { Repositories } from "./repositories";
 
 /* ----------------------------------------------------------------- headers */
 
@@ -189,6 +190,14 @@ export function pullNumbersOf(urls: readonly string[], repoUrl: string | null): 
     numbers.push(Number(match[2]));
   }
   return numbers;
+}
+
+/** The same across a project's repositories (#925): each pull request with its repository's key, absent for home. */
+export function pullsNamed(urls: readonly string[], repoUrl: string | null, repos: Repositories): { number: number; repo?: string }[] {
+  // With several repositories, a link that cannot be told to be home's is not claimed for it.
+  const home = repos.length > 1 && repoUrl === null ? [] : pullNumbersOf(urls, repoUrl).map((number) => ({ number }));
+  const away = repos.flatMap(({ key, home: isHome, url }) => (isHome || url === null ? [] : pullNumbersOf(urls, url).map((number) => ({ number, repo: key }))));
+  return [...home, ...away];
 }
 
 /* ------------------------------------------------------------------ checks */

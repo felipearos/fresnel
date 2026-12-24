@@ -318,8 +318,8 @@ export function useLoopPanel(project: string, loop: string): Polled<DashboardLoo
 }
 
 /** One PR in full, for the side panel's PR tab; read only while that tab is shown. */
-export function usePullDetail(project: string, number: number): Polled<PullDetailView> {
-  return useReadOn(useQueryStore(), pullRead(project, number));
+export function usePullDetail(project: string, number: number, repo?: string): Polled<PullDetailView> {
+  return useReadOn(useQueryStore(), pullRead(project, number, repo));
 }
 
 /** One ticket in full, open or closed, for the side panel's ticket tab; read only while that tab is shown. */
@@ -328,8 +328,8 @@ export function useTicketDetail(project: string, number: number): Polled<TicketD
 }
 
 /** One PR's patch; null until the Code tab asks, so the other tabs never fetch it. */
-export function usePullDiff(project: string, number: number, wanted: boolean): Polled<PullDiffView> {
-  return useReadOn(useQueryStore(), wanted ? pullDiffRead(project, number) : null);
+export function usePullDiff(project: string, number: number, repo: string | undefined, wanted: boolean): Polled<PullDiffView> {
+  return useReadOn(useQueryStore(), wanted ? pullDiffRead(project, number, repo) : null);
 }
 
 /** The project's full frontier (#67), for the backlog page; polled only while it is on screen. */

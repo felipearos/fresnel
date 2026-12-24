@@ -8,7 +8,7 @@
  * this panel claims, and a stale or unreadable read says so rather than
  * showing an empty backlog.
  */
-import { createContext, Fragment, useContext, useEffect, useId, useState } from "react";
+import { createContext, Fragment, useContext, useEffect, useId, useMemo, useState } from "react";
 import { CircleAlert, GitMerge, GitPullRequest, GitPullRequestDraft, Loader2, UserRound } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -48,17 +48,23 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { ForeignBlockers } from "./foreign-blockers";
-import { CutText, IssueLink, PullLink } from "./label";
+import { CutText, IssueLink, PullLink, RepoChip } from "./label";
 import { SkeletonRows, SkeletonStats } from "./loading";
 import { issueHref, issueRef, trackerKind } from "./issue-link";
 import { isPlainClick } from "./in-app-link";
 import { PanelLink } from "./panel-link";
+import { awayRepo, pullHref, pullTab, ticketRepo } from "./repositories";
 import { Tip } from "./tip";
 import { useTimeFormat } from "./use-reads";
 import { Talk } from "./chat";
 import { blockingLoop } from "./chat-model";
 import {
   type BacklogLoop,
+  EVERY_REPO,
+  inRepository,
+  NO_REPO,
+  repoChoices,
+  repositoryNotes,
   droppedByNumber,
   foreignByNumber,
   holdingForeign,
@@ -239,7 +245,8 @@ function PullChip({ pull, repoUrl }: { pull: PullStatusView; repoUrl: string | n
     pull.draft && "opacity-80",
   );
   const title = `PR #${pull.pr}${pull.draft ? " (draft)" : ""}: ${look.why}`;
-  if (repoUrl === null) {
+  const href = pullHref(repoUrl, pull.pr, pull.repo);
+  if (href === null) {
     return (
       <Tip content={title}>
         <span className={className}>{body}</span>
@@ -249,8 +256,8 @@ function PullChip({ pull, repoUrl }: { pull: PullStatusView; repoUrl: string | n
   return (
     <Tip content={title}>
       <PanelLink
-        href={`${repoUrl}/pull/${pull.pr}`}
-        tab={{ kind: "pull", number: pull.pr }}
+        href={href}
+        tab={pullTab(pull.pr, pull.repo)}
         data-chip=""
         className={cn(className, "hover:brightness-125")}
       >
@@ -340,6 +347,28 @@ function StaleNote({ frontier }: { frontier: FrontierRead }) {
         {note}
       </p>
     </Tip>
+  );
+}
+
+/** Each of the project's repositories whose part of the backlog is old or missing; the others are shown as ever. */
+function RepositoryNotes({ frontier }: { frontier: FrontierRead }) {
+  const tf = useTimeFormat();
+  return repositoryNotes(frontier, (iso) => tf.time(iso)).map(({ repo, text, problem }) => (
+    <Tip key={repo} content={problem}>
+      <p className="flex items-start gap-1.5 text-xs text-status-warn" data-repo-note={repo}>
+        <CircleAlert className="mt-px size-3.5 shrink-0" />
+        {text}
+      </p>
+    </Tip>
+  ));
+}
+
+/** Which repository's tickets the page shows, in a project of several. */
+function RepositoryFilter({ choices, value, onChange }: { choices: string[]; value: string; onChange: (choice: string) => void }) {
+  if (choices.length === 0) return null;
+  const word = (choice: string): string => (choice === EVERY_REPO ? "All repositories" : choice === NO_REPO ? "No repository" : choice);
+  return (
+    <FilterChips label="Show the tickets of" value={value} onChange={onChange} options={choices.map((choice) => ({ value: choice, label: word(choice) }))} />
   );
 }
 
@@ -447,7 +476,8 @@ function Ready({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }
   return (
     <ul className="divide-y">
       {view.ready.map((group, index) => (
-        <li key={group.spec?.number ?? `solo-${index}`} className="space-y-1.5 px-4 py-3">
+        // One spec can have a ticket ready in each of two repositories, each its own group.
+        <li key={`${group.spec?.number ?? "solo"}-${group.tickets[0]?.number ?? index}`} className="space-y-1.5 px-4 py-3">
           {group.spec && (
             <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
               <span className="font-medium">{group.spec.title}</span>
@@ -469,6 +499,7 @@ function Ready({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }
                 <span className="font-mono text-xs text-status-good">
                   <IssueLink repoUrl={repoUrl} issue={ticket.number} />
                 </span>
+                <RepoChip repo={ticketRepo(ticket.repo)} />
                 <RowTitle title={ticket.title} />
                 {ticket.frees > 0 && (
                   <span className="text-xs whitespace-nowrap text-muted-foreground">frees {ticket.frees}</span>
@@ -520,6 +551,7 @@ function InFlightRow({
           <span className="inline-flex items-center gap-1.5">
             <InFlightMark ticket={ticket.number} />
             <IssueLink repoUrl={repoUrl} issue={ticket.number} />
+            <RepoChip repo={ticketRepo(ticket.repo)} />
           </span>
         </TableCell>
         <TableCell className="max-md:p-0">{ticket.loop ?? <span className="text-muted-foreground">—</span>}</TableCell>
@@ -614,6 +646,7 @@ function TicketRows({
             <span className={cn("font-mono text-xs", tone === "bad" ? "font-bold text-status-bad" : "text-status-warn")}>
               <IssueLink repoUrl={repoUrl} issue={ticket.number} />
             </span>
+            <RepoChip repo={ticketRepo(ticket.repo)} />
             <RowTitle title={ticket.title} />
             {dropped.has(ticket.number) && <DroppedChip references={dropped.get(ticket.number)!} />}
             <span className="ml-auto inline-flex items-baseline gap-2 max-md:min-w-0 max-md:flex-wrap max-md:justify-end max-md:gap-y-0">
@@ -684,7 +717,8 @@ function Stuck({
       : null;
   // The block names its PR; its standing is looked up by PR, not by ticket,
   // because that is the PR the reason is about.
-  const pullOf = (pr: number): PullStatusView | undefined => [...(prs?.values() ?? [])].find((pull) => pull.pr === pr);
+  const pullOf = (pr: number, repo: string | undefined): PullStatusView | undefined =>
+    [...(prs?.values() ?? [])].find((pull) => pull.pr === pr && pull.repo === awayRepo(repo));
   if (
     groups.parked.length === 0 &&
     groups.migration.length === 0 &&
@@ -713,6 +747,7 @@ function Stuck({
             <span className={cn("font-mono text-xs", NUMBER_TONE[tone])}>
               <IssueLink repoUrl={repoUrl} issue={reason.number} />
             </span>
+            <RepoChip repo={ticketRepo(reason.repo)} />
             <RowTitle title={reason.title} />
             {actors.get(reason.number)?.actor?.who === "you" && (
               <Tip content="A person has to act on this one; it is listed under For you too.">
@@ -723,10 +758,10 @@ function Stuck({
             )}
             {reason.pr !== null && (
               <span className="ml-auto inline-flex shrink-0 font-mono text-xs text-muted-foreground">
-                {pullOf(reason.pr) ? (
-                  <PullChip pull={pullOf(reason.pr)!} repoUrl={repoUrl} />
+                {pullOf(reason.pr, reason.repo) ? (
+                  <PullChip pull={pullOf(reason.pr, reason.repo)!} repoUrl={repoUrl} />
                 ) : (
-                  <PullLink repoUrl={repoUrl} pr={reason.pr} />
+                  <PullLink repoUrl={repoUrl} pr={reason.pr} repo={reason.repo} />
                 )}
               </span>
             )}
@@ -1120,6 +1155,7 @@ function TreeRow({
             <span className="shrink-0 font-mono text-xs text-muted-foreground max-md:leading-8">
               <IssueLink repoUrl={repoUrl} issue={node.number} />
             </span>
+            <RepoChip repo={ticketRepo(node.repo)} />
             <RowTitle title={node.title} />
             {node.stuck && (
               <Tip content={stuckTip(reasons.get(node.number), nowMs)}>
@@ -1494,7 +1530,12 @@ export function Backlog({
 }) {
   // Every loop works one repo; any loop's link is the ticket's.
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
-  const view = frontier?.view ?? null;
+  const choices = frontier === null ? [] : repoChoices(frontier);
+  const [chosen, setChosen] = useState(EVERY_REPO);
+  // A repository taken out of the project, or the last unplaced ticket placed, leaves nothing to filter by.
+  const repo = choices.includes(chosen) ? chosen : EVERY_REPO;
+  const whole = frontier?.view ?? null;
+  const view = useMemo(() => (whole === null ? null : inRepository(whole, repo)), [whole, repo]);
   const readyCount = view === null ? 0 : view.ready.reduce((sum, group) => sum + group.tickets.length, 0);
   const stuck = view === null ? noStuckGroups() : stuckGroups(view, loops, nowMs);
   // A PR names the GitHub issues it closes, whose numbers mean nothing on another tracker.
@@ -1630,6 +1671,15 @@ export function Backlog({
         ) : (
           <>
             <StaleNote frontier={frontier} />
+            <RepositoryNotes frontier={frontier} />
+            <RepositoryFilter
+              choices={choices}
+              value={repo}
+              onChange={(next) => {
+                setChosen(next);
+                setStandaloneAt(0);
+              }}
+            />
             <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
               <Count label="ready" value={readyCount} tone="good" onJump={toBucket("ready")} />
               <Count label="in flight" value={view.inFlight.length} tone="info" onJump={toBucket("in-flight")} />
@@ -1669,6 +1719,7 @@ export function Backlog({
                         <span className="font-mono text-xs text-muted-foreground">
                           <IssueLink repoUrl={repoUrl} issue={row.number} />
                         </span>
+                        <RepoChip repo={ticketRepo(row.repo)} />
                         <RowTitle title={row.title} />
                         {/* "for you" is the section's own name; only a more specific reason earns a chip. */}
                         {row.actor.because === "human" && row.human !== null && row.human !== "ready-for-human" && (

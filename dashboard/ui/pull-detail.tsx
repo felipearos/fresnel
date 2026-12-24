@@ -26,6 +26,7 @@ import {
   ChevronRight,
   Eye,
   FileCode,
+  FolderGit2,
   FileDiff,
   FileMinus,
   FilePen,
@@ -72,6 +73,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { issueHref, issueRef, trackerKind } from "./issue-link";
+import { RepoChip } from "./label";
 import { whereOf } from "./panel-link";
 import {
   avatarUrl,
@@ -83,7 +85,7 @@ import {
   labelStyle,
   parseDiff,
   pullHeaderStatus,
-  pullNumbersOf,
+  pullsNamed,
   splitPath,
   tallyChecks,
   threadsByLine,
@@ -93,8 +95,9 @@ import {
   visibleText,
 } from "./pull-detail-model";
 import { ReadNote } from "./read-note";
+import { pullHref, pullRepo, pullTab, repoPage, repositories, ticketRepo } from "./repositories";
 import type { PanelTab, TicketRow } from "./side-panel-model";
-import { shortAge, TICKET_GROUP_WORD } from "./side-panel-model";
+import { shortAge, tabKey, TICKET_GROUP_WORD } from "./side-panel-model";
 import { CHECK_LOOK, DetailHeader, Diffstat, GROUP_ICON, Quiet, REVIEW_LOOK, Sep, ticketNote, TrackerIcon, useNow } from "./side-panel";
 import { Tip } from "./tip";
 import { usePullDetail, usePullDiff, useTicketDetail } from "./use-reads";
@@ -297,6 +300,7 @@ function PartUnread({ what, reason }: { what: string; reason: string | null }) {
 export function PullDetailPanel({
   project,
   number,
+  repo,
   row,
   status = null,
   loop = null,
@@ -307,6 +311,8 @@ export function PullDetailPanel({
 }: {
   project: string;
   number: number;
+  /** The key of its repository; absent for the project's home one. */
+  repo?: string;
   /** The PR's row in the open list, drawn at once while the full read loads; null for a closed or merged PR. */
   row: PullRowView | null;
   /** What the backlog says of it, merged included, for when the full read is not there to. */
@@ -319,10 +325,11 @@ export function PullDetailPanel({
   /** Whether it stands on its own, with no list behind it to go back to. */
   alone?: boolean;
 }) {
-  const { read, refresh } = usePullDetail(project, number);
+  const { read, refresh } = usePullDetail(project, number, repo);
   const [tab, setTab] = useState<DetailTab>("summary");
   const detail = read.state === "loading" ? null : read.data;
-  const href = detail?.url ?? (repoUrl ? `${repoUrl}/pull/${number}` : null);
+  const href = detail?.url ?? pullHref(repoUrl, number, repo);
+  const page = repoPage(repoUrl, repo);
   const busy = read.state === "loading";
 
   return (
@@ -332,7 +339,7 @@ export function PullDetailPanel({
         href={href}
         crumb={
           <span className="inline-flex min-w-0 items-center gap-1.5">
-            {repoUrl && <span className="truncate font-medium text-muted-foreground">{repoUrl.replace(/^https?:\/\/[^/]+\//, "")}</span>}
+            {page && <span className="truncate font-medium text-muted-foreground">{page.replace(/^https?:\/\/[^/]+\//, "")}</span>}
             <span className="font-mono text-foreground">#{number}</span>
           </span>
         }
@@ -384,7 +391,7 @@ export function PullDetailPanel({
             {detail === null ? <BodySkeleton /> : <Timeline detail={detail} />}
           </TabsContent>
           <TabsContent value="code" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-            <Code project={project} number={number} threads={detail === null ? NO_THREADS : detail.threads} threadsProblem={detail?.problems.threads ?? null} active={tab === "code"} />
+            <Code project={project} number={number} repo={repo} threads={detail === null ? NO_THREADS : detail.threads} threadsProblem={detail?.problems.threads ?? null} active={tab === "code"} />
           </TabsContent>
         </Tabs>
       )}
@@ -986,18 +993,20 @@ const NO_THREADS: readonly PullThreadView[] = [];
 function Code({
   project,
   number,
+  repo,
   threads,
   threadsProblem,
   active,
 }: {
   project: string;
   number: number;
+  repo: string | undefined;
   /** Null when they could not be read; empty while the PR itself is still loading, which is no failure to report. */
   threads: readonly PullThreadView[] | null;
   threadsProblem: string | null;
   active: boolean;
 }) {
-  const { read, refresh } = usePullDiff(project, number, active);
+  const { read, refresh } = usePullDiff(project, number, repo, active);
   const patch = read.state === "loading" ? null : read.data;
   const files = useMemo(() => (patch ? parseDiff(patch.diff) : null), [patch]);
   const [folded, setFolded] = useState<Record<string, boolean>>({});
@@ -1163,6 +1172,8 @@ function FragmentRows({ children }: { children: ReactNode }) {
 /** A PR the ticket is tied to, from whichever read knows it, each number once. */
 interface TicketPull {
   number: number;
+  /** The key of its repository; absent for the project's home one. */
+  repo?: string;
   /** The open list's row, when it is open. */
   row: PullRowView | null;
   /** Where it stands when only the per-ticket status knows it (merged, most often). */
@@ -1207,13 +1218,18 @@ export function TicketDetailPanel({
   const title = headerTitle(detail?.title || row?.title || doneTitle, pending, issueRef(number));
 
   const linked = useMemo(() => {
-    const byNumber = new Map<number, TicketPull>();
-    for (const pull of pulls ?? []) if (pull.closes.includes(number)) byNumber.set(pull.number, { number: pull.number, row: pull, state: pull.state });
-    if (status !== null && !byNumber.has(status.pr)) byNumber.set(status.pr, { number: status.pr, row: null, state: status.state });
-    for (const pr of pullNumbersOf(detail?.pullRequests ?? [], repoUrl)) {
-      if (!byNumber.has(pr)) byNumber.set(pr, { number: pr, row: pulls?.find((pull) => pull.number === pr) ?? null, state: null });
+    // By tab: two repositories can each have a pull request of the same number.
+    const byTab = new Map<string, TicketPull>();
+    const add = (pull: TicketPull): void => {
+      const key = tabKey({ kind: "pull", ...pull });
+      if (!byTab.has(key)) byTab.set(key, pull);
+    };
+    for (const pull of pulls ?? []) if (pull.closes.includes(number)) add({ number: pull.number, repo: pull.repo, row: pull, state: pull.state });
+    if (status !== null) add({ number: status.pr, repo: status.repo, row: null, state: status.state });
+    for (const { number: pr, repo } of pullsNamed(detail?.pullRequests ?? [], repoUrl, repositories())) {
+      add({ number: pr, repo, row: pulls?.find((pull) => pull.number === pr && pull.repo === repo) ?? null, state: null });
     }
-    return [...byNumber.values()];
+    return [...byTab.values()];
   }, [pulls, status, detail, number, repoUrl]);
 
   // A comment holding only the loops' hidden markers draws as an empty card: leave it out, and say how many.
@@ -1390,8 +1406,14 @@ export function TicketDetailPanel({
 
 /** What the backlog census says of an open ticket: who is on it, and why it sits where it does. */
 function CensusRows({ row, note }: { row: TicketRow; note: string | null }) {
+  const repo = ticketRepo(row.repo);
   return (
     <>
+      {repo !== null && (
+        <MetaRow icon={FolderGit2} label="Repository">
+          <span className="font-mono">{repo}</span>
+        </MetaRow>
+      )}
       <MetaRow icon={Bot} label="Agent">
         {row.loop ? <span className="font-mono">{row.loop}</span> : <None>Unclaimed</None>}
       </MetaRow>
@@ -1408,7 +1430,7 @@ function TicketPulls({ pulls, open }: { pulls: TicketPull[]; open: (tab: PanelTa
   return (
     <div className="space-y-1.5">
       {pulls.map((pull) => (
-        <TicketPullCard key={pull.number} pull={pull} open={open} />
+        <TicketPullCard key={tabKey({ kind: "pull", ...pull })} pull={pull} open={open} />
       ))}
     </div>
   );
@@ -1419,7 +1441,7 @@ function TicketPullCard({ pull, open }: { pull: TicketPull; open: (tab: PanelTab
   return (
     <button
       type="button"
-      onClick={() => open({ kind: "pull", number: pull.number })}
+      onClick={() => open(pullTab(pull.number, pull.repo))}
       className="flex w-full items-center gap-2 rounded-lg border bg-card px-3 py-2 text-left shadow-xs transition-colors hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
     >
       {pull.state === "merged" ? (
@@ -1429,6 +1451,7 @@ function TicketPullCard({ pull, open }: { pull: TicketPull; open: (tab: PanelTab
       ) : (
         <GitPullRequestArrow className="size-3.5 shrink-0 text-status-good" aria-hidden />
       )}
+      <RepoChip repo={pullRepo(pull.repo)} />
       <span className="shrink-0 font-mono text-xs text-muted-foreground">#{pull.number}</span>
       <span className="min-w-0 flex-1 truncate text-sm">{pull.row?.title ?? (pull.state === "merged" ? "Merged" : "Pull request")}</span>
       {check && pull.state !== "merged" && <check.icon className={cn("size-3 shrink-0", check.tone)} aria-label={check.word} />}

@@ -315,11 +315,12 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
   // What every view draws a project and an agent from: the rail's letters, and the loop record behind each face.
   const projectIds = useMemo(() => (projects ?? []).map((project) => project.id), [projects]);
   const ids = projectIds.join("\n");
+  const names = useMemo(() => new Map((projects ?? []).flatMap(({ id, name }) => (name === undefined ? [] : [[id, name] as const]))), [projects]);
   const look = useMemo((): FloorLook => {
     const loops = new Map<string, DashboardLoop>();
     for (const read of reads) for (const loop of read.dashboard?.loops ?? []) loops.set(agentKey(read.id, loop.loop), loop);
-    return { marks: projectMarks(ids === "" ? [] : ids.split("\n")), loops };
-  }, [reads, ids]);
+    return { marks: projectMarks(ids === "" ? [] : ids.split("\n")), names, loops };
+  }, [reads, ids, names]);
 
   return (
     <FloorContext.Provider value={look}>

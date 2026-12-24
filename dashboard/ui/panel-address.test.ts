@@ -57,3 +57,27 @@ describe("whether the panel shows it", () => {
     expect(showsTab({ open: true, tabs: [], active: null }, ticket)).toBe(false);
   });
 });
+
+describe("a pull request of another repository of the project (#925)", () => {
+  const web = { kind: "pull", number: 12, repo: "web" } as const;
+
+  it("is named by repository and number, and by the number alone in the home one", async () => {
+    expect(withAddressTab("/p/acme/backlog?tab=x", web)).toBe("/p/acme/backlog?tab=x&pull=12&repo=web");
+    expect(addressTab(await searchOf("?pull=12&repo=web"))).toEqual(web);
+    expect(addressTab(await searchOf("?pull=12"))).toEqual({ kind: "pull", number: 12 });
+    // The router hands a key of digits over as a number.
+    expect(addressTab(await searchOf("?pull=12&repo=360"))).toEqual({ ...web, repo: "360" });
+    expect(addressTab(await searchOf("?ticket=12&repo=web"))).toEqual({ kind: "ticket", number: 12 });
+  });
+
+  it("leaves no repository behind for the next one", () => {
+    expect(withAddressTab("/p/acme/?pull=12&repo=web", { kind: "pull", number: 7 })).toBe("/p/acme/?pull=7");
+    expect(withAddressTab("/p/acme/?pull=12&repo=web", null)).toBe("/p/acme/");
+  });
+
+  it("is not in front while the home repository's of the same number is", () => {
+    const home = openTab(INITIAL_PANEL, { kind: "pull", number: 12 });
+    expect(showsTab(home, web)).toBe(false);
+    expect(showsTab(openTab(home, web), web)).toBe(true);
+  });
+});

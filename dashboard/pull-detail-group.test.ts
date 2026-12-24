@@ -15,6 +15,12 @@ const pulls: PullDetailAdapter = {
   diff: vi.fn(async (number: number) => (number === 404 ? { problem: "HTTP 403: rate limit" } : { number, diff: "", truncated: false })),
 };
 
+/** Another repository of the project, whose pull requests share home's numbers. */
+const web: PullDetailAdapter = {
+  view: vi.fn(async (number: number) => ({ number, title: "web's" }) as never),
+  diff: vi.fn(async (number: number) => ({ number, diff: "web's", truncated: false })),
+};
+
 /** The local dashboard with one project whose only reader is the PR adapter. */
 function machine() {
   const scope: ProjectScope = {
@@ -25,6 +31,7 @@ function machine() {
       },
     },
     pulls,
+    pullsOf: (repo) => (repo === "web" ? web : null),
   };
   return createHandler({ projects: () => [scope], shell: "<html>shell</html>" });
 }
@@ -54,6 +61,22 @@ describe("the side panel's PR tab, through the local server", () => {
     expect(diff.headers.get("content-type")).toBe("application/json; charset=utf-8");
     expect(diff.headers.get("cache-control")).toBe("no-store");
     expect(await diff.json()).toEqual({ number: 7, diff: "", truncated: false });
+  });
+
+  it("answers the same number of another repository from that repository (#925)", async () => {
+    expect(await (await send("/api/pull?number=7&repo=web")).json()).toEqual({ number: 7, title: "web's" });
+    expect(await (await send("/api/pull/diff?number=7&repo=web")).json()).toEqual({ number: 7, diff: "web's", truncated: false });
+    expect(await (await send("/api/pull?number=7")).json()).toEqual({ number: 7 });
+  });
+
+  it("answers 404 for a repository the project does not have, never home's pull request", async () => {
+    for (const path of ["/api/pull", "/api/pull/diff"]) {
+      for (const repo of ["docs", ""]) {
+        const response = await send(`${path}?number=7&repo=${repo}`);
+        expect(response.status, `${path} ${repo}`).toBe(404);
+        expect(await response.json()).toEqual({ error: "this project has no such repository" });
+      }
+    }
   });
 
   it("refuses a number that is not one", async () => {

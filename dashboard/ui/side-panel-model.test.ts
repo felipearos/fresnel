@@ -317,3 +317,32 @@ describe("pageHasPanel", () => {
     }
   });
 });
+
+describe("a project of several repositories (#925)", () => {
+  it("opens the same number of two repositories as two tabs, and restores both", () => {
+    const both = openTab(openTab(INITIAL_PANEL, { kind: "pull", number: 12 }), { kind: "pull", number: 12, repo: "web" });
+    expect(both.tabs).toHaveLength(4);
+    expect(openTab(both, { kind: "pull", number: 12, repo: "web" })).toEqual(both);
+    expect(restorePanel(JSON.stringify(both))).toEqual(both);
+  });
+
+  it("says which repository builds a ticket, and which loop is on a pull request of the same number", () => {
+    const rows = ticketRows(
+      view([node(1, "in-flight", { repo: "api" }), node(2, "in-flight", { repo: "web" }), node(3, "open")], {
+        inFlight: [
+          { number: 1, title: "t", repo: "api", loop: "ada", claim: "ada-wip", queued: true },
+          { number: 2, title: "t", repo: "web", loop: "wes", claim: "wes-wip", queued: true },
+        ],
+      }),
+      [
+        { issue: 1, pr: 12, state: "green", draft: false, mergedAt: null },
+        { issue: 2, pr: 12, repo: "web", state: "green", draft: false, mergedAt: null },
+      ],
+      LOOPS,
+      NOW,
+    );
+    expect(rows.map((row) => [row.number, row.repo])).toEqual([[1, "api"], [2, "web"], [3, undefined]]);
+    expect(loopOfPull(pull(12, { head: "x" }), rows, true)).toBe("ada");
+    expect(loopOfPull(pull(12, { head: "x", repo: "web" }), rows, true)).toBe("wes");
+  });
+});

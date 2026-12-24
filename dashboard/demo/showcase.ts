@@ -56,6 +56,7 @@ import type { ControlStatusRead, ControlStatusView } from "../control-adapter";
 import type { RawCommandFile, RawHistory } from "../records";
 import { SHOWCASE_PLUGINS } from "./doctor";
 import { SHOWCASE_ID } from "./page-context";
+import { inRepositories, repositoriesCi } from "./repositories";
 import { HOST, HOUR, LEASE_MS, MINUTE, NAME_EPOCH_MS, PHASE_LABELS, journalName, type DemoAlert } from "./sim";
 import type { DemoProjectFacts } from "./world";
 import { SHOWCASE_REVIEWER_RULES } from "./settings-pages";
@@ -207,7 +208,8 @@ export function showcaseFacts(nowMs: number): DemoProjectFacts {
       prunable: [`/home/demo/worktrees/${SHOWCASE_ID}/rex-loop`, `/home/demo/worktrees/${SHOWCASE_ID}/tmp-bisect`],
     },
     claims: { leases, github },
-    frontier: { readAt: minutesAgo(1), view: frontierView(ago, ahead), problem: null, prs: pullStates(ago), pulls: pullRows(ago), pullsProblem: null },
+    frontier: inRepositories({ readAt: minutesAgo(1), view: frontierView(ago, ahead), problem: null, prs: pullStates(ago), pulls: pullRows(ago), pullsProblem: null }, REPO_URL, ago),
+    ciHealthOf: repositoriesCi(nowMs, ago),
     following: { readAt: now, view: { version: 1, watches: watchesOf(ago, ahead) }, problem: null },
     learnings: learningsOf(),
     tracker: { kind: "github", prefix: "#", link: `${REPO_URL}/issues/{n}` },
@@ -226,7 +228,7 @@ export function showcaseFacts(nowMs: number): DemoProjectFacts {
   }
 
   return {
-    project: { id: SHOWCASE_ID, path: `/home/demo/${SHOWCASE_ID}`, addedAt: ago(120 * DAY), source: "github" },
+    project: { id: SHOWCASE_ID, name: "Kitchen sink", path: `/home/demo/${SHOWCASE_ID}`, addedAt: ago(120 * DAY), source: "github" },
     snapshot,
     controls,
     setup: { project: SHOWCASE_ID, status: "ready", baseBranch: BASE, pr: null },

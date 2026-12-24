@@ -532,6 +532,7 @@ export function aggregateDashboard(runtime: RuntimeSnapshot, clock: Clock): Dash
     ownership: ownershipOf(runtime, loops, claims),
     frontier: runtime.frontier ?? null,
     ciHealth: runtime.ciHealth ?? null,
+    ...(runtime.ciHealthOf === undefined ? {} : { ciHealthOf: runtime.ciHealthOf }),
     following: runtime.following ?? null,
     learnings: runtime.learnings ?? null,
     tracker: runtime.tracker ?? null,
