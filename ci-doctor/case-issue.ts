@@ -33,7 +33,6 @@
  * filing (AC 3), and the hand-off a second failed fix does instead of blocking
  * (AC 4).
  */
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
@@ -51,7 +50,7 @@ import { projectRoot } from "../loop/paths";
 
 import { takeCaseLease } from "./case-lease";
 import { CHECK_CASE_PREFIX } from "./classify";
-import { write, type Gh, type Ran } from "./gh";
+import { ghRunner, write, type Gh } from "./gh";
 import { failureSignature, readStore, storePathFromGit, subjectOf, withStore, type Case, type CiHealthStore } from "./store";
 
 /** The registry label every case issue carries — the list the gate reads. */
@@ -888,14 +887,6 @@ export async function runReject(argv: readonly string[], deps: CommandDeps): Pro
   return 0;
 }
 
-/** The real `gh`, as `ci-doctor/gate.ts` runs it — same 32 MB buffer, because a search asks for fifty bodies. */
-const realGh: Gh = (args) =>
-  new Promise<Ran>((resolve) => {
-    execFile("gh", args, { maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
-      resolve({ ok: error === null, stdout, stderr });
-    });
-  });
-
 function identity(): { run: string; loop: string } {
   const run = process.env.RALPH_RUN_ID?.trim();
   const loop = process.env.RALPH_LOOP_NAME?.trim();
@@ -943,17 +934,14 @@ const realRelease: CaseIssueIo["release"] = async (issue) => {
  * `fileForCoders` from its own CLI. A second copy of the claim, lease and
  * release wirings there would be three chances for the two callers to drift —
  * most dangerously on `realRelease`'s polled lock, whose single-attempt
- * version leaves a claim behind on a ticket about to be offered. (`revert.ts`
- * substitutes `gh.ts`'s `ghRunner` for the `gh` field, because it shares one
- * runner with its own reads; the two are the same `execFile` call with the
- * same 32 MB buffer.)
+ * version leaves a claim behind on a ticket about to be offered.
  *
  * `storePath` is the ci-health store the case lease lives beside
  * (`storePathFromGit`), not the claim-lease store, which `realRelease`
  * resolves for itself.
  */
 export function liveCaseIssueIo(storePath: string): CaseIssueIo {
-  return { gh: realGh, claim: realClaim, lease: realLease(storePath), release: realRelease, repoLabels: ownRepoLabels(projectRoot()) };
+  return { gh: ghRunner, claim: realClaim, lease: realLease(storePath), release: realRelease, repoLabels: ownRepoLabels(projectRoot()) };
 }
 
 async function main(): Promise<number> {

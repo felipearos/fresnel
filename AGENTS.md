@@ -63,8 +63,9 @@ folder by what it does; tests sit beside their sources.
   #923), `repo-config.ts` (a repository's committed config, or that it is not set up
   yet, #926) and `projects.ts`, the CLI (`create`, `add`, `remove`, `route`, `cap`, `tracker`, `show`, and
   `add-loop` / `remove-loop` for the shared roster, #927, #928).
-  `two-repos-end-to-end.test.ts` runs a real `ralph.sh` in each of two
-  repositories. A checkout with no marker is a project of its own and reads neither file.
+  `two-repos-end-to-end.test.ts` and `two-repos-github-end-to-end.test.ts` (one
+  run, `test-support/two-repos-run.ts`) start a real `ralph.sh` in each of two
+  repositories, with the tickets in a keyed tracker and in GitHub issues (#924). A checkout with no marker is a project of its own and reads neither file.
 - `loop/` — the supervisor's TypeScript half: `paths.ts` (where `RALPH_HOME`
   is), `project-config.ts`, `preflight.ts`, `phase.ts`, `backoff.ts`,
   `controls.ts` / `control-inbox.ts` (the operator command inbox),
@@ -235,6 +236,7 @@ folder by what it does; tests sit beside their sources.
   suites); `two-repos.ts` (a project of two repositories, on disk, #917); `stalling-server.ts` (a local server that never finishes an answer);
   `push-service.ts` (a fake push service, and a browser that decrypts what it
   gets);
+  `fake-issues.ts` (the GitHub issues of several repositories, behind `gh`, #924);
   `fake-gh/` is the fake `gh`, `fixtures/` the mirrored project fixtures.
 - `fixtures/mirror-check.ts` — the daily comparison of `fixtures/loggd/.ralph`
   with loggd's `origin/main`, on a systemd user timer. It is not a test, so

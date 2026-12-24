@@ -57,7 +57,7 @@ export function twoRepos(parent: string, project: Partial<ProjectFile> = {}): Tw
       { key: "api", path: api, slug: "example-org/acme-api", label: "repo:api" },
       { key: "web", path: web, slug: "example-org/acme-web", label: "repo:web" },
     ],
-    tracker: { kind: "github" },
+    tracker: { kind: "github", repo: "example-org/acme-api" },
     loops: ["ralph", "rafa"],
     ...project,
   };

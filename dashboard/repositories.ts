@@ -36,6 +36,8 @@ export interface ProjectFileView {
   ownRoster: boolean;
   /** The tracker is the project's own too, not its one repository's config's: `projects.ts tracker` changes it (#928). */
   ownTracker: boolean;
+  /** The repository whose GitHub issues the tickets are, when the project says (#924): a link to an issue counts only there. */
+  issueRepo: string | null;
   /** The most open pull requests its loops may have, or null for no cap (#928). */
   cap: number | null;
 }
@@ -94,6 +96,7 @@ export function projectFileOf(gitDir: string | null, env: Env = process.env): Pr
     coders,
     ownRoster: file.loops !== undefined,
     ownTracker: file.tracker !== undefined,
+    issueRepo: isRecord(file.tracker) && file.tracker.kind === "github" && isText(file.tracker.repo) ? file.tracker.repo : null,
     cap: typeof file.maxOpenPullRequests === "number" ? file.maxOpenPullRequests : null,
   };
 }

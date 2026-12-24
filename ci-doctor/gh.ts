@@ -22,6 +22,9 @@
 import { execFile } from "node:child_process";
 
 import { classifyRateLimit, RateLimitedError } from "../frontier/github-rate-limit";
+import { projectRoot } from "../loop/paths";
+import { issuesElsewhere, loadProjectConfig, projectProblem } from "../loop/project-config";
+import type { IssueHome } from "../tracker/github";
 
 /** One command's outcome. Failure is "could not tell", never an exception. */
 export interface Ran {
@@ -39,12 +42,45 @@ export type Gh = (args: string[]) => Promise<Ran>;
  * Exported because the doctor's CLIs run the same `gh` — `ci-doctor/unpark.ts`
  * imports it rather than keeping a third copy of these six lines.
  */
-export const ghRunner: Gh = (args) =>
-  new Promise<Ran>((resolve) => {
-    execFile("gh", args, { maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
+export const ghRunner: Gh = (args) => {
+  let onIssues = args;
+  try {
+    onIssues = issueArgs(args, projectRoot());
+  } catch (error) {
+    // Not run at all: it could file or close another repository's issue.
+    return Promise.resolve({ ok: false, stdout: "", stderr: error instanceof Error ? error.message : String(error) });
+  }
+  return new Promise<Ran>((resolve) => {
+    execFile("gh", onIssues, { maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
       resolve({ ok: error === null, stdout, stderr });
     });
   });
+};
+
+/**
+ * `args` with the repository whose issues the tickets are, on a `gh issue`
+ * command in a checkout that is not it (#924). The doctor writes its cases
+ * where every loop of the project looks for work, never in the issues of the
+ * repository whose CI it watches. Throws while the project cannot be read.
+ */
+export function issueArgs(args: string[], root: string): string[] {
+  if (args[0] !== "issue") return args;
+  const problem = projectProblem(root);
+  if (problem !== null) throw new Error(problem);
+  const elsewhere = ticketHome(root);
+  return elsewhere === null ? args : [...args, "--repo", elsewhere.issues];
+}
+
+/** Whose issues the tickets are and whose pull requests the numbers are, or null where both are this checkout's (#924). */
+export function ticketHome(root: string): IssueHome | null {
+  try {
+    const config = loadProjectConfig(root);
+    const issues = issuesElsewhere(config);
+    return issues === null ? null : { issues, pulls: config.repo };
+  } catch {
+    return null; // No readable config: the checkout's own, as it always was.
+  }
+}
 
 /** Whatever is holding a `gh`: the modules pass their own io objects. */
 export type HasGh = { gh: Gh };

@@ -181,6 +181,7 @@ function roundTrip(t: Trial): void {
   const view = JSON.parse(ok(t, ["pr", "view", "1", "--json", "number,state,headRefName,headRefOid,labels"]));
   expect(view).toEqual({ number: 1, state: "OPEN", headRefName: "feature", headRefOid: sha, labels: [{ name: "a" }, { name: "b" }] });
   expect(JSON.parse(ok(t, ["pr", "view", "--json", "number,baseRefName"]))).toEqual({ number: 1, baseRefName: "main" });
+  expect(JSON.parse(ok(t, ["pr", "view", "--json", "closingIssuesReferences"]))).toEqual({ closingIssuesReferences: [{ number: 1, repository: { name: "sandbox", owner: { login: "trial" } } }] });
   expect(ok(t, ["pr", "view", url, "--json", "title", "--jq", ".title"])).toBe("feat: add feature\n");
 
   expect(ok(t, ["pr", "list", "--head", "feature", "--json", "number", "--jq", ".[].number"])).toBe("1\n");

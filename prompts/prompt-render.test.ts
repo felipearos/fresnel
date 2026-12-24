@@ -267,8 +267,8 @@ describe('rendering for a Linear project', () => {
     for (const step of ['list', 'claimed', 'view <n>', 'comment <n>', 'pr-ref <n>', 'done <n>', 'blocked <n>']) {
       expect(out).toContain(`bun "$RALPH_HOME/tracker/tracker.ts" ${step}`);
     }
-    // A hand-written `Closes #<n>` on Linear would close an unrelated GitHub issue.
-    expect(out).toMatch(/Never write `Closes #<n>`\s+by hand on a Linear or Jira project/);
+    // A hand-written `Closes #<n>` on Linear, or in another repository than the issues' (#924), would close an unrelated GitHub issue.
+    expect(out).toMatch(/Never write that line by hand: on a Linear\s+or Jira project, and wherever `pr-ref` names a repository, a bare `#<n>` is\s+an unrelated GitHub issue/);
     // The PR body carries the ticket's acceptance criteria, not only its link (#17).
     expect(out).toContain('linking the issue with what `bun "$RALPH_HOME/tracker/tracker.ts" pr-ref <n> --criteria` prints.');
   });

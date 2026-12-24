@@ -51,6 +51,7 @@ import { currentLoop } from "../frontier/next-tasks";
 import { adoptedBy, hasLabel, provenance, type PullRequest } from "../frontier/pull-requests";
 import { type BackoffState, defaultNotify, type Notify, parseClearedBy, readProjectRepo, readState, STATE_RELATIVE_PATH } from "../loop/backoff";
 import { RALPH_HOME } from "../loop/paths";
+import { issuesElsewhere, loadProjectConfig } from "../loop/project-config";
 import { defaultParkReader, type ParkReader } from "./park-probe";
 import { type Condition, configuredParkStorePath, HOLD_LABEL, type ListedPark, listStore } from "./park-store";
 
@@ -64,6 +65,8 @@ export const MAX_PARKED_PRS = 3;
 export interface ParkBlockedDeps {
   loop: string;
   repo: string | null;
+  /** The repository whose GitHub issues the tickets are, when it is not this one (`issuesElsewhere`, #924). */
+  elsewhere?: string | null;
   parks: () => ListedPark[];
   /** The open pull requests, or null when they cannot be read. */
   prs: () => PullRequest[] | null;
@@ -103,7 +106,10 @@ async function namedWait(
   if (target === null) return "its blocker names no issue or pull request that would clear it";
   const ref = `${target.repo}#${target.number}`;
   // Waiting on itself would never end: the PR closes only once the loop moves it.
-  if (target.repo.toLowerCase() === deps.repo?.toLowerCase() && (target.number === pr.number || target.number === ticket)) {
+  const here = deps.repo?.toLowerCase();
+  const tickets = deps.elsewhere?.toLowerCase() ?? here;
+  const named = target.repo.toLowerCase();
+  if ((named === here && target.number === pr.number) || (named === tickets && target.number === ticket)) {
     return `its blocker ${ref} is the work itself`;
   }
   // A reference already closed would wake the park at once, and the next
@@ -224,6 +230,15 @@ function run(command: string, args: string[], env: Record<string, string | undef
   return out.stdout;
 }
 
+/** An unreadable config is a project like before: the wait is then judged by this repository alone. */
+function ticketsElsewhere(cwd: string): string | null {
+  try {
+    return issuesElsewhere(loadProjectConfig(cwd));
+  } catch {
+    return null;
+  }
+}
+
 export function defaultDeps(env: Record<string, string | undefined>, cwd: string): ParkBlockedDeps {
   const repo = readProjectRepo(cwd);
   const inRepo = repo === null ? [] : ["-R", repo];
@@ -231,6 +246,7 @@ export function defaultDeps(env: Record<string, string | undefined>, cwd: string
   return {
     loop: currentLoop(),
     repo,
+    elsewhere: ticketsElsewhere(cwd),
     parks: () => listStore(configuredParkStorePath(env, cwd)),
     prs: () => {
       const listed: unknown = JSON.parse(

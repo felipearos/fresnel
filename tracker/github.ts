@@ -301,6 +301,30 @@ export async function readForeignIssueStates(
   return states;
 }
 
+/**
+ * In a project of several repositories on GitHub issues (#924): whose issues
+ * the tickets are, and whose pull requests are being read. The two number apart.
+ */
+export interface IssueHome {
+  issues: string;
+  pulls: string;
+}
+
+/** An issue or a pull request GitHub links to another, as `gh --json` returns it. */
+export interface LinkedNumber {
+  number: number;
+  /** Absent from a stub or an older gh. */
+  repository?: { name: string; owner: { login: string } } | null;
+}
+
+/**
+ * The linked ones that are `repo`'s own (#924). A link crosses repositories, and
+ * a project of several numbers its issues and its pull requests in each. One
+ * that names no repository is kept: a ticket held for nothing costs a wait.
+ */
+export const linkedIn = <T extends LinkedNumber>(links: readonly T[], repo: string): T[] =>
+  links.filter(({ repository }) => repository == null || `${repository.owner.login}/${repository.name}`.toLowerCase() === repo.toLowerCase());
+
 /** The closed-issue census bound: past it the oldest children fall out, and the frontier reports that. */
 export const CLOSED_ISSUE_CENSUS_LIMIT = 1000;
 
@@ -322,6 +346,12 @@ export interface GithubTrackerOptions {
    * the remote the way it always has.
    */
   pinned?: boolean;
+  /**
+   * The repository a pull request number is of, for a project of several
+   * repositories (#924): the checkout's, which may not be the issues'. Then only
+   * its pull requests are linked ones, since a number in another is another's.
+   */
+  pullsIn?: string;
   /** Writes. Never retried behind the caller's back. */
   gh?: (args: string[]) => Promise<string>;
   /** Reads. Defaults to `gh` with the frontier's rate-limit retry and budget. */
@@ -640,9 +670,13 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
   };
   const none: TrackerTransition = { movedTo: null, warning: null };
 
+  const { pullsIn } = options;
+  const elsewhere = pullsIn !== undefined && pullsIn.toLowerCase() !== repo.toLowerCase();
+
   return {
     kind: "github",
-    ref: (number) => `#${number}`,
+    ...(pullsIn === undefined ? {} : { issueRepo: repo }),
+    ref: (number) => `${elsewhere ? repo : ""}#${number}`,
     url: (number) => `https://github.com/${repo}/issues/${number}`,
 
     foreignIssueStates: (refs) => readForeignIssueStates(read, refs),
@@ -734,13 +768,14 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
       const view = await readJson<{
         assignees: { login: string }[];
         labels: { name: string }[];
-        closedByPullRequestsReferences?: { number: number }[];
+        closedByPullRequestsReferences?: LinkedNumber[];
         state?: string;
       }>(onIssue("view", number, "--json", "assignees,labels,closedByPullRequestsReferences,state"));
+      const linked = view.closedByPullRequestsReferences ?? [];
       return {
         assignees: view.assignees.map((assignee) => assignee.login),
         labels: view.labels.map((label) => label.name),
-        linkedPullRequests: (view.closedByPullRequestsReferences ?? []).map((ref) => ref.number),
+        linkedPullRequests: (pullsIn === undefined ? linked : linkedIn(linked, pullsIn)).map((ref) => ref.number),
         // A view without a state (an older gh, a stub) reads as open: the
         // claim then decides on the fields it always had, never a refusal.
         state: view.state?.toUpperCase() === "CLOSED" ? "closed" : "open",

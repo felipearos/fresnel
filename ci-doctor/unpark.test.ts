@@ -456,6 +456,10 @@ describe("what the command refuses to be given", () => {
     expect(await runUnpark(argv(), run)).toBe(1);
     expect(writes(gh)).toEqual([]);
     expect(run.lines.join("\n")).toContain(`does not name #${TICKET}`);
+    // Nor one that names this repository's own issue of that number, where the tickets are another's (#924).
+    const own = fakeGh({ labels: ["ralph-blocked"], isDraft: true, body: BODY });
+    expect(await runUnpark(argv(), { ...deps(store, own), elsewhere: "example-org/acme-api" })).toBe(1);
+    expect(writes(own)).toEqual([]);
   });
 });
 

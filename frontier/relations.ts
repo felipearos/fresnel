@@ -26,8 +26,17 @@ export type ProjectIdentity =
 /** The identity a loaded project config describes. */
 export function identityOf(config: Pick<ProjectConfig, "repo" | "tracker">): ProjectIdentity {
   const key = trackerKey(config.tracker);
-  return key === null ? { kind: "github", repository: config.repo } : { kind: "keyed", key };
+  if (key !== null) return { kind: "keyed", key };
+  // `#12` in a ticket is a ticket, wherever that ticket is built (#924).
+  return { kind: "github", repository: (config.tracker.kind === "github" ? config.tracker.repo : undefined) ?? config.repo };
 }
+
+/**
+ * What stands before a ticket's number in a pull request of this checkout, as a
+ * pattern: `#`, or `owner/name#` when the tickets are another repository's
+ * issues (`issuesElsewhere`, #924), where a bare `#12` is not ticket 12.
+ */
+export const ticketMark = (elsewhere: string | null): string => `${elsewhere === null ? "" : escapeKey(elsewhere)}#`;
 
 /**
  * A reference written under a ticket's `## Blocked by` or `## Parent` that the
