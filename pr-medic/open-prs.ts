@@ -5,10 +5,17 @@
  * query names only what the gate uses and costs about two (#1073).
  */
 
-/** How many open pull requests one read takes: the newest, in one page. */
+/**
+ * How many open pull requests one read takes: the newest, in one page. A project
+ * keeps about ten open, and every one more is paid for on every read.
+ */
 export const PR_LIST_LIMIT = 40;
 
-/** How many commits of each, the newest: enough to find the head and count the medic pushes on top. */
+/**
+ * How many commits of each, the newest: enough to find the head and count the
+ * medic pushes on top. It is also the most `prMedic.maxPushes` can mean
+ * (`gate.ts`'s `pushCap`), so lowering it lowers that cap.
+ */
 export const PR_COMMITS = 20;
 
 export interface PrCommit {
@@ -46,7 +53,7 @@ const QUERY = [
   "} } } }",
 ].join(" ");
 
-/** The `gh` argv of the read. gh fills `{owner}` and `{repo}` from the checkout, as `gh pr list` does. */
+/** The `gh` argv of the read. gh fills `{owner}` and `{repo}` from the checkout's remote, as in `ci/merge-wait.ts`. */
 export const openPrsArgs = (): string[] => ["api", "graphql", "-f", `query=${QUERY}`, "-F", "owner={owner}", "-F", "name={repo}"];
 
 type Fields = Record<string, unknown>;

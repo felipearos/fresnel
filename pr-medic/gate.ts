@@ -55,9 +55,10 @@
  * is one cached GraphQL query (`open-prs.ts`) on a ten-minute cadence, and a
  * throttled or unreadable read starts no iteration. What a waiting pull request
  * waits for is remembered in the store, shared by the host's medics; it is read
- * from GitHub only right after a list read, and only with a call to spare beyond one adoption and the
- * hour's remaining list reads (`spareRead`), which is about one read an hour. A
- * read that fails or cannot be paid for leaves the pull request waiting.
+ * from GitHub only right after a list read, and only with a call to spare beyond
+ * one adoption and the hour's remaining list reads (`spareRead`), which is about
+ * one read an hour. A read that fails or cannot be paid for leaves the pull
+ * request waiting.
  *
  * The wait is the gate runner's (`loop/gate-runner.ts`, #315/#321): it owns
  * the waiting line, the control and supervisor checks, the secret re-read

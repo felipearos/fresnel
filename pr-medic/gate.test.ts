@@ -256,9 +256,9 @@ describe("assess — each exclusion", () => {
     expect(why(pr({ commits: [] }))).toBe("its head commit's time could not be read");
   });
 
-  it("stops at 20 medic pushes when maxPushes is above that, the most the list can show (#1073)", async () => {
+  it("stops at 20 medic pushes when maxPushes is above that, the most the list can show (#1073)", () => {
     const fixture = JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "loggd", ".ralph", "config.json"), "utf8")) as object;
-    const config = parseProjectConfig(JSON.stringify({ ...fixture, prMedic: { branches: ["felipearosr/*"], maxPushes: 50 } }));
+    const config = parseProjectConfig(JSON.stringify({ ...fixture, prMedic: { branches: ["acme/*"], maxPushes: 50 } }));
     const rules: Rules = { ...RULES, maxPushes: rulesFrom(config, "medi").maxPushes };
     expect(rules.maxPushes).toBe(20);
     const pushed = (count: number) => pr({ commits: [operator, ...Array.from({ length: count }, () => ({ ...medic(1), oid: HEAD }))].slice(-20) });
@@ -1808,7 +1808,6 @@ describe("the open pull request list", () => {
     expect(github.calls[0]).toMatch(/^api graphql /);
     // `gh pr list` reads a hundred authors a commit, about twenty times the cost.
     expect(github.calls[0]).not.toContain("authors");
-    expect(github.calls[0]).not.toContain("pr list");
   });
 
   /** One good read, then, ten minutes on, `answer`; the fresh list would show no case. */
