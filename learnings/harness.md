@@ -5,14 +5,6 @@ how learnings are split.
 
 ## Open: fix these
 
-### An out-of-scope ticket holds its staffing group, so its siblings are never offered (2026-12-24)
-<!-- learning: excluded-ticket-holds-staffing-group -->
-- **Seen:** usagebar, rosa, 2026-12-24 04:49Z: `next.ts --take-one --exclude 53 --exclude 54 --exclude 55 --exclude 60` returned `ticket: null` with no error, while `--dry-run` listed #147, #149, #150 and #151 as OCCUPIED "staffing group held by #53". #53 is on the plan's Out of scope list, so nobody will ever take it. `takeOneCandidates` in `frontier/next-tasks.ts` filters the exclusions after `classify` has already kept one ticket per group.
-- **Workaround:** end ALL_BLOCKED as the frontier says; do not pick a sibling by hand. The operator can free the group by taking `ready-for-agent` off the out-of-scope tickets.
-- **Fix:** https://github.com/felipearos/fresnel/issues/982
-- **Change:** pass the excluded numbers into the one-per-staffing-group selection in `frontier/next-tasks.ts`, so an excluded ticket that is not in flight neither represents nor occupies its group, for `--take-one` and the supervisor's gate alike.
-- **Verify:** a `frontier/next-tasks.test.ts` case with two ready siblings in one group, the first excluded, where `--take-one` offers the second; and one where an excluded sibling that is in flight still holds the group.
-
 ### The workspace-write-guard hook refuses briefs and notes written to .ralph/logs with Write (2026-12-23)
 <!-- learning: workspace-write-guard-refuses-ralph-logs -->
 - **Seen:** a team-repository project, ticket 305 (PR 496 there), 2026-12-23: the Write tool was refused for a new `.md` in the worktree ("refusing to create a new markdown file inside the team repo"). The hook blocks every untracked `.md` in that team's repositories, gitignored or not, except `.claude/rules/*.md`. In the same session a Bash call that ran `delegate.sh` on the slice B brief was denied, so that slice was written by hand. The Bash denial gave no reason, and its link to the hook is not established (the hook covers Edit/Write only).
@@ -150,6 +142,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -193,6 +187,7 @@ how learnings are split.
 | The merge queue's 30-minute timeout is shorter than its own test job may take | #848 |
 | A loop's command to start the Android emulator was refused by its permission rail | #911 |
 | The shared GitHub user's API limit runs out and a green PR cannot be enqueued | #944 |
+| An out-of-scope ticket holds its staffing group, so its siblings are never offered | #983 |
 
 ## Operator notes
 
