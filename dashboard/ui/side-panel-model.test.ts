@@ -311,8 +311,8 @@ describe("filtering and ages", () => {
 
 describe("pageHasPanel", () => {
   it("carries the panel only on the pages that draw tickets or pull requests", () => {
-    for (const page of ["agents", "loop", "backlog", "ci", "notifications", "ownership", "reconciliation"]) expect(pageHasPanel(page), page).toBe(true);
-    for (const page of ["usage", "learnings", "evals", "labels", "automations", "connectors", "settings", "states", "factory", "host-settings"]) {
+    for (const page of ["agents", "loop", "backlog", "ci", "notifications", "ownership", "reconciliation", "states"]) expect(pageHasPanel(page), page).toBe(true);
+    for (const page of ["usage", "learnings", "evals", "labels", "automations", "connectors", "settings", "factory", "host-settings"]) {
       expect(pageHasPanel(page), page).toBe(false);
     }
   });

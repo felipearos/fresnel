@@ -166,6 +166,7 @@ import { Kbd, PanelSheet, ProjectSidePanel, usePanelState, type TrackerState } f
 import { PanelLink, PanelOpenerContext } from "./panel-link";
 import { typingOrBusy } from "./key-guard";
 import { openTab, PAGE_MIN_SIZE, pageHasPanel, PANEL_SIZE, tabKey, type PanelState } from "./side-panel-model";
+import { keptSheetState } from "./detail-sheet-model";
 import { addressTab, showsTab, withAddressTab, type AddressTab } from "./panel-address";
 import {
   type Tone,
@@ -2523,7 +2524,8 @@ function usePanelAddress(): { tab: AddressTab | null; open: (tab: AddressTab) =>
         href: withAddressTab(router.state.location.href, next),
         replace,
         resetScroll: false,
-        state: overPage ? { [OVER_PAGE]: true } : {},
+        // A detail sheet the ticket was opened from stays open under it (#993).
+        state: { ...keptSheetState(router.state.location.state, next !== null), ...(overPage && { [OVER_PAGE]: true }) },
       };
       // A built string is no typed route, as in `usePreloadHref`.
       void router.navigate(options as unknown as Parameters<typeof router.navigate>[0]);
