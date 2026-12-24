@@ -34,6 +34,10 @@ export interface ProjectFileView {
   coders: string[];
   /** The roster is the project's own, not its one repository's config's: `projects.ts add-loop` changes it (#927). */
   ownRoster: boolean;
+  /** The tracker is the project's own too, not its one repository's config's: `projects.ts tracker` changes it (#928). */
+  ownTracker: boolean;
+  /** The most open pull requests its loops may have, or null for no cap (#928). */
+  cap: number | null;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -83,7 +87,15 @@ export function projectFileOf(gitDir: string | null, env: Env = process.env): Pr
   const coders = (Array.isArray(file.loops) ? file.loops : []).flatMap((loop: unknown) =>
     isText(loop) ? [loop] : isRecord(loop) && isText(loop.name) && (loop.role === undefined || loop.role === "coder") ? [loop.name] : [],
   );
-  return { id: marker.project, name: file.name, repos: repos.sort((a, b) => Number(b.home) - Number(a.home)), coders, ownRoster: file.loops !== undefined };
+  return {
+    id: marker.project,
+    name: file.name,
+    repos: repos.sort((a, b) => Number(b.home) - Number(a.home)),
+    coders,
+    ownRoster: file.loops !== undefined,
+    ownTracker: file.tracker !== undefined,
+    cap: typeof file.maxOpenPullRequests === "number" ? file.maxOpenPullRequests : null,
+  };
 }
 
 export interface RepositoryRead {
@@ -132,7 +144,11 @@ function joinTrees(parts: readonly Part[]): FrontierView["tree"] {
 
 function joinViews(parts: readonly Part[]): FrontierView {
   const first = parts[0]!.view;
+  // Every repository's report counts the whole project, so one that could is enough.
+  const counts = parts.flatMap(({ view }) => (view.cap === undefined ? [] : [view.cap]));
+  const cap = counts.find((each) => !("unread" in each)) ?? counts[0];
   return {
+    ...(cap === undefined ? {} : { cap }),
     // Each repository offers its own tickets, so no group is in two reports.
     ready: parts.flatMap(({ view }) => view.ready),
     occupied: rows(parts, (view) => view.occupied),

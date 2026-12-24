@@ -206,13 +206,17 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       });
     const home = adapterAt({ root: project.path });
     const file = projectFileOf(commonGitDir(project.path));
-    if (file === null || !file.ownRoster) return { rulesPrs, rosterPrs, agents: home };
+    if (file === null) return { rulesPrs, rosterPrs, agents: home };
+    const own = projectRepos(project.path);
+    const answered = async (change: ReturnType<typeof own.loop>): Promise<{ ok: true; notes: string[] } | { ok: false; why: string }> => {
+      const answer = await change;
+      return answer.ok ? { ok: true, notes: answer.value.notes } : { ok: false, why: "failed" in answer ? answer.failed : answer.refusals.join("; ") };
+    };
+    const deps: AgentsDeps = { rulesPrs, rosterPrs, agents: home, ...(file.ownTracker ? { projectTracker: (block) => answered(own.tracker(block)) } : {}) };
+    if (!file.ownRoster) return deps;
     // Its roster is its own, and its agents run in every repository (#927).
-    const roster = projectRepos(project.path);
     return {
-      rulesPrs,
-      rosterPrs,
-      agents: home,
+      ...deps,
       crew: {
         repos: file.repos.map(({ key, path, home: isHome }) =>
           isHome
@@ -227,10 +231,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
                 },
               },
         ),
-        roster: async (edit, dryRun) => {
-          const answer = await roster.loop(edit, dryRun);
-          return answer.ok ? { ok: true } : { ok: false, why: "failed" in answer ? answer.failed : answer.refusals.join("; ") };
-        },
+        roster: (edit, dryRun) => answered(own.loop(edit, dryRun)),
       },
     };
   };

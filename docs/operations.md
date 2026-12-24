@@ -306,6 +306,7 @@ and writes nothing, and `--json`.
 | `create [--name N] [--key K]` | Gives a project of one repository a file and a name. Its loops see no change. |
 | `rename N` | Changes the project's name. The id stays. |
 | `cap N` or `cap none` | Sets or lifts the cap on open pull requests. |
+| `tracker BLOCK` or `tracker github` | Moves a project of several repositories to another tracker, or changes how it reads the one it has. `BLOCK` is a config's `tracker` block as JSON. No pull request: the loops read it at their next poll. |
 | `add PATH [--key K] [--label L]` | Adds the repository cloned at `PATH`. The first time, `--home-key` and `--home-label` name this one. |
 | `remove K` | Takes a repository out. |
 | `route TICKET K` | Labels an open ticket for one repository and takes any other repository's label off. Refused while the ticket is claimed. |
@@ -475,8 +476,26 @@ code, checks or pull requests: start one in every repository that needs it.
 - An automation's start, stop, pause or resume reaches a loop's supervisor in every
   repository. One whose clone cannot be listed fails the run, and the others are
   still reached. A prompt runs at home, or in the repository its action names
-  (`"repo": "web"`). The dashboard keeps that field through an edit, but has no
-  picker for it yet (#928).
+  (`"repo": "web"`), which the dialog on the Automations page offers.
+
+**The project's settings on the dashboard** (#928). Three things belong to the
+project, and each is set once:
+
+- **Its cap**, on Settings beside its repositories, with the count the gate goes
+  by. While the cap is what holds the crew, the agents and the Backlog page say
+  so, for example `6 of 6 open`.
+- **Its tracker**, on Connectors. In a project with several repositories it is
+  saved in the project file, with no setup pull request. Another team or project
+  is refused while a loop holds a ticket, since its numbers name other tickets;
+  the tickets themselves are not moved. GitHub issues hold one repository for
+  now (#924).
+- **Its agents**, as above.
+
+Gates, base branch, required checks and worktree setup stay in each repository's
+own `.ralph/config.json`. Settings shows one repository at a time, with a choice
+of which, and saves by a pull request in that one. Its merge rule is shown there
+and changed only by hand. The other Connectors go by the home repository's
+config.
 
 **The crew on the dashboard** (#927). An agent is one row, which names the
 repository it is working in; its page lists its supervisor in each one, and which

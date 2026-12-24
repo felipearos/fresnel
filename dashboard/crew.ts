@@ -71,6 +71,20 @@ async function repoConfig({ agents, baseBranch }: CrewRepo): Promise<Read<AgentP
   return base === null ? own : agents.readConfig({ ref: baseRef({ baseBranch: base }) });
 }
 
+/**
+ * Settings of the one repository `key` (#928): agent dispatch over its clone,
+ * which proposes to it and to nowhere else. Null when the project has none of
+ * that name.
+ */
+export function repositoryDeps(deps: CrewDeps, key: string): AgentsDeps | null {
+  const repo = deps.crew.repos.find((each) => each.key === key);
+  if (repo === undefined) return null;
+  const { crew: _crew, ...rest } = deps;
+  // A read of one checkout, or at a ref, is that one's answer; only the page's own falls back.
+  const readConfig: AgentsAdapter["readConfig"] = (where = {}) => (Object.keys(where).length === 0 ? repoConfig(repo) : repo.agents.readConfig(where));
+  return { ...rest, agents: { ...repo.agents, readConfig } };
+}
+
 /** One repository the agent is to have a worktree in. */
 interface Site {
   repo: CrewRepo;

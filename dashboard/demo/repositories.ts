@@ -41,6 +41,9 @@ const place = <T extends FrontierTicket>(ticket: T): T => {
   return { ...ticket, repo: WEB.has(ticket.number) ? "web" : "api" };
 };
 
+/** Its loops are at the cap, so its idle coders say what holds them. */
+export const SHOWCASE_CAP = { max: 6, open: 6, pulls: 5, claims: 1 };
+
 /** The showcase's backlog, with each ticket in its repository and the ones only a second repository makes possible. */
 function placed(view: FrontierView, ago: (ms: number) => string): FrontierView {
   const own = (number: number): FrontierTicket => ({ number, title: TITLES[number]! });
@@ -51,6 +54,7 @@ function placed(view: FrontierView, ago: (ms: number) => string): FrontierView {
   const unplaced = [...UNPLACED].filter(([number]) => !view.human.some((ticket) => ticket.number === number));
   return {
     ...view,
+    cap: SHOWCASE_CAP,
     ready: view.ready.map((group) => ({ ...group, tickets: group.tickets.map(place) })),
     occupied: view.occupied.map(place),
     // `wes` is at work there; its supervisor at home waits its turn.
@@ -118,6 +122,7 @@ export function showcaseRepos(slug: string, path: string, setup: ProjectSetupVie
   const row = (key: string) => ({ key, slug: `${slug}-${key}`, label: `repo:${key}`, path: `${path}-${key}`, home: false, setup, problem: null });
   return {
     name: "Kitchen sink",
+    cap: SHOWCASE_CAP.max,
     repos: [{ ...row("api"), slug, path, home: true }, row("web"), { ...row("docs"), setup: null, problem: `no directory at ${path}-docs` }],
   };
 }

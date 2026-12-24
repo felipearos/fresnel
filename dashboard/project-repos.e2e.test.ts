@@ -5,7 +5,7 @@
  * What the page says is held against the files and the tickets it left.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from "vitest";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
@@ -119,6 +119,21 @@ describe.skipIf(CHROMIUM === null)("a project's repositories, from the page", ()
     host.mergeSetup();
     await page.reload();
     await row(page, "web").getByText("Ready", { exact: true }).waitFor();
+
+    // The cap is the project's; the config on the page is one repository's at a time (#928).
+    const cap = page.getByLabel("Most open pull requests", { exact: true });
+    await cap.fill("0");
+    await page.getByText("A whole number of at least 1").waitFor();
+    await cap.fill("3");
+    await cap.press("Enter");
+    await page.locator("[data-cap-count]").waitFor();
+    expect(JSON.parse(readFileSync(host.projectFile, "utf8")).maxOpenPullRequests).toBe(3);
+    await page.locator("[data-repository-chooser]").getByRole("button", { name: "web" }).click();
+    // Named in its row below too: the second is the main checkout its own settings name.
+    await page.getByText(host.web, { exact: true }).nth(1).waitFor();
+    await shot(page, "settings-of-second.png");
+    await page.locator("[data-repository-chooser]").getByRole("button", { name: "acme-api" }).click();
+    await page.getByText(host.api, { exact: true }).nth(1).waitFor();
 
     // Its agents have no worktree there yet, and get one in each repository from here (#927).
     const missing = page.locator("[data-missing-checkouts]");

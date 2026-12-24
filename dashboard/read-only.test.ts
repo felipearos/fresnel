@@ -484,6 +484,7 @@ const ALLOWED: Record<string, string[]> = {
   "settings-group.ts": [
     "./command-requests",
     "./contracts",
+    "./crew",
     "./agents",
     "./settings",
     "./settings-prompts",
@@ -821,6 +822,8 @@ describe("the declared read surfaces are a closed list", () => {
     "push.test",
     "harness.told",
     "repos.rename",
+    "repos.cap",
+    "repos.tracker",
     "repos.add",
     "repos.remove",
     "repos.route",
@@ -873,10 +876,12 @@ describe("the declared read surfaces are a closed list", () => {
       "push.view",
       "repos.add",
       "repos.addLoop",
+      "repos.cap",
       "repos.remove",
       "repos.removeLoop",
       "repos.rename",
       "repos.route",
+      "repos.tracker",
       "runtime.claims",
       "runtime.following",
       "runtime.frontier",
@@ -952,6 +957,8 @@ describe("the declared read surfaces are a closed list", () => {
       "harness.told": { script: "loop/harness-version.ts", args: ["told"] },
       // Each verb's values go after `--`, so none can be read as an option (`project-repos-adapter.test.ts`).
       "repos.rename": { script: "projects/projects.ts", args: ["rename"] },
+      "repos.cap": { script: "projects/projects.ts", args: ["cap"] },
+      "repos.tracker": { script: "projects/projects.ts", args: ["tracker"] },
       "repos.add": { script: "projects/projects.ts", args: ["add"] },
       "repos.remove": { script: "projects/projects.ts", args: ["remove"] },
       "repos.route": { script: "projects/projects.ts", args: ["route"] },
@@ -1013,7 +1020,7 @@ describe("the declared read surfaces are a closed list", () => {
     const writes = Object.keys(declared).filter(
       (name) =>
         declared[name]!.args.includes("--save") ||
-        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign", "save", "enable", "disable", "run", "register", "rename", "choose", "told", "route", "add-loop", "remove-loop"].includes(
+        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign", "save", "enable", "disable", "run", "register", "rename", "choose", "told", "route", "cap", "tracker", "add-loop", "remove-loop"].includes(
           declared[name]!.args[0]!,
         ) ||
         // By name: a Connector's `test` only reads.

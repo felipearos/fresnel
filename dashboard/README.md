@@ -796,13 +796,15 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   the project registered but its setup state could not be read. Either body may
   carry `name` (#926): one that differs from the folder's gives the project its
   file, and `nameProblem` says why it could not, with the project added all the same.
-- `GET /api/repos` — `{ name, repos: [{ key, slug, label, path, home, setup,
+- `GET /api/repos` — `{ name, cap, repos: [{ key, slug, label, path, home, setup,
   problem }] }` (#926): the project's repositories, home first, each with the
-  same `setup` as `GET /api/setup`, or null and why. A project of one
+  same `setup` as `GET /api/setup`, or null and why. `cap` is the most open pull
+  requests its loops may have, or null (#928). A project of one
   repository with no file has one row, whose `key` and `label` are null.
 - `POST /api/repos` — changes them through `projects/projects.ts`
   (`project-repos-adapter.ts`): `{ action: "add", path, key?, label?, homeKey?,
-  homeLabel? }`, `{ action: "remove", key }`, `{ action: "rename", name }` or
+  homeLabel? }`, `{ action: "remove", key }`, `{ action: "rename", name }`,
+  `{ action: "cap", max }` (a whole number of at least 1, or null for none) or
   `{ action: "route", ticket, repo }`, which labels a ticket for one of them. →
   `{ dryRun, steps, notes, repos }`. With `dryRun: true` the same answer says
   what it would do and nothing is written. 409 `ProjectRefused` in the harness's
@@ -946,7 +948,9 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   origin/<baseBranch>` (the edit as JSON on stdin; `secrets.withhold` is
   carried over there, never set), pushed and linked again like `/api/settings/project`;
   an edit the base branch already resolves to is refused "nothing to change".
-  Local only.
+  The tracker of a project of several repositories is in its own file (#928):
+  `projects.ts tracker` writes it, no PR opens, and the answer is
+  `{ outcome: "saved", notes }`. Local only.
 - `POST /api/setup/tracker/remove` — `TrackerRemoveResult` `{ removed }`
   (#161): deletes the project's stored Linear/Jira credential from this host
   through `tracker/tracker.ts connect-remove --project <id>`; `removed` is
@@ -1116,6 +1120,13 @@ them, and refuses the writes.
   render is drawn, never a failed request. GET only. Relayed as the `prompts`
   snapshot, at the `config` cadence, so a hot relayed project spawns one
   render per role every 30 s.
+- `?repo=<key>` (#928): in a project of several repositories, `GET
+  /api/settings`, `GET /api/settings/prompts`, `POST /api/settings/project`, the
+  gate runs and their stop, `GET /api/settings/suggestions` and the worktree
+  cleanup are about the repository it names, and about the first without it; an
+  unknown one is 404 `UnknownRepository`. The settings then carry `repo` and
+  `repos`, which a project of one repository's do not. Each repository has its
+  own gate run. Local only: the remote page shows the first.
 - `POST /api/settings/gates/run` `{ gate }` — run one of the config's gates,
   by name (the command is read from the main checkout's config at request
   time, never taken from the request), as `bash -c` in that checkout
@@ -3610,6 +3621,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `settings-form-parity.test.ts`. A new required check nothing has reported
   still warns when the PR opens. Every change applies once the PR merges
   and the loops restart.
+
+  In a project of several repositories the page shows one repository's config at
+  a time, chosen above it (`?repo=`, #928), and its merge rule. The choice waits while
+  a draft is open, which belongs to the repository it was made in. The cap on open
+  pull requests is under the project's name, with the gate's count (`ui/cap-model.ts`).
 
   A strip at the top follows each settings PR (`settingsPrs` on the
   overview): an open one applies after its merge, a merged one waits for the
