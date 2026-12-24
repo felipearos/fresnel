@@ -43,6 +43,11 @@
  * of the commit is running, and ends as `cancelled` if none is: nothing will
  * report, so waiting is no use. Anything the probe cannot answer stays `red`.
  *
+ * So is a red GitHub Actions check (#985): when its run was cancelled with
+ * nothing failed and a newer run of the workflow took its place at the same
+ * head, the newer run's checks are the ones judged, and the wait goes on until
+ * they report. With no newer run, or one that ended without the check, it stays `red`.
+ *
  * Two CI waits end early, because nothing would change before the deadline;
  * PR #127 waited out seven 25-minute waits on them:
  *
@@ -486,7 +491,7 @@ export async function wait(
       if (mode === "ci" && queuedNow && confirmed) {
         // Judged on the pushed commit only: the queue's own update of the
         // branch is not what the session would hand over.
-        if (options.handsOff === true && ownHead && judgeCi(relevantChecks(snapshot.checks, options.required), 0, 1) === "green") {
+        if (options.handsOff === true && ownHead && (await judgeChecks(snapshot, options.required, cancelProbe)).verdict === "green") {
           ciPolls += 1;
           return result("green", "every judged check passed, and the PR is already in the merge queue");
         }
@@ -619,11 +624,11 @@ export async function main(argv: string[]): Promise<number> {
   // The list exported at loop startup goes stale when the base changes
   // `requiredChecks` while the loop runs, so read the base's now (#372).
   options.required = resolveRequired(options, process.env, projectRoot());
-  // Loaded here, not at the top: the probe reads Buildkite through `ci/bk-log.ts`,
-  // which imports this file, and every other importer of this file (the
-  // supervisor's helpers among them) should not load the Buildkite client.
-  const { buildkiteCancelProbe, buildkiteQueueProbe } = await import("./ci-queue-probe");
-  console.log(JSON.stringify(await wait(options, readSnapshot, buildkiteQueueProbe(), buildkiteCancelProbe())));
+  // Loaded here, not at the top: the probes read CI through `ci/bk-log.ts` and
+  // `ci/gh-actions-log.ts`, which import this file, and every other importer of
+  // this file (the supervisor's helpers among them) should not load those clients.
+  const { buildkiteQueueProbe, cancelProbe } = await import("./ci-queue-probe");
+  console.log(JSON.stringify(await wait(options, readSnapshot, buildkiteQueueProbe(), cancelProbe())));
   return 0;
 }
 
