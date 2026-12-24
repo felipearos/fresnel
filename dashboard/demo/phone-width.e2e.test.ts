@@ -755,7 +755,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
-  describe("the record row and the detail sheet, in the gallery (#993)", () => {
+  describe("the pieces of the phone pages, in the gallery (#992, #993)", () => {
     const STATES = ofProject("/states");
     const LONG = /^Keep the streaming region/;
 
@@ -820,18 +820,227 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it.concurrent("has no fault at either width, folded and with every row shown", inGallery(async ({ expect, page, gallery }) => {
       const problems: string[] = [];
       for (const unfold of [false, true]) {
-        if (unfold) await gallery.getByRole("button", { name: "Show all 7" }).tap();
+        if (unfold) {
+          await gallery.getByRole("button", { name: "Show all 7" }).tap();
+          // Each tap takes one out of the list, so the first is always the next.
+          const closed = gallery.locator('[data-slot="fold"] button[aria-expanded="false"]');
+          for (let left = await closed.count(); left > 0; left--) await closed.first().tap();
+          expect(await closed.count()).toBe(0);
+        }
         for (const screen of SCREENS) {
           await page.setViewportSize(screen);
           await settled(page, screen.width);
           for (const { rule, element, detail } of await page.evaluate(auditPage)) problems.push(`${screen.width}px: ${rule}: ${element} (${detail})`);
           const low = await gallery.locator('[data-slot="record-row"]').evaluateAll((rows) => rows.filter((one) => one.getBoundingClientRect().height < 44).length);
           if (low > 0) problems.push(`${screen.width}px: ${low} rows under 44px`);
+          const heads = await gallery.locator('[data-slot="fold"] button[aria-expanded]').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().height));
+          expect(heads.length).toBeGreaterThan(5);
+          if (heads.some((height) => height !== 48)) problems.push(`${screen.width}px: folds of ${heads.join(", ")}px`);
         }
       }
       expect(problems, problems.join("\n")).toEqual([]);
       expect(await gallery.getByRole("button", { name: "Show fewer" }).count()).toBe(1);
       expect(await gallery.getByText("Finished", { exact: true }).count()).toBe(1);
+    }));
+
+    /** The top of `place` on the screen, and whether a tap there lands on it. */
+    const landing = (place: Locator) =>
+      place.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + 2);
+        const header = document.querySelector("[data-frame-header]")!.getBoundingClientRect().bottom;
+        return { below: box.top - header, clear: hit !== null && element.contains(hit) };
+      });
+
+    it.concurrent("draws a strip in one row of 44 px, cut at the edge when there is more", inGallery(async ({ expect, page, gallery }) => {
+      const strips = gallery.locator('[data-slot="summary-strip"]');
+      const measure = () =>
+        strips.evaluateAll((all) =>
+          all.map((strip) => {
+            const edge = strip.getBoundingClientRect().right;
+            const items = [...strip.children].map((item) => item.getBoundingClientRect());
+            return {
+              name: strip.getAttribute("aria-label"),
+              height: strip.getBoundingClientRect().height,
+              rows: new Set(items.map(({ top }) => top)).size,
+              count: items.length,
+              more: strip.scrollWidth > strip.clientWidth,
+              cut: items.some(({ left, right }) => left <= edge - 8 && right >= edge + 8),
+              start: strip.scrollLeft,
+            };
+          }),
+        );
+      for (const screen of SCREENS) {
+        await page.setViewportSize(screen);
+        await settled(page, screen.width);
+        const seen = await measure();
+        // The zero each of the first four carries is not among them.
+        expect(seen.map(({ count }) => count)).toEqual([1, 5, 12, 12, 4]);
+        for (const strip of seen) {
+          expect(strip, `at ${screen.width}px`).toMatchObject({ height: 44, rows: 1 });
+          if (strip.more && strip.start === 0) expect(strip.cut, `${strip.name} at ${screen.width}px`).toBe(true);
+        }
+        expect(seen[2]).toMatchObject({ more: true, start: 0 });
+      }
+    }));
+
+    it.concurrent("reaches every counter of a long strip by a swipe, and a tap chooses one and clears it", inGallery(async ({ expect, page, gallery }) => {
+      const strip = gallery.getByRole("list", { name: "summary strip · twelve counters" });
+      const counters = strip.getByRole("button");
+      await strip.scrollIntoViewIfNeeded();
+      const swipes = await page.context().newCDPSession(page);
+      const onScreen = (at: number): Promise<boolean> =>
+        counters.nth(at).evaluate((button) => {
+          const box = button.getBoundingClientRect();
+          const list = button.closest("ul")!.getBoundingClientRect();
+          return box.left >= list.left - 1 && box.right <= list.right + 1;
+        });
+      /** One finger across the strip toward counter `at`, in steps and at a finger's pace: one that jumps is no swipe. */
+      const swipeToward = async (at: number): Promise<void> => {
+        const { x, y, width, height } = (await strip.boundingBox())!;
+        const past = (await counters.nth(at).boundingBox())!.x < x;
+        const pressed = Date.now() / 1000;
+        const finger = (type: "touchStart" | "touchMove" | "touchEnd", moved: number) =>
+          swipes.send("Input.dispatchTouchEvent", {
+            type,
+            timestamp: pressed + moved / 400,
+            touchPoints: type === "touchEnd" ? [] : [{ x: past ? x + width * 0.2 + moved : x + width * 0.8 - moved, y: y + height / 2 }],
+          });
+        const before = await strip.evaluate((list) => list.scrollLeft);
+        await finger("touchStart", 0);
+        for (let moved = 20; moved <= 120; moved += 20) await finger("touchMove", moved);
+        await finger("touchEnd", 140);
+        // Moved, and at rest: the strip glides on after the finger. The frames are counted, so a strip that never moves ends the wait too.
+        await strip.evaluate(
+          (list, from) =>
+            new Promise<void>((done) => {
+              let last = list.scrollLeft;
+              let still = 0;
+              let frames = 0;
+              const look = (): void => {
+                still = list.scrollLeft === last ? still + 1 : 0;
+                last = list.scrollLeft;
+                frames++;
+                if ((still >= 5 && last !== from) || frames > 300) done();
+                else requestAnimationFrame(look);
+              };
+              requestAnimationFrame(look);
+            }),
+          before,
+        );
+      };
+      for (let at = 0; at < 12; at++) {
+        for (let tries = 0; tries < 8 && !(await onScreen(at)); tries++) {
+          await swipeToward(at);
+        }
+        expect(await onScreen(at), `counter ${at}`).toBe(true);
+        const { x, y, width, height } = (await counters.nth(at).boundingBox())!;
+        await page.touchscreen.tap(x + width / 2, y + height / 2);
+        await expect.poll(() => strip.locator('[aria-pressed="true"]').count(), { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+        expect(await counters.nth(at).getAttribute("aria-pressed")).toBe("true");
+      }
+      await counters.nth(11).tap();
+      await expect.poll(() => strip.locator('[aria-pressed="true"]').count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+    }));
+
+    it.concurrent("brings the chosen counter into view by itself", inGallery(async ({ expect, page, gallery }) => {
+      const strip = gallery.getByRole("list", { name: "summary strip · a chosen counter" });
+      for (const screen of SCREENS) {
+        await page.setViewportSize(screen);
+        await settled(page, screen.width);
+        const [chosen, box] = [await strip.locator('[aria-pressed="true"]').boundingBox(), await strip.boundingBox()];
+        expect(chosen!.x).toBeGreaterThanOrEqual(box!.x - 1);
+        expect(chosen!.x + chosen!.width).toBeLessThanOrEqual(box!.x + box!.width + 1);
+      }
+      expect(await strip.evaluate((list) => list.scrollLeft)).toBeGreaterThan(0);
+    }));
+
+    it.concurrent("opens a closed fold from a counter, with the place under the header and in focus", inGallery(async ({ expect, page, gallery, focused }) => {
+      const strip = gallery.getByRole("list", { name: "Builds" });
+      const head = gallery.getByRole("button", { name: /^Builds 30/ });
+      const failed = gallery.locator("#gallery-failed-build");
+      for (const notch of [0, 59]) {
+        await page.addStyleTag({ content: `:root { --safe-top: ${notch}px !important }` });
+        if ((await head.getAttribute("aria-expanded")) === "true") await head.tap();
+        expect(await failed.count()).toBe(0);
+        await strip.getByRole("button", { name: "1 failed" }).tap();
+        await failed.waitFor();
+        const place = await landing(failed);
+        expect(place.clear, `with a notch of ${notch}px`).toBe(true);
+        expect(place.below).toBeGreaterThanOrEqual(0);
+        expect(place.below).toBeLessThan(120);
+        expect(await focused(failed)).toBe(true);
+      }
+      await strip.getByRole("button", { name: "30 builds" }).tap();
+      expect((await landing(head)).clear).toBe(true);
+      expect(await head.getAttribute("aria-expanded")).toBe("true");
+      expect(await focused(head)).toBe(true);
+
+      await strip.getByRole("button", { name: "7 records" }).tap();
+      const records = gallery.locator("#gallery-records");
+      expect((await landing(records)).below).toBeGreaterThanOrEqual(0);
+      expect(await focused(records)).toBe(true);
+    }));
+
+    it.concurrent("keeps a fold as it was left, per key, when the page is left and after a reload", inGallery(async ({ expect, page, gallery }) => {
+      const states = () =>
+        gallery.locator('[data-slot="fold"]').evaluateAll((folds) => folds.map((fold) => fold.querySelector("button")!.getAttribute("aria-expanded") === "true"));
+      const before = await states();
+      expect(before.filter(Boolean)).toHaveLength(1);
+      await gallery.getByRole("button", { name: /^Accounts/ }).tap();
+      await gallery.getByRole("button", { name: /^Coders/ }).tap();
+      const left = await states();
+      expect(left.map((open, at) => open !== before[at]).filter(Boolean)).toHaveLength(2);
+
+      await gallery.getByRole("list", { name: "Builds" }).getByRole("link", { name: "4 claims" }).tap();
+      await expect.poll(() => new URL(page.url()).pathname, { timeout: RENDER_TIMEOUT_MS }).toBe(ofProject("/ownership"));
+      await gallery.waitFor({ state: "detached" });
+      await page.goBack();
+      await gallery.waitFor();
+      expect(await states()).toEqual(left);
+      await page.reload();
+      await gallery.waitFor();
+      expect(await states()).toEqual(left);
+    }));
+
+    it.concurrent("opens a fold the operator closed when something new needs them", inGallery(async ({ expect, gallery }) => {
+      const head = gallery.getByRole("button", { name: /^Questions/ });
+      await head.tap();
+      await head.tap();
+      expect(await head.getAttribute("aria-expanded")).toBe("false");
+      await gallery.getByRole("button", { name: "Ask something new" }).tap();
+      await gallery.getByText("Question 2").waitFor();
+      expect(await head.getAttribute("aria-expanded")).toBe("true");
+      await head.tap();
+      expect(await head.getAttribute("aria-expanded")).toBe("false");
+    }));
+
+    it.concurrent("works the strip and the fold by keyboard, and says their state", inGallery(async ({ expect, page, gallery, focused }) => {
+      const strip = gallery.getByRole("list", { name: "summary strip · five counters" });
+      await strip.getByRole("button", { name: "3 need you" }).focus();
+      await page.keyboard.press("Tab");
+      const second = strip.getByRole("button", { name: "10 running" });
+      expect(await focused(second)).toBe(true);
+      await page.keyboard.press("Enter");
+      expect(await second.getAttribute("aria-pressed")).toBe("true");
+      await page.keyboard.press("Space");
+      expect(await second.getAttribute("aria-pressed")).toBe("false");
+      // The strip follows the focus to a counter past the edge.
+      for (let at = 0; at < 3; at++) await page.keyboard.press("Tab");
+      const last = strip.getByRole("button").nth(4);
+      expect(await focused(last)).toBe(true);
+      const [end, box] = [await last.boundingBox(), await strip.boundingBox()];
+      // The browser scrolls by whole pixels, and the widths are not whole.
+      expect(end!.x + end!.width).toBeLessThanOrEqual(box!.x + box!.width + 2);
+
+      const gates = gallery.getByRole("heading", { level: 3 }).getByRole("button", { name: "Gates 3 Failed: 1 failed on main", exact: true });
+      await gates.focus();
+      expect(await gates.getAttribute("aria-expanded")).toBe("false");
+      await page.keyboard.press("Enter");
+      const open = gallery.getByRole("button", { name: "Gates 3 1 failed on main", exact: true });
+      expect(await open.getAttribute("aria-expanded")).toBe("true");
+      await page.keyboard.press("Space");
+      expect(await gates.getAttribute("aria-expanded")).toBe("false");
     }));
 
     it.concurrent("draws a title of 120 characters on two lines in the row, and whole in the sheet", inGallery(async ({ expect, page, sheet, row, openRow }) => {

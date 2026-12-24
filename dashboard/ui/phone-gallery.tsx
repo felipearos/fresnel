@@ -3,6 +3,7 @@
  * Part of the gallery of states (`states.tsx`), where `phone-width.e2e.test.ts`
  * measures and drives them before a page uses them.
  */
+import { useParams } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { Bot, ChevronRight } from "lucide-react";
 
@@ -11,8 +12,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
+import { Fold, useFold } from "./fold";
 import { IssueLink } from "./label";
 import { RecordList, RecordRow, type RecordStatus } from "./record-row";
+import { goToPlace } from "./scroll-to-place";
+import type { Tone } from "./shell-parts";
+import { type Counter, SummaryStrip } from "./summary-strip";
 import { useDetailSheet } from "./use-detail-sheet";
 
 /** Exactly 120 characters: two lines in the row, whole in the sheet. */
@@ -61,8 +66,11 @@ export function PhoneGallery() {
     <section id="phone-pieces" data-phone-gallery className="scroll-mt-6 space-y-6">
       <div>
         <h2 className="text-lg font-semibold">Phone pieces</h2>
-        <p className="text-sm text-muted-foreground">The row and the sheet that stand in for a table on a phone.</p>
+        <p className="text-sm text-muted-foreground">The strip of counters, the fold, and the row and the sheet that stand in for a table on a phone.</p>
       </div>
+      <StripForms />
+      <FoldForms />
+      <StripAndFold />
       <RowForms />
       <RunsExample />
       <FormExample />
@@ -70,12 +78,125 @@ export function PhoneGallery() {
   );
 }
 
-function Example({ name, children }: { name: string; children: ReactNode }) {
+function Example({ name, id, children }: { name: string; id?: string; children: ReactNode }) {
   return (
-    <figure className="space-y-2">
+    <figure id={id} className="space-y-2 outline-none">
       <figcaption className="font-mono text-xs">{name}</figcaption>
       <div className="max-w-md overflow-hidden rounded-lg border">{children}</div>
     </figure>
+  );
+}
+
+const COUNTERS: readonly { label: string; tone?: Tone }[] = [
+  { label: "need you", tone: "bad" },
+  { label: "running", tone: "good" },
+  { label: "waiting on CI", tone: "warn" },
+  { label: "in review", tone: "info" },
+  { label: "merged", tone: "done" },
+  { label: "queued" },
+  { label: "blocked", tone: "warn" },
+  { label: "paused" },
+  { label: "parked", tone: "neutral" },
+  { label: "stale", tone: "warn" },
+  { label: "on hold" },
+  { label: "closed this week", tone: "good" },
+];
+
+/** The first `many` counters as filters, with a zero after them that must not show. */
+const filters = (many: number): Counter[] => [
+  ...COUNTERS.slice(0, many).map((counter, at) => ({ ...counter, id: counter.label, count: ((at * 7) % 40) + 3, filter: true as const })),
+  { id: "zero", label: "of nothing", count: 0, filter: true },
+];
+
+function StripForms() {
+  return (
+    <>
+      <FilterStrip name="summary strip · one counter" many={1} />
+      <FilterStrip name="summary strip · five counters" many={5} />
+      <FilterStrip name="summary strip · twelve counters" many={12} />
+      <FilterStrip name="summary strip · a chosen counter" many={12} first="parked" />
+    </>
+  );
+}
+
+function FilterStrip({ name, many, first = null }: { name: string; many: number; first?: string | null }) {
+  const [chosen, setChosen] = useState<string | null>(first);
+  return (
+    <Example name={name}>
+      <div className="p-3">
+        <SummaryStrip label={name} counters={filters(many)} chosen={chosen} onChoose={setChosen} />
+      </div>
+    </Example>
+  );
+}
+
+function FoldForms() {
+  const rows = ["ada", "bruno", "carla"].map((loop) => <RecordRow key={loop} title={`Work of ${loop}`} facts={["an hour ago"]} />);
+  return (
+    <>
+      <Example name="fold · closed">
+        <Fold memory="gallery-closed" level={3} title="Support agents" count={3} summary="All idle, the last one worked an hour ago and had nothing left to do">
+          {rows}
+        </Fold>
+      </Example>
+      <Example name="fold · closed, no summary">
+        <Fold memory="gallery-plain" level={3} title="Notes">
+          {rows}
+        </Fold>
+      </Example>
+      <Example name="fold · open">
+        <Fold memory="gallery-open" level={3} title="Coders" count={3} summary="2 working" startsOpen>
+          {rows}
+        </Fold>
+      </Example>
+      <Example name="fold · a warning">
+        <Fold memory="gallery-warn" level={3} title="Accounts" count={3} summary="1 is close to its limit" tone="warn">
+          {rows}
+        </Fold>
+      </Example>
+      <Example name="fold · a failure">
+        <Fold memory="gallery-bad" level={3} title="Gates" count={3} summary="1 failed on main" tone="bad">
+          {rows}
+        </Fold>
+      </Example>
+    </>
+  );
+}
+
+/** Counters that go somewhere: into a closed fold, to a place on the page, to another page. */
+function StripAndFold() {
+  const { project } = useParams({ from: "/p/$project/states" });
+  const builds = useFold();
+  const [asks, setAsks] = useState<readonly string[]>(["ask-1"]);
+  return (
+    <Example name="summary strip · its counters lead into a fold">
+      <div className="p-3">
+        <SummaryStrip
+          label="Builds"
+          counters={[
+            { id: "failed", count: 1, label: "failed", tone: "bad", onJump: () => builds.reveal("gallery-failed-build") },
+            { id: "builds", count: 30, label: "builds", onJump: () => builds.reveal() },
+            { id: "records", count: 7, label: "records", onJump: () => goToPlace("gallery-records") },
+            { id: "claims", count: 4, label: "claims", href: `/p/${encodeURIComponent(project)}/ownership` },
+          ]}
+        />
+      </div>
+      <Fold fold={builds} memory="gallery-builds" level={3} title="Builds" count={30} summary="1 failed" tone="bad">
+        {Array.from({ length: 30 }, (_, at) => (
+          <div key={at} id={at === 11 ? "gallery-failed-build" : undefined}>
+            <RecordRow title={`Build ${at + 1}`} status={at === 11 ? { tone: "bad", label: "Failed" } : { tone: "good", label: "Passed" }} />
+          </div>
+        ))}
+      </Fold>
+      <Fold memory="gallery-asks" level={3} title="Questions" count={asks.length} summary="Opens again for a new one" needs={asks}>
+        {asks.map((ask, at) => (
+          <RecordRow key={ask} title={`Question ${at + 1}`} />
+        ))}
+      </Fold>
+      <Button variant="outline" className="m-3 min-h-11" onClick={() => setAsks([...asks, `ask-${asks.length + 1}`])}>
+        Ask something new
+      </Button>
+    </Example>
   );
 }
 
@@ -172,7 +293,7 @@ function RunsExample() {
           }}
         />
       </Example>
-      <Example name="record list · groups, Show all, and the sheet of each row">
+      <Example name="record list · groups, Show all, and the sheet of each row" id="gallery-records">
         <RecordList
           groups={groups}
           first={4}
