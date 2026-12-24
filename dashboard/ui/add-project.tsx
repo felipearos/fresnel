@@ -197,12 +197,14 @@ type Sources = { state: "loading" } | { state: "ready"; data: ProjectSourcesView
  * seems missing is explained rather than absent. A failed scan only hides the
  * list: the path field and Browse stand beside it.
  */
-function CheckoutList({ sources, picked, onPick }: { sources: Sources; picked: string; onPick: (path: string) => void }) {
+function CheckoutList({ sources, picked, into, onPick }: { sources: Sources; picked: string; into?: string; onPick: (path: string) => void }) {
+  // Another project's checkout can join this one, and the plan says what that takes; this one's own cannot again.
+  const taken = (registered: string | null): boolean => (into === undefined ? registered !== null : registered === into);
   if (sources.state === "error") return null;
   const home = sources.state === "ready" ? sources.data.home : null;
   const checkouts = sources.state === "ready" ? sources.data.checkouts : [];
   if (sources.state === "ready" && checkouts.length === 0) return null;
-  const free = checkouts.filter((checkout) => checkout.registered === null).length;
+  const free = checkouts.filter((checkout) => !taken(checkout.registered)).length;
   return (
     <div className="border">
       <div className="flex justify-between border-b px-3 py-1.5 text-xs font-semibold text-muted-foreground">
@@ -228,12 +230,12 @@ function CheckoutList({ sources, picked, onPick }: { sources: Sources; picked: s
               const chosen = pathOf(picked) === path || pathOf(picked) === shown;
               return (
                 // A disabled button takes no hover, so its reason hangs on the row.
-                <Tip key={path} content={registered === null ? undefined : `Already added as ${registered}`}>
+                <Tip key={path} content={registered === null ? undefined : taken(registered) ? `Already added as ${registered}` : `The dashboard has it as ${registered}`}>
                   <li className="border-b border-border/50 last:border-b-0">
                     <button
                       type="button"
                       aria-pressed={chosen}
-                      disabled={registered !== null}
+                      disabled={taken(registered)}
                       title={registered === null ? path : undefined}
                       onClick={() => onPick(shown)}
                       className={cn(
@@ -241,12 +243,12 @@ function CheckoutList({ sources, picked, onPick }: { sources: Sources; picked: s
                         chosen && "bg-foreground/[0.07] shadow-[inset_2px_0_0_var(--foreground)] hover:bg-foreground/[0.07]",
                       )}
                     >
-                      <span className={cn("min-w-0 flex-1 truncate font-mono text-xs max-md:break-all max-md:whitespace-normal", registered !== null && "opacity-50")}>
+                      <span className={cn("min-w-0 flex-1 truncate font-mono text-xs max-md:break-all max-md:whitespace-normal", taken(registered) && "opacity-50")}>
                         <span className="text-muted-foreground">{shown.slice(0, slash + 1)}</span>
                         <span className="font-semibold">{shown.slice(slash + 1)}</span>
                       </span>
                       {registered !== null ? (
-                        <span className="shrink-0 text-xs text-muted-foreground">already added</span>
+                        <span className="shrink-0 text-xs text-muted-foreground">{taken(registered) ? "already added" : `project ${registered}`}</span>
                       ) : (
                         chosen && <Check aria-hidden className="size-3.5 shrink-0" />
                       )}
@@ -282,6 +284,19 @@ function FieldNote({ id, error, readAs }: { id: string; error: string | null; re
         </>
       )}
     </p>
+  );
+}
+
+/** What a project goes by when nobody names it: its folder. */
+const projectLabel = (place: string): string => place.replace(/\/+$/, "").split("/").at(-1) ?? "";
+
+function NameField({ value, placeholder, onChange }: { value: string; placeholder: string; onChange: (name: string) => void }) {
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor="add-project-name">Project name</Label>
+      <Input id="add-project-name" value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
+      <p className="text-xs text-muted-foreground">Optional. Left blank, it goes by its folder.</p>
+    </div>
   );
 }
 
@@ -353,16 +368,23 @@ export function AddProjectDialog({
   open,
   onOpenChange,
   onAdded,
+  into,
+  onPicked,
   initialTab = "local",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Called with the registered project once the server accepts it. */
-  onAdded: (result: AddProjectResult) => void;
+  onAdded?: (result: AddProjectResult) => void;
+  /** The project a repository is picked for (#926): nothing is added here, and the folder goes to `onPicked`. */
+  into?: string;
+  onPicked?: (path: string) => void;
   /** The source picked when the dialog opens: the empty state opens it on the card that was clicked. */
   initialTab?: AddTab;
 }) {
   const [tab, setTab] = useState<AddTab>(initialTab);
+  const joining = into !== undefined;
+  const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [repo, setRepo] = useState("");
   // Null until the operator asks to change it: the server's default is used.
@@ -419,6 +441,7 @@ export function AddProjectDialog({
   const target = cloneTarget(repo, parent === null || parent.trim() === "" ? defaultParent : parent.trim());
 
   const reset = () => {
+    setName("");
     setPath("");
     setRepo("");
     setParent(null);
@@ -449,7 +472,7 @@ export function AddProjectDialog({
   };
 
   const submit = async (as: AddTab, input: string) => {
-    const request = addRequest(as, input, as === "github" ? parent : null);
+    const request = addRequest(as, input, as === "github" ? parent : null, joining ? "" : name);
     setRefusal(null);
     if ("error" in request) {
       setFieldError(request.error);
@@ -458,7 +481,15 @@ export function AddProjectDialog({
     setBusy(true);
     setFieldError(null);
     setParentError(null);
-    const answer = settleCommand(await send<AddProjectResult>("/api/projects", request.body));
+    if (joining && request.body.source === "local") {
+      const picked = request.body.path;
+      reset();
+      onPicked?.(picked);
+      return;
+    }
+    const answer = settleCommand(
+      await send<{ path: string } | AddProjectResult>(joining ? "/api/repos/clone" : "/api/projects", request.body),
+    );
     setBusy(false);
     if (answer.kind === "cancelled") return;
     if (answer.kind === "refused") {
@@ -472,15 +503,22 @@ export function AddProjectDialog({
       else setRefusal(refusalView(answer.error));
       return;
     }
-    const { project } = answer.value;
+    if ("path" in answer.value) {
+      reset();
+      onPicked?.(answer.value.path);
+      return;
+    }
+    const { project, nameProblem } = answer.value;
     toast({
       tone: "success",
       title: `Added ${project.id}`,
       description: `From ${tildify(project.path, home)}`,
       key: `add:${project.id}`,
     });
+    // It is added either way: a second Add would be refused as a duplicate.
+    if (nameProblem !== undefined) toast({ tone: "error", title: `Not named ${name.trim()}`, description: `${nameProblem}. Name it in Settings, General.`, key: `name:${project.id}` });
     reset();
-    onAdded(answer.value);
+    onAdded?.(answer.value);
   };
 
   return (
@@ -494,9 +532,11 @@ export function AddProjectDialog({
       {/* Wide enough to show a whole checkout path, not just its first folders. */}
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Add project</DialogTitle>
+          <DialogTitle>{joining ? "Add repository" : "Add project"}</DialogTitle>
           <DialogDescription>
-            Pick a checkout on this machine, or clone one of your GitHub repos next to your other projects.
+            {joining
+              ? "Pick a checkout on this machine, or clone one of your GitHub repos. You see what changes before anything does."
+              : "Pick a checkout on this machine, or clone one of your GitHub repos next to your other projects."}
           </DialogDescription>
         </DialogHeader>
 
@@ -519,6 +559,7 @@ export function AddProjectDialog({
           >
             <CheckoutList
               sources={sources}
+              into={into}
               picked={path}
               onPick={(next) => {
                 setPath(next);
@@ -531,7 +572,7 @@ export function AddProjectDialog({
                 <Label htmlFor="add-project-path">Checkout path</Label>
                 <HelpTip label="About the checkout path">
                   A full path to any folder in the repo, a worktree included; <code className="font-mono">~/</code> means your
-                  home folder. Ralph adds the repo's main checkout and names the project after its folder.
+                  home folder. Ralph adds the repo's main checkout{joining ? "." : " and names the project after its folder."}
                 </HelpTip>
               </span>
               <div className="flex gap-2">
@@ -557,10 +598,13 @@ export function AddProjectDialog({
               </div>
               <FieldNote id="add-project-path-note" error={fieldError} readAs={readAs("local", path)} />
             </div>
-            <FormFooter note="Next you'll choose its checks and loops, unless the repo already has a Ralph config.">
+            {!joining && <NameField value={name} placeholder={projectLabel(readAs("local", path) ?? path)} onChange={setName} />}
+            <FormFooter
+              note={joining ? "Next you'll see what this changes." : "Next you'll choose its checks and loops, unless the repo already has a Ralph config."}
+            >
               <Button type="submit" disabled={busy}>
                 {busy ? <Loader2 className="animate-spin" /> : <Plus />}
-                Add project
+                {joining ? "Continue" : "Add project"}
               </Button>
             </FormFooter>
           </form>
@@ -615,6 +659,7 @@ export function AddProjectDialog({
                 <FieldNote id="add-project-parent-note" error={parentError} readAs={null} />
               </div>
             )}
+            {!joining && <NameField value={name} placeholder={projectLabel(readAs("github", repo) ?? repo)} onChange={setName} />}
             <FormFooter
               note={
                 busy && elapsed !== null ? (
@@ -634,7 +679,7 @@ export function AddProjectDialog({
                     ) : (
                       <code className="font-mono">{target.folder}</code>
                     )}
-                    , then adds it.
+                    {joining ? ", then shows what adding it changes." : ", then adds it."}
                     {/* Offered once the default is known, so Change never starts from a guess. */}
                     {parent === null && sources.state !== "loading" && (
                       <>
@@ -658,7 +703,7 @@ export function AddProjectDialog({
             >
               <Button type="submit" disabled={busy}>
                 {busy ? <Loader2 className="animate-spin" /> : <CloudDownload />}
-                {busy ? "Cloning…" : "Clone and add"}
+                {busy ? "Cloning…" : joining ? "Clone and continue" : "Clone and add"}
               </Button>
             </FormFooter>
           </form>

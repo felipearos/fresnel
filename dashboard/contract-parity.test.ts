@@ -305,7 +305,7 @@ describe("the dashboard's copies of the harness enumerations", () => {
     const view = projectFileOf(gitDir, env)!;
     expect([view.id, view.name]).toEqual([harness.project.id, harness.project.name]);
     const byKey = <T extends { key: string }>(rows: readonly T[]): T[] => [...rows].sort((a, b) => a.key.localeCompare(b.key));
-    expect(byKey(view.repos)).toEqual(byKey(harness.project.repos.map(({ key, path: at, slug }) => ({ key, path: at, slug, home: key === harness.project.home }))));
+    expect(byKey(view.repos)).toEqual(byKey(harness.project.repos.map(({ key, path: at, slug, label }) => ({ key, path: at, slug, label, home: key === harness.project.home }))));
 
     // What the harness will not trust, the page does not draw as a project either.
     for (const [bad, project] of [[{ ...marker, version: 2 }, file], [marker, { ...file, version: 2 }], [marker, { ...file, id: "other" }], [{ ...marker, repo: "docs" }, file], [{ ...marker, project: "../acme" }, file]] as const) {

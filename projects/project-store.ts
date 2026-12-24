@@ -21,8 +21,9 @@ import { leasePathFromGit, leaseStatus, readLeaseStore } from "../claims/claim-l
 import { withClaimLock } from "../frontier/next-tasks";
 import { currentProjectId, projectIdFor } from "../loop/project-id";
 import { findSupervisor, parseLoopState, parseWorktreeRegistry, scanSupervisors, STATE_RELATIVE_PATH, writeJsonAtomically, type SupervisorScan } from "../loop/loop-state";
-import { loadProjectConfig, projectBlockProblems, resolveTracker, type ProjectConfig } from "../loop/project-config";
-import { addressProblem } from "../loop/push-fence";
+import { parseProjectConfig, projectBlockProblems, resolveTracker, type ProjectConfig } from "../loop/project-config";
+import { CONFIG_RELATIVE_PATH } from "../loop/paths";
+import { addressProblem, originSlug } from "../loop/push-fence";
 import { registeredProject } from "../push/choices";
 import { boundedGh } from "../tracker/command";
 import { createTracker } from "../tracker/index";
@@ -40,6 +41,7 @@ import {
   type ProjectMarker,
   type ProjectRepo,
 } from "./project-file";
+import { repoConfigText } from "./repo-config";
 
 type Env = Record<string, string | undefined>;
 
@@ -110,7 +112,23 @@ interface Base {
 /** A key out of a folder's name: what goes into a label, a folder and a unit name. */
 const keyOf = (path: string): string => basename(path).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "repo";
 
-const rawConfig = (path: string): Record<string, unknown> => JSON.parse(readFileSync(join(path, ".ralph", "config.json"), "utf8")) as Record<string, unknown>;
+/** A repository's own config, whatever project it is in, or null while it is not set up. */
+const configOf = (path: string): ProjectConfig | null => {
+  const text = repoConfigText(path);
+  return text === null ? null : parseProjectConfig(text, join(path, CONFIG_RELATIVE_PATH));
+};
+/** Home's. A project takes its tracker and its roster from it, so nothing can join before it is there. */
+const homeConfig = (home: ProjectRepo): ProjectConfig => {
+  const config = configOf(home.path);
+  if (config === null) throw new ProjectRefusal(`${home.path} is not set up yet: merge its setup pull request first`);
+  return config;
+};
+/** `owner/name` of a repository with no config to say it: where its `origin` is. */
+const slugOfClone = (path: string): string => {
+  const slug = originSlug(path);
+  if (slug === null) throw new ProjectRefusal(`${path} has no readable remote 'origin': add it`);
+  return slug;
+};
 const cloneOf = (path: string): string | null => {
   const common = gitCommonDir(path);
   return common === null ? null : physical(common);
@@ -132,16 +150,17 @@ function baseOf(root: string, env: Env): Base {
     if (cloneOf(homeOf(project).path) === own) return { project, stored: true };
     throw new ProjectRefusal(`${file} is already the project of ${homeOf(project).path}: this checkout needs another project id`);
   }
-  const config = loadProjectConfig(path);
+  const config = configOf(path);
   const key = keyOf(path);
-  return { stored: false, project: { version: 1, id, name: config.displayName, home: key, repos: [{ key, path, slug: config.repo, label: defaultRepoLabel(key) }] } };
+  return { stored: false, project: { version: 1, id, name: config?.displayName ?? basename(path), home: key, repos: [{ key, path, slug: config?.repo ?? slugOfClone(path), label: defaultRepoLabel(key) }] } };
 }
 
 const homeOf = (project: ProjectFile): ProjectRepo => project.repos.find((repo) => repo.key === project.home)!;
 
 /** What a project takes from its home repository's config when a second one joins: these belong to neither from then on. */
 function joinedBlocks(home: ProjectRepo): { tracker: unknown; loops: unknown; scopeLabel: string | null } {
-  const raw = rawConfig(home.path);
+  homeConfig(home);
+  const raw = JSON.parse(repoConfigText(home.path)!) as Record<string, unknown>;
   const { scopeLabel, ...tracker } = isObject(raw.tracker) ? raw.tracker : { kind: "github" as const };
   // The scope label told this repository's tickets from its team's others. A
   // project reads them all, and the repository labels tell them apart.
@@ -289,16 +308,17 @@ export async function planAdd(root: string, path: string, options: AddOptions, w
   if (listed?.key === base.project.home) return refused(`${path} is the project's home repository already`);
 
   let project = base.project;
-  let config: ProjectConfig;
+  // Null: not set up yet. It joins all the same, and its tickets wait for its setup.
+  let config: ProjectConfig | null;
+  try {
+    config = configOf(main);
+  } catch (error) {
+    return refused(message(error));
+  }
   if (listed === undefined) {
     const membership = membershipOf(main, env);
     if (membership.kind === "unreadable") return refused(membership.reason);
     if (membership.kind === "member") return refused(`${main} belongs to project '${membership.project.name}' (${membership.project.id}): remove it there first`);
-    try {
-      config = loadProjectConfig(main);
-    } catch (error) {
-      return refused(message(error));
-    }
     const home = homeOf(project);
     const alone = project.repos.length === 1;
     const joined = joinedBlocks(home);
@@ -308,20 +328,18 @@ export async function planAdd(root: string, path: string, options: AddOptions, w
     const homeLabel = !alone ? home.label : (options.homeLabel ?? (home.label === defaultRepoLabel(home.key) ? (joined.scopeLabel ?? defaultRepoLabel(homeKey)) : home.label));
     const tracker = project.tracker ?? joined.tracker;
     // A label that already told its tickets from the team's others can go on doing it, with none of them edited.
-    const scope = isObject(tracker) && trackerOf(tracker) === trackerOf(config.tracker) && "scopeLabel" in config.tracker ? config.tracker.scopeLabel : null;
+    const scope = isObject(tracker) && config !== null && trackerOf(tracker) === trackerOf(config.tracker) && "scopeLabel" in config.tracker ? config.tracker.scopeLabel : null;
     const key = options.key ?? keyOf(main);
     project = {
       ...project,
       home: homeKey,
       repos: [
         ...project.repos.map((repo) => (repo === home ? { ...repo, key: homeKey, label: homeLabel } : repo)),
-        { key, path: main, slug: config.repo, label: options.label ?? scope ?? defaultRepoLabel(key) },
+        { key, path: main, slug: config?.repo ?? slugOfClone(main), label: options.label ?? scope ?? defaultRepoLabel(key) },
       ],
       tracker,
       loops: project.loops ?? joined.loops,
     };
-  } else {
-    config = loadProjectConfig(main);
   }
   const added = project.repos.find((repo) => cloneOf(repo.path) === clone)!;
 
@@ -343,7 +361,7 @@ export async function planAdd(root: string, path: string, options: AddOptions, w
   if (address !== null) refusals.push(address);
   if (!hasMarker(clone, markerFor(project, added))) {
     const own = currentProjectId(added.path, { ...env, RALPH_PROJECT_ID: undefined });
-    refusals.push(...(await inFlight(added, [...new Set([...config.loops, ...rosterOf(project)])], () => world.tracker(config, own), null, world)));
+    refusals.push(...(await inFlight(added, [...new Set([...(config?.loops ?? []), ...rosterOf(project)])], () => (config === null ? trackerFor(project, world) : world.tracker(config, own)), null, world)));
     for (const repo of base.project.repos) {
       if (cloneOf(repo.path) === clone || cloneOf(repo.path) === null) continue;
       for (const supervisor of supervisorsOf(repo.path, world)) {
@@ -355,11 +373,15 @@ export async function planAdd(root: string, path: string, options: AddOptions, w
 
   const notes: string[] = [];
   // Only when the file is about to say "several" for the first time: until then a ticket without a label is home's.
-  if (base.project.repos.length === 1) steps.unshift(...(await labelling(project, world, notes)));
+  if (base.project.repos.length === 1) steps.unshift(...(await labelling(project, base.project.tracker, world, notes)));
   else if (listed === undefined) steps.unshift(labelStep(project, [added.label], world));
   const row = registryRow(added.path, env);
   if (row !== null) {
     steps.push({ does: `take '${row}' off the dashboard's list of projects (its files on this host stay)`, run: () => dropRegistryRow(added.path, env) });
+  }
+  if (config === null) {
+    notes.push(`${added.slug} is not set up yet: tickets labelled ${added.label} wait until its setup pull request is merged`);
+    return { refusals, steps, notes, project };
   }
   const ownTracker = trackerOf(config.tracker);
   if (ownTracker !== trackerOf(project.tracker)) notes.push(`tickets of ${added.slug} in ${ownTracker} are not moved: the project's tickets are in ${trackerOf(project.tracker)}`);
@@ -381,7 +403,7 @@ const rosterOf = (project: ProjectFile): string[] =>
 
 /** The project's tracker as its loops will read it, before the file says so. */
 const trackerFor = (project: ProjectFile, world: StoreWorld): Tracker =>
-  world.tracker({ ...loadProjectConfig(homeOf(project).path), tracker: resolveTracker(project.tracker) }, project.id);
+  world.tracker({ ...homeConfig(homeOf(project)), tracker: resolveTracker(project.tracker) }, project.id);
 
 const labelStep = (project: ProjectFile, labels: string[], world: StoreWorld): Step => ({
   does: `create the label${labels.length === 1 ? "" : "s"} ${labels.join(" and ")} where missing`,
@@ -392,11 +414,12 @@ const labelStep = (project: ProjectFile, labels: string[], world: StoreWorld): S
 });
 
 /** Every open ticket of a project of one repository is that repository's: say so on each, while it is still true. */
-async function labelling(project: ProjectFile, world: StoreWorld, notes: string[]): Promise<Step[]> {
+async function labelling(project: ProjectFile, today: unknown, world: StoreWorld, notes: string[]): Promise<Step[]> {
   const labels = project.repos.map((repo) => repo.label);
   const home = homeOf(project);
   // Read as home reads them today: with its scope label, so the team's other tickets are not touched.
-  const { issues, cut } = await world.tracker(loadProjectConfig(home.path), project.id).openIssues();
+  const config = homeConfig(home);
+  const { issues, cut } = await world.tracker(today === undefined ? config : { ...config, tracker: resolveTracker(today) }, project.id).openIssues();
   const plain = issues.filter((issue) => !issue.labels.some((name) => labels.some((label) => same(name, label)))).map((issue) => issue.number);
   if (cut) notes.push(`only the newest ${issues.length} open tickets were read: label the older ones ${home.label} yourself, or no loop takes them`);
   const steps = [labelStep(project, labels, world)];
@@ -459,9 +482,35 @@ export async function planRemove(root: string, key: string, world: StoreWorld): 
   if (present && existsSync(markerPath(repo))) steps.push({ does: `unmark ${repo.path}`, run: () => rmSync(markerPath(repo), { force: true }) });
   steps.push(...written(after, base, env));
   if (present) {
-    notes.push(`${repo.path} is a project of its own again, on ${trackerOf(loadProjectConfig(repo.path).tracker)} as its .ralph/config.json says: add it to the dashboard to run loops there`);
+    const text = repoConfigText(repo.path);
+    const own = text === null ? "" : `, on ${trackerOf((JSON.parse(text) as Record<string, unknown>).tracker)} as its .ralph/config.json says`;
+    notes.push(`${repo.path} is a project of its own again${own}: add it to the dashboard to run loops there`);
   }
   return { refusals, steps, notes, project: after };
+}
+
+/**
+ * Send an open ticket to the repository `key`: its label on, any other
+ * repository's off. The new one goes on first, so a ticket is never without one
+ * halfway, only with two, which nobody claims either.
+ */
+export async function planRoute(root: string, number: number, key: string, world: StoreWorld): Promise<Plan> {
+  const { project } = baseOf(root, world.env);
+  if (project.repos.length < 2) return refused("this project is one repository: its tickets need no repository label");
+  const repo = project.repos.find((entry) => entry.key === key);
+  if (repo === undefined) return refused(`project '${project.name}' has no repository '${key}' (it has ${project.repos.map((entry) => entry.key).join(", ")})`);
+  const tracker = trackerFor(project, world);
+  const live = await tracker.live(number);
+  if (live.state !== "open") return refused(`ticket ${tracker.ref(number)} is closed`);
+  const claim = live.labels.find((name) => /-wip$/i.test(name));
+  if (claim !== undefined) return refused(`ticket ${tracker.ref(number)} is claimed (${claim}), and a claim says where a ticket is built: release it first`);
+  const wrong = live.labels.filter((name) => !same(name, repo.label) && (/^repo:/i.test(name.trim()) || project.repos.some((entry) => same(name, entry.label))));
+  const steps: Step[] = [];
+  if (!live.labels.some((name) => same(name, repo.label))) {
+    steps.push(labelStep(project, [repo.label], world), { does: `label ${tracker.ref(number)} ${repo.label}`, run: () => tracker.addLabels(number, [repo.label]) });
+  }
+  if (wrong.length > 0) steps.push({ does: `take ${wrong.join(" and ")} off ${tracker.ref(number)}`, run: () => tracker.removeLabels(number, wrong) });
+  return { refusals: [], steps, notes: [], project };
 }
 
 /** Do what a plan says, in its order. A failure leaves the rest undone, and planning again finds it. */

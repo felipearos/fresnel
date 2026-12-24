@@ -60,7 +60,8 @@ folder by what it does; tests sit beside their sources.
   the project id is read through it; `sharedStateDir`, where its repositories
   keep the state they share, #917), `project-store.ts` (every write to them, as
   a plan of refusals and steps that can be run again after an interruption,
-  #923) and `projects.ts`, the CLI (`create`, `add`, `remove`, `cap`, `show`).
+  #923), `repo-config.ts` (a repository's committed config, or that it is not set up
+  yet, #926) and `projects.ts`, the CLI (`create`, `add`, `remove`, `route`, `cap`, `show`).
   `two-repos-end-to-end.test.ts` runs a real `ralph.sh` in each of two
   repositories. A checkout with no marker is a project of its own and reads neither file.
 - `loop/` — the supervisor's TypeScript half: `paths.ts` (where `RALPH_HOME`

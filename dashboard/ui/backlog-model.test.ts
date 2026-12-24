@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import type {
-  ClaimView,
-  FrontierRead,
-  FrontierTreeGroup,
-  FrontierTreeNode,
-  FrontierView,
-  ParkReason,
-  StuckReason,
+import {
+  REPO_NOT_SET_UP,
+  type ClaimView,
+  type FrontierRead,
+  type FrontierTreeGroup,
+  type FrontierTreeNode,
+  type FrontierView,
+  type ParkReason,
+  type StuckReason,
 } from "../contracts";
 import {
   type BacklogLoop,
@@ -572,6 +573,9 @@ describe("a project of several repositories (#925)", () => {
       "api could not be read, so what is ready or in flight there is missing. Retrying every minute.",
       "web is stale since 13:40: GitHub is rate-limiting the read, retrying every minute.",
     ]);
+    // One that is not set up is no fault, and no retry will mend it (#926).
+    const waits = repositoryNotes(read({ repos: [api!, { ...web!, problem: REPO_NOT_SET_UP }] }), String);
+    expect(waits.map((note) => note.text)).toEqual(["web is not set up yet, so its tickets wait. Set it up in Settings, General."]);
     // With nothing read at all the page says so itself, with every reason.
     expect(repositoryNotes(read({ view: null }), String)).toEqual([]);
   });
