@@ -38,7 +38,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
 import type {
@@ -92,6 +92,7 @@ import type { CommandError } from "./command-model";
 import { latestRank, latestStep, stepLabel, trailEntries } from "./intake-trail";
 import { TrailEntryItem } from "./trail-entry";
 import { IntakeThemeSelector } from "./intake-theme";
+import { TabStrip } from "./tab-strip";
 import { intakeSignal } from "./intake-signal-model";
 import { IntakeSignalIcon } from "./intake-signal";
 import { SessionEndedStrip } from "./remote";
@@ -516,14 +517,14 @@ function Tickets({ view }: { view: IntakeView | null }) {
         </Button>
       </div>
       <Tabs value={tab} onValueChange={(value) => setTab(value as IntakeTab)} className="min-h-0 flex-1 overflow-hidden">
-        <TabsList className="shrink-0">
+        <TabStrip variant="default" chosen={tab}>
           {TICKET_TABS.map((entry) => (
             <TabsTrigger key={entry.id} value={entry.id}>
               {entry.title}{" "}
               {view === null ? <Skeleton className="inline-block h-3 w-5 align-middle" /> : `(${ticketsOf(entry.id, filtered).length})`}
             </TabsTrigger>
           ))}
-        </TabsList>
+        </TabStrip>
         {TICKET_TABS.map((entry) => (
           <TabsContent key={entry.id} value={entry.id} className="flex min-h-0 flex-col gap-2 overflow-hidden">
             {entry.id === "recientes" && view !== null && view.canvasRowCap !== null && (
@@ -655,18 +656,19 @@ const PRECISION_CORRECTION_COLUMNS: ColumnDef<IntakePrecisionCorrection>[] = [
 
 /** How often confirmers correct the clerk: the share of fields and tickets left as proposed, and each correction. */
 function PrecisionTables({ view }: { view: IntakePrecisionView }) {
+  const [tab, setTab] = useState("field");
   return (
-    <Tabs defaultValue="field" className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+    <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
       <p className="text-xs text-muted-foreground">
         {view.confirmed === 0
           ? "Todavía no hay tickets confirmados con una propuesta del agente para comparar."
           : `${view.exact} de ${view.confirmed} tickets confirmados quedaron tal como los propuso el agente (${percent(view.precision)}). Cada cambio de una persona al confirmar cuenta como una corrección.`}
       </p>
-      <TabsList className="max-w-full shrink-0 overflow-x-auto">
+      <TabStrip variant="default" chosen={tab}>
         <TabsTrigger value="field">Por campo</TabsTrigger>
         <TabsTrigger value="week">Por semana</TabsTrigger>
         <TabsTrigger value="corrections">Correcciones ({view.corrections.length})</TabsTrigger>
-      </TabsList>
+      </TabStrip>
       <TabsContent value="field" className="flex min-h-0 overflow-hidden">
         <DataTable columns={PRECISION_FIELD_COLUMNS} data={view.byField} empty="Sin tickets confirmados." />
       </TabsContent>
@@ -682,10 +684,11 @@ function PrecisionTables({ view }: { view: IntakePrecisionView }) {
 
 /** `view` is null while the metrics are read: the tabs and headings draw, placeholder rows hold each table. */
 function MetricsTables({ view }: { view: IntakeMetricsView | null }) {
+  const [tab, setTab] = useState("reporter");
   if (view === null) {
     return (
-      <Tabs defaultValue="reporter" className="min-h-0 flex-1 overflow-hidden">
-        <MetricsTabList />
+      <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1 overflow-hidden">
+        <MetricsTabList chosen={tab} />
         <TabsContent value="reporter" className="flex min-h-0 overflow-hidden">
           <DataTable columns={reportColumns("Reportero", reporterLabel)} data={[]} empty="" loading />
         </TabsContent>
@@ -713,8 +716,8 @@ function MetricsTables({ view }: { view: IntakeMetricsView | null }) {
     );
   }
   return (
-    <Tabs defaultValue="reporter" className="min-h-0 flex-1 overflow-hidden">
-      <MetricsTabList />
+    <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1 overflow-hidden">
+      <MetricsTabList chosen={tab} />
       <TabsContent value="reporter" className="flex min-h-0 overflow-hidden">
         <DataTable columns={reportColumns("Reportero", reporterLabel)} data={view.byReporter} empty="Sin reportes registrados." />
       </TabsContent>
@@ -739,15 +742,15 @@ function MetricsTables({ view }: { view: IntakeMetricsView | null }) {
 }
 
 /** The metrics' tabs, the same before and after the read. */
-function MetricsTabList() {
+function MetricsTabList({ chosen }: { chosen: string }) {
   return (
-    <TabsList className="max-w-full shrink-0 overflow-x-auto">
+    <TabStrip variant="default" chosen={chosen}>
       <TabsTrigger value="reporter">Por reportero</TabsTrigger>
       <TabsTrigger value="app">Por app</TabsTrigger>
       <TabsTrigger value="week">Por semana</TabsTrigger>
       <TabsTrigger value="participation">Participación</TabsTrigger>
       <TabsTrigger value="precision">Precisión</TabsTrigger>
-    </TabsList>
+    </TabStrip>
   );
 }
 
