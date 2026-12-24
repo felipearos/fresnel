@@ -1,36 +1,22 @@
 import * as React from "react"
 
 const MOBILE_BREAKPOINT = 768
+const PHONE = `(max-width: ${MOBILE_BREAKPOINT - 1}px)`
 
-/** The same answer before the hook has it: its first render, and what runs outside one. */
+/** The same answer outside a render, such as in an effect. */
 export const isMobileNow = (): boolean => window.innerWidth < MOBILE_BREAKPOINT
 
-export function useIsMobile() {
-  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined)
-
-  React.useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
-    const onChange = () => {
-      setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    }
-    mql.addEventListener("change", onChange)
-    setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    return () => mql.removeEventListener("change", onChange)
-  }, [])
-
-  return !!isMobile
+function onPhoneChange(changed: () => void) {
+  const mql = window.matchMedia(PHONE)
+  mql.addEventListener("change", changed)
+  return () => mql.removeEventListener("change", changed)
 }
 
 /**
- * `useIsMobile`, right from the first frame, where that one always says no.
- * For a page whose phone view is another one altogether: the wide one would be
- * drawn first, with its own read and another height under a restored scroll.
+ * Right from the first render in the browser: an answer that came an effect
+ * later would mount the desktop page on a phone for a moment, and start what
+ * that page reads.
  */
-export function usePhone(): boolean {
-  const mobile = useIsMobile()
-  const [first] = React.useState(() => window.innerWidth < MOBILE_BREAKPOINT)
-  const [answered, setAnswered] = React.useState(false)
-  // Runs with the hook's own effect, so its answer is in the same render.
-  React.useEffect(() => setAnswered(true), [])
-  return answered ? mobile : first
+export function useIsMobile() {
+  return React.useSyncExternalStore(onPhoneChange, () => window.matchMedia(PHONE).matches, () => false)
 }

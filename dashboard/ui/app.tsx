@@ -37,8 +37,11 @@ import type {
   DashboardOverview,
   IssueHistoryView,
   IssueState,
+  OverviewLoop,
+  OverviewPresenceView,
   PresenceView,
   ProjectSetupView,
+  ProjectUsageReport,
   PullCap,
   ProjectView,
 } from "../contracts";
@@ -98,7 +101,10 @@ import { AgentsMenu } from "./agents-menu";
 import { capHeld, capParts } from "./cap-model";
 import { missingCheckouts, supervisorLines } from "./crew-model";
 import { IssueLink, LabelText, RepoChip } from "./label";
-import { PluginDoctor } from "./doctor";
+import { PluginDoctor, type PluginDoctorState, usePluginDoctor } from "./doctor";
+import { plural } from "./doctor-model";
+import { LoopFolds, LoopFoldsLoading, NOTIFICATIONS_LINE, RAW_LOG_LINE, READING_LINE } from "./loop-folds";
+import { activitySummary, controlSummary, issuesSummary, type LoopFoldId, pluginsSummary, repositoriesSummary } from "./loop-folds-model";
 import { AuditHistory, NotificationsOverview, NotificationsPanel, RunHistory } from "./feed";
 import { LiveOutput } from "./output";
 import { ChatSheet, TalkButton, useTalk } from "./chat";
@@ -1291,15 +1297,59 @@ function LoopStats({
 /** The tiles `LoopStats` draws, named before the loop's row is read. */
 const LOOP_STAT_LABELS = ["Iteration", "This ticket", "Last 7 days", "Context"] as const;
 
+/** The Cost section's body until the usage is read. */
+const COST_LOADING = <SkeletonCard title="Usage" rows={3} />;
+
+/** Each section's body before the loop's row is read, under the titles it will have. */
+const LOOP_BODIES_LOADING: Record<LoopFoldId, React.ReactNode> = {
+  activity: (
+    <>
+      <Section title="Agents">
+        <SkeletonRows count={2} />
+      </Section>
+      <Section title="Recent activity">
+        <SkeletonLines count={4} />
+      </Section>
+    </>
+  ),
+  issues: (
+    <Section title="Issues">
+      <SkeletonRows count={3} />
+    </Section>
+  ),
+  repositories: <SkeletonCard title="Repositories" rows={2} />,
+  plugins: <SkeletonCard rows={2} />,
+  notifications: <SkeletonCard title="Notifications" rows={3} />,
+  "raw-log": <SkeletonCard title="Raw log" rows={2} />,
+  cost: COST_LOADING,
+  runs: <SkeletonCard title="Runs" rows={3} />,
+  control: (
+    <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+      <SkeletonCard title="Control record" rows={2} />
+      <SkeletonCard title="History" rows={2} />
+    </div>
+  ),
+  run: (
+    <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+      {["Progress", "Tokens", "Identity", "Live presence", "Claims", "Journal"].map((title) => (
+        <Section key={title} title={title}>
+          <SkeletonLines count={3} />
+        </Section>
+      ))}
+    </div>
+  ),
+};
+
 /**
  * The loop page before its row of the roster answers. The name is in the
  * address, so the header says it at once, with the face it always wears; the
  * stat tiles, the Issues card and every Details row draw by their titles, and
  * only what the read fills waits. The rows open and close as the real ones
  * do and remember it under the same keys, so a row left open shows its cards'
- * titles over placeholder bodies, and stays open when the row lands.
+ * titles over placeholder bodies, and stays open when the row lands. On a
+ * phone the sections are the rows they will be there (#1008).
  */
-function LoopDetailLoading({ name }: { name: string }) {
+function LoopDetailLoading({ project, name, phone }: { project: string; name: string; phone: boolean }) {
   return (
     <>
       <header className="flex min-w-0 max-w-full items-center gap-4">
@@ -1316,54 +1366,51 @@ function LoopDetailLoading({ name }: { name: string }) {
         </div>
       </header>
 
-      <Loading className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {LOOP_STAT_LABELS.map((label) => (
-          <Card key={label} data-item-card className="gap-1 px-4 py-3">
-            <span className="text-xs text-muted-foreground">{label}</span>
-            <Skeleton className="h-7 w-16" />
+      {phone ? (
+        <>
+          <Card className="gap-4 py-5">
+            <CardContent className="px-5">
+              <SkeletonLines count={3} />
+            </CardContent>
           </Card>
-        ))}
-      </Loading>
-
-      <Section title="Issues">
-        <SkeletonRows count={3} />
-      </Section>
-
-      <div className="space-y-2 pt-2">
-        <h2 className="text-sm font-medium text-muted-foreground">Details</h2>
-        <DetailRow id="activity" title="Activity" meta={<DetailMetaLoading />}>
-          <Section title="Agents">
-            <SkeletonRows count={2} />
-          </Section>
-          <Section title="Recent activity">
-            <SkeletonLines count={4} />
-          </Section>
-        </DetailRow>
-        <DetailRow id="raw-log" title="Raw log" meta="the iteration log, streamed while open">
-          <SkeletonCard title="Raw log" rows={2} />
-        </DetailRow>
-        <DetailRow id="notifications" title="Notifications" meta="alerts this loop raised">
-          <SkeletonCard title="Notifications" rows={3} />
-        </DetailRow>
-        <DetailRow id="control" title="Control history" meta="commands, stops and repairs">
-          <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-            <SkeletonCard title="Control record" rows={2} />
-            <SkeletonCard title="History" rows={2} />
-          </div>
-        </DetailRow>
-        <DetailRow id="runs" title="Runs" meta="every start, with its harness version">
-          <SkeletonCard title="Runs" rows={3} />
-        </DetailRow>
-        <DetailRow id="run" title="Run" meta={<DetailMetaLoading />}>
-          <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-            {["Progress", "Tokens", "Identity", "Live presence", "Claims", "Journal"].map((title) => (
-              <Section key={title} title={title}>
-                <SkeletonLines count={3} />
-              </Section>
+          <LoopFoldsLoading project={project} loop={name} bodies={LOOP_BODIES_LOADING} />
+        </>
+      ) : (
+        <>
+          <Loading className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            {LOOP_STAT_LABELS.map((label) => (
+              <Card key={label} data-item-card className="gap-1 px-4 py-3">
+                <span className="text-xs text-muted-foreground">{label}</span>
+                <Skeleton className="h-7 w-16" />
+              </Card>
             ))}
+          </Loading>
+
+          {LOOP_BODIES_LOADING.issues}
+
+          <div className="space-y-2 pt-2">
+            <h2 className="text-sm font-medium text-muted-foreground">Details</h2>
+            <DetailRow id="activity" title="Activity" meta={<DetailMetaLoading />}>
+              {LOOP_BODIES_LOADING.activity}
+            </DetailRow>
+            <DetailRow id="raw-log" title="Raw log" meta={RAW_LOG_LINE}>
+              {LOOP_BODIES_LOADING["raw-log"]}
+            </DetailRow>
+            <DetailRow id="notifications" title="Notifications" meta={NOTIFICATIONS_LINE}>
+              {LOOP_BODIES_LOADING.notifications}
+            </DetailRow>
+            <DetailRow id="control" title="Control history" meta="commands, stops and repairs">
+              {LOOP_BODIES_LOADING.control}
+            </DetailRow>
+            <DetailRow id="runs" title="Runs" meta="every start, with its harness version">
+              {LOOP_BODIES_LOADING.runs}
+            </DetailRow>
+            <DetailRow id="run" title="Run" meta={<DetailMetaLoading />}>
+              {LOOP_BODIES_LOADING.run}
+            </DetailRow>
           </div>
-        </DetailRow>
-      </div>
+        </>
+      )}
     </>
   );
 }
@@ -1375,6 +1422,470 @@ function LoopDetailLoading({ name }: { name: string }) {
  */
 function DetailMetaLoading() {
   return <span data-slot="skeleton" className="inline-block h-3 w-32 animate-pulse rounded-md bg-muted align-middle" />;
+}
+
+/** The issues the loop has worked on, the active one first. */
+function LoopIssues({ entry, presence, nowMs }: { entry: OverviewLoop; presence: OverviewPresenceView; nowMs: number }) {
+  const panels = ROLE_PANELS[entry.role];
+  return (
+    <Section title="Issues">
+      {presence.issues.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No issue history yet.</p>
+      ) : (
+        <div className="-mx-5 overflow-x-auto border-t max-md:-mx-4">
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="pl-5 max-md:pl-4">Issue</TableHead>
+                <TableHead>State</TableHead>
+                {panels.pr && <TableHead>PR</TableHead>}
+                <TableHead className="w-full">Title</TableHead>
+                <TableHead className="pr-5 max-md:pr-4 text-right">When</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody data-thumb-links>
+              {presence.issues.map((issue) => (
+                <TableRow key={issue.issue} className={cn(issue.state === "active" && "bg-muted/20")}>
+                  <TableCell className="pl-5 max-md:pl-4 font-mono text-xs">
+                    <IssueLink repoUrl={entry.repoUrl} issue={issue.issue} />
+                  </TableCell>
+                  <TableCell>
+                    <IssueBadge issue={issue} />
+                  </TableCell>
+                  {panels.pr && (
+                    <TableCell className="font-mono text-xs whitespace-nowrap">
+                      {issue.pr !== null ? (
+                        <>
+                          {entry.repoUrl === null ? (
+                            <>#{issue.pr}</>
+                          ) : (
+                            <PanelLink href={`${entry.repoUrl}/pull/${issue.pr}`} tab={{ kind: "pull", number: issue.pr }} className="underline-offset-4 hover:underline">
+                              #{issue.pr}
+                            </PanelLink>
+                          )}
+                          {issue.draft && <span className="ml-1.5 text-muted-foreground">draft</span>}
+                        </>
+                      ) : (
+                        <Absent />
+                      )}
+                    </TableCell>
+                  )}
+                  <TableCell className="max-w-0 truncate max-md:max-w-none max-md:min-w-52 max-md:whitespace-normal" title={issue.title ?? undefined}>
+                    {issue.state === "active" ? (
+                      <span className="text-muted-foreground">
+                        {issue.title ??
+                          (panels.phases ? (
+                            `phase ${presence.phase.index}: ${presence.phase.label}`
+                          ) : (
+                            <Absent>active</Absent>
+                          ))}
+                      </span>
+                    ) : (
+                      <>
+                        {issue.title ?? <Absent>recorded outcome</Absent>}
+                        {issue.detail && (
+                          <span className="ml-2 font-mono text-xs text-muted-foreground">{issue.detail}</span>
+                        )}
+                      </>
+                    )}
+                  </TableCell>
+                  <TableCell className="pr-5 max-md:pr-4 text-right text-xs whitespace-nowrap text-muted-foreground">
+                    <When iso={issue.at} nowMs={nowMs} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+/** The loop's stages and its feed. */
+function LoopActivity({ entry, presence, panel, nowMs }: { entry: OverviewLoop; presence: OverviewPresenceView; panel: Read<DashboardLoop>; nowMs: number }) {
+  return (
+    <>
+      <Section title="Agents">
+        {entry.actors.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No stage activity yet.</p>
+        ) : (
+          <ul className="divide-y">
+            {entry.actors.map((item) => (
+              <li key={item.stage + (item.invocation ?? "")} className="space-y-1 py-3 first:pt-0 last:pb-0">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                  <span className="font-mono text-xs text-status-info">{item.stage}</span>
+                  <span className={cn("inline-flex items-center gap-1.5 capitalize", TONE_TEXT[toneOf(item.state)])}>
+                    <Dot tone={toneOf(item.state)} pulse={item.state === "running"} />
+                    {item.state === "unknown" ? "untracked" : item.state}
+                  </span>
+                  {(item.runner || item.model) && (
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {[item.runner, item.model].filter(Boolean).join(" · ")}
+                    </span>
+                  )}
+                  {(item.activityAt ?? item.startedAt) && (
+                    <span className="ml-auto text-xs text-muted-foreground">
+                      <When iso={(item.activityAt ?? item.startedAt)!} nowMs={nowMs} />
+                    </span>
+                  )}
+                </div>
+                <p className="line-clamp-2 text-sm break-words text-muted-foreground">
+                  <LabelText text={item.lastAction ?? "waiting for activity"} />
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+      <Section title="Recent activity">
+        <ActivityFeed
+          recent={recentRows(panel, presence)}
+          total={recentTotal(panel, presence)}
+          live={presence.status === "running" && presence.supervisor === "alive"}
+        />
+      </Section>
+    </>
+  );
+}
+
+function LoopRepositories({ entry, onChanged }: { entry: OverviewLoop; onChanged: () => void }) {
+  return (
+    <Section title="Repositories">
+      <AgentRepositories entry={entry} onChanged={onChanged} />
+    </Section>
+  );
+}
+
+/** Everything the record says of the run, down to the record itself. */
+function LoopRun({ entry, nowMs, onDone }: { entry: OverviewLoop; nowMs: number; onDone: () => void }) {
+  return (
+    <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+      <Section title="Progress">
+        <div className="space-y-5">
+          <div>
+            <div className="mb-1.5">
+              <Label>Iteration</Label>
+            </div>
+            <Iteration entry={entry.iteration} />
+          </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+            <Fact label="Stage">
+              <StageText stage={entry.stage} phase={entry.phase} resumedAt={entry.resumedAt} />
+            </Fact>
+            <Fact label="Heartbeat">
+              {entry.heartbeat ? <When iso={entry.heartbeat} nowMs={nowMs} /> : <Absent />}
+            </Fact>
+            <Fact label="Last event" mono>
+              {entry.lastEvent ? entry.lastEvent.name : <Absent />}
+            </Fact>
+            <Fact label="Event at">
+              {entry.lastEvent ? <When iso={entry.lastEvent.at} nowMs={nowMs} /> : <Absent />}
+            </Fact>
+            <Fact label="Runner failure">
+              {entry.runnerFailure.state === "failed" ? (
+                entry.runnerFailure.current ? (
+                  <span className={TONE_TEXT.bad}>{entry.runnerFailure.reason?.kind ?? "failed"}</span>
+                ) : (
+                  <span className="text-muted-foreground">
+                    {entry.runnerFailure.reason?.kind ?? "failed"}, recovered
+                  </span>
+                )
+              ) : entry.runnerFailure.state === "none" ? (
+                "none recorded"
+              ) : (
+                <Absent>unknown</Absent>
+              )}
+            </Fact>
+          </div>
+          {entry.lastEvent?.detail && (
+            <p className="rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs break-words text-muted-foreground">
+              {entry.lastEvent.detail}
+            </p>
+          )}
+        </div>
+      </Section>
+      <Section title="Tokens">
+        <TokenUsage usage={entry.usage} />
+      </Section>
+      <Section title="Identity">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+          <Fact label="Run" mono wrap>
+            {entry.run ?? <Absent />}
+          </Fact>
+          <Fact label="Issue" mono>
+            {entry.issue !== null ? `#${entry.issue}` : <Absent />}
+          </Fact>
+          <Fact label="Branch" mono wrap>
+            {entry.branch ?? <Absent />}
+          </Fact>
+          <Fact label="Supervisor">
+            <Toned word={entry.supervisor} />
+          </Fact>
+          <Fact label="Worktree status">
+            <Toned word={entry.worktreeStatus} />
+          </Fact>
+          <Fact label="State record">
+            {entry.stateProblem ? <Toned word={entry.stateProblem} /> : <Toned word="live" />}
+          </Fact>
+          <div className="col-span-2">
+            <Fact label="Worktree path" mono wrap>
+              {entry.worktree ?? <Absent />}
+            </Fact>
+          </div>
+        </div>
+      </Section>
+      <Section title="Live presence">
+        {entry.presence ? (
+          <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+            <Fact label="Status">
+              <Toned word={entry.presence.status} />
+            </Fact>
+            <Fact label="Supervisor">
+              <Toned word={entry.presence.supervisor} />
+            </Fact>
+            <Fact label="Run" mono wrap>
+              {entry.presence.run ?? <Absent />}
+            </Fact>
+            <Fact label="Iteration">
+              {entry.presence.iteration ? (
+                <span className="tabular-nums">
+                  {entry.presence.iteration.index}
+                  {entry.presence.iteration.max !== null && (
+                    <span className="text-muted-foreground"> / {entry.presence.iteration.max}</span>
+                  )}
+                </span>
+              ) : (
+                <Absent />
+              )}
+            </Fact>
+            <Fact label="Issue" mono>
+              {entry.presence.issue !== null ? `#${entry.presence.issue}` : <Absent />}
+            </Fact>
+            <Fact label="Observed">
+              <When iso={entry.presence.observedAt} nowMs={nowMs} />
+            </Fact>
+            <div className="col-span-2">
+              <Fact label="Branch" mono wrap>
+                {entry.presence.branch ?? <Absent />}
+              </Fact>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            The observer returned nothing for this worktree, so only the durable record is shown.
+          </p>
+        )}
+      </Section>
+      <Section title="Claims">
+        <ClaimsList claims={entry.claims} repoUrl={entry.repoUrl} />
+      </Section>
+      <Section title="Journal">
+        <JournalList journal={entry.journal} repoUrl={entry.repoUrl} />
+      </Section>
+      {entry.worktree !== null && (
+        <Section title="Worktree" className="md:col-span-2">
+          <WorktreeActions entry={entry} onDone={onDone} />
+        </Section>
+      )}
+      <RawRecord value={entry} className="md:col-span-2" />
+    </div>
+  );
+}
+
+/**
+ * The page of a present loop from its plugins down. Each section's body is
+ * made once and drawn in one of two forms: cards and Details rows, or on a
+ * phone (#1008) what it is doing now, a strip of counters and closed rows. An
+ * element that is not placed mounts nothing, so making them all costs nothing.
+ */
+function LoopSections({
+  project,
+  entry,
+  phone,
+  panel,
+  controlStatus,
+  usage,
+  doctor,
+  nowMs,
+  refresh,
+  navigate,
+}: {
+  project: string;
+  entry: OverviewLoop;
+  phone: boolean;
+  panel: Read<DashboardLoop>;
+  controlStatus: ControlView | null;
+  usage: Read<ProjectUsageReport>;
+  doctor: PluginDoctorState;
+  nowMs: number;
+  refresh: () => void;
+  navigate: (path: string) => void;
+}) {
+  // One read of the role's rules for the whole page, as `LoopCard` does.
+  const panels = ROLE_PANELS[entry.role];
+  const usageData = usage.state === "loading" ? null : usage.data;
+  const loopSpend = usageData?.loops.find((row) => row.loop === entry.loop) ?? null;
+  const loopTasks = usageData?.tasks.filter((task) => task.loop === entry.loop) ?? [];
+  const ticket = entry.issue === null ? null : (loopTasks.find((task) => task.issue === entry.issue) ?? null);
+  const lastCommand = controlStatus?.commands[0] ?? null;
+  const runFacts = [entry.run, entry.usage?.context.model].filter(Boolean);
+  const runsLine = entry.harness === undefined ? "every start, with its harness version" : `now on ${entry.harness.version}`;
+
+  const plugins = <PluginDoctor doctor={doctor} />;
+  const now = entry.presence && (
+    <Card className="gap-4 py-5">
+      <CardContent className="space-y-4 px-5">
+        <Reading presence={entry.presence} showPhase={panels.phases} />
+        {panels.phases && <WorkflowRail phase={entry.presence.phase} />}
+      </CardContent>
+    </Card>
+  );
+  const issues = entry.presence && <LoopIssues entry={entry} presence={entry.presence} nowMs={nowMs} />;
+  const timeline = !entry.presence && entry.timeline !== null && (
+    <Section title="Recent timeline">
+      {/* The run's timeline arrives newest first; the feed reads oldest first. */}
+      <ActivityFeed recent={[...entry.timeline].reverse()} live={false} />
+    </Section>
+  );
+  const activity = entry.presence && <LoopActivity entry={entry} presence={entry.presence} panel={panel} nowMs={nowMs} />;
+  const rawLog = <LiveOutput loop={entry.loop} />;
+  const notifications = (
+    <>
+      <NotificationsPanel loop={entry.loop} repoUrl={entry.repoUrl} />
+      <SeeAll to="/notifications" navigate={navigate}>
+        Every loop's notifications
+      </SeeAll>
+    </>
+  );
+  const controlHistory = (
+    <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+      <Section title="Control record">
+        <ControlRecord status={controlStatus} nowMs={nowMs} />
+      </Section>
+      <AuditHistory loop={entry.loop} />
+    </div>
+  );
+  const runs = <RunHistory loop={entry.loop} supervisor={entry.supervisor} />;
+  const run = <LoopRun entry={entry} nowMs={nowMs} onDone={refresh} />;
+  const cost = usageData && (
+    <>
+      <div data-thumb-links className="space-y-4">
+        <LoopUsage report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
+      </div>
+      <SeeAll to="/usage" navigate={navigate}>
+        Every loop's cost in Usage
+      </SeeAll>
+    </>
+  );
+
+  if (phone) {
+    const pluginsRow = pluginsSummary(doctor.read);
+    return (
+      <>
+        {now}
+        <LoopFolds
+          project={project}
+          loop={entry.loop}
+          facts={{
+            missing: missingCheckouts(entry).length,
+            pluginsToFix: pluginsRow?.toFix ?? 0,
+            contextPercent: entry.usage?.context?.percent ?? null,
+            last7d: loopSpend?.last7d ?? null,
+            ticketCost: ticket?.costUsd ?? null,
+            iteration: entry.iteration,
+          }}
+          rows={{
+            activity: entry.presence
+              ? { ...activitySummary(recentTotal(panel, entry.presence), entry.actors.length), body: activity }
+              : entry.timeline !== null
+                ? { ...activitySummary(entry.timeline.length, entry.actors.length), body: timeline }
+                : null,
+            issues: entry.presence && { ...issuesSummary(entry.presence.issues), body: issues },
+            repositories:
+              entry.supervisors === undefined ? null : { ...repositoriesSummary(entry), body: <LoopRepositories entry={entry} onChanged={refresh} /> },
+            plugins: pluginsRow && { ...pluginsRow, body: plugins },
+            notifications: { summary: NOTIFICATIONS_LINE, body: notifications },
+            "raw-log": { summary: RAW_LOG_LINE, body: rawLog },
+            // There from the start, so the rows under it do not move when the usage lands.
+            cost: cost
+              ? { summary: `${usd(loopSpend?.costUsd ?? 0)} in all logs, ${plural(loopTasks.length, "task")}`, body: cost }
+              : usage.state === "error"
+                ? {
+                    summary: "Could not be read",
+                    tone: "warn",
+                    body: <p className="px-3 text-sm break-words text-muted-foreground">The loop's cost could not be read: {usage.message}</p>,
+                  }
+                : { summary: READING_LINE, body: COST_LOADING },
+            runs: { summary: runsLine, body: runs },
+            control: { ...controlSummary(lastCommand, lastCommand === null ? "" : ageOf(lastCommand.at, nowMs)), body: controlHistory },
+            run: { summary: runFacts.join(", ") || "no run recorded", body: run },
+          }}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      {plugins}
+      {now}
+      <LoopStats entry={entry} spend={loopSpend} ticket={ticket} />
+      {issues}
+      {timeline}
+
+      {/* Everything below is for digging in, not for the glance: each row is
+          closed until the operator opens it, and a closed row mounts nothing
+          (the raw log's stream only opens while its row is open). */}
+      <div className="space-y-2 pt-2">
+        <h2 className="text-sm font-medium text-muted-foreground">Details</h2>
+
+        {entry.presence && (
+          <DetailRow id="activity" title="Activity" meta={`${recentTotal(panel, entry.presence)} steps · ${entry.actors.length} agents`}>
+            {activity}
+          </DetailRow>
+        )}
+
+        <DetailRow id="raw-log" title="Raw log" meta={RAW_LOG_LINE}>
+          {rawLog}
+        </DetailRow>
+
+        <DetailRow id="notifications" title="Notifications" meta={NOTIFICATIONS_LINE}>
+          {notifications}
+        </DetailRow>
+
+        <DetailRow
+          id="control"
+          title="Control history"
+          meta={
+            lastCommand ? (
+              <>
+                last: {lastCommand.command} {lastCommand.outcome} · <When iso={lastCommand.at} nowMs={nowMs} />
+              </>
+            ) : (
+              "commands, stops and repairs"
+            )
+          }
+        >
+          {controlHistory}
+        </DetailRow>
+
+        <DetailRow id="runs" title="Runs" meta={runsLine}>
+          {runs}
+        </DetailRow>
+
+        <DetailRow id="run" title="Run" meta={runFacts.join(" · ") || "no run recorded"} mono>
+          {run}
+        </DetailRow>
+
+        {cost && (
+          <DetailRow id="cost" title="Cost" meta={`${usd(loopSpend?.costUsd ?? 0)} in all logs · ${loopTasks.length} tasks`}>
+            {cost}
+          </DetailRow>
+        )}
+      </div>
+    </>
+  );
 }
 
 function LoopDetail({
@@ -1412,15 +1923,16 @@ function LoopDetail({
   const control = loopControl.read;
   const view = loopPageView(feed, panel, setup);
   const entry = view.kind === "data" ? view.data : null;
-  // One read of the role's rules for the whole page, as `LoopCard` does.
-  const panels = entry === null ? null : ROLE_PANELS[entry.role];
   const controlStatus = control.state === "loading" ? null : control.data;
   const nowMs = feed.state === "ready" ? feed.at.getTime() : Date.now();
   const usage = useUsage().read;
-  const usageData = usage.state === "loading" ? null : usage.data;
-  const loopSpend = usageData?.loops.find((row) => row.loop === name) ?? null;
-  const loopTasks = usageData?.tasks.filter((task) => task.loop === name) ?? [];
-  const lastCommand = controlStatus?.commands[0] ?? null;
+  const phone = useIsMobile();
+  // Held here, above both forms of the page, so a visit asks the doctor once.
+  const doctor = usePluginDoctor({
+    loop: name,
+    plugins: dashboard.state === "loading" ? null : (dashboard.data?.plugins ?? null),
+    wanted: entry?.present === true,
+  });
   useOldData(oldest([oldDataOf(feed), oldDataOf(panel)]));
 
   const back = (
@@ -1457,7 +1969,7 @@ function LoopDetail({
   return (
     <>
       {!entry ? (
-        <LoopDetailLoading name={name} />
+        <LoopDetailLoading project={project} name={name} phone={phone} />
       ) : (
         <>
           {/* The page below still draws the overview's capped rows (#67). */}
@@ -1488,11 +2000,8 @@ function LoopDetail({
               </AlertDescription>
             </Alert>
           )}
-          {entry.present && entry.supervisors !== undefined && (
-            <Section title="Repositories">
-              <AgentRepositories entry={entry} onChanged={refresh} />
-            </Section>
-          )}
+          {/* On a phone it is one of the rows below. */}
+          {!phone && entry.present && entry.supervisors !== undefined && <LoopRepositories entry={entry} onChanged={refresh} />}
           {entry.stateProblem && <StateProblem problem={entry.stateProblem} />}
           {entry.stopReason && <StopReason reason={entry.stopReason} />}
           {entry.retry && <RetryState retry={entry.retry} />}
@@ -1512,350 +2021,19 @@ function LoopDetail({
             </Alert>
           )}
 
-          {entry.present && <PluginDoctor loop={entry.loop} plugins={dashboard.state === "loading" ? null : (dashboard.data?.plugins ?? null)} />}
-
-          {entry.present && entry.presence && (
-            <Card className="gap-4 py-5">
-              <CardContent className="space-y-4 px-5">
-                <Reading presence={entry.presence} showPhase={panels!.phases} />
-                {panels!.phases && <WorkflowRail phase={entry.presence.phase} />}
-              </CardContent>
-            </Card>
-          )}
-
           {entry.present && (
-            <LoopStats
+            <LoopSections
+              project={project}
               entry={entry}
-              spend={loopSpend}
-              ticket={entry.issue === null ? null : (loopTasks.find((task) => task.issue === entry.issue) ?? null)}
+              phone={phone}
+              panel={panel}
+              controlStatus={controlStatus}
+              usage={usage}
+              doctor={doctor}
+              nowMs={nowMs}
+              refresh={refresh}
+              navigate={navigate}
             />
-          )}
-
-          {entry.present && entry.presence && (
-            <Section title="Issues">
-              {entry.presence.issues.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No issue history yet.</p>
-              ) : (
-                <div className="-mx-5 overflow-x-auto border-t max-md:-mx-4">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="hover:bg-transparent">
-                        <TableHead className="pl-5 max-md:pl-4">Issue</TableHead>
-                        <TableHead>State</TableHead>
-                        {panels!.pr && <TableHead>PR</TableHead>}
-                        <TableHead className="w-full">Title</TableHead>
-                        <TableHead className="pr-5 max-md:pr-4 text-right">When</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody data-thumb-links>
-                      {entry.presence.issues.map((issue) => (
-                        <TableRow key={issue.issue} className={cn(issue.state === "active" && "bg-muted/20")}>
-                          <TableCell className="pl-5 max-md:pl-4 font-mono text-xs">
-                            <IssueLink repoUrl={entry.repoUrl} issue={issue.issue} />
-                          </TableCell>
-                          <TableCell>
-                            <IssueBadge issue={issue} />
-                          </TableCell>
-                          {panels!.pr && (
-                            <TableCell className="font-mono text-xs whitespace-nowrap">
-                              {issue.pr !== null ? (
-                                <>
-                                  {entry.repoUrl === null ? (
-                                    <>#{issue.pr}</>
-                                  ) : (
-                                    <PanelLink href={`${entry.repoUrl}/pull/${issue.pr}`} tab={{ kind: "pull", number: issue.pr }} className="underline-offset-4 hover:underline">
-                                      #{issue.pr}
-                                    </PanelLink>
-                                  )}
-                                  {issue.draft && <span className="ml-1.5 text-muted-foreground">draft</span>}
-                                </>
-                              ) : (
-                                <Absent />
-                              )}
-                            </TableCell>
-                          )}
-                          <TableCell className="max-w-0 truncate max-md:max-w-none max-md:min-w-52 max-md:whitespace-normal" title={issue.title ?? undefined}>
-                            {issue.state === "active" ? (
-                              <span className="text-muted-foreground">
-                                {issue.title ??
-                                  (panels!.phases ? (
-                                    `phase ${entry.presence!.phase.index}: ${entry.presence!.phase.label}`
-                                  ) : (
-                                    <Absent>active</Absent>
-                                  ))}
-                              </span>
-                            ) : (
-                              <>
-                                {issue.title ?? <Absent>recorded outcome</Absent>}
-                                {issue.detail && (
-                                  <span className="ml-2 font-mono text-xs text-muted-foreground">{issue.detail}</span>
-                                )}
-                              </>
-                            )}
-                          </TableCell>
-                          <TableCell className="pr-5 max-md:pr-4 text-right text-xs whitespace-nowrap text-muted-foreground">
-                            <When iso={issue.at} nowMs={nowMs} />
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
-            </Section>
-          )}
-
-          {entry.present && !entry.presence && entry.timeline !== null && (
-            <Section title="Recent timeline">
-              {/* The run's timeline arrives newest first; the feed reads oldest first. */}
-              <ActivityFeed recent={[...entry.timeline].reverse()} live={false} />
-            </Section>
-          )}
-
-          {/* Everything below is for digging in, not for the glance: each row is
-              closed until the operator opens it, and a closed row mounts nothing
-              (the raw log's stream only opens while its row is open). */}
-          {entry.present && (
-            <div className="space-y-2 pt-2">
-              <h2 className="text-sm font-medium text-muted-foreground">Details</h2>
-
-              {entry.presence && (
-                <DetailRow
-                  id="activity"
-                  title="Activity"
-                  meta={`${recentTotal(panel, entry.presence)} steps · ${entry.actors.length} agents`}
-                >
-                  <Section title="Agents">
-                    {entry.actors.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">No stage activity yet.</p>
-                    ) : (
-                      <ul className="divide-y">
-                        {entry.actors.map((item) => (
-                          <li key={item.stage + (item.invocation ?? "")} className="space-y-1 py-3 first:pt-0 last:pb-0">
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                              <span className="font-mono text-xs text-status-info">{item.stage}</span>
-                              <span className={cn("inline-flex items-center gap-1.5 capitalize", TONE_TEXT[toneOf(item.state)])}>
-                                <Dot tone={toneOf(item.state)} pulse={item.state === "running"} />
-                                {item.state === "unknown" ? "untracked" : item.state}
-                              </span>
-                              {(item.runner || item.model) && (
-                                <span className="font-mono text-xs text-muted-foreground">
-                                  {[item.runner, item.model].filter(Boolean).join(" · ")}
-                                </span>
-                              )}
-                              {(item.activityAt ?? item.startedAt) && (
-                                <span className="ml-auto text-xs text-muted-foreground">
-                                  <When iso={(item.activityAt ?? item.startedAt)!} nowMs={nowMs} />
-                                </span>
-                              )}
-                            </div>
-                            <p className="line-clamp-2 text-sm break-words text-muted-foreground">
-                              <LabelText text={item.lastAction ?? "waiting for activity"} />
-                            </p>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </Section>
-                  <Section title="Recent activity">
-                    <ActivityFeed
-                      recent={recentRows(panel, entry.presence)}
-                      total={recentTotal(panel, entry.presence)}
-                      live={entry.presence.status === "running" && entry.presence.supervisor === "alive"}
-                    />
-                  </Section>
-                </DetailRow>
-              )}
-
-              <DetailRow id="raw-log" title="Raw log" meta="the iteration log, streamed while open">
-                <LiveOutput loop={entry.loop} />
-              </DetailRow>
-
-              <DetailRow id="notifications" title="Notifications" meta="alerts this loop raised">
-                <NotificationsPanel loop={entry.loop} repoUrl={entry.repoUrl} />
-                <SeeAll to="/notifications" navigate={navigate}>
-                  Every loop's notifications
-                </SeeAll>
-              </DetailRow>
-
-              <DetailRow
-                id="control"
-                title="Control history"
-                meta={
-                  lastCommand ? (
-                    <>
-                      last: {lastCommand.command} {lastCommand.outcome} · <When iso={lastCommand.at} nowMs={nowMs} />
-                    </>
-                  ) : (
-                    "commands, stops and repairs"
-                  )
-                }
-              >
-                <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-                  <Section title="Control record">
-                    <ControlRecord status={controlStatus} nowMs={nowMs} />
-                  </Section>
-                  <AuditHistory loop={entry.loop} />
-                </div>
-              </DetailRow>
-
-              <DetailRow id="runs" title="Runs" meta={entry.harness === undefined ? "every start, with its harness version" : `now on ${entry.harness.version}`}>
-                <RunHistory loop={entry.loop} supervisor={entry.supervisor} />
-              </DetailRow>
-
-              <DetailRow
-                id="run"
-                title="Run"
-                meta={[entry.run, entry.usage?.context.model].filter(Boolean).join(" · ") || "no run recorded"}
-                mono
-              >
-                <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-                  <Section title="Progress">
-                    <div className="space-y-5">
-                      <div>
-                        <div className="mb-1.5">
-                          <Label>Iteration</Label>
-                        </div>
-                        <Iteration entry={entry.iteration} />
-                      </div>
-                      <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                        <Fact label="Stage">
-                          <StageText stage={entry.stage} phase={entry.phase} resumedAt={entry.resumedAt} />
-                        </Fact>
-                        <Fact label="Heartbeat">
-                          {entry.heartbeat ? <When iso={entry.heartbeat} nowMs={nowMs} /> : <Absent />}
-                        </Fact>
-                        <Fact label="Last event" mono>
-                          {entry.lastEvent ? entry.lastEvent.name : <Absent />}
-                        </Fact>
-                        <Fact label="Event at">
-                          {entry.lastEvent ? <When iso={entry.lastEvent.at} nowMs={nowMs} /> : <Absent />}
-                        </Fact>
-                        <Fact label="Runner failure">
-                          {entry.runnerFailure.state === "failed" ? (
-                            entry.runnerFailure.current ? (
-                              <span className={TONE_TEXT.bad}>{entry.runnerFailure.reason?.kind ?? "failed"}</span>
-                            ) : (
-                              <span className="text-muted-foreground">
-                                {entry.runnerFailure.reason?.kind ?? "failed"}, recovered
-                              </span>
-                            )
-                          ) : entry.runnerFailure.state === "none" ? (
-                            "none recorded"
-                          ) : (
-                            <Absent>unknown</Absent>
-                          )}
-                        </Fact>
-                      </div>
-                      {entry.lastEvent?.detail && (
-                        <p className="rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs break-words text-muted-foreground">
-                          {entry.lastEvent.detail}
-                        </p>
-                      )}
-                    </div>
-                  </Section>
-                  <Section title="Tokens">
-                    <TokenUsage usage={entry.usage} />
-                  </Section>
-                  <Section title="Identity">
-                    <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                      <Fact label="Run" mono wrap>
-                        {entry.run ?? <Absent />}
-                      </Fact>
-                      <Fact label="Issue" mono>
-                        {entry.issue !== null ? `#${entry.issue}` : <Absent />}
-                      </Fact>
-                      <Fact label="Branch" mono wrap>
-                        {entry.branch ?? <Absent />}
-                      </Fact>
-                      <Fact label="Supervisor">
-                        <Toned word={entry.supervisor} />
-                      </Fact>
-                      <Fact label="Worktree status">
-                        <Toned word={entry.worktreeStatus} />
-                      </Fact>
-                      <Fact label="State record">
-                        {entry.stateProblem ? <Toned word={entry.stateProblem} /> : <Toned word="live" />}
-                      </Fact>
-                      <div className="col-span-2">
-                        <Fact label="Worktree path" mono wrap>
-                          {entry.worktree ?? <Absent />}
-                        </Fact>
-                      </div>
-                    </div>
-                  </Section>
-                  <Section title="Live presence">
-                    {entry.presence ? (
-                      <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                        <Fact label="Status">
-                          <Toned word={entry.presence.status} />
-                        </Fact>
-                        <Fact label="Supervisor">
-                          <Toned word={entry.presence.supervisor} />
-                        </Fact>
-                        <Fact label="Run" mono wrap>
-                          {entry.presence.run ?? <Absent />}
-                        </Fact>
-                        <Fact label="Iteration">
-                          {entry.presence.iteration ? (
-                            <span className="tabular-nums">
-                              {entry.presence.iteration.index}
-                              {entry.presence.iteration.max !== null && (
-                                <span className="text-muted-foreground"> / {entry.presence.iteration.max}</span>
-                              )}
-                            </span>
-                          ) : (
-                            <Absent />
-                          )}
-                        </Fact>
-                        <Fact label="Issue" mono>
-                          {entry.presence.issue !== null ? `#${entry.presence.issue}` : <Absent />}
-                        </Fact>
-                        <Fact label="Observed">
-                          <When iso={entry.presence.observedAt} nowMs={nowMs} />
-                        </Fact>
-                        <div className="col-span-2">
-                          <Fact label="Branch" mono wrap>
-                            {entry.presence.branch ?? <Absent />}
-                          </Fact>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-sm text-muted-foreground">
-                        The observer returned nothing for this worktree, so only the durable record is shown.
-                      </p>
-                    )}
-                  </Section>
-                  <Section title="Claims">
-                    <ClaimsList claims={entry.claims} repoUrl={entry.repoUrl} />
-                  </Section>
-                  <Section title="Journal">
-                    <JournalList journal={entry.journal} repoUrl={entry.repoUrl} />
-                  </Section>
-                  {entry.worktree !== null && (
-                    <Section title="Worktree" className="md:col-span-2">
-                      <WorktreeActions entry={entry} onDone={refresh} />
-                    </Section>
-                  )}
-                  <RawRecord value={entry} className="md:col-span-2" />
-                </div>
-              </DetailRow>
-
-              {usageData && (
-                <DetailRow
-                  id="cost"
-                  title="Cost"
-                  meta={`${usd(loopSpend?.costUsd ?? 0)} in all logs · ${loopTasks.length} tasks`}
-                >
-                  <div data-thumb-links className="space-y-4">
-                    <LoopUsage report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
-                  </div>
-                  <SeeAll to="/usage" navigate={navigate}>
-                    Every loop's cost in Usage
-                  </SeeAll>
-                </DetailRow>
-              )}
-            </div>
           )}
         </>
       )}

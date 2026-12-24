@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useIsMobile, usePhone } from "@/hooks/use-mobile";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import type { Liveness, NotificationFeed, NotificationsPage, NotificationsView, NotificationView } from "../contracts";
 import {
@@ -551,7 +551,7 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
   const { read, data, error, reload } = recordOf(useLoopNotifications(loop));
   const [filter, setFilter] = useState<AlertFilter>(NO_ALERT_FILTER);
   const [at, setAt] = useState(0);
-  // Read here, not in a row: its first answer is always false.
+  // Read once for the list, not in every row.
   const phone = useIsMobile();
   const sheet = useDetailSheet("loop-alerts");
   const through = data === null ? null : newestAt(data.notifications.filter((alert) => !alert.read));
@@ -850,7 +850,8 @@ export function NotificationsOverview({
   repoUrls: Record<string, string | null>;
   navigate: (path: string) => void;
 }) {
-  const phone = usePhone();
+  // Read once for the list, not in every row.
+  const phone = useIsMobile();
   const sheet = useDetailSheet("alerts");
   // Only for the sheet it was left from: a fresh visit starts unfiltered, on page one.
   const [start] = useState(() => (sheet.isOpen && sheet.record === leftFrom?.record ? leftFrom : null));

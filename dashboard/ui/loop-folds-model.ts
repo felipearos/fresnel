@@ -108,9 +108,9 @@ export interface StripFacts {
 
 export interface StripItem {
   id: string;
-  /** Only whether it shows, when there is a `text`. */
+  /** Only whether it shows, when there is a `value`. */
   count: number;
-  text?: string;
+  value?: string;
   label: string;
   tone?: "warn";
   /** The section a tap goes to. */
@@ -125,15 +125,9 @@ export function stripCounters({ missing, pluginsToFix, contextPercent, last7d, t
   return [
     { id: "missing", count: missing, label: "no checkout", tone: "warn", fold: "repositories" },
     { id: "plugins", count: pluginsToFix, label: pluginsToFix === 1 ? "plugin to fix" : "plugins to fix", tone: "warn", fold: "plugins" },
-    { id: "context", count: percent, text: `${percent}%`, label: "context", fold: "run" },
-    { id: "last7d", count: last7d ?? 0, text: usd(last7d ?? 0), label: "in 7 days", fold: "cost" },
-    { id: "ticket", count: ticketCost ?? 0, text: usd(ticketCost ?? 0), label: "this ticket", fold: "cost" },
-    {
-      id: "iteration",
-      count: index,
-      ...(max === null ? {} : { text: `${index}/${max}` }),
-      label: max === null && index === 1 ? "iteration" : "iterations",
-      fold: "run",
-    },
+    { id: "context", count: percent, value: `${percent}%`, label: "Context", fold: "run" },
+    { id: "last7d", count: last7d ?? 0, value: usd(last7d ?? 0), label: "Last 7 days", fold: "cost" },
+    { id: "ticket", count: ticketCost ?? 0, value: usd(ticketCost ?? 0), label: "This ticket", fold: "cost" },
+    { id: "iteration", count: index, value: max === null ? String(index) : `${index}/${max}`, label: "Iteration", fold: "run" },
   ];
 }

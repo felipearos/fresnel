@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, CircleCheck, CircleDashed, CircleX, LoaderCircle, RefreshCw, Wrench } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ import {
 import { AnswerLine, CommandNotice, send, useCommandAvailability } from "./command";
 import { noticeText, type CommandError } from "./command-model";
 import { readAnswer, settleResult } from "./form-draft-session";
+import type { PluginsRead } from "./loop-folds-model";
 import { Tip } from "./tip";
 
 const TONE_TEXT: Record<Tone, string> = {
@@ -50,28 +51,28 @@ interface Request {
 
 const FAILED_BOX = "rounded-md border border-status-bad/40 px-3 py-2 text-xs text-status-bad";
 
+/** The plugin doctor's answers and the way to ask it, from `usePluginDoctor`. */
+export interface PluginDoctorState {
+  /** What a page needs to say of the plugins without drawing them. */
+  read: PluginsRead;
+  /** `unasked`: from the diagnosis the page runs by itself, which answers no press. */
+  failure: { error: CommandError; unasked: boolean } | null;
+  busy: string | null;
+  /** Which plugin the newest steps belong to: a diagnosis carries none. */
+  stepsOf: string | null;
+  labels: RepairLabels;
+  ask: (request: Request, key: string) => Promise<DoctorView | null>;
+}
+
 /**
- * Fix: one panel per enabled plugin that has a doctor, naming which of its
- * checks failed and offering the repair that fits each. Absent entirely when
- * no plugin is enabled for the project — plugins are off by default.
- *
- * The page asks the harness's plugin doctor and nothing else; what the checks
- * are and what each repair does arrive in its answer. A repair here never
- * holds, stops or slows the loop — the loop's controls do not go through any
- * plugin.
- *
- * The doctor runs on the machine, can take minutes and edits its config, so
- * where its route is not offered (the remote page) the page asks nothing: it
- * says, in one line, that the checks run locally — and only for a project
- * whose config enables a plugin (`plugins`, off the snapshot). Every request
- * goes through the command module.
+ * Asks the plugin doctor once for the loop, as soon as the page has `wanted`
+ * it. The page holds this and `PluginDoctor` only draws it, so a panel that
+ * comes and goes (a phone's fold) asks nothing again and loses no answer.
  */
-export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonly string[] | null }) {
+export function usePluginDoctor({ loop, plugins, wanted }: { loop: string; plugins: readonly string[] | null; wanted: boolean }): PluginDoctorState {
   const [view, setView] = useState<DoctorView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  // `unasked`: from the diagnosis the page runs by itself, which answers no press.
-  const [failed, setFailed] = useState<{ error: CommandError; unasked: boolean } | null>(null);
-  // Which plugin the newest steps belong to: a diagnosis carries none.
+  const [failure, setFailure] = useState<PluginDoctorState["failure"]>(null);
   const [stepsOf, setStepsOf] = useState<string | null>(null);
   const labels = useRef<RepairLabels>(new Map());
   const { disabled } = useCommandAvailability("/api/doctor");
@@ -80,7 +81,7 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
   const ask = useCallback(
     async (request: Request, key: string, unasked = false) => {
       setBusy(key);
-      setFailed(null);
+      setFailure(null);
       try {
         const result = await send<DoctorView>("/api/doctor", { loop, ...request });
         // A server without the doctor mounted (the preview's) has no panel to show.
@@ -91,7 +92,7 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
         const settled = settleResult(result, readAnswer<DoctorView>);
         if (settled === null) return null;
         if (!settled.ok) {
-          setFailed({ error: settled.error, unasked });
+          setFailure({ error: settled.error, unasked });
           return null;
         }
         const body = settled.answer;
@@ -108,20 +109,52 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
 
   // Once per loop: every diagnosis is recorded in the loop's repair history,
   // so an effect run twice (StrictMode does) must not ask twice.
+  // Before the paint, so the line that says it is checking is there from the
+  // first frame and does not push what is under it.
   const asked = useRef<string | null>(null);
-  useEffect(() => {
-    if (disabled || asked.current === loop) return;
+  useLayoutEffect(() => {
+    if (!wanted || disabled || asked.current === loop) return;
     asked.current = loop;
     setView(null);
     void ask({ action: "diagnose" }, "diagnose", true);
-  }, [loop, ask, disabled]);
+  }, [loop, ask, disabled, wanted]);
+
+  return {
+    read: { presence, view, failed: failure !== null, checking: busy === "diagnose" },
+    failure,
+    busy,
+    stepsOf,
+    labels: labels.current,
+    ask,
+  };
+}
+
+/**
+ * Fix: one panel per enabled plugin that has a doctor, naming which of its
+ * checks failed and offering the repair that fits each. Absent entirely when
+ * no plugin is enabled for the project — plugins are off by default.
+ *
+ * The page asks the harness's plugin doctor and nothing else; what the checks
+ * are and what each repair does arrive in its answer. A repair here never
+ * holds, stops or slows the loop — the loop's controls do not go through any
+ * plugin.
+ *
+ * The doctor runs on the machine, can take minutes and edits its config, so
+ * where its route is not offered (the remote page) the page asks nothing: it
+ * says, in one line, that the checks run locally — and only for a project
+ * whose config enables a plugin (`plugins`, off the snapshot). Every request
+ * goes through the command module.
+ */
+export function PluginDoctor({ doctor }: { doctor: PluginDoctorState }) {
+  const { failure, busy, stepsOf, labels, ask } = doctor;
+  const { presence, view, checking } = doctor.read;
 
   if (presence.kind === "hidden") return null;
   if (presence.kind === "remote") return <RemoteFix plugins={presence.plugins} />;
-  if (view === null && failed === null) {
+  if (view === null && failure === null) {
     // Only while the first diagnosis is in flight: a server without the doctor
     // (404/405) answers with nothing to show, and the line must go with it.
-    return presence.placeholder === null || busy !== "diagnose" ? null : (
+    return presence.placeholder === null || !checking ? null : (
       <p className="flex items-center gap-2 px-1 text-xs text-muted-foreground" data-doctor-checking>
         <LoaderCircle className="size-3.5 animate-spin" />
         {presence.placeholder}
@@ -132,11 +165,11 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
 
   return (
     <div className="space-y-4">
-      {failed !== null && (failed.unasked ? (
-        <div className={FAILED_BOX}>Fix: {noticeText(failed.error)}</div>
+      {failure !== null && (failure.unasked ? (
+        <div className={FAILED_BOX}>Fix: {noticeText(failure.error)}</div>
       ) : (
         <AnswerLine className={FAILED_BOX}>
-          Fix: <CommandNotice error={failed.error} />
+          Fix: <CommandNotice error={failure.error} />
         </AnswerLine>
       ))}
       {view?.problem != null && (
@@ -149,7 +182,7 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
           key={plugin.plugin}
           plugin={plugin}
           view={view}
-          labels={labels.current}
+          labels={labels}
           stepsHere={stepsOf === plugin.plugin}
           busy={busy}
           onDiagnose={() => void ask({ action: "diagnose" }, "diagnose")}

@@ -128,16 +128,16 @@ describe("controlSummary", () => {
 describe("stripCounters", () => {
   const nothing: StripFacts = { missing: 0, pluginsToFix: 0, contextPercent: null, last7d: null, ticketCost: null, iteration: null };
   const said = (facts: Partial<StripFacts>) =>
-    shownCounters(stripCounters({ ...nothing, ...facts })).map(({ count, text, label, tone, fold }) => `${text ?? count} ${label} > ${fold}${tone ? ` (${tone})` : ""}`);
+    shownCounters(stripCounters({ ...nothing, ...facts })).map(({ count, value, label, tone, fold }) => `${value === undefined ? `${count} ${label}` : `${label} ${value}`} > ${fold}${tone ? ` (${tone})` : ""}`);
 
   it("stand in order, each with its section", () => {
     expect(said({ missing: 1, pluginsToFix: 3, contextPercent: 45.4, last7d: 12.3, ticketCost: 1.2, iteration: { index: 3, max: 10 } })).toEqual([
       "1 no checkout > repositories (warn)",
       "3 plugins to fix > plugins (warn)",
-      "45% context > run",
-      "$12.30 in 7 days > cost",
-      "$1.20 this ticket > cost",
-      "3/10 iterations > run",
+      "Context 45% > run",
+      "Last 7 days $12.30 > cost",
+      "This ticket $1.20 > cost",
+      "Iteration 3/10 > run",
     ]);
   });
 
@@ -148,12 +148,12 @@ describe("stripCounters", () => {
   it.each([
     [{ pluginsToFix: 1 }, ["1 plugin to fix > plugins (warn)"]],
     [{ contextPercent: 0.4 }, []],
-    [{ contextPercent: 0.5 }, ["1% context > run"]],
+    [{ contextPercent: 0.5 }, ["Context 1% > run"]],
     [{ last7d: 0, ticketCost: 0 }, []],
-    [{ ticketCost: 0.0001 }, ["<$0.001 this ticket > cost"]],
-    [{ iteration: { index: 3, max: null } }, ["3 iterations > run"]],
-    [{ iteration: { index: 1, max: null } }, ["1 iteration > run"]],
-    [{ iteration: { index: 1, max: 10 } }, ["1/10 iterations > run"]],
+    [{ ticketCost: 0.0001 }, ["This ticket <$0.001 > cost"]],
+    [{ iteration: { index: 3, max: null } }, ["Iteration 3 > run"]],
+    [{ iteration: { index: 1, max: null } }, ["Iteration 1 > run"]],
+    [{ iteration: { index: 1, max: 10 } }, ["Iteration 1/10 > run"]],
   ])("%j", (facts, expected) => {
     expect(said(facts)).toEqual(expected);
   });
