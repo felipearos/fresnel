@@ -17,6 +17,11 @@
  * The pages come from `PHONE_PAGES`, which is compared with the route tree: a
  * new page is audited, or says in `NOT_AUDITED` why it is not.
  *
+ * A page also has a length budget, in screens (`PHONE_BUDGET`, #989): its
+ * height as it opens, plus what the boxes that scroll inside it hide. So do the
+ * tabs of the pages that have them; a sheet may have one. The numbers only go
+ * down, and a page without one fails.
+ *
  * The sheets the settings are edited in are opened too (#867), measured the
  * same way and again with a keyboard's worth of the screen gone; a chip's
  * remove button and a tap on a help button have tests of their own.
@@ -44,7 +49,22 @@ import { FACTORY_SECTIONS, PROJECT_SECTIONS } from "../ui/settings-sections";
 import { TOAST_MS } from "../ui/toast-model";
 import { RENDER_TIMEOUT_MS, rendered, serve, type BuiltDemo } from "./built-demo";
 import { SHOWCASE_ID } from "./page-context";
-import { auditPage, auditPageFrame, controlsUnderInsets, FIRST_LINE_MAX, GUTTER, type Insets, PHONE_RULES, ruleLine, verdict, type WidthFinding } from "./phone-audit";
+import {
+  auditPage,
+  auditPageFrame,
+  budgetFaults,
+  budgetLine,
+  controlsUnderInsets,
+  FIRST_LINE_MAX,
+  GUTTER,
+  type Insets,
+  lengthProblems,
+  measureLength,
+  PHONE_RULES,
+  ruleLine,
+  verdict,
+  type WidthFinding,
+} from "./phone-audit";
 import { SHOWCASE_ROSTER } from "./showcase";
 
 subprocessSuite("builds the demo with bun, serves it and drives a headless chromium", 240_000);
@@ -112,6 +132,79 @@ const NOT_AUDITED: Readonly<Record<string, string>> = {
  */
 const KNOWN_FAULTS: readonly string[] = [];
 
+/**
+ * The pages of tabs: the tabs each opens with, by the names drawn on them, and
+ * the other scopes of its spend, which have tabs of their own.
+ */
+const TABBED = [
+  { page: "/evals", tabs: ["Runs", "Test set", "Suggestions", "Inbox", "Proposals"], choices: [] },
+  { page: "/usage", tabs: ["Tasks", "Loops", "Models", "Days"], choices: ["All projects", "This machine"] },
+] as const;
+
+/** The views of All projects, by the names on their tabs. */
+const FACTORY_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline", "Lanes"] as const;
+
+/**
+ * How long each page may be, in screens of 390 by 844, as it opens: no fold
+ * opened, nothing tapped but the tab. A number only goes down: the ticket that
+ * shortens a page lowers it, and none is raised to let a page grow. Every page
+ * and every tab has a line; a sheet may have one, and those over two screens do.
+ */
+const PHONE_BUDGET: Readonly<Record<string, number>> = {
+  "/": 24,
+  "/loops/ada": 3.5,
+  "/notifications": 3,
+  "/backlog": 8.5,
+  "/ci": 3.5,
+  "/usage": 4.5,
+  "/learnings": 1,
+  "/evals": 12,
+  "/ownership": 1,
+  "/reconciliation": 1,
+  "/labels": 7.5,
+  "/settings/general": 3,
+  "/settings/gates": 4.5,
+  "/settings/worktrees": 4.5,
+  "/settings/agents": 5,
+  "/settings/connectors": 2.5,
+  "/settings/prompts": 1,
+  "/settings/danger": 1,
+  "factory:/factory": 7,
+  "factory:/settings/general": 1,
+  "factory:/settings/accounts": 2,
+  "factory:/settings/automations": 1.5,
+  "factory:/settings/notifications": 1.5,
+  "/evals tab Runs": 12,
+  "/evals tab Test set": 15,
+  "/evals tab Suggestions": 8.5,
+  "/evals tab Inbox": 4.5,
+  "/evals tab Proposals": 7,
+  "/usage tab Tasks": 4.5,
+  "/usage tab Loops": 4.5,
+  "/usage tab Models": 4,
+  "/usage tab Days": 4,
+  "factory:/factory tab Overview": 7,
+  "factory:/factory tab Inbox": 5.5,
+  "factory:/factory tab Matrix": 2.5,
+  "factory:/factory tab Pipeline": 4.5,
+  "factory:/factory tab Timeline": 4.5,
+  "factory:/factory tab Lanes": 3,
+  "/loops/ada sheet models": 2.5,
+  "/ sheet difficulty routing": 2.5,
+  "/ sheet verifier": 2.5,
+  "/settings/connectors sheet add connector": 2.5,
+};
+
+/** The lines `PHONE_BUDGET` must have: every page, every tab. */
+const BUDGETED: readonly string[] = [
+  ...PHONE_PAGES.map((path) => budgetLine(path)),
+  ...TABBED.flatMap(({ page, tabs }) => tabs.map((tab) => budgetLine(ofProject(page), { tab }))),
+  ...FACTORY_VIEWS.map((tab) => budgetLine("/factory", { tab })),
+];
+
+/** The lines of sheets, which are checked beside the list of the sheets. */
+const SHEET_BUDGETS = Object.keys(PHONE_BUDGET).filter((line) => /^\S+ sheet /.test(line));
+
 /** Whether `address` is one `route` draws: a `$name` segment takes any one segment. */
 function draws(route: string, address: string): boolean {
   const wanted = route.split("/");
@@ -176,6 +269,46 @@ describe("the pages measured at phone width", () => {
     const possible = PHONE_PAGES.flatMap((path) => PHONE_RULES.map((rule) => ruleLine(path, rule)));
     expect(KNOWN_FAULTS.filter((line) => !possible.includes(line))).toEqual([]);
     expect(new Set(KNOWN_FAULTS).size).toBe(KNOWN_FAULTS.length);
+  });
+
+  it("have a length budget each, and so has every tab", () => {
+    expect(budgetFaults(PHONE_BUDGET, { required: BUDGETED, possible: [...BUDGETED, ...SHEET_BUDGETS] })).toEqual([]);
+  });
+
+  it("would be reported without a budget, and so would a budget for nothing or of no number of screens", () => {
+    const lines = { required: ["/ci", "/evals tab Runs"], possible: ["/ci", "/evals tab Runs", "/ sheet reviewer"] };
+    expect(budgetFaults({ "/ci": 2, "/evals tab Runs": 1.5, "/ sheet reviewer": 1 }, lines)).toEqual([]);
+    expect(budgetFaults({ "/ci": 2 }, lines)).toEqual(["/evals tab Runs: has no line in PHONE_BUDGET"]);
+    expect(budgetFaults({ "/ci": 2, "/evals tab Runs": 1, "/gone": 3 }, lines)).toEqual(["/gone: names a page, a tab or a sheet that is gone"]);
+    for (const screens of [0.7, 0, -1, Infinity, NaN]) {
+      expect(budgetFaults({ "/ci": screens, "/evals tab Runs": 1 }, lines)).toEqual([`/ci: ${screens} is not a positive multiple of 0.5`]);
+    }
+  });
+});
+
+describe("the length of a page", () => {
+  const budget = { "/ci": 7 };
+
+  it("is over its budget with the number of screens it takes", () => {
+    expect(lengthProblems("/ci", 7300, 1000, budget)).toEqual(["/ci is 7.3 screens long, over its budget of 7"]);
+  });
+
+  it("may be all of its budget, and never reads as within it when it is over", () => {
+    expect(lengthProblems("/ci", 7000, 1000, budget)).toEqual([]);
+    expect(lengthProblems("/ci", 7010, 1000, budget)).toEqual(["/ci is 7.1 screens long, over its budget of 7"]);
+  });
+
+  it("is a problem of its own where the page has no budget", () => {
+    expect(lengthProblems("/new", 3200, 1000, budget)).toEqual(["/new: has no line in PHONE_BUDGET (it is 3.2 screens long)"]);
+    // A name every object has is no line.
+    expect(lengthProblems("constructor", 3200, 1000, budget)).toHaveLength(1);
+  });
+
+  it("is named by the page, and by its tab or sheet", () => {
+    expect(budgetLine(ofProject("/backlog"))).toBe("/backlog");
+    expect(budgetLine("/factory")).toBe("factory:/factory");
+    expect(budgetLine(ofProject("/evals"), { tab: "Proposals" })).toBe("/evals tab Proposals");
+    expect(budgetLine(ofProject("/"), { sheet: "reviewer" })).toBe("/ sheet reviewer");
   });
 });
 
@@ -286,6 +419,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     rmSync(scratch, { recursive: true, force: true });
   });
 
+  /** What is wrong with the length of the page, or of the sheet open on it, as it stands on the first screen. */
+  async function lengthOf(page: Page, line: string, what: "page" | "sheet" = "page"): Promise<string[]> {
+    return lengthProblems(line, await page.evaluate(measureLength, what), SCREENS[0].height, PHONE_BUDGET);
+  }
+
   /** The problems of one page: loaded once, measured on every screen. A page that never drew is one, not a pass. */
   async function walk(page: Page, path: string): Promise<string[]> {
     const findings: WidthFinding[] = [];
@@ -306,6 +444,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         if (!(await rendered(page))) return [`${path} at ${screen.width}px: did not finish rendering in ${RENDER_TIMEOUT_MS}ms`];
         inTime();
         await settled(page, screen.width);
+        if (screen === SCREENS[0]) frame.push(...(await lengthOf(page, budgetLine(path))));
         findings.push(...(await page.evaluate(auditPage)).map((finding) => ({ ...finding, width: screen.width })));
         const limits = { firstLine: FIRST_LINE_MAX, gutter: GUTTER };
         frame.push(...(await page.evaluate(auditPageFrame, limits)).map((fault) => `${path} at ${screen.width}px: ${fault}`));
@@ -351,11 +490,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   });
 
   describe("a page of tabs", () => {
-    /** The tabs of a report page, and every scope of its spend: the walk above sees only what a page opens on. */
-    const TABBED = [
-      { page: "/evals", tabs: 5, choices: [] },
-      { page: "/usage", tabs: 4, choices: ["All projects", "This machine"] },
-    ] as const;
     const TABS = '[data-report-page] [data-slot="tabs-trigger"]';
 
     /** Opens every fold on the page, and the ones inside them. Clicked in the page: there are dozens. */
@@ -377,7 +511,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         .filter((element) => getComputedStyle(element).textOverflow === "ellipsis" && element.scrollWidth > element.clientWidth)
         .map((element) => element.textContent ?? "");
 
-    /** The faults behind every tab of one page, each tab drawn once and measured on every screen. */
+    /** The faults behind every tab of one page, in every scope of its spend: the walk above sees only what a page opens on. Each tab drawn once and measured on every screen. */
     async function walkTabs({ page: path, tabs, choices }: (typeof TABBED)[number]): Promise<string[]> {
       const problems: string[] = [];
       const deadline = Date.now() + WALK_DEADLINE_MS;
@@ -387,7 +521,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         page.setDefaultTimeout(RENDER_TIMEOUT_MS);
         await page.goto(`${demo!.origin}${ofProject(path)}`);
         expect(await rendered(page)).toBe(true);
-        expect(await page.locator(TABS).count()).toBe(tabs);
+        // The name is the tab's first text; a count may be drawn beside it.
+        expect(await page.locator(TABS).evaluateAll((drawn) => drawn.map((tab) => tab.firstChild?.textContent))).toEqual(tabs);
         const measureTabs = async (scope: string): Promise<void> => {
           const count = await page.locator(TABS).count();
           for (let at = 0; at < count; at += 1) {
@@ -396,6 +531,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             await tab.tap();
             await expect.poll(() => tab.getAttribute("aria-selected"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
             expect(await rendered(page)).toBe(true);
+            if (scope === "") {
+              // As the tab opens, so before its folds do.
+              await page.setViewportSize(SCREENS[0]);
+              await settled(page, SCREENS[0].width);
+              problems.push(...(await lengthOf(page, budgetLine(ofProject(path), { tab: tabs[at]! }))));
+            }
             await unfold(page);
             for (const screen of SCREENS) {
               await page.setViewportSize(screen);
@@ -545,9 +686,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     await onEachScreen("/factory", async (page, width) => {
       const tabs = page.getByRole("tablist", { name: "View the factory" }).getByRole("tab");
       const names = await tabs.allTextContents();
-      expect(names).toEqual(["Overview", "Inbox", "Matrix", "Pipeline", "Timeline", "Lanes"]);
+      expect(names).toEqual(FACTORY_VIEWS);
       // Backwards too: the strip then has to scroll both ways to show the chosen tab.
-      for (const name of [...names, "Overview"]) {
+      for (const [at, name] of [...names, "Overview"].entries()) {
         const tab = tabs.filter({ hasText: name });
         await tab.tap();
         await page.locator(`[role="tab"][aria-selected="true"]`, { hasText: name }).waitFor();
@@ -555,6 +696,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await settled(page, width);
         const { x, width: wide } = await boxOf(tab);
         if (x < 0 || x + wide > width) problems.push(`${name} at ${width}px: the chosen tab is out of view`);
+        if (width === SCREENS[0].width && at < names.length) problems.push(...(await lengthOf(page, budgetLine("/factory", { tab: name }))));
         if (name === "Pipeline") {
           // An open project draws cards where a folded one draws chips.
           await page.getByRole("button", { name: `Expand ${SHOWCASE_ID}` }).tap();
@@ -2259,6 +2401,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       return { fields: fields.length, problems };
     }
 
+    it("are the only ones PHONE_BUDGET names", () => {
+      const possible = SHEETS.map(({ sheet, path }) => budgetLine(path, { sheet }));
+      expect(SHEET_BUDGETS.filter((line) => !possible.includes(line))).toEqual([]);
+    });
+
     // Each has a page of its own, so they need not wait for one another.
     it.concurrent.each(SHEETS)("$sheet has no fault, and works above a keyboard", async ({ sheet, path, open, save, asksNothing }) => {
       const context = await phone();
@@ -2269,6 +2416,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         for (const screen of SCREENS) {
           await page.setViewportSize(screen);
           await settled(page, screen.width);
+          const line = budgetLine(path, { sheet });
+          // Only a sheet may go without a budget.
+          if (screen === SCREENS[0] && Object.hasOwn(PHONE_BUDGET, line)) problems.push(...(await lengthOf(page, line, "sheet")));
           for (const { rule, element, detail } of await page.evaluate(auditPage)) problems.push(`${sheet} at ${screen.width}px: ${rule}: ${element} (${detail})`);
         }
         // An open keyboard leaves about this much of a phone.
@@ -2595,12 +2745,16 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await context?.close();
     });
 
-    /** What the suite would say of a page with this body. */
-    async function problemsOf(body: string, path = ofProject("/planted"), knownFaults: readonly string[] = []): Promise<string[]> {
-      await page.setContent(
+    /** Puts a page with this body in the browser. */
+    const plant = (body: string): Promise<void> =>
+      page.setContent(
         `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
          <style>* { box-sizing: border-box } body { margin: 0; font: 16px/1.4 sans-serif }</style></head><body>${body}</body></html>`,
       );
+
+    /** What the suite would say of a page with this body. */
+    async function problemsOf(body: string, path = ofProject("/planted"), knownFaults: readonly string[] = []): Promise<string[]> {
+      await plant(body);
       const findings = await page.evaluate(auditPage);
       return verdict(path, findings.map((finding) => ({ ...finding, width: SCREENS[0].width })), knownFaults);
     }
@@ -2697,6 +2851,65 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await problemsOf(`<div style="height:3000px"></div><button id="last" style="height:20px">Save</button>`);
       const left = await page.evaluate(() => ({ top: window.scrollY, styles: document.querySelectorAll("style").length }));
       expect(left).toEqual({ top: 0, styles: 1 });
+    });
+
+    describe("of length", () => {
+      const SCREEN = SCREENS[0].height;
+      const tall = (px: number): string => `<div style="height:${px}px"></div>`;
+      const scroller = (height: number, inside: string): string => `<div style="height:${height}px;overflow-y:auto">${inside}</div>`;
+      const sheetOf = (inside: string): string => `<div data-slot="sheet-content" style="position:fixed;inset:0;overflow-y:auto;background:#fff">${inside}</div>`;
+      const lengthWith = async (body: string, what: "page" | "sheet" = "page"): Promise<number> => {
+        await plant(body);
+        return page.evaluate(measureLength, what);
+      };
+      const inThree = (px: number): string[] => lengthProblems("/planted", px, SCREEN, { "/planted": 3 });
+
+      it.each([
+        ["a page of 3000px", "page", tall(3000), 3000],
+        ["a page of one screen whose list scrolls in a box", "page", scroller(400, tall(3000)), SCREEN + 2600],
+        ["an open sheet of 3000px", "sheet", sheetOf(tall(3000)), 3000],
+        ["an open sheet whose list scrolls in a box", "sheet", sheetOf(scroller(400, tall(3000))), SCREEN + 2600],
+      ] as const)("fails a budget of three screens: %s", async (_what, what, body, px) => {
+        const measured = await lengthWith(body, what);
+        expect(measured).toBe(px);
+        expect(inThree(measured)).toEqual([`/planted is ${Math.ceil((px / SCREEN) * 10) / 10} screens long, over its budget of 3`]);
+      });
+
+      it("is not seen in a short page, which is one screen", async () => {
+        const measured = await lengthWith(tall(200));
+        expect(measured).toBe(SCREEN);
+        expect(inThree(measured)).toEqual([]);
+      });
+
+      it.each([
+        ["beside each other count once, as the longest", `<div style="display:grid;grid-template-columns:1fr 1fr">${scroller(400, tall(900))}${scroller(400, tall(1000))}</div>`, 600],
+        ["one under another add up", scroller(400, tall(900)) + scroller(400, tall(1000)), 1100],
+        ["one inside another add up", scroller(400, scroller(300, tall(1000)) + tall(500)), 1100],
+        ["beside a stack of two count as the longer way down", `<div style="display:grid;grid-template-columns:1fr 1fr">${scroller(400, tall(1000))}<div>${scroller(200, tall(600))}${scroller(200, tall(600))}</div></div>`, 800],
+        ["that nobody sees count for nothing", `<div style="visibility:hidden">${scroller(400, tall(900))}</div><div style="height:0;overflow:hidden">${scroller(400, tall(900))}</div>`, 0],
+      ])("takes boxes that scroll %s", async (_what, body, extra) => {
+        expect(await lengthWith(body)).toBe(SCREEN + extra);
+      });
+
+      it("does not count the document's own scroller twice", async () => {
+        expect(await lengthWith(`<style>html, body { height: 100% } body { overflow-y: auto }</style>${tall(3000)}`)).toBe(3000);
+      });
+
+      it("does not count an open sheet with the page, or the demo's bar", async () => {
+        expect(await lengthWith(tall(200) + sheetOf(tall(3000)))).toBe(SCREEN);
+        expect(await lengthWith(`${tall(200)}<div data-demo-banner style="height:900px"></div>`)).toBe(SCREEN);
+      });
+
+      it("of a sheet needs one open", async () => {
+        await expect(lengthWith(tall(200), "sheet")).rejects.toThrow("no sheet or dialog is open");
+      });
+
+      it("leaves the page as it was", async () => {
+        await lengthWith(tall(3000) + sheetOf(scroller(400, tall(3000))), "sheet");
+        await page.evaluate(measureLength, "page" as const);
+        const left = await page.evaluate(() => ({ top: window.scrollY, styles: document.querySelectorAll("style").length }));
+        expect(left).toEqual({ top: 0, styles: 1 });
+      });
     });
   });
 });

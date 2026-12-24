@@ -4261,8 +4261,22 @@ button can be scrolled clear of whatever covers them. A new sheet gets a row in
 `SHEETS`. The remove button of
 a chip must work over a full 32 px square of its own.
 
+Length is checked too (#989). `PHONE_BUDGET` gives each page a number of screens
+of 390 by 844 px, and a page longer than its number fails with its address, its
+length and its budget. A page is measured as it opens, with no fold opened, and
+what a box that scrolls inside it hides is added (boxes side by side count as
+the longest one), so moving a list into a box does not make a page shorter.
+Every page has a line (`"/backlog"`, `"factory:/factory"`), and so has every tab
+of Evals, Usage and All projects (`"/evals tab Proposals"`). A sheet may have
+one, by its name in `SHEETS` (`"/ sheet verifier"`). A missing line fails the
+suite, and so does one for something that is gone. The first numbers are the
+lengths of the day the check was added, rounded up to the next half screen. A
+line only goes down: the ticket that shortens a page lowers it, and none is
+raised to let a page grow.
+
 The pages come from `PHONE_PAGES`, compared with `ui/route-tree.ts`: a new
-route goes there, or in `NOT_AUDITED` with the reason. The demo's own banner is
+route goes there, or in `NOT_AUDITED` with the reason. A new page
+needs its line in `PHONE_BUDGET` as well. The demo's own banner is
 hidden while measuring, and the suite brings its own fonts, so the result does
 not depend on the host's.
 
