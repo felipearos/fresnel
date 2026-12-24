@@ -219,6 +219,17 @@ function RowForms() {
         <RecordRow title="A child" facts={["one level in"]} indent={1} />
         <RecordRow title="A child of the child" facts={["two levels in"]} indent={2} />
       </Example>
+      <Example name="record row · a strong title">
+        <RecordRow title="A record nobody has read yet" strong facts={["ada", "4m"]} />
+      </Example>
+      <Example name="record row · the first fact gives way">
+        <RecordRow
+          title="A row whose last fact must be seen"
+          firstGives
+          facts={["a-loop-with-a-name-far-too-long-for-the-one-line-it-shares-with-the-rest", "#4160", "37m", <span className="text-status-bad">not delivered</span>]}
+        />
+        <RecordRow title="A row with that one fact alone" firstGives facts={["a-loop-with-a-name-far-too-long-for-the-one-line-it-has-all-to-itself"]} />
+      </Example>
       <Example name="record row · every status">
         {tones.map((tone) => (
           <RecordRow key={tone} title={`A row whose status is ${tone}`} status={{ tone, label: tone }} facts={["ada"]} value="3h" />

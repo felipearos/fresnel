@@ -79,8 +79,12 @@ function RowBar({ value, label, inButton }: { value: number; label: string; inBu
 
 export interface RecordRowProps {
   title: string;
+  /** The title in medium weight, for a record nobody has looked at yet. */
+  strong?: boolean;
   /** Line two, cut to one line; empty entries are left out. */
   facts?: readonly ReactNode[];
+  /** The first fact is the one cut when line two is too long; those after it stay whole, so keep them short. */
+  firstGives?: boolean;
   status?: RecordStatus;
   /** An age or a number, at the right of line one. */
   value?: ReactNode;
@@ -99,8 +103,14 @@ export interface RecordRowProps {
   className?: string;
 }
 
-export function RecordRow({ title, facts, status, value, leading, indent = 0, bar, onOpen, record, className }: RecordRowProps) {
+export function RecordRow({ title, strong = false, facts, firstGives = false, status, value, leading, indent = 0, bar, onOpen, record, className }: RecordRowProps) {
   const shownFacts = presentFacts(facts);
+  const dotted = shownFacts.map((fact, index) => (
+    <Fragment key={index}>
+      {(index > 0 || status) && <Dot />}
+      {fact}
+    </Fragment>
+  ));
   const look = cn("relative flex min-h-11 w-full min-w-0 items-center px-3 py-2 text-left", className);
   // Spans all the way down: a button may hold nothing else.
   const content = (
@@ -112,7 +122,7 @@ export function RecordRow({ title, facts, status, value, leading, indent = 0, ba
       {leading != null && leading !== false && <span className="flex shrink-0 items-center">{leading}</span>}
       <span className="block min-w-0 flex-1">
         <span className="flex min-w-0 items-start gap-3">
-          <span className="line-clamp-2 min-w-0 flex-1 text-sm leading-5 [overflow-wrap:anywhere]">{title}</span>
+          <span className={cn("line-clamp-2 min-w-0 flex-1 text-sm leading-5 [overflow-wrap:anywhere]", strong && "font-medium")}>{title}</span>
           {value != null && value !== false && (
             <span className="shrink-0 text-xs leading-5 whitespace-nowrap text-muted-foreground tabular-nums">{value}</span>
           )}
@@ -120,15 +130,14 @@ export function RecordRow({ title, facts, status, value, leading, indent = 0, ba
         {(status || shownFacts.length > 0) && (
           <span className="flex min-w-0 items-center gap-1 text-xs leading-5 text-muted-foreground">
             {status && <StatusMark status={status} />}
-            {shownFacts.length > 0 && (
-              <span className="min-w-0 flex-1 truncate">
-                {shownFacts.map((fact, index) => (
-                  <Fragment key={index}>
-                    {(index > 0 || status) && <Dot />}
-                    {fact}
-                  </Fragment>
-                ))}
+            {firstGives && dotted.length > 1 ? (
+              <span className="flex min-w-0 flex-1 overflow-hidden">
+                <span className="min-w-0 truncate">{dotted[0]}</span>
+                {/* `pre` keeps the space before the first dot, which a box of its own would drop. */}
+                <span className="shrink-0 whitespace-pre">{dotted.slice(1)}</span>
               </span>
+            ) : (
+              dotted.length > 0 && <span className="min-w-0 flex-1 truncate">{dotted}</span>
             )}
           </span>
         )}
