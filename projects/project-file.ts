@@ -211,6 +211,17 @@ function parseMarker(text: string, source: string): ProjectMarker {
   return raw as unknown as ProjectMarker;
 }
 
+/** Whether the clone whose git common directory is `commonDir` carries exactly this marker. */
+export function hasMarker(commonDir: string, marker: ProjectMarker): boolean {
+  const path = join(commonDir, MARKER_NAME);
+  try {
+    const found = parseMarker(readFileSync(path, "utf8"), path);
+    return found.project === marker.project && found.repo === marker.repo && physical(found.homeGitDir) === physical(marker.homeGitDir);
+  } catch {
+    return false;
+  }
+}
+
 const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? (error as Error).message;
 const physical = (path: string): string => {
   try {

@@ -830,8 +830,11 @@ trap 'stop_lease_heartbeat; stop_plugin_pulse; stop_budget_guard; rm -f "$RALPH_
 # their output discarded — the host records a plugin's failure against the
 # plugin, never against the loop. With no plugin enabled, no subprocess is made
 # for them at all.
+# `RALPH_SEVERAL_REPOS` says that this script, and not only the CLIs it calls,
+# knows projects of several repositories: the CLIs are read afresh on every call,
+# while a running supervisor is the script it was started as (#923).
 record() {
-  bun "${RALPH_HOME}/loop/loop-state.ts" record "$@" >/dev/null 2>&1 || true
+  RALPH_SEVERAL_REPOS=1 bun "${RALPH_HOME}/loop/loop-state.ts" record "$@" >/dev/null 2>&1 || true
   [ -n "$LOOP_PLUGINS" ] && { bun "${RALPH_HOME}/plugins/plugins.ts" event "$@" >/dev/null 2>&1 || true; }
   bun "${RALPH_HOME}/loop/push-notification.ts" record "$@" >/dev/null 2>&1 || true
   renew_leases

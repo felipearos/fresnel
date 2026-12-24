@@ -264,9 +264,9 @@ further lines and shifts the paragraphs after it down.
 
 ### A project with several repositories
 
-**Not usable yet.** The harness can read such a project; nothing creates one
-until the CLI that writes these files lands (#923). What is here is what the
-later parts build on ([ADR 0003](adr/0003-a-project-file-groups-repositories.md)).
+Why it is built this way: [ADR 0003](adr/0003-a-project-file-groups-repositories.md).
+For now the tickets of such a project must be in Linear or Jira; GitHub issues
+come with #924. The dashboard does not create one yet (#926): use the CLI below.
 
 A project may hold several repositories, worked by one crew from one tracker.
 Two files on the host say so, and a checkout with neither is a project of its
@@ -289,8 +289,53 @@ credential and one lineup. What belongs to one app stays apart: the home
 repository's screenshot login is under the project's id, another's under its
 folder's name.
 
-`bun projects/projects.ts show`, run in a checkout, prints its project, and
-`state-dir` the directory its shared state is in.
+**Joining repositories** (`projects/projects.ts`, #923). Run it in a checkout of
+the project. Each command below takes `--dry-run`, which lists what it would do
+and writes nothing, and `--json`.
+
+| Command | What it does |
+| --- | --- |
+| `show` | Prints this checkout's project as JSON. |
+| `create [--name N] [--key K]` | Gives a project of one repository a file and a name. Its loops see no change. |
+| `rename N` | Changes the project's name. The id stays. |
+| `cap N` or `cap none` | Sets or lifts the cap on open pull requests. |
+| `add PATH [--key K] [--label L]` | Adds the repository cloned at `PATH`. The first time, `--home-key` and `--home-label` name this one. |
+| `remove K` | Takes a repository out. |
+
+To make one project out of two that already run:
+
+1. Choose the home repository. Its project id, tracker credential, claims and
+   roster become the project's, and its loops may go on running. If they were
+   started before this release, update the harness and restart them first; the
+   command refuses until then.
+2. Stop the loops of the other repository and let its pull requests merge.
+   Sign its tracker token out later if you like: the project uses home's.
+3. In the home checkout: `bun projects/projects.ts add ../acme-web --key web
+   --home-key api --dry-run`. It says everything that is in the way at once.
+4. Run it without `--dry-run`. It creates the repo labels in the tracker, puts
+   home's on every open ticket home was already offered, and writes the project
+   file and the two markers. It takes the other repository off the dashboard's
+   list, where the project now stands for both.
+5. Put the repo label on the new repository's tickets, and start its loops from
+   its own worktrees as before. The project's roster is home's: a loop name that
+   is only in the other repository's config is not in it, and the command says so.
+
+`add` is refused while the repository has a running loop, a ticket one of its
+loops still has claimed, or an open pull request from a loop; when its `origin`, its config and
+its slug disagree; when it belongs to another project; and when a key, label or
+repository is there twice. `remove` is refused for the same work in progress, and
+while an open ticket carries the repository's label. Something it cannot read
+counts as in the way. A refusal writes nothing. After an interruption, run the
+same command again: at every point in between, tickets are held rather than
+built twice.
+
+`remove` leaves the clone, its branches and its `.ralph/` alone. The repository
+is a project of its own again, on the tracker its own config names. The home
+repository goes last, and takes the project file with it. Tickets keep their repo
+labels.
+
+`state-dir` prints the directory the project's shared state is in, and
+`sibling-key` this repository's key when it is not home; scripts use both.
 
 The repositories share what says who has a ticket: the claim leases and their
 lock, the sleep, the usage-stop and Claude account overrides, the host lease,

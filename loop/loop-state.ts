@@ -323,6 +323,12 @@ export interface LoopState {
    * older than it, and for a harness that is not a git checkout.
    */
   harness?: RunHarness;
+  /**
+   * The supervisor was started by a `ralph.sh` that knows projects of several
+   * repositories (#923). One without it would push and read the sleep marker as
+   * if its repository were alone, so no second repository joins while it runs.
+   */
+  severalRepos?: true;
 }
 
 /**
@@ -589,6 +595,7 @@ export function parseLoopState(raw: string): LoopState | null {
       ? { lastIterationEndAt: fields.lastIterationEndAt }
       : {}),
     ...harnessIn(fields.harness),
+    ...(fields.severalRepos === true ? { severalRepos: true as const } : {}),
   };
 }
 
@@ -1305,7 +1312,7 @@ export interface RecordPatch {
 export function applyRecord(
   previous: LoopState | null,
   patch: RecordPatch,
-  base: { run: string; loop: string; pid: number | null; host: string; worktree: string },
+  base: { run: string; loop: string; pid: number | null; host: string; worktree: string; severalRepos?: boolean },
   nowIso: string,
 ): LoopState {
   const prior = previous?.run === base.run ? previous : null;
@@ -1342,6 +1349,8 @@ export function applyRecord(
     ...(resumedAt !== undefined ? { resumedAt } : {}),
     ...(lastIterationEndAt !== undefined ? { lastIterationEndAt } : {}),
     ...(harness !== undefined ? { harness } : {}),
+    // Said by the supervisor itself on every record, so never carried over from an earlier one.
+    ...(base.severalRepos === true ? { severalRepos: true as const } : {}),
   };
 }
 
@@ -1491,6 +1500,7 @@ function runRecord(root: string, argv: string[]): void {
       pid: Number.isInteger(process.ppid) && process.ppid > 0 ? process.ppid : null,
       host: hostname(),
       worktree: resolved(root),
+      severalRepos: process.env.RALPH_SEVERAL_REPOS === "1",
     },
     new Date().toISOString(),
   );
