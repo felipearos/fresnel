@@ -143,6 +143,28 @@ const PROJECTS: Record<string, ProjectLearnings> = {
         fix: null,
         again: [[6, "after PR #34102"]],
       },
+      {
+        title: "The gift card sandbox turns itself off after a quiet weekend",
+        age: 7,
+        seen: "Every gift card test failed on a Monday: the provider switches off a sandbox nobody has called for two days.",
+        workaround: "Skip the gift card specs until the sandbox answers again; the rest of the checkout still runs.",
+        fix: "an operator turns the sandbox on in the provider's console",
+      },
+      {
+        title: "The promo banner moves the wishlist button too",
+        age: 10,
+        seen: "e2e/wishlist.spec.ts failed once with the same shift under the click as the cart.",
+        workaround: "Re-run the check once, as for the cart.",
+        fix: "duplicate of `the-cart-e2e-flakes-when-the-promo-banner-loads-late`",
+      },
+      {
+        title: "The size guide opens under the sticky header on short screens",
+        age: 13,
+        seen: "Two tickets on the product page each moved the header's layer and hid the other's dialog.",
+        workaround: "Open the guide in the shared dialog, which has its own layer; never raise a z-index.",
+        fix: null,
+        change: "Name the page's layers in one file and refuse a bare z-index.",
+      },
     ],
     fixed: [
       { problem: "bun install ran out of disk in a fresh worktree", fixedBy: "#11872" },
