@@ -986,9 +986,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
         // The card cuts off what is wider than it, which the page audit does not see.
         const button = (await markAll.boundingBox())!;
-        const card = (await page.locator('[data-slot="card"]', { has: markAll }).boundingBox())!;
+        const feed = page.locator('[data-slot="card"]', { has: markAll });
+        const card = (await feed.boundingBox())!;
         expect(button.x).toBeGreaterThanOrEqual(card.x);
         expect(button.x + button.width).toBeLessThanOrEqual(card.x + card.width);
+        // Title, description and button each take their own line, in that order.
+        const title = (await feed.locator('[data-slot="card-title"]').boundingBox())!;
+        const description = (await feed.locator('[data-slot="card-description"]').boundingBox())!;
+        expect(description.y).toBeGreaterThanOrEqual(title.y + title.height);
+        expect(button.y).toBeGreaterThanOrEqual(description.y + description.height);
 
         // The marks reach past the filter, so the count on the button must too.
         await page.getByRole("combobox", { name: "Kind" }).tap();
