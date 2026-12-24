@@ -963,7 +963,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
-  describe("the pieces of the phone pages, in the gallery (#992, #993)", () => {
+  describe("the pieces of the phone pages, in the gallery (#992, #993, #994)", () => {
     const STATES = ofProject("/states");
     const LONG = /^Keep the streaming region/;
 
@@ -1479,6 +1479,121 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await expect.poll(foot, { timeout: RENDER_TIMEOUT_MS }).toBe(500);
       expect((await box()).top).toBeGreaterThanOrEqual(59);
     }));
+
+    describe("the filter sheet", () => {
+      const example = (gallery: Locator, name: string): Locator => gallery.locator("figure", { hasText: `filter sheet · ${name}` });
+      const titles = (figure: Locator): Promise<string[]> => figure.getByText(/^Check \d$/).allTextContents();
+
+      it.concurrent("has no fault at either width, with every choice 44 px high", inGallery(async ({ expect, page, gallery, sheet }) => {
+        const problems: string[] = [];
+        for (const name of ["none active", "three active", "a page in Spanish"]) {
+          const button = example(gallery, name).locator('[data-slot="filter-button"]');
+          expect(Math.round((await button.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
+          await button.tap();
+          await sheet.waitFor();
+          for (const screen of SCREENS) {
+            await page.setViewportSize(screen);
+            await settled(page, screen.width);
+            for (const { rule, element, detail } of await page.evaluate(auditPage)) problems.push(`${name} at ${screen.width}px: ${rule}: ${element} (${detail})`);
+            const boxes = await sheet.locator('[data-slot="filter-choice"], [data-sheet-foot] button').evaluateAll((all) =>
+              // Rounded: the browser places a box on fractions, and 44 can come out a hair less.
+              all.map((one) => ({ height: Math.round(one.getBoundingClientRect().height), right: one.getBoundingClientRect().right })),
+            );
+            expect(boxes).toHaveLength(13);
+            for (const { height, right } of boxes) {
+              expect(height, `${name} at ${screen.width}px`).toBeGreaterThanOrEqual(44);
+              expect(right, `${name} at ${screen.width}px`).toBeLessThanOrEqual(screen.width - 16);
+            }
+          }
+          await page.goBack();
+          await sheet.waitFor({ state: "detached" });
+        }
+        expect(problems, problems.join("\n")).toEqual([]);
+      }));
+
+      it.concurrent("keeps the button 44 px high on the pages whose controls are 32", inGallery(async ({ expect, gallery }) => {
+        const height = (mark: string): Promise<number> =>
+          gallery.evaluate((section, name) => {
+            section.setAttribute(name, "");
+            const { height } = section.querySelector('[data-slot="filter-button"]')!.getBoundingClientRect();
+            section.removeAttribute(name);
+            return Math.round(height);
+          }, mark);
+        for (const mark of ["data-thumb", "data-report-page"]) expect(await height(mark), mark).toBe(44);
+      }));
+
+      it.concurrent("counts each pick at once, keeps the picks when it closes, and Clear brings back everything", inGallery(async ({ expect, page, gallery, sheet, inSheet, focused }) => {
+        const figure = example(gallery, "none active");
+        const button = figure.locator('[data-slot="filter-button"]');
+        const named = (name: string): Promise<void> => gallery.page().locator(`[data-slot="filter-button"][aria-label="${name}"][data-record^="gallery-filters:"]`).waitFor({ state: "attached" });
+        const choice = (role: "radio" | "button", name: RegExp): Locator => sheet.getByRole(role, { name });
+        expect(await button.textContent()).toBe("Filter");
+        await button.tap();
+        await inSheet("Show 9").waitFor();
+
+        const failed = choice("radio", /^failed/);
+        await failed.tap();
+        await inSheet("Show 3").waitFor();
+        expect(await failed.getAttribute("aria-checked")).toBe("true");
+        await named("Filter, 1 active");
+        // The chosen one tapped again stays: one of them is always on.
+        await failed.tap();
+        expect(await failed.getAttribute("aria-checked")).toBe("true");
+
+        const ada = choice("button", /^ada/);
+        const bruno = choice("button", /^bruno/);
+        await ada.tap();
+        await inSheet("Show 1").waitFor();
+        await bruno.tap();
+        await inSheet("Show 2").waitFor();
+        expect([await ada.getAttribute("aria-pressed"), await bruno.getAttribute("aria-pressed")]).toEqual(["true", "true"]);
+        // Two loops are one filter, and an order is none.
+        await named("Filter, 2 active");
+        await choice("radio", /^oldest first/).tap();
+        await named("Filter, 2 active");
+
+        await inSheet("Show 2").tap();
+        await sheet.waitFor({ state: "detached" });
+        expect(new URL(page.url()).pathname).toBe(STATES);
+        await expect.poll(() => focused(button), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+        expect(await button.textContent()).toBe("Filter2");
+        expect(await titles(figure)).toEqual(["Check 5", "Check 1"]);
+
+        await button.tap();
+        await inSheet("Clear").tap();
+        await inSheet("Show 9").waitFor();
+        await named("Filter");
+        expect(await focused(inSheet("Clear"))).toBe(true);
+        expect(await choice("radio", /^oldest first/).getAttribute("aria-checked")).toBe("true");
+        await inSheet("Close").tap();
+        await sheet.waitFor({ state: "detached" });
+        expect(await titles(figure)).toHaveLength(9);
+      }));
+
+      it.concurrent("says that nothing matches instead of Show 0, in the page's words", inGallery(async ({ expect, gallery, sheet, inSheet }) => {
+        for (const [name, open, none, clear, all] of [
+          ["none active", "Filter", "No results", "Clear", "Show 9"],
+          ["a page in Spanish", "Filtrar", "Sin resultados", "Limpiar", "Ver 9"],
+        ] as const) {
+          const figure = example(gallery, name);
+          await figure.getByRole("searchbox").fill("nothing like this");
+          await figure.getByRole("button", { name: open, exact: true }).tap();
+          await sheet.locator("[data-sheet-foot]").getByRole("status").getByText(none, { exact: true }).waitFor();
+          expect(await sheet.locator("[data-sheet-foot]").getByRole("button").allTextContents()).toEqual([clear]);
+          await inSheet(clear).tap();
+          await inSheet(all).tap();
+          await sheet.waitFor({ state: "detached" });
+          expect(await titles(figure)).toHaveLength(9);
+        }
+      }));
+
+      it.concurrent("opens with the choices that are on, and the button says how many filters", inGallery(async ({ expect, gallery, sheet }) => {
+        await example(gallery, "three active").getByRole("button", { name: "Filter, 3 active" }).tap();
+        await sheet.waitFor();
+        const on = await sheet.locator('[data-slot="filter-choice"][data-state="on"]').allTextContents();
+        expect(on.map((words) => words.replace(/ \d+$/, ""))).toEqual(["failed", "ada", "bruno", "nightly", "newest first"]);
+      }));
+    });
   });
 
   describe("the address of a ticket and of a pull request (#862)", () => {
@@ -2205,6 +2320,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "gallery second view", path: ofProject("/states"), open: [press(/^Keep the streaming region/), press("Read the log")], save: null },
       { sheet: "gallery without a foot", path: ofProject("/states"), open: [press(/^Nightly backup/)], save: null },
       { sheet: "gallery form", path: ofProject("/states"), open: [press(/^Nightly review/)], save: /^Save$/ },
+      { sheet: "gallery filters", path: ofProject("/states"), open: [press("Filter, 3 active")], save: /^Show 2$/ },
     ];
 
     async function openSheet(page: Page, path: string, open: readonly Opener[]): Promise<void> {
