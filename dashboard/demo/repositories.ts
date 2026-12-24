@@ -12,6 +12,8 @@ import {
   type FrontierTicket,
   type FrontierTreeNode,
   type FrontierView,
+  type ProjectReposView,
+  type ProjectSetupView,
   type PullRowView,
   type RepositoryCiHealth,
   type StuckReason,
@@ -109,4 +111,13 @@ export function repositoriesCi(nowMs: number, ago: (ms: number) => string): Repo
     { repo: "web", read: { readAt, view: { ...empty, main: { state: "green", since: ago(31 * HOUR), build: 2_214 } }, problem: null } },
     { repo: "docs", read: { readAt, view: empty, problem: null } },
   ];
+}
+
+/** The Settings page's list: `docs` is the one whose setup nobody can tell, since its checkout is gone. */
+export function showcaseRepos(slug: string, path: string, setup: ProjectSetupView): ProjectReposView {
+  const row = (key: string) => ({ key, slug: `${slug}-${key}`, label: `repo:${key}`, path: `${path}-${key}`, home: false, setup, problem: null });
+  return {
+    name: "Kitchen sink",
+    repos: [{ ...row("api"), slug, path, home: true }, row("web"), { ...row("docs"), setup: null, problem: `no directory at ${path}-docs` }],
+  };
 }

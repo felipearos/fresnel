@@ -395,8 +395,13 @@ export function agentGuideRead(project: string | null): ReadTarget<RouteResponse
   return oneShot(scoped(project, "/api/agents/guide"));
 }
 
-export function setupDefaultsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/setup/defaults">> {
-  return oneShot(scoped(project, "/api/setup/defaults"));
+export function setupDefaultsRead(project: string | null, repo?: string): ReadTarget<RouteResponse<"GET /api/setup/defaults">> {
+  return oneShot(scoped(project, repo === undefined ? "/api/setup/defaults" : `/api/setup/defaults?repo=${encodeURIComponent(repo)}`));
+}
+
+/** The project's repositories and where each one's setup stands (#926). Polled: a merged setup pull request shows by itself. */
+export function projectReposRead(project: string): ReadTarget<RouteResponse<"GET /api/repos">> {
+  return polled(apiPath(project, "/api/repos"));
 }
 
 /** Unscoped: the host's checkouts and its default clone folder, read each time the add dialog opens. */

@@ -28,6 +28,8 @@ const FILE = {
   id: "acme",
   name: "Acme",
   home: "api",
+  // A triager needs a block of its own in a config, so it is nobody's default there.
+  loops: ["ralph", { name: "tia", role: "triager" }, { name: "wes", role: "coder" }],
   repos: [
     { key: "web", path: "/w/web", slug: "example-org/web", label: "repo:web" },
     { key: "api", path: "/w/api", slug: "example-org/api", label: "repo:api" },
@@ -40,9 +42,10 @@ describe("the project a clone belongs to", () => {
       id: "acme",
       name: "Acme",
       repos: [
-        { key: "api", path: "/w/api", slug: "example-org/api", home: true },
-        { key: "web", path: "/w/web", slug: "example-org/web", home: false },
+        { key: "api", path: "/w/api", slug: "example-org/api", label: "repo:api", home: true },
+        { key: "web", path: "/w/web", slug: "example-org/web", label: "repo:web", home: false },
       ],
+      coders: ["ralph", "wes"],
     });
   });
 
@@ -79,8 +82,8 @@ const lone = (root: FrontierTreeNode): FrontierView["tree"][number] => ({ spec: 
 const pull = (number: number, updatedAt: string): PullRowView => ({ number, title: `pr ${number}`, state: "green", draft: false, head: "h", author: null, review: null, additions: 0, deletions: 0, closes: [], updatedAt });
 const read = (over: Partial<FrontierRead> = {}): FrontierRead => ({ readAt: "2027-01-01T10:00:00.000Z", view: view(), problem: null, prs: [], pulls: [], pullsProblem: null, failedAt: null, ...over });
 const reads = (api: FrontierRead, web: FrontierRead): RepositoryRead[] => [
-  { repo: { key: "api", path: "/w/api", slug: "example-org/api", home: true, url: "https://github.com/example-org/api" }, read: api },
-  { repo: { key: "web", path: "/w/web", slug: "example-org/web", home: false, url: "https://github.com/example-org/web" }, read: web },
+  { repo: { key: "api", path: "/w/api", slug: "example-org/api", label: "repo:api", home: true, url: "https://github.com/example-org/api" }, read: api },
+  { repo: { key: "web", path: "/w/web", slug: "example-org/web", label: "repo:web", home: false, url: "https://github.com/example-org/web" }, read: web },
 ];
 
 describe("the repositories' backlogs as one", () => {

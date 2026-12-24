@@ -1071,6 +1071,9 @@ export interface FrontierRead {
   repos?: RepositoryView[];
 }
 
+/** Why the backlog of a repository with no Ralph config yet cannot be read (#926): no fault, and nothing to retry. */
+export const REPO_NOT_SET_UP = "it is not set up yet";
+
 /** One of a project's repositories, and how its part of the backlog was read. */
 export interface RepositoryView {
   key: string;
@@ -3536,6 +3539,51 @@ export interface AddProjectResult {
    * `needs-setup` would offer setup for a project that has it (#765).
    */
   status: ProjectStatus | null;
+  /** The project was added, and the name asked for could not be given to it: why. */
+  nameProblem?: string;
+}
+
+/** `GET /api/repos`: which repositories the project has (#926). */
+export interface ProjectReposView {
+  /** The name the project's own file gives it, or null when it has no file: it goes by its id. */
+  name: string | null;
+  /** Home first. A project with no file has one, without a key. */
+  repos: ProjectRepoView[];
+}
+
+/** One repository of a project, and where its setup stands. */
+export interface ProjectRepoView {
+  /** Its short name within the project, or null in a project with no file. */
+  key: string | null;
+  /** `owner/name`, or null when its clone names no GitHub address. */
+  slug: string | null;
+  /** The label that sends a ticket to it, or null in a project with no file. */
+  label: string | null;
+  /** Its main checkout. */
+  path: string;
+  home: boolean;
+  /** Null when it could not be told, with the reason in `problem`. */
+  setup: ProjectSetupView | null;
+  problem: string | null;
+}
+
+/** `POST /api/repos`: one change. With `dryRun` it is planned and not made. */
+export type ProjectReposRequest = { dryRun?: boolean } & (
+  | { action: "rename"; name: string }
+  | { action: "add"; path: string; key?: string; label?: string; homeKey?: string; homeLabel?: string }
+  | { action: "remove"; key: string }
+  /** Label an open ticket for one repository, and for no other. */
+  | { action: "route"; ticket: number; repo: string }
+);
+
+export interface ProjectReposResult {
+  dryRun: boolean;
+  /** What was done, or what would be, in order. */
+  steps: string[];
+  /** What the operator should know, and nothing does for them. */
+  notes: string[];
+  /** The project's repositories after it, in the file's order; none when it has no file then. */
+  repos: { key: string; slug: string; label: string }[];
 }
 
 /**

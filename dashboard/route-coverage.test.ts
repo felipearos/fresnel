@@ -99,6 +99,7 @@ function machine() {
     claudeAccounts: stub(),
     connectors: stub(),
     learningsFile: stub(),
+    projectRepos: stub(),
     evals: stub(),
     health: async () => ({}) as never,
     plan: async () => null,
