@@ -1531,7 +1531,7 @@ function trackerProblems(block: unknown, loops: unknown): string[] {
 }
 
 /** The tracker a validated file names, with the default filled in. */
-function resolveTracker(block: unknown): TrackerConfig {
+export function resolveTracker(block: unknown): TrackerConfig {
   if (!isObject(block) || block.kind === "github") return { kind: "github" };
   const spelt = isObject(block.states) ? block.states : {};
   const states: TrackerStates = {

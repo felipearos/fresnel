@@ -74,7 +74,11 @@ const addresses = (root: string, env: Env, ...flags: string[]): string[] =>
 export function originProblem(root: string, env: Env = process.env): string | null {
   const membership = membershipOf(root, env);
   if (membership.kind !== "member") return null;
-  const { slug, key } = membership.repo;
+  return addressProblem(root, membership.repo, env);
+}
+
+/** `originProblem` for a checkout that is, or is about to be (#923), the repository `repo` of a project. */
+export function addressProblem(root: string, { slug, key }: { slug: string; key: string }, env: Env = process.env): string | null {
   const file = `the project file says repository '${key}' is ${slug}`;
   const own = configuredRepo(root);
   if (own !== null && !same(own, slug)) return `${file}, but its .ralph/config.json says ${own}: correct the one that is wrong`;

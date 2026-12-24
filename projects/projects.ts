@@ -1,7 +1,19 @@
 #!/usr/bin/env bun
 /**
- * Projects with several repositories, by command (#914). Read-only for now:
- * nothing creates one yet (#923).
+ * Projects with several repositories, by command (#914). Run in a checkout of
+ * the project, any of its repositories or worktrees.
+ *
+ *   bun projects/projects.ts create [--name <name>] [--key <key>]
+ *                                        give a project of one repository a file of its own
+ *   bun projects/projects.ts rename <name>
+ *   bun projects/projects.ts cap <n>|none   the most open pull requests of its loops
+ *   bun projects/projects.ts add <path> [--key <key>] [--label <label>]
+ *                                       [--home-key <key>] [--home-label <label>]
+ *   bun projects/projects.ts remove <key>
+ *
+ * Each of those takes `--dry-run`, which says what it would do and writes
+ * nothing, and `--json`. Refused, it writes nothing and says all that is in the
+ * way (`projects/project-store.ts`). Interrupted, it is run again.
  *
  *   bun projects/projects.ts show        the project of the checkout it is run in, as JSON
  *   bun projects/projects.ts state-dir   the directory its repositories share state in
@@ -9,13 +21,18 @@
  *   bun projects/projects.ts sibling-key  this repository's key, or nothing in the home repository
  *                                        or a project of one: what tells its supervisors' units apart
  *
- * Exit 0 with the answer, 1 when the checkout belongs to a project that cannot
- * be read (the reason on stderr), 2 on a usage error.
+ * Exit 0 with the answer or once done, 1 when refused or when the checkout
+ * belongs to a project that cannot be read (the reason on stderr), 2 on a usage
+ * error.
  */
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+
 import { projectRoot } from "../loop/paths";
 import { projectProblem } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { gitCommonDir, membershipOf, sharedStateDir } from "./project-file";
+import type { Plan } from "./project-store";
 
 function show(root: string): number {
   const problem = projectProblem(root);
@@ -26,8 +43,8 @@ function show(root: string): number {
   const membership = membershipOf(root);
   const answer =
     membership.kind === "member"
-      ? { id: membership.project.id, name: membership.project.name, repo: membership.repo.key, home: membership.project.home, repos: membership.project.repos }
-      : { id: currentProjectId(root), name: null, repo: null, home: null, repos: [] };
+      ? { id: membership.project.id, name: membership.project.name, repo: membership.repo.key, home: membership.project.home, repos: membership.project.repos, maxOpenPullRequests: membership.project.maxOpenPullRequests ?? null }
+      : { id: currentProjectId(root), name: null, repo: null, home: null, repos: [], maxOpenPullRequests: null };
   console.log(JSON.stringify(answer, null, 2));
   return 0;
 }
@@ -52,15 +69,92 @@ function siblingKey(root: string): number {
   return 0;
 }
 
-const COMMANDS: Record<string, (root: string) => number> = { show, "state-dir": stateDir, "sibling-key": siblingKey };
+const READS: Record<string, (root: string) => number> = { show, "state-dir": stateDir, "sibling-key": siblingKey };
+
+const USAGE = `usage: bun projects/projects.ts show | state-dir | sibling-key
+       bun projects/projects.ts create [--name <name>] [--key <key>] | rename <name> | cap <n>|none
+                              | add <path> [--key <key>] [--label <label>] [--home-key <key>] [--home-label <label>]
+                              | remove <key>   [--dry-run] [--json]`;
+
+/** The options each verb takes beside `--dry-run` and `--json`, and whether it takes a value. */
+const WRITES: Record<string, { value: boolean; options: string[] }> = {
+  create: { value: false, options: ["name", "key"] },
+  rename: { value: true, options: [] },
+  cap: { value: true, options: [] },
+  add: { value: true, options: ["key", "label", "home-key", "home-label"] },
+  remove: { value: true, options: [] },
+};
+
+async function write(verb: string, args: string[], root: string): Promise<number> {
+  const { value: takesValue, options } = WRITES[verb]!;
+  let parsed: { values: Record<string, string | boolean | undefined>; positionals: string[] };
+  try {
+    parsed = parseArgs({
+      args,
+      allowPositionals: true,
+      options: { "dry-run": { type: "boolean" }, json: { type: "boolean" }, ...Object.fromEntries(options.map((name) => [name, { type: "string" as const }])) },
+    });
+  } catch (error) {
+    console.error(`projects: ${(error as Error).message}\n${USAGE}`);
+    return 2;
+  }
+  const { values, positionals } = parsed;
+  const text = (name: string): string | undefined => values[name] as string | undefined;
+  const cap = verb === "cap" ? (positionals[0] === "none" ? null : Number(positionals[0])) : null;
+  if (positionals.length !== (takesValue ? 1 : 0) || Number.isNaN(cap)) {
+    console.error(USAGE);
+    return 2;
+  }
+  const dryRun = values["dry-run"] === true;
+  const json = values.json === true;
+
+  // Loaded here alone: the reads above are asked by every script at every start.
+  const store = await import("./project-store");
+  const world = store.realWorld();
+  const plan = (): Plan | Promise<Plan> => {
+    if (verb === "create") return store.planCreate(root, { name: text("name"), key: text("key") }, world);
+    if (verb === "rename") return store.planRename(root, positionals[0]!, world);
+    if (verb === "cap") return store.planCap(root, cap, world);
+    if (verb === "remove") return store.planRemove(root, positionals[0]!, world);
+    return store.planAdd(root, resolve(positionals[0]!), { key: text("key"), label: text("label"), homeKey: text("home-key"), homeLabel: text("home-label") }, world);
+  };
+
+  const done: string[] = [];
+  const answer = (made: Plan, refusals: string[]): number => {
+    const steps = dryRun ? made.steps.map((step) => step.does) : done;
+    if (json) {
+      console.log(JSON.stringify({ ok: refusals.length === 0, dryRun, refusals, steps, notes: made.notes, project: made.project }, null, 2));
+    } else {
+      for (const step of steps) console.log(`${dryRun ? "would " : ""}${step}`);
+      if (refusals.length === 0 && steps.length === 0) console.log("nothing to do");
+      if (refusals.length === 0) for (const note of made.notes) console.log(`note: ${note}`);
+      for (const refusal of refusals) console.error(`projects: ${refusal}`);
+    }
+    return refusals.length === 0 ? 0 : 1;
+  };
+  let made: Plan = { refusals: [], steps: [], notes: [], project: null };
+  try {
+    if (dryRun) {
+      made = await plan();
+      return answer(made, made.refusals);
+    }
+    return await store.withProjectLock(root, world.env, async () => {
+      made = await plan();
+      if (made.refusals.length === 0) await store.carryOut(made, (line) => done.push(line));
+      return answer(made, made.refusals);
+    });
+  } catch (error) {
+    const why = (error as Error).message;
+    return answer(made, [done.length === 0 ? why : `${why}. What is listed above was done; run it again to finish`]);
+  }
+}
 
 if (import.meta.main) {
-  const argv = process.argv.slice(2);
-  const command = argv.length === 1 ? COMMANDS[argv[0]!] : undefined;
-  if (command === undefined) {
-    console.error("usage: bun projects/projects.ts show | state-dir | sibling-key");
+  const [verb = "", ...args] = process.argv.slice(2);
+  if (verb in WRITES) process.exitCode = await write(verb, args, projectRoot());
+  else if (verb in READS && args.length === 0) process.exitCode = READS[verb]!(projectRoot());
+  else {
+    console.error(USAGE);
     process.exitCode = 2;
-  } else {
-    process.exitCode = command(projectRoot());
   }
 }
