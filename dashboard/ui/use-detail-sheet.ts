@@ -43,7 +43,8 @@ export function useDetailSheet(id: string): DetailSheetControl {
    * a swap changes it here, and the entry under a second view follows when
    * Back lands on it, or the record from before the swap would come back.
    */
-  const [shown, setShown] = useState<{ record: string | null; opening: number | null }>({ record: null, opening: null });
+  // From the entry at once: a page that comes back to an open sheet starts its own state from the record.
+  const [shown, setShown] = useState<{ record: string | null; opening: number | null }>(() => ({ record: entry?.record ?? null, opening: entry?.opening ?? null }));
   if ((entry?.opening ?? null) !== shown.opening) setShown({ record: entry?.record ?? shown.record, opening: entry?.opening ?? null });
 
   /** A page reloaded with a ticket over the sheet: drawn now, the sheet would lie over the ticket. */
