@@ -173,7 +173,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `qodo` | retired, and ignored. It switched the loop's wait on a Qodo PR review, which was removed when Qodo's trial ended; a config that still carries the block loads as before, whatever the block holds |
 | `executorGuard` | optional; `{ "refuse": [...], "requireTargets": [...] }` — project commands the executor may not run at all, or only with file targets, on top of the built-in ones (see [Delegated code generation](#delegated-code-generation)) |
 | `ciDoctor` | optional, and only on a roster that names a `ci-doctor`; `{ "fixScope": [...], "neverTouch": [...], "pollSeconds": 300, "windowHours": 72, "autoRevert": true, "testTimeoutCeilingMs": 30000, "hookTimeoutCeilingMs": 120000, "retry": { "perCandidate": 1, "perDay": 6 }, "quarantine": { "file": "<path>", "cap": 3 } }` — every key optional and defaulted by the harness. `retry` may be lowered, never raised (see [The CI doctor](#the-ci-doctor)). `quarantine` has no default: it opts the project into [quarantine proposals](#the-ci-doctors-quarantine-proposals), and needs both keys |
-| `prMedic` | optional, and required once the roster names a `pr-medic`; `{ "branches": ["felipearosr/*"], "quietMinutes": 15, "maxPushes": 3 }`. `branches` says whose pull requests the medic may touch and has no default — a glob reaching a roster loop's own `<loop>/` branches, or one outside the harness's `*`/`?`/`**` dialect, is refused. The other two are bounded here and defaulted by the medic's own tickets (see [The PR medic](#the-pr-medic)) |
+| `prMedic` | optional, and required once the roster names a `pr-medic`; `{ "branches": ["felipearosr/*"], "quietMinutes": 15, "maxPushes": 3 }`; a `maxPushes` above 20 counts as 20. `branches` says whose pull requests the medic may touch and has no default — a glob reaching a roster loop's own `<loop>/` branches, or one outside the harness's `*`/`?`/`**` dialect, is refused. The other two are bounded here and defaulted by the medic's own tickets (see [The PR medic](#the-pr-medic)) |
 | `clerk` | optional, and required once the roster names a `clerk`; `{ "mode": "shadow", "channel": "C…", "canvas": "F…", "shadowCanvas": "F…", "operator": "U…", "dashboardUrl": "https://…/p/<project>/intake", "ignoreUsers": ["U…"], "jira": { "site": "example.atlassian.net", "project": "OA", "intakeProject": "OAI" }, "settleMinutes": 10, "joinMinutes": 3, "canvasMinutes": 15, "batchSize": 20, "regressionDays": 30, "rowCap": 32, "attachmentMaxMb": 100 }`. `channel` and `jira` have no default; `jira.intakeProject` is the Jira intake board a live clerk files on and reads its duplicate candidates from (required in `live` and `quiet`; see [Slack intake on a Jira board](#slack-intake-on-a-jira-board)) and `jira.project` the person board a confirmed ticket moves to; `operator` is the Slack user a canvas the clerk has to create is shared with; `ignoreUsers` (optional, Slack `U…`/`W…` ids, empty by default) are the team members whose messages are never reports (see [The clerk](#the-clerk)); `prRepos` (optional, `owner/name` repos, default `example-org/acme-backoffice` and `example-org/acme-pwa`, empty for none) are the app repos whose PRs the intake page links when one names a ticket's key; `dashboardUrl` (optional, https) is the intake page the canvas links to on a `Ver todo el backlog:` line, left out when absent (see `dashboard/README.md`, "The intake page"); `mode` defaults to `shadow`, which writes nothing to Slack or Jira, and `quiet` writes Jira as live does and nothing the team sees in Slack (see [Quiet mode](#quiet-mode)); `holdOaMove` (live or quiet; default true in quiet, false in live) keeps a confirmed to-person ticket on the intake board instead of creating it on `jira.project`; `pwaAgents` (optional, default false) says an agent project works the pwa repo, so a `pwa` report the session judges `agent` is not forced to a person; the plan validator and the clerk's prompt both read it; the numbers default to the values shown, `rowCap` may not exceed 32, `batchSize` 50 and `attachmentMaxMb` (the largest report file attached to a ticket, in MB) 1024 (see [The clerk](#the-clerk) and [Report files on the ticket](#report-files-on-the-ticket)) |
 | `appLabels` | optional, and required beside a `clerk` and for a triager on a Linear or Jira tracker; `{ "backoffice": "<label>", "pwa": "<label>" }`. The Slack intake's two app labels on the tracker: the clerk files each ticket under its app's label, and the rules that send a report to a person (both apps, or the pwa app with no agent project) read them. Not a harness default, because they are one deployment's label names; a keyed triager without them is refused at preflight, and a plan applied without them sends the report to a person. |
 | `verifier` | optional, and required once the roster names a `verifier` (and refused when it names none); `{ "productionUrl": "https://…", "deploy": { "source": "vercel" \| "github-deployments" \| "netlify", … }, "sentry": { "org": "…", "project": "…" }, "windowHours": 24, "checkIns": [1, 6, 24], "trafficFloor": true, "revert": { "rateFactor": 5, "minEvents": 10, "minUsers": 2 }, "follow": { "loopPrs": true, "humanPrs": true }, "mode": "observe" }`, plus optional `language` and `mergeCommand`, and `enabled` (default `true`; `false` switches the verifier off while its gate keeps polling). `productionUrl`, `deploy` and `sentry` have no default (see [The verifier](#the-verifier)) |
@@ -1701,7 +1701,8 @@ validated as strictly as it is:
   `ralph/123-x` under fnmatch — and a blast radius may not mean two things.
 - **`quietMinutes`** (15, applied by the gate). A head commit younger than this
   is skipped: the operator is probably still working on the branch.
-- **`maxPushes`** (3, applied by the gate). At most this many medic pushes to
+- **`maxPushes`** (3, applied by the gate; more than 20 counts as 20, since the
+  gate reads a branch's 20 newest commits). At most this many medic pushes to
   one pull request while it stays red; after that it comments, labels the pull
   request `<loop>-blocked` and stops. A new operator push clears the count. The
   gate counts the `Pr-Medic: <loop>` commits after the newest commit without
@@ -3739,6 +3740,30 @@ exits 75 with no reset time. The reset is when that one quota window ends, not
 a promise about the next read: on 2026-12-23 one user's GraphQL reads came from
 two quota windows in turn (2926 points used, reset 18:17Z; 233 used, reset
 18:39Z), so a spent window does not mean the next read is refused (#939).
+
+**A reserve for the work that ships** (#1003). When fewer than 1,000 GraphQL
+points are left in any quota window that has not reset, the coder's and the
+triager's gates stop asking the frontier for new work and wait their usual
+interval: `GitHub quota low — not looking for new work until <reset, UTC>`.
+A loop still picks up its own pull request, its own claim and its unpushed
+work, and the merge steps and the CI wait go on as before.
+
+- `frontier/github-quota.ts` keeps the host's one record,
+  `$XDG_STATE_HOME/ralph/github-quota.json` (default `~/.local/state/…`), with
+  one entry per window. The whole host asks GitHub at most once a minute, for
+  one point. `bun frontier/github-quota.ts --json` prints
+  `{"low":…,"resetAt":…}` and always exits 0.
+- After 60 minutes of standing down a loop asks the frontier once anyway, and
+  the 60 minutes start again. When each loop started is in
+  `quota-stand-down.json`, in the same directory.
+- Only projects whose tickets are GitHub issues stand down, and `--once` never
+  does. A quota or a start that cannot be read or written means no stand-down.
+- A stand-down is no failed read for the `gate-blind` alert, but it does not end
+  a count that has begun, and a pull request or claim list that could not be
+  read in the same poll counts as ever. It keeps an active hold, and gives the
+  loop turn (#920) back when nothing is begun here. A poll that was offered a
+  ticket and only waited for the turn asks again at the next one.
+- The 1,000 points and the 60 minutes are constants, not settings.
 
 The closed issues (the census that resolves a parent spec's children and
 whether a blocker is closed) are cached in

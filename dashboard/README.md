@@ -1048,9 +1048,13 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 
 The Automations page (Factory Settings, `/settings/automations`, `ui/automations.tsx`) draws
 them: an Automations tab grouped Active and Paused, a Runs tab with the last
-day's and week's successes and failures, and the dialog that creates or edits
-one, from scratch or a template. It opens on every automation; its filter
-narrows it to one project or the factory-wide ones. The demo answers
+day's and week's successes and failures, and the editor that creates or edits
+one, from scratch or a template. The editor is a dialog; under 768 px it is a
+full-height sheet of one column (#1046), with the timezone, grace, precheck and
+worktree folded into "More options", which opens by itself when a save fails on
+one of them. Only Cancel or a save closes the sheet; Escape and a tap outside do
+not. The page opens on every automation; its filter narrows it to one project or
+the factory-wide ones. The demo answers
 the read with a fixed fortnight of automations, a run in every status among
 them, and refuses the writes.
 
@@ -1891,8 +1895,10 @@ them, and refuses the writes.
   every alert of that loop at or before `through` is read. The page sends the
   newest unread alert's time, so one raised meanwhile stays unread. The mark is
   `.ralph/control/notifications-read.json` in the loop's checkout; it only moves
-  forward, and it records nothing but what the operator has seen. No
-  confirmation. Client errors are the control route's kinds.
+  forward, and it records nothing but what the operator has seen. The
+  route asks for no confirmation; the Notifications page asks before it marks
+  every loop's alerts, and a loop's own page does not. Client errors are the
+  control route's kinds.
 - `GET /api/loops/:name/history` — the loop's audit history, `{ loop,
   generatedAt, entries, runs, problems }`, newest first, at most 100. `runs` is
   `{ runs, problem }`: the loop's last 50 runs from `.ralph/logs/runs.jsonl`
@@ -1992,7 +1998,7 @@ them, and refuses the writes.
   keeps between 360px and 600px, and leaves the page at least 420px.
   The panel and its toggle appear only on the pages that draw tickets or PRs
   (`PANEL_PAGES` in `ui/side-panel-model.ts`: the agents, a loop's page, the
-  backlog, CI, notifications, ownership and reconciliation), and there only where the page
+  backlog, CI, notifications, ownership, reconciliation and the gallery at `/states`), and there only where the page
   and the panel both fit at their minimums beside the sidebar. The page still scrolls the window; the
   panel sticks under the header. The PR list is capped at `gh`'s
   `OPEN_PULLS_LIMIT` (200), and says so when it is full. A PR
@@ -2387,9 +2393,10 @@ subject, ticket, iteration, time, the redacted body, and a chip per channel that
 says whether it got it and why not — with **Mark read**. **History** lists what
 operators did to the loop, newest first: each command, Stop now and plugin
 repair with its outcome, the operator's reason, the recorded answer and, for a
-refused Stop now, the check that failed. The overview's **Notifications** panel
-shows the newest alerts across every loop. With no records, each panel says so;
-a record that cannot be read is a sentence in its panel, never a failed page.
+refused Stop now, the check that failed. The **Notifications** page shows the
+newest alerts across every loop, and its **Mark all N read** asks first, saying
+how many are high priority. With no records, each panel says so; a record that
+cannot be read is a sentence in its panel, never a failed page.
 
 When a plugin is enabled for the project or the host, the loop page shows a **Fix** panel
 per plugin: its checks in order, whether each passed and what failed, a button
@@ -2809,7 +2816,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `preview.ts` — `bun run dashboard:preview` serves the real shell over canned
   loops on its own port, rebuilding on `ui/` changes (`RALPH_PREVIEW_WATCH=0`
   turns that off, as `dashboard:dev` does); `/states` renders every
-  loop-header state. It never touches a loop. Its loops are a canned
+  loop-header state and the [pieces of the phone pages](#phone-pieces). It never touches a loop. Its loops are a canned
   `RuntimeSnapshot`, rebuilt per read. The preview is an adapter of the route
   registry: every row has one decision in a mapping the compiler checks
   complete (`preview-decisions.ts`), so a new row fails to compile until the
@@ -3001,8 +3008,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   setup PR) reads as merged at once. Mark read (`POST
   /api/notifications/read`, #105) is answered on every project: the body is
   judged by the live parser, a loop off the roster is `404 UnknownLoop`, and
-  the mark joins the edit log in simulated time, so it covers the same alerts
-  at every read and both notification feeds show them read; a mark behind
+  the mark joins the edit log in simulated time (by the alert's age in a project
+  whose ages are fixed, #1077), so it covers the same alerts at every read and
+  both notification feeds show them read; a mark behind
   the standing one keeps it, as live. A loop keeps one mark entry, moved
   forward in its slot, and a re-save of a project's lineup replaces its newest
   saved view when the file reads the same, so neither fills the log. The chat panel (#105, `demo/chat.ts`)
@@ -4182,7 +4190,7 @@ bun x vitest run dashboard/demo/phone-width.e2e.test.ts
 `demo/phone-width.e2e.test.ts` (#863; it serves the built demo with
 `demo/built-demo.ts`, as the click-through does) opens every main page of the demo's
 `kitchen-sink` project in headless Chromium with touch, at 390 px and then
-360 px, and checks six rules on each (`demo/phone-audit.ts`):
+360 px, and checks seven rules on each (`demo/phone-audit.ts`):
 
 | Rule | Fails when |
 | --- | --- |
@@ -4192,6 +4200,7 @@ bun x vitest run dashboard/demo/phone-width.e2e.test.ts
 | `covered` | another element lies over a control, or a tab spills out of its strip |
 | `tap-target` | a control is under 32 px high to a finger; an invisible hit area (`::after`, a label) counts, and a link in a sentence is exempt |
 | `input-zoom` | a field's text is under 16 px, so an iPhone zooms the page |
+| `overlap` | in an open sheet or dialog, a field lies over another field or a label (#1046) |
 
 A page that breaks a rule today has a line in `KNOWN_FAULTS`, one per page and
 rule (`"/backlog tap-target"`; a page outside a project is
@@ -4201,19 +4210,22 @@ add one for a page that passed. The frame around the pages (header, sleep and
 bridge banners, sidebar sheet, dialogs, toasts) cannot be listed. The suite
 opens each of these at both widths, except the bridge banner, which only the
 remote page draws, and also simulates a notch and a home bar. Of the
-frame's dialogs it opens two: Sleep project and the automation editor. It also
+frame's dialogs it opens Sleep project, and it checks the automation editor's
+sheet under the same notch. It also
 measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab; the loop page's Pause, Stop,
-their menus and Models; and its Details, each row opened.
+their menus and Models; its Details, each row opened; and the Notifications
+page's confirmation before marking every alert read, opened at both widths.
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every
 spend scope, and there a text that ends in an ellipsis fails too (#866).
 
 It also opens the sheets the settings are edited in (#867): models, difficulty
-routing, verifier, sentinel, reviewer, add agent, add project, add connector and
-the review of a settings change. Each passes the same rules at both widths, and
+routing, verifier, sentinel, reviewer, add agent, add project, add connector,
+the review of a settings change, and the automation editor, new and existing,
+with a loop action and with an agent prompt (#1046). Each passes the same rules at both widths, and
 at 390 by 500 px, about what an open keyboard leaves, every field and the save
 button can be scrolled clear of whatever covers them. A new sheet gets a row in
 `SHEETS`. The remove button of
@@ -4282,3 +4294,47 @@ when the first line of content is more than 110 px from the top, when a notice
 is over 32 px high, when a title is cut or drawn twice, when an intro is left
 on the page, or when page-level text starts more than 16 px from the edge.
 The walk runs with the harness notice shown.
+
+### Phone pieces
+
+The phone form of a table or a list (#993, for the pages of #988). The gallery
+at `/states` draws their forms (`ui/phone-gallery.tsx`), and the phone
+suite measures and drives them there.
+
+- `RecordRow` (`ui/record-row.tsx`): a title of up to two lines, one line of
+  facts, and optionally a status (an icon and its word), a value at the right, a
+  face at the left, an indent and a thin bar. With `onOpen` the whole row is one
+  button, at least 44 px high. A row whose text may be cut must have it: there
+  is no `CutText` in a row, the sheet shows the whole.
+- `RecordList` (same file): rows under small group headings, the `first` few and
+  a "Show all N" button.
+- `DetailSheet` (`ui/detail-sheet.tsx`) with `useDetailSheet(id)`
+  (`ui/use-detail-sheet.ts`): the bottom sheet a row opens.
+
+```tsx
+const sheet = useDetailSheet("runs"); // one id per sheet of the page
+<RecordRow title={run.title} {...sheet.row(run.id)} />
+<DetailSheet sheet={sheet} find={(id) => runs?.find((run) => run.id === id) ?? (runs ? null : undefined)}>
+  {(run) => ({
+    title: run.title,
+    body: <DetailFields fields={[{ label: "Started", value: run.started }]} />,
+    foot: <Button onClick={() => stop(run.id)}>Stop</Button>,
+    views: { log: { title: "Log", body: <Log run={run.id} /> } }, // sheet.show("log")
+  })}
+</DetailSheet>
+```
+
+`find` reads the page's live data on every draw. `null` means the record is
+gone: the sheet stays open on how it was last seen, says so, and its foot stops
+working. `undefined` means the data has not been read yet. `sheet.open(id)` on
+an open sheet swaps the record; `form: true` gives a view the full height. The
+words of the list and of the sheet are set with `texts`. The sheet is for a
+phone: where a page has room for the ticket panel, a ticket opened from it goes
+to the panel, behind it.
+
+What is open is in the history entry (`ui/detail-sheet-model.ts`), not in the
+address: Back closes the second view, then the sheet, and a ticket opened from
+the sheet lies over it. What else rewrites the entry while a sheet may be open
+must carry `keptSheetState`, or the sheet closes.
+
+`SHEETS` in the phone suite has a row for each form of the sheet.

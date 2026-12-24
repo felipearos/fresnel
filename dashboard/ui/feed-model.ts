@@ -60,6 +60,33 @@ export function unreadMarks(feeds: NotificationFeed[]): { loop: string; through:
   });
 }
 
+/**
+ * How many alerts "mark all read" would mark, and how many of them are high
+ * priority. Over the loops' whole feeds, as `unreadMarks` is: `recent` is one
+ * filtered page, and the marks reach past it. The server sends each loop's
+ * newest 100 alerts only (`FEED_LIMIT`, `dashboard/records.ts`), so a loop with
+ * more unread is counted as 100, as the unread badge does.
+ */
+export function unreadCounts(feeds: NotificationFeed[]): { total: number; high: number } {
+  const unread = feeds.flatMap((feed) => feed.notifications.filter((alert) => !alert.read));
+  return { total: unread.length, high: unread.filter((alert) => alert.priority === "high").length };
+}
+
+/** The button that asks first: `Mark all 45 read`. */
+export const markAllLabel = (total: number): string => (total === 1 ? "Mark 1 read" : `Mark all ${total} read`);
+
+/** What the confirmation says before every loop's alerts are marked read. */
+export function markAllQuestion({ total, high }: { total: number; high: number }): { title: string; description: string } {
+  if (total === 1) {
+    return {
+      title: "Mark 1 alert read?",
+      description: `${high === 1 ? "It is high priority. " : ""}It stays in the list, but this cannot be undone.`,
+    };
+  }
+  const highLine = high === 0 ? "" : `${high} ${high === 1 ? "is" : "are"} high priority. `;
+  return { title: `Mark all ${total} alerts read?`, description: `${highLine}They stay in the list, but this cannot be undone.` };
+}
+
 /** Why a feed is empty, in the operator's words. */
 export function emptyFeed(problem: RecordProblem | null): { text: string; tone: Tone } {
   if (problem === null) return { text: "No alerts in the feed.", tone: "neutral" };

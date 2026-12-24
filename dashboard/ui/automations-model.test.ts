@@ -17,7 +17,9 @@ import {
   filterAutomations,
   filterRuns,
   groupAutomations,
+  isMoreOptionsProblem,
   lastRunLabel,
+  moreOptionsSummary,
   nextRunLabel,
   relativeTime,
   runStats,
@@ -270,5 +272,82 @@ describe("the dialog's spec", () => {
       if (result.ok) expect(result.spec.project).toBe("acme-shop");
     }
     expect(new Set(TEMPLATES.map((template) => template.id)).size).toBe(TEMPLATES.length);
+  });
+});
+
+describe("the phone's More options (#1046)", () => {
+  const summary = (fields: Partial<AutomationDraft>): string =>
+    moreOptionsSummary({ ...emptyDraft("acme-shop"), timezone: "America/Santiago", graceMinutes: 240, ...fields });
+
+  it("sums up the folded fields in one line", () => {
+    expect(summary({})).toBe("America/Santiago · 4 hours grace · no precheck");
+    expect(summary({ graceMinutes: 90 })).toBe("America/Santiago · 90 minutes grace · no precheck");
+    expect(summary({ timezone: "  " })).toBe("no timezone · 4 hours grace · no precheck");
+    expect(summary({ precheck: "true", precheckTimeoutSeconds: 60 })).toBe("America/Santiago · 4 hours grace · precheck, 1 min");
+    expect(summary({ precheck: "true", precheckTimeoutSeconds: 45 })).toBe("America/Santiago · 4 hours grace · precheck, 45 sec");
+    expect(summary({ precheck: "  " })).toBe("America/Santiago · 4 hours grace · no precheck");
+  });
+
+  it("names a prompt's worktree only where it is not the default, and never a loop action's", () => {
+    const worktree = { base: " develop ", keepWorkspace: true };
+    expect(summary({ kind: "prompt", ...worktree })).toBe("America/Santiago · 4 hours grace · no precheck · from develop · worktree kept");
+    expect(summary({ kind: "prompt", base: " " })).toBe("America/Santiago · 4 hours grace · no precheck");
+    expect(summary({ kind: "loop", ...worktree })).toBe("America/Santiago · 4 hours grace · no precheck");
+  });
+
+  it("knows the dialog's own problem with a timezone, and no other of its problems", () => {
+    const blank = specOf({ ...emptyDraft(null), timezone: "", schedule: { ...emptyDraft(null).schedule, preset: "custom", cron: "x" } });
+    if (blank.ok) throw new Error("a blank draft gave a spec");
+    expect(blank.problems.filter(isMoreOptionsProblem)).toEqual(["Name a timezone, such as Europe/Lisbon."]);
+    expect(blank.problems).toHaveLength(4);
+  });
+
+  it.each([
+    // automations/automations.ts
+    "'Mars/Base' is not a timezone",
+    "graceMinutes must be a whole number of minutes up to a week",
+    "action.base must be a branch name",
+    "precheck must be an object or null",
+    "precheck.timeoutSeconds must be a whole number from 1 to 600",
+    "the precheck is required",
+    "the precheck is longer than 2000 characters",
+    // dashboard/automations-group.ts
+    "'timezone' is required",
+    "'timezone' is 65 characters; keep it under 64",
+    "'timezone' must be one line",
+    "'graceMinutes' must be a whole number from 0 to 10080",
+    "'base' is required",
+    "'base' is 201 characters; keep it under 200",
+    "'base' must be one line",
+    "'action.base' must be a branch name",
+    "'action.keepWorkspace' must be true or false",
+    "'precheck' must be a JSON object",
+    "'command' is required",
+    "'command' is 2001 characters; keep it under 2000",
+    "'precheck.timeoutSeconds' must be a whole number from 1 to 600",
+  ])("opens for %s", (message) => {
+    expect(isMoreOptionsProblem(message)).toBe(true);
+    // As the CLI prints it on stderr, which is what the route answers.
+    expect(isMoreOptionsProblem(`automations: ${message}`)).toBe(true);
+  });
+
+  it.each([
+    "no registered project is called 'timezone'",
+    "no registered project is called 'x' is not a timezone'",
+    "no automation is called 'precheck'",
+    "project 'precheck' has no repository 'base'",
+    "action.repo must be a repository of the project",
+    "action.loops must be a list of loop names",
+    "the prompt is longer than 20000 characters",
+    "the minute field 'timezone' is not a number, range, list or step",
+    "'timezone' has 1 fields; a schedule takes five (minute hour day month weekday)",
+    "'name' is required",
+    "'schedule' must be one line",
+    "'project' is 201 characters; keep it under 200",
+    "'action.runner' must be one of claude, codex",
+    "",
+  ])("stays shut for %s", (message) => {
+    expect(isMoreOptionsProblem(message)).toBe(false);
+    expect(isMoreOptionsProblem(`automations: ${message}`)).toBe(false);
   });
 });

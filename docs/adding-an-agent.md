@@ -662,7 +662,9 @@ contract suite (`loop/gate-contract.ts`) against it. An idle answer to a poll
 that could not read its source says so in `unread` (`unreadOf` in
 `frontier/github-rate-limit.ts` builds it, `"not-asked"` is a poll that made no
 read): without it the runner takes the source as read, and the operator is
-never told that the gate is blind (#634). It reports its outcome
+never told that the gate is blind (#634). An answer with `unread` also keeps the
+loop turn (#920), unless it says `nothingBegun`: no work is begun here, though
+new work was not looked for (#1003). It reports its outcome
 through the runner: given `RALPH_GATE_OUTCOME_FILE`, the runner writes the
 outcome as fields, and a poll's work answer describes its work in them (the
 ticket, the claim, the PR to watch, whether the loop holds it, and intake

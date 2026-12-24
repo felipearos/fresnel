@@ -27,7 +27,7 @@
  * is shimmed. Nothing here touches the network, GitHub, or a real ticket.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -49,11 +49,15 @@ import {
   parsePick,
   parseRecovery,
   probeLimits,
+  readsGithubIssues,
   recoverableClaims,
   waitingLine,
   type TakeOnePick,
 } from './frontier-gate';
+import { writeCredential } from '../tracker/credentials';
+import { quotaRecordPath } from './github-quota';
 import { RateLimitedError, unreadOf } from './github-rate-limit';
+import { standDownPath } from './quota-stand-down';
 import {
   controlSliceSeconds,
   formatDuration,
@@ -1446,6 +1450,30 @@ const pollGate = async (
   return { lines, argv: readFileSync(argvFile, 'utf8').split('\n').filter(Boolean) };
 };
 
+/** Loggd's project config with its tickets in Linear. */
+const linearProject = (): string => {
+  const project = scratchDir('gate-linear-');
+  cpSync(join(PROJECT, '.ralph'), join(project, '.ralph'), { recursive: true });
+  const configPath = join(project, '.ralph', 'config.json');
+  // `sentinel` and `reviewer` go with the non-coder loops: loggd rosters senti
+  // and revi and carries their blocks (loggd#2909, loggd#3618), and a block with
+  // no loop of its role rostered is refused.
+  const { ciDoctor, prMedic, sentinel, reviewer, loops, ...rest } = JSON.parse(readFileSync(configPath, 'utf8'));
+  void ciDoctor;
+  void prMedic;
+  void sentinel;
+  void reviewer;
+  writeFileSync(
+    configPath,
+    JSON.stringify({
+      ...rest,
+      loops: (loops as unknown[]).filter((loop) => typeof loop === 'string'),
+      tracker: { kind: 'linear', team: 'AND', workspace: 'acme' },
+    }),
+  );
+  return project;
+};
+
 describe('the gate as a process', () => {
   it('--once exits 0 and names the ticket when the frontier has one', () => {
     const run = runGate(['--once'], {
@@ -1795,25 +1823,7 @@ describe('the gate as a process', () => {
     // #334: nothing in the loop can connect the tracker, so the gate must not
     // send an iteration to fail at it, and must not read GitHub issues the
     // project does not use. It says why and waits for the operator.
-    const project = scratchDir('gate-linear-');
-    cpSync(join(PROJECT, '.ralph'), join(project, '.ralph'), { recursive: true });
-    const configPath = join(project, '.ralph', 'config.json');
-    // `sentinel` and `reviewer` go with the non-coder loops: loggd rosters senti
-    // and revi and carries their blocks (loggd#2909, loggd#3618), and a block with
-    // no loop of its role rostered is refused.
-    const { ciDoctor, prMedic, sentinel, reviewer, loops, ...rest } = JSON.parse(readFileSync(configPath, 'utf8'));
-    void ciDoctor;
-    void prMedic;
-    void sentinel;
-    void reviewer;
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        ...rest,
-        loops: (loops as unknown[]).filter((loop) => typeof loop === 'string'),
-        tracker: { kind: 'linear', team: 'AND', workspace: 'acme' },
-      }),
-    );
+    const project = linearProject();
     const run = runGate(['--once'], { RALPH_PROJECT: project, RALPH_LOOP_NAME: 'ralph', XDG_CONFIG_HOME: scratchDir('gate-noconfig-') });
     expect(run.status).not.toBe(0);
     expect(run.stdout).toContain("the project's tracker is not connected");
@@ -2603,5 +2613,128 @@ describe('the gate as a process, holding on a refuted verdict (#771)', () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('work available');
     expect(run.stdout).toContain('#42');
+  });
+});
+
+describe('the gate as a process, while the GitHub quota is low (#1003)', () => {
+  const RESET = Date.parse('2099-01-01T00:00:00Z');
+  const LOW = 'GitHub quota low — not looking for new work until 2099-01-01T00:00:00.000Z';
+  const MINUTE = 60_000;
+  const ROOT = realpathSync(PROJECT);
+
+  /** A host of its own whose quota is low, and whose loop has stood down for `minutes` when given. */
+  const lowHost = (minutes?: number): { XDG_STATE_HOME: string } => {
+    const env = { XDG_STATE_HOME: scratchDir('gate-quota-') };
+    mkdirSync(dirname(quotaRecordPath(env)), { recursive: true });
+    writeFileSync(quotaRecordPath(env), JSON.stringify({ version: 1, askedAt: Date.now(), windows: { [RESET / 1000]: 10 } }));
+    if (minutes !== undefined) {
+      writeFileSync(standDownPath(env), JSON.stringify({ version: 1, loops: { [ROOT]: Date.now() - minutes * MINUTE } }));
+    }
+    return env;
+  };
+  const starts = (env: NodeJS.ProcessEnv): Record<string, number> => JSON.parse(readFileSync(standDownPath(env), 'utf8')).loops;
+  const frontierLines = (argv: string[]): string[] => argv.filter((line) => line.includes('frontier/next.ts'));
+  const OFFERS_601 = { FAKE_FRONTIER_JSON: JSON.stringify(pick({ ticket: 601, title: 'Do the thing' })) };
+
+  it('waits, naming the reset, and never runs the frontier', async () => {
+    const run = await pollGate(['1', '--claim'], { ...OFFERS_601, ...lowHost() });
+    expect(run.lines[0]).toContain(LOW);
+    expect(run.lines[1]).toContain(LOW);
+    expect(run.lines.join('\n')).not.toContain('work available');
+    expect(frontierLines(run.argv)).toEqual([]);
+  });
+
+  it.each([
+    ['its own pull request', { FAKE_PR_JSON: JSON.stringify([{ number: 9, isDraft: false, body: STAMPED }]) }, '#9'],
+    ['its own claim', { FAKE_CLAIMS_JSON: '[{"number":628}]' }, '#628'],
+    ['local recovery work', { FAKE_LOCAL_STATUS: ' M src/recovery.ts' }, 'local recovery work'],
+  ])('still reports %s, which ends the stand-down', async (_name, over, expected) => {
+    const env = lowHost(10);
+    const run = await pollGate(['1'], { RALPH_LOOP_NAME: 'ralph', ...over, ...env });
+    expect(run.lines.join('\n')).toContain('work available');
+    expect(run.lines.join('\n')).toContain(expected);
+    expect(frontierLines(run.argv)).toEqual([]);
+    expect(starts(env)).toEqual({});
+  });
+
+  it('--once runs the frontier', () => {
+    const run = runGate(['--once'], { ...OFFERS_601, ...lowHost() });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('#601');
+    expect(frontierLines(run.argv)).toHaveLength(1);
+  });
+
+  it('does not release an active hold', async () => {
+    const store = join(scratchDir('gate-verdict-'), 'gate-verdict.json');
+    writeFileSync(store, JSON.stringify({
+      version: 1, kind: 'frontier-ticket', ticket: 42, first: new Date().toISOString(), notified: false, released: false, reholds: 0,
+    }));
+    const run = await pollGate(['1'], { ...lowHost(), RALPH_GATE_VERDICT_STORE: store });
+    expect(run.lines.join('\n')).not.toContain('hold released');
+    expect(run.lines[0]).toContain(LOW);
+    expect(run.lines[1]).toContain(LOW);
+  });
+
+  it('asks the frontier once in a new process when the hour is over, then stands down again', async () => {
+    const run = await pollGate(['1'], lowHost(61));
+    expect(run.lines[0]).toContain('the frontier is empty');
+    expect(run.lines[1]).toContain(LOW);
+    expect(frontierLines(run.argv)).toHaveLength(1);
+  });
+
+  it('is only for a project whose issues are on GitHub', () => {
+    expect(readsGithubIssues('github')).toBe(true);
+    // A repository of a project with several has a Tracker for its GitHub issues (#924).
+    expect(readsGithubIssues({ kind: 'github' })).toBe(true);
+    expect(readsGithubIssues({ kind: 'linear' })).toBe(false);
+    expect(readsGithubIssues({ kind: 'jira' })).toBe(false);
+    expect(readsGithubIssues(null)).toBe(false);
+  });
+
+  /** `probeForClaim` with a loop that must stand down, in a process of its own so the fakes on PATH answer it. */
+  const stoodDown = (over: Record<string, string>): unknown => {
+    const script = join(scratchDir('gate-stand-down-'), 'ask.ts');
+    writeFileSync(
+      script,
+      `import { probeForClaim } from ${JSON.stringify(GATE)};\n` +
+        // A Linear tracker reads over fetch, which no test may let out.
+        "globalThis.fetch = async () => { throw new Error('no network in tests'); };\n" +
+        "const limits = { readMs: 60000, frontierMs: 60000 };\n" +
+        "console.log(JSON.stringify(await probeForClaim('coder', limits, { standDown: async () => '2099-01-01T00:00:00.000Z' })));\n",
+    );
+    const argvFile = join(fakeBinDir, `argv-${Math.random().toString(36).slice(2)}`);
+    const result = spawnSync(REAL_BUN, [script], {
+      cwd: REPO_ROOT, encoding: 'utf8', env: gateEnv({ FAKE_ARGV_FILE: argvFile, ...over }),
+    });
+    expect(result.stderr).toBe('');
+    return JSON.parse(result.stdout);
+  };
+
+  it('does not hold a Linear project off its frontier', () => {
+    const config = scratchDir('gate-linear-config-');
+    writeCredential('acme', { kind: 'linear', apiKey: 'placeholder' }, { XDG_CONFIG_HOME: config });
+    const answer = stoodDown({
+      FAKE_FRONTIER_JSON: JSON.stringify(pick({ ticket: 601, title: 'Do the thing' })),
+      RALPH_PROJECT: linearProject(), RALPH_PROJECT_ID: 'acme', RALPH_LOOP_NAME: 'ralph', XDG_CONFIG_HOME: config,
+    });
+    expect(answer).toMatchObject({ verdict: { work: true, why: expect.stringContaining('#601') } });
+  });
+
+  // `toEqual` on the whole answer: a `rateLimited` in it would fail these.
+  it('is undetermined and not throttled, with nothing asked', () => {
+    expect(stoodDown({})).toEqual({
+      verdict: { work: false, undetermined: true, why: LOW, unread: 'not-asked', nothingBegun: true },
+      claim: null,
+    });
+  });
+
+  it('keeps the failure of a pull request list that could not be read', () => {
+    expect(stoodDown({ FAKE_GH_STATUS: '1', FAKE_CLAIMS_STATUS: '0', FAKE_GH_STDERR: 'HTTP 502' })).toEqual({
+      verdict: {
+        work: false, undetermined: true, why: LOW,
+        unread: { source: 'GitHub', detail: expect.stringContaining('HTTP 502') },
+      },
+      claim: null,
+    });
   });
 });

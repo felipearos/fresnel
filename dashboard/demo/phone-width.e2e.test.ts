@@ -33,7 +33,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright-core";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type TestContext } from "vitest";
 
 import type { FrontierRead } from "../contracts";
 import { findChromium } from "../e2e-chromium";
@@ -102,7 +102,7 @@ const NOT_AUDITED: Readonly<Record<string, string>> = {
   "/p/$project/factory": "redirects to /factory",
   "/p/$project/settings": "redirects to the project's General settings",
   "/p/$project/intake": "stands alone, in a frame of its own",
-  "/p/$project/states": "the gallery of every state, for whoever builds the pages",
+  "/p/$project/states": "the gallery of every state; the pieces of the phone pages in it have tests of their own",
 };
 
 /**
@@ -314,6 +314,23 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       return [`${path}: could not be measured: ${error instanceof Error ? error.message : String(error)}`];
     }
     return [...verdict(path, findings, KNOWN_FAULTS), ...frame];
+  }
+
+  /**
+   * Waits until the open sheet is drawn and stands still: its form is a chunk
+   * of its own that then waits for a read, and it slides in when it opens and
+   * again after each `auditPage`, which stops every animation while it measures.
+   */
+  async function still(page: Page): Promise<void> {
+    await page.waitForFunction(
+      () => {
+        const sheet = [...document.querySelectorAll<HTMLElement>('[data-slot="sheet-content"], [data-slot="dialog-content"]')].at(-1);
+        if (sheet === undefined || sheet.innerText.trim() === "" || sheet.querySelector('[data-slot="skeleton"]') !== null) return false;
+        return sheet.getAnimations().every(({ playState }) => playState === "finished");
+      },
+      undefined,
+      { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+    );
   }
 
   it("has no fault on any page beyond the known ones", async () => {
@@ -647,7 +664,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       );
     }
 
-    /** What is wrong with the frame as it stands: the six rules, then its controls under a notch. */
+    /** What is wrong with the frame as it stands: the seven rules, then its controls under a notch. */
     async function frameProblems(page: Page, what: string, width: number): Promise<string[]> {
       const faults = (await page.evaluate(auditPage)).filter(({ region }) => region === "frame");
       const problems = faults.map(({ rule, element, detail }) => `${what} at ${width}px: ${rule}: ${element} (${detail})`);
@@ -715,10 +732,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         problems.push(...(await frameProblems(page, "dialog on a short screen", screen.width)));
         await page.setViewportSize(screen);
 
-        // The dialog with the most in it: tabs, long texts and small print.
+        // A sheet over the whole screen, its head and foot at the edges: here for the notch, its faults are "the sheets"' to find.
         await open(page, "/settings/automations");
         await page.getByRole("button", { name: "New automation" }).first().click();
-        await dialog.locator("textarea").first().waitFor();
+        await page.locator('[data-slot="sheet-content"] textarea').first().waitFor();
         problems.push(...(await frameProblems(page, "automation editor", screen.width)));
 
         expect(problems, problems.join("\n")).toEqual([]);
@@ -946,6 +963,273 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
+  describe("the record row and the detail sheet, in the gallery (#993)", () => {
+    const STATES = ofProject("/states");
+    const LONG = /^Keep the streaming region/;
+
+    /** The gallery open on a phone, and what the tests do on it. */
+    async function openGallery(context: BrowserContext) {
+      const page = await context.newPage();
+      page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+      const crashes: string[] = [];
+      page.on("pageerror", (error) => crashes.push(error.message));
+      const gallery = page.locator("[data-phone-gallery]");
+      const sheet = page.locator("[data-detail-sheet]");
+      const row = (name: string | RegExp) => gallery.getByRole("button", { name });
+      /** What scrolls inside the sheet: the view in front. */
+      const body = sheet.locator(".overflow-y-auto:not([hidden])");
+
+      await page.goto(`${demo!.origin}${STATES}`, { timeout: RENDER_TIMEOUT_MS });
+      expect(await rendered(page)).toBe(true);
+      await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+      await gallery.waitFor();
+      // The rest is the gallery of the loop's header: no phone page's, and slow to draw again at each step.
+      await gallery.evaluate((section) => {
+        for (const other of section.parentElement!.children) if (other !== section) (other as HTMLElement).style.display = "none";
+      });
+      return {
+        page,
+        crashes,
+        gallery,
+        sheet,
+        row,
+        inSheet: (name: string) => sheet.getByRole("button", { name, exact: true }),
+        focused: (locator: Locator): Promise<boolean> => locator.evaluate((element) => element === document.activeElement),
+        scrolled: (): Promise<number> => body.evaluate((element) => element.scrollTop),
+        scrollSheet: (to: number): Promise<void> => body.evaluate(
+            (element, top) =>
+              new Promise<void>((done) => {
+                // The event comes a frame later, and a finger is never faster than it.
+                element.addEventListener("scroll", () => done(), { once: true });
+                element.scrollTop = top;
+              }),
+            to,
+          ),
+        openRow: async (name: string | RegExp): Promise<void> => {
+          await row(name).tap();
+          await sheet.waitFor();
+        },
+      };
+    }
+
+    /** Each test has a phone of its own, so they need not wait for one another. */
+    const inGallery = (run: (on: Awaited<ReturnType<typeof openGallery>> & Pick<TestContext, "expect">) => Promise<void>) => async ({ expect }: TestContext): Promise<void> => {
+      const context = await phone();
+      try {
+        const on = await openGallery(context);
+        // The test's own: `expect.poll` of tests that run at once cannot tell whose it is.
+        await run({ ...on, expect });
+        expect(on.crashes).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    };
+
+    it.concurrent("has no fault at either width, folded and with every row shown", inGallery(async ({ expect, page, gallery }) => {
+      const problems: string[] = [];
+      for (const unfold of [false, true]) {
+        if (unfold) await gallery.getByRole("button", { name: "Show all 7" }).tap();
+        for (const screen of SCREENS) {
+          await page.setViewportSize(screen);
+          await settled(page, screen.width);
+          for (const { rule, element, detail } of await page.evaluate(auditPage)) problems.push(`${screen.width}px: ${rule}: ${element} (${detail})`);
+          const low = await gallery.locator('[data-slot="record-row"]').evaluateAll((rows) => rows.filter((one) => one.getBoundingClientRect().height < 44).length);
+          if (low > 0) problems.push(`${screen.width}px: ${low} rows under 44px`);
+        }
+      }
+      expect(problems, problems.join("\n")).toEqual([]);
+      expect(await gallery.getByRole("button", { name: "Show fewer" }).count()).toBe(1);
+      expect(await gallery.getByText("Finished", { exact: true }).count()).toBe(1);
+    }));
+
+    it.concurrent("draws a title of 120 characters on two lines in the row, and whole in the sheet", inGallery(async ({ expect, page, sheet, row, openRow }) => {
+      for (const screen of SCREENS) {
+        await page.setViewportSize(screen);
+        await settled(page, screen.width);
+        const title = row(LONG).getByText(LONG);
+        const lines = await title.evaluate((text) => text.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(text).lineHeight));
+        expect(Math.round(lines), `at ${screen.width}px`).toBe(2);
+        await openRow(LONG);
+        const heading = sheet.getByRole("heading", { name: LONG });
+        expect((await heading.innerText()).length).toBe(120);
+        expect(await heading.evaluate((text) => text.scrollHeight <= text.clientHeight && text.scrollWidth <= text.clientWidth)).toBe(true);
+        await page.goBack();
+        await sheet.waitFor({ state: "detached" });
+      }
+    }));
+
+    it.concurrent("goes back one step at a time: the second view, the sheet, and only then the page", inGallery(async ({ expect, page, sheet, row, inSheet, focused, scrolled, scrollSheet, openRow }) => {
+      await openRow(LONG);
+      await scrollSheet(200);
+      const button = inSheet("Read the log");
+      await button.scrollIntoViewIfNeeded();
+      const at = await scrolled();
+      expect(at).toBeGreaterThan(0);
+      await button.tap();
+      await sheet.getByRole("heading", { name: /^Log of/ }).waitFor();
+      await scrollSheet(50);
+
+      await page.goBack();
+      await sheet.getByRole("heading", { name: LONG }).waitFor();
+      expect(await scrolled()).toBe(at);
+      expect(await focused(button)).toBe(true);
+
+      await page.goBack();
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+      await expect.poll(() => focused(row(LONG)), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+
+      // The blank page the tab opened on.
+      await page.goBack();
+      await expect.poll(() => page.url(), { timeout: RENDER_TIMEOUT_MS }).toBe("about:blank");
+    }));
+
+    it.concurrent("closes from the second view in one tap, leaves nothing for Back, and opens again", inGallery(async ({ expect, page, sheet, inSheet, openRow }) => {
+      await openRow(LONG);
+      await inSheet("Read the log").tap();
+      await inSheet("Back").waitFor();
+      // Twice in one turn, as an impatient thumb does.
+      await inSheet("Close").evaluate((button) => {
+        (button as HTMLElement).click();
+        (button as HTMLElement).click();
+      });
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+      await openRow("Rebuild the search index");
+      expect(await sheet.getByRole("heading", { name: "Rebuild the search index" }).count()).toBe(1);
+      await page.keyboard.press("Escape");
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+    }));
+
+    it.concurrent("keeps its place through a refresh, and stays open over a record that is gone", inGallery(async ({ expect, sheet, row, inSheet, scrolled, scrollSheet, openRow }) => {
+      await openRow(LONG);
+      await scrollSheet(120);
+      await inSheet("Refresh").tap();
+      await sheet.getByText("2 times").waitFor();
+      expect(await scrolled()).toBe(120);
+
+      await inSheet("Take off the list").tap();
+      await sheet.getByRole("status").getByText("no longer in the list").waitFor();
+      expect(await row(LONG).count()).toBe(0);
+      expect(await sheet.getByRole("heading", { name: LONG }).count()).toBe(1);
+      expect(await scrolled()).toBe(120);
+      expect(await inSheet("Refresh").isDisabled()).toBe(true);
+      await inSheet("Close").tap();
+      await sheet.waitFor({ state: "detached" });
+    }));
+
+    it.concurrent("swaps to another record without closing, and gives the focus to that one's row", inGallery(async ({ expect, page, sheet, row, inSheet, focused, scrolled, scrollSheet, openRow }) => {
+      await openRow(LONG);
+      await scrollSheet(120);
+      await inSheet("Next").tap();
+      await sheet.getByRole("heading", { name: "Nightly backup of the shared store" }).waitFor();
+      expect(await scrolled()).toBe(0);
+      // This one has nothing to do, so no foot.
+      expect(await sheet.locator("[data-sheet-foot]").count()).toBe(0);
+      await page.goBack();
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+      await expect.poll(() => focused(row(/^Nightly backup/)), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+    }));
+
+    it.concurrent("lies under a ticket opened from it, also after a reload, and Back returns to it", inGallery(async ({ expect, page, gallery, sheet, openRow }) => {
+      const ticket = page.locator("[data-panel-sheet]");
+      await openRow(LONG);
+      await sheet.getByRole("link", { name: /^#\d+$/ }).tap();
+      await ticket.waitFor();
+      expect(await sheet.count()).toBe(1);
+      await page.goBack();
+      await ticket.waitFor({ state: "detached" });
+      await sheet.getByRole("heading", { name: LONG }).waitFor();
+
+      await sheet.getByRole("link", { name: /^#\d+$/ }).tap();
+      await ticket.waitFor();
+      await page.reload();
+      await ticket.waitFor();
+      await gallery.waitFor({ state: "attached" });
+      expect(await sheet.count()).toBe(0);
+      await page.goBack();
+      await sheet.getByRole("heading", { name: LONG }).waitFor();
+      await page.goBack();
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+    }));
+
+    it.concurrent("opens straight on a second view, and leaves it in one Close", inGallery(async ({ expect, page, sheet, inSheet, row, openRow }) => {
+      const before = await page.evaluate(() => history.length);
+      await openRow(/^Sweep of every/);
+      await inSheet("Back").waitFor();
+      expect(await page.evaluate(() => history.length)).toBe(before + 2);
+      await inSheet("Close").tap();
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+      expect(await row(/^Sweep of every/).count()).toBe(1);
+    }));
+
+    it.concurrent("opens and stays usable where the address names a ticket and the panel has room for it", inGallery(async ({ expect, page, sheet, openRow }) => {
+      await page.setViewportSize({ width: 1600, height: 900 });
+      await page.goto(`${demo!.origin}${STATES}?ticket=4160`, { timeout: RENDER_TIMEOUT_MS });
+      expect(await rendered(page)).toBe(true);
+      await openRow(LONG);
+      await page.reload();
+      await sheet.getByRole("heading", { name: LONG }).waitFor();
+      expect(await sheet.count()).toBe(1);
+    }));
+
+    it.concurrent("gives a swapped record its own place, not the one of the record before", inGallery(async ({ expect, page, sheet, inSheet, scrolled, scrollSheet, openRow }) => {
+      await openRow("Rebuild the search index");
+      await scrollSheet(200);
+      await inSheet("Read the log").evaluate((button) => (button as HTMLElement).click());
+      await inSheet("Back").tap();
+      await inSheet("Next").waitFor();
+      expect(await scrolled()).toBe(200);
+      await inSheet("Next").tap();
+      await sheet.getByRole("heading", { name: "Export the month's invoices" }).waitFor();
+      await inSheet("Read the log").evaluate((button) => (button as HTMLElement).click());
+      await sheet.getByRole("heading", { name: /^Log of Export/ }).waitFor();
+      await page.goBack();
+      await inSheet("Next").waitFor();
+      // After the router has put back what it remembers, which is a frame or two later.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await scrolled()).toBe(0);
+    }));
+
+    it.concurrent("stays under the notch when it stands on the demo's bar", inGallery(async ({ expect, page, sheet, openRow }) => {
+      await page.addStyleTag({ content: ":root { --safe-top: 59px !important; --demo-banner-height: 94px !important }" });
+      const edges = () => sheet.evaluate((element) => [element.getBoundingClientRect().top, element.getBoundingClientRect().bottom].map(Math.round));
+      for (const name of [LONG, /^Nightly review/]) {
+        await openRow(name);
+        await expect.poll(async () => (await edges())[1], { timeout: RENDER_TIMEOUT_MS }).toBe(844 - 94);
+        expect((await edges())[0]).toBeGreaterThanOrEqual(59);
+        await page.goBack();
+        await sheet.waitFor({ state: "detached" });
+      }
+    }));
+
+    it.concurrent("keeps the foot above the keyboard and clear of the home bar, inside the screen", inGallery(async ({ expect, page, sheet, openRow }) => {
+      await page.addStyleTag({ content: ":root { --safe-top: 59px !important; --safe-bottom: 34px !important }" });
+      const foot = () => sheet.locator("[data-sheet-foot]").evaluate((element) => Math.round(element.getBoundingClientRect().bottom));
+      const box = () => sheet.evaluate((element) => ({ top: Math.round(element.getBoundingClientRect().top), height: Math.round(element.getBoundingClientRect().height) }));
+      await openRow(LONG);
+      await expect.poll(foot, { timeout: RENDER_TIMEOUT_MS }).toBe(844 - 34);
+      expect((await box()).height).toBeLessThanOrEqual(Math.ceil(844 * 0.9));
+      await page.goBack();
+      await sheet.waitFor({ state: "detached" });
+
+      await openRow(/^Nightly review/);
+      await expect.poll(foot, { timeout: RENDER_TIMEOUT_MS }).toBe(844 - 34);
+      expect((await box()).top).toBeGreaterThanOrEqual(59);
+      // What a phone does when its keyboard opens: the page stays as tall, and less of it is seen.
+      await page.evaluate(() => {
+        Object.defineProperty(window.visualViewport!, "height", { configurable: true, value: 500 });
+        window.visualViewport!.dispatchEvent(new Event("resize"));
+      });
+      await expect.poll(foot, { timeout: RENDER_TIMEOUT_MS }).toBe(500);
+      expect((await box()).top).toBeGreaterThanOrEqual(59);
+    }));
+  });
+
   describe("the address of a ticket and of a pull request (#862)", () => {
     const AGENTS = ofProject("/");
     const LOOP = `/p/${SHOWCASE_ID}/loops/${SHOWCASE_ROSTER[0]!.name}`;
@@ -1103,6 +1387,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       }
     }
 
+    /** The button that asks before every loop's alerts are marked read. */
+    const MARK_ALL = /^Mark (all )?\d+ read$/;
+
+    /** The first number in the words of `element`. */
+    const numberIn = async (element: Locator): Promise<number> => Number(/\d+/.exec(await element.innerText())![0]);
+
+    /** How many alerts the Unread chip counts. */
+    const unreadOn = (page: Page): Promise<number> => numberIn(page.getByRole("button", { name: /^Unread/ }));
+
     it("give a long alert at most three lines, and a screen at least three alerts", async () => {
       await onPhone("/notifications", SCREENS[0], async (page) => {
         const { lines, whole } = await page.evaluate(() => {
@@ -1153,10 +1446,68 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await unread.tap();
         await expect.poll(() => unread.getAttribute("aria-pressed"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
         // Fewer, not none: the showcase leaves some loops' alerts unread, which is not this suite's to judge.
-        const left = async () => Number(/\d+/.exec(await unread.innerText())![0]);
-        const before = await left();
-        await page.getByRole("button", { name: "Mark read" }).tap();
-        await expect.poll(left, { timeout: RENDER_TIMEOUT_MS }).toBeLessThan(before);
+        const before = await unreadOn(page);
+        await page.getByRole("button", { name: MARK_ALL }).tap();
+        await page.locator('[data-slot="dialog-content"]').getByRole("button", { name: "Mark all read" }).tap();
+        await expect.poll(() => unreadOn(page), { timeout: RENDER_TIMEOUT_MS }).toBeLessThan(before);
+      });
+    });
+
+    it.each(SCREENS)("ask before marking every alert read, at $width px", async (screen) => {
+      await onPhone("/notifications", screen, async (page) => {
+        const markAll = page.getByRole("button", { name: MARK_ALL });
+        const dialog = page.locator('[data-slot="dialog-content"]');
+        const unread = await unreadOn(page);
+
+        // The card cuts off what is wider than it, which the page audit does not see.
+        const button = (await markAll.boundingBox())!;
+        const feed = page.locator('[data-slot="card"]', { has: markAll });
+        const card = (await feed.boundingBox())!;
+        expect(button.x).toBeGreaterThanOrEqual(card.x);
+        expect(button.x + button.width).toBeLessThanOrEqual(card.x + card.width);
+        // The page's title and intro are the frame's (#990), so the count is what the button could crowd.
+        const count = (await feed.locator('[data-slot="card-title"] [data-slot="badge"]').boundingBox())!;
+        expect(count.x + count.width).toBeLessThanOrEqual(button.x);
+
+        // The marks reach past the filter, so the count on the button must too.
+        await page.getByRole("combobox", { name: "Kind" }).tap();
+        await page.getByRole("option", { name: /^gate-failure/ }).tap();
+        // Drawn once the narrowed list has arrived.
+        await page.getByRole("button", { name: "Clear filters" }).waitFor();
+        expect(await numberIn(markAll)).toBe(unread);
+
+        const ask = async (): Promise<void> => {
+          await markAll.tap();
+          await dialog.waitFor();
+          await still(page);
+        };
+        await ask();
+        expect(await numberIn(dialog.locator('[data-slot="dialog-title"]'))).toBe(unread);
+        expect(await dialog.innerText()).toMatch(/\d+ (is|are) high priority/);
+        const box = (await dialog.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(screen.width);
+        const faults = await page.evaluate(auditPage);
+        expect(faults.map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
+        await still(page);
+
+        const closings: readonly (() => Promise<void>)[] = [
+          () => dialog.getByRole("button", { name: "Cancel" }).tap(),
+          () => page.keyboard.press("Escape"),
+          () => page.touchscreen.tap(screen.width / 2, 20),
+        ];
+        for (const [index, close] of closings.entries()) {
+          if (index > 0) await ask();
+          await close();
+          await dialog.waitFor({ state: "detached" });
+          expect(await unreadOn(page)).toBe(unread);
+          expect(await numberIn(markAll)).toBe(unread);
+        }
+
+        // A mark sent by mistake could land after those reads: a fresh load reads the feed again.
+        await page.reload();
+        expect(await rendered(page)).toBe(true);
+        expect(await unreadOn(page)).toBe(unread);
       });
     });
 
@@ -1216,6 +1567,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await page.getByRole("menuitem", { name }).click();
     };
 
+    const AUTOMATIONS = "/settings/automations";
+
     /** Where each sheet is, what opens it, and the button that saves it (none: it only lists or explains). */
     const SHEETS: readonly { sheet: string; path: string; open: readonly Opener[]; save: RegExp | null; asksNothing?: true }[] = [
       { sheet: "models", path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), open: [press(/^Models/)], save: /^Save lineup$/ },
@@ -1245,24 +1598,33 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         open: [press("Add connector"), (page) => page.locator('[data-slot="dialog-content"]').getByRole("button", { name: "Add", exact: true }).first().click()],
         save: /^Connect$/,
       },
+      { sheet: "automation editor, agent prompt", path: AUTOMATIONS, open: [press("New automation"), press(/^More options/)], save: /^Create$/ },
+      {
+        sheet: "automation editor, loop action",
+        path: AUTOMATIONS,
+        open: [press("New automation"), (page) => page.getByRole("radio", { name: "Loop action" }).click(), press(/^More options/)],
+        save: /^Create$/,
+      },
+      {
+        // The one demo project of several repositories: only there is Repository drawn.
+        sheet: "automation editor, with a repository",
+        path: AUTOMATIONS,
+        open: [
+          press("New automation"),
+          (page) => page.locator("#automation-project").click(),
+          (page) => page.getByRole("option", { name: SHOWCASE_ID, exact: true }).click(),
+          (page) => page.locator("#automation-repo").waitFor(),
+        ],
+        save: /^Create$/,
+      },
+      // The demo's fullest of each kind: one with a precheck and a branch, one with loops as chips.
+      { sheet: "automation editor, an existing prompt", path: AUTOMATIONS, open: [press(/^Nightly flake hunt/), press(/^More options/)], save: /^Save$/ },
+      { sheet: "automation editor, an existing loop action", path: AUTOMATIONS, open: [press(/^Pause two coders/), press(/^More options/)], save: /^Save$/ },
+      { sheet: "gallery record", path: ofProject("/states"), open: [press(/^Keep the streaming region/)], save: null },
+      { sheet: "gallery second view", path: ofProject("/states"), open: [press(/^Keep the streaming region/), press("Read the log")], save: null },
+      { sheet: "gallery without a foot", path: ofProject("/states"), open: [press(/^Nightly backup/)], save: null },
+      { sheet: "gallery form", path: ofProject("/states"), open: [press(/^Nightly review/)], save: /^Save$/ },
     ];
-
-    /**
-     * Waits until the open sheet is drawn and stands still: its form is a chunk
-     * of its own that then waits for a read, and it slides in when it opens and
-     * again after each `auditPage`, which stops every animation while it measures.
-     */
-    async function still(page: Page): Promise<void> {
-      await page.waitForFunction(
-        () => {
-          const sheet = [...document.querySelectorAll<HTMLElement>('[data-slot="sheet-content"], [data-slot="dialog-content"]')].at(-1);
-          if (sheet === undefined || sheet.innerText.trim() === "" || sheet.querySelector('[data-slot="skeleton"]') !== null) return false;
-          return sheet.getAnimations().every(({ playState }) => playState === "finished");
-        },
-        undefined,
-        { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
-      );
-    }
 
     async function openSheet(page: Page, path: string, open: readonly Opener[]): Promise<void> {
       page.setDefaultTimeout(RENDER_TIMEOUT_MS);
@@ -1339,6 +1701,155 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       } finally {
         await context.close();
       }
+    });
+
+    describe("the automation editor (#1046)", () => {
+      const editor = (page: Page): Locator => page.locator('[data-slot="sheet-content"]');
+      const more = (page: Page): Locator => editor(page).getByRole("button", { name: /^More options/ });
+
+      /** Runs `check` on a new automation's editor, opened and at rest on `screen`. */
+      async function onEditor(screen: { width: number; height: number }, check: (page: Page) => Promise<void>): Promise<void> {
+        const context = await phone();
+        try {
+          const page = await context.newPage();
+          await page.setViewportSize(screen);
+          await openSheet(page, AUTOMATIONS, [press("New automation")]);
+          await check(page);
+        } finally {
+          await context.close();
+        }
+      }
+
+      /** Two frames on: what an event set off has been drawn. */
+      const drawn = (page: Page): Promise<void> =>
+        page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+      it("opens with no field in focus and More options closed, and only Cancel closes it", async () => {
+        await onEditor(SCREENS[0], async (page) => {
+          expect(await page.evaluate(() => document.activeElement?.getAttribute("data-slot"))).toBe("sheet-content");
+          expect(await more(page).getAttribute("aria-expanded")).toBe("false");
+          const summary = await more(page).innerText();
+          await more(page).tap();
+          const timezone = await page.locator("#automation-timezone").inputValue();
+          expect(timezone).not.toBe("");
+          expect(summary).toContain(timezone);
+          expect(summary).toContain(`${await page.locator("#automation-grace").innerText()} grace`);
+          expect(await page.locator("#automation-precheck").inputValue()).toBe("");
+          expect(summary).toContain("no precheck");
+
+          const name = page.locator("#automation-name");
+          await name.fill("Half written");
+          await page.keyboard.press("Escape");
+          await drawn(page);
+          expect(await editor(page).getAttribute("data-state")).toBe("open");
+          // By hand: the sheet is as wide as the screen, so no finger reaches what is behind it.
+          await page.locator('[data-slot="sheet-overlay"]').evaluate((overlay) => {
+            const touch = { bubbles: true, cancelable: true, composed: true, pointerType: "touch", isPrimary: true };
+            overlay.dispatchEvent(new PointerEvent("pointerdown", touch));
+            overlay.dispatchEvent(new PointerEvent("pointerup", touch));
+            overlay.dispatchEvent(new PointerEvent("click", touch));
+          });
+          await drawn(page);
+          expect(await editor(page).getAttribute("data-state")).toBe("open");
+          expect(await name.inputValue()).toBe("Half written");
+
+          await editor(page).getByRole("button", { name: "Cancel" }).tap();
+          await editor(page).waitFor({ state: "detached" });
+        });
+      });
+
+      it("opens More options on a problem in it, and keeps its foot above a keyboard with every problem listed", async () => {
+        await onEditor(SCREENS[0], async (page) => {
+          await more(page).tap();
+          await page.locator("#automation-timezone").fill("");
+          await more(page).tap();
+          await page.locator("#automation-timezone").waitFor({ state: "detached" });
+          // An empty cron line as well: then all that can be wrong with a draft at once is.
+          await page.locator("#automation-schedule").tap();
+          await page.getByRole("option", { name: "Custom" }).tap();
+          await page.getByRole("textbox", { name: "Cron line" }).fill("");
+          await editor(page).getByRole("button", { name: "Create", exact: true }).tap();
+
+          await page.locator("#automation-timezone").waitFor();
+          expect(await more(page).getAttribute("aria-expanded")).toBe("true");
+          const foot = page.locator('[data-slot="sheet-footer"]');
+          await foot.getByText("Name a timezone").waitFor();
+
+          await page.setViewportSize({ width: 390, height: 500 });
+          await settled(page, 390);
+          const problems = foot.getByRole("listitem");
+          expect(await problems.allInnerTexts()).toEqual([
+            expect.stringMatching(/^Name the automation/),
+            expect.stringMatching(/^Write the prompt/),
+            expect.stringMatching(/^A cron line/),
+            expect.stringMatching(/^Name a timezone/),
+          ]);
+          const inView = async (control: Locator): Promise<void> => {
+            const { x, y, width, height } = await boxOf(control);
+            expect([x >= 0, y >= 0, x + width <= 390, y + height <= 500], String(control)).toEqual([true, true, true, true]);
+          };
+          await inView(foot);
+          for (const name of ["Cancel", "Create"]) {
+            const button = foot.getByRole("button", { name, exact: true });
+            await inView(button);
+            expect((await boxOf(button)).height, name).toBeGreaterThanOrEqual(44);
+          }
+          // The list scrolls in its own box, so the last of them is a swipe away and not lost.
+          for (const problem of await problems.all()) {
+            await problem.scrollIntoViewIfNeeded();
+            const seen = await problem.evaluate((item) => {
+              const [own, list] = [item.getBoundingClientRect(), item.parentElement!.getBoundingClientRect()];
+              return own.top >= list.top - 1 && own.bottom <= list.bottom + 1;
+            });
+            expect(seen, await problem.innerText()).toBe(true);
+          }
+        });
+      });
+
+      it("lists its templates inside a short screen, and one picked fills the name and the prompt", async () => {
+        await onEditor({ width: 360, height: 500 }, async (page) => {
+          await editor(page).getByRole("button", { name: "Use template" }).tap();
+          const menu = page.getByRole("menu");
+          await menu.waitFor();
+          // Until it stands still: it opens by growing.
+          await menu.evaluate((element) => Promise.all(element.getAnimations().map(({ finished }) => finished)));
+          const { x, y, width, height } = await boxOf(menu);
+          expect(x).toBeGreaterThanOrEqual(0);
+          expect(y).toBeGreaterThanOrEqual(0);
+          expect(x + width).toBeLessThanOrEqual(360);
+          expect(y + height).toBeLessThanOrEqual(500);
+          await page.getByRole("menuitem", { name: /Weekly dependency audit/ }).tap();
+          await menu.waitFor({ state: "detached" });
+          expect(await page.locator("#automation-name").inputValue()).toBe("Weekly dependency audit");
+          expect(await page.locator("#automation-prompt").inputValue()).toMatch(/^Audit this project's dependencies/);
+        });
+      });
+
+      it("keeps a draft when the phone is turned, and a stray tap or Escape does not lose it there either", async () => {
+        await onEditor(SCREENS[0], async (page) => {
+          await page.locator("#automation-name").fill("Half written");
+          await page.setViewportSize({ width: 844, height: 390 });
+          const dialog = page.locator('[data-slot="dialog-content"]');
+          await dialog.waitFor();
+          const name = dialog.getByRole("textbox", { name: "Name" });
+          expect(await name.inputValue()).toBe("Half written");
+          expect(await name.evaluate((field) => field === document.activeElement)).toBe(false);
+          await page.touchscreen.tap(4, 195);
+          await page.keyboard.press("Escape");
+          await drawn(page);
+          expect(await dialog.getAttribute("data-state")).toBe("open");
+          await dialog.getByRole("button", { name: "Cancel" }).click();
+          await dialog.waitFor({ state: "detached" });
+        });
+      });
+
+      it("is a dialog on a desktop, with Name in focus", async () => {
+        await onEditor({ width: 1280, height: 900 }, async (page) => {
+          expect(await editor(page).count()).toBe(0);
+          expect(await page.locator('[data-slot="dialog-content"]').count()).toBe(1);
+          expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Name");
+        });
+      });
     });
 
     it.concurrent.each([
@@ -1514,6 +2025,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     }
 
     const TALL = "display:block;width:120px;height:40px";
+    const FIELD = "display:block;width:200px;height:40px;font-size:16px";
+    const inDialog = (form: string): string => `<div data-slot="dialog-content" style="position:fixed;inset:16px;background:#fff">${form}</div>`;
 
     it.each([
       ["sideways", "div#wide-box", `<div id="wide-box" style="width:600px;height:20px"></div>`],
@@ -1545,6 +2058,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       ["tap-target", "button#short", `<button id="short" style="height:20px;padding:0">Save</button>`],
       ["tap-target", "a#lone-link", `<div><a id="lone-link" href="#x">Open</a></div>`],
       ["input-zoom", "input#small-type", `<input id="small-type" style="font-size:14px;height:40px">`],
+      ["overlap", "input#first-field", inDialog(`<input id="first-field" style="${FIELD}"><input style="${FIELD};margin-top:-20px">`)],
+      [
+        "overlap",
+        'label[data-slot="label"]#field-title',
+        inDialog(`<label id="field-title" data-slot="label" style="display:block;height:20px">Prompt</label><textarea style="${FIELD};margin-top:-10px"></textarea>`),
+      ],
     ])("of %s is named: %s", async (rule, element, body) => {
       const problems = await problemsOf(body);
       expect(problems).toHaveLength(1);
@@ -1570,6 +2089,19 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       ["a text cut by a box that ends inside the screen", `<div style="width:200px;overflow:hidden;white-space:nowrap">${"many words in a row ".repeat(8)}</div>`],
       ["a label for screen readers only", `<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:normal">Opens a new window</span>`],
       ["what an open dialog covers", `<button style="height:20px;padding:0">Save</button><div data-slot="dialog-content" style="position:fixed;inset:0;background:#fff">Sure?</div>`],
+      [
+        "a dialog's checkbox inside its own label",
+        inDialog(
+          `<label data-slot="label" style="display:flex;align-items:center;height:36px"><button role="checkbox" style="width:16px;height:16px;padding:0"></button>Notify me</label>`,
+        ),
+      ],
+      [
+        "fields scrolled under a dialog's fixed foot, which has a field too",
+        inDialog(
+          `<div style="position:absolute;inset:0;overflow-y:auto">${`<input style="${FIELD}">`.repeat(40)}</div>
+           <div style="position:absolute;inset:auto 0 0;height:60px;background:#fff"><input style="${FIELD}"></div>`,
+        ),
+      ],
     ])("is not seen in %s", async (_what, body) => {
       expect(await problemsOf(body)).toEqual([]);
     });

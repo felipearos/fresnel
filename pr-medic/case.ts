@@ -92,10 +92,10 @@ import { classifyRateLimit, RATE_LIMITED_EXIT } from "../frontier/github-rate-li
 import { withClaimLock } from "../frontier/next-tasks";
 import { MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL } from "../frontier/pull-requests";
 import { projectRoot } from "../loop/paths";
-import { PR_MEDIC_DEFAULTS, loadProjectConfig } from "../loop/project-config";
+import { loadProjectConfig } from "../loop/project-config";
 import { leasePathFromGit } from "../claims/claim-lease";
 import { handbackComment, medicClaimLockPath, releaseAdoptedLease, said as saidOn, ticketOf } from "./adoption";
-import { agentOwner, checksOf, conflicting, labelsOf, medicPushes, settledChecks, type ChecksRead, type OperatorPr } from "./gate";
+import { agentOwner, checksOf, conflicting, labelsOf, medicPushes, pushCap, settledChecks, type ChecksRead, type OperatorPr } from "./gate";
 import { newestWait, waitMarker, waitOn, type Wait } from "./waiting";
 
 const PREFIX = "pr-medic/case";
@@ -543,7 +543,7 @@ export function caseProject(root: string): CaseProject {
   return {
     repo: config.repo,
     requiredChecks: config.requiredChecks,
-    maxPushes: config.prMedic?.maxPushes ?? PR_MEDIC_DEFAULTS.maxPushes,
+    maxPushes: pushCap(config),
     medics: config.roster.filter((entry) => entry.role === "pr-medic").map((entry) => entry.name),
     loops: config.roster.map((entry) => entry.name),
   };

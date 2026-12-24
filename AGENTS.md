@@ -111,6 +111,10 @@ folder by what it does; tests sit beside their sources.
   a ticket (its repo label, never a guess), which the frontier and every claim
   path ask (#918). `pr-cap.ts` counts the project's open pull requests against
   its cap (`maxOpenPullRequests` in the project file), under the claim lock (#921).
+  `github-quota.ts` is the host's one record of the GitHub GraphQL quota left,
+  asked for at most once a minute (`--json` prints whether it is low), and
+  `quota-stand-down.ts` whether a loop leaves the frontier unasked because of
+  it, for an hour at most (#1003).
 - `claims/` — `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,
   the agent pause a lease drains behind, #90), `claim-race.ts`,
   `resume-holder.ts` (whether another loop holds the ticket Resume work
@@ -175,6 +179,8 @@ folder by what it does; tests sit beside their sources.
   `ci-doctor/gh.ts` (the doctor's `gh` runner), `ci-doctor/wait-policy.ts`
   and `ci-doctor/retry-wiring.ts` (the jittered wait and the CI retry the
   pr-medic's gate shares) and the bounded `gh` in `tracker/command.ts`.
+  `pr-medic/open-prs.ts` is the one GraphQL query the medic's gate lists the
+  open pull requests with, and the reading of its answer (#1073).
   `pr-medic/put-down.ts` is what `ralph.sh` runs when a medic's backoff budget
   is spent: the pull request becomes `<loop>-blocked` and the loop goes on (#940).
 - `plugins/` — the plugin host and `plugin-doctor.ts`; the `slack` and

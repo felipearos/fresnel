@@ -1,7 +1,7 @@
 /**
  * The pr-medic's gate against the shared gate contract (#315, #321). Its
  * scratch project ropes in a medic and a fake `gh` on PATH that answers the
- * open PR list with `[]` and refuses anything else, so every poll answers
+ * open PR query with no PR and refuses anything else, so every poll answers
  * "no red operator PR" without a network.
  */
 import { spawnSync } from "node:child_process";
@@ -47,7 +47,8 @@ function project(): string {
   writeFileSync(join(root, ".ralph", "config.json"), JSON.stringify(config));
   const bin = join(root, "bin");
   mkdirSync(bin);
-  writeFileSync(join(bin, "gh"), ["#!/bin/sh", 'if [ "$1 $2" = "pr list" ]; then echo "[]"; exit 0; fi', "exit 1", ""].join("\n"));
+  const none = JSON.stringify({ data: { repository: { pullRequests: { nodes: [] } } } });
+  writeFileSync(join(bin, "gh"), ["#!/bin/sh", `if [ "$1 $2" = "api graphql" ]; then echo '${none}'; exit 0; fi`, "exit 1", ""].join("\n"));
   chmodSync(join(bin, "gh"), 0o755);
   gitIn(root, "add", "-A", ".ralph", ":!.ralph/logs");
   gitIn(root, "commit", "-q", "--allow-empty", "-m", "rules");

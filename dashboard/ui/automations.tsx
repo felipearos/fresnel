@@ -1,7 +1,9 @@
 /**
  * The Automations page: the machine's scheduled loop actions and agent
  * prompts, in two tabs — the automations, grouped Active and Paused, and
- * their recent runs — with the dialog that creates and edits one.
+ * their recent runs — with the editor that creates and edits one: a dialog,
+ * or on a phone a full-height sheet (#1046), two layouts over one draft and one
+ * set of fields.
  *
  * An automation belongs to the machine, not a project: it reaches one project
  * or every one, so it lives in the Factory's Settings. It opens on every
@@ -15,6 +17,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   CalendarClock,
+  ChevronRight,
   CircleAlert,
   Copy,
   EllipsisVertical,
@@ -39,6 +42,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -51,11 +55,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { isRemote } from "./api";
 import { ChipInput } from "./chip-input";
@@ -82,7 +88,9 @@ import {
   filterAutomations,
   filterRuns,
   groupAutomations,
+  isMoreOptionsProblem,
   lastRunLabel,
+  moreOptionsSummary,
   nextRunLabel,
   runStats,
   scopeFilterOf,
@@ -129,6 +137,9 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<AutomationDraft | null>(null);
   const [said, setSaid] = useState<Said>(null);
+  // Read here, not in the editor: its first answer is always false, and an
+  // editor that opened on it would draw the dialog and focus Name first.
+  const phone = useIsMobile();
   const nowMs = Date.now();
 
   const loading = read.state === "loading";
@@ -223,6 +234,7 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
       {editing !== null && (
         <AutomationDialog
           draft={editing}
+          phone={phone}
           projects={[...new Set([project, ...projects])]}
           onClose={() => setEditing(null)}
           onSaved={(name, created) => {
@@ -284,7 +296,7 @@ function AutomationsTable({
     return (
       <div className="flex flex-col items-center gap-2 rounded-md border border-dashed py-10 text-center text-sm text-muted-foreground">
         <CalendarClock className="size-5" />
-        No automations here yet. Create one, or start from a template in the dialog.
+        No automations here yet. Create one, or start from a template in the editor.
       </div>
     );
   }
@@ -551,11 +563,14 @@ function PromptRepository({ project, repo, onRepo }: { project: string; repo: st
 
 function AutomationDialog({
   draft: initial,
+  phone,
   projects,
   onClose,
   onSaved,
 }: {
   draft: AutomationDraft;
+  /** Draw the sheet, not the dialog. It may change while open (a phone turned), so all state is kept here, above both. */
+  phone: boolean;
   projects: string[];
   onClose: () => void;
   onSaved: (name: string, created: boolean) => void;
@@ -563,6 +578,10 @@ function AutomationDialog({
   const command = useCommand(SAVE);
   const [draft, setDraft] = useState(initial);
   const [problems, setProblems] = useState<string[]>([]);
+  /** The sheet's "More options"; the dialog shows those fields always. */
+  const [moreOpen, setMoreOpen] = useState(false);
+  // Turned on its side a phone gets the dialog. A draft begun in the sheet keeps its promise there: no stray tap loses it, no field takes focus.
+  const [begunInSheet] = useState(phone);
   const set = (fields: Partial<AutomationDraft>) => setDraft((current) => ({ ...current, ...fields }));
   const setSchedule = (fields: Partial<ScheduleForm>) =>
     setDraft((current) => {
@@ -582,271 +601,391 @@ function AutomationDialog({
     const built = specOf(draft);
     if (!built.ok) {
       setProblems(built.problems);
+      if (built.problems.some(isMoreOptionsProblem)) setMoreOpen(true);
       return;
     }
     setProblems([]);
     const result = await command.send(built.spec);
     if (result.ok) onSaved(built.spec.name, creating);
-    else setProblems([noticeText(result.error)]);
+    else {
+      setProblems([noticeText(result.error)]);
+      // The bare message: `noticeText` may put the error's kind before it.
+      if (isMoreOptionsProblem(result.error.message)) setMoreOpen(true);
+    }
   };
 
   const takesLoops = draft.op !== "sleep" && draft.op !== "wake";
+
+  // The fields, once: the two layouts below only place them, so both save the same values.
+  const templateMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" variant="outline">
+          <Sparkles className="size-3.5" />
+          Use template
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className={phone ? "max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-80 max-w-[calc(100vw-2rem)]" : "w-80"}>
+        {TEMPLATES.map((template) => (
+          <DropdownMenuItem
+            key={template.id}
+            className="flex-col items-start gap-0.5"
+            onSelect={() => {
+              setDraft((current) => template.apply(current));
+              setProblems([]);
+            }}
+          >
+            <DropdownMenuLabel className="p-0 text-[10px] tracking-wide text-muted-foreground uppercase">{template.category}</DropdownMenuLabel>
+            <span className="font-medium">{template.title}</span>
+            <span className="text-xs text-muted-foreground">{template.description}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+  const nameInput = (
+    <Input
+      value={draft.name}
+      onChange={(event) => set({ name: event.target.value })}
+      placeholder="Weekday repo audit"
+      {...(phone
+        ? { id: "automation-name" }
+        : {
+            "aria-label": "Name",
+            className: "h-auto border-0 px-0 text-2xl font-semibold shadow-none focus-visible:ring-0 md:text-2xl",
+            autoFocus: !begunInSheet,
+          })}
+    />
+  );
+  const actionField = (
+    <div className="space-y-1.5">
+      <SectionLabel>Action</SectionLabel>
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        className="w-full"
+        value={draft.kind}
+        onValueChange={(value) => value !== "" && set({ kind: value as AutomationDraft["kind"] })}
+      >
+        <ToggleGroupItem value="loop" className="flex-1">
+          Loop action
+        </ToggleGroupItem>
+        <ToggleGroupItem value="prompt" className="flex-1">
+          Agent prompt
+        </ToggleGroupItem>
+      </ToggleGroup>
+    </div>
+  );
+  const projectField = (
+    <div className="space-y-1.5">
+      <SectionLabel htmlFor="automation-project">Project</SectionLabel>
+      <Select
+        value={draft.project ?? GLOBAL_PROJECT}
+        onValueChange={(value) => set({ project: value === GLOBAL_PROJECT ? null : value, repo: null })}
+      >
+        <SelectTrigger id="automation-project" className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={GLOBAL_PROJECT}>{ALL_PROJECTS_LABEL}</SelectItem>
+          {projectChoices.map((id) => (
+            <SelectItem key={id} value={id}>
+              {id}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {draft.project === null && (
+        <p className="text-xs text-muted-foreground">Runs once for each registered project.</p>
+      )}
+    </div>
+  );
+  const repositoryField = draft.kind === "prompt" && draft.project !== null && (
+    <PromptRepository key={draft.project} project={draft.project} repo={draft.repo} onRepo={(repo) => set({ repo })} />
+  );
+  const loopFields = (
+    <>
+      <div className="space-y-1.5">
+        <SectionLabel htmlFor="automation-op">Loop action</SectionLabel>
+        <Select value={draft.op} onValueChange={(value) => set({ op: value as AutomationDraft["op"] })}>
+          <SelectTrigger id="automation-op" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {AUTOMATION_LOOP_OPS.map((op) => (
+              <SelectItem key={op} value={op}>
+                {LOOP_OP_LABELS[op]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {takesLoops && (
+        <div className="space-y-1.5">
+          <SectionLabel htmlFor="automation-loops">Loops</SectionLabel>
+          <ChipInput id="automation-loops" values={draft.loops} onChange={(loops) => set({ loops })} placeholder="Every loop" mono />
+        </div>
+      )}
+    </>
+  );
+  const loopReach = (
+    <div className="space-y-2 rounded-md border border-dashed p-4 text-sm text-muted-foreground">
+      <p className="font-medium text-foreground">{LOOP_OP_LABELS[draft.op]}</p>
+      <p>{LOOP_OP_HINTS[draft.op]}</p>
+      <p>
+        Reaches {takesLoops && draft.loops.length > 0 ? draft.loops.join(", ") : "every loop"} of{" "}
+        {draft.project ?? "every registered project"}, {describeSchedule(cronOf(draft.schedule)).toLowerCase()}.
+      </p>
+    </div>
+  );
+  const promptFields = (
+    <>
+      <SectionLabel htmlFor="automation-prompt">Prompt</SectionLabel>
+      <Textarea
+        id="automation-prompt"
+        value={draft.prompt}
+        onChange={(event) => set({ prompt: event.target.value })}
+        placeholder="Run the weekly dependency audit and summarise risky changes."
+        // Capped on a phone, so the whole field fits above the keyboard.
+        className={phone ? "max-h-60 min-h-32 font-mono text-sm" : "min-h-64 flex-1 font-mono text-sm"}
+      />
+      <p className="text-xs text-muted-foreground">
+        Supports skills and slash commands like <code className="rounded bg-muted px-1">/improve</code>. Runs in a fresh
+        worktree of the project, unattended.
+      </p>
+    </>
+  );
+  const runnerField = (
+    <div className="space-y-1.5">
+      <SectionLabel htmlFor="automation-runner">Agent</SectionLabel>
+      <Select value={draft.runner} onValueChange={(value) => set({ runner: value as AutomationDraft["runner"] })}>
+        <SelectTrigger id="automation-runner" className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {AUTOMATION_RUNNERS.map((runner) => (
+            <SelectItem key={runner} value={runner}>
+              {RUNNER_LABELS[runner]}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+  const worktreeField = (
+    <div className="space-y-1.5">
+      <SectionLabel htmlFor="automation-base">Worktree from</SectionLabel>
+      <Input
+        id="automation-base"
+        value={draft.base}
+        onChange={(event) => set({ base: event.target.value })}
+        placeholder="default branch"
+        className="font-mono"
+      />
+      <label className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Checkbox checked={draft.keepWorkspace} onCheckedChange={(checked) => set({ keepWorkspace: checked === true })} />
+        Keep the worktree even when the agent left it clean
+      </label>
+    </div>
+  );
+  const timezoneField = (
+    <div className="space-y-1.5">
+      <SectionLabel htmlFor="automation-timezone">Timezone</SectionLabel>
+      <Input
+        id="automation-timezone"
+        value={draft.timezone}
+        onChange={(event) => set({ timezone: event.target.value })}
+        className="font-mono"
+      />
+    </div>
+  );
+  const graceField = (
+    <div className="space-y-1.5">
+      <SectionLabel htmlFor="automation-grace">Grace</SectionLabel>
+      <Select value={String(draft.graceMinutes)} onValueChange={(value) => set({ graceMinutes: Number(value) })}>
+        <SelectTrigger id="automation-grace" className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {GRACE_OPTIONS.some((option) => option.minutes === draft.graceMinutes) || (
+            <SelectItem value={String(draft.graceMinutes)}>{draft.graceMinutes} minutes</SelectItem>
+          )}
+          {GRACE_OPTIONS.map((option) => (
+            <SelectItem key={option.minutes} value={String(option.minutes)}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <p className="text-xs text-muted-foreground">A slot missed while the machine was off still runs this late.</p>
+    </div>
+  );
+  const precheckField = (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <SectionLabel htmlFor="automation-precheck">Precheck</SectionLabel>
+        <Select
+          value={String(draft.precheckTimeoutSeconds)}
+          onValueChange={(value) => set({ precheckTimeoutSeconds: Number(value) })}
+        >
+          <SelectTrigger size="sm" className="h-7 w-24" aria-label="Precheck timeout">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {PRECHECK_TIMEOUTS.some((option) => option.seconds === draft.precheckTimeoutSeconds) || (
+              <SelectItem value={String(draft.precheckTimeoutSeconds)}>{draft.precheckTimeoutSeconds} sec</SelectItem>
+            )}
+            {PRECHECK_TIMEOUTS.map((option) => (
+              <SelectItem key={option.seconds} value={String(option.seconds)}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <Textarea
+        id="automation-precheck"
+        value={draft.precheck}
+        onChange={(event) => set({ precheck: event.target.value })}
+        placeholder="gh pr list --json number -q '.[0].number'"
+        className={cn("min-h-16 font-mono text-xs", phone && "max-h-40")}
+      />
+      <p className="text-xs text-muted-foreground">Optional. A non-zero exit skips the run.</p>
+    </div>
+  );
+  const problemItems = problems.map((problem) => <li key={problem}>{problem}</li>);
+  const savedLine = (
+    <p className="mr-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+      <CalendarClock className="size-3.5" />
+      {draft.enabled ? "Once saved, runs automatically until paused." : "Paused: saving keeps it paused."}
+    </p>
+  );
+  const scheduleField = <ScheduleFields schedule={draft.schedule} onChange={setSchedule} />;
+  const cancelButton = (
+    <Button variant="outline" className={cn(phone && "h-11")} onClick={onClose}>
+      Cancel
+    </Button>
+  );
+  const saveButton = (
+    <Button className={cn(phone && "h-11")} onClick={() => void save()} disabled={command.disabled || command.pending}>
+      {creating ? "Create" : "Save"}
+    </Button>
+  );
+  const title = creating ? "Create automation" : "Edit automation";
+  const description = "An automation runs a loop control or an agent prompt on a schedule.";
+
+  if (phone) {
+    return (
+      // No `onOpenChange`: Escape or a stray tap must not lose what was typed, so only Cancel and a save close it.
+      <Sheet open>
+        <SheetContent
+          showCloseButton={false}
+          // The sheet itself takes focus: a field would open the keyboard over the form.
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+          }}
+          // `phone.css` keeps a right-hand sheet clear of the notch on every side but the left, which this one reaches too.
+          className="w-full max-w-none gap-0 pl-(--safe-left) outline-none sm:max-w-none"
+        >
+          <SheetHeader className="shrink-0 flex-row items-center justify-between border-b px-4 py-3">
+            <SheetTitle>{title}</SheetTitle>
+            <SheetDescription className="sr-only">{description}</SheetDescription>
+            {templateMenu}
+          </SheetHeader>
+
+          {/* The only scroller, and a plain block: in a flex column the fields would shrink onto each other. */}
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 break-words">
+            <div className="space-y-1.5">
+              <SectionLabel htmlFor="automation-name">Name</SectionLabel>
+              {nameInput}
+            </div>
+            {actionField}
+            {projectField}
+            {repositoryField}
+            {draft.kind === "loop" ? (
+              <>
+                {loopFields}
+                {loopReach}
+              </>
+            ) : (
+              <>
+                <div className="space-y-1.5">{promptFields}</div>
+                {runnerField}
+              </>
+            )}
+            {scheduleField}
+            <Collapsible open={moreOpen} onOpenChange={setMoreOpen} className="border-t">
+              <CollapsibleTrigger className="group flex min-h-11 w-full items-center gap-2 py-2 text-left">
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">More options</span>
+                  <span className="block text-xs text-muted-foreground">{moreOptionsSummary(draft)}</span>
+                </span>
+                <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+              </CollapsibleTrigger>
+              <CollapsibleContent className="space-y-4 pt-2">
+                {timezoneField}
+                {graceField}
+                {precheckField}
+                {draft.kind === "prompt" && worktreeField}
+              </CollapsibleContent>
+            </Collapsible>
+          </div>
+
+          <SheetFooter className="shrink-0 border-t px-4 py-3">
+            {problems.length > 0 && (
+              <ul className="max-h-20 space-y-0.5 overflow-y-auto text-sm break-words text-status-bad">{problemItems}</ul>
+            )}
+            {savedLine}
+            <div className="grid grid-cols-2 gap-2">
+              {cancelButton}
+              {saveButton}
+            </div>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+    );
+  }
+
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !begunInSheet && onClose()}>
       <DialogContent className="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-4xl" showCloseButton={false}>
         <DialogHeader className="flex-row items-center justify-between border-b px-5 py-3">
-          <DialogTitle className="text-sm">{creating ? "Create automation" : "Edit automation"}</DialogTitle>
-          <DialogDescription className="sr-only">An automation runs a loop control or an agent prompt on a schedule.</DialogDescription>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="outline">
-                <Sparkles className="size-3.5" />
-                Use template
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-80">
-              {TEMPLATES.map((template) => (
-                <DropdownMenuItem
-                  key={template.id}
-                  className="flex-col items-start gap-0.5"
-                  onSelect={() => {
-                    setDraft((current) => template.apply(current));
-                    setProblems([]);
-                  }}
-                >
-                  <DropdownMenuLabel className="p-0 text-[10px] tracking-wide text-muted-foreground uppercase">{template.category}</DropdownMenuLabel>
-                  <span className="font-medium">{template.title}</span>
-                  <span className="text-xs text-muted-foreground">{template.description}</span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <DialogTitle className="text-sm">{title}</DialogTitle>
+          <DialogDescription className="sr-only">{description}</DialogDescription>
+          {templateMenu}
         </DialogHeader>
 
         <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[1fr_18rem]">
           <div className="flex min-h-0 flex-col gap-3 p-5">
-            <Input
-              value={draft.name}
-              onChange={(event) => set({ name: event.target.value })}
-              placeholder="Weekday repo audit"
-              aria-label="Name"
-              className="h-auto border-0 px-0 text-2xl font-semibold shadow-none focus-visible:ring-0 md:text-2xl"
-              autoFocus
-            />
-            {draft.kind === "prompt" ? (
-              <>
-                <SectionLabel htmlFor="automation-prompt">Prompt</SectionLabel>
-                <Textarea
-                  id="automation-prompt"
-                  value={draft.prompt}
-                  onChange={(event) => set({ prompt: event.target.value })}
-                  placeholder="Run the weekly dependency audit and summarise risky changes."
-                  className="min-h-64 flex-1 font-mono text-sm"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Supports skills and slash commands like <code className="rounded bg-muted px-1">/improve</code>. Runs in a fresh
-                  worktree of the project, unattended.
-                </p>
-              </>
-            ) : (
-              <div className="space-y-2 rounded-md border border-dashed p-4 text-sm text-muted-foreground">
-                <p className="font-medium text-foreground">{LOOP_OP_LABELS[draft.op]}</p>
-                <p>{LOOP_OP_HINTS[draft.op]}</p>
-                <p>
-                  Reaches {takesLoops && draft.loops.length > 0 ? draft.loops.join(", ") : "every loop"} of{" "}
-                  {draft.project ?? "every registered project"}, {describeSchedule(cronOf(draft.schedule)).toLowerCase()}.
-                </p>
-              </div>
-            )}
+            {nameInput}
+            {draft.kind === "prompt" ? promptFields : loopReach}
           </div>
 
           <div className="space-y-4 border-t p-5 md:border-t-0 md:border-l">
-            <div className="space-y-1.5">
-              <SectionLabel>Action</SectionLabel>
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                className="w-full"
-                value={draft.kind}
-                onValueChange={(value) => value !== "" && set({ kind: value as AutomationDraft["kind"] })}
-              >
-                <ToggleGroupItem value="loop" className="flex-1">
-                  Loop action
-                </ToggleGroupItem>
-                <ToggleGroupItem value="prompt" className="flex-1">
-                  Agent prompt
-                </ToggleGroupItem>
-              </ToggleGroup>
-            </div>
-
-            <div className="space-y-1.5">
-              <SectionLabel htmlFor="automation-project">Project</SectionLabel>
-              <Select
-                value={draft.project ?? GLOBAL_PROJECT}
-                onValueChange={(value) => set({ project: value === GLOBAL_PROJECT ? null : value, repo: null })}
-              >
-                <SelectTrigger id="automation-project" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={GLOBAL_PROJECT}>{ALL_PROJECTS_LABEL}</SelectItem>
-                  {projectChoices.map((id) => (
-                    <SelectItem key={id} value={id}>
-                      {id}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {draft.project === null && (
-                <p className="text-xs text-muted-foreground">Runs once for each registered project.</p>
-              )}
-            </div>
-            {draft.kind === "prompt" && draft.project !== null && (
-              <PromptRepository key={draft.project} project={draft.project} repo={draft.repo} onRepo={(repo) => set({ repo })} />
-            )}
-
+            {actionField}
+            {projectField}
+            {repositoryField}
             {draft.kind === "loop" ? (
-              <>
-                <div className="space-y-1.5">
-                  <SectionLabel htmlFor="automation-op">Loop action</SectionLabel>
-                  <Select value={draft.op} onValueChange={(value) => set({ op: value as AutomationDraft["op"] })}>
-                    <SelectTrigger id="automation-op" className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {AUTOMATION_LOOP_OPS.map((op) => (
-                        <SelectItem key={op} value={op}>
-                          {LOOP_OP_LABELS[op]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                {takesLoops && (
-                  <div className="space-y-1.5">
-                    <SectionLabel htmlFor="automation-loops">Loops</SectionLabel>
-                    <ChipInput id="automation-loops" values={draft.loops} onChange={(loops) => set({ loops })} placeholder="Every loop" mono />
-                  </div>
-                )}
-              </>
+              loopFields
             ) : (
               <>
-                <div className="space-y-1.5">
-                  <SectionLabel htmlFor="automation-runner">Agent</SectionLabel>
-                  <Select value={draft.runner} onValueChange={(value) => set({ runner: value as AutomationDraft["runner"] })}>
-                    <SelectTrigger id="automation-runner" className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {AUTOMATION_RUNNERS.map((runner) => (
-                        <SelectItem key={runner} value={runner}>
-                          {RUNNER_LABELS[runner]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <SectionLabel htmlFor="automation-base">Worktree from</SectionLabel>
-                  <Input
-                    id="automation-base"
-                    value={draft.base}
-                    onChange={(event) => set({ base: event.target.value })}
-                    placeholder="default branch"
-                    className="font-mono"
-                  />
-                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <Checkbox checked={draft.keepWorkspace} onCheckedChange={(checked) => set({ keepWorkspace: checked === true })} />
-                    Keep the worktree even when the agent left it clean
-                  </label>
-                </div>
+                {runnerField}
+                {worktreeField}
               </>
             )}
-
-            <ScheduleFields schedule={draft.schedule} onChange={setSchedule} />
-
-            <div className="space-y-1.5">
-              <SectionLabel htmlFor="automation-timezone">Timezone</SectionLabel>
-              <Input
-                id="automation-timezone"
-                value={draft.timezone}
-                onChange={(event) => set({ timezone: event.target.value })}
-                className="font-mono"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <SectionLabel htmlFor="automation-grace">Grace</SectionLabel>
-              <Select value={String(draft.graceMinutes)} onValueChange={(value) => set({ graceMinutes: Number(value) })}>
-                <SelectTrigger id="automation-grace" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {GRACE_OPTIONS.some((option) => option.minutes === draft.graceMinutes) || (
-                    <SelectItem value={String(draft.graceMinutes)}>{draft.graceMinutes} minutes</SelectItem>
-                  )}
-                  {GRACE_OPTIONS.map((option) => (
-                    <SelectItem key={option.minutes} value={String(option.minutes)}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">A slot missed while the machine was off still runs this late.</p>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <SectionLabel htmlFor="automation-precheck">Precheck</SectionLabel>
-                <Select
-                  value={String(draft.precheckTimeoutSeconds)}
-                  onValueChange={(value) => set({ precheckTimeoutSeconds: Number(value) })}
-                >
-                  <SelectTrigger size="sm" className="h-7 w-24" aria-label="Precheck timeout">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PRECHECK_TIMEOUTS.some((option) => option.seconds === draft.precheckTimeoutSeconds) || (
-                      <SelectItem value={String(draft.precheckTimeoutSeconds)}>{draft.precheckTimeoutSeconds} sec</SelectItem>
-                    )}
-                    {PRECHECK_TIMEOUTS.map((option) => (
-                      <SelectItem key={option.seconds} value={String(option.seconds)}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <Textarea
-                id="automation-precheck"
-                value={draft.precheck}
-                onChange={(event) => set({ precheck: event.target.value })}
-                placeholder="gh pr list --json number -q '.[0].number'"
-                className="min-h-16 font-mono text-xs"
-              />
-              <p className="text-xs text-muted-foreground">Optional. A non-zero exit skips the run.</p>
-            </div>
+            {scheduleField}
+            {timezoneField}
+            {graceField}
+            {precheckField}
           </div>
         </div>
 
-        {problems.length > 0 && (
-          <ul className="space-y-0.5 border-t px-5 py-2 text-sm text-status-bad">
-            {problems.map((problem) => (
-              <li key={problem}>{problem}</li>
-            ))}
-          </ul>
-        )}
+        {problems.length > 0 && <ul className="space-y-0.5 border-t px-5 py-2 text-sm text-status-bad">{problemItems}</ul>}
         <DialogFooter className="items-center border-t px-5 py-3">
-          <p className="mr-auto flex items-center gap-1.5 text-xs text-muted-foreground">
-            <CalendarClock className="size-3.5" />
-            {draft.enabled ? "Once saved, runs automatically until paused." : "Paused: saving keeps it paused."}
-          </p>
-          <Button variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={() => void save()} disabled={command.disabled || command.pending}>
-            {creating ? "Create" : "Save"}
-          </Button>
+          {savedLine}
+          {cancelButton}
+          {saveButton}
         </DialogFooter>
       </DialogContent>
     </Dialog>

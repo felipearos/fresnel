@@ -1,8 +1,9 @@
 /**
  * The Automations page's decisions, pure so they are pinned in node: how a
  * cron line reads as a sentence and maps to the dialog's presets and back,
- * the templates, how the list is filtered, grouped and counted, and how the
- * dialog's draft becomes the spec `POST /api/automations` takes.
+ * the templates, how the list is filtered, grouped and counted, how the
+ * dialog's draft becomes the spec `POST /api/automations` takes, and what the
+ * phone's sheet says and does about the fields it folds away (#1046).
  *
  * The scheduler is the harness's (`automations.ts`): it alone decides when a
  * slot is due, so nothing here computes a next run — the page shows the one
@@ -450,6 +451,48 @@ export function specOf(draft: AutomationDraft): { ok: true; spec: AutomationSpec
       enabled: draft.enabled,
     },
   };
+}
+
+/* ----------------------------------------------- the phone's More options */
+
+/** The folded fields in one line: `America/Santiago · 4 hours grace · no precheck`. A prompt's worktree is named only where it is not the default. */
+export function moreOptionsSummary(draft: AutomationDraft): string {
+  const grace = GRACE_OPTIONS.find((option) => option.minutes === draft.graceMinutes)?.label ?? `${draft.graceMinutes} minutes`;
+  const timeout =
+    PRECHECK_TIMEOUTS.find((option) => option.seconds === draft.precheckTimeoutSeconds)?.label ?? `${draft.precheckTimeoutSeconds} sec`;
+  const parts = [
+    draft.timezone.trim() || "no timezone",
+    `${grace} grace`,
+    draft.precheck.trim() === "" ? "no precheck" : `precheck, ${timeout}`,
+  ];
+  if (draft.kind === "prompt") {
+    const base = draft.base.trim();
+    if (base !== "") parts.push(`from ${base}`);
+    if (draft.keepWorkspace) parts.push("worktree kept");
+  }
+  return parts.join(" · ");
+}
+
+/**
+ * How `specOf`, the route (`automations-group.ts`) and the CLI
+ * (`automations.ts`) word a problem with a folded field. Each is matched from
+ * the message's first word: one that only quotes a project or an automation
+ * named "timezone" is about another field.
+ */
+const MORE_OPTIONS_PROBLEMS: readonly RegExp[] = [
+  /^Name a timezone,/,
+  /^'.*' is not a timezone$/,
+  /^'?(?:graceMinutes|precheck(?:\.timeoutSeconds)?|action\.(?:base|keepWorkspace))'? must be /,
+  /^the precheck is (?:required|longer than )/,
+  // The route names a field by its bare key; `command` is the precheck's.
+  /^'(?:timezone|base|command)' (?:is required|is \d+ characters;|must be one line)/,
+];
+
+/** Whether a failed save is about a field inside More options, which then opens. Takes the bare message, not a notice. */
+export function isMoreOptionsProblem(message: string): boolean {
+  // The CLI signs what it prints, and the route passes that on as is.
+  const said = message.replace(/^automations: /, "");
+  return MORE_OPTIONS_PROBLEMS.some((pattern) => pattern.test(said));
 }
 
 /* -------------------------------------------------------------- templates */

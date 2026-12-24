@@ -1,6 +1,7 @@
 /**
  * Every state the loop page header can be in, rendered with the real
- * component over canned inputs. Served by the design preview at `/states`.
+ * component over canned inputs, and the pieces of the phone pages
+ * (`phone-gallery.tsx`). Served by the design preview at `/states`.
  */
 import {
   CONTROL_OUTCOMES,
@@ -25,6 +26,7 @@ import {
 import { LoopHeader } from "./controls";
 import type { ControlsState } from "./control-model";
 import { PageProse } from "./page-frame";
+import { PhoneGallery } from "./phone-gallery";
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
 
@@ -740,6 +742,9 @@ export function StatesGallery() {
               {group.title} ({group.states.length})
             </a>
           ))}
+          <a href="#phone-pieces" className="text-muted-foreground underline-offset-4 hover:underline">
+            Phone pieces
+          </a>
         </nav>
       </div>
 
@@ -756,7 +761,8 @@ export function StatesGallery() {
                   <span>{state.name}</span>
                   {state.note && <span className="text-muted-foreground">{state.note}</span>}
                 </figcaption>
-                <div className="rounded-lg border p-5">
+                {/* A phone scrolls a wide header in its own box: a wider page would shrink the phone pieces below. */}
+                <div className="rounded-lg border p-5 max-md:overflow-x-auto">
                   <LoopHeader
                     entry={{ ...base, ...state.entry }}
                     status={state.status === undefined ? free : state.status}
@@ -769,6 +775,8 @@ export function StatesGallery() {
           </div>
         </section>
       ))}
+
+      <PhoneGallery />
     </div>
   );
 }

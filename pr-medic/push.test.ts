@@ -512,7 +512,7 @@ describe("after a rebase onto a moved main", () => {
     // The replayed operator commit still needed no trailer of its own.
     expect(git(w.origin, "log", "--format=%s", `main..${BRANCH}`).split("\n")).toEqual([`Rebase onto ${base}`, "feature: mul"]);
 
-    // The intake gate reads the branch's commits off `gh pr list`, oldest
+    // The intake gate reads the branch's commits off its list query, oldest
     // first; the same commits, read from the remote, spend one push.
     const commits = git(w.origin, "rev-list", "--reverse", `main..${BRANCH}`)
       .split("\n")
