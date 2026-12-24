@@ -5,12 +5,6 @@ how learnings are split.
 
 ## Open: fix these
 
-### GitHub's shared hourly quota runs out and a green PR cannot be enqueued (2026-12-24)
-<!-- learning: github-hourly-quota-spent-review-threads -->
-- **Seen:** loggd PR #6084, 2026-12-24 about 17:03 UTC: CI green and mergeable, but `review-threads.ts` exited 75, "GitHub's hourly quota is spent; it resets at 2026-12-24T17:18:08Z". The quota belongs to the one GitHub account the loops use. What spent it was not measured.
-- **Workaround:** do not re-run the tool and do not enqueue with threads unknown. Note the reset time in the handoff note, keep the claim, end with `RETRY_LATER`, and resume at the thread check after the reset.
-- **Fix:** https://github.com/felipearos/fresnel/issues/1003
-
 ### The workspace-write-guard hook refuses briefs and notes written to .ralph/logs with Write (2026-12-23)
 <!-- learning: workspace-write-guard-refuses-ralph-logs -->
 - **Seen:** a team-repository project, ticket 305 (PR 496 there), 2026-12-23: the Write tool was refused for a new `.md` in the worktree ("refusing to create a new markdown file inside the team repo"). The hook blocks every untracked `.md` in that team's repositories, gitignored or not, except `.claude/rules/*.md`. In the same session a Bash call that ran `delegate.sh` on the slice B brief was denied, so that slice was written by hand. The Bash denial gave no reason, and its link to the hook is not established (the hook covers Edit/Write only).
@@ -152,6 +146,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -197,6 +193,7 @@ how learnings are split.
 | The shared GitHub user's API limit runs out and a green PR cannot be enqueued | #944 |
 | An out-of-scope ticket holds its staffing group, so its siblings are never offered | #983 |
 | A superseded GitHub Actions run makes the CI wait report red | #986 |
+| GitHub's shared hourly quota runs out and a green PR cannot be enqueued | #1080 |
 
 ## Operator notes
 
