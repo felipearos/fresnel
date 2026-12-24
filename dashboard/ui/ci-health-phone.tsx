@@ -1,35 +1,48 @@
 /**
  * The top of the CI health page on a phone (#1030): which repository, main's
- * colour and who is on it, the counters, and the short list only a person can
- * move. What those say is decided in `ci-health-model.ts`. A row opens a sheet
- * with all the page knows of it, laid out here. `ci-health.tsx` draws the rest
- * of the page, and all of it on a wider screen.
+ * colour and who is on it, the counters, the short list only a person can
+ * move, and two closed folds with every test and every parked ticket (#1031).
+ * What those say is decided in `ci-health-model.ts`. A row opens a sheet with
+ * all the page knows of it, laid out here. `ci-health.tsx` draws the rest of
+ * the page, and all of it on a wider screen.
  */
-import type { ReactNode } from "react";
-import { ChevronRight, OctagonX, TriangleAlert } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { useParams } from "@tanstack/react-router";
+import { ChevronRight, CircleDashed, OctagonX, TriangleAlert } from "lucide-react";
 
 import type { CiCaseView, CiHealthView, CiParkedView } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import {
+  CASE_ROW_LIMIT,
+  caseFacts,
+  caseTone,
   ciCounters,
   mainBlock,
   needsYou,
   needText,
+  parkedFacts,
   parkedKey,
+  parkedSummary,
+  parkedTitle,
   redsText,
   reportedText,
   ruleText,
   stateWord,
   testName,
+  testsSummary,
   type CiCounter,
   type CiHealthPanelView,
   type NeedRow,
 } from "./ci-health-model";
 import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
+import { FilterSheet } from "./filter-sheet";
+import { Fold, useFold, type FoldHandle } from "./fold";
 import { issueHref, issueRef } from "./issue-link";
 import { Loading } from "./loading";
+import { SearchBox } from "./pager";
+import { matchesQuery } from "./pager-model";
 import { PanelLink } from "./panel-link";
 import { RecordList, RecordRow } from "./record-row";
 import { pullHref, pullTab } from "./repositories";
@@ -39,26 +52,25 @@ import { SummaryStrip } from "./summary-strip";
 import { useTimeFormat } from "./use-reads";
 import type { DetailSheetControl } from "./use-detail-sheet";
 
-/** The places of the page a counter goes to. */
+/** The places of the page a counter goes to. The tests and the parked tickets are in folds, which open themselves. */
 export const CI_PLACES = {
   needs: "ci-needs-you",
-  tests: "ci-tests",
-  parked: "ci-parked",
   cost: "ci-cost",
   doctors: "ci-doctors",
 } as const;
 
-const PLACE_OF: Record<CiCounter["id"], string> = {
+const PLACE_OF: Record<Exclude<CiCounter["id"], "tests" | "parked">, string> = {
   incidents: CI_PLACES.needs,
   "handed-off": CI_PLACES.needs,
   retries: CI_PLACES.doctors,
-  parked: CI_PLACES.parked,
-  tests: CI_PLACES.tests,
   lost: CI_PLACES.cost,
 };
 
 /** How many rows "Needs you" shows before its button. */
 const NEEDS_FIRST = 5;
+
+/** How many rows the "Tests" fold shows before its button. */
+const TESTS_FIRST = 8;
 
 /** Whose CI to show, in one row that scrolls sideways, each repository with a dot in its main's colour. */
 export function RepoPicker({
@@ -151,14 +163,19 @@ function MainBlock({ panel, sheet }: { panel: CiHealthPanelView; sheet: DetailSh
   );
 }
 
-function Counters({ health }: { health: CiHealthView }) {
+function Counters({ health, tests, parked }: { health: CiHealthView; tests: FoldHandle; parked: FoldHandle }) {
+  const jump = (id: CiCounter["id"]): void => {
+    if (id === "tests") tests.reveal();
+    else if (id === "parked") parked.reveal();
+    else goToPlace(PLACE_OF[id]);
+  };
   return (
     <SummaryStrip
       label="CI in numbers"
       counters={ciCounters(health).map(({ tone, ...counter }) => ({
         ...counter,
         ...(tone !== "neutral" && { tone }),
-        onJump: () => void goToPlace(PLACE_OF[counter.id]),
+        onJump: () => jump(counter.id),
       }))}
     />
   );
@@ -195,14 +212,157 @@ function NeedsYou({ rows, sheet }: { rows: readonly NeedRow[]; sheet: DetailShee
   );
 }
 
-/** The page's first screen, which answers whether work can land and what waits for you. */
-export function CiPhoneTop({ panel, sheet }: { panel: CiHealthPanelView; sheet: DetailSheetControl }) {
-  const { health } = panel;
+/** The folds lie in a box that reaches both edges, so their header takes the rows' padding, which is the page's gutter. */
+const FOLD = "[&>h2>button]:px-4";
+
+function TestRecord({ entry, sheet }: { entry: CiCaseView; sheet: DetailSheetControl }) {
+  const bad = caseTone(entry) === "bad";
+  const Mark = bad ? OctagonX : CircleDashed;
   return (
-    <div className="space-y-3 md:hidden">
+    <RecordRow
+      className="px-4"
+      title={testName(entry.subject).name}
+      leading={
+        <>
+          <Mark aria-hidden className={cn("size-4", bad ? TONE_TEXT.bad : "text-muted-foreground")} />
+          {bad && <span className="sr-only">took main down</span>}{" "}
+        </>
+      }
+      facts={caseFacts(entry, issueRef)}
+      {...sheet.row(entry.key)}
+    />
+  );
+}
+
+/** Every case, worst first as the reader ordered them. The search and the kind are held here: a closed fold drops what is in it. */
+function TestsFold({
+  cases,
+  fold,
+  memory,
+  filterId,
+  sheet,
+}: {
+  cases: readonly CiCaseView[];
+  fold: FoldHandle;
+  memory: string;
+  filterId: string;
+  sheet: DetailSheetControl;
+}) {
+  const [kind, setKind] = useState("all");
+  const [query, setQuery] = useState("");
+  const results = useRef<HTMLDivElement>(null);
+  if (cases.length === 0) return null;
+
+  const kinds = [...new Set(cases.map((entry) => entry.kind))];
+  const matching = cases.filter(
+    (entry) => (kind === "all" || entry.kind === kind) && matchesQuery(query, entry.subject, entry.issue, entry.pr, entry.heldBy, stateWord(entry.state)),
+  );
+  // As in the desktop's table: a control stays while its filter is on, so a refresh never hides the way to clear it.
+  const long = cases.length > CASE_ROW_LIMIT || query !== "";
+  const byKind = kinds.length > 1 || kind !== "all";
+  const clear = () => {
+    setKind("all");
+    setQuery("");
+  };
+  return (
+    <Fold fold={fold} memory={memory} title="Tests" count={cases.length} summary={testsSummary(cases)} className={FOLD}>
+      {(long || byKind) && (
+        <div className="flex items-center gap-2 px-4 pb-2">
+          {long && (
+            // As high as the Filter button beside it.
+            <SearchBox value={query} onChange={setQuery} placeholder="Test, ticket or holder" label="Search flakes" className="min-w-0 flex-1 [&_input]:h-11" />
+          )}
+          {byKind && (
+            <FilterSheet
+              id={filterId}
+              count={matching.length}
+              onClear={clear}
+              groups={[
+                {
+                  id: "kind",
+                  label: "Kind",
+                  kind: "one",
+                  rest: "all",
+                  value: kind,
+                  onChange: setKind,
+                  choices: [
+                    { value: "all", label: "All", count: cases.length },
+                    ...kinds.map((value) => ({ value, label: value, count: cases.filter((entry) => entry.kind === value).length })),
+                  ],
+                },
+              ]}
+            />
+          )}
+        </div>
+      )}
+      <div ref={results} tabIndex={-1} className="outline-none">
+        {matching.length > 0 ? (
+          <RecordList groups={[{ items: matching }]} first={TESTS_FIRST} itemKey={(entry) => entry.key} render={(entry) => <TestRecord entry={entry} sheet={sheet} />} />
+        ) : (
+          <div className="flex flex-col items-center gap-2 px-4 py-4 text-sm text-muted-foreground">
+            <p>No case matches.</p>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11"
+              onClick={() => {
+                clear();
+                // The button goes with its own tap, and the focus would go with it.
+                results.current?.focus({ preventScroll: true });
+              }}
+            >
+              Clear
+            </Button>
+          </div>
+        )}
+      </div>
+    </Fold>
+  );
+}
+
+function ParkedFold({ parked, fold, memory, sheet }: { parked: readonly CiParkedView[]; fold: FoldHandle; memory: string; sheet: DetailSheetControl }) {
+  if (parked.length === 0) return null;
+  return (
+    <Fold fold={fold} memory={memory} title="Parked tickets" count={parked.length} summary={parkedSummary(parked)} className={FOLD}>
+      <RecordList
+        groups={[{ items: parked }]}
+        itemKey={parkedKey}
+        render={(entry) => <RecordRow className="px-4" title={parkedTitle(entry, issueRef)} facts={parkedFacts(entry)} {...sheet.row(parkedKey(entry))} />}
+      />
+    </Fold>
+  );
+}
+
+/** The page's first screen, which answers whether work can land and what waits for you, and the two long lists closed under it. */
+export function CiPhoneTop({
+  panel,
+  sheet,
+  repo,
+}: {
+  panel: CiHealthPanelView;
+  sheet: DetailSheetControl;
+  /** Another repository of the project, by its key; absent for the home one. */
+  repo?: string;
+}) {
+  const { project } = useParams({ from: "/p/$project/ci" });
+  const tests = useFold();
+  const parked = useFold();
+  const { health } = panel;
+  const of = repo === undefined ? "" : `:${repo}`;
+  // Every project shares the browser's storage.
+  const memory = `${project}-ci${of}`;
+  return (
+    // A gap, not margins: the box of the folds takes no room while it is empty.
+    <div className="flex flex-col gap-3 *:min-w-0 md:hidden">
       <MainBlock panel={panel} sheet={sheet} />
-      {health !== null && <Counters health={health} />}
+      {health !== null && <Counters health={health} tests={tests} parked={parked} />}
       {health !== null && <NeedsYou rows={needsYou(health)} sheet={sheet} />}
+      {/* Mounted without a picture too, so one failed read does not lose the search. */}
+      <div data-page-bleed className="divide-y border-t empty:hidden">
+        {/* Keyed, or a search would follow into another project. */}
+        <TestsFold key={memory} cases={health?.cases ?? []} fold={tests} memory={`${memory}-tests`} filterId={`ci-test-filters${of}`} sheet={sheet} />
+        <ParkedFold parked={health?.parked ?? []} fold={parked} memory={`${memory}-parked`} sheet={sheet} />
+      </div>
     </div>
   );
 }
@@ -321,7 +481,7 @@ function ParkedBody({ entry }: { entry: CiParkedView }) {
   );
 }
 
-/** The one sheet of the page: the Main block and every row of "Needs you" open it. */
+/** The one sheet of the page: the Main block, every row of "Needs you" and every row of the folds open it. */
 export function CiRecordSheet({
   health,
   sheet,

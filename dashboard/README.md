@@ -2210,8 +2210,12 @@ them, and refuses the writes.
   the four tiles: the repository picker with each main's colour, main's block
   (its colour, its age and which doctor holds the worst open regression), the
   counters, and "Needs you" (the open incidents and what was handed to a
-  person, each ticket once). Its rows open one detail sheet. What the
-  top says, its order and its colours are in `ui/ci-health-model.ts`.
+  person, each ticket once). Under it are two closed folds (#1031) in place of
+  the "Needs attention" card, each absent when its list is empty: **Tests** (8
+  rows, then "Show all N"; the kind is in the filter sheet, and the search shows
+  above 12 cases) and **Parked tickets**. Their counters open them. Every row
+  opens the page's one detail sheet. What all of this says, its order and its
+  colours are in `ui/ci-health-model.ts`.
   `lostTime.minutes` is an ESTIMATE from median red-BUILD wall time, not the
   per-job time it stands for: nothing in the store persists a job duration, so
   every surface that prints it says so.

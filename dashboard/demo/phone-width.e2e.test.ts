@@ -162,7 +162,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/loops/ada": 3.5,
   "/notifications": 1.3,
   "/backlog": 8.5,
-  "/ci": 3.5,
+  "/ci": 2.5,
   "/usage": 4.5,
   "/learnings": 1,
   "/evals": 12,
@@ -2940,7 +2940,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
-  describe("the top of CI health (#1030)", () => {
+  describe("the top of CI health (#1030, #1031)", () => {
     const CI = ofProject("/ci");
     const place = (page: Page, id: string): Locator => page.locator(`#${id}`);
     const strip = (page: Page): Locator => page.getByRole("list", { name: "CI in numbers" });
@@ -3004,8 +3004,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           ["1 incident", "ci-needs-you"],
           ["2 handed off", "ci-needs-you"],
           ["Retries 6/6", "ci-doctors"],
-          ["3 parked", "ci-parked"],
-          ["10 tests", "ci-tests"],
           ["66 min lost", "ci-cost"],
         ] as const) {
           await page.evaluate(() => window.scrollTo(0, 0));
@@ -3033,8 +3031,109 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
+    const foldHead = (page: Page, title: "Tests" | "Parked tickets"): Locator => page.getByRole("button", { name: new RegExp(`^${title} \\d`) });
+    const foldRows = (page: Page, title: "Tests" | "Parked tickets"): Locator =>
+      page.locator('[data-slot="fold"]').filter({ has: foldHead(page, title) }).locator('button[data-slot="record-row"]');
+    /** The next screen loads the same tab, which remembers how a fold was left. */
+    const forgetFolds = (page: Page): Promise<void> => page.evaluate(() => sessionStorage.clear());
+    const hideDemoBar = (page: Page) => page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+
+    it("folds the tests and the parked tickets, and opens each from its counter", async () => {
+      await onEachScreen(CI, async (page) => {
+        expect(await words(foldHead(page, "Tests"))).toBe("Tests 10 6 flake, 2 regression, 2 pr-specific");
+        expect(await words(foldHead(page, "Parked tickets"))).toBe("Parked tickets 3 1 fixing, 1 handed off");
+        for (const [counter, title, rows] of [["10 tests", "Tests", 8], ["3 parked", "Parked tickets", 3]] as const) {
+          const head = foldHead(page, title);
+          expect(await head.getAttribute("aria-expanded"), title).toBe("false");
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await strip(page).getByRole("button", { name: counter }).tap();
+          expect(await head.getAttribute("aria-expanded"), title).toBe("true");
+          expect(await head.evaluate((element) => element === document.activeElement), title).toBe(true);
+          const { y } = await boxOf(head);
+          expect(y, title).toBeGreaterThanOrEqual(0);
+          expect(y, title).toBeLessThan(page.viewportSize()!.height);
+          expect(await foldRows(page, title).count(), title).toBe(rows);
+        }
+        expect(await page.locator("table").filter({ visible: true }).count()).toBe(0);
+        // Both open, the page has no fault either.
+        expect(await page.evaluate(auditPage)).toEqual([]);
+        expect(await foldRows(page, "Parked tickets").evaluateAll((rows) => rows.map((row) => (row as HTMLElement).innerText.replace(/\s+/g, " ").trim()))).toEqual(
+          expect.arrayContaining([
+            expect.stringMatching(/^#4138 wake when the test check is green on main fixing · doc · unparked 2 times$/),
+            expect.stringMatching(/^#4096 .* confirmed · never unparked$/),
+          ]),
+        );
+        await forgetFolds(page);
+      });
+    });
+
+    it("shows every test on demand, narrows them by kind, and gives the focus back to the row that opened a case", async () => {
+      await onEachScreen(CI, async (page) => {
+        await hideDemoBar(page);
+        await foldHead(page, "Tests").tap();
+        const rows = foldRows(page, "Tests");
+        // Short enough to read: no search.
+        expect(await page.getByRole("searchbox", { name: "Search flakes" }).filter({ visible: true }).count()).toBe(0);
+        await page.getByRole("button", { name: "Show all 10" }).tap();
+        expect(await rows.count()).toBe(10);
+        const red = rows.filter({ hasText: "took main down" });
+        expect(await red.count()).toBe(2);
+
+        const filter = page.getByRole("button", { name: /^Filter/ }).filter({ visible: true });
+        await filter.tap();
+        await still(page);
+        const sheet = page.locator("[data-detail-sheet]");
+        await sheet.getByRole("radio", { name: /^regression/ }).tap();
+        await sheet.getByRole("button", { name: "Show 2" }).tap();
+        await sheet.waitFor({ state: "detached" });
+        expect(await rows.count()).toBe(2);
+        expect(await filter.getAttribute("aria-label")).toBe("Filter, 1 active");
+
+        await filter.tap();
+        await still(page);
+        await sheet.getByRole("button", { name: "Clear" }).tap();
+        await sheet.getByRole("button", { name: "Close" }).tap();
+        await sheet.waitFor({ state: "detached" });
+        expect(await rows.count()).toBe(10);
+
+        // Handed off, so "Needs you" has a row for it too.
+        const plan = rows.filter({ hasText: "upgrades a plan" });
+        await plan.focus();
+        await plan.tap();
+        await still(page);
+        expect(await sheet.locator("dt").allInnerTexts()).toEqual(expect.arrayContaining(["Reds", "Reds on main", "Dequeues"]));
+        await sheet.getByRole("button", { name: "Close" }).tap();
+        await sheet.waitFor({ state: "detached" });
+        expect(await plan.evaluate((element) => element === document.activeElement)).toBe(true);
+        await forgetFolds(page);
+      });
+    });
+
+    it("searches a long list, and says when no case matches, with a way back", async () => {
+      await onEachScreen(CI, async (page) => {
+        await answerWith(page, "long");
+        const head = page.getByRole("button", { name: /^Tests 20/ });
+        await head.waitFor();
+        await head.tap();
+        const search = page.getByRole("searchbox", { name: "Search flakes" }).filter({ visible: true });
+        await search.fill("upgrades a plan");
+        expect(await foldRows(page, "Tests").count()).toBe(2);
+        await search.fill("no such test");
+        await page.getByText("No case matches.").filter({ visible: true }).waitFor();
+        expect(await page.evaluate(auditPage)).toEqual([]);
+        // The search is kept while its fold is closed.
+        await head.tap();
+        await head.tap();
+        expect(await search.inputValue()).toBe("no such test");
+        await page.getByRole("button", { name: "Clear", exact: true }).tap();
+        expect(await search.inputValue()).toBe("");
+        expect(await foldRows(page, "Tests").count()).toBe(8);
+        await forgetFolds(page);
+      });
+    });
+
     /** Puts `answer` in the place of the full dashboard's, which the demo gives inside the page. */
-    async function answerWith(page: Page, answer: "unreadable" | "parked" | "never"): Promise<void> {
+    async function answerWith(page: Page, answer: "unreadable" | "parked" | "long" | "never"): Promise<void> {
       await page.evaluate(
         ({ how, url }) => {
           const real = window.fetch;
@@ -3045,6 +3144,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             const full = await (await real(input, init)).json();
             // With no case left, the parked ticket stands for itself.
             if (how === "parked") return Response.json({ ...full, ciHealth: { ...full.ciHealth, view: { ...full.ciHealth.view, cases: [] } } });
+            if (how === "long") {
+              const { cases } = full.ciHealth.view;
+              const twice = [...cases, ...cases.map((entry: { key: string }) => ({ ...entry, key: `${entry.key} again` }))];
+              return Response.json({ ...full, ciHealth: { ...full.ciHealth, view: { ...full.ciHealth.view, cases: twice } } });
+            }
             return Response.json({ ...full, ciHealth: { readAt: full.ciHealth.readAt, view: null, problem: "could not read /w/doc/.git" } });
           }) as typeof window.fetch;
         },
@@ -3104,7 +3208,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.goto(`${demo!.origin}${CI}`, { timeout: RENDER_TIMEOUT_MS });
         expect(await rendered(page)).toBe(true);
         for (const text of ["Infra incidents", "open infra incidents", "1 incident · 10 tests · 3 parked"]) expect(await page.getByText(text, { exact: true }).isVisible(), text).toBe(true);
-        for (const piece of [page.locator("[data-main-block]"), strip(page), place(page, "ci-needs-you"), page.getByText("6 of 6 retries spent today")]) expect(await piece.isVisible()).toBe(false);
+        for (const piece of [page.locator("[data-main-block]"), strip(page), place(page, "ci-needs-you"), foldHead(page, "Tests"), foldHead(page, "Parked tickets"), page.getByText("6 of 6 retries spent today")]) expect(await piece.isVisible()).toBe(false);
       } finally {
         await context.close();
       }
@@ -3317,6 +3421,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "gallery without a foot", path: ofProject("/states"), open: [press(/^Nightly backup/)], save: null },
       { sheet: "ci case", path: ofProject("/ci"), open: [press(/is on it: exports a month/)], save: null },
       { sheet: "ci incident", path: ofProject("/ci"), open: [press(/^the CI agents are not picking up/)], save: null },
+      { sheet: "ci parked ticket", path: ofProject("/ci"), open: [press(/^Parked tickets 3/), press(/^#4138/)], save: null },
+      { sheet: "ci test filters", path: ofProject("/ci"), open: [press(/^Tests 10/), press("Filter")], save: /^Show 10$/ },
       { sheet: "gallery form", path: ofProject("/states"), open: [press(/^Nightly review/)], save: /^Save$/ },
       { sheet: "gallery filters", path: ofProject("/states"), open: [press("Filter, 3 active")], save: /^Show 2$/ },
       // A learning in each state its foot has in the demo (#1061); a row is found by its title, or by where its fix stands.
