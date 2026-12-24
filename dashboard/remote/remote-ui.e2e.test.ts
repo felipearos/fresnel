@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 
-import type { ControlsView, FrontierRead, JavView, ProjectPromptsView, ProjectSettingsView } from "../contracts";
+import type { ControlsView, FrontierRead, JavView, NotificationsView, ProjectPromptsView, ProjectSettingsView } from "../contracts";
 import { SNAPSHOT_SCHEMA } from "../contracts";
 import { findChromium } from "../e2e-chromium";
 import { bunPath } from "../fixtures";
@@ -275,6 +275,61 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     expect(await markRead.isDisabled()).toBe(true);
     expect(await reasonOf(page, markRead)).toBe(KILL_SWITCH);
     await page.context().close();
+  });
+
+  it("marks read only what was unread at the first tap, and says when a mark failed or is queued", async () => {
+    const LATE = "2099-01-01T00:00:00.000Z";
+    let late = false;
+    const sent: { loop: string; through: string }[] = [];
+    const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
+    // The snapshot itself never moves here, so the wait for a newer one is refused: the page then polls by itself.
+    await page.route(/\/api\/p\/preview\/versions(\?.*)?$/, (route) => route.abort());
+    // One more alert than the machine sent, once `late` says it has been raised.
+    await page.route(/\/api\/p\/preview\/notifications(\?.*)?$/, async (route) => {
+      const response = await route.fetch();
+      const view = (await response.json()) as NotificationsView;
+      const feed = view.loops.find(({ unread }) => unread > 0)!;
+      if (late) {
+        feed.notifications.unshift({ ...feed.notifications[0]!, id: "late", at: LATE, read: false });
+        feed.unread += 1;
+      }
+      await route.fulfill({ response, json: view });
+    });
+    let refuse = true;
+    await page.route(/\/api\/p\/preview\/notifications\/read$/, async (route) => {
+      const mark = route.request().postDataJSON() as { loop: string; through: string };
+      sent.push(mark);
+      if (refuse) await route.fulfill({ json: { loop: mark.loop, readThrough: mark.through, recorded: false, why: "the mark could not be written" } });
+      else await route.continue();
+    });
+    await page.goto(`${origin}/p/preview/notifications`);
+
+    // By its text: an open dialog hides the page behind it from the roles.
+    const markAll = page.locator("button", { hasText: /^Mark (all )?\d+ read$/ });
+    const count = async (): Promise<number> => Number(/\d+/.exec(await markAll.innerText())![0]);
+    const dialog = page.getByRole("dialog");
+    await markAll.waitFor();
+    const before = await count();
+    await markAll.click();
+    const question = await dialog.innerText();
+    late = true;
+    await expect.poll(count, { timeout: 20_000 }).toBe(before + 1);
+    expect(await dialog.innerText()).toBe(question);
+    expect(sent).toEqual([]);
+
+    await dialog.getByRole("button", { name: "Mark all read" }).click();
+    await page.getByText("the mark could not be written").waitFor();
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.filter(({ through }) => through >= LATE)).toEqual([]);
+
+    // The handler waits 1 s for the machine; the stand-in bridge holds the mark for longer.
+    refuse = false;
+    await drive("relay", { delayMs: 2000 });
+    await markAll.click();
+    await dialog.getByRole("button", { name: "Mark all read" }).click();
+    await page.getByText("Sent to the machine, waiting for it to apply…").waitFor();
+    await context.close();
   });
 
   it("says a slow command was sent to the machine, then shows the machine's answer", async () => {

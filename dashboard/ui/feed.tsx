@@ -465,7 +465,8 @@ export function NotificationsOverview({
           )}
         </CardTitle>
         <CardDescription className="text-xs">The newest alerts across every loop.</CardDescription>
-        <CardAction>
+        {/* On a phone the count makes the button too wide to sit beside the title: it takes its own line. */}
+        <CardAction className="max-md:col-span-2 max-md:col-start-1 max-md:row-span-1 max-md:row-start-3 max-md:mt-1 max-md:justify-self-start">
           <MarkAllReadButton feeds={data?.loops ?? []} onDone={reload} />
         </CardAction>
       </CardHeader>

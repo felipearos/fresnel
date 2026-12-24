@@ -984,6 +984,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const dialog = page.locator('[data-slot="dialog-content"]');
         const unread = await unreadOn(page);
 
+        // The card cuts off what is wider than it, which the page audit does not see.
+        const button = (await markAll.boundingBox())!;
+        const card = (await page.locator('[data-slot="card"]', { has: markAll }).boundingBox())!;
+        expect(button.x).toBeGreaterThanOrEqual(card.x);
+        expect(button.x + button.width).toBeLessThanOrEqual(card.x + card.width);
+
         // The marks reach past the filter, so the count on the button must too.
         await page.getByRole("combobox", { name: "Kind" }).tap();
         await page.getByRole("option", { name: /^gate-failure/ }).tap();
