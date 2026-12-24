@@ -13,6 +13,7 @@ import type {
   CiHealthRead,
   CiHealthView,
   CiMetricsView,
+  CiParkedView,
   Dashboard,
   DashboardLoop,
   LoopRole,
@@ -25,14 +26,21 @@ import {
   caseLine,
   caseTone,
   caseWord,
+  ciCounters,
   ciHealthPanel,
   ciStrip,
   ciTrend,
   costParts,
   incidentTone,
+  mainBlock,
   mainTone,
   mainWord,
+  needsYou,
+  needText,
+  repoMains,
+  retryLine,
   retryTone,
+  ruleText,
   spanSince,
   stateWord,
   subjectOf,
@@ -642,5 +650,186 @@ describe("another repository of the project (#925)", () => {
     expect(ciHealthPanel(data(read({ view: unscanned })), "web")).toBeNull();
     expect(ciHealthPanel(data(read()), "docs")).toBeNull();
     expect(ciHealthPanel(data(read({ view: null, problem: "gone" })), "web")).toMatchObject({ health: null, problem: "gone" });
+  });
+});
+
+/* ------------------------------------------- the top of the phone page (#1030) */
+
+const parkedOn = (issue: number, over: Partial<CiParkedView> = {}): CiParkedView => ({ issue, state: "confirmed", rule: null, unparks: [], heldBy: null, ...over });
+const regression = (over: Partial<CiCaseView> = {}): CiCaseView =>
+  kase({ key: "regression:e2e/report.spec.ts > exports a month", subject: "e2e/report.spec.ts > exports a month", kind: "regression", state: "fixing", ...over });
+const incident = (subject: string, over: Partial<CiCaseView> = {}): CiCaseView => kase({ key: `infra:${subject}`, subject, kind: "infra", notified: true, ...over });
+
+describe("the phone's Main block (#1030)", () => {
+  const NOW = Date.parse("2026-10-05T14:00:00.000Z");
+  const RED = { state: "red", since: "2026-10-05T09:00:00.000Z", build: 88_044 } as const;
+  const blockOf = (over: Partial<CiHealthView>) => mainBlock({ health: view(over), problem: null }, NOW);
+
+  it("says main is red, since when and on which build", () => {
+    expect(blockOf({ main: RED })).toMatchObject({ title: "Main is red", tone: "bad", age: "5h", build: "build #88044" });
+    expect(blockOf({ main: { ...RED, since: null, build: null } })).toMatchObject({ age: null, build: "no build recorded" });
+  });
+
+  it.each([
+    ["the doctor that holds the regression", { heldBy: "doc" }, "doc is on it: exports a month", "neutral"],
+    ["the doctor even when it was handed over", { heldBy: "doc", state: "handed-off" }, "doc is on it: exports a month", "neutral"],
+    ["a person it was handed to", { state: "handed-off" }, "Handed to a person: exports a month", "neutral"],
+    ["nobody, as a warning", {}, "No doctor is on it: exports a month", "warn"],
+  ] as const)("names %s, and opens the case", (_, over, text, tone) => {
+    const entry = regression(over);
+    expect(blockOf({ main: RED, cases: [entry] })).toMatchObject({ line: { text, tone }, opens: entry.key });
+  });
+
+  it("names the worst regression that is still open, never a finished one or a flake", () => {
+    const cases = [
+      kase(),
+      regression({ key: "regression:a", subject: "a.test.ts > was fixed", state: "fixed" }),
+      regression({ key: "regression:b", subject: "b.test.ts > was retired", state: "retired" }),
+      regression(),
+      regression({ key: "regression:c", subject: "c.test.ts > costs less" }),
+    ];
+    expect(blockOf({ main: RED, cases }).line?.text).toBe("No doctor is on it: exports a month");
+    expect(blockOf({ main: RED, cases: cases.slice(0, 3) })).toMatchObject({ line: { text: "No regression found yet", tone: "neutral" }, opens: null });
+  });
+
+  it("ends a green main with whether anything needs you, and names no regression", () => {
+    expect(blockOf({ cases: [regression()] })).toMatchObject({ title: "Main is green", tone: "good", line: { text: "Nothing needs you." }, opens: null });
+    expect(blockOf({ incidents: [incident("the registry is down")] }).line).toBeNull();
+  });
+
+  it("claims nothing of a main nobody measured", () => {
+    expect(blockOf({ main: { state: "unknown", since: null, build: null }, cases: [regression()] })).toEqual({
+      title: "Main is not measured yet",
+      tone: "neutral",
+      age: null,
+      build: "no build recorded",
+      line: null,
+      opens: null,
+    });
+  });
+
+  it("says CI health is unknown, and why, when the store could not be read", () => {
+    const unread = (problem: string | null) => mainBlock({ health: null, problem }, NOW);
+    expect(unread("could not read /w/doc/.git")).toEqual({
+      title: "CI health is unknown",
+      tone: "warn",
+      age: null,
+      build: null,
+      line: { text: "could not read /w/doc/.git", tone: "warn" },
+      opens: null,
+    });
+    expect(unread(null).line?.text).toBe("The store could not be read.");
+  });
+});
+
+describe("the phone's counters (#1030)", () => {
+  const full = view({
+    incidents: [incident("the registry is down")],
+    cases: [kase(), regression({ state: "handed-off", issue: 7 })],
+    parked: [parkedOn(7, { state: "handed-off" }), parkedOn(8, { state: "handed-off" }), parkedOn(9)],
+    retries: { day: "2026-10-05", count: 6, cap: 6, today: true },
+    lostTime: { reds: 6, medianBuildMinutes: 11, minutes: 66 },
+  });
+  const words = (health: CiHealthView): string[] => ciCounters(health).map(({ count, label, value }) => (value === undefined ? `${count} ${label}` : `${label} ${value}`));
+
+  it("come in one order", () => {
+    expect(words(full)).toEqual(["1 incident", "2 handed off", "Retries 6/6", "3 parked", "2 tests", "66 min lost"]);
+  });
+
+  it("leave a zero out, each on its own, and all of them when nothing happened", () => {
+    const without = (over: Partial<CiHealthView>): string[] => ciCounters({ ...full, ...over }).map(({ id }) => id);
+    expect(without({ incidents: [] })).toEqual(["handed-off", "retries", "parked", "tests", "lost"]);
+    expect(without({ cases: [] })).toEqual(["incidents", "handed-off", "retries", "parked", "lost"]);
+    expect(without({ parked: [] })).toEqual(["incidents", "handed-off", "retries", "tests", "lost"]);
+    expect(without({ cases: [kase()], parked: [parkedOn(9)] })).toEqual(["incidents", "retries", "parked", "tests", "lost"]);
+    expect(without({ retries: { ...full.retries, count: 0 } })).not.toContain("retries");
+    expect(without({ lostTime: { reds: 0, medianBuildMinutes: null, minutes: null } })).not.toContain("lost");
+    expect(ciCounters(view({ retries: { day: null, count: 0, cap: 6, today: false } }))).toEqual([]);
+  });
+
+  it("leave out a retry count from another day", () => {
+    expect(ciCounters(view({ retries: { day: "2026-10-04", count: 6, cap: 6, today: false } }))).toEqual([]);
+  });
+
+  it("count the flake reds when none could be timed", () => {
+    const untimed = (reds: number) => words(view({ retries: { ...full.retries, count: 0 }, lostTime: { reds, medianBuildMinutes: null, minutes: null } }));
+    expect(untimed(6)).toEqual(["6 flake reds"]);
+    expect(untimed(1)).toEqual(["1 flake red"]);
+  });
+
+  it("take the colours of the desktop's tiles", () => {
+    const toneOf = (health: CiHealthView, id: string) => ciCounters(health).find((counter) => counter.id === id)?.tone;
+    expect(toneOf(full, "incidents")).toBe("warn");
+    expect(toneOf({ ...full, incidents: [incident("a"), incident("b", { mainReds: 1 })] }, "incidents")).toBe("bad");
+    expect(toneOf(full, "retries")).toBe("warn");
+    expect(toneOf({ ...full, retries: { ...full.retries, count: 5 } }, "retries")).toBe("neutral");
+  });
+});
+
+describe("what needs you, on a phone (#1030)", () => {
+  it("leads with the incidents nobody was told about, then what was handed off", () => {
+    const rows = needsYou(
+      view({
+        incidents: [incident("told"), incident("untold", { notified: false })],
+        cases: [kase({ key: "flake:mine", state: "fixing" }), kase({ key: "flake:yours", state: "handed-off", issue: 4 })],
+        parked: [parkedOn(5), parkedOn(6, { state: "handed-off" })],
+      }),
+    );
+    expect(rows.map(({ type, key }) => [type, key])).toEqual([
+      ["incident", "infra:untold"],
+      ["incident", "infra:told"],
+      ["case", "flake:yours"],
+      ["parked", "parked:6"],
+    ]);
+  });
+
+  it("shows a ticket that is both a handed-off case and a parked one once, as the case", () => {
+    const parked = [parkedOn(4, { state: "handed-off" })];
+    const yours = kase({ key: "flake:yours", state: "handed-off", issue: 4 });
+    expect(needsYou(view({ cases: [yours], parked })).map(({ key }) => key)).toEqual(["flake:yours"]);
+    // Only a case that is in the list stands for the ticket.
+    expect(needsYou(view({ cases: [{ ...yours, state: "fixing" }], parked })).map(({ key }) => key)).toEqual(["parked:4"]);
+  });
+
+  it("words each kind of row", () => {
+    const texts = (health: CiHealthView) => needsYou(health).map(needText);
+    expect(texts(view({ incidents: [incident("the agents are gone", { redBuilds: 5 }), incident("the registry", { redBuilds: 1, mainReds: 1, notified: false })] }))).toEqual([
+      { title: "the registry", facts: [{ text: "infra" }, { text: "not reported yet", tone: "warn" }, { text: "1 red in 72 h" }], tone: "bad" },
+      { title: "the agents are gone", facts: [{ text: "infra" }, { text: "reported" }, { text: "5 reds in 72 h" }], tone: "warn" },
+    ]);
+    expect(texts(view({ cases: [kase({ subject: "e2e/billing.spec.ts > upgrades a plan", state: "handed-off" })] }))).toEqual([
+      { title: "upgrades a plan", facts: [{ text: "flake" }, { text: "handed off" }], tone: "warn" },
+    ]);
+    expect(texts(view({ parked: [parkedOn(6, { state: "handed-off", rule: "flake:a.test.ts > one" }), parkedOn(7, { state: "handed-off" })] })).map(({ title }) => title)).toEqual([
+      "a.test.ts > one",
+      "Parked ticket",
+    ]);
+  });
+
+  it("cuts a rule at its kind, not at a colon in its prose", () => {
+    expect(ruleText("flake:a.test.ts > one")).toBe("a.test.ts > one");
+    expect(ruleText("out of budget: a person's now")).toBe("out of budget: a person's now");
+  });
+});
+
+describe("today's retries as a line (#1030)", () => {
+  it("says what is spent, and never passes another day's count for today's", () => {
+    expect(retryLine({ day: "2026-10-05", count: 6, cap: 6, today: true })).toEqual({ text: "6 of 6 retries spent today", tone: "warn" });
+    expect(retryLine({ day: "2026-10-05", count: 0, cap: 6, today: true })).toEqual({ text: "0 of 6 retries spent today", tone: "neutral" });
+    expect(retryLine({ day: "2026-10-04", count: 6, cap: 6, today: false })).toEqual({ text: "6 of 6 retries spent on 2026-10-04, not today", tone: "neutral" });
+    expect(retryLine({ day: null, count: 0, cap: 6, today: false })).toEqual({ text: "No retry recorded yet", tone: "neutral" });
+  });
+});
+
+describe("the repository picker's dots (#1030)", () => {
+  it("give each repository its main's colour, and none where it was not measured or not read", () => {
+    const away = (repo: string, over: Partial<CiHealthRead>) => ({ repo, read: read(over) });
+    const unmeasured = view({ main: { state: "unknown", since: null, build: null } });
+    const data = {
+      ...dashboard([loop("doc", "ci-doctor")], read({ view: view({ main: { state: "red", since: null, build: null } }) })),
+      ciHealthOf: [away("web", {}), away("docs", { view: unmeasured }), away("ops", { view: null, problem: "gone" })],
+    };
+    const repos = [{ key: "api", home: true }, ...["web", "docs", "ops", "new"].map((key) => ({ key, home: false }))];
+    expect(repoMains(data, repos)).toEqual({ api: "red", web: "green", docs: null, ops: null, new: null });
   });
 });
