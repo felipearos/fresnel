@@ -9,10 +9,10 @@
  * component: the two it shares with one are written out below.
  */
 import { HUMAN_WHY } from "./blocked-model";
-import type { ProjectRead } from "./factory-model";
+import { plural } from "./doctor-model";
+import type { ProjectRead, ReadOutcome } from "./factory-model";
 import { askRank, attention, type AttentionItem, type ProjectSummary, projectSummary, type TicketAsk, ticketAsks } from "./factory-views-model";
-
-const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
+import { emptyFloorLine, floorNotes } from "./floor-reads-model";
 
 /* --------------------------------------------------------------- needs you */
 
@@ -59,20 +59,38 @@ export function askTitle({ why, tickets }: Pick<TicketAsk, "why" | "tickets">): 
   return `${plural(tickets.length, "ticket")} ${said}`;
 }
 
+/** What became of a project's tickets; a read whose tickets nobody asked for has none missing. */
+export const ticketsOutcome = (read: ProjectRead): ReadOutcome => read.tickets ?? { state: "read" };
+
+/** Whether tickets may still join the list, so its length is not yet a count. */
+export const ticketsPending = (reads: readonly ProjectRead[]): boolean => reads.some((read) => ticketsOutcome(read).state === "loading");
+
+/**
+ * What stands for an empty list. A project whose tickets were not read counts
+ * as not read here: they may be what waits on the operator.
+ */
+export function nothingLine(reads: readonly ProjectRead[]): string {
+  const whole = reads.map((read) => (read.outcome.state === "read" ? { ...read, outcome: ticketsOutcome(read) } : read));
+  return emptyFloorLine(whole, { all: "Nothing is waiting on you.", some: "Nothing is waiting on you on the projects that were read." });
+}
+
 /* ---------------------------------------------------------------- projects */
 
 /** A `RecordStatus` of record-row.tsx, in the tones a project can have. */
 export type ProjectStatus = { tone: "good" | "warn" | "bad" | "info" | "quiet"; label: string };
 
 /** The one status a project's row has room for: the first that applies, so what needs the operator hides what does not. */
-export function projectStatus(project: ProjectSummary, { asleep, old }: { asleep: boolean; old: boolean }): ProjectStatus {
+export function projectStatus(project: ProjectSummary, { asleep, old, tickets }: { asleep: boolean; old: boolean; tickets: ReadOutcome }): ProjectStatus {
   if (project.outcome.state === "failed") return { tone: "warn", label: "Not read" };
   if (project.outcome.state === "loading") return { tone: "quiet", label: "Reading…" };
   if (project.states.blocked > 0) return { tone: "bad", label: `${project.states.blocked} stopped` };
   if (asleep) return { tone: "info", label: "Asleep" };
+  // Before "Old read", which promises an earlier read of them.
+  if (tickets.state === "failed") return { tone: "warn", label: "Tickets not read" };
   if (old) return { tone: "warn", label: "Old read" };
   if (project.busy > 0) return { tone: "good", label: "Working" };
-  return { tone: "quiet", label: "Idle" };
+  // Idle is an agent that is up with nothing to take.
+  return { tone: "quiet", label: project.live ? "Idle" : "Not running" };
 }
 
 /** What this reads of project-sleep.tsx's `KnownSleep`: null awake, undefined unread. */
@@ -122,8 +140,20 @@ export function floorCounts(reads: readonly ProjectRead[], nowMs: number): Floor
   };
 }
 
-/** The one line over the notes: how many projects they name. One that never answered is in both lists, and counts once. */
-export function notesLine(reads: readonly ProjectRead[], failed: readonly string[]): string | null {
-  const unread = new Set([...failed, ...reads.filter(({ outcome }) => outcome.state === "failed").map(({ id }) => id)]);
-  return unread.size === 0 ? null : `${plural(unread.size, "project")} not read`;
+/** The amber line over the reads that failed, and the sentences it opens to; null when every read is good. */
+export function phoneNotes(reads: readonly ProjectRead[], failed: readonly string[]): { line: string; notes: string[] } | null {
+  const unread = new Map<string, string>();
+  for (const read of reads) {
+    const tickets = ticketsOutcome(read);
+    if (read.outcome.state === "read" && tickets.state === "failed") unread.set(read.id, tickets.message);
+  }
+  // Without the ones whose tickets were never read: the shared sentence says that what it shows of them is from an earlier read.
+  const notes = [
+    ...floorNotes(reads, failed.filter((id) => !unread.has(id))),
+    ...[...unread].map(([id, message]) => `The tickets of ${id} could not be read: ${message}`),
+  ];
+  if (notes.length === 0) return null;
+  // One that never answered is in more than one of these, and counts once.
+  const named = new Set([...failed, ...unread.keys(), ...reads.filter(({ outcome }) => outcome.state === "failed").map(({ id }) => id)]);
+  return { line: `${plural(named.size, "project")} not read`, notes };
 }

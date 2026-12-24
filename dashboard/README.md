@@ -4486,4 +4486,6 @@ projects with no agent running, folded. A stopped agent's row opens its loop
 page. A reason's row opens a sheet with its tickets, and a project's a sheet with
 what its desktop card shows, Open project, and Sleep or Wake. The tabs come above
 all of it, and the other views keep their figures, under the tabs. A failed read
-is one amber line that opens to the reasons.
+is one amber line that opens to the reasons. A project's tickets are a read of
+their own (`tickets` of `ProjectRead`): while they are unread the page neither
+counts them nor says that nothing waits.

@@ -786,7 +786,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       (await page.evaluate(auditPage)).map(({ rule, element, detail }) => `${what} at ${width}px: ${rule}: ${element} (${detail})`);
 
     /** How a project's reads are answered, by project id or "*" for all of them; the demo's own answer when it has no line. */
-    type Reads = Record<string, "fail" | "never" | "empty">;
+    type Reads = Record<string, "fail" | "never" | "empty" | "no tickets" | "tickets pending">;
     type Steered = Window & { __reads: Reads; __sent: string[] };
 
     /**
@@ -810,6 +810,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           if (how === "never") return new Promise(() => {});
           if (how === "fail" && read === "loops") return Response.json({ message: "the host is away" }, { status: 500 });
           if (how === "empty" && read === "frontier") return Response.json(null);
+          if (how === "tickets pending" && read === "frontier") return new Promise(() => {});
+          // As the server answers a census it could not take: a good response that holds none.
+          if (how === "no tickets" && read === "frontier") return Response.json({ readAt: new Date().toISOString(), view: null, problem: "the quota is spent" });
           const response = await real.call(window, input, init);
           return how === "empty" ? Response.json({ ...(await response.json()), loops: [], frontier: null }) : response;
         };
@@ -991,6 +994,34 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       try {
         await page.getByText("Nothing is waiting on you.", { exact: true }).waitFor();
         expect(await heading(page, "Needs you").count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("does not take tickets it could not read for none", async () => {
+      const { context, page } = await steeredPhone({ "*": "empty", storefront: "no tickets" });
+      try {
+        await page.getByText("Nothing is waiting on you on the projects that were read.", { exact: true }).waitFor();
+        await page.locator("[data-floor-notes]").getByRole("button", { name: "1 project not read" }).tap();
+        await page.getByText("The tickets of storefront could not be read: the quota is spent", { exact: true }).waitFor();
+        const row = projectRow(page, "storefront");
+        expect(await row.innerText()).toContain("Tickets not read");
+        const sheet = await openSheet(page, row);
+        await sheet.getByText("The tickets could not be read: the quota is spent", { exact: true }).waitFor();
+        expect(await sheet.getByText("No tickets.").count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("claims no count and no empty list while tickets are pending", async () => {
+      const { context, page } = await steeredPhone({ "*": "tickets pending" });
+      try {
+        // The stopped agents are known, how many tickets join them is not.
+        await heading(page, "Needs you").waitFor();
+        expect((await heading(page, "Needs you").innerText()).trim()).toBe("Needs you");
+        expect(await page.getByText(/^Nothing is waiting on you/).count()).toBe(0);
       } finally {
         await context.close();
       }
@@ -3278,6 +3309,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // The alert with the most to open: a pull request, a ticket and its loop.
       { sheet: "alert", path: ofProject("/notifications"), open: [press(/CI is red on PR #7102/)], save: null },
       { sheet: "alert filters", path: ofProject("/notifications"), open: [press("Filter")], save: /^Show 45$/ },
+      // The longest project, and a reason's tickets behind "Show all" (#1024).
+      { sheet: "floor project", path: "/factory", open: [(page) => page.locator(`[data-record="floor-project:${SHOWCASE_ID}"]`).click()], save: null },
+      { sheet: "floor tickets", path: "/factory", open: [press(/^Show all \d+$/), press(/^5 tickets stuck on a blocked label/)], save: null },
       { sheet: "gallery record", path: ofProject("/states"), open: [press(/^Keep the streaming region/)], save: null },
       { sheet: "gallery second view", path: ofProject("/states"), open: [press(/^Keep the streaming region/), press("Read the log")], save: null },
       { sheet: "gallery without a foot", path: ofProject("/states"), open: [press(/^Nightly backup/)], save: null },

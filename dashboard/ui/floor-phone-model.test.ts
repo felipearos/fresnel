@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { Dashboard, DashboardLoop, FrontierTreeNode, FrontierView, LoopRole, PullStatusView } from "../contracts";
 import { overviewOf } from "../overview";
-import type { ProjectRead } from "./factory-model";
+import type { ProjectRead, ReadOutcome } from "./factory-model";
 import { askRank, projectSummary, type TicketAsk } from "./factory-views-model";
-import { askTitle, floorCounts, isAsleep, needsRows, notesLine, projectFacts, projectStatus } from "./floor-phone-model";
+import { askTitle, floorCounts, isAsleep, needsRows, nothingLine, phoneNotes, projectFacts, projectStatus, ticketsPending } from "./floor-phone-model";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
 
@@ -178,18 +178,22 @@ describe("an ask's title", () => {
 });
 
 describe("a project's status", () => {
-  const awake = { asleep: false, old: false };
-  const both = { asleep: true, old: true };
+  const fine: ReadOutcome = { state: "read" };
+  const bad: ReadOutcome = { state: "failed", message: "HTTP 502" };
+  const awake = { asleep: false, old: false, tickets: fine };
+  const both = { asleep: true, old: true, tickets: bad };
 
   it("says the first that applies", () => {
     expect(projectStatus(projectSummary(failed("loggd"), NOW), both)).toEqual({ tone: "warn", label: "Not read" });
     expect(projectStatus(projectSummary(loading("loggd"), NOW), both)).toEqual({ tone: "quiet", label: "Reading…" });
     expect(projectStatus(summary([stopped("a", null), stopped("b", null), loop("c")]), both)).toEqual({ tone: "bad", label: "2 stopped" });
     expect(projectStatus(summary([loop("a")]), both)).toEqual({ tone: "info", label: "Asleep" });
-    expect(projectStatus(summary([loop("a")]), { asleep: false, old: true })).toEqual({ tone: "warn", label: "Old read" });
+    expect(projectStatus(summary([loop("a")]), { ...both, asleep: false })).toEqual({ tone: "warn", label: "Tickets not read" });
+    expect(projectStatus(summary([loop("a")]), { ...awake, old: true })).toEqual({ tone: "warn", label: "Old read" });
     expect(projectStatus(summary([loop("a"), idle("b")]), awake)).toEqual({ tone: "good", label: "Working" });
     expect(projectStatus(summary([waiting("a")]), awake)).toEqual({ tone: "good", label: "Working" });
     expect(projectStatus(summary([idle("a"), down("b")]), awake)).toEqual({ tone: "quiet", label: "Idle" });
+    expect(projectStatus(summary([down("a"), down("b")]), awake)).toEqual({ tone: "quiet", label: "Not running" });
   });
 
   it("is asleep until the wake time, and not when awake or unread", () => {
@@ -230,12 +234,36 @@ describe("the floor's counts", () => {
   });
 });
 
+describe("tickets that were not read", () => {
+  const without = (id: string, tickets: ReadOutcome): ProjectRead => ({ ...read(id, [loop("a")]), frontier: null, tickets });
+  const bad: ReadOutcome = { state: "failed", message: "the quota is spent" };
+
+  it("never read as nothing waiting", () => {
+    expect(nothingLine([read("loggd", []), read("acme", [])])).toBe("Nothing is waiting on you.");
+    expect(nothingLine([read("loggd", []), without("acme", bad)])).toBe("Nothing is waiting on you on the projects that were read.");
+    expect(nothingLine([without("acme", { state: "loading" })])).toBe("Reading every project…");
+    expect(nothingLine([failed("loggd"), without("acme", bad)])).toBe("No project could be read.");
+  });
+
+  it("keep the list's length from being a count until they answer", () => {
+    expect(ticketsPending([read("loggd", []), without("acme", { state: "loading" })])).toBe(true);
+    expect(ticketsPending([read("loggd", []), without("acme", bad)])).toBe(false);
+  });
+
+  it("are named with the reason, and not as an earlier read", () => {
+    expect(phoneNotes([without("acme", bad)], ["acme"])).toEqual({ line: "1 project not read", notes: ["The tickets of acme could not be read: the quota is spent"] });
+  });
+});
+
 describe("the line over the notes", () => {
   it("counts each project once, and says nothing for none", () => {
     const reads = [read("loggd", []), failed("acme"), loading("blog")];
-    expect(notesLine([read("loggd", [])], [])).toBeNull();
-    expect(notesLine(reads, [])).toBe("1 project not read");
-    expect(notesLine(reads, ["acme"])).toBe("1 project not read");
-    expect(notesLine(reads, ["acme", "loggd"])).toBe("2 projects not read");
+    expect(phoneNotes([read("loggd", [])], [])).toBeNull();
+    expect(phoneNotes(reads, [])?.line).toBe("1 project not read");
+    expect(phoneNotes(reads, ["acme"])?.line).toBe("1 project not read");
+    expect(phoneNotes(reads, ["acme", "loggd"])).toEqual({
+      line: "2 projects not read",
+      notes: ["Not read: loggd. Anything this page shows of it is from an earlier read.", "acme could not be read: HTTP 502"],
+    });
   });
 });

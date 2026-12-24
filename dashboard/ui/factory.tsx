@@ -5,6 +5,8 @@
  * timeline says how the last hours went; the lanes are the original floor, a
  * face per agent in a lane per agent type. Above them all, the page's heading
  * and the floor in six figures, as every project page opens.
+ * On a phone the tabs come first, over a strip of counters in the Overview
+ * (`floor-phone.tsx`, #1024) and over the figures in the other views.
  *
  * It reads each project's overview (`/api/p/:id/loops`) through the
  * Query read layer (`floorRead`, `useDashboards`), the same entry the project
@@ -54,7 +56,7 @@ import {
   Timeline,
 } from "./factory-views";
 import { PhoneNotes, PhoneOverview } from "./floor-phone";
-import { notesLine } from "./floor-phone-model";
+import { phoneNotes } from "./floor-phone-model";
 import { emptyFloorLine, floorNotes, NO_AGENTS, projectRead } from "./floor-reads-model";
 import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
@@ -313,7 +315,9 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
   useEffect(() => setNowMs(Date.now()), [reads]);
   const history = useHistory(reads, loaded, nowMs);
   const notes = floorNotes(reads, failed);
+  // Another tree on a phone, not another layout of this one, so `max-md:` cannot say it.
   const phone = useIsMobile();
+  const said = phoneNotes(reads, failed);
   const section = useRef<HTMLElement>(null);
   const [view, setView] = useState<View>(() => stored(VIEW_KEY, (raw) => (isView(raw) ? raw : "overview"), "overview"));
   const choose = (next: string) => {
@@ -364,7 +368,7 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
             tabs and each view's frame draw at once and only what the reads
             fill waits, so the page opens at its own shape and never says "no
             agents" or a zero before it has read any. */}
-        {loaded && phone && notes.length > 0 && <PhoneNotes line={notesLine(reads, failed) ?? ""} notes={notes} />}
+        {loaded && phone && said !== null && <PhoneNotes {...said} />}
         {loaded && !phone && notes.length > 0 && (
           <div data-floor-notes className="flex items-start gap-2 text-xs text-status-warn">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />

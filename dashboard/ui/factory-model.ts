@@ -100,6 +100,12 @@ export interface ProjectRead {
   outcome: ReadOutcome;
   dashboard: DashboardOverview | null;
   frontier: FrontierRead | null;
+  /**
+   * What became of the frontier read, which `outcome` does not cover: a null
+   * `frontier` alone cannot tell a project that has none from one still unread.
+   * Absent, nobody asked, and it counts as read.
+   */
+  tickets?: ReadOutcome;
 }
 
 /** How far back a merge still counts as shipped on the floor. */

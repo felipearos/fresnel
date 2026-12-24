@@ -12,11 +12,10 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DetailSheet, type SheetRecord } from "./detail-sheet";
-import type { ProjectRead } from "./factory-model";
+import type { ProjectRead, ReadOutcome } from "./factory-model";
 import { age, type ProjectSummary, projectSummaries, type TicketAsk } from "./factory-views-model";
 import { AgentFace, FloorContext, LOADING_LABEL, placeholderIds, plural, ProjectAgents, ProjectMark, TicketBar } from "./factory-views";
-import { emptyFloorLine } from "./floor-reads-model";
-import { askTitle, floorCounts, isAsleep, type NeedsRow, needsRows, projectFacts, projectStatus } from "./floor-phone-model";
+import { askTitle, floorCounts, isAsleep, type NeedsRow, needsRows, nothingLine, projectFacts, projectStatus, ticketsOutcome, ticketsPending } from "./floor-phone-model";
 import { Fold } from "./fold";
 import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
@@ -150,7 +149,7 @@ function askSheet(ask: TicketAsk, project: string): SheetRecord {
 }
 
 /** The desktop's card in full, and what can be done with the project. */
-function ProjectDetail({ project, asleep, nowMs }: { project: ProjectSummary; asleep: string | null; nowMs: number }) {
+function ProjectDetail({ project, tickets, asleep, nowMs }: { project: ProjectSummary; tickets: ReadOutcome; asleep: string | null; nowMs: number }) {
   const { outcome } = project;
   return (
     <div data-thumb data-thumb-links className="space-y-4">
@@ -168,7 +167,14 @@ function ProjectDetail({ project, asleep, nowMs }: { project: ProjectSummary; as
         </p>
       )}
       {project.agents.length > 0 && <ProjectAgents project={project} nowMs={nowMs} />}
-      {outcome.state === "read" && <TicketBar project={project} />}
+      {outcome.state === "read" &&
+        (tickets.state === "read" ? (
+          <TicketBar project={project} />
+        ) : (
+          <p className="text-xs leading-5 [overflow-wrap:anywhere] text-muted-foreground">
+            {tickets.state === "loading" ? "Reading the tickets…" : `The tickets could not be read: ${tickets.message}`}
+          </p>
+        ))}
     </div>
   );
 }
@@ -196,13 +202,15 @@ export function PhoneOverview({ reads, failed, loaded, ids, nowMs, onView }: Pho
   const counts = useMemo(() => floorCounts(reads, nowMs), [reads, nowMs]);
   const { live, dormant } = useMemo(() => projectSummaries(reads, nowMs), [reads, nowMs]);
 
+  const ticketsBy = useMemo(() => new Map(reads.map((read) => [read.id, ticketsOutcome(read)])), [reads]);
+  const ticketsFor = (id: string): ReadOutcome => ticketsBy.get(id) ?? { state: "read" };
+
   const projectRow = (project: ProjectSummary) => (
     <RecordRow
       className={ROW}
       title={nameOf(project.id)}
-      strong
       facts={projectFacts(project)}
-      value={<StatusMark status={projectStatus(project, { asleep: isAsleep(sleeps.of(project.id), nowMs), old: failed.includes(project.id) })} />}
+      value={<StatusMark status={projectStatus(project, { asleep: isAsleep(sleeps.of(project.id), nowMs), old: failed.includes(project.id), tickets: ticketsFor(project.id) })} />}
       leading={<ProjectMark id={project.id} />}
       {...projectRecords.row(project.id)}
     />
@@ -238,10 +246,10 @@ export function PhoneOverview({ reads, failed, loaded, ids, nowMs, onView }: Pho
       />
       {needs.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {emptyFloorLine(reads, { all: "Nothing is waiting on you.", some: "Nothing is waiting on you on the projects that were read." })}
+          {nothingLine(reads)}
         </p>
       ) : (
-        <Section id={NEEDS_ID} title="Needs you" count={needs.length}>
+        <Section id={NEEDS_ID} title="Needs you" count={ticketsPending(reads) ? undefined : needs.length}>
           <RecordList
             groups={[{ items: needs }]}
             itemKey={(row) => row.key}
@@ -259,7 +267,7 @@ export function PhoneOverview({ reads, failed, loaded, ids, nowMs, onView }: Pho
       {live.length === 0 ? (
         <p className="text-sm text-muted-foreground">No project has an agent running.</p>
       ) : (
-        <Section title="Projects" count={live.length}>
+        <Section title="Projects" count={reads.length}>
           {projectList(live)}
         </Section>
       )}
@@ -293,7 +301,7 @@ export function PhoneOverview({ reads, failed, loaded, ids, nowMs, onView }: Pho
           const sleep = sleeps.of(project.id);
           return {
             title: nameOf(project.id),
-            body: <ProjectDetail project={project} asleep={sleep != null && isAsleep(sleep, nowMs) ? asleepLine(sleep, tf.stamp, tf.zone) : null} nowMs={nowMs} />,
+            body: <ProjectDetail project={project} tickets={ticketsFor(project.id)} asleep={sleep != null && isAsleep(sleep, nowMs) ? asleepLine(sleep, tf.stamp, tf.zone) : null} nowMs={nowMs} />,
             foot: (
               <>
                 <Button asChild>
@@ -315,7 +323,7 @@ function RowPlaceholder({ leading, title }: { leading: ReactNode; title?: string
     <div className="flex min-h-14 items-center gap-3 px-4 py-2">
       {leading}
       <div className="min-w-0 flex-1 space-y-1.5">
-        {title === undefined ? <Skeleton className="h-3.5 w-3/4" /> : <p className="truncate text-sm leading-5 font-medium">{title}</p>}
+        {title === undefined ? <Skeleton className="h-3.5 w-3/4" /> : <p className="truncate text-sm leading-5">{title}</p>}
         <Skeleton className="h-3 w-1/2" />
       </div>
     </div>
