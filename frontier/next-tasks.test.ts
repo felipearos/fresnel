@@ -2266,14 +2266,14 @@ describe('takeOneCandidates', () => {
       expect(pickedWith(sharedGroup(['ready-for-agent']), [53, 147]).offered).toEqual([]);
     });
 
-    describe('when another loop reaches the excluded ticket after the census', () => {
+    describe('when a sibling is taken after the census', () => {
       const unitsWith = (numbers: number[]): FrontierUnit[] => {
         const excluded = new Set(numbers);
         const { tickets, frontier } = frontierOf(censusOf(sharedGroup(['ready-for-agent'])), excluded);
         return roleUnits('coder', tickets, frontier, { excluded });
       };
 
-      it('refuses the sibling, so two loops never share the group', async () => {
+      it('refuses the ticket when the excluded sibling was taken', async () => {
         for (const hub of [
           fakeHub({ 53: { labels: ['rafa-wip'] } }),
           fakeHub({ 53: { assignees: ['someone'] } }),
@@ -2288,7 +2288,7 @@ describe('takeOneCandidates', () => {
         }
       });
 
-      it('claims the sibling when the excluded ticket is free, stuck or closed', async () => {
+      it('claims the ticket when the excluded sibling is free, stuck or closed', async () => {
         const closed = fakeHub();
         const readLive = async (n: number): Promise<LiveIssue> => ({
           ...(await closed.io.readLive(n)),
@@ -2300,7 +2300,27 @@ describe('takeOneCandidates', () => {
         }
       });
 
-      it('reads no sibling on a dry run, nor when none was excluded', async () => {
+      it('refuses the pick when a loop that excludes it took its sibling first', async () => {
+        const hub = fakeHub({ 147: { labels: ['rafa-wip'] } });
+        const io = { ...hub.io, leaseObstruction: (n: number) => (n === 147 ? 'lease active' : null) };
+        const outcome = await takeOne(unitsWith([]), io);
+        expect(outcome.obstructed).toEqual([
+          { number: 53, reason: 'staffing group held by #147: labeled rafa-wip' },
+        ]);
+        expect(hub.writes).toEqual([]);
+      });
+
+      it('is not held by a lease with no label, or by a pull request in another repository', async () => {
+        const hub = fakeHub();
+        const readLive = async (n: number): Promise<LiveIssue> => ({
+          ...(await hub.io.readLive(n)),
+          ...(n === 53 ? { siblingPullRequests: ['example-org/other#9'] } : {}),
+        });
+        const io = { ...hub.io, readLive, leaseObstruction: (n: number) => (n === 53 ? 'lease active' : null) };
+        expect((await takeOne(unitsWith([53]), io)).ticket?.number).toBe(147);
+      });
+
+      it('reads no sibling on a dry run, nor when none is excluded or leased', async () => {
         const dry = fakeHub();
         await takeOne(unitsWith([53]), dry.io, { dryRun: true });
         expect(dry.reads).toEqual([147]);

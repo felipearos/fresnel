@@ -1403,11 +1403,12 @@ export interface FrontierUnit {
   /** Every ticket the unit claims. One, except for a triager's routing batch. */
   tickets: Ticket[];
   /**
-   * The excluded siblings a coder's ticket was picked over (#982); absent when
-   * there are none. Another loop with another fence may be offered one of them
-   * from the same staffing group, so `takeOne` re-reads them before it claims.
+   * The free siblings a coder's ticket was picked over in its staffing group;
+   * absent when there are none. Loops do not share one `--exclude` list, so
+   * another may be offered one of them, and `takeOne` checks them before it
+   * claims (#982).
    */
-  passedOver?: Ticket[];
+  siblings?: { number: number; excluded: boolean }[];
 }
 
 /**
@@ -3954,10 +3955,10 @@ export function roleUnits(
     route,
     route === null ? [] : (options.javLabels?.() ?? []),
   ).map((ticket) => {
-    const passedOver = frontier.occluded.filter(
-      (t) => excluded.has(t.number) && frontier.occupiedByTicket.get(t.number)?.number === ticket.number,
-    );
-    return { bucket: "ready" as const, tickets: [ticket], ...(passedOver.length === 0 ? {} : { passedOver }) };
+    const siblings = frontier.occluded
+      .filter((t) => frontier.occupiedByTicket.get(t.number)?.number === ticket.number)
+      .map(({ number }) => ({ number, excluded: excluded.has(number) }));
+    return { bucket: "ready" as const, tickets: [ticket], ...(siblings.length === 0 ? {} : { siblings }) };
   });
 }
 
@@ -3987,11 +3988,12 @@ export function roleUnits(
  * batch on every poll would make a triager's poll cost ten times a coder's —
  * the one thing #143 says it must not.
  *
- * A ticket picked over an excluded sibling is claimed only if that sibling is
- * still free on a live read. Loops do not share one `--exclude` list, so the
- * ticket each is offered from a staffing group can differ, and re-reading only
- * its own ticket would let two of them into one group (#982). A dry run skips
- * these reads: it claims nothing, and its census is as fresh as they would be.
+ * A ticket is claimed only while no sibling it was picked over holds their
+ * staffing group (`heldSibling`). Loops do not share one `--exclude` list, so
+ * the ticket each is offered from a group can differ, and re-reading only its
+ * own ticket would let two of them into one group (#982). A dry run skips the
+ * check: it claims nothing, and whatever the check would find held, the next
+ * census finds claimed.
  */
 export async function takeOne(
   units: FrontierUnit[],
@@ -4059,7 +4061,7 @@ export async function takeOne(
           continue;
         }
         if (!dryRun) {
-          const held = await heldSibling(unit.passedOver ?? [], io);
+          const held = await heldSibling(unit.siblings ?? [], io);
           if (held !== null) {
             obstructed.push({ number: candidate.number, reason: held });
             continue;
@@ -4089,20 +4091,31 @@ export async function takeOne(
 }
 
 /**
- * Why a passed-over sibling now holds the staffing group, or null when none
- * does. What holds a group is what `classify` counts as a claim, so a closed
- * sibling, a stuck one and one whose claim has expired hold nothing.
+ * Why a sibling now holds the staffing group, or null when none does. Asked
+ * under the claim lock, after the census that found them all free.
+ *
+ * A live read costs a request, so only two kinds of sibling get one: a leased
+ * one, which is how a claim by any loop on this host shows, whatever that loop
+ * excludes; and an excluded one, which a person may have taken since.
+ *
+ * The read decides, by what `classify` counts as a claim, or a dry run would
+ * go on offering what every claim refuses. So a lease with no label holds
+ * nothing, and neither does a closed sibling, a stuck one, one whose claim has
+ * expired, or one with a pull request only in another repository.
  */
-async function heldSibling(siblings: readonly Ticket[], io: Parameters<typeof takeOne>[1]): Promise<string | null> {
-  for (const { number } of siblings) {
-    const live = await io.readLive(number);
+async function heldSibling(
+  siblings: NonNullable<FrontierUnit["siblings"]>,
+  io: Parameters<typeof takeOne>[1],
+): Promise<string | null> {
+  for (const { number, excluded } of siblings) {
+    if (!excluded && (io.leaseObstruction?.(number) ?? null) === null) continue;
+    const live = { ...(await io.readLive(number)), siblingPullRequests: [] };
     if (closedObstruction(live) !== null) continue;
-    const expired = io.isExpired?.(number) === true && io.canReclaimExpired?.(number, live) === true;
-    if (expired) continue;
-    const held =
-      (await loopClaimObstruction(live, io.isOpenPr, { rescuable: stuckLabels(), anyRepo: true })) ??
-      io.leaseObstruction?.(number) ??
-      null;
+    if (io.isExpired?.(number) === true && io.canReclaimExpired?.(number, live) === true) continue;
+    const held = await loopClaimObstruction(live, io.isOpenPr, {
+      rescuable: stuckLabels(),
+      anyRepo: true,
+    });
     if (held !== null) return `staffing group held by #${number}: ${held}`;
   }
   return null;
