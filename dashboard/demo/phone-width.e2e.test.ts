@@ -1046,6 +1046,18 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         open: [press("New automation"), (page) => page.getByRole("radio", { name: "Loop action" }).click(), press(/^More options/)],
         save: /^Create$/,
       },
+      {
+        // The one demo project of several repositories: only there is Repository drawn.
+        sheet: "automation editor, with a repository",
+        path: AUTOMATIONS,
+        open: [
+          press("New automation"),
+          (page) => page.locator("#automation-project").click(),
+          (page) => page.getByRole("option", { name: SHOWCASE_ID, exact: true }).click(),
+          (page) => page.locator("#automation-repo").waitFor(),
+        ],
+        save: /^Create$/,
+      },
       // The demo's fullest of each kind: one with a precheck and a branch, one with loops as chips.
       { sheet: "automation editor, an existing prompt", path: AUTOMATIONS, open: [press(/^Nightly flake hunt/), press(/^More options/)], save: /^Save$/ },
       { sheet: "automation editor, an existing loop action", path: AUTOMATIONS, open: [press(/^Pause two coders/), press(/^More options/)], save: /^Save$/ },
@@ -1264,6 +1276,24 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await menu.waitFor({ state: "detached" });
           expect(await page.locator("#automation-name").inputValue()).toBe("Weekly dependency audit");
           expect(await page.locator("#automation-prompt").inputValue()).toMatch(/^Audit this project's dependencies/);
+        });
+      });
+
+      it("keeps a draft when the phone is turned, and a stray tap or Escape does not lose it there either", async () => {
+        await onEditor(SCREENS[0], async (page) => {
+          await page.locator("#automation-name").fill("Half written");
+          await page.setViewportSize({ width: 844, height: 390 });
+          const dialog = page.locator('[data-slot="dialog-content"]');
+          await dialog.waitFor();
+          const name = dialog.getByRole("textbox", { name: "Name" });
+          expect(await name.inputValue()).toBe("Half written");
+          expect(await name.evaluate((field) => field === document.activeElement)).toBe(false);
+          await page.touchscreen.tap(4, 195);
+          await page.keyboard.press("Escape");
+          await drawn(page);
+          expect(await dialog.getAttribute("data-state")).toBe("open");
+          await dialog.getByRole("button", { name: "Cancel" }).click();
+          await dialog.waitFor({ state: "detached" });
         });
       });
 

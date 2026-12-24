@@ -293,7 +293,7 @@ function AutomationsTable({
     return (
       <div className="flex flex-col items-center gap-2 rounded-md border border-dashed py-10 text-center text-sm text-muted-foreground">
         <CalendarClock className="size-5" />
-        No automations here yet. Create one, or start from a template in the dialog.
+        No automations here yet. Create one, or start from a template in the editor.
       </div>
     );
   }
@@ -577,6 +577,8 @@ function AutomationDialog({
   const [problems, setProblems] = useState<string[]>([]);
   /** The sheet's "More options"; the dialog shows those fields always. */
   const [moreOpen, setMoreOpen] = useState(false);
+  // Turned on its side a phone gets the dialog. A draft begun in the sheet keeps its promise there: no stray tap loses it, no field takes focus.
+  const [begunInSheet] = useState(phone);
   const set = (fields: Partial<AutomationDraft>) => setDraft((current) => ({ ...current, ...fields }));
   const setSchedule = (fields: Partial<ScheduleForm>) =>
     setDraft((current) => {
@@ -648,7 +650,7 @@ function AutomationDialog({
         : {
             "aria-label": "Name",
             className: "h-auto border-0 px-0 text-2xl font-semibold shadow-none focus-visible:ring-0 md:text-2xl",
-            autoFocus: true,
+            autoFocus: !begunInSheet,
           })}
     />
   );
@@ -943,7 +945,7 @@ function AutomationDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !begunInSheet && onClose()}>
       <DialogContent className="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-4xl" showCloseButton={false}>
         <DialogHeader className="flex-row items-center justify-between border-b px-5 py-3">
           <DialogTitle className="text-sm">{title}</DialogTitle>

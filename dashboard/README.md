@@ -1052,8 +1052,9 @@ day's and week's successes and failures, and the editor that creates or edits
 one, from scratch or a template. The editor is a dialog; under 768 px it is a
 full-height sheet of one column (#1046), with the timezone, grace, precheck and
 worktree folded into "More options", which opens by itself when a save fails on
-one of them. Only Cancel closes the sheet. The page opens on every automation; its filter
-narrows it to one project or the factory-wide ones. The demo answers
+one of them. Only Cancel or a save closes the sheet; Escape and a tap outside do
+not. The page opens on every automation; its filter narrows it to one project or
+the factory-wide ones. The demo answers
 the read with a fixed fortnight of automations, a run in every status among
 them, and refuses the writes.
 

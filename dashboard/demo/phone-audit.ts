@@ -357,13 +357,13 @@ export function auditPage(): Finding[] {
   // A form squeezed into too little height lets its fields shrink onto each
   // other. `covered` asks only of buttons and links, and only of points in them.
   if (modal !== null) {
-    const BOXES = `${FIELDS}, [role="combobox"], [role="checkbox"], [role="radio"], [data-slot="toggle-group-item"], [data-slot="label"]`;
+    const BOXES = `${FIELDS}, [role="combobox"], [role="checkbox"], [role="radio"], [data-slot="toggle-group-item"], label`;
     const boxes = shown
       .filter((element) => element.matches(BOXES))
       .map((element) => ({
         element,
         box: element.getBoundingClientRect(),
-        isLabel: element.matches('[data-slot="label"]'),
+        isLabel: element.matches("label"),
         // Under a foot that stays put, a field of the list above it is only scrolled away.
         scroller: containers(element).find((parent) => scrolls(styleOf(parent).overflowX) || scrolls(styleOf(parent).overflowY)),
       }));
