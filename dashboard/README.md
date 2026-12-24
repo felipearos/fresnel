@@ -4214,8 +4214,9 @@ sheet under the same notch. It also
 measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab; the loop page's Pause, Stop,
-their menus and Models; its Details, each row opened; and the Notifications
-page's confirmation before marking every alert read, opened at both widths.
+their menus and Models; its Details, each row opened; the Notifications
+page's confirmation before marking every alert read, opened at both widths; and
+the Intake page's tab rows, swiped with touch events (#1075).
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every
@@ -4261,8 +4262,9 @@ a link takes `data-chip`, which keeps its small look and gives it a 32 px hit
 area (#865). What a page lays out differently on a phone it
 says with Tailwind's `max-md:`, the same breakpoint. A row of view tabs is a
 `TabStrip` (`ui/tab-strip.tsx`): on a phone it scrolls sideways in one row and
-keeps the chosen tab in view. Its `default` variant is the filled bar of the
-Intake page, which scrolls from its first tab wherever it does not fit (#1075).
+keeps the chosen tab in view. With `variant="default"` (without one it is
+`line`) it is the filled bar of the Intake page, which scrolls from its first
+tab wherever it does not fit (#1075).
 
 ### Phone pieces
 

@@ -46,6 +46,8 @@ export function TabStrip({
     // Turning the phone makes the strip narrower with the same tab chosen.
     const observer = new ResizeObserver(reveal);
     observer.observe(list);
+    // A label that grows, like a count, pushes the chosen tab along in a strip that stays as wide.
+    for (const tab of list.children) observer.observe(tab);
     return () => observer.disconnect();
   }, [chosen]);
   return (

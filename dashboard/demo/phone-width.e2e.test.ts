@@ -1393,7 +1393,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         });
         await swipe(page, row, by);
         // At rest before the next one: a swipe past the row's start is the browser's own "back".
-        const rested = await expect.poll(() => row.getAttribute("data-rested"), { timeout: 10_000 }).toBe("").then(() => true, () => false);
+        const rested = await expect.poll(() => row.getAttribute("data-rested"), { timeout: RENDER_TIMEOUT_MS }).toBe("").then(() => true, () => false);
         // A row no finger moves is told by the assertion below.
         if (!rested) break;
       }
@@ -1416,14 +1416,23 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await rendered(page)).toBe(true);
         await settled(page, screen.width);
 
-        const rows = page.getByRole("tabpanel").getByRole("row");
+        // What only a ticket's row has: the table draws its "no tickets" as a row too.
+        const summaries = page.getByRole("tabpanel").getByRole("button", { name: /^Leer resumen completo/ });
         const tickets = page.getByRole("tablist");
         expect((await placeOf(tickets, "Recientes")).whole).toBe(true);
         for (const name of ["Historial", "Todos"]) {
           await reach(page, tickets, name, -200);
-          // The header's row, and at least one ticket's.
-          await expect.poll(() => rows.count(), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(1);
+          await expect.poll(() => summaries.count(), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(0);
         }
+        // Shorter counts and then longer ones move the tabs under a strip that stays as wide.
+        const todos = tickets.getByRole("tab", { name: "Todos" });
+        const all = await todos.innerText();
+        await page.getByRole("textbox", { name: "Buscar" }).fill("INT-148");
+        await expect.poll(() => todos.innerText(), { timeout: RENDER_TIMEOUT_MS }).toBe("Todos (1)");
+        await expect.poll(async () => (await placeOf(tickets, "Todos")).whole, { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+        await page.getByRole("button", { name: "Limpiar filtros" }).tap();
+        await expect.poll(() => todos.innerText(), { timeout: RENDER_TIMEOUT_MS }).toBe(all);
+        await expect.poll(async () => (await placeOf(tickets, "Todos")).whole, { timeout: RENDER_TIMEOUT_MS }).toBe(true);
         await reach(page, tickets, "Recientes", 200);
 
         await page.getByRole("button", { name: "Mostrar u ocultar menú" }).tap();
