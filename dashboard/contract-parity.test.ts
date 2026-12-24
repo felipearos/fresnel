@@ -16,7 +16,7 @@
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -36,9 +36,10 @@ import {
   type Revert,
 } from "../ci-doctor/store";
 import { SPEED_KINDS } from "../loop/speed";
-import { MARKER_NAME as HARNESS_MARKER_NAME, sharedStateDir as harnessSharedStateDir } from "../projects/project-file";
+import { MARKER_NAME as HARNESS_MARKER_NAME, membershipOf as harnessMembershipOf, projectFilePath as harnessProjectFilePath, sharedStateDir as harnessSharedStateDir } from "../projects/project-file";
 import { scratchDir } from "../test-support/test-scratch";
 import { sharedStateDir } from "./adapter";
+import { projectFileOf } from "./repositories";
 import { CLOSES_CLAIM, SPEED_RELATIVE_PATH } from "./ticket-trails";
 import {
   AUTOMATION_LOOP_OPS as HARNESS_AUTOMATION_LOOP_OPS,
@@ -271,6 +272,46 @@ describe("the dashboard's copies of the harness enumerations", () => {
       const dir = scratchDir("shared-state-");
       if (text !== null) writeFileSync(join(dir, HARNESS_MARKER_NAME), text);
       expect(sharedStateDir(dir), String(text)).toBe(harnessSharedStateDir(dir));
+    }
+  });
+
+  it("reads a project of several repositories as the harness does (#925)", () => {
+    const host = scratchDir("project-file-");
+    const env = { XDG_CONFIG_HOME: join(host, "config") };
+    const clone = (key: string) => join(host, key);
+    for (const key of ["api", "web"]) mkdirSync(join(clone(key), ".git"), { recursive: true });
+    const file = {
+      version: 1,
+      id: "acme-api",
+      name: "Acme",
+      home: "api",
+      repos: ["web", "api"].map((key) => ({ key, path: clone(key), slug: `example-org/${key}`, label: `repo:${key}` })),
+      tracker: { kind: "linear", team: "ACM" },
+      loops: ["ada"],
+      maxOpenPullRequests: 4,
+    };
+    const path = harnessProjectFilePath("acme-api", env);
+    mkdirSync(dirname(path), { recursive: true });
+    const gitDir = join(clone("web"), ".git");
+    const write = (marker: unknown, project: unknown): void => {
+      writeFileSync(join(gitDir, HARNESS_MARKER_NAME), JSON.stringify(marker));
+      writeFileSync(path, JSON.stringify(project));
+    };
+    const marker = { version: 1, project: "acme-api", repo: "web", homeGitDir: join(clone("api"), ".git") };
+
+    write(marker, file);
+    const harness = harnessMembershipOf(clone("web"), env);
+    if (harness.kind !== "member") throw new Error(JSON.stringify(harness));
+    const view = projectFileOf(gitDir, env)!;
+    expect([view.id, view.name]).toEqual([harness.project.id, harness.project.name]);
+    const byKey = <T extends { key: string }>(rows: readonly T[]): T[] => [...rows].sort((a, b) => a.key.localeCompare(b.key));
+    expect(byKey(view.repos)).toEqual(byKey(harness.project.repos.map(({ key, path: at, slug }) => ({ key, path: at, slug, home: key === harness.project.home }))));
+
+    // What the harness will not trust, the page does not draw as a project either.
+    for (const [bad, project] of [[{ ...marker, version: 2 }, file], [marker, { ...file, version: 2 }], [marker, { ...file, id: "other" }], [{ ...marker, repo: "docs" }, file], [{ ...marker, project: "../acme" }, file]] as const) {
+      write(bad, project);
+      expect(harnessMembershipOf(clone("web"), env).kind).toBe("unreadable");
+      expect(projectFileOf(gitDir, env)).toBeNull();
     }
   });
 

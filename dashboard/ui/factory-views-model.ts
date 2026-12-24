@@ -10,7 +10,7 @@
  *
  * Pure, so the views can be tested without a DOM or a server.
  */
-import type { DashboardLoop, FrontierTreeNode, LoopRole, Phase, PullState, TicketLabelEventView, TicketTrailView } from "../contracts";
+import type { DashboardLoop, FrontierTreeNode, LoopRole, Phase, PullState, PullStatusView, TicketLabelEventView, TicketTrailView } from "../contracts";
 import { duration } from "./backlog-model";
 import { HUMAN_WHY, type NextActor, type TicketActor, ticketActors, yours } from "./blocked-model";
 import {
@@ -26,6 +26,7 @@ import {
   SHIPPED_WINDOW_MS,
 } from "./factory-model";
 import { issueHref } from "./issue-link";
+import { pullHref } from "./repositories";
 
 /** An agent with what it is doing spelled out, for the views that write it instead of hovering it. */
 export interface AgentLine extends AgentCell {
@@ -555,7 +556,8 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
     // The tree and the PRs are the full frontier's (#67); the overview has neither.
     const view = frontier?.view ?? null;
     const repoUrl = dashboard.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null;
-    const pullUrl = (pr: number) => (repoUrl === null ? null : `${repoUrl}/pull/${pr}`);
+    // From this project's own read: the floor draws every project, and the page's repositories are one's.
+    const pullUrl = (pull: PullStatusView) => pullHref(repoUrl, pull.pr, pull.repo, frontier?.repos ?? []);
     const loops = new Map(dashboard.loops.map((loop) => [loop.loop, loop]));
     const prs = frontier?.prs ?? [];
     const openPr = new Map(prs.filter((pull) => pull.state !== "merged").map((pull) => [pull.issue, pull]));
@@ -589,7 +591,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         title,
         url: issueHref(repoUrl, number),
         agent,
-        pr: pull === undefined ? null : { number: pull.pr, state: pull.state, url: pullUrl(pull.pr) },
+        pr: pull === undefined ? null : { number: pull.pr, state: pull.state, url: pullUrl(pull) },
         held,
         heldKind,
         shippedAt: null,
@@ -652,7 +654,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         title: titles.get(pull.issue) ?? `PR #${pull.pr}`,
         url: issueHref(repoUrl, pull.issue),
         agent: null,
-        pr: { number: pull.pr, state: "merged", url: pullUrl(pull.pr) },
+        pr: { number: pull.pr, state: "merged", url: pullUrl(pull) },
         held: null,
         heldKind: null,
         shippedAt: pull.mergedAt,

@@ -1027,6 +1027,8 @@ export interface Frontier {
 /** Whether another of the project's repositories builds this ticket: it still blocks, but it is no work or collision here. */
 const isElsewhere = (t: Ticket): boolean => t.route?.kind === "elsewhere";
 /** Why nobody can tell which repository builds this ticket, or null. */
+/** For a report's row: the repository that builds it, in a project of several, when that is clear. */
+const repoKeyOf = (t: Ticket): { repo?: string } => (t.route !== undefined && t.route.kind !== "unclear" && t.route.repo !== null ? { repo: t.route.repo } : {});
 const unclearRepo = (t: Ticket): string | null => (t.route?.kind === "unclear" ? t.route.why : null);
 
 /** A ticket with no parent is its own tree, not a member of a shared bucket. */
@@ -2106,7 +2108,7 @@ export function frontierReport(
     number: t.number,
     title: t.title,
     ...(t.foreignBlockers?.length ? { foreignBlockers: t.foreignBlockers } : {}),
-    ...(t.route !== undefined && t.route.kind !== "unclear" && t.route.repo !== null ? { repo: t.route.repo } : {}),
+    ...repoKeyOf(t),
   });
 
   const ready = orderedGroups.map(({ parent, staffingGroup, members }): ReportGroup => {
@@ -2588,6 +2590,8 @@ export interface TreeNode {
   frees: number;
   /** Why this ticket waits on the operator rather than a loop; null for agent work. See `humanReason`. */
   human: HumanReason | null;
+  /** The key of the repository that builds it, in a project of several; absent when that is not clear. */
+  repo?: string;
   children: TreeNode[];
 }
 
@@ -2781,6 +2785,7 @@ export function buildTree(
       heldBy: state === "occupied" ? (frontier.occupiedByTicket.get(ticket.number)?.number ?? null) : null,
       frees: unblockingPower(ticket.number, frontier.dependents),
       human: humanReason(ticket, { ...ownership, container: false }),
+      ...repoKeyOf(ticket),
       children: [],
     };
   };

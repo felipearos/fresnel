@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PullThreadView } from "../contracts";
-import { checkDuration, checksLine, displayLogin, foldsAt, headerTitle, labelStyle, parseDiff, pullHeaderStatus, pullNumbersOf, splitPath, unquote, tallyChecks, threadsByLine, visibleText } from "./pull-detail-model";
+import { checkDuration, checksLine, displayLogin, foldsAt, headerTitle, labelStyle, parseDiff, pullHeaderStatus, pullNumbersOf, pullsNamed, splitPath, unquote, tallyChecks, threadsByLine, visibleText } from "./pull-detail-model";
 
 const PATCH = [
   "diff --git a/src/a.ts b/src/a.ts",
@@ -165,6 +165,15 @@ describe("pullNumbersOf", () => {
     const urls = ["https://github.com/o/r/pull/12", "https://github.com/O/R/pull/13/files", "https://github.com/x/y/pull/9", "https://linear.app/t/issue/ENG-1"];
     expect(pullNumbersOf(urls, "https://github.com/o/r")).toEqual([12, 13]);
     expect(pullNumbersOf(urls, null)).toEqual([12, 13, 9]);
+  });
+
+  it("finds the project's other repositories' too, each under its own key (#925)", () => {
+    const repo = (key: string, home: boolean) => ({ key, slug: `o/${key}`, home, url: `https://github.com/o/${key}` });
+    const urls = ["https://github.com/o/api/pull/12", "https://github.com/o/web/pull/12", "https://github.com/x/y/pull/9"];
+    const both = [repo("api", true), repo("web", false)];
+    expect(pullsNamed(urls, "https://github.com/o/api", both)).toEqual([{ number: 12 }, { number: 12, repo: "web" }]);
+    expect(pullsNamed(urls, null, both)).toEqual([{ number: 12, repo: "web" }]);
+    expect(pullsNamed(urls, "https://github.com/o/api", [])).toEqual([{ number: 12 }]);
   });
 });
 

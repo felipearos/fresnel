@@ -111,7 +111,7 @@ const PILL = "rounded-full border px-2 py-0.5 text-[10px] font-medium normal-cas
  * `caseTone` makes it the row an operator must act on whatever else it cost,
  * and a tinted number in the middle of a row is easy to read past.
  */
-function Cases({ cases, repoUrl }: { cases: CiCaseView[]; repoUrl: string | null }) {
+function Cases({ cases, repoUrl, repo }: { cases: CiCaseView[]; repoUrl: string | null; repo?: string }) {
   const [kind, setKind] = useState<CiCaseKind | "all">("all");
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
@@ -229,7 +229,7 @@ function Cases({ cases, repoUrl }: { cases: CiCaseView[]; repoUrl: string | null
                   {entry.pr !== null && (
                     <>
                       {entry.issue !== null && " · "}
-                      <PullLink repoUrl={repoUrl} pr={entry.pr} />
+                      <PullLink repoUrl={repoUrl} pr={entry.pr} repo={repo} />
                     </>
                   )}
                   {entry.issue === null && entry.pr === null && <span className="text-muted-foreground">not filed</span>}
@@ -494,8 +494,17 @@ const PanelCard = ({
  * attention, what it costs, and how it has gone — under the strip that
  * answers the four questions asked before any of those.
  */
-export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: Record<string, string | null> }) {
-  const panel = ciHealthPanel(data);
+export function CiHealthPanel({
+  data,
+  repoUrls,
+  repo,
+}: {
+  data: Dashboard;
+  repoUrls: Record<string, string | null>;
+  /** Another repository of the project, by its key; absent for the home one. */
+  repo?: string;
+}) {
+  const panel = ciHealthPanel(data, repo);
   const tf = useTimeFormat();
   if (panel === null) return null;
   // Every loop works one repo; any loop's link is the ticket's.
@@ -566,7 +575,7 @@ export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: R
 
               {health.cases.length > 0 && (
                 <Section title="flakes and regressions">
-                  <Cases cases={health.cases} repoUrl={repoUrl} />
+                  <Cases cases={health.cases} repoUrl={repoUrl} repo={repo} />
                 </Section>
               )}
 
@@ -685,7 +694,7 @@ export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: R
                         {entry.pr !== null && (
                           <>
                             {" · "}
-                            <PullLink repoUrl={repoUrl} pr={entry.pr} />
+                            <PullLink repoUrl={repoUrl} pr={entry.pr} repo={repo} />
                           </>
                         )}
                       </span>
@@ -707,7 +716,7 @@ export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: R
           whether or not the store could be read. What each one holds is not:
           `caseWord` is told whether the read happened, so an unread store
           says "case unknown" rather than "holding no case". */}
-      <PanelCard title="The doctors">
+      {panel.doctors.length > 0 && <PanelCard title="The doctors">
         <ul className="space-y-1">
           {panel.doctors.map((row) => (
             <li key={row.loop} className="flex flex-wrap items-baseline gap-x-3 text-sm">
@@ -720,7 +729,7 @@ export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: R
             </li>
           ))}
         </ul>
-      </PanelCard>
+      </PanelCard>}
     </div>
   );
 }
@@ -772,17 +781,37 @@ export function CiHealthLoading() {
  * page blank, so here that case says why.
  */
 export function CiHealthPage({ data, repoUrls }: { data: Dashboard; repoUrls: Record<string, string | null> }) {
-  if (ciHealthPanel(data) === null) {
+  const repos = data.frontier?.repos ?? [];
+  const home = repos.find((entry) => entry.home)?.key ?? "";
+  const [chosen, setChosen] = useState(home);
+  const repo = repos.some((entry) => entry.key === chosen) ? chosen : home;
+  const away = repo === home ? undefined : repo;
+  return (
+    <div className="space-y-4">
+      {repos.length > 1 && (
+        <FilterChips label="Show the CI of" value={repo} onChange={setChosen} options={repos.map(({ key }) => ({ value: key, label: key }))} />
+      )}
+      <CiHealthOf key={repo} data={data} repoUrls={repoUrls} repo={away} />
+    </div>
+  );
+}
+
+function CiHealthOf({ data, repoUrls, repo }: { data: Dashboard; repoUrls: Record<string, string | null>; repo: string | undefined }) {
+  if (ciHealthPanel(data, repo) === null) {
     return (
       <Card className="gap-4 py-5 shadow-none">
         <CardHeader className="px-5">
           <CardTitle className="text-sm">CI health</CardTitle>
         </CardHeader>
         <CardContent className="px-5">
-          <Quiet>This project runs no ci-doctor, so nothing reads its CI. Add one from the Agents page to see it here.</Quiet>
+          <Quiet>
+            {repo === undefined
+              ? "This project runs no ci-doctor, so nothing reads its CI. Add one from the Agents page to see it here."
+              : `No ci-doctor has read the CI of ${repo} yet. A ci-doctor in that repository's own .ralph/config.json fills this in.`}
+          </Quiet>
         </CardContent>
       </Card>
     );
   }
-  return <CiHealthPanel data={data} repoUrls={repoUrls} />;
+  return <CiHealthPanel data={data} repoUrls={repoUrls} repo={repo} />;
 }

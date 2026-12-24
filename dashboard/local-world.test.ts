@@ -267,6 +267,7 @@ const host: Required<Pick<LocalWorldDeps, "hostSettings" | "push" | "harnessVers
 // Never called. `Required`, so a dependency added to the world has to be given here too.
 const everything: Required<LocalWorldDeps> = {
   pullDetail: pulls,
+  pullsOf: () => pulls,
   chat,
   control,
   ...small,
