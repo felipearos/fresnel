@@ -292,7 +292,7 @@ export interface ProjectConfig {
    * says whose pull requests it may touch, `quietMinutes` how recently the head
    * commit may have been pushed before the medic leaves the branch alone, and
    * `maxPushes` how many times it may push to one pull request while it stays
-   * red (`PR_MEDIC_DEFAULTS` for the last two).
+   * red, 20 at the most (`PR_MEDIC_DEFAULTS` for the last two).
    *
    * `branches` has no default and cannot have one. It is the whole of the
    * medic's blast radius — every other guardrail is downstream of "is this
@@ -1748,8 +1748,8 @@ function quarantineProblems(value: unknown, neverTouch: unknown): string[] {
  *
  * Declared here and applied elsewhere: the intake gate (`pr-medic/gate.ts`'s
  * `rulesFrom`, felipearos/ralph#246) reads both — it skips a PR inside the
- * quiet period, and one whose top `maxPushes` commits carry the `Pr-Medic`
- * trailer the push fence (`pr-medic/push.ts`, felipearos/ralph#247) requires
+ * quiet period, and one whose top `maxPushes` commits (20 at the most) carry
+ * the `Pr-Medic` trailer the push fence (`pr-medic/push.ts`, felipearos/ralph#247) requires
  * on every medic push — and this validator only bounds what an operator may
  * write. It is one constant rather than a number in each reader so they cannot
  * disagree — a quiet period

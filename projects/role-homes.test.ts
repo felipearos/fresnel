@@ -48,7 +48,7 @@ beforeAll(() => {
   // Its pull requests are those of the clone it is asked in, as gh's own are.
   script("gh", `#!/usr/bin/env bash
 echo "$(basename "$PWD") $*" >> ${JSON.stringify(log)}
-[ "$1 $2" = "pr list" ] && exec ${JSON.stringify(process.execPath)} -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]] ?? []))' ${JSON.stringify(pulls)} "$(basename "$PWD")"
+[ "$1 $2" = "api graphql" ] && exec ${JSON.stringify(process.execPath)} -e 'console.log(JSON.stringify({ data: { repository: { pullRequests: { nodes: JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]] ?? [] } } } }))' ${JSON.stringify(pulls)} "$(basename "$PWD")"
 echo "[]"
 `);
   script("curl", `#!/usr/bin/env bash\necho "$(basename "$PWD") curl $*" >> ${JSON.stringify(log)}\nexit 1\n`);
@@ -128,8 +128,9 @@ describe("a role that works on the whole project's backlog", () => {
 
 describe("the pr-medic of each repository", () => {
   const pull = (mergeStateStatus: string) => ({
-    number: 7, isDraft: false, headRefName: "someone/fix", headRefOid: "a".repeat(40), mergeStateStatus, labels: [], statusCheckRollup: [],
-    commits: [{ oid: "a".repeat(40), messageHeadline: "fix", messageBody: "", committedDate: "2026-01-01T00:00:00Z", authoredDate: "2026-01-01T00:00:00Z" }],
+    number: 7, isDraft: false, headRefName: "someone/fix", headRefOid: "a".repeat(40), mergeStateStatus, labels: { nodes: [] },
+    commits: { nodes: [{ commit: { oid: "a".repeat(40), messageHeadline: "fix", messageBody: "", committedDate: "2026-01-01T00:00:00Z" } }] },
+    head: { nodes: [{ commit: { statusCheckRollup: null } }] },
   });
 
   it("takes that repository's pull request, not the other's of the same number", async () => {

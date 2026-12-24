@@ -20,6 +20,7 @@ import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
 import { RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { adoptionMarker } from "./adoption";
 import {
+  caseProject,
   main,
   marker,
   parseArgs,
@@ -787,7 +788,7 @@ describe("the command", () => {
   const roots: string[] = [];
   afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
 
-  const project = (): string => {
+  const project = (maxPushes = 2): string => {
     const root = mkdtempSync(join(tmpdir(), "pr-medic-case-"));
     roots.push(root);
     mkdirSync(join(root, ".ralph"));
@@ -808,7 +809,7 @@ describe("the command", () => {
         plan: ".ralph/plan.md",
         journal: { dir: "journal/loggd" },
         loops: ["ralph", { name: LOOP, role: "pr-medic" }],
-        prMedic: { branches: ["felipearosr/*"], maxPushes: 2 },
+        prMedic: { branches: ["felipearosr/*"], maxPushes },
       }),
     );
     return root;
@@ -822,6 +823,11 @@ describe("the command", () => {
     expect(await main(["done", "2197", "--comment-file", "c.md"], env, root, deps)).toBe(0);
     expect(gh.calls[0]).toEqual(["pr", "view", "2197", "--repo", "felipearos/loggd", "--json", expect.any(String)]);
     expect(gh.writes()).toHaveLength(2);
+  });
+
+  it("reports a cap above 20 as 20, the most the gate can count (#1073)", () => {
+    expect(reading(view(), caseProject(project(50)), LOOP).maxPushes).toBe(20);
+    expect(reading(view(), caseProject(project()), LOOP).maxPushes).toBe(2);
   });
 
   it("passes --on to wait", async () => {
