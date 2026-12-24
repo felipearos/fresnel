@@ -58,8 +58,9 @@
  * of a rendered terminal frontier — so an empty frontier is `ticket: null`,
  * not an error, and the only output is the JSON itself.
  * `--exclude <number>` supplies a caller-owned scope fence to single-ticket
- * mode. It never reorders the frontier; it only withholds named tickets from
- * the atomic claim.
+ * mode. It withholds the named tickets from the atomic claim, and a staffing
+ * group picks its ticket among the others: nobody will take a fenced one, so
+ * unless it is already in flight it does not hold its siblings back (#982).
  *
  * `--recover <number>` re-leases a ticket a restarted supervisor still holds by
  * its own `<loop>-wip` label, so another loop cannot reclaim it as a dead
@@ -914,15 +915,16 @@ function buildTickets(census: Census): Map<number, Ticket> {
 /**
  * A census's frontier, with the ticket graph it was read from. The loops, the
  * plan apply and the simulation all ask here, so the same census gives all
- * three the same answer.
+ * three the same answer. `excluded` is `classify`'s: the `--exclude` fence of a
+ * caller about to claim one ticket.
  */
-export function frontierOf(census: Census): { tickets: Map<number, Ticket>; frontier: Frontier } {
+export function frontierOf(census: Census, excluded?: ReadonlySet<number>): { tickets: Map<number, Ticket>; frontier: Frontier } {
   const tickets = buildTickets(census);
   const leases: Record<string, ClaimLease> = {};
   for (const { number, lease } of census.open) {
     if (lease !== null) leases[String(number)] = lease;
   }
-  return { tickets, frontier: classify(tickets, closedChildParents(census.closed, census.identity), leases) };
+  return { tickets, frontier: classify(tickets, closedChildParents(census.closed, census.identity), leases, excluded) };
 }
 
 /**
@@ -1115,6 +1117,12 @@ export function classify(
    * CLI passes the host store; tests pass their own.
    */
   leases: Readonly<Record<string, ClaimLease>>,
+  /**
+   * The caller's `--exclude` fence. It only decides which sibling represents a
+   * staffing group: every excluded ticket keeps its place in the buckets, and
+   * `takeOneCandidates` is what withholds it from the claim.
+   */
+  excluded: ReadonlySet<number> = new Set(),
 ): Frontier {
   const dependents = buildDependents(tickets);
   const all = [...tickets.values()];
@@ -1260,8 +1268,14 @@ export function classify(
   // out of the queue. Even an urgent ticket nobody takes holds it. Accepted
   // deliberately: the lane exists for a broken base branch, where nothing
   // downstream is worth starting first.
+  // An excluded sibling comes last, urgent or not: this caller will never take
+  // it, so as the pick it would hold the whole group forever (#982). It is
+  // still the pick when every member is excluded. One already in flight is not
+  // a member here, and holds the group through `claimedGroups` as ever.
   const pickFor = (members: Ticket[]): Ticket =>
     [...members].sort((a, b) => {
+      const fenced = Number(excluded.has(a.number)) - Number(excluded.has(b.number));
+      if (fenced !== 0) return fenced;
       const urgent = Number(isUrgent(b)) - Number(isUrgent(a));
       if (urgent !== 0) return urgent;
       const power =
@@ -3844,6 +3858,10 @@ export interface TakeOneOutcome {
  * the groups `classify` already ordered, never re-derived — readiness, the
  * one-per-group rule and the ordering all live in `classify`, and computing
  * them again here is how the claim and the printed frontier drift apart.
+ *
+ * `excluded` must be the set `classify` was given: without it there, an
+ * excluded ticket can be its group's pick, and filtering it here offers none of
+ * its siblings.
  */
 export function takeOneCandidates(frontier: Frontier, excluded = new Set<number>()): Ticket[] {
   return frontier.orderedGroups
@@ -5145,7 +5163,7 @@ async function main(): Promise<void> {
   // One classification, shared by the print and the claim, so the two cannot
   // disagree about which tickets are ready — a second call would only be
   // equivalent by convention.
-  const { tickets, frontier } = frontierOf(census);
+  const { tickets, frontier } = frontierOf(census, new Set(excluded));
 
   // Only tickets that actually have a linked PR reach this, so it stays cheap.
   const isOpenPr = async (n: number): Promise<boolean> =>
