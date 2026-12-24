@@ -9,7 +9,7 @@ how learnings are split.
 <!-- learning: github-hourly-quota-spent-review-threads -->
 - **Seen:** loggd PR #6084, 2026-12-24 about 17:03 UTC: CI green and mergeable, but `review-threads.ts` exited 75, "GitHub's hourly quota is spent; it resets at 2026-12-24T17:18:08Z". The quota belongs to the one GitHub account the loops use. What spent it was not measured.
 - **Workaround:** do not re-run the tool and do not enqueue with threads unknown. Note the reset time in the handoff note, keep the claim, end with `RETRY_LATER`, and resume at the thread check after the reset.
-- **Fix:** no issue yet
+- **Fix:** https://github.com/felipearos/fresnel/issues/1003
 
 ### The workspace-write-guard hook refuses briefs and notes written to .ralph/logs with Write (2026-12-23)
 <!-- learning: workspace-write-guard-refuses-ralph-logs -->
