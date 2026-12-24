@@ -955,6 +955,25 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       expect(await strip.evaluate((list) => list.scrollLeft)).toBeGreaterThan(0);
     }));
 
+    it.concurrent("keeps a chosen counter at zero, in sight as the counts come back, and hands on the focus when it is cleared", inGallery(async ({ expect, page, gallery, focused }) => {
+      const strip = gallery.getByRole("list", { name: "summary strip · a chosen counter" });
+      const chosen = strip.locator('[aria-pressed="true"]');
+      const press = (name: string) => gallery.getByRole("button", { name }).tap();
+      await press("Empty the counts");
+      expect(await strip.getByRole("button").allInnerTexts()).toEqual(["3 need you", "0 parked"]);
+      await press("Fill the counts");
+      expect(await strip.getByRole("button").count()).toBe(12);
+      const [item, box] = [await chosen.boundingBox(), await strip.boundingBox()];
+      expect(item!.x).toBeGreaterThanOrEqual(box!.x - 1);
+      expect(item!.x + item!.width).toBeLessThanOrEqual(box!.x + box!.width + 1);
+
+      await press("Empty the counts");
+      await chosen.focus();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => strip.getByRole("button").count(), { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+      expect(await focused(strip.getByRole("button", { name: "3 need you" }))).toBe(true);
+    }));
+
     it.concurrent("opens a closed fold from a counter, with the place under the header and in focus", inGallery(async ({ expect, page, gallery, focused }) => {
       const strip = gallery.getByRole("list", { name: "Builds" });
       const head = gallery.getByRole("button", { name: /^Builds 30/ });
@@ -971,6 +990,18 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(place.below).toBeLessThan(120);
         expect(await focused(failed)).toBe(true);
       }
+      // A sleeping project's banner sticks under the header.
+      await page.evaluate(() => {
+        const banner = document.createElement("div");
+        banner.dataset.sleepBanner = "";
+        banner.style.cssText = "position: sticky; height: 40px; z-index: 10; background: red";
+        document.querySelector("[data-frame-header]")!.after(banner);
+      });
+      await strip.getByRole("button", { name: "1 failed" }).tap();
+      const under = await landing(failed);
+      expect(under.clear).toBe(true);
+      expect(under.below).toBeGreaterThanOrEqual(40);
+
       await strip.getByRole("button", { name: "30 builds" }).tap();
       expect((await landing(head)).clear).toBe(true);
       expect(await head.getAttribute("aria-expanded")).toBe("true");
@@ -1003,13 +1034,24 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       expect(await states()).toEqual(left);
     }));
 
-    it.concurrent("opens a fold the operator closed when something new needs them", inGallery(async ({ expect, gallery }) => {
+    it.concurrent("opens a fold the operator closed when something new needs them", inGallery(async ({ expect, page, gallery }) => {
       const head = gallery.getByRole("button", { name: /^Questions/ });
-      await head.tap();
-      await head.tap();
-      expect(await head.getAttribute("aria-expanded")).toBe("false");
+      // One nobody has turned opens too, and is still open after the page was left.
       await gallery.getByRole("button", { name: "Ask something new" }).tap();
       await gallery.getByText("Question 2").waitFor();
+      await page.reload();
+      await gallery.waitFor();
+      expect(await head.getAttribute("aria-expanded")).toBe("true");
+
+      await head.tap();
+      expect(await head.getAttribute("aria-expanded")).toBe("false");
+      // The second was seen before the reload; the third is new.
+      const ask = gallery.getByRole("button", { name: "Ask something new" });
+      await ask.tap();
+      await gallery.getByRole("button", { name: /^Questions 2/ }).waitFor();
+      expect(await head.getAttribute("aria-expanded")).toBe("false");
+      await ask.tap();
+      await gallery.getByText("Question 3").waitFor();
       expect(await head.getAttribute("aria-expanded")).toBe("true");
       await head.tap();
       expect(await head.getAttribute("aria-expanded")).toBe("false");

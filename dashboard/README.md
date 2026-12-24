@@ -4293,16 +4293,18 @@ measures and drives them there.
 ```tsx
 const issues = useFold();
 <SummaryStrip label="Issues" counters={[{ id: "open", count: open.length, label: "open", onJump: () => issues.reveal() }]} />
-<Fold fold={issues} memory={`loop-${name}-issues`} title="Issues" count={open.length} summary="2 waiting" needs={waiting}>…</Fold>
+<Fold fold={issues} memory={`${project}-loop-${name}-issues`} title="Issues" count={open.length} summary="2 waiting" needs={waiting}>…</Fold>
 ```
 
-A fold starts closed unless `startsOpen` says otherwise. A tap or a `reveal`
-is remembered for the browser's session under `memory`, so each loop can have a
-key of its own. `needs` lists the ids of what waits for the operator: a new id
+A fold starts closed unless `startsOpen` says otherwise. How it was left is
+remembered for the browser's session under `memory`, so each loop can have a key
+of its own; every project shares that storage, so the key names the project too.
+`needs` lists the ids of what waits for the operator: a new id
 opens the fold again, and `undefined` means the data has not been read yet.
 `reveal("id")` opens the fold and brings the element with that id under whatever
 sticks to the top of the screen; `goToPlace("id")` (`ui/scroll-to-place.ts`) does
-that for a place outside a fold. What each decides is in
+that for a place outside a fold. A new strip that sticks there joins `STICKY` in
+that file. What each decides is in
 `ui/summary-strip-model.ts` and `ui/fold-model.ts`.
 
 ```tsx

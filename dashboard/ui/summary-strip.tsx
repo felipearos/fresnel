@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { InAppLink } from "./in-app-link";
 import { TONE_TEXT, type Tone } from "./shell-parts";
 import { nextChoice, shownCounters, stripGap } from "./summary-strip-model";
+import { revealInStrip } from "./tab-strip";
 
 export type Counter = {
   id: string;
@@ -39,17 +40,7 @@ function fitGap(list: HTMLElement): void {
   list.style.columnGap = `${stripGap(widths, room)}px`;
 }
 
-function revealChosen(list: HTMLElement): void {
-  const item = list.querySelector<HTMLElement>(":scope > [data-chosen]");
-  if (item === null) return;
-  // The strip alone, not `scrollIntoView`: that one would move the page too.
-  const box = list.getBoundingClientRect();
-  const { left, right } = item.getBoundingClientRect();
-  if (left < box.left) list.scrollLeft -= box.left - left;
-  else if (right > box.right) list.scrollLeft += right - box.right;
-}
-
-function CounterItem({ counter, chosen, onTap }: { counter: Counter; chosen: boolean; onTap: () => void }) {
+function CounterItem({ counter, chosen, onTap }: { counter: Counter; chosen: boolean; onTap: (button: HTMLElement) => void }) {
   const look = cn(
     // The ring is inset: the strip scrolls, so it would cut one drawn outside the item.
     "inline-flex h-full cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted",
@@ -75,7 +66,7 @@ function CounterItem({ counter, chosen, onTap }: { counter: Counter; chosen: boo
     );
   }
   return (
-    <button type="button" aria-pressed={"filter" in counter ? chosen : undefined} onClick={onTap} className={look}>
+    <button type="button" aria-pressed={"filter" in counter ? chosen : undefined} onClick={(event) => onTap(event.currentTarget)} className={look}>
       {content}
     </button>
   );
@@ -109,14 +100,16 @@ function StripRow({ label, counters, chosen, onChoose, className }: SummaryStrip
     const reveal = () => {
       // The gap first: it moves the item this looks for.
       fitGap(list);
-      revealChosen(list);
+      const item = list.querySelector<HTMLElement>(":scope > [data-chosen]");
+      if (item !== null) revealInStrip(list, item);
     };
     reveal();
     // Turning the phone makes the strip narrower with the same counter chosen.
     const observer = new ResizeObserver(reveal);
     observer.observe(list);
     return () => observer.disconnect();
-  }, [chosen]);
+    // The items too: counts that arrive put counters before the chosen one.
+  }, [chosen, items]);
 
   return (
     <ul
@@ -132,9 +125,14 @@ function StripRow({ label, counters, chosen, onChoose, className }: SummaryStrip
             <CounterItem
               counter={counter}
               chosen={isChosen}
-              onTap={() => {
-                if ("onJump" in counter) counter.onJump();
-                else onChoose?.(nextChoice(chosen, counter.id));
+              onTap={(button) => {
+                if ("onJump" in counter) return counter.onJump();
+                // Cleared at zero it leaves the strip, and the focus would go with it.
+                if (isChosen && !(counter.count > 0)) {
+                  const item = button.closest("li");
+                  (item?.nextElementSibling ?? item?.previousElementSibling)?.querySelector<HTMLElement>("a, button")?.focus();
+                }
+                onChoose?.(nextChoice(chosen, counter.id));
               }}
             />
           </li>

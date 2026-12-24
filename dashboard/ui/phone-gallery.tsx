@@ -102,9 +102,9 @@ const COUNTERS: readonly { label: string; tone?: Tone }[] = [
   { label: "closed this week", tone: "good" },
 ];
 
-/** The first `many` counters as filters, with a zero after them that must not show. */
-const filters = (many: number): Counter[] => [
-  ...COUNTERS.slice(0, many).map((counter, at) => ({ ...counter, id: counter.label, count: ((at * 7) % 40) + 3, filter: true as const })),
+/** The first `many` counters as filters, with a zero after them that must not show. Emptied, only the first counts anything. */
+const filters = (many: number, full: boolean): Counter[] => [
+  ...COUNTERS.slice(0, many).map((counter, at) => ({ ...counter, id: counter.label, count: full || at === 0 ? ((at * 7) % 40) + 3 : 0, filter: true as const })),
   { id: "zero", label: "of nothing", count: 0, filter: true },
 ];
 
@@ -121,11 +121,17 @@ function StripForms() {
 
 function FilterStrip({ name, many, first = null }: { name: string; many: number; first?: string | null }) {
   const [chosen, setChosen] = useState<string | null>(first);
+  const [full, setFull] = useState(true);
   return (
     <Example name={name}>
       <div className="p-3">
-        <SummaryStrip label={name} counters={filters(many)} chosen={chosen} onChoose={setChosen} />
+        <SummaryStrip label={name} counters={filters(many, full)} chosen={chosen} onChoose={setChosen} />
       </div>
+      {first !== null && (
+        <Button variant="outline" className="mx-3 mb-3 min-h-11" onClick={() => setFull(!full)}>
+          {full ? "Empty the counts" : "Fill the counts"}
+        </Button>
+      )}
     </Example>
   );
 }

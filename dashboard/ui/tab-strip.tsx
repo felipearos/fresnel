@@ -19,6 +19,14 @@ const LOOK = {
   default: "max-w-full shrink-0 justify-start overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none]",
 } as const;
 
+/** Brings `item` into the sight of the strip it is in: the strip alone, not `scrollIntoView`, which would move the page too. */
+export function revealInStrip(strip: HTMLElement, item: HTMLElement): void {
+  const box = strip.getBoundingClientRect();
+  const { left, right } = item.getBoundingClientRect();
+  if (left < box.left) strip.scrollLeft -= box.left - left;
+  else if (right > box.right) strip.scrollLeft += right - box.right;
+}
+
 export function TabStrip({
   chosen,
   variant = "line",
@@ -35,12 +43,7 @@ export function TabStrip({
     if (list === null) return;
     const reveal = () => {
       const tab = list.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
-      if (tab === null) return;
-      // The strip alone, not `scrollIntoView`: that one would move the page too.
-      const box = list.getBoundingClientRect();
-      const { left, right } = tab.getBoundingClientRect();
-      if (left < box.left) list.scrollLeft -= box.left - left;
-      else if (right > box.right) list.scrollLeft += right - box.right;
+      if (tab !== null) revealInStrip(list, tab);
     };
     reveal();
     // Turning the phone makes the strip narrower with the same tab chosen.

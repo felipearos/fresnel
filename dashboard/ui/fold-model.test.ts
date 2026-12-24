@@ -13,17 +13,26 @@ describe("firstFold", () => {
   });
 
   it("keeps the remembered side, whatever startsOpen says", () => {
-    expect(firstFold({ open: false, seen: ["a"] }, { startsOpen: true })).toEqual({ open: false, touched: true, seen: ["a"] });
-    expect(firstFold({ open: true, seen: ["a"] }, { startsOpen: false })).toEqual({ open: true, touched: true, seen: ["a"] });
+    expect(firstFold({ open: false, touched: true, seen: ["a"] }, { startsOpen: true })).toEqual({ open: false, touched: true, seen: ["a"] });
+    expect(firstFold({ open: true, touched: true, seen: ["a"] }, { startsOpen: false })).toEqual({ open: true, touched: true, seen: ["a"] });
   });
 
   it("opens a remembered-closed fold for a new need, and not for the same ones", () => {
-    expect(firstFold({ open: false, seen: ["a"] }, { needs: ["a", "b"] })).toEqual({ open: true, touched: true, seen: ["a", "b"] });
-    expect(firstFold({ open: false, seen: ["a", "b"] }, { needs: ["b", "a"] }).open).toBe(false);
+    expect(firstFold({ open: false, touched: true, seen: ["a"] }, { needs: ["a", "b"] })).toEqual({ open: true, touched: true, seen: ["a", "b"] });
+    expect(firstFold({ open: false, touched: true, seen: ["a", "b"] }, { needs: ["b", "a"] }).open).toBe(false);
+  });
+
+  it("opens a fold nobody turned for what arrived while the page was away", () => {
+    expect(firstFold({ open: false, touched: false, seen: ["a"] }, { needs: ["a", "b"] }).open).toBe(true);
+  });
+
+  it("keeps a fold that opened by itself open on the way back", () => {
+    const opened = settleFold(closed, { needs: ["a", "b"] });
+    expect(firstFold(readFold(writeFold(opened)), { needs: ["a", "b"] })).toEqual({ open: true, touched: false, seen: ["a", "b"] });
   });
 
   it("takes the first list as the baseline when the memory has none", () => {
-    expect(firstFold({ open: false, seen: null }, { needs: ["a"] })).toEqual({ open: false, touched: true, seen: ["a"] });
+    expect(firstFold({ open: false, touched: true, seen: null }, { needs: ["a"] })).toEqual({ open: false, touched: true, seen: ["a"] });
   });
 });
 
@@ -59,6 +68,11 @@ describe("settleFold", () => {
     expect(settleFold(blip, { needs: ["a", "b"] })).toBe(shut);
   });
 
+  it("does not reopen for a need that was away when the operator closed the fold", () => {
+    const shut = turnFold({ ...closed, open: true }, false, { needs: [] });
+    expect(settleFold(shut, { needs: ["a"] })).toBe(shut);
+  });
+
   it("keeps the ids that went away when it learns new ones", () => {
     expect(settleFold(closed, { needs: ["b"] }).seen).toEqual(["a", "b"]);
   });
@@ -75,7 +89,7 @@ describe("settleFold", () => {
 
 describe("turnFold", () => {
   it("does what the operator did, and takes what is there as seen", () => {
-    expect(turnFold(closed, true, { needs: ["b"] })).toEqual({ open: true, touched: true, seen: ["b"] });
+    expect(turnFold(closed, true, { needs: ["b"] })).toEqual({ open: true, touched: true, seen: ["a", "b"] });
     expect(turnFold({ ...closed, open: true }, false, { startsOpen: true })).toEqual({ open: false, touched: true, seen: ["a"] });
     expect(turnFold({ ...closed, seen: null }, true, {}).seen).toBeNull();
   });
@@ -83,16 +97,17 @@ describe("turnFold", () => {
 
 describe("the memory of a fold", () => {
   it("has a key of its own", () => {
-    expect(foldKey("runs")).toBe("ralph:fold:runs");
+    expect(foldKey("runs")).toBe("ralph.fold.runs");
   });
 
   it("reads back what it wrote", () => {
-    expect(readFold(writeFold({ open: true, touched: true, seen: ["a"] }))).toEqual({ open: true, seen: ["a"] });
-    expect(readFold(writeFold({ open: false, touched: true, seen: null }))).toEqual({ open: false, seen: null });
+    for (const state of [{ open: true, touched: true, seen: ["a"] }, { open: false, touched: false, seen: null }]) {
+      expect(readFold(writeFold(state))).toEqual(state);
+    }
   });
 
   it("is null for anything malformed", () => {
-    const bad = [null, "", "{", "null", "1", "[]", "{}", '{"open":"yes","seen":[]}', '{"open":true}', '{"open":true,"seen":"a"}', '{"open":true,"seen":["a",1]}'];
+    const bad = [null, "", "{", "null", "1", "[]", "{}", '{"open":"yes","touched":true,"seen":[]}', '{"open":true,"seen":[]}', '{"open":true,"touched":true}', '{"open":true,"touched":true,"seen":"a"}', '{"open":true,"touched":true,"seen":["a",1]}'];
     for (const text of bad) expect(readFold(text)).toBeNull();
   });
 });

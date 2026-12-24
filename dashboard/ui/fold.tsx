@@ -2,7 +2,7 @@
  * A section of a page that closes to one line (#992): its title, how many it
  * holds and what the operator would want to know before opening it. It opens by
  * itself for something new that needs them, and remembers for the browser's
- * session how they left it. `fold-model.ts` decides; this draws.
+ * session how it was left. `fold-model.ts` decides; this draws.
  */
 import { ChevronRight, type LucideIcon, OctagonX, TriangleAlert } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
@@ -100,11 +100,9 @@ function FoldSection({ fold, memory, title, count, summary, tone, startsOpen, ne
   const root = useRef<HTMLDivElement>(null);
   const header = useRef<HTMLButtonElement>(null);
 
-  const turn = (open: boolean) => {
-    const next = turnFold(state, open, page);
-    setKept(next);
-    remember(memory, next);
-  };
+  const turn = (open: boolean) => setKept(turnFold(state, open, page));
+  // Every change, not only a tap: a fold that opened by itself is still open on the way back, and the first list is known.
+  useLayoutEffect(() => remember(memory, state), [memory, state]);
 
   const reveal = (id?: string) => {
     // A closed fold's content is not in the document: it has to be drawn before there is a place to go to.

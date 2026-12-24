@@ -20,11 +20,11 @@ export interface FoldPage {
   needs?: readonly string[];
 }
 
-/** What the browser keeps of a fold the operator has turned. */
-export type FoldMemory = { open: boolean; seen: readonly string[] | null };
+/** What the browser keeps of a fold: all of it, so what arrives while the page is away still counts as new. */
+export type FoldMemory = FoldState;
 
 export function firstFold(memory: FoldMemory | null, page: FoldPage): FoldState {
-  if (memory) return settleFold({ open: memory.open, touched: true, seen: memory.seen }, page);
+  if (memory) return settleFold(memory, page);
   return { open: page.startsOpen ?? false, touched: false, seen: page.needs ?? null };
 }
 
@@ -52,19 +52,19 @@ export function settleFold(state: FoldState, page: FoldPage): FoldState {
   return open === state.open && seen === state.seen ? state : { ...state, open, seen };
 }
 
-/** The fold as the operator turned it, with all it holds now taken as seen. */
+/** The fold as the operator turned it, with all it holds now taken as seen, beside what was. */
 export function turnFold(state: FoldState, open: boolean, page: FoldPage): FoldState {
-  return { open, touched: true, seen: page.needs ?? state.seen };
+  return { ...settleFold(state, page), open, touched: true };
 }
 
 /** Where the browser keeps a fold's memory. */
 export function foldKey(key: string): string {
-  return `ralph:fold:${key}`;
+  return `ralph.fold.${key}`;
 }
 
 export function writeFold(state: FoldState): string {
-  const memory: FoldMemory = { open: state.open, seen: state.seen };
-  return JSON.stringify(memory);
+  const { open, touched, seen } = state;
+  return JSON.stringify({ open, touched, seen });
 }
 
 /** The memory in `text`, or null for anything that is not one: the fold then starts as new. */
@@ -77,9 +77,9 @@ export function readFold(text: string | null): FoldMemory | null {
     return null;
   }
   if (typeof value !== "object" || value === null) return null;
-  const { open, seen } = value as { open?: unknown; seen?: unknown };
-  if (typeof open !== "boolean") return null;
-  if (seen === null) return { open, seen };
+  const { open, touched, seen } = value as { open?: unknown; touched?: unknown; seen?: unknown };
+  if (typeof open !== "boolean" || typeof touched !== "boolean") return null;
+  if (seen === null) return { open, touched, seen };
   if (!Array.isArray(seen) || !seen.every((id) => typeof id === "string")) return null;
-  return { open, seen };
+  return { open, touched, seen };
 }
