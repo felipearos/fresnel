@@ -1118,7 +1118,8 @@ function Overview({
         />
       );
     case "learnings":
-      return <FullDashboardOverview project={project} loading={<LearningsLoading />} draw={(full, refresh) => <LearningsPanel data={full} refresh={refresh} />} />;
+      // Keyed by project: a harness entry has the same key in each, and a filing must not show in another's.
+      return <FullDashboardOverview project={project} loading={<LearningsLoading />} draw={(full, refresh) => <LearningsPanel key={project} data={full} refresh={refresh} />} />;
     case "evals":
       return <EvalsPage />;
     case "ownership":

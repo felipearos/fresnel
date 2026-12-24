@@ -78,7 +78,8 @@ function RowBar({ value, label, inButton }: { value: number; label: string; inBu
 }
 
 export interface RecordRowProps {
-  title: string;
+  /** Text and inline marks only: the row is a button. */
+  title: ReactNode;
   /** The title in medium weight, for a record nobody has looked at yet. */
   strong?: boolean;
   /** Line two, cut to one line; empty entries are left out. */

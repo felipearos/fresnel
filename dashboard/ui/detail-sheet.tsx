@@ -33,7 +33,7 @@ const TEXTS: DetailSheetTexts = {
 };
 
 export interface SheetView {
-  title: string;
+  title: ReactNode;
   body: ReactNode;
   /** The actions, always in sight. */
   foot?: ReactNode;

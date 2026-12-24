@@ -4449,3 +4449,10 @@ order, which hides none. Keep the filters in the page's state, not in its
 address: closing the sheet is a step back in the history, to the address from
 before the picks. The words are set with `texts`, together with the sheet's own.
 What counts as on is in `ui/filter-sheet-model.ts`.
+
+Learnings (`ui/learnings-phone.tsx`) uses the rows and the sheet (#1061): a row per open entry, 10
+and then "Show all N", and a sheet with the whole entry and its one action. What
+the row says and which action the sheet offers are `phoneRow` and `sheetAction`
+in `ui/learnings-model.ts`. The outcome of a filing is kept by entry on the
+page, so it outlives the sheet; from `md` up the page draws its own list, where
+an entry opens in place.

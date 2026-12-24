@@ -19,7 +19,16 @@ import {
   listedFixed,
   listedItems,
   nothingLearned,
+  openItem,
+  PHONE_FIRST,
+  phoneRow,
+  sheetAction,
+  sheetFacts,
+  standingFiling,
+  type FilingState,
+  type LearningItem,
 } from "./learnings-model";
+import { shownGroups } from "./record-list-model";
 
 const dashboard = (learnings: LearningsRead | null): Dashboard => ({
   generatedAt: "2026-10-06T01:00:00.000Z",
@@ -255,5 +264,201 @@ describe("inlinePieces", () => {
       { kind: "bold", text: "stop" },
       { kind: "text", text: " `x" },
     ]);
+  });
+});
+
+/** One file's entries as items, in the file's order. */
+const itemsOf = (entries: LearningEntryView[], source = project): LearningItem[] =>
+  learningsPanel(dashboard(read([{ ...source, entries }])))!.rows[0]!.items;
+
+/** An entry with everything a ticket is written from, unless `extra` takes it away. */
+const evidence = (extra: Partial<LearningEntryView> = {}): LearningItem => itemsOf([entry("x", { seen: "s", workaround: "w", ...extra })])[0]!;
+
+const URL_FIX = "https://github.com/o/r/issues/4138 — needs a check";
+const QUEUED_FIX = { fix: "no issue yet.", fixPending: true };
+const OPERATOR_FIX = { fix: "operator side. By hand." };
+
+const FILING: FilingState = { kind: "filing", before: null };
+const FILED: FilingState = { kind: "filed", label: "#431", href: "https://github.com/o/r/issues/431" };
+const FILED_NO_NUMBER = filingOutcome({ slug: "x", url: "https://tracker.example/x", problem: null });
+const QUEUED: FilingState = { kind: "queued" };
+const FAILED: FilingState = { kind: "problem", text: "GitHub refused" };
+
+describe("an entry's key", () => {
+  const keys = (entries: LearningEntryView[]) => itemsOf(entries).map((one) => one.key);
+
+  it("stays when another entry is written above, slug or none", () => {
+    const old = [entry("One"), entry("Two", { slug: null })];
+    expect(keys([entry("New", { slug: null }), ...old]).slice(1)).toEqual(keys(old));
+  });
+
+  it("differs between two entries of one title or one slug, and the older one keeps its own", () => {
+    for (const twin of [entry("Twin", { slug: null }), entry("Twin")]) {
+      const both = keys([twin, twin]);
+      expect(new Set(both).size).toBe(2);
+      expect(both[1]).toBe(keys([twin])[0]);
+    }
+  });
+
+  it("does not take a key that another title already spells", () => {
+    const titles = ["Twin", "Twin:2", "Twin"].map((title) => entry(title, { slug: null }));
+    expect(new Set(keys(titles)).size).toBe(3);
+  });
+
+  it("differs between the two files", () => {
+    const panel = learningsPanel(dashboard(read([project, harness].map((source) => ({ ...source, entries: [entry("Same")] })))))!;
+    expect(new Set(listedItems(panel, "all").map((one) => one.key)).size).toBe(2);
+  });
+});
+
+describe("openItem", () => {
+  const panelOf = (own: LearningEntryView[]) => learningsPanel(dashboard(read([{ ...project, entries: own }, { ...harness, entries: [entry("Shared")] }])))!;
+
+  it("finds an entry of either file", () => {
+    const panel = panelOf([entry("Mine")]);
+    expect(openItem(panel, "project:mine")?.title).toBe("Mine");
+    expect(openItem(panel, "harness:shared")?.title).toBe("Shared");
+  });
+
+  it("tells an entry a refresh took away from a panel that was not read", () => {
+    expect(openItem(panelOf([]), "project:mine")).toBeNull();
+    expect(openItem(null, "project:mine")).toBeUndefined();
+  });
+});
+
+describe("standingFiling", () => {
+  it("lets a live ticket or duplicate beat a stale queued or failed filing", () => {
+    for (const fix of [URL_FIX, "#9", "duplicate; see `y`."]) {
+      const live = evidence({ fix });
+      expect([QUEUED, FAILED].map((filing) => standingFiling(live, filing))).toEqual([null, null]);
+      expect([FILING, FILED].map((filing) => standingFiling(live, filing))).toEqual([FILING, FILED]);
+    }
+  });
+
+  it("keeps every filing while the entry has no ticket", () => {
+    for (const open of [evidence(), evidence(QUEUED_FIX), evidence(OPERATOR_FIX)]) {
+      for (const filing of [FILING, FILED, QUEUED, FAILED, null]) expect(standingFiling(open, filing)).toBe(filing);
+    }
+  });
+});
+
+describe("phoneRow", () => {
+  it("says how often it was seen, and which file it is from", () => {
+    expect(phoneRow(evidence(), null)).toMatchObject({ seen: "Seen once", hot: false, harness: false });
+    const often = itemsOf([entry("x", { seenAgain: ["a", "b", "c"] })], harness)[0]!;
+    expect(phoneRow(often, null)).toMatchObject({ seen: "Seen 4 times", hot: true, harness: true });
+  });
+
+  it.each([
+    ["ticket", "#4138", { fix: URL_FIX }],
+    ["queued", "Queued", QUEUED_FIX],
+    ["operator", "Operator", OPERATOR_FIX],
+    ["none", "No ticket", {}],
+    ["duplicate", "Duplicate", { fix: "duplicate; see `y`." }],
+  ])("marks a fix as %s and says %s", (mark, text, extra) => {
+    expect(phoneRow(evidence(extra), null).fix).toEqual({ mark, text });
+  });
+
+  it.each<[string, string, FilingState]>([
+    ["filing", "Filing…", FILING],
+    ["ticket", "Filed #431", FILED],
+    ["ticket", "Filed", FILED_NO_NUMBER],
+    ["queued", "Queued", QUEUED],
+    ["failed", "Not filed", FAILED],
+  ])("marks a filing as %s and says %s in place of the fix", (mark, text, filing) => {
+    expect(phoneRow(evidence(), filing).fix).toEqual({ mark, text });
+  });
+
+  it("does not call an entry queued that the filer would skip", () => {
+    expect(phoneRow(evidence({ ...QUEUED_FIX, workaround: null }), null).fix).toEqual({ mark: "none", text: "No ticket" });
+  });
+
+  it("goes back to the ticket once the file has one", () => {
+    expect(phoneRow(evidence({ fix: URL_FIX }), FAILED).fix).toEqual({ mark: "ticket", text: "#4138" });
+  });
+});
+
+describe("sheetFacts", () => {
+  it("leaves out what the entry lacks", () => {
+    const seenAgain = ["2027-01-13", "2027-01-13", "2027-01-14 on main"];
+    expect(sheetFacts(evidence({ seenAgain, date: "2027-01-12" }))).toBe("Seen 4 times · last 2027-01-14 on main · written 2027-01-12");
+    expect(sheetFacts(evidence({ seenAgain }))).toBe("Seen 4 times · last 2027-01-14 on main");
+    expect(sheetFacts(evidence({ date: "2027-01-12" }))).toBe("Seen once · written 2027-01-12");
+    expect(sheetFacts(evidence())).toBe("Seen once");
+  });
+});
+
+describe("sheetAction", () => {
+  const OPEN = { disabled: false, why: null };
+  const LOCKED = { disabled: true, why: "Only on this machine" };
+  const note = (text: string, tone = "plain") => ({ text, tone });
+  const file = (text: string, pending = false) => ({ kind: "file", text, pending });
+  const PERSON = note("The fix is a person's job.");
+  const NOT_FILED = note("Not filed: GitHub refused", "bad");
+  const NO_WORKAROUND = note("Cannot be filed yet: the entry has no workaround.");
+  const OPEN_4138 = { kind: "open", text: "Open ticket #4138", href: "https://github.com/o/r/issues/4138" };
+
+  it.each<[string, Partial<LearningEntryView>, FilingState | null, unknown[], unknown]>([
+    ["filing", {}, FILING, [], file("Filing…", true)],
+    ["filed", {}, FILED, [note("Filed #431", "good")], { kind: "open", text: "Open ticket #431", href: "https://github.com/o/r/issues/431" }],
+    ["filed with no number", {}, FILED_NO_NUMBER, [note("Filed", "good")], { kind: "open", text: "Open ticket", href: "https://tracker.example/x" }],
+    ["queued after filing", {}, QUEUED, [note("GitHub did not take it. The next loop startup files it.")], null],
+    ["a linked ticket", { fix: URL_FIX }, null, [], OPEN_4138],
+    ["a ticket with no link", { fix: "#4138" }, null, [note("Ticket #4138")], null],
+    ["a duplicate", { fix: "duplicate; see `y`." }, null, [note("A copy of another entry. No ticket needed.")], null],
+    ["failed", {}, FAILED, [NOT_FILED], file("Retry")],
+    ["failed, and no longer fileable", { workaround: null }, FAILED, [NOT_FILED, NO_WORKAROUND], null],
+    ["not fileable", { workaround: null }, null, [NO_WORKAROUND], null],
+    ["queued, but the filer would skip it", { ...QUEUED_FIX, workaround: null }, null, [NO_WORKAROUND], null],
+    ["queued by the filer", QUEUED_FIX, null, [note("Queued. It becomes a ticket at the next publish.")], file("File now")],
+    ["nothing filed", {}, null, [], file("File ticket")],
+  ])("%s", (_state, extra, filing, notes, button) => {
+    expect(sheetAction(evidence(extra), filing, OPEN)).toEqual({ notes, button });
+  });
+
+  it("does not offer Retry over a ticket that landed after all", () => {
+    for (const stale of [QUEUED, FAILED]) expect(sheetAction(evidence({ fix: URL_FIX }), stale, OPEN)).toEqual({ notes: [], button: OPEN_4138 });
+  });
+
+  it.each<[string, Partial<LearningEntryView>]>([
+    ["no id", { slug: null }],
+    ["no Seen text", { seen: null }],
+    ["no id and no workaround", { slug: null, workaround: null }],
+    ["no Seen text and no workaround", { seen: null, workaround: null }],
+    ["no id, no Seen text and no workaround", { slug: null, seen: null, workaround: null }],
+  ])("names only what is missing: %s", (missing, extra) => {
+    expect(sheetAction(evidence(extra), null, OPEN).notes).toEqual([note(`Cannot be filed yet: the entry has ${missing}.`)]);
+  });
+
+  it.each<[string, Partial<LearningEntryView>, FilingState | null, unknown[]]>([
+    ["File ticket", {}, null, []],
+    ["File now", QUEUED_FIX, null, [note("Queued. It becomes a ticket at the next publish.")]],
+    ["Retry", {}, FAILED, [NOT_FILED]],
+  ])("puts the lock's reason in place of %s", (_button, extra, filing, notes) => {
+    expect(sheetAction(evidence(extra), filing, LOCKED)).toEqual({ notes: [...notes, note("Only on this machine")], button: null });
+    expect(sheetAction(evidence(extra), filing, { disabled: true, why: null })).toEqual({ notes, button: null });
+  });
+
+  it("says nothing of the lock where there is nothing to file", () => {
+    expect(sheetAction(evidence(), FILING, LOCKED)).toEqual({ notes: [], button: file("Filing…", true) });
+    expect(sheetAction(evidence({ fix: URL_FIX }), null, LOCKED)).toEqual({ notes: [], button: OPEN_4138 });
+    expect(sheetAction(evidence({ workaround: null }), null, LOCKED)).toEqual({ notes: [NO_WORKAROUND], button: null });
+  });
+
+  it("says first that the fix is a person's job, whatever its filing came to", () => {
+    const person = evidence(OPERATOR_FIX);
+    expect(sheetAction(person, null, OPEN)).toEqual({ notes: [PERSON], button: file("File ticket") });
+    expect(sheetAction(person, FAILED, LOCKED).notes).toEqual([PERSON, NOT_FILED, note("Only on this machine")]);
+    expect(sheetAction(evidence({ ...OPERATOR_FIX, workaround: null }), null, OPEN).notes).toEqual([PERSON, NO_WORKAROUND]);
+    for (const filing of [FILING, FILED, QUEUED]) expect(sheetAction(person, filing, OPEN).notes[0]).toEqual(PERSON);
+  });
+});
+
+describe("PHONE_FIRST", () => {
+  it("shows 10 of 12 entries before Show all", () => {
+    const items = itemsOf(Array.from({ length: 12 }, (_, index) => entry(`Entry ${index}`)));
+    const shown = shownGroups([{ items }], PHONE_FIRST, false);
+    expect(shown.groups[0]?.items).toHaveLength(10);
+    expect(shown).toMatchObject({ total: 12, foldable: true });
   });
 });
