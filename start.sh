@@ -118,7 +118,15 @@ log_line() {
 UNIT_PROJECT="${RALPH_PROJECT_ID:-}"
 [ -n "$UNIT_PROJECT" ] || UNIT_PROJECT="${PWD##*/}"
 UNIT_LOOP="${START_LOOP_NAME:-ralph}"
-UNIT="ralph-loop-${UNIT_PROJECT//[^A-Za-z0-9_.-]/-}-${UNIT_LOOP//[^A-Za-z0-9_.-]/-}"
+# A project's other repositories run the same loops under the same id (#920), so
+# a supervisor in one names its unit with the repository's key too. The home
+# repository's keeps its name, and a checkout with no marker is asked nothing.
+UNIT_REPO=""
+if [ -f "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)/ralph-project.json" ]; then
+  UNIT_REPO="$(bun "${RALPH_HOME}/projects/projects.ts" sibling-key 2>/dev/null || true)"
+  UNIT_REPO="${UNIT_REPO:+-${UNIT_REPO}}"
+fi
+UNIT="ralph-loop-${UNIT_PROJECT//[^A-Za-z0-9_.-]/-}-${UNIT_LOOP//[^A-Za-z0-9_.-]/-}${UNIT_REPO//[^A-Za-z0-9_.-]/-}"
 SCOPE="${UNIT}.scope"
 # All loops of the host run inside this one slice, which carries the memory
 # limit they share (#957): a limit on each scope would not bound the total. No

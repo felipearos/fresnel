@@ -315,6 +315,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'loop/gate-runner.ts',
     // Asked by every gate, and for a session's environment in a project of several repositories (#919).
     'loop/push-fence.ts',
+    // The loop's turn among its project's repositories (#920).
+    'claims/loop-turn.ts',
     // Its record of gates that cannot read their source (#634).
     'loop/gate-blind.ts',
     'loop/locked-file.ts',

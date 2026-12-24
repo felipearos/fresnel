@@ -347,6 +347,34 @@ This stops mistakes. It is not a security boundary: the host's GitHub login can
 write to every repository, and nothing here takes that away. A token limited to
 one repository is the only real one.
 
+**A loop works in one repository at a time** (`claims/loop-turn.ts`, #920). It
+has one supervisor in each repository, started there as always, and they share a
+turn: `ralph/loop-turns/<loop>.json` beside the claim leases.
+
+- The supervisor with the turn works. The others wait, reading no tracker, and
+  their waiting line says `this loop is working in repository web`. They ask
+  again within seconds of the turn being free.
+- A supervisor takes the turn before it claims. It first lets each other one
+  look at its own tickets, and gives way to one with a ticket that comes earlier
+  in the project's order: urgent, then progress, then what frees most, then the
+  lower number, as in one repository.
+- The turn stays through waits on CI, reviews and merges, and ends when the
+  supervisor looks and finds nothing begun. Work left unfinished comes before
+  any new ticket. If it cannot read its tracker it keeps the turn, as it cannot
+  tell whether it has work; the `gate-blind` alert covers that.
+- A supervisor that died holds nothing. One that is paused and has no turn is
+  waited for during two of its polls at most. A paused one that has the turn
+  keeps it, as a paused loop keeps its ticket.
+- A turn file that is malformed or cannot be written stops nobody: the gate says
+  so and goes on, and the claim still keeps a ticket to one session.
+- `--once` cannot wait for the others to look, so it only checks that none of
+  them has the turn.
+
+It holds for every role whose gate runs on the gate runner. A project of one
+repository has no turn and no file. Outside the home repository the systemd unit
+of a supervisor has the repository's key at the end:
+`ralph-loop-<project>-<loop>-<key>`.
+
 **When the project file cannot be read** (missing, malformed, from a newer
 harness, or not listing this checkout), nothing falls back to a project of one
 repository. Every role's gate waits, printing the reason, and asks again at its

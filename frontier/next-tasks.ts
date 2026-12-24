@@ -3751,6 +3751,17 @@ export interface ClaimedTicket {
   urgent?: true;
 }
 
+/**
+ * Where a ticket comes among all the project's, for the loop's supervisors in
+ * its several repositories to compare (#920): each reads the whole backlog but
+ * is offered only its own. The keys are `orderedGroups`' own, in its order. A
+ * spec to close comes after every ticket, as `takeOneOrClosure` has it.
+ */
+export function placeOf(ticket: Ticket, dependents: Map<number, number[]>, closure = false): number[] {
+  if (closure) return [2, 0, 0, ticket.number];
+  return [isUrgent(ticket) ? 0 : 1, ticket.closedBlockers.length > 0 ? 0 : 1, -unblockingPower(ticket.number, dependents), ticket.number];
+}
+
 /** The result of one hand-over to a single caller. */
 export interface TakeOneOutcome {
   /**
@@ -4664,6 +4675,8 @@ export function renderTakeOne(
     waitingOnOperator?: Record<HumanReason, number> | null;
     /** From `heldTickets`; printed only on an empty, error-free pick. */
     held?: HeldTickets | null;
+    /** From `placeOf`; printed only in a project with several repositories. */
+    place?: number[];
   },
 ): string {
   const { ticket, obstructed } = outcome;
@@ -4684,6 +4697,7 @@ export function renderTakeOne(
     // field, and a key that appeared on every hand-over would read as a
     // priority decision on tickets where nobody made one.
     ...(ticket?.urgent === true ? { urgent: true } : {}),
+    ...(options.place === undefined ? {} : { place: options.place }),
     loop: options.loop ?? null,
     route: options.route ?? null,
     // A coder's hand-over is one ticket from one bucket, and its JSON says so
@@ -5159,7 +5173,9 @@ async function main(): Promise<void> {
       // The coder's frontier only: a triager's empty intake says nothing about
       // which tickets are free to build.
       const held = roleDescriptor(role).frontierBucket === "ready" ? heldTickets(frontier) : null;
-      console.log(renderTakeOne(outcome, { dryRun, loop, route, waitingOnOperator: waiting, held }));
+      const picked = census.repos === null || outcome.ticket === null ? undefined : tickets.get(outcome.ticket.number);
+      const place = picked === undefined ? {} : { place: placeOf(picked, frontier.dependents, outcome.closure === true) };
+      console.log(renderTakeOne(outcome, { dryRun, loop, route, waitingOnOperator: waiting, held, ...place }));
     } catch (error) {
       reportTakeOneFailure(error, { dryRun });
     }

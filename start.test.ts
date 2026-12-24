@@ -448,6 +448,24 @@ function awaitLockFree(lock: string): void {
 }
 
 describe("the supervisor's systemd unit", () => {
+  it("names the unit with the repository's key outside a project's home repository, and as ever anywhere else (#920)", () => {
+    const unitOf = (marked: boolean, key: string): string => {
+      const work = scratchStarter();
+      const fakes = fakeSystemd(work.root);
+      execFileSync("git", ["init", "-q", work.root]);
+      if (marked) writeFileSync(join(work.root, ".git", "ralph-project.json"), "{}");
+      mkdirSync(join(work.home, "projects"), { recursive: true });
+      // What it prints is pinned by `projects/projects.test.ts`.
+      writeFileSync(join(work.home, "projects", "projects.ts"), `if (process.argv[2] === "sibling-key") process.stdout.write(${JSON.stringify(key)});\n`);
+      expect(start(work.root, { RALPH_LOOP_SCOPE: "", RALPH_PROJECT_ID: "acme-api" }).status).toBe(0);
+      publishedPid(work.root);
+      return /--unit (\S+)/.exec(readFileSync(fakes.runLog, "utf8"))![1]!;
+    };
+    expect(unitOf(true, "web\n")).toBe("ralph-loop-acme-api-ralph-web");
+    expect(unitOf(true, "")).toBe("ralph-loop-acme-api-ralph");
+    expect(unitOf(false, "web\n")).toBe("ralph-loop-acme-api-ralph");
+  });
+
   it("falls back to nohup setsid when systemd-run is not on PATH", () => {
     const work = scratchStarter();
     // Only the tools start.sh and the fake supervisor need, as symlinks, so
