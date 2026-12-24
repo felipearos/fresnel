@@ -220,7 +220,8 @@ describe("a claim in a project with a cap", () => {
     const none = project("none", { 1: [READY, "repo:api"] }, {});
     none.set({ "example-org/acme-api": [mine(10), mine(11)] });
     expect(JSON.parse((await none.run(none.repos.api, "ralph", ["--take-one", "--dry-run"])).out)).toMatchObject({ ticket: 1 });
-    expect(none.calls().filter((call) => call.startsWith("pr list"))).toEqual(["pr list"]);
+    // The second is the claim's own look at the other repository (#918), once: the cap would ask each of them.
+    expect(none.calls().filter((call) => call.startsWith("pr list"))).toEqual(["pr list", "pr list example-org/acme-web"]);
     const report = await none.run(none.repos.api, "ralph", ["--dry-run", "--json"]);
     expect(JSON.parse(report.out), report.err).not.toHaveProperty("cap");
   });

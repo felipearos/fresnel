@@ -27,7 +27,7 @@ describe('the push fence of a session', () => {
     mkdirSync(gitDir, { recursive: true });
     mkdirSync(join(config, 'ralph', 'projects'), { recursive: true });
     writeFileSync(join(config, 'ralph', 'projects', 'acme-api.json'), JSON.stringify({
-      version: 1, id: 'acme-api', name: 'Acme', home: 'api', tracker: { kind: 'github' }, loops: FIXTURE_CONFIG.loops,
+      version: 1, id: 'acme-api', name: 'Acme', home: 'api', tracker: { kind: 'github', repo: FIXTURE_CONFIG.repo }, loops: FIXTURE_CONFIG.loops,
       repos: [
         { key: 'api', path: work.root, slug: FIXTURE_CONFIG.repo },
         { key: 'web', path: join(work.root, '..', 'web'), slug: 'example-org/acme-web' },

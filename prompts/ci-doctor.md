@@ -223,7 +223,7 @@ to `finish`. There are no boundaries inside `finish`.
    A `**Case:**` line in another doctor's entry may be this case, already
    diagnosed. Skip anything a prior iteration marked as a dead end.
 4. Read your own claims and pull requests:
-   `gh issue list --state open --label "$RALPH_LOOP_NAME-wip" --json number,title`
+   `gh issue list --state open --label "$RALPH_LOOP_NAME-wip" --json number,title ${RALPH_ISSUE_REPO:+--repo "$RALPH_ISSUE_REPO"}`
    and `gh pr list --json number,title,headRefName,isDraft,author`.
 
 Recovery comes before new work, exactly as it does for a coder:
@@ -454,7 +454,7 @@ ambiguous), and what you ruled out. A regression on main is the project's
 `priority:urgent` lane, because a broken base branch is the one case the
 frontier offers first — say so in the body, and then add the label yourself:
 `file` applies `ci-health`, `ready-for-agent` and `bug` and nothing else, so
-`gh issue edit <the number it printed> --add-label priority:urgent` is a
+`gh issue edit <the number it printed> --add-label priority:urgent ${RALPH_ISSUE_REPO:+--repo "$RALPH_ISSUE_REPO"}` is a
 second write you must make.
 
 **A regression on main does not come here first, though — it goes to §2.4.**
@@ -667,7 +667,7 @@ if another open pull request already adds this test to the list.
 
 Its body is `.ralph/logs/pr-body.md` as §5 says, carrying the case key, the
 evidence table and the 72-hour cost from `.ralph/logs/case-evidence.md`, and it
-links the issue with `Refs #<n>`, **never `Closes`**: the issue stays open
+links the issue with `Refs` and what `bun "$RALPH_HOME/tracker/tracker.ts" ref <n>` prints, **never `Closes`**: the issue stays open
 until the fix lands. Once the pull request exists, comment on the issue with
 its link, and say there that the fix pull request must remove the entry:
 `bun "$RALPH_HOME/tracker/tracker.ts" comment <n> --body-file <file>`. When it
@@ -850,7 +850,7 @@ In this order:
 
 3. Push and `gh pr create` (non-draft) with `--base "$RALPH_BASE_BRANCH"`
    (without it gh targets the repository's default branch, which is not
-   always the base), linking the case issue with `Closes #<n>`. Record any review marker the project requires in a Bash call
+   always the base), linking the case issue with the line `bun "$RALPH_HOME/tracker/tracker.ts" pr-ref <n>` prints (`Closes #<n>`, or the issue's own repository before the `#`). Record any review marker the project requires in a Bash call
    of its own, then push, then run `gh pr create` alone: a project's hook gate
    judges the whole command before any part of it runs.
 
@@ -928,9 +928,9 @@ In this order:
    "origin/$RALPH_BASE_BRANCH"`.
 
    ```bash
-   wip="$(gh issue view <n> --json labels -q '.labels[].name | select(endswith("-wip"))')"
-   [ -n "$wip" ] && gh issue edit <n> --remove-label "$wip"
-   gh issue edit <n> --add-label $RALPH_LOOP_NAME-done
+   wip="$(gh issue view <n> --json labels ${RALPH_ISSUE_REPO:+--repo "$RALPH_ISSUE_REPO"} -q '.labels[].name | select(endswith("-wip"))')"
+   [ -n "$wip" ] && gh issue edit <n> --remove-label "$wip" ${RALPH_ISSUE_REPO:+--repo "$RALPH_ISSUE_REPO"}
+   gh issue edit <n> --add-label $RALPH_LOOP_NAME-done ${RALPH_ISSUE_REPO:+--repo "$RALPH_ISSUE_REPO"}
    ```
 
 ## HARD RAIL — never end an iteration without a sigil
@@ -1006,9 +1006,9 @@ dashboard reads that line — and a CI block quotes the failing line from
 journal `**Outcome: blocked (<reason>).**`:
 
 ```bash
-wip="$(gh issue view <n> --json labels -q '.labels[].name | select(endswith("-wip"))')"
-[ -n "$wip" ] && gh issue edit <n> --remove-label "$wip"
-gh issue edit <n> --add-label $RALPH_LOOP_NAME-blocked
+wip="$(gh issue view <n> --json labels ${RALPH_ISSUE_REPO:+--repo "$RALPH_ISSUE_REPO"} -q '.labels[].name | select(endswith("-wip"))')"
+[ -n "$wip" ] && gh issue edit <n> --remove-label "$wip" ${RALPH_ISSUE_REPO:+--repo "$RALPH_ISSUE_REPO"}
+gh issue edit <n> --add-label $RALPH_LOOP_NAME-blocked ${RALPH_ISSUE_REPO:+--repo "$RALPH_ISSUE_REPO"}
 ```
 
 End your output with exactly one of:

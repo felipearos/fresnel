@@ -16,7 +16,14 @@ import { redact } from "../runners/runner-failure";
 
 export const FINDING_LABEL = "learning-fix";
 /** `sourceBranch`: where `file` lives on `sourceRepo` (default `main`; a `journal.branch` otherwise). */
-export interface FindingTarget { repo: string; file: string; sourceRepo?: string; sourceBranch?: string }
+export interface FindingTarget {
+  repo: string;
+  file: string;
+  sourceRepo?: string;
+  sourceBranch?: string;
+  /** Labels the ticket also gets: the one that sends it to its repository, in a project of several. */
+  labels?: readonly string[];
+}
 export type FindingGh = (args: string[]) => string;
 
 export const findingMarker = (target: FindingTarget, slug: string): string =>
@@ -207,7 +214,8 @@ export function promoteFinding(entry: LearningEntry, target: FindingTarget, gh: 
       writeFileSync(body, issue.body);
       // A real body file lets the gh attribution hook append its footer once.
       url = gh(["issue", "create", "--repo", target.repo, "--title", redact(`Fix recurring finding: ${entry.title.replace(/\s*\(\d{4}-\d{2}-\d{2}\)$/, "")}`),
-        "--label", FINDING_LABEL, "--label", issue.ready ? "ready-for-agent" : "needs-triage", "--body-file", body]).trim();
+        "--label", FINDING_LABEL, "--label", issue.ready ? "ready-for-agent" : "needs-triage",
+        ...(target.labels ?? []).flatMap((label) => ["--label", label]), "--body-file", body]).trim();
     } finally { rmSync(dir, { recursive: true, force: true }); }
     if (!valid(url)) throw new Error("GitHub returned an unexpected finding URL");
     // Recorded on create, not on push: publishLearning re-runs promote after a

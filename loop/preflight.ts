@@ -77,7 +77,7 @@ import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig, resolveLineup, type Runner } from "../models/models";
 import { loopRoster, type LoopName } from "../frontier/next-tasks";
 import { RALPH_HOME, projectRoot } from "./paths";
-import { clerkConfigWarnings, clerkJira, clerkRules, loadProjectConfig, verifierActsOnBuildkite, verifierRules, triageRules, type ProjectConfig } from "./project-config";
+import { clerkConfigWarnings, clerkJira, clerkRules, issuesElsewhere, loadProjectConfig, verifierActsOnBuildkite, verifierRules, triageRules, type ProjectConfig } from "./project-config";
 import { javPath, readJav, type JavRoster } from "../models/jav";
 import { currentProjectId } from "./project-id";
 import { REPOSITORY_LABEL_LIMIT } from "../tracker/github";
@@ -767,6 +767,14 @@ async function checkLoopLabels(loop: LoopName | null, role: Role, roster: JavRos
     const config = projectTrackerConfig(projectRoot());
     return checkTrackerLabels(keyed, wanted.labels, config !== null && config.kind !== "github" ? [config.states.claimed, config.states.done] : []);
   }
+  // A claim label goes on the ticket, which may be another repository's issue (#924).
+  let elsewhere: string | null = null;
+  try {
+    elsewhere = issuesElsewhere(loadProjectConfig(projectRoot()));
+  } catch {
+    // The `project-config` check says what is wrong with it.
+  }
+  const onIssues = elsewhere === null ? [] : ["--repo", elsewhere];
   const { ok, stdout, output, timedOut } = await run("gh", [
     "label",
     "list",
@@ -774,6 +782,7 @@ async function checkLoopLabels(loop: LoopName | null, role: Role, roster: JavRos
     String(REPOSITORY_LABEL_LIMIT),
     "--json",
     "name",
+    ...onIssues,
   ]);
   if (!ok) {
     return {
@@ -815,7 +824,7 @@ async function checkLoopLabels(loop: LoopName | null, role: Role, roster: JavRos
   for (const name of absent) {
     const spec = Object.hasOwn(CREATED_LABELS, name) ? CREATED_LABELS[name] : undefined;
     if (spec !== undefined) {
-      const created = await run("gh", ["label", "create", name, "--color", spec.color, "--description", spec.description]);
+      const created = await run("gh", ["label", "create", name, "--color", spec.color, "--description", spec.description, ...onIssues]);
       if (created.ok || /already exists/i.test(created.output)) continue;
       if (classifyFailure(created.output, created.timedOut) === "unavailable") {
         return { name: "loop-labels", outcome: { status: "unavailable", why: `the ${name} label could not be created` } };
@@ -845,10 +854,10 @@ async function checkLoopLabels(loop: LoopName | null, role: Role, roster: JavRos
       // The claim-label wording is quoted verbatim by `docs/adding-an-agent.md` §6,
       // so it stays exactly as it was. The other branch is role-neutral: a
       // ci-doctor needs `ci-health` and triages nothing.
-      why: `the repository has no ${missing.join(", ")} label, so this loop could ${
+      why: `${elsewhere ?? "the repository"} has no ${missing.join(", ")} label, so this loop could ${
         missing.some((name) => triple.includes(name)) ? "claim nothing" : `not label its work as a ${role}`
       }`,
-      remedy: missing.map((name) => `gh label create ${name}`).join(" && "),
+      remedy: missing.map((name) => ["gh label create", name, ...onIssues].join(" ")).join(" && "),
     },
   };
 }
