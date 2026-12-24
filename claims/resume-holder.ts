@@ -22,7 +22,9 @@ import {
   type LeaseStore,
 } from "./claim-lease";
 import { loopRoster } from "../frontier/next-tasks";
-import { RALPH_HOME } from "../loop/paths";
+import { ticketMark } from "../frontier/relations";
+import { RALPH_HOME, projectRoot } from "../loop/paths";
+import { issuesElsewhere, loadProjectConfig } from "../loop/project-config";
 
 export interface OpenPr {
   number: number;
@@ -41,6 +43,8 @@ export interface ResumeHolderInput {
   clock: LeaseClock;
   /** Open PRs, read only when the labels name no holder. */
   prs: () => readonly OpenPr[];
+  /** The repository whose GitHub issues the tickets are, when it is not this one (`issuesElsewhere`, #924). */
+  elsewhere?: string | null;
 }
 
 export interface ResumeHolder {
@@ -62,8 +66,8 @@ const stampOf = (body: string, roster: readonly string[]): string | null => {
 };
 
 /** A PR body that closes `ticket` (`Closes #42`), outside code spans. */
-const closes = (body: string, ticket: number): boolean =>
-  new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s+#${ticket}\\b`, "i")
+const closes = (body: string, ticket: number, elsewhere: string | null): boolean =>
+  new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s+${ticketMark(elsewhere)}${ticket}\\b`, "i")
     .test(body.replace(/```[\s\S]*?```/g, "").replace(/`[^`]*`/g, ""));
 
 /**
@@ -96,7 +100,7 @@ export function resumeHolder(input: ResumeHolderInput): ResumeHolder | null {
     if (!owner || owner === self || !others.includes(owner)) continue;
     const head = pr.headRefName.toLowerCase();
     const branch = `${owner}/${input.ticket}`;
-    if (head === branch || head.startsWith(`${branch}-`) || closes(pr.body, input.ticket)) {
+    if (head === branch || head.startsWith(`${branch}-`) || closes(pr.body, input.ticket, input.elsewhere ?? null)) {
       return { loop: owner, why: `${owner}'s PR #${pr.number} is open on #${input.ticket}` };
     }
   }
@@ -110,6 +114,7 @@ export interface ResumeHolderDeps {
   labels: (ticket: number) => readonly string[];
   leases: () => LeaseStore;
   prs: () => readonly OpenPr[];
+  elsewhere?: () => string | null;
   now: () => number;
   out: (line: string) => void;
   err: (line: string) => void;
@@ -165,6 +170,7 @@ export function defaultDeps(): ResumeHolderDeps {
     leases: () => readLeaseStore(leasePathFromGit()),
     prs: () =>
       parsePrs(runJson("gh pr list", "gh", ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,body"])),
+    elsewhere: () => issuesElsewhere(loadProjectConfig(projectRoot())),
     now: () => Date.now(),
     out: (line) => console.log(line),
     err: (line) => console.error(line),
@@ -187,6 +193,7 @@ export function main(argv: readonly string[], deps: ResumeHolderDeps = defaultDe
       leases: deps.leases(),
       clock: { nowMs: deps.now() },
       prs: deps.prs,
+      elsewhere: deps.elsewhere?.() ?? null,
     });
     deps.out(holder ? `held\t${holder.loop}\t${holder.why}` : "free");
     return 0;

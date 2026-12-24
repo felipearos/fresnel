@@ -45,7 +45,7 @@ it("shows the project of a checkout, from a linked worktree too, and why it cann
   const file = join(parent, "config", "ralph", "projects", "acme-api.json");
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, JSON.stringify({
-    version: 1, id: "acme-api", name: "Acme", home: "api", tracker: { kind: "github" }, loops: ["ralph"],
+    version: 1, id: "acme-api", name: "Acme", home: "api", tracker: { kind: "github", repo: "example-org/acme-api" }, loops: ["ralph"],
     repos: [{ key: "api", path: api, slug: "example-org/acme-api" }, { key: "web", path: web, slug: "example-org/acme-web" }],
   }));
   writeFileSync(join(web, ".git", "ralph-project.json"), JSON.stringify({ version: 1, project: "acme-api", repo: "web", homeGitDir: join(api, ".git") }));

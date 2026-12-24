@@ -75,6 +75,13 @@ describe("resumeHolder", () => {
     expect(resumeHolder(input({ labels: ["remo-wip"], leases: store(lease("ralph", 42, -60_000)), clock: dead }))).toBeNull();
   });
 
+  it("reads a PR that closes another repository's issue as this ticket's only when the tickets are there (#924)", () => {
+    const closing = (body: string): (() => OpenPr[]) => () => [{ number: 42, headRefName: "remo/fix", body: `${body}\n\n🤖 Remo loop — run 2026-12-10` }];
+    const held = (body: string, elsewhere: string | null): boolean => resumeHolder(input({ prs: closing(body), elsewhere })) !== null;
+    expect([held("Closes #42", null), held("Closes acme/tickets#42", null)]).toEqual([true, false]);
+    expect([held("Closes #42", "acme/tickets"), held("Closes acme/tickets#42", "acme/tickets"), held("Closes acme/tickets#421", "acme/tickets")]).toEqual([false, true, false]);
+  });
+
   it("never counts its own -wip", () => {
     expect(resumeHolder(input({ labels: ["ralph-wip"], leases: store(lease("ralph", 42, 60_000)) }))).toBeNull();
   });

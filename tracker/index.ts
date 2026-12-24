@@ -57,7 +57,8 @@ export function createTracker(
 ): Tracker {
   const tracker = config.tracker;
   if (tracker.kind === "github") {
-    return createGithubTracker({ repo: config.repo, owner: config.owner, ...options.github });
+    const { repo } = tracker;
+    return createGithubTracker({ repo: repo ?? config.repo, owner: config.owner, ...(repo === undefined ? {} : { pullsIn: config.repo }), ...options.github });
   }
   // Keyed, but its tickets are a file on this host: there is no service to
   // authenticate to, so it never reads (or waits on) a credential.

@@ -155,6 +155,7 @@ describe("claims from two clones of one project", () => {
       '    repo="repo:${RALPH_PROJECT##*/acme-}"',
       `    names=$({ echo "$repo"; cat '${labels}'; } | sed 's/.*/{"name":"&"}/' | paste -sd, -)`,
       '    printf \'{"assignees":[],"labels":[%s],"closedByPullRequestsReferences":[],"state":"OPEN"}\\n\' "$names" ;;',
+      "  *'pr list'*) echo '[]' ;;",
       "  *'--add-label'*)",
       `    printf '%s\\n' "$*" | sed -E 's/.*--add-label ([^ ]+).*/\\1/' >> '${labels}' ;;`,
       "esac",

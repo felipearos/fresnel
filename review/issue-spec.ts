@@ -40,7 +40,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 
 import { projectRoot } from '../loop/paths';
-import { keyedProjectTracker } from '../tracker/project';
+import { ticketTracker } from '../tracker/project';
 import type { Tracker } from '../tracker/types';
 
 export const EXIT = {
@@ -226,10 +226,10 @@ async function fetchCommand(argv: string[]): Promise<number> {
   }
   if (number === null || !/^\d+$/.test(number)) return usage('which issue? pass its number');
 
-  // GitHub keeps its `gh issue view`; Linear and Jira read through the tracker.
+  // The checkout's own GitHub issues keep `gh issue view`; every other ticket is read through the tracker.
   let tracker: Tracker | null;
   try {
-    tracker = keyedProjectTracker(projectRoot());
+    tracker = ticketTracker(projectRoot());
   } catch (error) {
     console.error(`issue-spec: cannot read issue ${number}: ${error instanceof Error ? error.message : String(error)}`);
     console.error('issue-spec: no spec was written — the spec axis cannot run without it.');
