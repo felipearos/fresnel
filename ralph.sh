@@ -929,7 +929,9 @@ CONTROL_RETRY_PHASE=""
 # One of a project's several repositories sleeps on the project's marker, which
 # is in the home repository's (#917); no other checkout asks bun anything here.
 RALPH_SLEEP_MARKER="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+RALPH_IN_PROJECT=0
 if [ -n "$RALPH_SLEEP_MARKER" ] && [ -f "${RALPH_SLEEP_MARKER}/ralph-project.json" ]; then
+  RALPH_IN_PROJECT=1
   RALPH_SLEEP_MARKER="$(bun "${RALPH_HOME}/projects/projects.ts" state-dir 2>/dev/null || printf '%s' "$RALPH_SLEEP_MARKER")"
 fi
 RALPH_SLEEP_MARKER="${RALPH_SLEEP_MARKER:+${RALPH_SLEEP_MARKER}/ralph-sleep.json}"
@@ -1779,13 +1781,31 @@ orchestrator_turn() {
     turn_command=(claude -p "$turn_prompt" "${RALPH_CLAUDE_MODEL_ARGS[@]}" "$@"
       --dangerously-skip-permissions --output-format stream-json --verbose)
   fi
+  # In a project with several repositories the session's git pushes only to
+  # this one (#919); any other session's command line is as it always was.
+  local -a turn_fence=()
+  if [ "$RALPH_IN_PROJECT" = 1 ]; then
+    mapfile -d '' -t turn_fence < <(bun "${RALPH_HOME}/loop/push-fence.ts" env 2>> "$SUPERVISOR_LOG")
+    # No answer is no reason to go out unfenced, nor to stop: this session
+    # reaches no GitHub address at all, and its ticket waits for the next.
+    if [ "${#turn_fence[@]}" -eq 0 ]; then
+      say "${LOOP_DISPLAY}: could not work out which repository this session may push to; it may push to none"
+      turn_fence=(GIT_CONFIG_COUNT=3)
+      local turn_host turn_entry=0
+      for turn_host in https://github.com/ git@github.com: ssh://git@github.com/; do
+        turn_fence+=("GIT_CONFIG_KEY_${turn_entry}=url.ralph-push-refused://no-repository-known/.pushInsteadOf" "GIT_CONFIG_VALUE_${turn_entry}=${turn_host}")
+        turn_entry=$((turn_entry + 1))
+      done
+    fi
+    turn_fence=(env "${turn_fence[@]}")
+  fi
   # In the background and waited on, so a signal's trap runs mid-turn
   # (signal-stop.sh); the pipeline's statuses come back through a file.
   local turn_pipestatus="${turn_errlog}.pipestatus"
   rm -f "$turn_pipestatus"
   {
     "${RALPH_SECRETS_CMD[@]}" "${RALPH_ENV_FILTER[@]}" \
-      nice -n 5 "${turn_command[@]}" <&"$turn_input" \
+      "${turn_fence[@]}" nice -n 5 "${turn_command[@]}" <&"$turn_input" \
       2> >("${RALPH_SECRETS_CMD[@]}" "${RALPH_ENV_FILTER[@]}" \
              bun "${RALPH_HOME}/runners/runner-failure.ts" redact --done "$turn_errdone" > "$turn_errlog") \
       | "${RALPH_SECRETS_CMD[@]}" "${RALPH_ENV_FILTER[@]}" \
