@@ -58,8 +58,9 @@
  * of a rendered terminal frontier — so an empty frontier is `ticket: null`,
  * not an error, and the only output is the JSON itself.
  * `--exclude <number>` supplies a caller-owned scope fence to single-ticket
- * mode. It never reorders the frontier; it only withholds named tickets from
- * the atomic claim.
+ * mode. It withholds the named tickets from the atomic claim, and a staffing
+ * group picks its ticket among the others: nobody will take a fenced one, so
+ * unless it is already in flight it does not hold its siblings back (#982).
  *
  * `--recover <number>` re-leases a ticket a restarted supervisor still holds by
  * its own `<loop>-wip` label, so another loop cannot reclaim it as a dead
@@ -914,15 +915,16 @@ function buildTickets(census: Census): Map<number, Ticket> {
 /**
  * A census's frontier, with the ticket graph it was read from. The loops, the
  * plan apply and the simulation all ask here, so the same census gives all
- * three the same answer.
+ * three the same answer. `excluded` is `classify`'s: the `--exclude` fence of a
+ * caller about to claim one ticket.
  */
-export function frontierOf(census: Census): { tickets: Map<number, Ticket>; frontier: Frontier } {
+export function frontierOf(census: Census, excluded?: ReadonlySet<number>): { tickets: Map<number, Ticket>; frontier: Frontier } {
   const tickets = buildTickets(census);
   const leases: Record<string, ClaimLease> = {};
   for (const { number, lease } of census.open) {
     if (lease !== null) leases[String(number)] = lease;
   }
-  return { tickets, frontier: classify(tickets, closedChildParents(census.closed, census.identity), leases) };
+  return { tickets, frontier: classify(tickets, closedChildParents(census.closed, census.identity), leases, excluded) };
 }
 
 /**
@@ -1115,6 +1117,12 @@ export function classify(
    * CLI passes the host store; tests pass their own.
    */
   leases: Readonly<Record<string, ClaimLease>>,
+  /**
+   * The caller's `--exclude` fence. It only decides which sibling represents a
+   * staffing group: every excluded ticket keeps its place in the buckets, and
+   * `takeOneCandidates` is what withholds it from the claim.
+   */
+  excluded: ReadonlySet<number> = new Set(),
 ): Frontier {
   const dependents = buildDependents(tickets);
   const all = [...tickets.values()];
@@ -1257,11 +1265,17 @@ export function classify(
   // losing the pick IS being OCCUPIED (below), from this call and not from the
   // claim, so a sibling that frees more work waits for as long as the urgent
   // ticket remains its group's pick — until it is claimed and merged, or drops
-  // out of the queue. Even an urgent ticket nobody takes holds it. Accepted
-  // deliberately: the lane exists for a broken base branch, where nothing
-  // downstream is worth starting first.
+  // out of the queue. Even an urgent ticket nobody takes holds it, unless this
+  // caller excludes it (below). Accepted deliberately: the lane exists for a
+  // broken base branch, where nothing downstream is worth starting first.
+  // An excluded sibling comes last, urgent or not: this caller will never take
+  // it, so as the pick it would hold the whole group forever (#982). It is
+  // still the pick when every member is excluded. One already in flight is not
+  // a member here, and holds the group through `claimedGroups` as ever.
   const pickFor = (members: Ticket[]): Ticket =>
     [...members].sort((a, b) => {
+      const fenced = Number(excluded.has(a.number)) - Number(excluded.has(b.number));
+      if (fenced !== 0) return fenced;
       const urgent = Number(isUrgent(b)) - Number(isUrgent(a));
       if (urgent !== 0) return urgent;
       const power =
@@ -1388,6 +1402,13 @@ export interface FrontierUnit {
   bucket: UnitBucket;
   /** Every ticket the unit claims. One, except for a triager's routing batch. */
   tickets: Ticket[];
+  /**
+   * The free siblings a coder's ticket was picked over in its staffing group;
+   * absent when there are none. Loops do not share one `--exclude` list, so
+   * another may be offered one of them, and `takeOne` checks them before it
+   * claims (#982).
+   */
+  siblings?: { number: number; excluded: boolean }[];
 }
 
 /**
@@ -3844,6 +3865,10 @@ export interface TakeOneOutcome {
  * the groups `classify` already ordered, never re-derived — readiness, the
  * one-per-group rule and the ordering all live in `classify`, and computing
  * them again here is how the claim and the printed frontier drift apart.
+ *
+ * `excluded` must be the set `classify` was given: without it there, an
+ * excluded ticket can be its group's pick, and filtering it here offers none of
+ * its siblings.
  */
 export function takeOneCandidates(frontier: Frontier, excluded = new Set<number>()): Ticket[] {
   return frontier.orderedGroups
@@ -3929,7 +3954,12 @@ export function roleUnits(
     takeOneCandidates(frontier, excluded),
     route,
     route === null ? [] : (options.javLabels?.() ?? []),
-  ).map((ticket) => ({ bucket: "ready" as const, tickets: [ticket] }));
+  ).map((ticket) => {
+    const siblings = frontier.occluded
+      .filter((t) => frontier.occupiedByTicket.get(t.number)?.number === ticket.number)
+      .map(({ number }) => ({ number, excluded: excluded.has(number) }));
+    return { bucket: "ready" as const, tickets: [ticket], ...(siblings.length === 0 ? {} : { siblings }) };
+  });
 }
 
 /**
@@ -3957,6 +3987,13 @@ export function roleUnits(
  * taken most of. One read per poll is the trade #143 asks for. The frontier gate polls this mode continuously, so re-reading a whole
  * batch on every poll would make a triager's poll cost ten times a coder's —
  * the one thing #143 says it must not.
+ *
+ * A ticket is claimed only while no sibling it was picked over holds their
+ * staffing group (`heldSibling`). Loops do not share one `--exclude` list, so
+ * the ticket each is offered from a group can differ, and re-reading only its
+ * own ticket would let two of them into one group (#982). A dry run skips the
+ * check: it claims nothing, and whatever the check would find held, the next
+ * census finds claimed.
  */
 export async function takeOne(
   units: FrontierUnit[],
@@ -4023,6 +4060,13 @@ export async function takeOne(
           obstructed.push({ number: candidate.number, reason: leaseHeld });
           continue;
         }
+        if (!dryRun) {
+          const held = await heldSibling(unit.siblings ?? [], io);
+          if (held !== null) {
+            obstructed.push({ number: candidate.number, reason: held });
+            continue;
+          }
+        }
         // The unit is named by the first ticket actually taken — the one the
         // caller sees as `ticket` — so an obstructed first candidate does not
         // name a unit nobody holds. A unit of one is its own unit.
@@ -4044,6 +4088,37 @@ export async function takeOne(
     return { ticket: tickets[0] ?? null, tickets, bucket: unit.bucket, claimed: !dryRun, obstructed };
   }
   return { ticket: null, tickets: [], bucket: null, claimed: false, obstructed };
+}
+
+/**
+ * Why a sibling now holds the staffing group, or null when none does. Asked
+ * under the claim lock, after the census that found them all free.
+ *
+ * A live read costs a request, so only two kinds of sibling get one: a leased
+ * one, which is how a claim by any loop on this host shows, whatever that loop
+ * excludes; and an excluded one, which a person may have taken since.
+ *
+ * The read decides, by what `classify` counts as a claim, or a dry run would
+ * go on offering what every claim refuses. So a lease with no label holds
+ * nothing, and neither does a closed sibling, a stuck one, one whose claim has
+ * expired, or one with a pull request only in another repository.
+ */
+async function heldSibling(
+  siblings: NonNullable<FrontierUnit["siblings"]>,
+  io: Parameters<typeof takeOne>[1],
+): Promise<string | null> {
+  for (const { number, excluded } of siblings) {
+    if (!excluded && (io.leaseObstruction?.(number) ?? null) === null) continue;
+    const live = { ...(await io.readLive(number)), siblingPullRequests: [] };
+    if (closedObstruction(live) !== null) continue;
+    if (io.isExpired?.(number) === true && io.canReclaimExpired?.(number, live) === true) continue;
+    const held = await loopClaimObstruction(live, io.isOpenPr, {
+      rescuable: stuckLabels(),
+      anyRepo: true,
+    });
+    if (held !== null) return `staffing group held by #${number}: ${held}`;
+  }
+  return null;
 }
 
 /**
@@ -5145,7 +5220,7 @@ async function main(): Promise<void> {
   // One classification, shared by the print and the claim, so the two cannot
   // disagree about which tickets are ready — a second call would only be
   // equivalent by convention.
-  const { tickets, frontier } = frontierOf(census);
+  const { tickets, frontier } = frontierOf(census, new Set(excluded));
 
   // Only tickets that actually have a linked PR reach this, so it stays cheap.
   const isOpenPr = async (n: number): Promise<boolean> =>

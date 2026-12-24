@@ -30,6 +30,8 @@ export const fakeIssue = (number: number, over: Partial<FakeIssue> = {}): FakeIs
   number, title: `Issue ${number}`, body: "", state: "OPEN", labels: [], assignees: [], comments: [], closedBy: [], ...over,
 });
 
+/** The `gh issue` verbs that change an issue. */
+const WRITES = ["edit", "comment", "close", "reopen"];
 const AT = "2026-12-01T00:00:00Z";
 const repositoryOf = (slug: string) => ({ name: slug.split("/")[1], owner: { login: slug.split("/")[0] } });
 
@@ -124,9 +126,13 @@ if (import.meta.main) {
   try {
     const { repo, out } = answer(all, here!, args);
     appendFileSync(`${file}.log`, `${repo} ${args.slice(0, 3).join(" ")}\n`);
+    // Only a write touches the file: the frontier reads twice at once, and a read that wrote back what it
+    // had read could undo a write beside it, or lose the rename to the other read and fail (#982).
     // Renamed over, so a reader beside it never meets half a file; the caller holds the lock between two writers.
-    writeFileSync(`${file}.next`, JSON.stringify(all));
-    renameSync(`${file}.next`, file);
+    if (args[0] === "issue" && WRITES.includes(args[1]!)) {
+      writeFileSync(`${file}.next`, JSON.stringify(all));
+      renameSync(`${file}.next`, file);
+    }
     console.log(out);
   } catch (error) {
     appendFileSync(`${file}.log`, `refused ${args.join(" ").slice(0, 300)}\n`);

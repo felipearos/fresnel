@@ -116,7 +116,7 @@ import type { BranchClaim } from './branch-claims';
 import type { Census } from './census';
 import { UNBLOCK_MARKER_OP, formatTriageMarker, requeueOpId, triageBodyHash, type TriageOutcome } from '../triage/triage-marker';
 import { opMarker } from '../triage/body';
-import { NO_HOST_CLAIMS, ticketsOf, type IssueFixture } from '../test-support/census';
+import { NO_HOST_CLAIMS, censusOf, ticketsOf, type IssueFixture } from '../test-support/census';
 import { subprocessSuite } from '../test-support/test-timeouts';
 import { park as parkIn, withStore, type ListedPark } from '../claims/park-store';
 
@@ -2232,6 +2232,103 @@ describe('takeOneCandidates', () => {
     const { frontier } = classifyOnly(twoTrees());
 
     expect(takeOneCandidates(frontier, new Set([20])).map((ticket) => ticket.number)).toEqual([10]);
+  });
+
+  describe('with an excluded ticket in a staffing group (#982)', () => {
+    /** #53 leads its group on both keys, urgency and number; #147 is its free sibling. */
+    const sharedGroup = (labels: string[]): RawIssue[] => [
+      issue(50, 'the spec', '', ['spec']),
+      issue(53, 'out of scope', '## Parent\n\n#50\n\n## Staffing group\n\npopover\n', labels),
+      issue(147, 'the sibling', '## Parent\n\n#50\n\n## Staffing group\n\npopover\n'),
+    ];
+    const pickedWith = (raw: RawIssue[], numbers: number[]) => {
+      const excluded = new Set(numbers);
+      const { frontier } = frontierOf(censusOf(raw), excluded);
+      return { frontier, offered: takeOneCandidates(frontier, excluded).map((t) => t.number) };
+    };
+
+    it('offers the sibling of an excluded ticket that is not in flight', () => {
+      const raw = sharedGroup(['ready-for-agent', 'priority:urgent']);
+      expect(pickedWith(raw, []).offered).toEqual([53]);
+
+      const { frontier, offered } = pickedWith(raw, [53]);
+      expect(offered).toEqual([147]);
+      expect(frontier.occupiedByTicket.get(53)?.number).toBe(147);
+    });
+
+    it('still holds the group while the excluded ticket is in flight', () => {
+      const { frontier, offered } = pickedWith(sharedGroup(['ready-for-agent', 'rafa-wip']), [53]);
+      expect(offered).toEqual([]);
+      expect(frontier.occupiedByTicket.get(147)?.number).toBe(53);
+    });
+
+    it('offers nothing from a group whose every ticket is excluded', () => {
+      expect(pickedWith(sharedGroup(['ready-for-agent']), [53, 147]).offered).toEqual([]);
+    });
+
+    describe('when a sibling is taken after the census', () => {
+      const unitsWith = (numbers: number[]): FrontierUnit[] => {
+        const excluded = new Set(numbers);
+        const { tickets, frontier } = frontierOf(censusOf(sharedGroup(['ready-for-agent'])), excluded);
+        return roleUnits('coder', tickets, frontier, { excluded });
+      };
+
+      it('refuses the ticket when the excluded sibling was taken', async () => {
+        for (const hub of [
+          fakeHub({ 53: { labels: ['rafa-wip'] } }),
+          fakeHub({ 53: { assignees: ['someone'] } }),
+          fakeHub({ 53: { prs: [742] } }, [742]),
+        ]) {
+          const outcome = await takeOne(unitsWith([53]), hub.io);
+          expect(outcome.ticket).toBeNull();
+          expect(outcome.obstructed).toEqual([
+            { number: 147, reason: expect.stringContaining('staffing group held by #53') },
+          ]);
+          expect(hub.writes).toEqual([]);
+        }
+      });
+
+      it('claims the ticket when the excluded sibling is free, stuck or closed', async () => {
+        const closed = fakeHub();
+        const readLive = async (n: number): Promise<LiveIssue> => ({
+          ...(await closed.io.readLive(n)),
+          state: n === 53 ? 'closed' : 'open',
+        });
+        for (const hub of [fakeHub(), fakeHub({ 53: { labels: ['rafa-blocked'] } }), { ...closed, io: { ...closed.io, readLive } }]) {
+          expect((await takeOne(unitsWith([53]), hub.io)).ticket?.number).toBe(147);
+          expect(hub.writes).toEqual([147]);
+        }
+      });
+
+      it('refuses the pick when a loop that excludes it took its sibling first', async () => {
+        const hub = fakeHub({ 147: { labels: ['rafa-wip'] } });
+        const io = { ...hub.io, leaseObstruction: (n: number) => (n === 147 ? 'lease active' : null) };
+        const outcome = await takeOne(unitsWith([]), io);
+        expect(outcome.obstructed).toEqual([
+          { number: 53, reason: 'staffing group held by #147: labeled rafa-wip' },
+        ]);
+        expect(hub.writes).toEqual([]);
+      });
+
+      it('is not held by a lease with no label, or by a pull request in another repository', async () => {
+        const hub = fakeHub();
+        const readLive = async (n: number): Promise<LiveIssue> => ({
+          ...(await hub.io.readLive(n)),
+          ...(n === 53 ? { siblingPullRequests: ['example-org/other#9'] } : {}),
+        });
+        const io = { ...hub.io, readLive, leaseObstruction: (n: number) => (n === 53 ? 'lease active' : null) };
+        expect((await takeOne(unitsWith([53]), io)).ticket?.number).toBe(147);
+      });
+
+      it('reads no sibling on a dry run, nor when none is excluded or leased', async () => {
+        const dry = fakeHub();
+        await takeOne(unitsWith([53]), dry.io, { dryRun: true });
+        expect(dry.reads).toEqual([147]);
+        const plain = fakeHub();
+        await takeOne(unitsWith([]), plain.io);
+        expect(plain.reads).toEqual([53]);
+      });
+    });
   });
 
   it('offers nothing when the frontier is empty', () => {
@@ -4657,6 +4754,22 @@ describe('reclaiming an expired lease', () => {
     // A loop name from another project's roster is refused, naming this one's.
     const rafa = JSON.parse(f.run(['--take-one', '--dry-run'], 'rafa', env).stdout);
     expect(rafa.error).toContain('RALPH_LOOP_NAME must be one of nova, vera');
+  });
+
+  it('--take-one --exclude offers the sibling an out-of-scope ticket would hold back (#982)', () => {
+    const body = '## Parent\n\n#50\n\n## Staffing group\n\npopover\n';
+    const f = fixture({
+      50: { labels: ['spec'], assignees: [] },
+      53: { labels: ['ready-for-agent'], assignees: [], body },
+      147: { labels: ['ready-for-agent'], assignees: [], body },
+    });
+
+    // The dry run is what the supervisor's gate polls; the bare one claims.
+    const dry = JSON.parse(f.run(['--take-one', '--dry-run', '--exclude', '53'], 'rafa').stdout);
+    expect(dry).toMatchObject({ ticket: 147, claimed: false, error: null });
+    const claim = JSON.parse(f.run(['--take-one', '--exclude', '53'], 'rafa').stdout);
+    expect(claim).toMatchObject({ ticket: 147, claimed: true, error: null });
+    expect(f.tracker()[53]!.labels).toEqual(['ready-for-agent']);
   });
 
   it('--take-one --role triager --dry-run offers the ungrouped tree before an unrouted ticket', () => {
