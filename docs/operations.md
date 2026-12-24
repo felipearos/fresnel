@@ -4892,8 +4892,9 @@ pull request ready can start a second run at the same head, and the workflow's
 concurrency group then cancels the first one, whose checks stay on the head as
 failed. If no job of the cancelled run failed and a newer run of the same
 workflow exists at that head, the wait judges the newer run's checks and goes on
-until they report. A failed job in the cancelled run, no newer run, or a read
-that fails leaves the check `red`. A summary job that runs with `if: always()`
+until they report. The check stays `red` when a job or step of the cancelled run
+failed, when there is no newer run or it ended without that check, and when the
+first read of the runs fails. A summary job that runs with `if: always()`
 and fails because the jobs it needs were cancelled counts as a failed job. The
 pr-medic and the verifier do not ask this yet.
 

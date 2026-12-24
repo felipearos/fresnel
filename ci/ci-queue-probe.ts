@@ -117,26 +117,40 @@ export function buildkiteCancelProbe(env: NodeJS.ProcessEnv = process.env, fetch
  * nothing failed, and that a newer run of the same workflow at the same head
  * took the place of. Every attempt's jobs are read, as a job that failed before
  * a re-run is a failure. Null on anything it cannot answer, never a throw.
+ *
+ * One probe serves one wait and remembers, per check, what it learned. Keyed on
+ * the check's link, which names the job: a re-run keeps the run's id but gets
+ * new jobs, so its checks are asked about afresh.
  */
 export function actionsCancelProbe(gh: Gh = runGh): CancelProbe {
-  // A run that ended cancelled stays so, and a wait asks about it on every
-  // poll, once per check: only the list of newer runs is worth reading again.
   const clean = new Map<string, ActionsRun>();
+  const answered = new Map<string, CancelledBuild>();
   return async (check) => {
+    if (check.url === null) return null;
+    const ref = parseActionsUrl(check.url);
+    if (ref === null) return null;
+    const before = answered.get(check.url);
     try {
-      const ref = check.url === null ? null : parseActionsUrl(check.url);
-      if (ref === null) return null;
-      const key = `${ref.repo}/${ref.run}`;
-      let run = clean.get(key);
+      let run = clean.get(check.url);
       if (run === undefined) {
         run = readRun(gh, ref.repo, ref.run);
-        if (run.conclusion !== "cancelled" || !run.head_sha) return null;
-        if (!cancelledCleanRun(run, readJobs(gh, ref.repo, ref.run, "all"))) return null;
-        clean.set(key, run);
+        if (!run.head_sha || !cancelledCleanRun(run, readJobs(gh, ref.repo, ref.run, "all"))) return null;
+        // A run still ending may yet have a job fail, so it is read again.
+        if (run.status === "completed") clean.set(check.url, run);
       }
-      return judgeSuperseded(run, readRunsOf(gh, ref.repo, run.head_sha!), ref.repo);
+      const answer = judgeSuperseded(run, readRunsOf(gh, ref.repo, run.head_sha!), ref.repo);
+      if (answer === null || answer.replacement === null) return answer;
+      answered.set(check.url, answer);
+      // The caller read the checks before this read of the runs, so a run seen
+      // finished for the first time may have reported in between: it counts as
+      // finished from the next poll, whose checks were read after it ended.
+      const known = before?.replacement?.finished === true && before.replacement.build === answer.replacement.build;
+      if (known) return answer;
+      return { ...answer, replacement: { build: answer.replacement.build, url: answer.replacement.url } };
     } catch {
-      return null;
+      // One failed read does not take back that the run was superseded. The
+      // wait is bounded by its deadline.
+      return before ?? null;
     }
   };
 }

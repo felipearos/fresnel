@@ -46,7 +46,7 @@
  * So is a red GitHub Actions check (#985): when its run was cancelled with
  * nothing failed and a newer run of the workflow took its place at the same
  * head, the newer run's checks are the ones judged, and the wait goes on until
- * they report. With no newer run it stays `red`.
+ * they report. With no newer run, or one that ended without the check, it stays `red`.
  *
  * Two CI waits end early, because nothing would change before the deadline;
  * PR #127 waited out seven 25-minute waits on them:
@@ -491,7 +491,7 @@ export async function wait(
       if (mode === "ci" && queuedNow && confirmed) {
         // Judged on the pushed commit only: the queue's own update of the
         // branch is not what the session would hand over.
-        if (options.handsOff === true && ownHead && judgeCi(relevantChecks(snapshot.checks, options.required), 0, 1) === "green") {
+        if (options.handsOff === true && ownHead && (await judgeChecks(snapshot, options.required, cancelProbe)).verdict === "green") {
           ciPolls += 1;
           return result("green", "every judged check passed, and the PR is already in the merge queue");
         }

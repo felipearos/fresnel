@@ -33,6 +33,7 @@ import {
   type PrSnapshot,
   type Read,
 } from "./pr-wait";
+import { judgeChecks } from "./check-reading";
 import { actionsCancelProbe, cancelProbe } from "./ci-queue-probe";
 import type { ActionsJob, ActionsRun } from "./gh-actions-log";
 import { MAX_CONSECUTIVE_FAILURES } from "./merge-wait";
@@ -456,7 +457,62 @@ describe("a red check of a superseded GitHub Actions run", () => {
   it("is green on a finished newer run, and red when that run ended without the check", async () => {
     const gh = actionsGh([actionsRun(NEW, "completed", "success"), cancelled]);
     expect((await wait(required, reads([check(OLD, "fail"), check(NEW, "pass")]), undefined, probed(gh))).outcome).toBe("green");
-    expect((await wait(required, reads([check(OLD, "fail"), check(NEW, "pass", "suite")]), undefined, probed(gh))).outcome).toBe("red");
+    // Red on the second poll: the first read of the checks may be older than the run's end.
+    const without = await wait(required, reads([check(OLD, "fail"), check(NEW, "pass", "suite")]), undefined, probed(gh));
+    expect(without).toMatchObject({ outcome: "red", polls: 2 });
+  });
+
+  it("is green when the newer run reported and ended between the read of the checks and that of the runs", async () => {
+    const gh = actionsGh([actionsRun(NEW, "completed", "success"), cancelled]);
+    const polls = reads([check(OLD, "fail")], [check(OLD, "fail"), check(NEW, "pass")]);
+    expect(await wait(required, polls, undefined, probed(gh))).toMatchObject({ outcome: "green", polls: 2 });
+  });
+
+  it("waits while the cancelled run is still ending, unless a job of it failed", async () => {
+    const ending = actionsRun(OLD, "in_progress", null);
+    const stopping: ActionsJob = { id: 2, name: "suite", status: "in_progress", conclusion: null };
+    const polls = () => reads([check(OLD, "fail")], [check(OLD, "fail"), check(NEW, "pass")]);
+    const clean = actionsGh([live, ending], [job("test", "cancelled"), stopping]);
+    expect(await wait(required, polls(), undefined, probed(clean))).toMatchObject({ outcome: "green", polls: 2 });
+    const failed = actionsGh([live, ending], [job("lint", "failure"), job("test", "cancelled"), stopping]);
+    expect(await wait(required, polls(), undefined, probed(failed))).toMatchObject({ outcome: "red", polls: 1 });
+    // Nothing in it was cancelled: whatever made the check red, it was not that.
+    const running = actionsGh([live, ending], [stopping]);
+    expect(await wait(required, polls(), undefined, probed(running))).toMatchObject({ outcome: "red", polls: 1 });
+  });
+
+  it("goes on when a later read of the runs fails", async () => {
+    let lists = 0;
+    const answers = actionsGh([live, cancelled]);
+    const gh: Gh = (args) =>
+      args[1]!.includes("head_sha=") && ++lists === 2 ? { status: 1, stdout: "", stderr: "gh: HTTP 502" } : answers(args);
+    const polls = reads([check(OLD, "fail")], [check(OLD, "fail")], [check(OLD, "fail"), check(NEW, "pass")]);
+    expect(await wait(required, polls, undefined, probed(gh))).toMatchObject({ outcome: "green", polls: 3 });
+  });
+
+  it("asks afresh about a re-run of the cancelled run, whose real failure is red", async () => {
+    let attempt = 1;
+    const gh: Gh = (args) =>
+      attempt === 1
+        ? actionsGh([live, cancelled])(args)
+        : actionsGh([live, actionsRun(OLD, "completed", "failure")], [job("test", "failure")])(args);
+    const rerun: Check = { name: "test", state: "fail", url: link(OLD, 2) };
+    const polls = reads([check(OLD, "fail")], [rerun, check(NEW, "pass")]);
+    const read = (): Read => {
+      const got = polls();
+      if (got.ok && got.snapshot.checks.includes(rerun)) attempt = 2;
+      return got;
+    };
+    expect(await wait(required, read, undefined, probed(gh))).toMatchObject({ outcome: "red", polls: 2 });
+  });
+
+  it("hands a queued PR over on the newer run's pass", async () => {
+    const read = (): Read => ({
+      ok: true,
+      snapshot: snapshot({ labels: ["queued"], checks: [check(OLD, "fail"), check(NEW, "pass")] }),
+    });
+    const result = await wait({ ...required, handsOff: true, queueTimeoutSeconds: 0 }, read, undefined, probed(actionsGh([live, cancelled])));
+    expect(result).toMatchObject({ outcome: "green", mode: "ci" });
   });
 
   it("does not call a partly listed head green", async () => {
@@ -466,6 +522,11 @@ describe("a red check of a superseded GitHub Actions run", () => {
       snapshot: snapshot({ checks: [check(OLD, "fail"), check(NEW, "pass")], partial: true }),
     });
     expect((await wait({ ...required, ciTimeoutSeconds: 0 }, read, undefined, probed(gh))).outcome).toBe("timeout");
+    // Nor does it say the newer run ended without the check.
+    const ended = probed(actionsGh([actionsRun(NEW, "completed", "success"), cancelled]));
+    const part = { checks: [check(OLD, "fail")], partial: true };
+    await judgeChecks(part, ["test"], ended);
+    expect((await judgeChecks(part, ["test"], ended)).verdict).toBe("running");
   });
 
   it("stays red when another required check really failed", async () => {

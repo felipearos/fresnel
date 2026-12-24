@@ -77,12 +77,20 @@ export function judgeCancelled(build: Build, sameCommit: readonly Build[]): Canc
 /** Conclusions of a job, or a step, that is no failure in a run that was stopped. An allow-list, as above. */
 const NOT_FAILED_CONCLUSION = new Set(["success", "skipped", "cancelled", "neutral"]);
 
-/** An Actions run that was cancelled, with no job, and no step of a cancelled job, that failed first. */
+/**
+ * An Actions run that was cancelled, with no job, and no step of a cancelled
+ * job, that failed first. GitHub stops the jobs one by one, so a run with a
+ * cancelled job may still be ending: its unfinished jobs have not failed yet.
+ */
 export function cancelledCleanRun(run: ActionsRun, jobs: readonly ActionsJob[]): boolean {
-  if (run.status !== "completed" || run.conclusion !== "cancelled" || jobs.length === 0) return false;
+  const ended = run.status === "completed";
+  if (ended ? run.conclusion !== "cancelled" || jobs.length === 0 : !jobs.some((job) => job.conclusion === "cancelled")) {
+    return false;
+  }
   return jobs.every(
     (job) =>
-      NOT_FAILED_CONCLUSION.has(job.conclusion ?? "") && !(job.steps ?? []).some((step) => step.conclusion === "failure"),
+      (NOT_FAILED_CONCLUSION.has(job.conclusion ?? "") || (!ended && job.status !== "completed" && job.conclusion === null)) &&
+      !(job.steps ?? []).some((step) => step.conclusion === "failure"),
   );
 }
 

@@ -199,7 +199,9 @@ export interface ChecksReading {
   incomplete: boolean;
   /**
    * The builds behind the failed checks, when every one of them was only
-   * cancelled. Null for a real failure and for a probe that could not tell.
+   * cancelled. Null for a real failure, for a probe that could not tell, for a
+   * replacement that ended without the check, and once the replacements'
+   * own checks make the verdict green.
    * With `running`, another build replaces at least one of them; with `red`, none does.
    */
   cancelled: CancelledBuild[] | null;
@@ -262,8 +264,9 @@ export async function judgeChecks(
       // GitHub Actions keeps the cancelled run's check beside the new run's of
       // the same name, for good. The new one is the answer: the old one would
       // outrank its pass (#985).
-    } else if (next.finished) {
+    } else if (next.finished && !incomplete) {
       // The new run ended without this check, so nothing will ever report it.
+      // An incomplete page cannot say that: the check may be on the part left out.
       return reading;
     } else {
       // GitHub still shows the cancelled build's status while its replacement
