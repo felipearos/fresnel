@@ -270,7 +270,7 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     }
 
     await page.goto(`${origin}/p/preview/notifications`);
-    const markRead = page.getByRole("button", { name: "Mark read" }).first();
+    const markRead = page.getByRole("button", { name: /^Mark (all )?\d+ read$/ });
     await markRead.waitFor();
     expect(await markRead.isDisabled()).toBe(true);
     expect(await reasonOf(page, markRead)).toBe(KILL_SWITCH);

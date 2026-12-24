@@ -312,6 +312,23 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     return verdict(path, findings, KNOWN_FAULTS);
   }
 
+  /**
+   * Waits until the open sheet is drawn and stands still: its form is a chunk
+   * of its own that then waits for a read, and it slides in when it opens and
+   * again after each `auditPage`, which stops every animation while it measures.
+   */
+  async function still(page: Page): Promise<void> {
+    await page.waitForFunction(
+      () => {
+        const sheet = [...document.querySelectorAll<HTMLElement>('[data-slot="sheet-content"], [data-slot="dialog-content"]')].at(-1);
+        if (sheet === undefined || sheet.innerText.trim() === "" || sheet.querySelector('[data-slot="skeleton"]') !== null) return false;
+        return sheet.getAnimations().every(({ playState }) => playState === "finished");
+      },
+      undefined,
+      { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+    );
+  }
+
   it("has no fault on any page beyond the known ones", async () => {
     const deadline = Date.now() + WALK_DEADLINE_MS;
     const problems = new Map<string, string[]>();
@@ -895,6 +912,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       }
     }
 
+    /** The button that asks before every loop's alerts are marked read. */
+    const MARK_ALL = /^Mark (all )?\d+ read$/;
+
+    /** The first number in the words of `element`. */
+    const numberIn = async (element: Locator): Promise<number> => Number(/\d+/.exec(await element.innerText())![0]);
+
+    /** How many alerts the Unread chip counts. */
+    const unreadOn = (page: Page): Promise<number> => numberIn(page.getByRole("button", { name: /^Unread/ }));
+
     it("give a long alert at most three lines, and a screen at least three alerts", async () => {
       await onPhone("/notifications", SCREENS[0], async (page) => {
         const { lines, whole } = await page.evaluate(() => {
@@ -945,10 +971,58 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await unread.tap();
         await expect.poll(() => unread.getAttribute("aria-pressed"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
         // Fewer, not none: the showcase leaves some loops' alerts unread, which is not this suite's to judge.
-        const left = async () => Number(/\d+/.exec(await unread.innerText())![0]);
-        const before = await left();
-        await page.getByRole("button", { name: "Mark read" }).tap();
-        await expect.poll(left, { timeout: RENDER_TIMEOUT_MS }).toBeLessThan(before);
+        const before = await unreadOn(page);
+        await page.getByRole("button", { name: MARK_ALL }).tap();
+        await page.locator('[data-slot="dialog-content"]').getByRole("button", { name: "Mark all read" }).tap();
+        await expect.poll(() => unreadOn(page), { timeout: RENDER_TIMEOUT_MS }).toBeLessThan(before);
+      });
+    });
+
+    it.each(SCREENS)("ask before marking every alert read, at $width px", async (screen) => {
+      await onPhone("/notifications", screen, async (page) => {
+        const markAll = page.getByRole("button", { name: MARK_ALL });
+        const dialog = page.locator('[data-slot="dialog-content"]');
+        const unread = await unreadOn(page);
+
+        // The marks reach past the filter, so the count on the button must too.
+        await page.getByRole("combobox", { name: "Kind" }).tap();
+        await page.getByRole("option", { name: /^gate-failure/ }).tap();
+        // Drawn once the narrowed list has arrived.
+        await page.getByRole("button", { name: "Clear filters" }).waitFor();
+        expect(await numberIn(markAll)).toBe(unread);
+
+        const ask = async (): Promise<void> => {
+          await markAll.tap();
+          await dialog.waitFor();
+          await still(page);
+        };
+        await ask();
+        expect(await numberIn(dialog.locator('[data-slot="dialog-title"]'))).toBe(unread);
+        expect(await dialog.innerText()).toMatch(/\d+ (is|are) high priority/);
+        const box = (await dialog.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(screen.width);
+        const faults = await page.evaluate(auditPage);
+        expect(faults.map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
+        await still(page);
+
+        const closings: readonly (() => Promise<void>)[] = [
+          () => dialog.getByRole("button", { name: "Cancel" }).tap(),
+          () => page.keyboard.press("Escape"),
+          () => page.touchscreen.tap(screen.width / 2, 20),
+        ];
+        for (const [index, close] of closings.entries()) {
+          if (index > 0) await ask();
+          await close();
+          await dialog.waitFor({ state: "detached" });
+          expect(await unreadOn(page)).toBe(unread);
+          expect(await numberIn(markAll)).toBe(unread);
+        }
+
+        // A mark sent by mistake could land after those reads: a fresh load reads the feed again.
+        await page.reload();
+        expect(await rendered(page)).toBe(true);
+        expect(await unreadOn(page)).toBe(unread);
       });
     });
 
@@ -1038,23 +1112,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         save: /^Connect$/,
       },
     ];
-
-    /**
-     * Waits until the open sheet is drawn and stands still: its form is a chunk
-     * of its own that then waits for a read, and it slides in when it opens and
-     * again after each `auditPage`, which stops every animation while it measures.
-     */
-    async function still(page: Page): Promise<void> {
-      await page.waitForFunction(
-        () => {
-          const sheet = [...document.querySelectorAll<HTMLElement>('[data-slot="sheet-content"], [data-slot="dialog-content"]')].at(-1);
-          if (sheet === undefined || sheet.innerText.trim() === "" || sheet.querySelector('[data-slot="skeleton"]') !== null) return false;
-          return sheet.getAnimations().every(({ playState }) => playState === "finished");
-        },
-        undefined,
-        { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
-      );
-    }
 
     async function openSheet(page: Page, path: string, open: readonly Opener[]): Promise<void> {
       page.setDefaultTimeout(RENDER_TIMEOUT_MS);
