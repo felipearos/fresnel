@@ -44,7 +44,8 @@ import { demoAutomations } from "./automations";
 import { demoConnectors } from "./connectors";
 import type { DemoContext } from "./decisions";
 import { demoLineupCatalog, demoModelUpdates } from "./models-pages";
-import type { DemoPageContext } from "./page-context";
+import { SHOWCASE_ID, type DemoPageContext } from "./page-context";
+import { showcaseRepos } from "./repositories";
 import type { DemoHandlers } from "./decisions";
 import { showcaseHarnessVersion } from "./showcase";
 import type { DemoProjectFacts } from "./world";
@@ -278,6 +279,12 @@ export const DEMO_WORLD_READS = {
   "GET /api/sentinel": ({ context }) => ({ body: sentinelOf(context.project()) }),
   "GET /api/reviewer": ({ context }) => ({ body: reviewerOf(context.project()) }),
   "GET /api/setup": ({ context }) => ({ body: context.project().setup }),
+  "GET /api/repos": ({ context }) => {
+    const { project, setup } = context.project();
+    const slug = `example-org/${project.id}`;
+    if (project.id === SHOWCASE_ID) return { body: showcaseRepos(slug, project.path, setup) };
+    return { body: { name: null, repos: [{ key: null, slug, label: null, path: project.path, home: true, setup, problem: null }] } };
+  },
   "GET /api/setup/defaults": ({ context }) => ({ body: setupDefaultsOf(context.project()) }),
   "GET /api/connectors": ({ context }) => ({ body: demoConnectors(pageContextOf(context.project(), context.nowMs)) }),
   // `?refresh` asks the live server to re-ask each harness; the demo's catalogue is fixed, so it is ignored.

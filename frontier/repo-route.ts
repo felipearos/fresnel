@@ -13,12 +13,13 @@
  */
 import { leaseStatus, type ClaimLease } from "../claims/claim-lease";
 import { membershipOf, ProjectUnreadableError } from "../projects/project-file";
+import { repoConfigText } from "../projects/repo-config";
 
 export interface RouteRepo {
   key: string;
   slug: string;
   label: string;
-  /** Its clone is there and says it belongs to this project: something can build a ticket sent to it. */
+  /** Its clone is there, says it belongs to this project and has a Ralph config: something can build a ticket sent to it. */
   ready: boolean;
 }
 
@@ -47,7 +48,9 @@ export function repoScopeOf(root: string, env: Record<string, string | undefined
   if (project.repos.length < 2) return null;
   const ready = (key: string, path: string): boolean => {
     const there = membershipOf(path, env);
-    return there.kind === "member" && there.project.id === project.id && there.repo.key === key;
+    if (there.kind !== "member" || there.project.id !== project.id || there.repo.key !== key) return false;
+    // This checkout read its own config to get here.
+    return key === repo.key || repoConfigText(path) !== null;
   };
   return {
     own: repo.key,

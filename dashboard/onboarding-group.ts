@@ -4,7 +4,8 @@
  *
  *   - `POST /api/projects` with `{ source: "local", path }` or
  *     `{ source: "github", repo }` adds a project, answered 201;
- *     `{ source: "github" }` may carry `parent`, the folder to clone into;
+ *     `{ source: "github" }` may carry `parent`, the folder to clone into, and
+ *     either a `name`, which gives the project a file of its own (#926);
  *   - `GET /api/projects/sources` lists the checkouts found on this host and
  *     the folder a clone lands in by default;
  *   - `GET /api/github/repos` lists the operator's repos to pick from;
@@ -16,6 +17,8 @@
  *     /api/setup/validate` every problem with a candidate, and `POST
  *     /api/setup` writes it on a setup branch and opens the PR. A candidate
  *     with no `requiredChecks` also needs `acknowledgeNoRequiredChecks: true`.
+ *     The last three take `?repo=<key>` for another of the project's
+ *     repositories (#926), whose setup PR is its own.
  *   - the Tracker connector (#338): `POST /api/setup/tracker/test` asks what a
  *     Linear or Jira token can see, and `POST /api/setup/tracker/save` stores
  *     it on this host for the project's loops after testing it again. Both
@@ -42,6 +45,7 @@ import { json } from "./command-requests";
 import type { OnboardingRefusal, ProjectSetupView, ProjectView } from "./contracts";
 import type { LocalContext } from "./local-world";
 import { OnboardingError, type Onboarding } from "./onboarding";
+import { repositoryProject } from "./project-repos-group";
 import { NOT_SERVED, type RouteAnswer, type RouteRefusal, type RouteWorld } from "./route-table";
 
 export interface OnboardingGroupDeps {
@@ -123,10 +127,11 @@ function projectsRows(onboarding: Onboarding): ProjectsRows {
       answering(async () => {
         const body = await readBody(context.request);
         const source = body.source;
-        if (source === "local") return { status: 201, body: await onboarding.addLocal(text(body, "path")) };
+        const name = body.name === undefined || body.name === null || body.name === "" ? null : text(body, "name");
+        if (source === "local") return { status: 201, body: await onboarding.addLocal(text(body, "path"), name) };
         if (source === "github") {
           const parent = body.parent === undefined || body.parent === null ? null : text(body, "parent");
-          return { status: 201, body: await onboarding.addFromGithub(text(body, "repo"), parent) };
+          return { status: 201, body: await onboarding.addFromGithub(text(body, "repo"), parent, name) };
         }
         throw invalid("'source' must be 'local' or 'github'");
       }),
@@ -137,22 +142,34 @@ function projectsRows(onboarding: Onboarding): ProjectsRows {
 }
 
 function setupRows(project: ProjectView, onboarding: Onboarding): SetupRows {
+  /** What a setup row is about: the project's first repository, or the one `?repo=` names. */
+  const target = (search: URLSearchParams): { project: ProjectView; coders?: string[] } => {
+    const key = search.get("repo");
+    if (key === null) return { project };
+    const repository = repositoryProject(project, key);
+    if (repository === null) throw new OnboardingError(404, "UnknownRepository", `this project has no repository '${key}'`);
+    return { project: repository.project, coders: repository.file.coders };
+  };
   return {
     "GET /api/setup": () => answering(async () => ({ body: await onboarding.status(project) })),
-    "POST /api/setup": ({ context }) =>
+    "POST /api/setup": ({ context, search }) =>
       answering(async () => {
         const body = await readBody(context.request);
         return {
-          body: await onboarding.submit(project, body.config, {
+          body: await onboarding.submit(target(search).project, body.config, {
             acknowledgeNoRequiredChecks: body.acknowledgeNoRequiredChecks === true,
           }),
         };
       }),
-    "GET /api/setup/defaults": () => answering(async () => ({ body: await onboarding.defaults(project) })),
-    "POST /api/setup/validate": ({ context }) =>
+    "GET /api/setup/defaults": ({ search }) =>
+      answering(async () => {
+        const about = target(search);
+        return { body: await onboarding.defaults(about.project, about.coders) };
+      }),
+    "POST /api/setup/validate": ({ context, search }) =>
       answering(async () => {
         const body = await readBody(context.request);
-        return { body: await onboarding.validate(project, body.config) };
+        return { body: await onboarding.validate(target(search).project, body.config) };
       }),
     "POST /api/setup/tracker/test": ({ context }) =>
       answering(async () => ({ body: await onboarding.testTracker(project, await readBody(context.request)) })),

@@ -88,6 +88,8 @@ const DECLARED = [
   ["POST", "/api/sleep"],
   ["POST", "/api/claude-accounts"],
   ["POST", "/api/learnings/file"],
+  ["POST", "/api/repos"],
+  ["POST", "/api/repos/clone"],
   ["POST", "/api/setup"],
   ["POST", "/api/setup/validate"],
   ["POST", "/api/setup/tracker/test"],
@@ -149,7 +151,8 @@ export const COMMAND_ROUTES: Record<CommandPath, CommandRoute> = Object.fromEntr
 
 export interface CommandAddress {
   project: string | null;
-  params?: { id?: string };
+  /** `id` fills the path's `<id>`; `repo` names one of the project's repositories (#926), home when absent. */
+  params?: { id?: string; repo?: string };
 }
 
 /**
@@ -164,7 +167,8 @@ export function sendProject(captured: string | null | undefined, screen: () => s
 
 /** The URL the page posts to: `<id>` filled and encoded, then scoped to the project unless top-level. */
 export function commandUrl(path: CommandPath, { project, params }: CommandAddress): string {
-  const filled = path.replace("<id>", () => encodeURIComponent(params?.id ?? ""));
+  const query = params?.repo === undefined ? "" : `?repo=${encodeURIComponent(params.repo)}`;
+  const filled = path.replace("<id>", () => encodeURIComponent(params?.id ?? "")) + query;
   if (COMMAND_ROUTES[path].scope === "root" || project === null) return filled;
   return apiPath(project, filled);
 }
@@ -234,7 +238,7 @@ export interface SendDeps {
   /** The page is the remote dashboard. */
   remote: boolean;
   project: string | null;
-  params?: { id?: string };
+  params?: CommandAddress["params"];
   /** Called once when the remote function answered with a relay, before it is followed. */
   onQueued?: (relay: { id: string; expiresAt: string }) => void;
   signal?: AbortSignal;

@@ -652,6 +652,16 @@ below). Each section saves only its own field and the server keeps the other.
 The page's hook `useTimeZone()` (`ui/use-reads.ts`) gives the
 effective zone, the stored one or the browser's under Automatic.
 
+A project's General page also has its **Repositories** (#926, `ui/project-repos.tsx`,
+the local page only): the project's name, and each repository with its label,
+folder and where its setup stands. **Add repository** picks a checkout or clones
+one, then shows the harness's own plan, whose short names and labels can be
+changed; **Remove** shows its plan too. The confirm button works only while the
+plan on screen is the answer to what is typed, and a refusal is shown in the
+harness's words. A repository that is not set up has its setup form in its row,
+without the tracker, which is the project's. In the backlog, a ticket in For you
+because no repository is clear has **Send to…**, which labels it.
+
 Every absolute time a page shows (loop panes, trails, notifications,
 settings, gate runs, the project rail and the rest) goes through one
 formatter, `ui/time-format.ts`, bound to that zone by `useTimeFormat()`, so a
@@ -782,7 +792,23 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 - `POST /api/projects` — `{ source: "local", path }` (absolute or `~/…`) or
   `{ source: "github", repo, parent? }` (`parent`: the folder to clone into); 201 `{ project, status }`, or a refusal
   `{ error, message }` (`path` on `CloneTargetExists`). `status` is null when
-  the project registered but its setup state could not be read.
+  the project registered but its setup state could not be read. Either body may
+  carry `name` (#926): one that differs from the folder's gives the project its
+  file, and `nameProblem` says why it could not, with the project added all the same.
+- `GET /api/repos` — `{ name, repos: [{ key, slug, label, path, home, setup,
+  problem }] }` (#926): the project's repositories, home first, each with the
+  same `setup` as `GET /api/setup`, or null and why. A project of one
+  repository with no file has one row, whose `key` and `label` are null.
+- `POST /api/repos` — changes them through `projects/projects.ts`
+  (`project-repos-adapter.ts`): `{ action: "add", path, key?, label?, homeKey?,
+  homeLabel? }`, `{ action: "remove", key }`, `{ action: "rename", name }` or
+  `{ action: "route", ticket, repo }`, which labels a ticket for one of them. →
+  `{ dryRun, steps, notes, repos }`. With `dryRun: true` the same answer says
+  what it would do and nothing is written. 409 `ProjectRefused` in the harness's
+  words, with `problems` when there are several; 502 `ProjectsUnavailable` when
+  the CLI did not answer.
+- `POST /api/repos/clone` — `{ repo, parent? }` → `{ path }`: clones and adds
+  nothing. All three are local only.
 - `GET /api/github/repos` — `{ repos: [{ nameWithOwner, description, isPrivate }] }`.
 - `GET /api/setup` — `{ project, status, baseBranch, pr }`, or 503
   `ProjectStatusUnknown` while `gh` cannot list the setup PR. While pending,
@@ -804,7 +830,10 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   whoami that says signed out while the vault list answers is the desktop
   app's integration: `ok`, with an empty `account`.
   Local only; no token crosses it.
-- `POST /api/setup/validate` — `{ config }` → `{ valid, problems }`.
+- `POST /api/setup/validate` — `{ config }` → `{ valid, problems }`. This,
+  `GET /api/setup/defaults` and `POST /api/setup` take `?repo=<key>` for another
+  of the project's repositories (#926): 404 `UnknownRepository` for a key it
+  does not have.
 - `POST /api/setup` — `{ config }` → `{ project, branch, files, pr: { url } }`;
   422 `InvalidConfig` with `problems`; 409 `NotNeedingSetup`, `CheckoutDirty`
   or `SetupBranchExists`; 502 `SetupFailed` with the failing command's reason.

@@ -91,6 +91,7 @@ import { ConnectorsPage } from "./connectors";
 import { useFormDraft } from "./form-draft";
 import { readAnswer, settleResult, settleWrite } from "./form-draft-session";
 import { FormSection, SettingsHeading } from "./form-section";
+import { ProjectRepositories } from "./project-repos";
 import { reportSectionChanges } from "./settings-changes";
 import { projectSection, type ProjectSectionId } from "./settings-sections";
 import {
@@ -286,7 +287,7 @@ export function ProjectSettings({ project, section }: { project: string; section
               </AlertDescription>
             </Alert>
           ) : section === "general" ? (
-            <FormSection title="Project" blurb="Shown on the rail; loops branch from the base branch and open their PRs against it." icon={SlidersHorizontal}>
+            <FormSection title="Project" blurb="Loops branch from the base branch and open their PRs against it. The display name titles the intake page." icon={SlidersHorizontal}>
               {view === null || model === null ? (
                 <SkeletonFields count={2} className="grid gap-4 sm:grid-cols-2" />
               ) : (
@@ -345,6 +346,7 @@ export function ProjectSettings({ project, section }: { project: string; section
               )}
             </FormSection>
           ))}
+        {section === "general" && !remote && <ProjectRepositories key={project} project={project} />}
         {section === "agents" && <ClaudeAccounts project={project} show="agents" />}
         {section === "connectors" && <ConnectorsPage />}
         {section === "prompts" && (

@@ -58,22 +58,25 @@ export function addRequest(
   tab: AddTab,
   input: string,
   parent: string | null = null,
+  typedName = "",
 ):
-  | { body: { source: "local"; path: string } | { source: "github"; repo: string; parent?: string } }
+  | { body: ({ source: "local"; path: string } | { source: "github"; repo: string; parent?: string }) & { name?: string } }
   | { error: string } {
+  // Left out when blank: the project then goes by its folder, with no file of its own.
+  const name = typedName.trim() === "" ? {} : { name: typedName.trim() };
   if (tab === "local") {
     const value = pathOf(input);
     if (value === "") return { error: "Enter the checkout's path, or pick one above." };
     if (!value.startsWith("/") && value !== "~" && !value.startsWith("~/")) {
       return { error: "Use a full path, starting with / or ~/." };
     }
-    return { body: { source: "local", path: value } };
+    return { body: { source: "local", path: value, ...name } };
   }
   const value = repoOf(input);
   if (value === "") return { error: "Pick a repository or paste owner/name." };
   if (!GITHUB_REPO.test(value)) return { error: "Use the owner/name form, e.g. acme/widget, or paste its GitHub URL." };
   const folder = parent?.trim() ?? "";
-  return { body: folder === "" ? { source: "github", repo: value } : { source: "github", repo: value, parent: folder } };
+  return { body: { source: "github", repo: value, ...(folder === "" ? {} : { parent: folder }), ...name } };
 }
 
 /** `path` with the host's home written as `~`, the way the dialog shows folders. */
