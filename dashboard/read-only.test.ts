@@ -142,7 +142,8 @@ const ALLOWED: Record<string, string[]> = {
   // with `node:fs` alone — no subprocess, no ralph module. Its own entry below
   // pins that. `./issue-list-cache` is pure: its own entry pins it imports nothing.
   // `./ticket-trails` reads the speed ledger and the same wait results, with
-  // `node:fs` alone; its own entry pins it.
+  // `node:fs` alone; its own entry pins it. `./records` is pure: the loops' own
+  // records narrowed, the harness a run names among them.
   "adapter.ts": [
     "node:fs",
     "node:path",
@@ -153,6 +154,7 @@ const ALLOWED: Record<string, string[]> = {
     "./executor",
     "./issue-list-cache",
     "./learnings",
+    "./records",
     "./ticket-trails",
   ],
   // The one reading of a pull request check (#609), copied from the harness and never imported from it.

@@ -670,8 +670,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // Recorded like every other fake, because the guard now MOVES the checkout
     // in one case and the only proof of that is the command it ran.
     `printf 'git %s\\n' "$*" >> ${JSON.stringify(argvFile)}`,
-    // `git -C <harness> …` is the harness freshness check. Behind only when a
-    // test asks: HEAD differs from origin/main and is its ancestor.
+    // `git -C <harness> …` is the harness update asking for its git directory,
+    // which does not exist here, so it takes no lock.
     'if [ "$1" = "-C" ]; then',
     '  case "$3 $4" in',
     '    "rev-parse --git-dir") echo .git; exit 0 ;;',
@@ -1048,13 +1048,15 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // The real sleep reader, which `control_pending` asks once a marker is there.
     '  *project-sleep.ts)',
     `    exec ${JSON.stringify(REAL_BUN)} ${JSON.stringify(join(HARNESS, 'loop/project-sleep.ts'))} "\${@:2}" ;;`,
-    // The harness check at start (#941), pinned by its own suite: a current
-    // checkout unless FAKE_HARNESS_LINE says otherwise. FAKE_HARNESS_HANG=<s>
-    // never answers in time, FAKE_HARNESS_EXIT fails with nothing said.
-    '  *harness-version.ts)',
+    // The harness update at start, pinned by its own suite: a current checkout
+    // unless FAKE_HARNESS_LINE says otherwise. FAKE_HARNESS_HANG=<s> never
+    // answers in time, FAKE_HARNESS_EXIT fails with nothing said.
+    // FAKE_HARNESS_SCRIPT is a ralph.sh the update brings in.
+    '  *harness-update.ts)',
+    '    [ -n "${FAKE_HARNESS_SCRIPT:-}" ] && { cp "$FAKE_HARNESS_SCRIPT" "$3/ralph.sh.new"; mv "$3/ralph.sh.new" "$3/ralph.sh"; }',
     '    [ -n "${FAKE_HARNESS_HANG:-}" ] && exec sleep "$FAKE_HARNESS_HANG"',
     '    [ -n "${FAKE_HARNESS_EXIT:-}" ] && exit "$FAKE_HARNESS_EXIT"',
-    `    printf '%b\\n' "\${FAKE_HARNESS_LINE-current}"`,
+    `    printf '%b\\n' "\${FAKE_HARNESS_LINE-current\\tv7-abc1234\\t${'a'.repeat(40)}\\t-}"`,
     '    exit 0 ;;',
     // An alert whose sender asks whether it was raised. FAKE_PUSH_MISSES=<n>:
     // the first n reach nobody, and exit 0 all the same, as the real one does.

@@ -6,6 +6,8 @@ import type {
   DeliveryView,
   HistoryEntryView,
   HistoryView,
+  Liveness,
+  LoopRunView,
   NotificationFeed,
   NotificationsFacet,
   NotificationsPage,
@@ -110,6 +112,44 @@ export function historyNotes(view: HistoryView): { empty: string; warnings: stri
     ? "No checkout is attributed to this loop, so it keeps no history."
     : "No commands, signals or repairs have been recorded for this loop.";
   return { empty, warnings };
+}
+
+/* -------------------------------------------------------------- the runs */
+
+/** How a run ended, in a word, with its tone. `supervisor` is the loop's own, which only the newest run can be. */
+export function runOutcome(run: LoopRunView, supervisor: Liveness): { word: string; tone: Tone } {
+  switch (run.outcome) {
+    case "open":
+      if (supervisor === "alive") return { word: "running", tone: "info" };
+      return supervisor === "dead" ? { word: "died", tone: "bad" } : { word: "no ending yet", tone: "neutral" };
+    case "completed":
+      return { word: "completed", tone: "good" };
+    case "interrupted":
+      return { word: "interrupted", tone: "neutral" };
+    case "blocked":
+      return { word: "blocked", tone: "warn" };
+    default:
+      return { word: run.outcome, tone: "bad" };
+  }
+}
+
+/**
+ * What the update at a run's start came to, when there is something to say: a
+ * run that was already on the newest version needs no words.
+ */
+export function updateLineOf(run: LoopRunView): { text: string; tone: Tone } | null {
+  const update = run.harness?.update;
+  if (update === undefined || update === "current") return null;
+  // `<state>: <detail>`, as the run log keeps it.
+  const cut = update.indexOf(": ");
+  const state = cut === -1 ? update : update.slice(0, cut);
+  const detail = cut === -1 ? "" : `: ${update.slice(cut + 2)}`;
+  if (state === "updated") return { text: `Updated ${update.slice(cut + 2)}`, tone: update.includes("; ") ? "warn" : "neutral" };
+  if (state === "held") return { text: `Not updated${detail}`, tone: "warn" };
+  if (state === "off") return { text: "Not updated: updates were off for this run", tone: "neutral" };
+  if (state === "unknown") return { text: `Could not check for updates${detail}`, tone: "warn" };
+  // Current, with a trouble to name.
+  return { text: update.slice(cut + 2), tone: "warn" };
 }
 
 /* ------------------------------------------------------------ the filter */

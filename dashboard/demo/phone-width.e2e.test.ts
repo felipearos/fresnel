@@ -550,7 +550,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   it("has no fault in the loop page's Details, each row opened by a tap", async () => {
     const problems: string[] = [];
     await onEachScreen(ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), async (page, width) => {
-      for (const name of ["Activity", "Raw log", "Control history", "Notifications", "Run", "Cost"]) {
+      for (const name of ["Activity", "Raw log", "Control history", "Notifications", "Runs", "Run", "Cost"]) {
         const row = page.locator('[data-thumb] [data-slot="collapsible-trigger"]').filter({ has: page.getByText(name, { exact: true }) });
         // The second screen finds them open: the page remembers.
         if ((await row.getAttribute("data-state")) === "closed") await row.tap();

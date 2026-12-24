@@ -15,6 +15,8 @@
  *   (`interrupt-adapter.ts`).
  * - `.ralph/logs/plugin-doctor.jsonl` — the plugin doctor's repairs
  *   (`plugins/plugin-doctor.ts`).
+ * - `.ralph/logs/runs.jsonl` — every run's start and end, with its harness
+ *   version (`loop/run-log.ts`).
  *
  * The read mark, `.ralph/control/notifications-read.json`, is the page's own:
  * which alerts the operator has seen. It lives in the control directory, which
@@ -34,6 +36,7 @@ export const RECORDS_SURFACE = {
   outcomeSuffix: ".outcome.json",
   signals: ".ralph/control/signals.jsonl",
   repairs: ".ralph/logs/plugin-doctor.jsonl",
+  runs: ".ralph/logs/runs.jsonl",
 } as const;
 
 /** How much of a JSON-lines record is read: its newest part. */
@@ -136,6 +139,7 @@ export function createRecordsAdapter({ root }: { root: string }): RecordsAdapter
       commands: readCommands(root),
       signals: readTail(join(root, RECORDS_SURFACE.signals), TAIL_BYTES),
       repairs: readTail(join(root, RECORDS_SURFACE.repairs), TAIL_BYTES),
+      runs: readTail(join(root, RECORDS_SURFACE.runs), TAIL_BYTES),
     }),
     markRead: (through) => {
       const target = join(root, RECORDS_SURFACE.readMark.path);

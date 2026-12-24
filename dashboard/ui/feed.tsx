@@ -9,13 +9,13 @@
  * failed and when the data is from (`read-note.tsx`).
  */
 import { useRef, useState, type ReactNode } from "react";
-import { Bell, CheckCheck, History, LoaderCircle } from "lucide-react";
+import { Bell, CheckCheck, History, LoaderCircle, Rocket } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import type { NotificationsPage, NotificationsView, NotificationView } from "../contracts";
+import type { Liveness, NotificationsPage, NotificationsView, NotificationView } from "../contracts";
 import {
   deliveryLine,
   deliveryTone,
@@ -29,8 +29,10 @@ import {
   newestAt,
   outcomeTone,
   refusalLine,
+  runOutcome,
   SOURCE_WORD,
   unreadMarks,
+  updateLineOf,
   type Tone,
 } from "./feed-model";
 import { AnswerLine, CommandNotice, useCommand, type Command } from "./command";
@@ -424,6 +426,74 @@ export function NotificationsOverview({
             {feed.loop}: {emptyFeed(feed.problem).text}
           </Quiet>
         ))}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** One loop's runs: which harness version each was on, how it ended, and why. */
+export function RunHistory({ loop, supervisor }: { loop: string; supervisor: Liveness }) {
+  const { read, data, error } = recordOf(useLoopHistory(loop));
+  // A host whose dashboard is older than the run log sends none.
+  const runs = data?.runs;
+
+  return (
+    <Card className="gap-4 py-5 shadow-none">
+      <CardHeader className="px-5">
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <Rocket className="size-4" />
+          Runs
+        </CardTitle>
+        <CardDescription className="text-xs">Each start of this loop, newest first, with the harness version it ran.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 px-5">
+        <ReadNote read={read} />
+        {data === null ? (
+          error === null ? (
+            <SkeletonRows count={3} />
+          ) : (
+            <Quiet tone="warn">The runs could not be loaded: {error}</Quiet>
+          )
+        ) : runs === undefined || runs.problem?.kind === "missing" || (runs.problem === null && runs.runs.length === 0) ? (
+          <Quiet>No run has been recorded yet. The next start of this loop is the first.</Quiet>
+        ) : runs.problem !== null ? (
+          <Quiet tone={runs.problem.kind === "unreadable" ? "warn" : "neutral"}>{runs.problem.detail}</Quiet>
+        ) : (
+          <ol className="divide-y">
+            {runs.runs.map((run) => {
+              const outcome = runOutcome(run, supervisor);
+              const update = updateLineOf(run);
+              return (
+                <li key={run.run} className="space-y-1 py-2.5 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                    <Badge variant="outline" className="font-mono text-[11px] font-normal">
+                      {run.harness?.version ?? "no version"}
+                    </Badge>
+                    <span className={cn("text-xs font-medium", TONE_TEXT[outcome.tone])}>{outcome.word}</span>
+                    {run.iterations !== null && (
+                      <span className="text-xs text-muted-foreground">
+                        {run.iterations} {run.iterations === 1 ? "iteration" : "iterations"}
+                      </span>
+                    )}
+                    <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+                      <span>started</span>
+                      <When iso={run.startedAt} />
+                      {run.endedAt !== null && (
+                        <>
+                          <span>· ended</span>
+                          <When iso={run.endedAt} />
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  {run.why !== null && <p className="text-xs break-words text-muted-foreground">{run.why}</p>}
+                  {update !== null && <p className={cn("text-xs break-words", TONE_TEXT[update.tone])}>{update.text}</p>}
+                  <p className="font-mono text-[11px] break-all text-muted-foreground">{run.run}</p>
+                </li>
+              );
+            })}
+          </ol>
+        )}
       </CardContent>
     </Card>
   );
