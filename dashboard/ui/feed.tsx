@@ -8,7 +8,7 @@
  * fails after a good one keeps the last data, under a line saying why it
  * failed and when the data is from (`read-note.tsx`).
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Bell, CheckCheck, History, LoaderCircle, Rocket, TriangleAlert } from "lucide-react";
 
@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useIsMobile, usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import type { Liveness, NotificationFeed, NotificationsPage, NotificationsView, NotificationView } from "../contracts";
 import {
@@ -607,7 +607,11 @@ type ShownRows = Record<AlertSection["id"] | "flat", number>;
 
 const FIRST_ROWS: ShownRows = { high: SECTION_FIRST, other: SECTION_FIRST, read: SECTION_FIRST, flat: FLAT_FIRST };
 
-/** The first `shown` alerts as a phone's rows, and the button that draws more. */
+/**
+ * The first `shown` alerts as a phone's rows, and the button that draws more.
+ * Not a `RecordList`: that one keeps to itself how much it shows, and Back from
+ * a loop's page has to find the list as long as it was.
+ */
 function AlertRecords({
   alerts,
   shown,
@@ -794,7 +798,16 @@ function PhoneAlerts({
           {/* A header's text starts where a row's does. */}
           <div data-page-bleed className="divide-y [&_[data-slot=collapsible-trigger]]:px-4">
             {sections.map(({ id, title, alerts: held, summary, startsOpen }) => (
-              <Fold key={id} memory={`${project}-alerts-${id}`} title={title} count={held.length} summary={summary} startsOpen={startsOpen}>
+              <Fold
+                key={id}
+                memory={`${project}-alerts-${id}`}
+                title={title}
+                count={held.length}
+                summary={summary}
+                startsOpen={startsOpen}
+                // A new urgent alert opens the section again, also after the operator closed it over the ones they had seen.
+                needs={id === "high" ? held.map(alertKey) : undefined}
+              >
                 <AlertRecords alerts={held} shown={shown[id]} onShown={(rows) => onShown(id, rows)} sheet={sheet} />
               </Fold>
             ))}
@@ -818,20 +831,6 @@ function UnreadableFeeds({ data }: { data: NotificationsView | null }) {
       {feed.loop}: {emptyFeed(feed.problem).text}
     </Quiet>
   ));
-}
-
-/**
- * `useIsMobile`, right from the first frame, where that one always says no.
- * Back to a filtered list on a phone would else draw the wide page first: a
- * read for the filter, and another height under the restored scroll position.
- */
-function usePhone(): boolean {
-  const mobile = useIsMobile();
-  const [first] = useState(() => window.matchMedia("(width < 48rem)").matches);
-  const [answered, setAnswered] = useState(false);
-  // Runs with the hook's own effect, so its answer is in the same render.
-  useEffect(() => setAnswered(true), []);
-  return answered ? mobile : first;
 }
 
 /**

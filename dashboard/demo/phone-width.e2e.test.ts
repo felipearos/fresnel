@@ -2305,9 +2305,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
     /**
      * How the page's read is answered: as the demo does, never, with a failure,
-     * with no alert at all, or with every alert read.
+     * with no alert at all, with every alert read, or with one more urgent alert.
      */
-    type Answer = "real" | "hold" | "fail" | "empty" | "read";
+    type Answer = "real" | "hold" | "fail" | "empty" | "read" | "more";
 
     /** Notifications on a phone whose read is answered with `first`, until the test says another. */
     async function onAnswer(first: Answer, check: (page: Page, answer: (next: Answer) => Promise<void>) => Promise<void>): Promise<void> {
@@ -2332,6 +2332,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
                 const response = await inner(input, init);
                 if (seen.__answer === "real") return response;
                 const view = (await response.json()) as { loops: { notifications: { read: boolean }[]; unread: number }[]; recent: { read: boolean }[]; unread: number; page?: { all: number; total: number; unread: number } };
+                if (seen.__answer === "more") {
+                  const feed = view.loops.find(({ notifications }) => notifications.length > 0)!;
+                  feed.notifications.unshift(Object.assign({}, feed.notifications[0]!, { id: "late", subject: "A late alarm", priority: "high", at: new Date().toISOString(), read: false }));
+                  feed.unread += 1;
+                  return Response.json(view);
+                }
                 const none = seen.__answer === "empty";
                 const settle = (alerts: { read: boolean }[]) => (none ? [] : alerts.map((alert) => ({ ...alert, read: true })));
                 view.loops = view.loops.map((feed) => ({ ...feed, notifications: settle(feed.notifications), unread: 0 }));
@@ -2385,6 +2391,22 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.locator("[data-old-data]").waitFor({ timeout: 60_000 });
         await page.locator("[data-page-body]").getByText(/the host is away/).waitFor();
         expect(await alertRows(page).count()).toBe(8);
+      });
+    });
+
+    it("open High priority again for a new alert after the operator closed it, and not for the ones seen", async () => {
+      await onAnswer("real", async (page, answer) => {
+        const high = section(page, "High priority");
+        const state = (): Promise<string | null> => high.getAttribute("data-state");
+        await high.tap();
+        await expect.poll(state, { timeout: RENDER_TIMEOUT_MS }).toBe("closed");
+        await page.reload();
+        await high.waitFor();
+        expect(await state()).toBe("closed");
+        await answer("more");
+        await alertRows(page).filter({ hasText: "A late alarm" }).waitFor({ timeout: 60_000 });
+        expect(await state()).toBe("open");
+        expect(await numberIn(high)).toBe(25);
       });
     });
 

@@ -2430,7 +2430,8 @@ channel failed. A tap opens a sheet with the whole alert, where it was sent, and
 buttons to its pull request (the one a push about it opens), its ticket and its
 loop. There the **Notifications** page has no pager (#1021): it opens on the
 unread alerts of high priority, with the other unread ones and those already read
-folded under them, 8 of each until **Show all**. A search, or a loop, a kind or
+folded under them, 8 of each until **Show all** (50 more at a time in a long
+feed). A new alert of high priority opens its section again if it was closed. A search, or a loop, a kind or
 "Unread" picked under **Filter**, gives one flat list instead, built from the
 loops' feeds the page already has; the mark button is hidden meanwhile, since it
 marks every alert. With no records, each panel says so; a record that
@@ -4295,7 +4296,7 @@ reason. The demo's own banner is hidden while measuring, and the suite brings
 its own fonts, so the letters do not depend on the host's. Those fonts are
 latin only: an arrow (`→`) still comes from the host, and a line that wraps for
 it makes a page a few px longer there. So a page within a few px of its number
-takes the next half screen (`"/evals tab Proposals"` was 5888 px with one host's
+takes the next number up, as one did when they were all halves (`"/evals tab Proposals"` was 5888 px with one host's
 fonts and 5920 px with Liberation alone, around a budget of 5908; CI was over).
 
 `ui/phone.css` holds the phone rules of the frame, of the controls in its
