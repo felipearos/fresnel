@@ -4309,3 +4309,10 @@ the sheet lies over it. What else rewrites the entry while a sheet may be open
 must carry `keptSheetState`, or the sheet closes.
 
 `SHEETS` in the phone suite has a row for each form of the sheet.
+
+Learnings (`ui/learnings-phone.tsx`) uses them (#1061): a row per open entry, 10
+and then "Show all N", and a sheet with the whole entry and its one action. What
+the row says and which action the sheet offers are `phoneRow` and `sheetAction`
+in `ui/learnings-model.ts`. The outcome of a filing is kept by entry on the
+page, so it outlives the sheet; from `md` up the page draws its own list, where
+an entry opens in place.

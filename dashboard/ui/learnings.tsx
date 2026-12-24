@@ -10,76 +10,48 @@
  * "File now" inside an entry already queued — which asks the harness to
  * file the entry now (`POST /api/learnings/file`); the files themselves are
  * only ever edited by the journal publisher. Every decision is in
- * `learnings-model.ts`; this file only draws.
+ * `learnings-model.ts`; this file only draws. On a phone the entries are rows
+ * that open in a sheet (`learnings-phone.tsx`).
  */
 import { useState } from "react";
 import { Check, ChevronRight, Hourglass } from "lucide-react";
 
-import type { Dashboard, LearningFiledView } from "../contracts";
+import type { Dashboard } from "../contracts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { useCommand } from "./command";
-import { plainNotice } from "./command-model";
-import { readAnswer, settleWrite } from "./form-draft-session";
 import { Quiet } from "./label";
 import { Loading } from "./loading";
 import {
   fileNow,
-  filingOutcome,
   fixCell,
   learningsPanel,
   learningsSummary,
   listedFixed,
   listedItems,
   nothingLearned,
-  inlinePieces,
-  type FilingOutcome,
   type FixIcon,
   type LearningItem,
   type LearningsFilter,
   type LearningsPanelView,
 } from "./learnings-model";
+import { LearningSheet, PhoneEntries, useFilings, type Filings } from "./learnings-phone";
+import { Inline, LINK } from "./learnings-shared";
 import { Tip } from "./tip";
+import { useDetailSheet, type DetailSheetControl } from "./use-detail-sheet";
 
-const FILE_ROUTE = "/api/learnings/file";
-
-/** An entry's text with its `code` and **bold** drawn, never as injected HTML. */
-function Inline({ text }: { text: string }) {
-  return (
-    <>
-      {inlinePieces(text).map((piece, index) =>
-        piece.kind === "code" ? (
-          <code key={index} className="rounded-sm bg-muted/60 px-1 font-mono text-[0.85em]">
-            {piece.text}
-          </code>
-        ) : piece.kind === "bold" ? (
-          <strong key={index} className="font-semibold">
-            {piece.text}
-          </strong>
-        ) : (
-          <span key={index}>{piece.text}</span>
-        ),
-      )}
-    </>
-  );
-}
-
-const LINK = "text-status-info underline-offset-2 hover:underline";
-
-/** One entry's File ticket: the route's state and the send, shared by the row's cell and the open entry's "File now". */
-function useFiling(item: LearningItem, onFiled: (outcome: FilingOutcome) => void, refresh: () => void) {
-  const command = useCommand(FILE_ROUTE);
-  const file = async () => {
-    const result = await command.send<LearningFiledView>({ slug: item.slug, scope: item.scope });
-    // The shared settle step (#336): the learnings read is refreshed whatever the answer (a
-    // refused filing may still have landed); a cancel shows nothing, an empty answer is a problem.
-    const settled = settleWrite(result, readAnswer<LearningFiledView>, refresh);
-    if (settled === null) return;
-    onFiled(settled.ok ? filingOutcome(settled.answer) : { kind: "problem", text: plainNotice(settled.error) });
+/** One entry's File ticket, shared by the row's cell and the open entry's "File now". */
+function filingOf(item: LearningItem, filings: Filings) {
+  const state = filings.of(item.key);
+  const pending = state?.kind === "filing";
+  return {
+    canFile: !filings.lock.disabled,
+    pending,
+    /** While one is on its way, still what the one before it came to: Retry stays in its place. */
+    filed: pending ? state.before : state,
+    file: () => filings.file(item),
   };
-  return { canFile: !command.disabled, pending: command.pending, file };
 }
 
 const FIX_ICONS: Record<FixIcon, typeof Check> = { filed: Check, queued: Hourglass };
@@ -95,9 +67,9 @@ function FixIconMark({ icon }: { icon: FixIcon | undefined }) {
  * a button: the ticket, File ticket where the harness can file (not the
  * remote page), then what the filing did, in the same place.
  */
-function FixColumn({ item, filed, filing }: { item: LearningItem; filed: FilingOutcome | null; filing: ReturnType<typeof useFiling> }) {
+function FixColumn({ item, filing }: { item: LearningItem; filing: ReturnType<typeof filingOf> }) {
+  const { filed, pending, file } = filing;
   const cell = fixCell(item, filed, filing.canFile);
-  const { pending, file } = filing;
   const button = "rounded-md border px-2 py-0.5 text-xs hover:bg-accent disabled:opacity-60";
   switch (cell.kind) {
     case "link":
@@ -148,10 +120,10 @@ function FixColumn({ item, filed, filing }: { item: LearningItem; filed: FilingO
   }
 }
 
-function Entry({ item, refresh }: { item: LearningItem; refresh: () => void }) {
+function Entry({ item, filings }: { item: LearningItem; filings: Filings }) {
   const [details, setDetails] = useState(false);
-  const [filed, setFiled] = useState<FilingOutcome | null>(null);
-  const filing = useFiling(item, setFiled, refresh);
+  const filing = filingOf(item, filings);
+  const { filed } = filing;
   const more = [
     ["Seen", item.seen],
     ["Fix", item.fixText],
@@ -173,7 +145,7 @@ function Entry({ item, refresh }: { item: LearningItem; refresh: () => void }) {
           </Tip>
         </CollapsibleTrigger>
         <span className="flex min-w-16 shrink-0 justify-end">
-          <FixColumn item={item} filed={filed} filing={filing} />
+          <FixColumn item={item} filing={filing} />
         </span>
       </div>
       <CollapsibleContent className="pb-3 pl-6.5 text-sm">
@@ -221,17 +193,28 @@ const TABS: { value: LearningsFilter; label: string }[] = [
   { value: "harness", label: "Harness" },
 ];
 
-function Body({ panel, filter, refresh }: { panel: LearningsPanelView; filter: LearningsFilter; refresh: () => void }) {
+interface BodyProps {
+  panel: LearningsPanelView;
+  filter: LearningsFilter;
+  sheet: DetailSheetControl;
+  filings: Filings;
+}
+
+function Body({ panel, filter, sheet, filings }: BodyProps) {
   const items = listedItems(panel, filter);
   const fixed = listedFixed(panel, filter);
   return (
     <>
       {items.length > 0 && (
-        <div>
-          {items.map((item) => (
-            <Entry key={item.key} item={item} refresh={refresh} />
-          ))}
-        </div>
+        <>
+          <div className="max-md:hidden">
+            {items.map((item) => (
+              <Entry key={item.key} item={item} filings={filings} />
+            ))}
+          </div>
+          {/* By filter: another tab starts again at its first few. */}
+          <PhoneEntries key={filter} items={items} sheet={sheet} filings={filings} />
+        </>
       )}
       {fixed.length > 0 && (
         <Collapsible className="group border-t pt-2">
@@ -289,7 +272,18 @@ export function LearningsLoading() {
 export function LearningsPanel({ data, refresh }: { data: Dashboard; refresh: () => void }) {
   const [filter, setFilter] = useState<LearningsFilter>("all");
   const panel = learningsPanel(data);
-  if (panel === null) return null;
+  const sheet = useDetailSheet("learnings");
+  const filings = useFilings(refresh);
+  // The sheet stands beside the card, not in it: a refresh that brings no panel must not close it or lose a filing.
+  return (
+    <>
+      {panel !== null && <PanelCard panel={panel} filter={filter} setFilter={setFilter} sheet={sheet} filings={filings} />}
+      <LearningSheet panel={panel} sheet={sheet} filings={filings} />
+    </>
+  );
+}
+
+function PanelCard({ panel, filter, setFilter, sheet, filings }: BodyProps & { setFilter: (filter: LearningsFilter) => void }) {
   const empty = nothingLearned(panel);
   const summary = learningsSummary(panel, filter);
   const counts = (value: LearningsFilter) => learningsSummary(panel, value).open;
@@ -327,7 +321,7 @@ export function LearningsPanel({ data, refresh }: { data: Dashboard; refresh: ()
         {empty ? (
           <Quiet>Nothing has been learned yet. Loops write here when a block has a systemic cause.</Quiet>
         ) : (
-          <Body panel={panel} filter={filter} refresh={refresh} />
+          <Body panel={panel} filter={filter} sheet={sheet} filings={filings} />
         )}
       </CardContent>
     </Card>
