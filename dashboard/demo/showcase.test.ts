@@ -144,6 +144,25 @@ describe("the showcase project", () => {
     for (const number of [4160, 4161]) expect(actors.get(number)!.actor).toMatchObject({ who: "you", because: "block" });
   });
 
+  it("has several repositories, one of each standing, and the states only they make possible (#925)", () => {
+    const read = facts.snapshot.frontier!;
+    expect(facts.project.name).toBeTruthy();
+    expect(read.repos!.filter((repo) => repo.home)).toHaveLength(1);
+    expect(read.repos!.some((repo) => repo.problem === null)).toBe(true);
+    expect(read.repos!.some((repo) => repo.problem !== null && repo.staleSince !== null)).toBe(true);
+    expect(read.repos!.some((repo) => repo.problem !== null && repo.staleSince === null)).toBe(true);
+    // Both ways a ticket's repository can be unclear, each saying what to do.
+    const unplaced = frontier.human.filter((entry) => entry.reason === "no-repository");
+    expect(unplaced.map((entry) => entry.detail).sort()).toEqual([expect.stringContaining("more than one repository label"), expect.stringContaining("no repository label: add")]);
+    // One number, two repositories, and a blocker in one that holds a ticket in the other.
+    const numbers = read.pulls!.map((pull) => pull.number);
+    const twice = read.pulls!.filter((pull) => numbers.filter((number) => number === pull.number).length > 1);
+    expect(new Set(twice.map((pull) => pull.repo ?? "api")).size).toBe(2);
+    const repoOf = new Map(frontier.tree.flatMap((group) => group.roots.flatMap(function rows(node): [number, string | undefined][] { return [[node.number, node.repo], ...node.children.flatMap(rows)]; })));
+    expect(frontier.blocked.some((row) => row.blockers.some((blocker) => repoOf.get(blocker) !== undefined && repoOf.get(blocker) !== row.repo))).toBe(true);
+    expect(facts.snapshot.ciHealthOf!.map((entry) => entry.repo).sort()).toEqual(read.repos!.filter((repo) => !repo.home).map((repo) => repo.key).sort());
+  });
+
   it("names every ticket it mentions", () => {
     const untitled = [...frontier.ready.flatMap((group) => group.tickets), ...frontier.blocked, ...frontier.inFlight, ...frontier.stuck, ...frontier.human].filter((entry) => /^Ticket \d+$/.test(entry.title));
     expect(untitled).toEqual([]);

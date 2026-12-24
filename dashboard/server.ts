@@ -63,7 +63,7 @@
  * the tool is run by Bun and never compiled into the Next.js app, so it must
  * not drag the app's type graph in either.
  */
-import { createRalphAdapter, RalphContractError, type RalphAdapter } from "./adapter";
+import { commonGitDir, createRalphAdapter, RalphContractError, type RalphAdapter } from "./adapter";
 import { gatedStart, type AgentsDeps, type ProjectRegistryWrite } from "./agents";
 import type { AgentsFactory } from "./settings-group";
 import { aggregateDashboard } from "./aggregate";
@@ -115,6 +115,8 @@ import {
   schedule,
 } from "./reconcile";
 import { createProjectRegistry, ProjectRegistryError, projectsFile, type RegisteredProject } from "./projects";
+import type { PullsOf } from "./pull-detail-group";
+import { projectFileOf } from "./repositories";
 import { localWorld, type LocalContext } from "./local-world";
 import type { AccountRead, OwnSpend, UsageBarRead } from "./usage-group";
 import { dispatchRoute, matchRoute, routeIdOf, type RouteDispatch, type RouteId, type RouteRow, type RouteWorld } from "./route-table";
@@ -165,6 +167,8 @@ export interface ProjectScope {
   intake?: IntakeAdapter;
   /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are not served. */
   pulls?: PullDetailAdapter;
+  /** The same for another repository of the project, by its key (#925). */
+  pullsOf?: PullsOf;
   /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is not served. */
   tickets?: TicketDetailAdapter;
   /**
@@ -455,6 +459,8 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
   intake?: IntakeAdapter;
   /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are not served. */
   pulls?: PullDetailAdapter;
+  /** The same for another repository of the project, by its key (#925). */
+  pullsOf?: PullsOf;
   /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is not served. */
   tickets?: TicketDetailAdapter;
   /** The project's sleep, read and set through the harness's CLI. */
@@ -553,6 +559,7 @@ function createProjectHandler({
   jav,
   intake,
   pulls,
+  pullsOf,
   tickets,
   sleep,
   claudeAccounts,
@@ -695,6 +702,7 @@ function createProjectHandler({
   // The route registry's answers for this project (#350).
   const world = localWorld({
     pullDetail: pulls,
+    pullsOf,
     evals,
     ...(chats === undefined
       ? {}
@@ -1006,6 +1014,7 @@ export function createHandler({
         ...(scope.jav === undefined ? {} : { jav: scope.jav }),
         ...(scope.intake === undefined ? {} : { intake: scope.intake }),
         ...(scope.pulls === undefined ? {} : { pulls: scope.pulls }),
+        ...(scope.pullsOf === undefined ? {} : { pullsOf: scope.pullsOf }),
         ...(scope.tickets === undefined ? {} : { tickets: scope.tickets }),
         ...(scope.sleep === undefined ? {} : { sleep: scope.sleep }),
         ...(scope.claudeAccounts === undefined ? {} : { claudeAccounts: scope.claudeAccounts }),
@@ -1084,7 +1093,10 @@ export function createHandler({
     const world = localWorld({
       ...globalDeps,
       projects: {
-        projects: () => registered.map((scope) => scope.project),
+        projects: () => registered.map(({ project }) => {
+          const name = projectFileOf(commonGitDir(project.path))?.name;
+          return name === undefined ? project : { ...project, name };
+        }),
         health: () => registered.map((scope) => ({ id: scope.project.id, health: scope.health })),
       },
       ...(agents === undefined || registry === undefined

@@ -44,7 +44,7 @@ export const frontierOverviewOf = (frontier: FrontierRead): FrontierOverviewRead
 };
 
 export function overviewOf(dashboard: Dashboard): DashboardOverview {
-  const { learnings: _learnings, ciHealth: _ciHealth, loops, frontier, ...rest } = dashboard;
+  const { learnings: _learnings, ciHealth: _ciHealth, ciHealthOf: _ciHealthOf, loops, frontier, ...rest } = dashboard;
   return {
     ...rest,
     loops: loops.map(overviewLoopOf),

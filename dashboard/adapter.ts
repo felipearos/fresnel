@@ -31,6 +31,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { readStanding } from "./check-reading";
 import { readCiHealth, readMedicWaits, type MedicWaitEntry } from "./ci-health";
+import { joinFrontiers, projectFileOf, type ProjectRepository, type RepositoryRead } from "./repositories";
 import { readTicketTrails } from "./ticket-trails";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
 import { createProcessExecutor, type Executor } from "./executor";
@@ -94,6 +95,7 @@ import {
   type FollowingView,
   type FollowingWatchView,
   verifiers,
+  type FrontierTicket,
   type FrontierTreeGroup,
   type FrontierTreeNode,
   type FrontierView,
@@ -884,6 +886,9 @@ export function narrowGithubClaims(value: unknown, roster: readonly string[]): G
   });
 }
 
+/** A row's repository, spelled only where the frontier spells one: in a project of several. */
+const repoOf = (contract: string, path: string, value: unknown): { repo?: string } => (value === undefined ? {} : { repo: string(contract, path, value) });
+
 /** Narrow `frontier/next-tasks.ts --dry-run --json` to the backlog view. */
 export function narrowFrontier(value: unknown): FrontierView {
   const contract = "frontier";
@@ -892,14 +897,16 @@ export function narrowFrontier(value: unknown): FrontierView {
     if (!Array.isArray(entries)) fail(contract, path, `expected an array, got ${describe(entries)}`);
     return entries;
   };
-  const ticket = (path: string, entry: unknown): { number: number; title: string; rest: Record<string, unknown> } => {
+  const ticket = (path: string, entry: unknown): FrontierTicket & { rest: Record<string, unknown> } => {
     const record = asRecord(contract, path, entry);
     return {
       number: integer(contract, `${path}.number`, record.number),
       title: string(contract, `${path}.title`, record.title),
+      ...repoOf(contract, `${path}.repo`, record.repo),
       rest: record,
     };
   };
+  const named = ({ rest: _rest, ...row }: FrontierTicket & { rest: Record<string, unknown> }): FrontierTicket => row;
   const numbers = (path: string, entries: unknown): number[] =>
     list(path, entries).map((n, at) => integer(contract, `${path}[${at}]`, n));
   return {
@@ -908,14 +915,13 @@ export function narrowFrontier(value: unknown): FrontierView {
       const group = asRecord(contract, path, entry);
       const spec = group.spec === null ? null : ticket(`${path}.spec`, group.spec);
       return {
-        spec: spec === null ? null : { number: spec.number, title: spec.title },
+        spec: spec === null ? null : named(spec),
         staffingGroup: nullableString(contract, `${path}.staffingGroup`, group.staffingGroup),
         waiting: count(contract, `${path}.waiting`, group.waiting),
         tickets: list(`${path}.tickets`, group.tickets).map((member, at) => {
           const t = ticket(`${path}.tickets[${at}]`, member);
           return {
-            number: t.number,
-            title: t.title,
+            ...named(t),
             frees: count(contract, `${path}.tickets[${at}].frees`, t.rest.frees),
             stuck: nullableString(contract, `${path}.tickets[${at}].stuck`, t.rest.stuck),
           };
@@ -924,18 +930,17 @@ export function narrowFrontier(value: unknown): FrontierView {
     }),
     occupied: list("$.occupied", raw.occupied).map((entry, index) => {
       const t = ticket(`$.occupied[${index}]`, entry);
-      return { number: t.number, title: t.title, heldBy: integer(contract, `$.occupied[${index}].heldBy`, t.rest.heldBy) };
+      return { ...named(t), heldBy: integer(contract, `$.occupied[${index}].heldBy`, t.rest.heldBy) };
     }),
     specs: list("$.specs", raw.specs).map((entry, index) => {
       const t = ticket(`$.specs[${index}]`, entry);
-      return { number: t.number, title: t.title, children: count(contract, `$.specs[${index}].children`, t.rest.children) };
+      return { ...named(t), children: count(contract, `$.specs[${index}].children`, t.rest.children) };
     }),
     inFlight: list("$.inFlight", raw.inFlight).map((entry, index) => {
       const path = `$.inFlight[${index}]`;
       const t = ticket(path, entry);
       return {
-        number: t.number,
-        title: t.title,
+        ...named(t),
         loop: nullableString(contract, `${path}.loop`, t.rest.loop),
         claim: string(contract, `${path}.claim`, t.rest.claim),
         queued: typeof t.rest.queued === "boolean" ? t.rest.queued : fail(contract, `${path}.queued`, "expected a boolean"),
@@ -945,8 +950,7 @@ export function narrowFrontier(value: unknown): FrontierView {
       const path = `$.blocked[${index}]`;
       const t = ticket(path, entry);
       return {
-        number: t.number,
-        title: t.title,
+        ...named(t),
         blockers: numbers(`${path}.blockers`, t.rest.blockers),
         ...foreignBlockersOf(contract, `${path}.foreignBlockers`, t.rest.foreignBlockers),
         stuck: nullableString(contract, `${path}.stuck`, t.rest.stuck),
@@ -954,23 +958,22 @@ export function narrowFrontier(value: unknown): FrontierView {
     }),
     gates: list("$.gates", raw.gates).map((entry, index) => {
       const t = ticket(`$.gates[${index}]`, entry);
-      return { number: t.number, title: t.title };
+      return named(t);
     }),
     stuck: list("$.stuck", raw.stuck).map((entry, index) => {
       const t = ticket(`$.stuck[${index}]`, entry);
-      return { number: t.number, title: t.title, label: string(contract, `$.stuck[${index}].label`, t.rest.label) };
+      return { ...named(t), label: string(contract, `$.stuck[${index}].label`, t.rest.label) };
     }),
     tree: list("$.tree", raw.tree).map((entry, index) => treeGroup(contract, `$.tree[${index}]`, entry)),
     untriaged: list("$.untriaged", raw.untriaged).map((entry, index) => {
       const t = ticket(`$.untriaged[${index}]`, entry);
-      return { number: t.number, title: t.title };
+      return named(t);
     }),
     stuckReasons: list("$.stuckReasons", raw.stuckReasons).map((entry, index) => {
       const path = `$.stuckReasons[${index}]`;
-      const { number, title, rest: record } = ticket(path, entry);
+      const { rest: record, ...row } = ticket(path, entry);
       return {
-        number,
-        title,
+        ...row,
         kind: oneOf<BlockKind>(contract, `${path}.kind`, record.kind, BLOCK_KINDS),
         reason: nullableString(contract, `${path}.reason`, record.reason),
         pr: record.pr === null ? null : integer(contract, `${path}.pr`, record.pr),
@@ -1001,8 +1004,7 @@ export function narrowFrontier(value: unknown): FrontierView {
             const path = `$.human[${index}]`;
             const t = ticket(path, entry);
             return {
-              number: t.number,
-              title: t.title,
+              ...named(t),
               reason: humanReasonOf(contract, `${path}.reason`, t.rest.reason),
               ...(t.rest.detail === undefined ? {} : { detail: string(contract, `${path}.detail`, t.rest.detail) }),
             };
@@ -1016,8 +1018,7 @@ export function narrowFrontier(value: unknown): FrontierView {
             const path = `$.dropped[${index}]`;
             const t = ticket(path, entry);
             return {
-              number: t.number,
-              title: t.title,
+              ...named(t),
               references: list(`${path}.references`, t.rest.references).map((ref, at) => {
                 const refPath = `${path}.references[${at}]`;
                 const record = asRecord(contract, refPath, ref);
@@ -1203,6 +1204,7 @@ function treeNode(contract: string, path: string, value: unknown): FrontierTreeN
     heldBy: raw.heldBy === null ? null : integer(contract, `${path}.heldBy`, raw.heldBy),
     frees: count(contract, `${path}.frees`, raw.frees),
     human: raw.human === undefined || raw.human === null ? null : humanReasonOf(contract, `${path}.human`, raw.human),
+    ...repoOf(contract, `${path}.repo`, raw.repo),
     children: raw.children.map((child, at) => treeNode(contract, `${path}.children[${at}]`, child)),
   };
 }
@@ -2759,6 +2761,26 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     return raw !== null && roster.includes(raw) ? raw : null;
   };
 
+  /** The project's repositories when it has several, home first, else null: every read is then the one root's, as before. */
+  const repositoriesOf = (root: string): ProjectRepository[] | null => {
+    const repos = projectFileOf(commonGitDir(root), baseEnv)?.repos ?? [];
+    return repos.length > 1 ? repos : null;
+  };
+  /** A repository's checkouts, its loops' worktrees included. */
+  const checkoutsOf = (path: string): string[] => {
+    const gitDir = commonGitDir(path);
+    return gitDir === null ? [path] : [path, ...linkedCheckouts(gitDir)];
+  };
+  /** One repository's part of a joined backlog. It never rejects: one that cannot be read must not take the others with it. */
+  const repositoryFrontier = async (repo: ProjectRepository): Promise<RepositoryRead> => ({
+    repo: { ...repo, url: readRepoUrl(repo.path) },
+    read: await frontierFor(repo.path).catch((error: unknown) => ({
+      readAt: new Date(now()).toISOString(),
+      view: null,
+      problem: error instanceof Error ? error.message : String(error),
+    })),
+  });
+
   const readSnapshot = async (): Promise<RuntimeSnapshot> => {
     const roster = await readRoster();
     // Attribution only ever asks whether a name is on the roster, so the reads
@@ -2770,6 +2792,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     const reconciliation: RuntimeSnapshot["reconciliation"] = { orphaned: [], prunable: [] };
     const seen = new Set<string>();
     const claims: RuntimeClaims[] = [];
+    const repositories = roots.length > 0 ? repositoriesOf(roots[0]!) : null;
     // Attach both branches immediately, including their rejection handlers.
     const [loops, frontier, following] = await Promise.all([
       (async () => {
@@ -2837,7 +2860,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
         }
         return loops;
       })(),
-      roots.length > 0 ? frontierFor(roots[0]!) : null,
+      repositories !== null ? Promise.all(repositories.map(repositoryFrontier)) : roots.length > 0 ? frontierFor(roots[0]!) : null,
       // Only a project with a verifier has a store worth a process; it never
       // rejects, so it cannot take the snapshot down with it.
       hasVerifier && roots.length > 0 ? followingFor(roots[0]!) : null,
@@ -2863,10 +2886,17 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     // in the loops' own worktrees, so those are read beside the roots. Built
     // per snapshot rather than kept in the frontier's cache, so a new
     // iteration shows on the next poll, not the next census.
-    const withTrails = (read: FrontierRead): FrontierRead => ({
+    const withTrails = (read: FrontierRead, worktrees: readonly string[]): FrontierRead => ({
       ...read,
-      trails: readTicketTrails(read, roots[0]!, [...roots, ...loops.map((loop) => loop.worktree)]),
+      // The ledger is the project's, in the first root's store; the waits are filed by pull request, so by repository.
+      trails: readTicketTrails(read, roots[0]!, worktrees),
     });
+    const ownWorktrees = [...roots, ...loops.map((loop) => loop.worktree)];
+    const backlog = (): FrontierRead | null => {
+      if (!Array.isArray(frontier)) return frontier === null ? null : withTrails(frontier, ownWorktrees);
+      return joinFrontiers(frontier.map(({ repo, read }) => ({ repo, read: withTrails(read, repo.home ? ownWorktrees : checkoutsOf(repo.path)) })));
+    };
+    const joined = backlog();
     // The files live in the harness, so they are read once per project from
     // `journalHome`, not per worktree. A failure reads as "not supplied".
     const learnings = roots.length > 0 ? await learningsFor(roots[0]!) : null;
@@ -2880,9 +2910,12 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       loops,
       reconciliation,
       claims: mergeClaims(claims),
-      ...(frontier === null ? {} : { frontier: withTrails(frontier) }),
+      ...(joined === null ? {} : { frontier: joined }),
       ...(following === null ? {} : { following }),
       ...(ciHealth === null ? {} : { ciHealth }),
+      ...(repositories === null
+        ? {}
+        : { ciHealthOf: repositories.filter((repo) => !repo.home).map((repo) => ({ repo: repo.key, read: readCiHealth(repo.path, Date.now(), checkoutsOf(repo.path)) })) }),
       ...(learnings === null ? {} : { learnings }),
       ...(tracker === null ? {} : { tracker }),
       ...(plugins === null ? {} : { plugins }),

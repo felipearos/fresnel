@@ -76,7 +76,7 @@ import { Loading, SkeletonRows, SkeletonStats } from "./loading";
 import { projectHue } from "./project-rail-model";
 import { ProjectSleepButton } from "./project-sleep";
 import { expressionFor } from "./shell-parts";
-import { type PanelTab, tabKeyTarget, ticketRows } from "./side-panel-model";
+import { type PanelTab, tabKey, tabKeyTarget, ticketRows } from "./side-panel-model";
 import { Tip, TipCard, TipSection } from "./tip";
 import { toast } from "./toast";
 import { useTicketDetail, useTimeFormat } from "./use-reads";
@@ -103,6 +103,8 @@ const ROLE_ORDER: readonly LoopRole[] = ["triager", "coder", "reviewer", "pr-med
 export interface FloorLook {
   /** `projectMarks` over the same list the rail draws, so a project reads the same in both. */
   marks: ReadonlyMap<string, string>;
+  /** What each project is called, for those with a name of their own (#925). */
+  names?: ReadonlyMap<string, string>;
   /** By `agentKey`. */
   loops: ReadonlyMap<string, DashboardLoop>;
 }
@@ -186,12 +188,13 @@ function ProjectMark({ id }: { id: string }) {
 
 /** A project, by its mark and name, linking to its Agents page. */
 function ProjectName({ id, quiet = false, compact = false }: { id: string; quiet?: boolean; compact?: boolean }) {
+  const name = useContext(FloorContext).names?.get(id) ?? id;
   return (
-    <InAppLink href={`/p/${encodeURIComponent(id)}`} title={id} className="group/project inline-flex max-w-full min-w-0 items-center gap-2 align-middle">
+    <InAppLink href={`/p/${encodeURIComponent(id)}`} title={name} className="group/project inline-flex max-w-full min-w-0 items-center gap-2 align-middle">
       <ProjectMark id={id} />
       {/* Compact, a narrow screen keeps the mark alone; the name stays for a screen reader. */}
       <span className={cn("truncate text-sm group-hover/project:underline", quiet ? "text-muted-foreground" : "font-medium", compact && "max-sm:sr-only")}>
-        {id}
+        {name}
       </span>
     </InAppLink>
   );
@@ -1774,10 +1777,11 @@ function ChipDrawer({
   else if (view.kind === "pull")
     body = (
       <PullDetailPanel
-        key={`pull:${view.number}`}
+        key={tabKey(view)}
         project={project}
         number={view.number}
-        row={frontier?.pulls?.find((row) => row.number === view.number) ?? null}
+        repo={view.repo}
+        row={frontier?.pulls?.find((row) => row.number === view.number && row.repo === view.repo) ?? null}
         repoUrl={repoUrl}
         linked={linked}
         open={open}

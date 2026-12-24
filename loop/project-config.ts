@@ -4077,7 +4077,8 @@ function main(argv: string[]): number {
       } else if (setConnector) {
         process.stdout.write(editConnectors(text, JSON.parse(readFileSync(0, "utf8")), source));
       } else if (edit === undefined) {
-        console.log(JSON.stringify(parseProjectConfig(text, source), null, 2));
+        // As a loop at that commit reads it: the project's tracker and roster are its file's, at any ref.
+        console.log(JSON.stringify(withProject(parseProjectConfig(text, source), root), null, 2));
       } else {
         const change = mode === "--add-loop" ? { add: edit, ...(role === null ? {} : { role }) } : { remove: edit };
         process.stdout.write(editRoster(text, change, source));

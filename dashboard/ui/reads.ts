@@ -73,9 +73,12 @@ export function frontierRead(project: string): ReadTarget<RouteResponse<"GET /ap
 /** How often an open PR tab re-reads its PR: each read is three `gh` calls. */
 export const PULL_POLL_MS = 30_000;
 
+/** Another repository's PR is asked for by its key; the home one's by the number alone, as before (#925). */
+const pullQuery = (number: number, repo: string | undefined): string => `number=${number}${repo === undefined ? "" : `&repo=${encodeURIComponent(repo)}`}`;
+
 /** One PR in full, for the side panel's PR tab, while that tab is shown. Local only. */
-export function pullRead(project: string, number: number): ReadTarget<RouteResponse<"GET /api/pull">> {
-  return { url: apiPath(project, `/api/pull?number=${number}`), intervalMs: PULL_POLL_MS };
+export function pullRead(project: string, number: number, repo?: string): ReadTarget<RouteResponse<"GET /api/pull">> {
+  return { url: apiPath(project, `/api/pull?${pullQuery(number, repo)}`), intervalMs: PULL_POLL_MS };
 }
 
 /** How often an open ticket tab re-reads its ticket: one tracker call each. */
@@ -87,8 +90,8 @@ export function ticketRead(project: string, number: number): ReadTarget<RouteRes
 }
 
 /** One PR's patch, read when its Code tab opens and again only on Refresh. Local only. */
-export function pullDiffRead(project: string, number: number): ReadTarget<RouteResponse<"GET /api/pull/diff">> {
-  return oneShot(apiPath(project, `/api/pull/diff?number=${number}`));
+export function pullDiffRead(project: string, number: number, repo?: string): ReadTarget<RouteResponse<"GET /api/pull/diff">> {
+  return oneShot(apiPath(project, `/api/pull/diff?${pullQuery(number, repo)}`));
 }
 
 /** The floor's read of a project's full frontier (#67), at the floor's pace like `floorRead`. */

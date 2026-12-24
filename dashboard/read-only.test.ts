@@ -155,8 +155,12 @@ const ALLOWED: Record<string, string[]> = {
     "./issue-list-cache",
     "./learnings",
     "./records",
+    "./repositories",
     "./ticket-trails",
   ],
+  // A project's repositories (#925): the host's project file and the clone's
+  // marker, read with `node:fs` alone, and one backlog out of several.
+  "repositories.ts": ["node:fs", "node:os", "node:path", "./contracts"],
   // The one reading of a pull request check (#609), copied from the harness and never imported from it.
   "check-reading.ts": [],
   // The open-issue list cache: a clock and promises, no process, no module.
@@ -227,9 +231,11 @@ const ALLOWED: Record<string, string[]> = {
     "./push-adapter",
     "./projects",
     "./pull-detail-adapter",
+    "./pull-detail-group",
     "./ticket-detail-adapter",
     "./records-group",
     "./reconcile",
+    "./repositories",
     "./route-table",
     "./routes",
     "./settings-group",
@@ -282,6 +288,7 @@ const ALLOWED: Record<string, string[]> = {
     "./ticket-detail-adapter",
     "./records-adapter",
     "./reconcile",
+    "./repositories",
     "./server",
     "./usage",
     "./usagebar-adapter",
