@@ -163,7 +163,7 @@
   }
 
   /* The actions of a detail sheet are the page's main ones (#993). */
-  [data-slot="sheet-content"] [data-sheet-foot] [data-slot="button"][data-size] {
+  [data-slot="sheet-content"] [data-sheet-foot] :is(button, a)[data-size]:not([data-variant="link"]) {
     min-height: 2.75rem;
   }
 

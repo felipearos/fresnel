@@ -2525,7 +2525,7 @@ function usePanelAddress(): { tab: AddressTab | null; open: (tab: AddressTab) =>
         replace,
         resetScroll: false,
         // A detail sheet the ticket was opened from stays open under it (#993).
-        state: { ...keptSheetState(router.state.location.state), ...(overPage && { [OVER_PAGE]: true }) },
+        state: { ...keptSheetState(router.state.location.state, next !== null), ...(overPage && { [OVER_PAGE]: true }) },
       };
       // A built string is no typed route, as in `usePreloadHref`.
       void router.navigate(options as unknown as Parameters<typeof router.navigate>[0]);

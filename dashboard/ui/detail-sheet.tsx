@@ -113,6 +113,13 @@ export function DetailSheet<T>({ sheet, find, children, texts }: DetailSheetProp
   const second = sheet.view === null ? undefined : drawn?.views?.[sheet.view];
   const front: SheetView = second ?? drawn ?? { title: gone ? words.missing : words.loading, body: null };
 
+  /** After a swap or a refresh the record may have no such view: Back would have a step that changes nothing. */
+  const { back } = sheet;
+  const viewLess = sheet.isOpen && sheet.view !== null && drawn !== null && second === undefined;
+  useEffect(() => {
+    if (viewLess) back();
+  }, [viewLess, back]);
+
   const keyboard = useKeyboard(sheet.isOpen);
   /** What had focus when it opened, for a sheet no row opened. */
   const opener = useRef<Element | null>(null);
@@ -142,18 +149,18 @@ export function DetailSheet<T>({ sheet, find, children, texts }: DetailSheetProp
           if (target instanceof HTMLElement) target.focus({ preventScroll: true });
         }}
         onEscapeKeyDown={(event) => {
-          if (sheet.view === null) return;
+          if (second === undefined) return;
           event.preventDefault();
           sheet.back();
         }}
       >
         <div className="flex shrink-0 items-start gap-1 border-b p-1">
-          {sheet.view !== null && (
+          {second !== undefined && (
             <Button variant="ghost" className="size-11" aria-label={words.back} onClick={sheet.back}>
               <ChevronLeft aria-hidden />
             </Button>
           )}
-          <SheetTitle className={cn("min-w-0 flex-1 py-3 text-sm leading-5 [overflow-wrap:anywhere]", sheet.view === null && "pl-3")}>{front.title}</SheetTitle>
+          <SheetTitle className={cn("min-w-0 flex-1 py-3 text-sm leading-5 [overflow-wrap:anywhere]", second === undefined && "pl-3")}>{front.title}</SheetTitle>
           <SheetClose asChild>
             <Button variant="ghost" className="size-11" aria-label={words.close}>
               <X aria-hidden />
@@ -165,14 +172,14 @@ export function DetailSheet<T>({ sheet, find, children, texts }: DetailSheetProp
           {gone && drawn !== null && <p className="border-b bg-muted px-4 py-2 text-xs">{words.gone}</p>}
         </div>
         {/* By record: what was typed about one must not stay under the next. */}
-        <SheetViews key={record} first={drawn} second={second} name={sheet.view} gone={gone} />
+        <SheetViews key={record} mark={encodeURIComponent(rowMark(sheet.id, record ?? ""))} first={drawn} second={second} name={sheet.view} gone={gone} />
       </SheetContent>
     </Sheet>
   );
 }
 
 /** The two views. The first stays under the second, hidden, so Back finds it as it was: its place, its open folds, its text. */
-function SheetViews({ first, second, name, gone }: { first: SheetView | null; second: SheetView | undefined; name: string | null; gone: boolean }) {
+function SheetViews({ mark, first, second, name, gone }: { mark: string; first: SheetView | null; second: SheetView | undefined; name: string | null; gone: boolean }) {
   const body = useRef<HTMLDivElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const place = useRef(0);
@@ -199,6 +206,8 @@ function SheetViews({ first, second, name, gone }: { first: SheetView | null; se
     <>
       <div
         ref={body}
+        // The router puts back what was scrolled, by where it is in the page: without a name, the next record would get this one's place.
+        data-scroll-restoration-id={mark}
         hidden={covered}
         onScroll={(event) => {
           if (!covered) place.current = event.currentTarget.scrollTop;
@@ -211,7 +220,7 @@ function SheetViews({ first, second, name, gone }: { first: SheetView | null; se
         {first?.foot}
       </Foot>
       {second !== undefined && (
-        <div key={name} ref={over} tabIndex={-1} className={BODY}>
+        <div key={name} ref={over} tabIndex={-1} data-scroll-restoration-id={`${mark}/${encodeURIComponent(name ?? "")}`} className={BODY}>
           {second.body}
         </div>
       )}

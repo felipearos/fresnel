@@ -17,33 +17,32 @@ describe("shownGroups", () => {
         { heading: "Yesterday", items: ["c"] },
       ],
       total: 6,
-      hidden: 3,
       foldable: true,
     });
     expect(shownGroups(GROUPS, 2, false).groups.map((group) => group.heading)).toEqual(["Today"]);
   });
 
   it("shows all when asked, and stays foldable so the button can fold it again", () => {
-    expect(shownGroups(GROUPS, 3, true)).toEqual({ groups: GROUPS, total: 6, hidden: 0, foldable: true });
+    expect(shownGroups(GROUPS, 3, true)).toEqual({ groups: GROUPS, total: 6, foldable: true });
   });
 
   it("has no button when every item fits", () => {
     for (const first of [6, 7, undefined]) {
-      expect(shownGroups(GROUPS, first, false)).toEqual({ groups: GROUPS, total: 6, hidden: 0, foldable: false });
+      expect(shownGroups(GROUPS, first, false)).toEqual({ groups: GROUPS, total: 6, foldable: false });
     }
   });
 
   it("shows all for a first that is no count", () => {
     for (const first of [0, -2, 0.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-      expect(shownGroups(GROUPS, first, false)).toEqual({ groups: GROUPS, total: 6, hidden: 0, foldable: false });
+      expect(shownGroups(GROUPS, first, false)).toEqual({ groups: GROUPS, total: 6, foldable: false });
     }
-    expect(shownGroups(GROUPS, 2.9, false).hidden).toBe(4);
+    expect(shownGroups(GROUPS, 2.9, false).groups.flatMap(({ items }) => items)).toHaveLength(2);
   });
 
   it("leaves empty groups out and does not count them", () => {
     const groups = [{ heading: "None", items: [] }, { items: ["a", "b"] }, { heading: "None either", items: [] }];
-    expect(shownGroups(groups, 1, false)).toEqual({ groups: [{ items: ["a"] }], total: 2, hidden: 1, foldable: true });
-    expect(shownGroups([], 5, false)).toEqual({ groups: [], total: 0, hidden: 0, foldable: false });
+    expect(shownGroups(groups, 1, false)).toEqual({ groups: [{ items: ["a"] }], total: 2, foldable: true });
+    expect(shownGroups([], 5, false)).toEqual({ groups: [], total: 0, foldable: false });
   });
 });
 

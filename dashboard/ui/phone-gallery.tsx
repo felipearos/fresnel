@@ -79,23 +79,13 @@ function Example({ name, children }: { name: string; children: ReactNode }) {
   );
 }
 
-/** Each on its own, not a tap: what a tap does is the next example's. */
+/** The forms that are not a tap: what a tap does is the next example's. */
 function RowForms() {
   const tones = ["good", "warn", "bad", "info", "done", "quiet"] as const;
   return (
     <>
-      <Example name="record row · every part">
-        <RecordRow
-          title={LONG_TITLE}
-          status={{ tone: "info", label: "Running" }}
-          facts={["ada", "#4160", "a fact that is long enough to be cut at the end of its one line"]}
-          value="12m"
-          leading={<Bot className="size-5" aria-hidden />}
-          bar={{ value: 0.4, label: "Done" }}
-        />
-      </Example>
-      <Example name="record row · only a title">
-        <RecordRow title="Rebuild the search index" />
+      <Example name="record row · a title and a bar">
+        <RecordRow title="A row that opens nothing" bar={{ value: 0.7, label: "Used" }} />
       </Example>
       <Example name="record row · indented">
         <RecordRow title="The parent" facts={["2 children"]} />
@@ -167,6 +157,21 @@ function RunsExample() {
 
   return (
     <>
+      <Example name="record row · every part, opening on its log">
+        <RecordRow
+          title="Sweep of every leftover checkout on both hosts, whose row opens straight on its log"
+          status={{ tone: "info", label: "Running" }}
+          facts={["ada", "#4160", "a fact that is long enough to be cut at the end of its one line"]}
+          value="12m"
+          leading={<Bot className="size-5" aria-hidden />}
+          bar={{ value: 0.4, label: "Done" }}
+          {...sheet.row("index")}
+          onOpen={() => {
+            sheet.open("index");
+            sheet.show("log");
+          }}
+        />
+      </Example>
       <Example name="record list · groups, Show all, and the sheet of each row">
         <RecordList
           groups={groups}

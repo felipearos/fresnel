@@ -89,7 +89,10 @@ export interface RecordRowProps {
   indent?: number;
   /** How far along the record is, 0 to 1. */
   bar?: { value: number; label: string };
-  /** With it the whole row is a button. */
+  /**
+   * With it the whole row is a button that opens a dialog, the detail sheet.
+   * A row whose text may be cut needs one: nothing else shows the rest.
+   */
   onOpen?: () => void;
   /** Names the row, so the sheet it opened can give the focus back to it. */
   record?: string;

@@ -15,8 +15,6 @@ export interface ShownGroups<T> {
   groups: RecordGroup<T>[];
   /** Every item of every group, shown or not. */
   total: number;
-  /** How many items are not drawn now. */
-  hidden: number;
   /** Whether `first` cuts this list at all: the button stays while all is shown, to fold it again. */
   foldable: boolean;
 }
@@ -50,7 +48,7 @@ export function shownGroups<T>(groups: readonly RecordGroup<T>[], first: number 
     left -= items.length;
     if (items.length > 0) shown.push({ ...group, items });
   }
-  return { groups: shown, total, hidden: foldable && !all ? total - limit : 0, foldable };
+  return { groups: shown, total, foldable };
 }
 
 /** The facts that draw something. React draws nothing for these empties, but the dot beside one would stay. */

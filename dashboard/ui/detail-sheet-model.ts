@@ -8,6 +8,8 @@
  */
 
 const SHEET_STATE = "detailSheet";
+/** Beside it in the entry of a ticket that lies over the sheet. */
+const COVERED = "detailSheetCovered";
 
 /** What a history entry says is open. */
 export interface SheetEntry {
@@ -16,8 +18,12 @@ export interface SheetEntry {
   record: string;
   /** The second view over the first; null while the first shows. */
   view: string | null;
-  /** How many entries back the page without the sheet is. */
-  depth: number;
+  /**
+   * Which opening of the sheet this is, the same through its swaps and views.
+   * Back can jump over several entries, onto an earlier opening of the same
+   * sheet: that is another record, not a swap.
+   */
+  opening: number;
 }
 
 export interface SheetStep {
@@ -32,32 +38,36 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 export function sheetEntry(state: unknown): SheetEntry | null {
   const found = isRecord(state) ? state[SHEET_STATE] : null;
   if (!isRecord(found)) return null;
-  const { sheet, record, view, depth } = found;
+  const { sheet, record, view, opening } = found;
   if (typeof sheet !== "string" || typeof record !== "string") return null;
   if (view !== null && typeof view !== "string") return null;
-  // Always the view's own: with another one, Close would leave the page.
-  const wanted = view === null ? 1 : 2;
-  return depth === wanted ? { sheet, record, view, depth: wanted } : null;
+  return typeof opening === "number" ? { sheet, record, view, opening } : null;
 }
 
 /** The part of a history state that holds `entry`. */
 export const sheetState = (entry: SheetEntry): Record<string, unknown> => ({ [SHEET_STATE]: entry });
 
-/** The sheet's part of `state`, for what opens over the sheet and must leave it open under itself. */
-export function keptSheetState(state: unknown): Record<string, unknown> {
+/** The sheet's part of `state`, for an entry that must leave it open; `covered` when a ticket lies over it there. */
+export function keptSheetState(state: unknown, covered: boolean): Record<string, unknown> {
   const entry = sheetEntry(state);
-  return entry === null ? {} : sheetState(entry);
+  return entry === null ? {} : { ...sheetState(entry), ...(covered && { [COVERED]: true }) };
 }
 
+/** Whether a ticket lies over the entry's sheet. */
+export const sheetCovered = (state: unknown): boolean => isRecord(state) && state[COVERED] === true;
+
+/** How many entries back the page without the sheet is. */
+export const stepsOut = (entry: SheetEntry): number => (entry.view === null ? 1 : 2);
+
 /** Opens `record`, or puts it in the place of the one the sheet already shows. */
-export function openStep(now: SheetEntry | null, sheet: string, record: string): SheetStep {
+export function openStep(now: SheetEntry | null, sheet: string, record: string, opening: number): SheetStep {
   if (now?.sheet === sheet) return { entry: { ...now, record }, replace: true };
-  return { entry: { sheet, record, view: null, depth: 1 }, replace: false };
+  return { entry: { sheet, record, view: null, opening }, replace: false };
 }
 
 /** Shows a second view. From another second view it takes its place: there are never three. */
 export function viewStep(now: SheetEntry, view: string): SheetStep {
-  return { entry: { ...now, view, depth: 2 }, replace: now.view !== null };
+  return { entry: { ...now, view }, replace: now.view !== null };
 }
 
 /** The mark a row carries so the sheet it opened can give the focus back to it. */

@@ -4261,13 +4261,14 @@ keeps the chosen tab in view.
 ### Phone pieces
 
 The phone form of a table or a list (#993, for the pages of #988). The gallery
-at `/states` draws each of its forms (`ui/phone-gallery.tsx`), and the phone
+at `/states` draws their forms (`ui/phone-gallery.tsx`), and the phone
 suite measures and drives them there.
 
 - `RecordRow` (`ui/record-row.tsx`): a title of up to two lines, one line of
   facts, and optionally a status (an icon and its word), a value at the right, a
   face at the left, an indent and a thin bar. With `onOpen` the whole row is one
-  button, at least 44 px high.
+  button, at least 44 px high. A row whose text may be cut must have it: there
+  is no `CutText` in a row, the sheet shows the whole.
 - `RecordList` (same file): rows under small group headings, the `first` few and
   a "Show all N" button.
 - `DetailSheet` (`ui/detail-sheet.tsx`) with `useDetailSheet(id)`
@@ -4290,9 +4291,13 @@ const sheet = useDetailSheet("runs"); // one id per sheet of the page
 gone: the sheet stays open on how it was last seen, says so, and its foot stops
 working. `undefined` means the data has not been read yet. `sheet.open(id)` on
 an open sheet swaps the record; `form: true` gives a view the full height. The
-words of the list and of the sheet are set with `texts`.
+words of the list and of the sheet are set with `texts`. The sheet is for a
+phone: where a page has room for the ticket panel, a ticket opened from it goes
+to the panel, behind it.
 
 What is open is in the history entry (`ui/detail-sheet-model.ts`), not in the
 address: Back closes the second view, then the sheet, and a ticket opened from
 the sheet lies over it. What else rewrites the entry while a sheet may be open
 must carry `keptSheetState`, or the sheet closes.
+
+`SHEETS` in the phone suite has a row for each form of the sheet.

@@ -771,7 +771,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         inSheet: (name: string) => sheet.getByRole("button", { name, exact: true }),
         focused: (locator: Locator): Promise<boolean> => locator.evaluate((element) => element === document.activeElement),
         scrolled: (): Promise<number> => body.evaluate((element) => element.scrollTop),
-        scrollSheet: (to: number): Promise<void> => body.evaluate((element, top) => void (element.scrollTop = top), to),
+        scrollSheet: (to: number): Promise<void> => body.evaluate(
+            (element, top) =>
+              new Promise<void>((done) => {
+                // The event comes a frame later, and a finger is never faster than it.
+                element.addEventListener("scroll", () => done(), { once: true });
+                element.scrollTop = top;
+              }),
+            to,
+          ),
         openRow: async (name: string | RegExp): Promise<void> => {
           await row(name).tap();
           await sheet.waitFor();
@@ -921,6 +929,45 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await page.goBack();
       await sheet.waitFor({ state: "detached" });
       expect(new URL(page.url()).pathname).toBe(STATES);
+    }));
+
+    it.concurrent("opens straight on a second view, and leaves it in one Close", inGallery(async ({ expect, page, sheet, inSheet, row, openRow }) => {
+      const before = await page.evaluate(() => history.length);
+      await openRow(/^Sweep of every/);
+      await inSheet("Back").waitFor();
+      expect(await page.evaluate(() => history.length)).toBe(before + 2);
+      await inSheet("Close").tap();
+      await sheet.waitFor({ state: "detached" });
+      expect(new URL(page.url()).pathname).toBe(STATES);
+      expect(await row(/^Sweep of every/).count()).toBe(1);
+    }));
+
+    it.concurrent("opens and stays usable where the address names a ticket and the panel has room for it", inGallery(async ({ expect, page, sheet, openRow }) => {
+      await page.setViewportSize({ width: 1600, height: 900 });
+      await page.goto(`${demo!.origin}${STATES}?ticket=4160`, { timeout: RENDER_TIMEOUT_MS });
+      expect(await rendered(page)).toBe(true);
+      await openRow(LONG);
+      await page.reload();
+      await sheet.getByRole("heading", { name: LONG }).waitFor();
+      expect(await sheet.count()).toBe(1);
+    }));
+
+    it.concurrent("gives a swapped record its own place, not the one of the record before", inGallery(async ({ expect, page, sheet, inSheet, scrolled, scrollSheet, openRow }) => {
+      await openRow("Rebuild the search index");
+      await scrollSheet(200);
+      await inSheet("Read the log").evaluate((button) => (button as HTMLElement).click());
+      await inSheet("Back").tap();
+      await inSheet("Next").waitFor();
+      expect(await scrolled()).toBe(200);
+      await inSheet("Next").tap();
+      await sheet.getByRole("heading", { name: "Export the month's invoices" }).waitFor();
+      await inSheet("Read the log").evaluate((button) => (button as HTMLElement).click());
+      await sheet.getByRole("heading", { name: /^Log of Export/ }).waitFor();
+      await page.goBack();
+      await inSheet("Next").waitFor();
+      // After the router has put back what it remembers, which is a frame or two later.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await scrolled()).toBe(0);
     }));
 
     it.concurrent("stays under the notch when it stands on the demo's bar", inGallery(async ({ expect, page, sheet, openRow }) => {
@@ -1282,6 +1329,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "automation editor, an existing prompt", path: AUTOMATIONS, open: [press(/^Nightly flake hunt/), press(/^More options/)], save: /^Save$/ },
       { sheet: "automation editor, an existing loop action", path: AUTOMATIONS, open: [press(/^Pause two coders/), press(/^More options/)], save: /^Save$/ },
       { sheet: "gallery record", path: ofProject("/states"), open: [press(/^Keep the streaming region/)], save: null },
+      { sheet: "gallery second view", path: ofProject("/states"), open: [press(/^Keep the streaming region/), press("Read the log")], save: null },
+      { sheet: "gallery without a foot", path: ofProject("/states"), open: [press(/^Nightly backup/)], save: null },
       { sheet: "gallery form", path: ofProject("/states"), open: [press(/^Nightly review/)], save: /^Save$/ },
     ];
 

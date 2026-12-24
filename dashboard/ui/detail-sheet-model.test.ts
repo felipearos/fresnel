@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { keptSheetState, keyboardOver, openStep, rowMark, sheetEntry, sheetState, viewStep, type SheetEntry } from "./detail-sheet-model";
+import { keptSheetState, keyboardOver, openStep, rowMark, sheetCovered, sheetEntry, sheetState, stepsOut, viewStep, type SheetEntry } from "./detail-sheet-model";
 
-const first: SheetEntry = { sheet: "runs", record: "a", view: null, depth: 1 };
-const second: SheetEntry = { ...first, view: "log", depth: 2 };
+const first: SheetEntry = { sheet: "runs", record: "a", view: null, opening: 7 };
+const second: SheetEntry = { ...first, view: "log" };
 
 describe("the sheet a history entry holds", () => {
   it("reads back what was written", () => {
@@ -12,36 +12,43 @@ describe("the sheet a history entry holds", () => {
   });
 
   it("is none for any other state", () => {
-    for (const state of [undefined, null, "a", {}, { detailSheet: null }, { detailSheet: "a" }, { detailSheet: { ...first, record: 5 } }]) {
+    for (const state of [undefined, null, "a", {}, { detailSheet: null }, { detailSheet: "a" }, { detailSheet: { ...first, record: 5 } }, { detailSheet: { ...first, opening: undefined } }]) {
       expect(sheetEntry(state)).toBeNull();
     }
   });
 
-  it("is none when the depth is not the view's: Close would leave the page", () => {
-    expect(sheetEntry({ detailSheet: { ...first, depth: 7 } })).toBeNull();
-    expect(sheetEntry({ detailSheet: { ...second, depth: 1 } })).toBeNull();
+  it("is all that is kept for what opens over it", () => {
+    expect(keptSheetState({ ...sheetState(first), key: "x", panelOverPage: true }, false)).toEqual(sheetState(first));
+    expect(keptSheetState({ key: "x" }, true)).toEqual({});
   });
 
-  it("is all that is kept for what opens over it", () => {
-    expect(keptSheetState({ ...sheetState(first), key: "x", panelOverPage: true })).toEqual(sheetState(first));
-    expect(keptSheetState({ key: "x" })).toEqual({});
+  it("is marked while a ticket lies over it, and no longer once the ticket is gone", () => {
+    const under = keptSheetState(sheetState(second), true);
+    expect(sheetEntry(under)).toEqual(second);
+    expect(sheetCovered(under)).toBe(true);
+    expect(sheetCovered(keptSheetState(under, false))).toBe(false);
   });
 });
 
 describe("the steps", () => {
   it("add one entry to open, and one for the second view", () => {
-    expect(openStep(null, "runs", "a")).toEqual({ entry: first, replace: false });
+    expect(openStep(null, "runs", "a", 7)).toEqual({ entry: first, replace: false });
     expect(viewStep(first, "log")).toEqual({ entry: second, replace: false });
   });
 
   it("add none to swap the record or the second view", () => {
-    expect(openStep(first, "runs", "b")).toEqual({ entry: { ...first, record: "b" }, replace: true });
-    expect(openStep(second, "runs", "b")).toEqual({ entry: { ...second, record: "b" }, replace: true });
+    expect(openStep(first, "runs", "b", 8)).toEqual({ entry: { ...first, record: "b" }, replace: true });
+    expect(openStep(second, "runs", "b", 8)).toEqual({ entry: { ...second, record: "b" }, replace: true });
     expect(viewStep(second, "diff")).toEqual({ entry: { ...second, view: "diff" }, replace: true });
   });
 
+  it("are as many to leave as were taken", () => {
+    expect(stepsOut(first)).toBe(1);
+    expect(stepsOut(second)).toBe(2);
+  });
+
   it("open another sheet of the page as a new one", () => {
-    expect(openStep(first, "cases", "a")).toEqual({ entry: { ...first, sheet: "cases" }, replace: false });
+    expect(openStep(first, "cases", "a", 8)).toEqual({ entry: { ...first, sheet: "cases", opening: 8 }, replace: false });
   });
 });
 
