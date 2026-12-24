@@ -1103,7 +1103,7 @@ function Overview({
         </>
       );
     case "notifications":
-      return <NotificationsOverview repoUrls={repoUrls} navigate={navigate} />;
+      return <NotificationsOverview project={project} repoUrls={repoUrls} navigate={navigate} />;
     case "usage":
       return <UsagePage repoUrls={repoUrls} navigate={navigate} />;
     case "backlog":
