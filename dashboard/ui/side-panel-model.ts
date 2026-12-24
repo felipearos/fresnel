@@ -41,7 +41,8 @@ export type PanelTab =
   | { kind: "tickets" }
   | { kind: "pulls" }
   | { kind: "ticket"; number: number }
-  | { kind: "pull"; number: number };
+  /** `repo` is the key of its repository, absent for the project's home one (`repositories.ts`). */
+  | { kind: "pull"; number: number; repo?: string };
 
 export interface PanelState {
   open: boolean;
@@ -52,8 +53,10 @@ export interface PanelState {
 
 export const INITIAL_PANEL: PanelState = { open: false, tabs: [{ kind: "tickets" }, { kind: "pulls" }], active: 0 };
 
-const sameTab = (a: PanelTab, b: PanelTab): boolean =>
-  a.kind === b.kind && ("number" in a ? a.number : null) === ("number" in b ? b.number : null);
+/** What tells a tab from another: pull request 12 of two repositories are two tabs. */
+export const tabKey = (tab: PanelTab): string => `${tab.kind}:${"number" in tab ? tab.number : ""}${tab.kind === "pull" && tab.repo !== undefined ? `:${tab.repo}` : ""}`;
+
+const sameTab = (a: PanelTab, b: PanelTab): boolean => tabKey(a) === tabKey(b);
 
 /** Show `tab`: focus it when it is already open, otherwise add it after the last tab. Opens the panel. */
 export function openTab(state: PanelState, tab: PanelTab): PanelState {
@@ -101,6 +104,7 @@ function isTab(value: unknown): value is PanelTab {
   if (value === null || typeof value !== "object") return false;
   const tab = value as Record<string, unknown>;
   if (tab.kind === "tickets" || tab.kind === "pulls") return true;
+  if (tab.kind === "pull" && tab.repo !== undefined && typeof tab.repo !== "string") return false;
   return (tab.kind === "ticket" || tab.kind === "pull") && Number.isInteger(tab.number);
 }
 
@@ -136,7 +140,11 @@ export interface TicketRow {
   pull: PullStatusView | null;
   /** Who acts next on it (`whoActs`); null when nothing needs saying. */
   act: NextActor | null;
+  /** The key of the repository that builds it, in a project of several; absent when no label says. */
+  repo?: string;
 }
+
+const repoOf = (ticket: { repo?: string }): { repo?: string } => (ticket.repo === undefined ? {} : { repo: ticket.repo });
 
 function groupOf(state: TreeState, stuck: boolean, act: NextActor | null): TicketGroup {
   if (act?.who === "you") return "needs-you";
@@ -204,27 +212,28 @@ export function ticketRows(
           blockers: blockers.get(node.number) ?? node.otherBlockers,
           spec: spec !== null && spec.number !== node.number ? spec : null,
           pull: pullOf.get(node.number) ?? null,
+          ...repoOf(node),
         });
       }
       node.children.forEach(walk);
     };
     group.roots.forEach(walk);
   }
-  for (const { number, title, loop, claim } of view.inFlight) {
+  for (const { number, title, loop, claim, repo } of view.inFlight) {
     if (seen.has(number)) continue;
     seen.add(number);
     const { stuck = null, human = null } = actors.get(number) ?? {};
     rows.push({
       number, title, ...placed(number, "in-flight", stuck), state: "in-flight", loop, detail: claim, human, stuck, blockers: [], spec: null,
-      pull: pullOf.get(number) ?? null,
+      pull: pullOf.get(number) ?? null, ...repoOf({ repo }),
     });
   }
-  for (const { number, title, stuck, human } of yours(actors)) {
+  for (const { number, title, stuck, human, repo } of yours(actors)) {
     if (seen.has(number)) continue;
     const state = blockers.has(number) ? "blocked" : "open";
     rows.push({
       number, title, ...placed(number, state, stuck), state, loop: null, detail: null, human, stuck, blockers: blockers.get(number) ?? [], spec: null,
-      pull: pullOf.get(number) ?? null,
+      pull: pullOf.get(number) ?? null, ...repoOf({ repo }),
     });
   }
   return TICKET_GROUPS.flatMap((group) => rows.filter((row) => row.group === group));
@@ -256,10 +265,10 @@ export function doneTicketTitle(view: FrontierView, number: number): string | nu
  * project has (`linked` false: the numbers a PR closes there are GitHub
  * issues, not its tickets). Null when no loop is on it now.
  */
-export function loopOfPull(pull: Pick<PullRowView, "number" | "head" | "closes">, tickets: readonly TicketRow[], linked: boolean): string | null {
+export function loopOfPull(pull: Pick<PullRowView, "number" | "head" | "closes" | "repo">, tickets: readonly TicketRow[], linked: boolean): string | null {
   const flying = tickets.filter((ticket) => ticket.loop !== null);
   const ticket =
-    (linked ? flying.find((row) => row.pull?.pr === pull.number || pull.closes.includes(row.number)) : undefined) ??
+    (linked ? flying.find((row) => (row.pull?.pr === pull.number && row.pull.repo === pull.repo) || pull.closes.includes(row.number)) : undefined) ??
     // The slug is optional, as it is to the harness.
     flying.find((row) => `${pull.head}-`.startsWith(`${row.loop}/${row.number}-`));
   return ticket?.loop ?? null;

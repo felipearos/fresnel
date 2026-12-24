@@ -626,3 +626,21 @@ describe("a case's cost", () => {
     expect(parts.mainTone).toBe("neutral");
   });
 });
+
+describe("another repository of the project (#925)", () => {
+  const unscanned = view({ main: { state: "unknown", since: null, build: null } });
+  const data = (web: CiHealthRead): Dashboard => ({ ...dashboard([loop("doc", "ci-doctor")], read()), ciHealthOf: [{ repo: "web", read: web }] });
+
+  it("draws its own store, with no claim about who its doctors are", () => {
+    const panel = ciHealthPanel(data(read({ view: view({ main: { state: "red", since: null, build: 3 } }) })), "web");
+    expect(panel?.health?.main.state).toBe("red");
+    expect(panel?.doctors).toEqual([]);
+    expect(ciHealthPanel(data(read()))?.doctors).toHaveLength(1);
+  });
+
+  it("is absent while no doctor has read it, and unknown when its store cannot be read", () => {
+    expect(ciHealthPanel(data(read({ view: unscanned })), "web")).toBeNull();
+    expect(ciHealthPanel(data(read()), "docs")).toBeNull();
+    expect(ciHealthPanel(data(read({ view: null, problem: "gone" })), "web")).toMatchObject({ health: null, problem: "gone" });
+  });
+});

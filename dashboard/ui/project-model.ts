@@ -44,6 +44,9 @@ export function shellPage(pathname: string, intakeSurface: boolean): ShellPage {
 
 export const pagePath = (project: string, rest: string): string => `/p/${encodeURIComponent(project)}${rest}`;
 
+/** What a project is called: the name its project file gives it (#925), else its id, which addresses keep either way. */
+export const projectName = (projects: readonly ProjectView[] | null, id: string): string => projects?.find((project) => project.id === id)?.name ?? id;
+
 /** `/api/x` as the project's `/api/p/:project/x`. */
 export function apiPath(project: string, path: string): string {
   if (!path.startsWith("/api/")) return path;
@@ -209,7 +212,7 @@ export function switcherView(
     const read = healthOf(project.id);
     return {
       id: project.id,
-      label: project.id,
+      label: projectName(projects, project.id),
       detail: project.path,
       active: project.id === selected,
       href: pagePath(project.id, target),
@@ -217,7 +220,7 @@ export function switcherView(
     };
   });
   return {
-    current: { id: selected, label: selected, detail: found?.path ?? null },
+    current: { id: selected, label: projectName(projects, selected), detail: found?.path ?? null },
     items,
     elsewhere: items.reduce((sum, item) => sum + (item.health?.needsYou ?? 0), 0),
     add: { label: "Add project", disabled: false },

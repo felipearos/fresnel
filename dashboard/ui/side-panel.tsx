@@ -47,6 +47,8 @@ import { issueRef, trackerKind } from "./issue-link";
 import { Loading } from "./loading";
 import type { AddressTab } from "./panel-address";
 import type { Read } from "./query-reads";
+import { pullRepo, pullTab, repositories, ticketRepo } from "./repositories";
+import { RepoChip } from "./label";
 import {
   closeTab,
   doneTicketTitle,
@@ -58,6 +60,7 @@ import {
   PULL_GROUP_WORD,
   restorePanel,
   shortAge,
+  tabKey,
   tabKeyTarget,
   TICKET_GROUP_WORD,
   TICKET_GROUPS,
@@ -271,7 +274,8 @@ export function SidePanel({
 
   const base = useId();
   const panelId = `${base}-panel`;
-  const tabId = (each: PanelTab) => `${base}-${each.kind}${"number" in each ? `-${each.number}` : ""}`;
+  // A repository's key holds no character an id cannot.
+  const tabId = (each: PanelTab) => `${base}-${tabKey(each).replaceAll(":", "-")}`;
   const tablist = useRef<HTMLDivElement>(null);
   const launcherFirst = useRef<HTMLButtonElement>(null);
   /** Whether the tab just closed held focus, which the browser drops with it. */
@@ -302,7 +306,7 @@ export function SidePanel({
         <div ref={tablist} role="tablist" aria-label="Open tabs" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
           {state.tabs.map((each, index) => (
             <PanelTabButton
-              key={`${each.kind}:${"number" in each ? each.number : ""}`}
+              key={tabKey(each)}
               id={tabId(each)}
               panelId={panelId}
               tab={each}
@@ -388,14 +392,15 @@ function Detail({
   const pulls = data?.pulls ?? null;
   // Each reads its PR or ticket on its own: a failed or slow project read costs it only what the lists know.
   if (tab.kind === "pull") {
-    const row = pulls?.find((pull) => pull.number === tab.number) ?? null;
+    const row = pulls?.find((pull) => pull.number === tab.number && pull.repo === tab.repo) ?? null;
     return (
       <PullDetailPanel
-        key={`pull:${tab.number}`}
+        key={tabKey(tab)}
         project={project}
         number={tab.number}
+        repo={tab.repo}
         row={row}
-        status={linked ? (data?.prs?.find((pull) => pull.pr === tab.number) ?? null) : null}
+        status={linked ? (data?.prs?.find((pull) => pull.pr === tab.number && pull.repo === tab.repo) ?? null) : null}
         loop={row !== null && tickets !== null ? loopOfPull(row, tickets, linked) : null}
         repoUrl={repoUrl}
         linked={linked}
@@ -556,9 +561,9 @@ function PanelTabButton({
     icon = <GitPullRequestArrow className="size-3" aria-hidden />;
     title = "Pull requests";
   } else if (tab.kind === "pull") {
-    const pull = pulls?.find((row) => row.number === tab.number);
+    const pull = pulls?.find((row) => row.number === tab.number && row.repo === tab.repo);
     icon = pull ? <PullIcon pull={pull} className="size-3" /> : <GitPullRequestArrow className="size-3" aria-hidden />;
-    title = `#${tab.number}`;
+    title = tab.repo === undefined ? `#${tab.number}` : `${tab.repo}#${tab.number}`;
   } else {
     const row = tickets?.find((each) => each.number === tab.number);
     const look = row ? GROUP_ICON[row.group] : GROUP_ICON.waiting;
@@ -849,7 +854,7 @@ export function Diffstat({ pull }: { pull: Pick<PullRowView, "additions" | "dele
 function TicketList({ rows, problem, open }: { rows: TicketRow[] | null; problem: string | null; open: (tab: PanelTab) => void }) {
   const [query, setQuery] = useState("");
   if (rows === null) return <Quiet>{problem ?? "The tracker could not be read."}</Quiet>;
-  const shown = rows.filter((row) => matches(query, issueRef(row.number), row.number, row.title, row.loop));
+  const shown = rows.filter((row) => matches(query, issueRef(row.number), row.number, row.title, row.loop, ticketRepo(row.repo)));
   return (
     <>
       <div className="flex shrink-0 items-center gap-1.5 p-3 pb-1">
@@ -873,6 +878,7 @@ function TicketList({ rows, problem, open }: { rows: TicketRow[] | null; problem
                     <>
                       <span className="shrink-0 font-mono text-xs text-muted-foreground">{issueRef(row.number)}</span>
                       <span className="truncate text-sm">{row.title}</span>
+                      <RepoChip repo={ticketRepo(row.repo)} />
                     </>
                   }
                   line2={
@@ -950,7 +956,11 @@ function PullList({
   const [query, setQuery] = useState("");
   const now = useNow();
   if (pulls === null) return <Quiet>The pull requests could not be read{problem ? `: ${problem}` : "."}</Quiet>;
-  const shown = pulls.filter((pull) => matches(query, pull.number, pull.title, pull.head, pull.author));
+  // The read is capped per repository, so one repository's full page is not the others'.
+  const perRepo = new Map<string | undefined, number>();
+  for (const pull of pulls) perRepo.set(pull.repo, (perRepo.get(pull.repo) ?? 0) + 1);
+  const capped = Math.max(0, ...perRepo.values()) >= OPEN_PULLS_LIMIT;
+  const shown = pulls.filter((pull) => matches(query, pull.number, pull.title, pull.head, pull.author, pullRepo(pull.repo)));
   const titleOf = (issue: number) => tickets?.find((row) => row.number === issue)?.title;
   return (
     <>
@@ -959,8 +969,10 @@ function PullList({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {shown.length === 0 && <Quiet>{pulls.length === 0 ? "No open pull requests." : "No pull request matches."}</Quiet>}
-        {pulls.length >= OPEN_PULLS_LIMIT && (
-          <p className="px-1 pt-2 text-[11px] text-muted-foreground">The newest {OPEN_PULLS_LIMIT} open pull requests; older ones are not listed.</p>
+        {/* One repository's list can fail while the others' read: say whose is missing. */}
+        {problem !== null && repositories().length > 1 && <p className="px-1 pt-2 text-[11px] break-words text-status-warn">Not every repository's pull requests could be read: {problem}</p>}
+        {capped && (
+          <p className="px-1 pt-2 text-[11px] text-muted-foreground">The newest {OPEN_PULLS_LIMIT} open pull requests{perRepo.size > 1 ? " of each repository" : ""}; older ones are not listed.</p>
         )}
         {pullGroups(shown).map(({ group, rows }) => (
           <section key={group}>
@@ -977,11 +989,12 @@ function PullList({
               const review = pull.review ? REVIEW_LOOK[pull.review] : null;
               return (
                 <Row
-                  key={pull.number}
-                  onClick={() => open({ kind: "pull", number: pull.number })}
+                  key={`${pull.repo ?? ""}#${pull.number}`}
+                  onClick={() => open(pullTab(pull.number, pull.repo))}
                   glyph={<PullIcon pull={pull} className="size-3.5" />}
                   line1={
                     <>
+                      <RepoChip repo={pullRepo(pull.repo)} />
                       <span className="shrink-0 font-mono text-xs text-muted-foreground">#{pull.number}</span>
                       <span className="truncate text-sm">{pull.title}</span>
                       <check.icon className={cn("size-3 shrink-0", check.tone)} aria-label={check.word} />

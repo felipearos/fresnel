@@ -134,7 +134,7 @@ import {
   useTimeFormat,
   useUsage,
 } from "./use-reads";
-import { landingProject, pagePath, parseLocation } from "./project-model";
+import { landingProject, pagePath, parseLocation, projectName } from "./project-model";
 import { AddProjectButton, ProjectRail } from "./project-rail";
 import { HealthPills, ProjectCrumb } from "./project-header";
 import { loopHealth } from "./project-header-model";
@@ -156,12 +156,13 @@ import { AgentsAdminLoading } from "./split-loading";
 import { setupStamp, type AddTab, type SetupStamp } from "./onboarding-model";
 import { retryLine } from "./retry-model";
 import { setTrackerLinks } from "./issue-link";
+import { setRepositories } from "./repositories";
 import { useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Kbd, PanelSheet, ProjectSidePanel, usePanelState, type TrackerState } from "./side-panel";
 import { PanelLink, PanelOpenerContext } from "./panel-link";
 import { typingOrBusy } from "./key-guard";
-import { openTab, PAGE_MIN_SIZE, pageHasPanel, PANEL_SIZE, type PanelState } from "./side-panel-model";
+import { openTab, PAGE_MIN_SIZE, pageHasPanel, PANEL_SIZE, tabKey, type PanelState } from "./side-panel-model";
 import { addressTab, showsTab, withAddressTab, type AddressTab } from "./panel-address";
 import {
   type Tone,
@@ -2174,7 +2175,7 @@ function AppSidebar({
                 <SidebarMenuButton asChild size="lg">
                   <NavLink to="/" href={pagePath(project, "/")} navigate={navigate}>
                     <div className="grid min-w-0 flex-1 text-left leading-tight">
-                      <span className="truncate font-semibold">{project}</span>
+                      <span className="truncate font-semibold">{projectName(projects, project)}</span>
                       <span className="truncate font-mono text-xs text-muted-foreground">{path ?? "Ralph · project"}</span>
                     </div>
                   </NavLink>
@@ -2481,7 +2482,7 @@ function usePanelAddress(): { tab: AddressTab | null; open: (tab: AddressTab) =>
   const router = useRouter();
   const search = useRouterState({ select: committedSearch });
   const named = addressTab(search);
-  const key = named === null ? null : `${named.kind}:${named.number}`;
+  const key = named === null ? null : tabKey(named);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- by its content: every navigation parses a new object.
   const tab = useMemo(() => named, [key]);
   /** The tab being closed: Back lands a moment later, and a second press before then would leave the page. */
@@ -2578,7 +2579,10 @@ function ProjectApp({
   // Every view below names tickets the way this project's tracker does.
   // A failed poll keeps its last answer, which still names this project's tracker.
   const tracker: TrackerState = feed.state !== "loading" && feed.data != null ? "known" : feed.state === "error" ? "failed" : "loading";
-  if (feed.state !== "loading" && feed.data != null) setTrackerLinks(feed.data.tracker);
+  if (feed.state !== "loading" && feed.data != null) {
+    setTrackerLinks(feed.data.tracker);
+    setRepositories(feed.data.frontier?.repos);
+  }
   const { read: setup, refresh: refreshSetup } = useProjectSetup(project);
   const stamp = setupStamp(dataOf(setup));
   // Every other project, read locally for the switcher. The server reads each
@@ -2708,7 +2712,7 @@ function ProjectApp({
               {screen.page === "factory" ? (
                 <h1 className="truncate text-sm font-medium">{screenTitle(screen)}</h1>
               ) : settingsMode ? (
-                <SettingsCrumb screen={screen} project={project} />
+                <SettingsCrumb screen={screen} project={projectName(projects, project)} />
               ) : (
                 <>
                   <ProjectCrumb project={project} title={screenTitle(screen)} rail={rail} go={go} />

@@ -38,7 +38,7 @@ import { outputGroup, type OutputGroupDeps } from "./output-group";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import { projectSleepGroup } from "./project-sleep-group";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
-import { pullDetailGroup } from "./pull-detail-group";
+import { pullDetailGroup, type PullsOf } from "./pull-detail-group";
 import { projectsGroup, type ProjectsGroupDeps } from "./projects-group";
 import { recordsGroup, type RecordsGroupDeps } from "./records-group";
 import { remoteOnlyGroup } from "./remote-only-group";
@@ -52,6 +52,7 @@ import type { RouteWorld } from "./route-table";
 /** What the groups that hold handlers need, keyed by the group's name. */
 export interface LocalWorldDeps {
   pullDetail?: PullDetailAdapter;
+  pullsOf?: PullsOf;
   chat?: ChatGroupDeps;
   control?: ControlGroupDeps;
   ticketDetail?: TicketDetailAdapter;
@@ -113,7 +114,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...pushGroup(deps.push),
     ...harnessVersionGroup(deps.harnessVersion),
     ...automationsGroup(deps.automations),
-    ...pullDetailGroup(deps.pullDetail),
+    ...pullDetailGroup(deps.pullDetail, deps.pullsOf),
     ...agentsRosterGroup(deps.agentsRoster, deps.projectRemoval),
     ...remoteOnlyGroup,
   };

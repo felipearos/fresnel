@@ -373,6 +373,8 @@ export interface TicketActor {
   reason: StuckReason | undefined;
   human: HumanReason | null;
   detail: string | null;
+  /** The key of the repository that builds it, in a project of several (#925). */
+  repo?: string;
   actor: NextActor | null;
 }
 
@@ -388,9 +390,9 @@ export function ticketActors(
   loops: readonly ActorLoop[],
   nowMs: number,
 ): Map<number, TicketActor> {
-  const tickets = new Map<number, ActorTicket & { number: number; title: string }>();
+  const tickets = new Map<number, ActorTicket & Pick<TicketActor, "number" | "title" | "repo">>();
   const closed = new Set<number>();
-  const ticket = (number: number, title: string | null) => {
+  const ticket = ({ number, title, repo }: { number: number; title: string | null; repo?: string }) => {
     const found = tickets.get(number) ?? {
       number,
       title: title ?? "",
@@ -402,13 +404,14 @@ export function ticketActors(
       behind: false,
       pull: undefined,
     };
+    if (repo !== undefined) found.repo ??= repo;
     tickets.set(number, found);
     return found;
   };
   const visit = (node: FrontierView["tree"][number]["roots"][number]): void => {
     if (node.state === "done") closed.add(node.number);
     else {
-      const found = ticket(node.number, node.title);
+      const found = ticket(node);
       found.stuck ??= node.stuck;
       found.human ??= node.human;
       if (node.human === "no-repository") found.detail ??= node.detail;
@@ -419,25 +422,25 @@ export function ticketActors(
   for (const { spec, roots } of view.tree) {
     if (spec !== null && spec.state === "done") closed.add(spec.number);
     else if (spec !== null && spec.state !== null) {
-      const found = ticket(spec.number, spec.title);
+      const found = ticket(spec);
       found.stuck ??= spec.stuck;
       found.behind ||= spec.state === "blocked";
     }
     roots.forEach(visit);
   }
-  for (const entry of view.inFlight) ticket(entry.number, entry.title).claim = entry;
+  for (const entry of view.inFlight) ticket(entry).claim = entry;
   for (const entry of view.blocked) {
-    const found = ticket(entry.number, entry.title);
+    const found = ticket(entry);
     found.stuck ??= entry.stuck;
     found.behind = true;
   }
-  for (const entry of view.stuck) ticket(entry.number, entry.title).stuck ??= entry.label;
+  for (const entry of view.stuck) ticket(entry).stuck ??= entry.label;
   for (const entry of view.human) {
-    const found = ticket(entry.number, entry.title);
+    const found = ticket(entry);
     found.human ??= entry.reason;
     found.detail ??= entry.detail ?? null;
   }
-  for (const entry of view.stuckReasons) ticket(entry.number, entry.title).reason = entry;
+  for (const entry of view.stuckReasons) ticket(entry).reason = entry;
   for (const pull of pulls ?? []) {
     const found = tickets.get(pull.issue);
     if (found !== undefined && pull.state !== "merged") found.pull = pull;
@@ -454,6 +457,7 @@ export function ticketActors(
           reason: entry.reason,
           human: entry.human,
           detail: entry.detail,
+          ...(entry.repo === undefined ? {} : { repo: entry.repo }),
           actor: whoActs(entry, loops, nowMs),
         },
       ]),

@@ -7,6 +7,7 @@ import {
   needsYouText,
   pagePath,
   parseLocation,
+  projectName,
   shellPage,
   switcherHealth,
   switcherView,
@@ -228,5 +229,21 @@ describe("other projects' health in the switcher", () => {
     );
     expect(degraded([agent("rafa", "running")])).toBe("A loop's pause and stop controls cannot be read");
     expect(degraded(undefined)).toBe("A loop is stale or unknown, or its controls cannot be read");
+  });
+});
+
+describe("a project with a name of its own (#925)", () => {
+  const projects = [{ ...project("acme-api"), name: "Acme" }, project("widgets")];
+
+  it("goes by it wherever it is named, and keeps its id in addresses", () => {
+    expect(projectName(projects, "acme-api")).toBe("Acme");
+    expect(projectName(projects, "widgets")).toBe("widgets");
+    expect(projectName(null, "acme-api")).toBe("acme-api");
+    const view = switcherView(projects, "acme-api", "/usage");
+    expect(view.current.label).toBe("Acme");
+    expect(view.items.map((item) => [item.id, item.label, item.href])).toEqual([
+      ["acme-api", "Acme", "/p/acme-api/usage"],
+      ["widgets", "widgets", "/p/widgets/usage"],
+    ]);
   });
 });

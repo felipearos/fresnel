@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { projectFilePath } from "../projects/project-file";
 import { globToRegExp } from "../executor-guard/diff-guard";
 import { improverAutoMerge } from "../evals/eval-improver";
 import { DEFAULT_SUGGESTION_WEIGHTS } from "../evals/evals-suggest";
@@ -988,6 +989,21 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     const missing = run(root, "--json", "--at", "no-such-ref");
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain("no-such-ref");
+  });
+
+  it("--json --at takes the tracker and the roster of a project of several repositories from its file (#925)", () => {
+    const root = repoAt({ ...LOGGD, loops: ["ralph", "rafa"] });
+    const id = "acme-at-ref";
+    const path = projectFilePath(id);
+    mkdirSync(dirname(path), { recursive: true });
+    const repo = (key: string, at: string) => ({ key, path: at, slug: `example-org/${key}` });
+    writeFileSync(path, JSON.stringify({ version: 1, id, name: "Acme", home: "api", tracker: { kind: "linear", workspace: "acme", team: "ACM" }, loops: ["ada", { name: "wes", role: "coder" }], repos: [repo("api", root), repo("web", join(root, "web"))] }));
+    writeFileSync(join(root, ".git", "ralph-project.json"), JSON.stringify({ version: 1, project: id, repo: "api", homeGitDir: join(root, ".git") }));
+    const at = run(root, "--json", "--at", "base");
+    expect(at.status, at.stderr).toBe(0);
+    expect(JSON.parse(at.stdout)).toMatchObject({ repo: LOGGD.repo, loops: ["ada", "wes"], tracker: { kind: "linear", team: "ACM" } });
+    // A roster edit is of the committed file, which the project's roster is not in.
+    expect(JSON.parse(run(root, "--add-loop", "nova", "--at", "base").stdout).loops).toEqual(["ralph", "rafa", "nova"]);
   });
 
   it("--add-loop prints the ref's config with the loop appended, formatted as committed", () => {
