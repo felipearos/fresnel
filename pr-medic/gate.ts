@@ -52,10 +52,10 @@
  *
  * Bounded the doctor's way: every `gh` call is charged to this loop's ledger in
  * the ci-health store (`ci-doctor/gh-budget.ts`, twelve an hour), the PR list
- * is one cached read on a ten-minute cadence, and a throttled or unreadable
- * read starts no iteration. What a waiting pull request waits for is remembered
- * in the store, shared by the host's medics; it is read from GitHub only right
- * after a list read, and only with a call to spare beyond one adoption and the
+ * is one cached GraphQL query (`open-prs.ts`) on a ten-minute cadence, and a
+ * throttled or unreadable read starts no iteration. What a waiting pull request
+ * waits for is remembered in the store, shared by the host's medics; it is read
+ * from GitHub only right after a list read, and only with a call to spare beyond one adoption and the
  * hour's remaining list reads (`spareRead`), which is about one read an hour. A
  * read that fails or cannot be paid for leaves the pull request waiting.
  *
@@ -111,26 +111,19 @@ import {
   type Unattended,
 } from "./adoption";
 import { knownDepsFrom, readKnownRed, type KnownVerdict, type PrHead } from "./known-red";
+import { PR_COMMITS, answerErrors, openPrsArgs, parseOpenPrs, type OperatorPr, type PrCommit } from "./open-prs";
 import { newestWait, waitOn } from "./waiting";
 
+export type { OperatorPr, PrCommit } from "./open-prs";
+
 /**
- * The one standing read, `gh pr list` with everything the decision needs.
+ * The one standing read, `open-prs.ts`'s query with everything the decision needs.
  * Ten minutes, not the doctor's fifteen and not every poll: at the 300-second
  * poll a read per poll is the whole twelve-an-hour allowance, which would
  * leave nothing for a claim. A stale list is safe because the claim re-reads
  * the one PR it is about to take.
  */
 export const OPERATOR_PRS: Cadence = { key: "operator-prs", everySeconds: 600 };
-
-/**
- * How many open pull requests one list reads. Not `100`: `PR_FIELDS` carries
- * `commits`, which `gh` expands to 100 commits with up to 100 authors each, and
- * GitHub's GraphQL refuses a query that MAY touch more than 500,000 nodes — so
- * 100 pull requests (1,000,000) failed every time against the real API, and
- * the gate reported "the open pull requests could not be read" (2026-10-07,
- * the first `--once` on loggd). 40 is 400,000; loggd keeps about ten open.
- */
-export const PR_LIST_LIMIT = 40;
 
 /** The most `gh` calls one claim makes: the re-read, the write, the read-back, a take-back. */
 export const CLAIM_CALLS = 4;
@@ -147,8 +140,6 @@ export function spareRead(ledger: GhLedger, nowMs: number): boolean {
   return remaining(ledger, nowMs) - 1 >= CLAIM_CALLS + 1 + lists;
 }
 
-export const PR_FIELDS = "number,isDraft,headRefName,headRefOid,mergeStateStatus,labels,statusCheckRollup,commits";
-
 /**
  * The trailer a medic commit carries. The push fence (felipearos/ralph#247)
  * writes it; this gate only counts it. Any medic's, not only this loop's: the
@@ -156,25 +147,6 @@ export const PR_FIELDS = "number,isDraft,headRefName,headRefOid,mergeStateStatus
  * pushes each.
  */
 export const MEDIC_TRAILER = /^Pr-Medic:[ \t]*\S/im;
-
-export interface PrCommit {
-  oid?: string;
-  committedDate?: string;
-  messageHeadline?: string;
-  messageBody?: string;
-}
-
-/** One open pull request, as `gh pr list --json $PR_FIELDS` returns it. */
-export interface OperatorPr {
-  number: number;
-  isDraft: boolean;
-  headRefName: string;
-  headRefOid: string;
-  mergeStateStatus?: string;
-  labels?: { name: string }[];
-  statusCheckRollup?: unknown[];
-  commits?: PrCommit[];
-}
 
 /** What the decision is judged against: the config and the roster, read once. */
 export interface Rules {
@@ -196,6 +168,14 @@ export interface Rules {
 }
 
 /**
+ * The push cap in force. The list shows the newest `PR_COMMITS` commits, so the
+ * gate can never count past that and a higher cap would never be reached;
+ * `case.ts` reads it here too, so that both name the same cap.
+ */
+export const pushCap = (config: ProjectConfig): number =>
+  Math.min(config.prMedic?.maxPushes ?? PR_MEDIC_DEFAULTS.maxPushes, PR_COMMITS);
+
+/**
  * The rules out of a loaded config. `branches` has no default and the config
  * refuses a rostered medic without one, so an empty list here is a project
  * with no medic, and matches nothing.
@@ -207,7 +187,7 @@ export function rulesFrom(config: ProjectConfig, loop: string, env: Record<strin
     medics: config.roster.filter((entry) => entry.role === "pr-medic").map((entry) => entry.name),
     branches: config.prMedic?.branches ?? [],
     quietMinutes: config.prMedic?.quietMinutes ?? PR_MEDIC_DEFAULTS.quietMinutes,
-    maxPushes: config.prMedic?.maxPushes ?? PR_MEDIC_DEFAULTS.maxPushes,
+    maxPushes: pushCap(config),
     requiredChecks: config.requiredChecks,
     // Both: the file is what the owner goes by after a restart, and the export
     // is what this medic's prompt was rendered with. A medic not yet restarted
@@ -757,7 +737,11 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
     if (cadence !== undefined && !cold && !due(ledger, cadence, now)) return null;
     ledger = spend(ledger, 1, now);
     calls += 1;
-    const ran = await deps.gh(args);
+    const answer = await deps.gh(args);
+    // GraphQL reports a refusal, a throttle included, in the body: such an
+    // answer is a failed run even when `gh` said it was not.
+    const errors = answer.ok ? answerErrors(answer.stdout) : null;
+    const ran: Ran = errors === null ? answer : { ok: false, stdout: answer.stdout, stderr: errors };
     if (!ran.ok) {
       const signal = classifyRateLimit(ran.stderr || ran.stdout);
       if (signal !== null) {
@@ -826,11 +810,11 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
 
   // `cold` for the doctor's reason: the cadence mark is in the store and the
   // answer in this process, so a restarted gate would otherwise hold neither.
-  const listed = await ask(["pr", "list", "--state", "open", "--limit", String(PR_LIST_LIMIT), "--json", PR_FIELDS], OPERATOR_PRS, cached.prs === null);
+  const listed = await ask(openPrsArgs(), OPERATOR_PRS, cached.prs === null);
   let relisted = false;
   if (listed !== null) {
-    const prs = parsed<OperatorPr[]>(listed);
-    if (Array.isArray(prs)) {
+    const prs = listed.ok ? parseOpenPrs(listed.stdout) : null;
+    if (prs !== null) {
       next.prs = prs;
       relisted = true;
       delete next.failed;

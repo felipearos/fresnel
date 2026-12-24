@@ -50,8 +50,6 @@ import {
   idleWhy,
   medicPushes,
   noCache,
-  PR_FIELDS,
-  PR_LIST_LIMIT,
   poll,
   prMedicGate,
   reasonOf,
@@ -119,6 +117,31 @@ const scratch = (): string => {
 const ok = (value: unknown): Ran => ({ ok: true, stdout: JSON.stringify(value), stderr: "" });
 const fail = (stderr: string): Ran => ({ ok: false, stdout: "", stderr });
 
+/** The GraphQL answer that lists `prs`: the inverse of `parseOpenPrs`. */
+const listAnswer = (prs: OperatorPr[]) => ({
+  data: {
+    repository: {
+      pullRequests: {
+        nodes: prs.map(({ labels = [], commits = [], statusCheckRollup: checks = [], ...rest }) => ({
+          ...rest,
+          labels: { nodes: labels },
+          commits: { nodes: commits.map((commit) => ({ commit })) },
+          head: { nodes: [{ commit: { statusCheckRollup: checks.length === 0 ? null : { contexts: { nodes: checks.map(apiCheck) } } } }] },
+        })),
+      },
+    },
+  },
+});
+const apiCheck = (check: unknown): unknown => {
+  const { startedAt, ...rest } = check as Record<string, unknown>;
+  if (rest.__typename === "StatusContext") return { ...rest, createdAt: startedAt };
+  return { ...rest, startedAt, conclusion: rest.conclusion === "" ? null : rest.conclusion };
+};
+
+const isList = (args: string[]): boolean => args[0] === "api" && args[1] === "graphql";
+/** The same, of a logged call. */
+const listCall = (call: string): boolean => call.startsWith("api graphql ");
+
 /**
  * GitHub, as far as the gate sees it: the open PRs, whose labels a claim
  * edits. Every call yields first, so two gates polled with `Promise.all`
@@ -134,7 +157,7 @@ function hub(prs: OperatorPr[], over: { fail?: (args: string[]) => Ran | null } 
     calls.push(args.join(" "));
     const forced = over.fail?.(args);
     if (forced) return forced;
-    if (args[0] === "pr" && args[1] === "list") return ok([...byNumber.values()].filter((one) => !closed.has(one.number)));
+    if (isList(args)) return ok(listAnswer([...byNumber.values()].filter((one) => !closed.has(one.number))));
     const one = byNumber.get(Number(args[2]));
     if (one === undefined) return fail("no such PR");
     if (args[1] === "view") {
@@ -231,6 +254,16 @@ describe("assess — each exclusion", () => {
     const young = new Date(T0 - 5 * 60_000).toISOString();
     expect(why(pr({ commits: [{ ...operator, oid: HEAD, committedDate: young }] }))).toBe("pushed 5m ago (quiet for 15m)");
     expect(why(pr({ commits: [] }))).toBe("its head commit's time could not be read");
+  });
+
+  it("stops at 20 medic pushes when maxPushes is above that, the most the list can show (#1073)", async () => {
+    const fixture = JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "loggd", ".ralph", "config.json"), "utf8")) as object;
+    const config = parseProjectConfig(JSON.stringify({ ...fixture, prMedic: { branches: ["felipearosr/*"], maxPushes: 50 } }));
+    const rules: Rules = { ...RULES, maxPushes: rulesFrom(config, "medi").maxPushes };
+    expect(rules.maxPushes).toBe(20);
+    const pushed = (count: number) => pr({ commits: [operator, ...Array.from({ length: count }, () => ({ ...medic(1), oid: HEAD }))].slice(-20) });
+    expect(why(pushed(19), rules)).toBe("case: red: buildkite/loggd");
+    expect(why(pushed(25), rules)).toBe("20 medic pushes since the operator's last (cap 20)");
   });
 
   it("skips a PR any medic labelled blocked", () => {
@@ -430,7 +463,7 @@ describe("poll — the exclusions through a fake gh", () => {
     expect(github.labels(2199)).toEqual([]);
     // List, re-read, write, read back: nothing else.
     expect(github.calls).toEqual([
-      expect.stringMatching(/^pr list --state open/),
+      expect.stringMatching(/^api graphql /),
       "pr view 2198 --json state,isDraft,headRefOid,labels",
       "pr edit 2198 --add-label medi-wip",
       "pr view 2198 --json labels",
@@ -441,7 +474,7 @@ describe("poll — the exclusions through a fake gh", () => {
     const github = hub([pr({ number: 2190, labels: [{ name: "medi-wip" }] }), pr({ number: 2180 })]);
     const { verdict } = await poll(wire(github.gh), noCache());
     expect(verdict).toMatchObject({ work: true, pr: 2190, resumed: true });
-    expect(github.calls.filter((call) => !call.startsWith("pr list"))).toEqual([]);
+    expect(github.calls.filter((call) => !listCall(call))).toEqual([]);
   });
 
   it("walks on when the live re-read shows the list was stale", async () => {
@@ -460,7 +493,7 @@ describe("poll — the exclusions through a fake gh", () => {
     const first = await poll(wire(throttled.gh), noCache());
     expect(first.verdict).toMatchObject({ work: false, rateLimited: true });
 
-    const broken = hub([pr()], { fail: (args) => (args[1] === "list" ? fail("HTTP 502") : null) });
+    const broken = hub([pr()], { fail: (args) => (isList(args) ? fail("HTTP 502") : null) });
     const second = await poll(wire(broken.gh), noCache());
     expect(second.verdict).toMatchObject({ work: false, why: "the open pull requests could not be read" });
   });
@@ -716,9 +749,9 @@ describe("poll — adopting an unattended loop's PR (#425)", () => {
       [loopPr({ number: 3001, headRefName: "gone/12-x", labels: [{ name: "medi-wip" }] }), loopPr({ number: 3002, headRefName: "ralph/14-y" })],
       {
         fail: (args) => {
-          if (args[0] !== "pr" || args[1] !== "list" || !firstList) return null;
+          if (!isList(args) || !firstList) return null;
           firstList = false;
-          return ok([github.listed(3001)]);
+          return ok(listAnswer([github.listed(3001)]));
         },
       },
     );
@@ -963,7 +996,7 @@ describe("poll — adopting an unattended loop's PR (#425)", () => {
     const again = hub([github.listed(3001)]);
     const { verdict } = await poll(adopting(again.gh, { leases, store }).deps, noCache());
     expect(verdict).toMatchObject({ work: true, pr: 3001, resumed: true });
-    expect(again.calls.filter((call) => !call.startsWith("pr list"))).toEqual([]);
+    expect(again.calls.filter((call) => !listCall(call))).toEqual([]);
     expect(github.comments(3001)).toHaveLength(1);
   });
 
@@ -1099,7 +1132,7 @@ describe("a PR that waits on another one (waits-on-pr)", () => {
   });
 
   it("goes on waiting when the other one is only missing from the list, or a read fails", async () => {
-    const missing = (args: string[]) => (args[1] === "list" ? ok([waiting(10)]) : null);
+    const missing = (args: string[]) => (isList(args) ? ok(listAnswer([waiting(10)])) : null);
     const answers: [Parameters<typeof hub>[1], string][] = [
       [{ fail: missing }, "#10 waits on #20"],
       [{ fail: (args) => missing(args) ?? (args[2] === "20" ? fail("HTTP 502") : null) }, "#10 waits on #20"],
@@ -1157,7 +1190,7 @@ describe("a PR that waits on another one (waits-on-pr)", () => {
     expect((await poll(wire(github.gh, { store }), first.cached)).verdict.why).toContain("could not be read yet");
     expect(github.calls).toEqual([]);
 
-    const broken = hub([waiting(10)], { fail: (args) => (args[1] === "list" ? fail("HTTP 502") : null) });
+    const broken = hub([waiting(10)], { fail: (args) => (isList(args) ? fail("HTTP 502") : null) });
     await poll(wire(broken.gh, { now: () => T0 + TEN }), first.cached);
     expect(reads(broken.calls)).toEqual([]);
   });
@@ -1216,7 +1249,7 @@ describe("a PR that waits on another one (waits-on-pr)", () => {
     await remember(store, { 10: entry(20) });
     const github = hub([green(10), green(11), green(20)], {
       fail: (args) => {
-        if (args[1] !== "list") return null;
+        if (!isList(args)) return null;
         const path = join(store, "ci-health.json");
         const open = readStore(path);
         writeFileSync(path, JSON.stringify({ ...open, medicWaits: { 10: entry(30, 2), 11: entry(20) } }));
@@ -1499,7 +1532,7 @@ describe("a cancelled build is not a red one (#605)", () => {
     const github = hub([pr({ statusCheckRollup: [status("buildkite/loggd", "SUCCESS", 5954)] })]);
     const { cancelled } = buildkite([CANCELLED, build(5954, "passed", ["passed"])]);
     const second = await poll(wire(github.gh, { store, cancelled, now: () => T0 + 300_000 }), first.cached);
-    expect(github.calls.some((call) => call.startsWith("pr list"))).toBe(false);
+    expect(github.calls.some(listCall)).toBe(false);
     expect(second.verdict.work).toBe(false);
     expect(second.verdict.why).toContain("#2197 its checks moved since the list was read");
     expect(edits(github)).toEqual([]);
@@ -1708,13 +1741,13 @@ describe("--once (AC 4)", () => {
     const bin = join(root, "bin");
     mkdirSync(bin);
     const log = join(root, "gh.log");
-    writeFileSync(join(root, "prs.json"), JSON.stringify(prs));
+    writeFileSync(join(root, "prs.json"), JSON.stringify(listAnswer(prs)));
     writeFileSync(
       join(bin, "gh"),
       [
         "#!/bin/sh",
         `printf '%s\\n' "$*" >> ${JSON.stringify(log)}`,
-        `if [ "$1 $2" = "pr list" ]; then cat ${JSON.stringify(join(root, "prs.json"))}; exit 0; fi`,
+        `if [ "$1 $2" = "api graphql" ]; then cat ${JSON.stringify(join(root, "prs.json"))}; exit 0; fi`,
         "exit 1",
       ].join("\n"),
     );
@@ -1740,7 +1773,7 @@ describe("--once (AC 4)", () => {
     expect(run.stdout.trim().split("\n").at(-1)).toBe(
       `pr-medic-gate: work available — ${caseText(fresh(), "conflicting; red: buildkite/loggd")}`,
     );
-    expect(calls().filter((call) => !call.startsWith("pr list"))).toEqual([]);
+    expect(calls().filter((call) => !listCall(call))).toEqual([]);
   });
 
   it("sweeps the merge hand-offs before a waiting poll, and never for a single ask", () => {
@@ -1768,11 +1801,47 @@ describe("--once (AC 4)", () => {
 });
 
 describe("the open pull request list", () => {
-  it("stays under GitHub's 500,000-node GraphQL ceiling when it reads commits", () => {
-    // `gh` expands `commits` to 100 commits with up to 100 authors each; at
-    // `--limit 100` the query was refused outright on the real API.
-    const perPr = PR_FIELDS.split(",").includes("commits") ? 100 * 100 : 1;
-    expect(PR_LIST_LIMIT * perPr).toBeLessThanOrEqual(500_000);
+  it("is one GraphQL query that names no commit authors, and no `gh pr list`", async () => {
+    const github = hub([pr({ statusCheckRollup: GREEN })]);
+    await poll(wire(github.gh), noCache());
+    expect(github.calls).toHaveLength(1);
+    expect(github.calls[0]).toMatch(/^api graphql /);
+    // `gh pr list` reads a hundred authors a commit, about twenty times the cost.
+    expect(github.calls[0]).not.toContain("authors");
+    expect(github.calls[0]).not.toContain("pr list");
+  });
+
+  /** One good read, then, ten minutes on, `answer`; the fresh list would show no case. */
+  async function afterGood(answer: Ran, first: OperatorPr) {
+    const store = scratch();
+    const good = await poll(wire(hub([first]).gh, { store, dryRun: true }), noCache());
+    const github = hub([], { fail: (args) => (isList(args) ? answer : null) });
+    const second = await poll(wire(github.gh, { store, now: () => T0 + 600_000 }), good.cached);
+    return { good, second, calls: github.calls };
+  }
+  const errors = (message: string) => ({ data: null, errors: [{ message }, { message: "try later" }] });
+
+  it.each<[string, Ran, string]>([
+    ["refused", fail("HTTP 502"), "HTTP 502"],
+    ["malformed", ok({ data: { repository: { pullRequests: { nodes: [{ number: 1 }] } } } }), "the answer was not a list"],
+    ["errors-only", ok(errors("Something went wrong")), "Something went wrong; try later"],
+  ])("goes on with its cached list after a %s answer, and says GitHub is unread", async (_, answer, detail) => {
+    const { good, second } = await afterGood(answer, pr({ statusCheckRollup: GREEN }));
+    expect(second.cached.prs).toEqual(good.cached.prs);
+    expect(second.verdict.why).toContain("#2197");
+    expect(second.verdict.unread).toEqual({ source: "GitHub", detail });
+  });
+
+  it.each<[string, Ran]>([
+    ["refused", fail("HTTP 403: API rate limit exceeded for user")],
+    ["answered with errors", ok(errors("API rate limit already exceeded for user"))],
+    ["answered with a list and errors", ok({ ...listAnswer([pr()]), errors: [{ message: "API rate limit exceeded" }] })],
+  ])("starts no iteration on a throttled read, %s, though the cached list holds a case", async (_, answer) => {
+    const { good, second, calls } = await afterGood(answer, pr());
+    expect(good.verdict).toMatchObject({ work: true, pr: 2197 });
+    expect(second.verdict).toMatchObject({ work: false, rateLimited: true, unread: { source: "GitHub", throttled: { retryAfterSeconds: null } } });
+    expect(second.cached.prs).toEqual(good.cached.prs);
+    expect(calls).toHaveLength(1);
   });
 });
 

@@ -292,7 +292,7 @@ export interface ProjectConfig {
    * says whose pull requests it may touch, `quietMinutes` how recently the head
    * commit may have been pushed before the medic leaves the branch alone, and
    * `maxPushes` how many times it may push to one pull request while it stays
-   * red (`PR_MEDIC_DEFAULTS` for the last two).
+   * red, 20 at the most (`PR_MEDIC_DEFAULTS` for the last two).
    *
    * `branches` has no default and cannot have one. It is the whole of the
    * medic's blast radius — every other guardrail is downstream of "is this
