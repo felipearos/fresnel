@@ -41,6 +41,10 @@
  * budget is spent, and releases when the verdict becomes a definite "no work".
  * Writing, clearing and notifying stay the supervisor's; the gate does none.
  *
+ * While little is left of the host's GitHub quota, a blocking wait leaves the
+ * frontier unasked (`frontier/quota-stand-down.ts`, #1003) and still reports
+ * the loop's own pull requests, claims and local work.
+ *
  * "Something to do" is not the frontier alone. `prompt.md` §1 puts shepherding
  * a pull request owned by this loop ahead of the frontier, and its priority 1
  * is also where a resumable `<loop>-wip` claim lives — the frontier excludes
@@ -127,6 +131,7 @@ import { adoptedBy, provenance, shepherdable, type PullRequest } from "./pull-re
 import { planIdentity, planLocation } from "./plan";
 import { claimsHere, parentsHere, repoScopeOf } from "./repo-route";
 import { isRateLimited, retryPolicy, unreadOf } from "./github-rate-limit";
+import { forgetStandDown, standDown } from "./quota-stand-down";
 
 // Generous rather than tuned: past this many open pull requests the shepherd
 // probe could miss the loop's own, which is the exact failure it exists to
@@ -162,8 +167,13 @@ export type Verdict =
       /** GitHub throttled the frontier read; the gate backs off instead of polling on schedule. */
       rateLimited?: true;
       retryAfterSeconds?: number | null;
-      /** What could not be read, for the blind-gate alert (#634); absent for a fault of this checkout's own. */
-      unread?: Unread;
+      /**
+       * What could not be read, for the blind-gate alert (#634); absent for a fault of this checkout's own.
+       * "not-asked": the frontier was left unasked on purpose (#1003).
+       */
+      unread?: Unread | "not-asked";
+      /** Every probe for work already begun was read and found none, so a sibling repository may have the turn (#920). */
+      nothingBegun?: true;
     };
 
 /** The frontier's report that GitHub throttled it (`frontier/github-rate-limit.ts`). */
@@ -1088,6 +1098,14 @@ function probeTracker(): Tracker | "github" | null {
   }
 }
 
+/**
+ * Whether the frontier's issue reads spend GitHub's quota (#1003). A Linear or
+ * Jira project's do not, so its loops never stand down for it.
+ */
+export function readsGithubIssues(tracker: Pick<Tracker, "kind"> | "github" | null): boolean {
+  return tracker === "github" || tracker?.kind === "github";
+}
+
 /** Why the project's tracker cannot be reached, or null when it can (or is GitHub's). */
 function trackerUnavailableReason(): string | null {
   try {
@@ -1348,11 +1366,14 @@ export async function probe(
  * could be hiding work the session must see first, so the gate keeps today's
  * verdict (and caveat) and leaves the claim to the session. A shepherd, an
  * own-claim, a local-recovery, a closure or a census verdict is never claimed.
+ *
+ * `standDown` answers when the GitHub quota resets if the frontier must stay
+ * unasked until then (#1003), or null. Exported for the suite.
  */
-async function probeForClaim(
+export async function probeForClaim(
   role: Role,
   limits: ProbeLimits,
-  options: { recover?: RecoverClaim } = {},
+  options: { recover?: RecoverClaim; standDown?: () => Promise<string | null> } = {},
 ): Promise<{ verdict: Verdict; claim: ClaimContext | null }> {
   const failures: ReadFailures = {};
   // An undetermined verdict is one a failed read left open. With no failure the
@@ -1411,6 +1432,20 @@ async function probeForClaim(
   if (localRecovery === null) return plain(decide({ prs, pick: null, claims, localRecovery, reasons }, loop, role));
   const localVerdict = decide({ prs, pick: null, claims, localRecovery }, loop, role);
   if (localVerdict.work) return plain(localVerdict);
+
+  // Only here, past every probe for work already begun: a low quota holds back
+  // new work, never this loop's own (#1003). Undetermined, because an unasked
+  // frontier says nothing about a held subject; never `rateLimited`, because the
+  // reads left are few and cheap, and the usual interval finds own work sooner.
+  if (options.standDown !== undefined && readsGithubIssues(probeTracker())) {
+    const resetAt = await options.standDown();
+    if (resetAt !== null) {
+      const why = `GitHub quota low — not looking for new work until ${resetAt}`;
+      const failure = decisiveFailure(failures);
+      const unread = failure === undefined ? { unread: "not-asked" as const, nothingBegun: true as const } : { unread: failure };
+      return { verdict: { work: false, undetermined: true, why, ...unread }, claim: null };
+    }
+  }
 
   const fences = await readPlanFences(limits);
   const { pick, rateLimit: frontierRateLimit, reason: unreadFrontier } = await probeFrontier(fences, role, limits);
@@ -1508,8 +1543,8 @@ export interface FrontierGateHooks {
 export interface CoderPollDeps {
   /** `--claim` was passed: only the supervisor's gate claims. */
   claiming: boolean;
-  /** The read-only dry run (`probeForClaim`). */
-  probe: () => Promise<{ verdict: Verdict; claim: ClaimContext | null }>;
+  /** The read-only dry run (`probeForClaim`). `askAnyway`: whatever the GitHub quota says (#1003). */
+  probe: (askAnyway: boolean) => Promise<{ verdict: Verdict; claim: ClaimContext | null }>;
   /** The real `--take-one` (`claimFrontier`). */
   claim: (context: ClaimContext) => Promise<Verdict>;
   /** The #771 hold record (`readHeld`). */
@@ -1535,10 +1570,18 @@ export interface CoderPollDeps {
  */
 export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promise<PollAnswer> {
   let throttledStreak = 0;
+  /**
+   * The last poll was offered a ticket and only waited for the loop's turn
+   * (#920). It may have been the one ask an hour of a low quota allows (#1003),
+   * so the next poll asks again rather than leave the ticket for another hour.
+   */
+  let waitedForTurn = false;
 
   /** What the dry run could not read (#634). Never the claim run: a poll that got that far read its source. */
-  const unreadIn = (probed: Verdict): { unread?: Unread } =>
-    "undetermined" in probed && probed.unread !== undefined ? { unread: probed.unread } : {};
+  const unreadIn = (probed: Verdict): { unread?: Unread | "not-asked"; nothingBegun?: true } =>
+    "undetermined" in probed && probed.unread !== undefined
+      ? { unread: probed.unread, ...(probed.nothingBegun ? { nothingBegun: true } : {}) }
+      : {};
 
   /**
    * One step a role's gate adds before a probe. Best-effort by contract: the
@@ -1569,7 +1612,7 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
 
   const once = async (context: PollContext): Promise<PollAnswer> => {
     await beforePoll();
-    const probed = await deps.probe();
+    const probed = await deps.probe(false);
     const wait = turnFor(context, probed.verdict);
     if (wait !== null) return { kind: "idle", reason: wait };
     if (!deps.claiming || probed.claim === null) return answered(probed.verdict);
@@ -1599,12 +1642,14 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
     // any claim: a held subject must not be claimed, which is why the claim
     // waits for a "report" rather than riding on every poll.
     const held = deps.readHeld();
-    const { verdict: probed, claim } = await deps.probe();
+    const { verdict: probed, claim } = await deps.probe(waitedForTurn);
+    waitedForTurn = false;
     const now = deps.now();
     let decision = holdDecision(probed, held, now, deps.holdBudgetHours);
     let polled = probed;
     if (decision === "report") {
       const wait = turnFor(context, probed);
+      waitedForTurn = wait !== null;
       if (wait !== null) return { kind: "idle", reason: wait };
     }
     // A hold names a kind as well as a number. When the dry run offers another
@@ -1729,7 +1774,6 @@ export async function runFrontierGate(argv: string[], hooks: FrontierGateHooks =
   // `--recover-own` asks for it without `--claim`: a usage drain withholds new
   // claims but still resumes the claim it holds, which needs its lease (#275).
   const recovering = claiming || argv.includes("--recover-own");
-  const probeOptions = recovering ? { recover: recoverClaim } : {};
 
   const once = argv.includes("--once");
   // Validated here, before the runner: its own reading falls back to the
@@ -1741,9 +1785,17 @@ export async function runFrontierGate(argv: string[], hooks: FrontierGateHooks =
   // Once, outside the poll: see `intakeRole`.
   const role = intakeRole(currentLoopName());
   const limits = probeLimits(process.env);
+  const probeOptions = recovering ? { recover: recoverClaim } : {};
   const deps: CoderPollDeps = {
     claiming,
-    probe: () => probeForClaim(role, limits, probeOptions),
+    probe: async (askAnyway) => {
+      // Not for a single ask: its "nothing to do" ends an ungated run as completed.
+      const held = once || askAnyway ? {} : { standDown: () => standDown({ root }) };
+      const probed = await probeForClaim(role, limits, { ...probeOptions, ...held });
+      // Work is a break in the stand-down. Not after a single ask, which may be a hand-run check.
+      if (!once && probed.verdict.work) await forgetStandDown({ root });
+      return probed;
+    },
     claim: (context) => claimFrontier(context, limits),
     readHeld: () => readHeld(gateVerdictPath(process.env, root)),
     parkSweep: () => {

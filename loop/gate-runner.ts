@@ -232,7 +232,9 @@ export type PollAnswer =
   // towards the alert for a gate blind too long. "not-asked" is a poll that
   // made no read of it, so it says nothing either way (a spent read budget).
   // Absent: the source was read, and there was nothing to do.
-  | { kind: "idle"; reason: string; waitSeconds?: number; lines?: string[]; unread?: Unread | "not-asked" }
+  // `nothingBegun`: this loop has no work begun here, although new work was not
+  // looked for (#1003), so a loop turn (#920) need not be kept.
+  | { kind: "idle"; reason: string; waitSeconds?: number; lines?: string[]; unread?: Unread | "not-asked"; nothingBegun?: true }
   | { kind: "broken"; reason: string; lines?: string[] }
   // Ends the run on the `control` outcome, as a command seen during the
   // sleep does, so the supervisor reads one hand-back whoever saw it. Answer it
@@ -551,7 +553,7 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
     }
     if (answer.kind === "work" && said === undefined) turn(null);
     if (typeof said === "string") return waits(said, "lines" in answer ? answer.lines : undefined);
-    if (answer.kind === "idle") desk.nothing(answer.unread === undefined);
+    if (answer.kind === "idle") desk.nothing(answer.unread === undefined || answer.nothingBegun === true);
     return answer;
   };
 

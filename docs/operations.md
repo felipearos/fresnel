@@ -3740,6 +3740,30 @@ a promise about the next read: on 2026-12-23 one user's GraphQL reads came from
 two quota windows in turn (2926 points used, reset 18:17Z; 233 used, reset
 18:39Z), so a spent window does not mean the next read is refused (#939).
 
+**A reserve for the work that ships** (#1003). When fewer than 1,000 GraphQL
+points are left in any quota window that has not reset, the coder's and the
+triager's gates stop asking the frontier for new work and wait their usual
+interval: `GitHub quota low — not looking for new work until <reset, UTC>`.
+A loop still picks up its own pull request, its own claim and its unpushed
+work, and the merge steps and the CI wait go on as before.
+
+- `frontier/github-quota.ts` keeps the host's one record,
+  `$XDG_STATE_HOME/ralph/github-quota.json` (default `~/.local/state/…`), with
+  one entry per window. The whole host asks GitHub at most once a minute, for
+  one point. `bun frontier/github-quota.ts --json` prints
+  `{"low":…,"resetAt":…}` and always exits 0.
+- After 60 minutes of standing down a loop asks the frontier once anyway, and
+  the 60 minutes start again. When each loop started is in
+  `quota-stand-down.json`, in the same directory.
+- Only projects whose tickets are GitHub issues stand down, and `--once` never
+  does. A quota or a start that cannot be read or written means no stand-down.
+- A stand-down is no failed read for the `gate-blind` alert, but it does not end
+  a count that has begun, and a pull request or claim list that could not be
+  read in the same poll counts as ever. It keeps an active hold, and gives the
+  loop turn (#920) back when nothing is begun here. A poll that was offered a
+  ticket and only waited for the turn asks again at the next one.
+- The 1,000 points and the 60 minutes are constants, not settings.
+
 The closed issues (the census that resolves a parent spec's children and
 whether a blocker is closed) are cached in
 `<git-common-dir>/ralph-closed-census.json`, one file every worktree and loop

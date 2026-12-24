@@ -117,7 +117,7 @@ export function bid(state: TurnState, self: Self, place: Place, nowMs: number, a
   return wait === null ? { state: taken(seated, self, nowMs), wait } : { state: seated, wait };
 }
 
-/** A look that found nothing. One that could not read its source keeps a turn it holds: its work may still be there. */
+/** A look that found nothing. One that cannot tell whether it has work begun (`read` false) keeps a turn it holds. */
 export function lookedInVain(state: TurnState, self: Self, nowMs: number, read: boolean): TurnState {
   return seat(read ? freed(state, self) : state, self, nowMs, { place: null });
 }
@@ -152,7 +152,7 @@ export interface TurnDesk {
   arrive(): string | null;
   /** The poll found work: `place` of a new ticket, or null for work already begun. */
   take(place: Place | null): string | null;
-  /** The poll found nothing, and whether it could read its source. */
+  /** The poll found nothing, and whether it read enough to know that no work is begun here. */
   nothing(read: boolean): void;
   /** Whether a wait this desk asked for is over, read without writing: asked every few seconds. */
   over(): boolean;
