@@ -112,14 +112,16 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
     preview?.kill("SIGTERM");
   });
 
-  it("is usable at 375 px: Talk on the halted card, a turn and its reply, nothing wider than the screen", async () => {
+  it("is usable at 375 px: Talk in the halted agent's sheet, a turn and its reply, nothing wider than the screen", async () => {
     const page = await openPage(375, 812);
-    const talk = loopCard(page, "remo").locator("[data-talk]");
+    // A phone draws a row per agent, and its sheet holds what the card shows (#996).
+    await page.locator("main").getByRole("button", { name: /^remo\b/ }).first().click();
+    const talk = page.locator("[data-detail-sheet] [data-talk]");
     await talk.waitFor();
     await talk.click();
     const panel = page.locator("[data-chat-panel]");
     await panel.waitFor();
-    // The card did not navigate: the click stayed on the button.
+    // Neither the row nor the button left the page.
     expect(new URL(page.url()).pathname).not.toContain("/loops/");
     await expect.poll(() => panel.locator("[data-chat-source]").innerText()).toMatch(/^Remembers its last run · Oct 7, 10:50 UTC/);
     // Before the first message: what it will carry, and a question to send with one press.
