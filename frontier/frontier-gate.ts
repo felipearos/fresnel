@@ -122,6 +122,7 @@ import type { Unread } from "../loop/gate-blind";
 import { failureReason, runProbe, type ProbeRun } from "../loop/probe-run";
 import { DEFAULT_ROLE, readOnlyCheckout, roleDescriptor, shepherds, type Role } from "../roles/roles";
 import { roleOf } from "../models/roster";
+import { capText, isCapUnread, parseCap } from "./pr-cap";
 import { adoptedBy, provenance, shepherdable, type PullRequest } from "./pull-requests";
 import { planIdentity, planLocation } from "./plan";
 import { claimsHere, parentsHere, repoScopeOf } from "./repo-route";
@@ -197,6 +198,8 @@ export interface TakeOnePick {
    * Untrusted like the field above: read only through `heldTicketsNote`.
    */
   held?: unknown;
+  /** The cap on open pull requests, when it withheld every ticket (#921). Untrusted: read only through `parseCap`. */
+  cap?: unknown;
 }
 
 const isCount = (value: unknown): value is number =>
@@ -625,6 +628,9 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
       why: `this loop's claim list could not be read${violation}${because(reasons.claims)}`,
     };
   }
+
+  const cap = parseCap(pick.cap);
+  if (cap !== null) return { work: false, why: `no new ticket: ${capText(cap)}${violation}` };
 
   // Candidates existed but every one was held or raced. That is not an empty
   // frontier, and saying "nothing is ready" would misreport a busy backlog as
@@ -1411,7 +1417,7 @@ async function probeForClaim(
   if (pick === null) {
     // A Linear or Jira frontier reads GitHub's pull requests too: with those
     // just refused, GitHub is what stopped it.
-    const source = failures.prs === undefined ? trackerName() : "GitHub";
+    const source = failures.prs === undefined && !isCapUnread(unreadFrontier ?? null) ? trackerName() : "GitHub";
     failures.frontier = unreadOf(source, unreadFrontier ?? "", frontierRateLimit ?? undefined);
   }
   if (frontierRateLimit !== null) {

@@ -290,6 +290,9 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'frontier/plan.ts',
     // Which of a project's repositories builds a ticket (#918).
     'frontier/repo-route.ts',
+    // The cap on a project's open pull requests (#921), and whose they are.
+    'frontier/pr-cap.ts',
+    'frontier/pull-requests.ts',
     'loop/backoff.ts',
     // The backoff joins the shared blocker store on a settle (#430).
     'claims/blocker-store.ts',
