@@ -206,6 +206,8 @@ describe("the coder's poll on the gate runner", () => {
       }, 60).poll({ once: false, poll: 1, intervalSeconds: 60 });
     expect(await ask({ ...UNDETERMINED, unread }, null, EMPTY)).toMatchObject({ kind: "idle", unread });
     expect(await ask({ ...THROTTLED, unread: { ...unread, throttled: { retryAfterSeconds: 9 } } }, null, EMPTY)).toMatchObject({ unread: { throttled: { retryAfterSeconds: 9 } } });
+    // A stand-down (#1003): nothing asked, and nothing begun here.
+    expect(await ask({ ...UNDETERMINED, unread: "not-asked", nothingBegun: true }, null, EMPTY)).toMatchObject({ unread: "not-asked", nothingBegun: true });
     expect(await ask(EMPTY, null, EMPTY)).not.toHaveProperty("unread");
     expect(await ask(WORK, context(42), THROTTLED)).not.toHaveProperty("unread");
   });

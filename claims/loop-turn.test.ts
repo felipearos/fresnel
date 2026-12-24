@@ -213,6 +213,23 @@ describe("a gate that waits for the turn", () => {
     turnOf(repos.web)({ waitSeconds: 300, once: false }).nothing(true);
   });
 
+  it.each([
+    ["gives the turn back when it looked for no new work and has none begun (#1003)", { nothingBegun: true as const }, null],
+    ["keeps the turn when it could not tell", {}, "this loop is working in repository web"],
+  ])("%s", async (_name, over, siblingWaits) => {
+    const web = turnOf(repos.web)({ waitSeconds: 300, once: false });
+    web.take(null);
+    const answers: PollAnswer[] = [{ kind: "idle", reason: "quota low", unread: "not-asked", ...over }, { kind: "broken", reason: "end" }];
+    let seen: string | null | undefined;
+    const run = world({
+      turn: turnOf(repos.web),
+      sibling: () => void (seen ??= turnOf(repos.api)({ waitSeconds: 300, once: false }).arrive()),
+    });
+    await runGate(define(async () => answers.shift()!), [], run.gate);
+    expect(seen).toBe(siblingWaits);
+    web.nothing(true);
+  });
+
   it("asks before it claims, and claims nothing while a better ticket waits in the sibling", async () => {
     const api = turnOf(repos.api)({ waitSeconds: 300, once: false });
     api.arrive();
