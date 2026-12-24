@@ -7,7 +7,7 @@
  * It SPAWNS `git`: the calling test file must call `subprocessSuite(...)`.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { MARKER_NAME, type ProjectFile } from "../projects/project-file";
@@ -40,6 +40,10 @@ export function twoRepos(parent: string, project: Partial<ProjectFile> = {}): Tw
     mkdirSync(root, { recursive: true });
     git(root, "init", "-q", "-b", "main");
     cpSync(join(HARNESS, "fixtures", "loggd", ".ralph"), join(root, ".ralph"), { recursive: true });
+    // As a real checkout: its config and its `origin` name the repository the project file does (#919).
+    const config = join(root, ".ralph", "config.json");
+    writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), repo: `example-org/${name}` }, null, 2));
+    git(root, "remote", "add", "origin", `https://github.com/example-org/${name}.git`);
     git(root, "commit", "-q", "--allow-empty", "-m", "first");
     return root;
   };
