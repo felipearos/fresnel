@@ -737,19 +737,22 @@ export function CiHealthPanel({
           `caseWord` is told whether the read happened, so an unread store
           says "case unknown" rather than "holding no case". */}
       {panel.doctors.length > 0 && <PanelCard title="The doctors" id={CI_PLACES.doctors}>
-        <ul className="space-y-1">
-          {panel.doctors.map((row) => (
-            <li key={row.loop} className="flex flex-wrap items-baseline gap-x-3 text-sm">
-              <span className="font-mono text-xs text-muted-foreground">{row.loop}</span>
-              <Tip content={row.case?.key}>
-                <span className={cn("truncate", WHOLE_ON_PHONE, row.case === null && "text-muted-foreground")}>
-                  {caseWord(row.case, health !== null)}
-                </span>
-              </Tip>
-            </li>
-          ))}
-        </ul>
-        {retriesToday}
+        {/* One box: a hidden line beside the list would still space it on a desktop. */}
+        <div className="space-y-5 md:space-y-0">
+          <ul className="space-y-1">
+            {panel.doctors.map((row) => (
+              <li key={row.loop} className="flex flex-wrap items-baseline gap-x-3 text-sm">
+                <span className="font-mono text-xs text-muted-foreground">{row.loop}</span>
+                <Tip content={row.case?.key}>
+                  <span className={cn("truncate", WHOLE_ON_PHONE, row.case === null && "text-muted-foreground")}>
+                    {caseWord(row.case, health !== null)}
+                  </span>
+                </Tip>
+              </li>
+            ))}
+          </ul>
+          {retriesToday}
+        </div>
       </PanelCard>}
       {/* Another repository's doctors are not known here, but what they retried is. */}
       {panel.doctors.length === 0 && retriesToday !== false && (
