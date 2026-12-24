@@ -45,8 +45,10 @@ export interface DemoLog {
   reload(nowMs: number): void;
   /** The world's simulated ms at real ms `nowMs`, on the visitor's clock (paused, sped up, capped). */
   simAt(nowMs: number): number;
-  /** Whether the world stands still (paused, or at the simulated cap): a Mark read then cannot date a stamp by the clock alone. */
-  standsStill(nowMs: number): boolean;
+  /** The simulated ms `facts`' alerts are aged against at real ms `nowMs`: `simAt`, or a constant 0 in a project of `fixedAges`. */
+  alertSimAt(facts: DemoProjectFacts, nowMs: number): number;
+  /** Whether `facts`' alerts stand still (paused, at the simulated cap, or of `fixedAges`): a Mark read then cannot date a stamp by the clock alone. */
+  alertsStandStill(facts: DemoProjectFacts, nowMs: number): boolean;
   /** The world's seed, which the bad day's replay starts from. */
   seed(): number;
   /** The real ms the world began at, which names a fresh command key. */
