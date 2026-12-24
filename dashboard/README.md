@@ -1891,8 +1891,10 @@ them, and refuses the writes.
   every alert of that loop at or before `through` is read. The page sends the
   newest unread alert's time, so one raised meanwhile stays unread. The mark is
   `.ralph/control/notifications-read.json` in the loop's checkout; it only moves
-  forward, and it records nothing but what the operator has seen. No
-  confirmation. Client errors are the control route's kinds.
+  forward, and it records nothing but what the operator has seen. The
+  route asks for no confirmation; the Notifications page asks before it marks
+  every loop's alerts, and a loop's own page does not. Client errors are the
+  control route's kinds.
 - `GET /api/loops/:name/history` — the loop's audit history, `{ loop,
   generatedAt, entries, runs, problems }`, newest first, at most 100. `runs` is
   `{ runs, problem }`: the loop's last 50 runs from `.ralph/logs/runs.jsonl`
@@ -2388,7 +2390,8 @@ says whether it got it and why not — with **Mark read**. **History** lists wha
 operators did to the loop, newest first: each command, Stop now and plugin
 repair with its outcome, the operator's reason, the recorded answer and, for a
 refused Stop now, the check that failed. The overview's **Notifications** panel
-shows the newest alerts across every loop. With no records, each panel says so;
+shows the newest alerts across every loop, and its **Mark all N read** asks
+first, saying how many are high priority. With no records, each panel says so;
 a record that cannot be read is a sentence in its panel, never a failed page.
 
 When a plugin is enabled for the project or the host, the loop page shows a **Fix** panel

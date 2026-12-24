@@ -14,8 +14,9 @@ import { Bell, CheckCheck, History, LoaderCircle, Rocket } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import type { Liveness, NotificationsPage, NotificationsView, NotificationView } from "../contracts";
+import type { Liveness, NotificationFeed, NotificationsPage, NotificationsView, NotificationView } from "../contracts";
 import {
   deliveryLine,
   deliveryTone,
@@ -31,6 +32,9 @@ import {
   refusalLine,
   runOutcome,
   SOURCE_WORD,
+  markAllLabel,
+  markAllQuestion,
+  unreadCounts,
   unreadMarks,
   updateLineOf,
   type Tone,
@@ -99,6 +103,8 @@ const Quiet = ({ children, tone = "neutral" }: { children: React.ReactNode; tone
   <p className={cn("text-sm", TONE_TEXT[tone])}>{children}</p>
 );
 
+type ReadMarks = { loop: string; through: string }[];
+
 /**
  * Mark alerts read, one loop at a time; answers the first failure, if any.
  * Relaying is the route's: on the remote page `send` follows a mark to the
@@ -106,7 +112,7 @@ const Quiet = ({ children, tone = "neutral" }: { children: React.ReactNode; tone
  * own result (the mark was not taken), so it is read off the answer.
  */
 async function markRead(
-  marks: { loop: string; through: string }[],
+  marks: ReadMarks,
   command: Command,
   onQueued: () => void,
 ): Promise<CommandError | string | null> {
@@ -121,38 +127,109 @@ async function markRead(
   return null;
 }
 
-function MarkReadButton({ marks, onDone }: { marks: { loop: string; through: string }[]; onDone: () => void }) {
+/** Sending marks and what came of it, for both buttons that mark alerts read. */
+function useMarkRead(onDone: () => void) {
   const [busy, setBusy] = useState(false);
   const [queued, setQueued] = useState(false);
   // In an object, so a second failure in the same words is a new answer.
   const [failed, setFailed] = useState<{ error: CommandError | string } | null>(null);
   const command = useCommand("/api/notifications/read");
-  if (marks.length === 0) return null;
+  const send = async (marks: ReadMarks) => {
+    setBusy(true);
+    const error = await markRead(marks, command, () => setQueued(true));
+    setFailed(error === null ? null : { error });
+    setQueued(false);
+    setBusy(false);
+    onDone();
+  };
+  return { busy, queued, failed, command, send };
+}
+
+/** A mark-read button with the last failure and the queued line beside it. */
+function MarkReadRow({ failed, queued, children }: Pick<ReturnType<typeof useMarkRead>, "failed" | "queued"> & { children: ReactNode }) {
   return (
     <div className="flex items-center gap-2">
       {failed !== null && (
         <AnswerLine answer={failed} className="text-xs text-status-bad">{typeof failed.error === "string" ? failed.error : <CommandNotice error={failed.error} />}</AnswerLine>
       )}
       {queued && <span className="text-xs text-muted-foreground">{RELAY_QUEUED}…</span>}
+      {children}
+    </div>
+  );
+}
+
+/** One loop's alerts, marked read in one tap. */
+function MarkReadButton({ marks, onDone }: { marks: ReadMarks; onDone: () => void }) {
+  const { busy, queued, failed, command, send } = useMarkRead(onDone);
+  if (marks.length === 0) return null;
+  return (
+    <MarkReadRow failed={failed} queued={queued}>
       <DisabledTip why={command.why} disabled={busy || command.disabled}>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy || command.disabled}
-          onClick={async () => {
-            setBusy(true);
-            const error = await markRead(marks, command, () => setQueued(true));
-            setFailed(error === null ? null : { error });
-            setQueued(false);
-            setBusy(false);
-            onDone();
-          }}
-        >
+        <Button variant="outline" size="sm" disabled={busy || command.disabled} onClick={() => void send(marks)}>
           {busy ? <LoaderCircle className="animate-spin" /> : <CheckCheck />}
           Mark read
         </Button>
       </DisabledTip>
-    </div>
+    </MarkReadRow>
+  );
+}
+
+/** Every loop's alerts, marked read after a confirmation: one tap would clear alerts nobody has seen, for good. */
+function MarkAllReadButton({ feeds, onDone }: { feeds: NotificationFeed[]; onDone: () => void }) {
+  const { busy, queued, failed, command, send } = useMarkRead(onDone);
+  const [open, setOpen] = useState(false);
+  // Taken at the first tap: the feed polls under the dialog, and an alert the
+  // reader was not told about must stay unread. Kept after a close, so the
+  // words do not go blank while the dialog animates out.
+  const [asked, setAsked] = useState<{ marks: ReadMarks; title: string; description: string } | null>(null);
+  const marks = unreadMarks(feeds);
+  const counts = unreadCounts(feeds);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setAsked({ marks, ...markAllQuestion(counts) });
+        setOpen(next);
+      }}
+    >
+      {/* Only the button goes when nothing is unread: a poll must not take an open dialog with it. */}
+      {marks.length > 0 && (
+        <MarkReadRow failed={failed} queued={queued}>
+          <DisabledTip why={command.why} disabled={busy || command.disabled}>
+            <DialogTrigger asChild>
+              <Button variant="outline" size="sm" disabled={busy || command.disabled}>
+                {busy ? <LoaderCircle className="animate-spin" /> : <CheckCheck />}
+                {markAllLabel(counts.total)}
+              </Button>
+            </DialogTrigger>
+          </DisabledTip>
+        </MarkReadRow>
+      )}
+      {asked !== null && (
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{asked.title}</DialogTitle>
+            <DialogDescription>{asked.description}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={command.disabled}
+              onClick={() => {
+                // Still on screen while it animates out: a second tap, or one after Cancel, sends nothing.
+                if (!open) return;
+                setOpen(false);
+                void send(asked.marks);
+              }}
+            >
+              Mark all read
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      )}
+    </Dialog>
   );
 }
 
@@ -389,7 +466,7 @@ export function NotificationsOverview({
         </CardTitle>
         <CardDescription className="text-xs">The newest alerts across every loop.</CardDescription>
         <CardAction>
-          <MarkReadButton marks={data === null ? [] : unreadMarks(data.loops)} onDone={reload} />
+          <MarkAllReadButton feeds={data?.loops ?? []} onDone={reload} />
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-3 px-5">

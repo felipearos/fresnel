@@ -10,10 +10,13 @@ import {
   emptyFeed,
   filterAlerts,
   historyNotes,
+  markAllLabel,
+  markAllQuestion,
   newestAt,
   NO_ALERT_FILTER,
   outcomeTone,
   runOutcome,
+  unreadCounts,
   unreadMarks,
   updateLineOf,
 } from "./feed-model";
@@ -57,6 +60,14 @@ const alert = (id: string, at: string, read = false, deliveries: NotificationVie
   unsent: null,
 });
 
+const feed = (loop: string, notifications: NotificationView[]): NotificationFeed => ({
+  loop,
+  notifications,
+  unread: notifications.filter((entry) => !entry.read).length,
+  readThrough: null,
+  problem: null,
+});
+
 describe("the feed's words", () => {
   it("says which channel did not take an alert, and why", () => {
     const failed = { channel: "plugin" as const, name: "orca", state: "failed" as const, why: "no Orca Run to send the alert to", at: null };
@@ -71,13 +82,6 @@ describe("the feed's words", () => {
 
   it("marks read through the newest unread alert of each loop that has one", () => {
     expect(newestAt([alert("a", "2026-09-22T10:00:00Z"), alert("b", "2026-09-22T12:00:00Z"), alert("c", "2026-09-22T11:00:00Z")])).toBe("2026-09-22T12:00:00Z");
-    const feed = (loop: string, notifications: NotificationView[]): NotificationFeed => ({
-      loop,
-      notifications,
-      unread: notifications.filter((entry) => !entry.read).length,
-      readThrough: null,
-      problem: null,
-    });
     expect(
       unreadMarks([
         feed("ralph", [alert("a", "2026-09-22T10:00:00Z"), alert("b", "2026-09-22T09:00:00Z")]),
@@ -89,6 +93,40 @@ describe("the feed's words", () => {
   it("explains an empty feed by its cause", () => {
     expect(emptyFeed({ kind: "missing", detail: "" }).text).toMatch(/no alerts yet/);
     expect(emptyFeed({ kind: "unreadable", detail: "EACCES" })).toEqual({ text: "The feed could not be read: EACCES", tone: "warn" });
+  });
+});
+
+describe("marking every loop's alerts read", () => {
+  it("counts the unread alerts of every loop, and the high ones among them", () => {
+    const normal = (id: string, read = false): NotificationView => ({ ...alert(id, "2026-09-22T10:00:00Z", read), priority: "normal" });
+    const high = (id: string, read = false): NotificationView => alert(id, "2026-09-22T10:00:00Z", read);
+    expect(unreadCounts([feed("ralph", [high("a"), normal("b"), high("c", true)]), feed("rafa", [high("d"), normal("e", true)]), feed("remo", [])])).toEqual({
+      total: 3,
+      high: 2,
+    });
+    expect(unreadCounts([])).toEqual({ total: 0, high: 0 });
+  });
+
+  it("names the count on the button", () => {
+    expect(markAllLabel(45)).toBe("Mark all 45 read");
+    expect(markAllLabel(1)).toBe("Mark 1 read");
+  });
+
+  it("asks about many alerts, and says how many are high priority", () => {
+    expect(markAllQuestion({ total: 45, high: 24 })).toEqual({
+      title: "Mark all 45 alerts read?",
+      description: "24 are high priority. They stay in the list, but this cannot be undone.",
+    });
+    expect(markAllQuestion({ total: 45, high: 1 }).description).toBe("1 is high priority. They stay in the list, but this cannot be undone.");
+    expect(markAllQuestion({ total: 45, high: 0 }).description).toBe("They stay in the list, but this cannot be undone.");
+  });
+
+  it("asks about a single alert in the singular", () => {
+    expect(markAllQuestion({ total: 1, high: 1 })).toEqual({
+      title: "Mark 1 alert read?",
+      description: "It is high priority. It stays in the list, but this cannot be undone.",
+    });
+    expect(markAllQuestion({ total: 1, high: 0 }).description).toBe("It stays in the list, but this cannot be undone.");
   });
 });
 
