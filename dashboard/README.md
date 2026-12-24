@@ -2206,6 +2206,12 @@ them, and refuses the writes.
   all, and `problem` then says so. The overview draws it on its own **CI health**
   page (`/ci`), which says so in place of the panel on a project that staffs
   no ci-doctor.
+  On a phone the page opens with `ui/ci-health-phone.tsx` (#1030) in place of
+  the four tiles: the repository picker with each main's colour, main's block
+  (its colour, its age and which doctor holds the worst open regression), the
+  counters, and "Needs you" (the open incidents and what was handed to a
+  person, each ticket once). Its rows open one detail sheet. The words, the
+  order and the colours are in `ui/ci-health-model.ts`.
   `lostTime.minutes` is an ESTIMATE from median red-BUILD wall time, not the
   per-job time it stands for: nothing in the store persists a job duration, so
   every surface that prints it says so.
@@ -4332,6 +4338,7 @@ measures and drives them there.
 - `SummaryStrip` (`ui/summary-strip.tsx`): the page's counters in one row, 44 px
   high, that scrolls sideways. The page gives the order; zeros are left out (but
   the chosen one, so it can be cleared), and an empty strip is not drawn. A
+  `value` stands in for the number, after the word ("Retries 6/6"). A
   counter has an `href` (another page), an `onJump` (a place on this one) or is a
   `filter`: one can be `chosen`, and a second tap clears it.
 - `Fold` (`ui/fold.tsx`): a section closed to one 48 px line with its title, count
