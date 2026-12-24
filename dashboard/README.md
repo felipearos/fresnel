@@ -4252,7 +4252,7 @@ rule (`"/backlog tap-target"`; a page outside a project is
 `"factory:/factory covered"`), under the ticket that fixes it. The list only
 shrinks: a line whose fault is gone fails the suite until it is deleted. Never
 add one for a page that passed. The frame around the pages (header, sleep and
-bridge banners, sidebar sheet, dialogs, toasts) cannot be listed. The suite
+bridge banners, bottom bar, sidebar sheet, dialogs, toasts) cannot be listed. The suite
 opens each of these at both widths, except the bridge banner, which only the
 remote page draws, and also simulates a notch and a home bar. Of the
 frame's dialogs it opens Sleep project, and it checks the automation editor's
@@ -4368,9 +4368,34 @@ is over 32 px high, when a title is cut or drawn twice, when an intro is left
 on the page, or when page-level text starts more than 16 px from the edge.
 The walk runs with the harness notice shown.
 
+#### The bottom bar
+
+On a phone the pages of a project, its settings and the Factory's have a bar at the
+foot of the screen (#991, `ui/bottom-bar.tsx`): **Agents, Backlog, Alerts, CI,
+More**. Alerts is the Notifications page. More opens the sidebar's sheet and
+stands for every page that is not in the bar; the header has no menu button
+there. A tap on the current page goes to its top. In Settings More opens the
+project's pages, and the header's title the sections. Alerts carries the unread
+count, which the sheet shows too, and Agents a dot while a loop awaits an
+approval, stopped on an error or is blocked (`needsOperator`,
+`ui/bottom-bar-model.ts`). Neither is read on a wider screen. All projects and
+Intake have no bar, and it is not drawn while a field has the keyboard open.
+
+A page adds to it from anywhere in its tree:
+
+- `<ActionBar label="…">`: the page's own buttons, 44 px high, above the bar and
+  always in sight. On a phone only, so a page draws its wider form itself.
+- `<BarPlaces places={…} />`: other places than the five, for as long as it is
+  mounted, also on a page that has no bar.
+
+`PhoneDock` measures both into `--dock`, and `ui/phone.css` keeps that much free
+at the page's end, and under toasts, corner notes and the save bar. A new
+element that sticks to the foot of the screen adds `var(--dock, 0px)` to its
+`bottom`. The length check leaves that room out, since it is the frame's.
+
 ### Phone pieces
 
-What every phone page of #988 is made of: a strip of counters and a fold (#992),
+What every phone page of #988 is made of, besides the frame: a strip of counters and a fold (#992),
 the phone form of a table or a list (#993), and a sheet of filters (#994). The gallery at
 `/states` draws their forms (`ui/phone-gallery.tsx`), and the phone suite
 measures and drives them there.

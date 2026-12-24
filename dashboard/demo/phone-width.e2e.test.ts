@@ -817,29 +817,38 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
+  /** An iPhone with a notch, upright and on its side. */
+  const UPRIGHT: Insets = { top: 47, right: 0, bottom: 34, left: 0 };
+  const SIDEWAYS: Insets = { top: 0, right: 47, bottom: 21, left: 47 };
+  const NONE: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+  /** Has the browser report `insets` as `env(safe-area-inset-*)`, and waits until the header has made room for them. */
+  async function withInsets(page: Page, insets: Insets): Promise<void> {
+    const devtools = await page.context().newCDPSession(page);
+    await devtools.send("Emulation.setSafeAreaInsetsOverride", { insets });
+    await devtools.detach();
+    // Also what proves the simulation took: without it every check below would pass on nothing.
+    await page.waitForFunction(
+      ({ top, right }) => {
+        const px = (selector: string, side: "paddingTop" | "paddingRight"): number =>
+          parseFloat(getComputedStyle(document.querySelector(selector)!)[side]);
+        return px("[data-frame-header]", "paddingTop") === top && px('[data-slot="sidebar-inset"]', "paddingRight") === right;
+      },
+      insets,
+      { timeout: RENDER_TIMEOUT_MS },
+    );
+  }
+
+  async function open(page: Page, path: string): Promise<void> {
+    await page.goto(`${demo!.origin}${path}`, { timeout: RENDER_TIMEOUT_MS });
+    expect(await rendered(page)).toBe(true);
+  }
+
+  /** The bottom bar of a project's pages, and its last place, which opens the sidebar's sheet. */
+  const barOf = (page: Page): Locator => page.locator("[data-bottom-bar]");
+  const moreOf = (page: Page): Locator => barOf(page).getByRole("button", { name: "More" });
+
   describe("the frame", () => {
-    /** An iPhone with a notch, upright and on its side. */
-    const UPRIGHT: Insets = { top: 47, right: 0, bottom: 34, left: 0 };
-    const SIDEWAYS: Insets = { top: 0, right: 47, bottom: 21, left: 47 };
-    const NONE: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
-
-    /** Has the browser report `insets` as `env(safe-area-inset-*)`, and waits until the header has made room for them. */
-    async function withInsets(page: Page, insets: Insets): Promise<void> {
-      const devtools = await page.context().newCDPSession(page);
-      await devtools.send("Emulation.setSafeAreaInsetsOverride", { insets });
-      await devtools.detach();
-      // Also what proves the simulation took: without it every check below would pass on nothing.
-      await page.waitForFunction(
-        ({ top, right }) => {
-          const px = (selector: string, side: "paddingTop" | "paddingRight"): number =>
-            parseFloat(getComputedStyle(document.querySelector(selector)!)[side]);
-          return px("[data-frame-header]", "paddingTop") === top && px('[data-slot="sidebar-inset"]', "paddingRight") === right;
-        },
-        insets,
-        { timeout: RENDER_TIMEOUT_MS },
-      );
-    }
-
     /** What is wrong with the frame as it stands: the seven rules, then its controls under a notch. */
     async function frameProblems(page: Page, what: string, width: number): Promise<string[]> {
       const faults = (await page.evaluate(auditPage)).filter(({ region }) => region === "frame");
@@ -848,11 +857,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       for (const name of await page.evaluate(controlsUnderInsets, UPRIGHT)) problems.push(`${what} at ${width}px: under the notch or the home bar: ${name}`);
       await withInsets(page, NONE);
       return problems;
-    }
-
-    async function open(page: Page, path: string): Promise<void> {
-      await page.goto(`${demo!.origin}${path}`, { timeout: RENDER_TIMEOUT_MS });
-      expect(await rendered(page)).toBe(true);
     }
 
     it.each(SCREENS)("has no fault at $width px: header, sleep banner, harness notice, sidebar sheet, dialog and toast", async (screen) => {
@@ -891,7 +895,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         problems.push(...(await frameProblems(page, "harness notice", screen.width)));
         await harness.getByRole("button", { expanded: true }).click();
 
-        await page.locator('[data-sidebar="trigger"]').click();
+        await moreOf(page).click();
         const sidebar = page.locator('[data-slot="sidebar"][data-mobile="true"]');
         await sidebar.waitFor();
         problems.push(...(await frameProblems(page, "sidebar sheet", screen.width)));
@@ -1136,6 +1140,362 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       } finally {
         await context.close();
       }
+    });
+  });
+
+  describe("the bottom bar (#991)", () => {
+    /** The four pages the bar opens by itself: the name on the bar, the address and the title in the header. */
+    const PLACES = [
+      { label: "Agents", path: "/", title: "Agents" },
+      { label: "Backlog", path: "/backlog", title: "Backlog" },
+      { label: "Alerts", path: "/notifications", title: "Notifications" },
+      { label: "CI", path: "/ci", title: "CI health" },
+    ] as const;
+
+    /** The sidebar's sheet, which More opens. */
+    const sheetOf = (page: Page): Locator => page.locator('[data-slot="sidebar"][data-mobile="true"]');
+    const placeOf = (page: Page, label: string): Locator => barOf(page).getByRole("link", { name: new RegExp(`^${label}`) });
+    const toggleOf = (page: Page): Locator => page.locator("[data-frame-header]").getByRole("button", { name: "Toggle Sidebar" });
+
+    /** Runs `check` on a phone of its own, whose factory stands still: no count changes between two readings. */
+    async function onStillPhone(check: (page: Page) => Promise<void>): Promise<void> {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await check(page);
+      } finally {
+        await context.close();
+      }
+    }
+
+    /** As a finger closes the sheet: a tap beside it. */
+    async function closeSheet(page: Page): Promise<void> {
+      const { width, height } = page.viewportSize()!;
+      await page.touchscreen.tap(width - 15, height / 2);
+      await sheetOf(page).waitFor({ state: "detached" });
+    }
+
+    /**
+     * Scrolls to the end, and says how far above the dock the last thing drawn
+     * in the page's body ends: negative when the dock is over it. What is drawn,
+     * not the body's own box, whose padding would hide a few lost px. Handed to
+     * `page.evaluate`, so self-contained; one call, so no refresh comes between.
+     */
+    function roomAboveDock(): { room: number; last: string; dock: number } {
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+      const body = document.querySelector("[data-page-body]")!;
+      let end = -Infinity;
+      let last = "";
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        const text = node.nodeType === Node.TEXT_NODE;
+        const element = text ? node.parentElement! : (node as Element);
+        // A box of its own ends the page only when a finger can use it, or it is a picture.
+        if (text ? node.nodeValue!.trim() === "" : !element.matches("button, a[href], input, select, textarea, img, svg")) continue;
+        if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+        const range = document.createRange();
+        range.selectNode(node);
+        const box = range.getBoundingClientRect();
+        let [top, bottom, left, right] = [box.top, box.bottom, box.left, box.right];
+        // What a box that scrolls or cuts hides is not drawn: the words for a screen reader too.
+        for (let around: Element | null = element; around !== null && around !== body; around = around.parentElement) {
+          const { overflowX, overflowY } = getComputedStyle(around);
+          const edge = around.getBoundingClientRect();
+          if (overflowY !== "visible") [top, bottom] = [Math.max(top, edge.top), Math.min(bottom, edge.bottom)];
+          if (overflowX !== "visible") [left, right] = [Math.max(left, edge.left), Math.min(right, edge.right)];
+        }
+        if (bottom - top <= 1 || right - left <= 1 || bottom <= end) continue;
+        end = bottom;
+        last = (element.textContent ?? "").trim().slice(0, 40) || element.tagName.toLowerCase();
+      }
+      const dock = document.querySelector("[data-phone-dock]")!.getBoundingClientRect();
+      return { room: dock.top - end, last, dock: dock.height };
+    }
+
+    /** How far above the dock `note` ends, once it stands still: a toast slides in. NaN if it never does. */
+    const gapUnder = (note: Locator): Promise<number> =>
+      note.evaluate(
+        (element) =>
+          new Promise<number>((done) => {
+            let [last, same, left] = [NaN, 0, 600];
+            const look = (): void => {
+              const { bottom } = element.getBoundingClientRect();
+              same = bottom === last ? same + 1 : 0;
+              last = bottom;
+              left -= 1;
+              if (same >= 5) done(document.querySelector("[data-phone-dock]")!.getBoundingClientRect().top - bottom);
+              else if (left === 0) done(NaN);
+              else requestAnimationFrame(look);
+            };
+            look();
+          }),
+      );
+
+    it("opens each of its pages in one tap, and any other through More", async () => {
+      await onStillPhone(async (page) => {
+        for (const { label, path, title } of PLACES) {
+          await open(page, ofProject("/ownership"));
+          expect(await toggleOf(page).count(), "the header's own menu button").toBe(0);
+          await placeOf(page, label).tap();
+          await page.locator("[data-frame-header] h1", { hasText: title }).waitFor();
+          expect(new URL(page.url()).pathname).toBe(ofProject(path));
+          expect(await rendered(page)).toBe(true);
+        }
+        await moreOf(page).tap();
+        await sheetOf(page).getByRole("link", { name: "Labels", exact: true }).tap();
+        await page.locator("[data-frame-header] h1", { hasText: "Labels" }).waitFor();
+        expect(new URL(page.url()).pathname).toBe(ofProject("/labels"));
+        await sheetOf(page).waitFor({ state: "detached" });
+      });
+    });
+
+    it("marks the one place you are at, which is More for a page behind it", async () => {
+      await onStillPhone(async (page) => {
+        const marked = (): Promise<string[]> =>
+          barOf(page)
+            .locator("[aria-current]")
+            .evaluateAll((places) => places.map((place) => `${place.querySelector(":scope > span:not([aria-hidden]):not(:has(svg))")!.textContent}: ${place.getAttribute("aria-current")}`));
+        for (const { label, path } of PLACES) {
+          await open(page, ofProject(path));
+          expect(await marked(), path).toEqual([`${label}: page`]);
+        }
+        for (const path of [ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), ofProject("/labels"), ofProject("/settings/gates"), "/settings/accounts"]) {
+          await open(page, path);
+          expect(await marked(), path).toEqual(["More: true"]);
+        }
+      });
+    });
+
+    it("goes back to the top of the page you are at, and to no other address", async () => {
+      await onStillPhone(async (page) => {
+        for (const { label, path } of PLACES) {
+          await open(page, ofProject(path));
+          await settled(page, SCREENS[0].width);
+          const before = { url: page.url(), entries: await page.evaluate(() => history.length) };
+          expect(await page.evaluate(() => (window.scrollTo({ top: 200, behavior: "instant" }), window.scrollY)), `${path} has nothing to scroll`).toBeGreaterThan(0);
+          await placeOf(page, label).tap();
+          await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+          expect({ url: page.url(), entries: await page.evaluate(() => history.length) }).toEqual(before);
+        }
+      });
+    });
+
+    it("counts the unread alerts as the Notifications page and the sidebar do", async () => {
+      await onStillPhone(async (page) => {
+        await open(page, ofProject("/notifications"));
+        const said = await page.locator('[data-page-body] [data-slot="badge"]', { hasText: /^\d+ unread$/ }).innerText();
+        const count = barOf(page).locator("[data-bar-count]");
+        await count.waitFor();
+        expect(`${await count.innerText()} unread`).toBe(said);
+        await moreOf(page).tap();
+        const row = sheetOf(page).locator('[data-sidebar="menu-item"]').filter({ has: page.getByRole("link", { name: "Notifications", exact: true }) });
+        expect(`${await row.locator('[data-sidebar="menu-badge"]').innerText()} unread`).toBe(said);
+      });
+    });
+
+    it("has a dot on Agents where a loop waits on the operator, and none where no loop does", async () => {
+      /** The loops of `project` that wait on the operator, by the demo's own answers. */
+      const waitingIn = (page: Page, project: string): Promise<{ loops: number; waiting: string[] }> =>
+        page.evaluate(async (id) => {
+          const read = async (path: string) => (await fetch(`/api/p/${id}${path}`)).json();
+          const { loops } = (await read("/loops")) as { loops: { loop: string; loopStatus: string; supervisor: string }[] };
+          const waiting: string[] = [];
+          for (const { loop, loopStatus, supervisor } of loops) {
+            const { hold } = (await read(`/loops/${loop}/control`)) as { hold: { kind: string } | null };
+            if (loopStatus === "failed" || (loopStatus === "blocked" && hold?.kind !== "pause") || (supervisor === "alive" && hold?.kind === "approval")) waiting.push(loop);
+          }
+          return { loops: loops.length, waiting };
+        }, project);
+      await onStillPhone(async (page) => {
+        const dot = barOf(page).locator("[data-bar-dot]");
+        await open(page, ofProject("/"));
+        expect((await waitingIn(page, SHOWCASE_ID)).waiting).not.toEqual([]);
+        await dot.waitFor();
+        expect(await placeOf(page, "Agents").textContent()).toContain("an agent needs you");
+
+        await open(page, "/p/storefront/");
+        const calm = await waitingIn(page, "storefront");
+        expect(calm.loops).toBeGreaterThan(0);
+        expect(calm.waiting).toEqual([]);
+        // The bar's other mark is drawn, so its reads are in.
+        await barOf(page).locator("[data-bar-count]").waitFor();
+        await settled(page, SCREENS[0].width);
+        expect(await dot.count()).toBe(0);
+      });
+    });
+
+    it("leaves the end of every page of a project in sight, with a home bar and without", async () => {
+      const deadline = Date.now() + WALK_DEADLINE_MS;
+      const problems: string[] = [];
+      const waiting = PHONE_PAGES.filter((path) => path.startsWith(ofProject("/")));
+      const measure = async (page: Page, path: string): Promise<void> => {
+        await page.setViewportSize(SCREENS[0]);
+        await open(page, path);
+        for (const { width, height } of SCREENS) {
+          await page.setViewportSize({ width, height });
+          for (const insets of [NONE, UPRIGHT]) {
+            await withInsets(page, insets);
+            await settled(page, width);
+            const { room, last, dock } = await page.evaluate(roomAboveDock);
+            const where = `${path} at ${width}px${insets === UPRIGHT ? " with a home bar" : ""}`;
+            // Without a bar there would be nothing to be clear of, and without content nothing to measure.
+            if (dock < 44 || last === "") problems.push(`${where}: the dock is ${dock}px high, and the page ends in "${last}"`);
+            else if (room < 0) problems.push(`${where}: the dock is ${-room}px over "${last}"`);
+          }
+        }
+      };
+      const worker = async (): Promise<void> => {
+        await onStillPhone(async (page) => {
+          for (let path = waiting.shift(); path !== undefined; path = waiting.shift()) {
+            if (Date.now() > deadline) problems.push(`${path}: not measured, the walk's ${WALK_DEADLINE_MS}ms were up`);
+            else await measure(page, path).catch((error: unknown) => problems.push(`${path}: could not be measured: ${String(error)}`));
+          }
+        });
+      };
+      await Promise.all(Array.from({ length: PAGES_AT_ONCE }, worker));
+      expect(problems, problems.join("\n")).toEqual([]);
+    });
+
+    it("has a toast and the settings' save bar end above it", async () => {
+      await onStillPhone(async (page) => {
+        // The toast stays, however long a loaded host takes to measure it.
+        await page.addInitScript((life) => {
+          const later = window.setTimeout.bind(window);
+          window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) =>
+            later(run, ms === life ? 2 ** 30 : ms, ...rest)) as typeof window.setTimeout;
+        }, TOAST_MS * 2);
+        const measure = async (what: string, note: Locator): Promise<void> => {
+          await note.waitFor();
+          for (const screen of SCREENS) {
+            await page.setViewportSize(screen);
+            for (const insets of [NONE, UPRIGHT]) {
+              await withInsets(page, insets);
+              await settled(page, screen.width);
+              const gap = await gapUnder(note);
+              const where = `${what} at ${screen.width}px, home bar of ${insets.bottom}px`;
+              expect(gap, where).toBeGreaterThanOrEqual(0);
+              // Right above it: one that is far up is not where the dock could cover it.
+              expect(gap, where).toBeLessThanOrEqual(32);
+            }
+          }
+          await withInsets(page, NONE);
+          await page.setViewportSize(SCREENS[0]);
+        };
+        await open(page, "/p/night-batch/");
+        await page.locator("[data-frame-header]").getByRole("button", { name: "Wake project" }).tap();
+        await measure("the toast", page.locator('ol[aria-label="Notifications"] li').first());
+
+        await open(page, ofProject("/settings/gates"));
+        await page.getByRole("button", { name: "Add gate lint-css" }).tap();
+        await measure("the save bar", page.locator("[data-save-bar]"));
+      });
+    });
+
+    it("has a page's actions right above it, and the page's end clear of both", async () => {
+      await onEachScreen(ofProject("/states"), async (page, width) => {
+        const example = page.locator("#gallery-dock");
+        const actions = page.locator("[data-action-bar]");
+        const height = (): Promise<number> => page.evaluate(() => document.documentElement.scrollHeight);
+        const before = await height();
+        await example.getByRole("button", { name: "Action bar" }).tap();
+        await actions.waitFor();
+        await settled(page, width);
+        const [above, bar] = [await boxOf(actions), await boxOf(barOf(page))];
+        expect(above.y + above.height).toBeLessThanOrEqual(bar.y);
+        expect(bar.y - (above.y + above.height)).toBeLessThanOrEqual(1);
+        const buttons = await actions.getByRole("button").evaluateAll((all) => all.map((button) => button.getBoundingClientRect().height));
+        expect(buttons).toHaveLength(2);
+        expect(Math.min(...buttons)).toBeGreaterThanOrEqual(44);
+        expect(await height()).toBe(before + above.height);
+        const { room, last, dock } = await page.evaluate(roomAboveDock);
+        expect(dock).toBeGreaterThanOrEqual(above.height + bar.height);
+        expect(room, `the dock over "${last}" at ${width}px`).toBeGreaterThanOrEqual(0);
+
+        await actions.getByRole("button", { name: "Discard" }).tap();
+        await actions.waitFor({ state: "detached" });
+        await expect.poll(height, { timeout: RENDER_TIMEOUT_MS }).toBe(before);
+      }, stillPhone);
+    });
+
+    it("draws a page's own places instead of the four, for as long as the page gives them", async () => {
+      await onStillPhone(async (page) => {
+        await open(page, ofProject("/states"));
+        const toggle = page.locator("#gallery-dock").getByRole("button", { name: "Other places" });
+        const names = (): Promise<string[]> => barOf(page).locator("> *").evaluateAll((places) => places.map((place) => place.querySelector(":scope > span:not([aria-hidden]):not(:has(svg))")!.textContent!));
+        const four = [...PLACES.map(({ label }) => label), "More"];
+        expect(await names()).toEqual(four);
+        await toggle.tap();
+        await expect.poll(names, { timeout: RENDER_TIMEOUT_MS }).toEqual(["Home", "Inbox", "Views"]);
+        await toggle.tap();
+        await expect.poll(names, { timeout: RENDER_TIMEOUT_MS }).toEqual(four);
+      });
+    });
+
+    it("gives its room to the keyboard while a field is typed in", async () => {
+      await onStillPhone(async (page) => {
+        await open(page, ofProject("/notifications"));
+        const field = page.getByRole("searchbox", { name: "Search alerts" });
+        const low = { width: SCREENS[0].width, height: 500 };
+        await field.tap();
+        await page.setViewportSize(low);
+        await barOf(page).waitFor({ state: "hidden" });
+        await field.blur();
+        await barOf(page).waitFor({ state: "visible" });
+        await field.focus();
+        await barOf(page).waitFor({ state: "hidden" });
+        // The keyboard goes, and the field's focus with it.
+        await field.blur();
+        await page.setViewportSize(SCREENS[0]);
+        await settled(page, SCREENS[0].width);
+        await barOf(page).waitFor({ state: "visible" });
+      });
+    });
+
+    it("is not on All projects or the intake", async () => {
+      await onStillPhone(async (page) => {
+        for (const path of ["/factory", ofProject("/intake")]) {
+          await open(page, path);
+          await settled(page, SCREENS[0].width);
+          expect(await barOf(page).count(), path).toBe(0);
+        }
+      });
+    });
+
+    it("is not on a desktop, where the header opens the sidebar", async () => {
+      const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        for (const path of ["/", "/backlog", "/settings/gates"]) {
+          await open(page, ofProject(path));
+          await toggleOf(page).waitFor();
+          expect(await barOf(page).isVisible(), path).toBe(false);
+        }
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("opens the project's pages in Settings, where the title opens the sections", async () => {
+      await onStillPhone(async (page) => {
+        const link = (name: string): Locator => sheetOf(page).getByRole("link", { name, exact: true });
+        await open(page, ofProject("/settings/gates"));
+        await moreOf(page).tap();
+        await link("Backlog").waitFor();
+        expect(await link("Claude accounts").count()).toBe(0);
+        await closeSheet(page);
+        await page.locator("[data-frame-header] h1").getByRole("button").tap();
+        await link("Claude accounts").waitFor();
+        expect(await link("Backlog").count()).toBe(0);
+
+        await open(page, ofProject("/backlog"));
+        await moreOf(page).tap();
+        await link("Settings").tap();
+        await page.waitForURL(`**${ofProject("/settings/general")}`);
+        await link("Claude accounts").waitFor();
+        expect(await sheetOf(page).isVisible()).toBe(true);
+      });
     });
   });
 
@@ -2958,7 +3318,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         sheet: "add project, from the sidebar",
         path: ofProject("/"),
         open: [
-          (page) => page.locator('[data-sidebar="trigger"]').click(),
+          (page) => moreOf(page).click(),
           (page) => page.locator('[data-slot="sidebar"][data-mobile="true"]').getByRole("button", { name: "Add project" }).click(),
         ],
         save: /^Add project$/,
@@ -3337,7 +3697,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         if (from === "All projects") {
           await page.locator("[data-frame-header]").getByRole("link", { name: "Settings" }).tap();
         } else {
-          await page.locator("[data-frame-header]").getByRole("button", { name: "Toggle Sidebar" }).tap();
+          await moreOf(page).tap();
           await menu.getByRole("link", { name: "Settings", exact: true }).tap();
         }
         // The one tap on Settings shows every section, not only the page it opens on.

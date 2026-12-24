@@ -488,11 +488,12 @@ export function measureLength(what: "page" | "sheet"): number {
   const sheet = [...document.querySelectorAll(SHEETS)].at(-1);
   if (what === "sheet" && sheet === undefined) throw new Error("no sheet or dialog is open, so there is none to measure");
 
-  // The demo's own bar is no part of the dashboard, and the page keeps room for it.
+  // The demo's own bar is no part of the dashboard, and the page keeps room for
+  // it. The bottom bar is the frame's (#991): its room is on every page alike.
   const style = document.createElement("style");
   style.textContent = `
     [data-demo-banner] { display: none !important; }
-    :root { --demo-banner-height: 0px !important; }
+    :root { --demo-banner-height: 0px !important; --dock: 0px !important; }
   `;
   document.head.append(style);
 
