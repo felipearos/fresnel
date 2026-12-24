@@ -1996,7 +1996,7 @@ them, and refuses the writes.
   keeps between 360px and 600px, and leaves the page at least 420px.
   The panel and its toggle appear only on the pages that draw tickets or PRs
   (`PANEL_PAGES` in `ui/side-panel-model.ts`: the agents, a loop's page, the
-  backlog, CI, notifications, ownership and reconciliation), and there only where the page
+  backlog, CI, notifications, ownership, reconciliation and the gallery at `/states`), and there only where the page
   and the panel both fit at their minimums beside the sidebar. The page still scrolls the window; the
   panel sticks under the header. The PR list is capped at `gh`'s
   `OPEN_PULLS_LIMIT` (200), and says so when it is full. A PR
@@ -2813,7 +2813,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `preview.ts` — `bun run dashboard:preview` serves the real shell over canned
   loops on its own port, rebuilding on `ui/` changes (`RALPH_PREVIEW_WATCH=0`
   turns that off, as `dashboard:dev` does); `/states` renders every
-  loop-header state. It never touches a loop. Its loops are a canned
+  loop-header state and the [pieces of the phone pages](#phone-pieces). It never touches a loop. Its loops are a canned
   `RuntimeSnapshot`, rebuilt per read. The preview is an adapter of the route
   registry: every row has one decision in a mapping the compiler checks
   complete (`preview-decisions.ts`), so a new row fails to compile until the
@@ -4257,3 +4257,42 @@ area (#865). What a page lays out differently on a phone it
 says with Tailwind's `max-md:`, the same breakpoint. A row of view tabs is a
 `TabStrip` (`ui/tab-strip.tsx`): on a phone it scrolls sideways in one row and
 keeps the chosen tab in view.
+
+### Phone pieces
+
+The phone form of a table or a list (#993, for the pages of #988). The gallery
+at `/states` draws each of its forms (`ui/phone-gallery.tsx`), and the phone
+suite measures and drives them there.
+
+- `RecordRow` (`ui/record-row.tsx`): a title of up to two lines, one line of
+  facts, and optionally a status (an icon and its word), a value at the right, a
+  face at the left, an indent and a thin bar. With `onOpen` the whole row is one
+  button, at least 44 px high.
+- `RecordList` (same file): rows under small group headings, the `first` few and
+  a "Show all N" button.
+- `DetailSheet` (`ui/detail-sheet.tsx`) with `useDetailSheet(id)`
+  (`ui/use-detail-sheet.ts`): the bottom sheet a row opens.
+
+```tsx
+const sheet = useDetailSheet("runs"); // one id per sheet of the page
+<RecordRow title={run.title} {...sheet.row(run.id)} />
+<DetailSheet sheet={sheet} find={(id) => runs?.find((run) => run.id === id) ?? (runs ? null : undefined)}>
+  {(run) => ({
+    title: run.title,
+    body: <DetailFields fields={[{ label: "Started", value: run.started }]} />,
+    foot: <Button onClick={() => stop(run.id)}>Stop</Button>,
+    views: { log: { title: "Log", body: <Log run={run.id} /> } }, // sheet.show("log")
+  })}
+</DetailSheet>
+```
+
+`find` reads the page's live data on every draw. `null` means the record is
+gone: the sheet stays open on how it was last seen, says so, and its foot stops
+working. `undefined` means the data has not been read yet. `sheet.open(id)` on
+an open sheet swaps the record; `form: true` gives a view the full height. The
+words of the list and of the sheet are set with `texts`.
+
+What is open is in the history entry (`ui/detail-sheet-model.ts`), not in the
+address: Back closes the second view, then the sheet, and a ticket opened from
+the sheet lies over it. What else rewrites the entry while a sheet may be open
+must carry `keptSheetState`, or the sheet closes.
