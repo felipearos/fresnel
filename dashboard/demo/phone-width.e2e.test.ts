@@ -643,7 +643,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       );
     }
 
-    /** What is wrong with the frame as it stands: the six rules, then its controls under a notch. */
+    /** What is wrong with the frame as it stands: the seven rules, then its controls under a notch. */
     async function frameProblems(page: Page, what: string, width: number): Promise<string[]> {
       const faults = (await page.evaluate(auditPage)).filter(({ region }) => region === "frame");
       const problems = faults.map(({ rule, element, detail }) => `${what} at ${width}px: ${rule}: ${element} (${detail})`);
@@ -711,10 +711,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         problems.push(...(await frameProblems(page, "dialog on a short screen", screen.width)));
         await page.setViewportSize(screen);
 
-        // The dialog with the most in it: tabs, long texts and small print.
+        // A sheet over the whole screen, its head and foot at the edges: here for the notch, its faults are "the sheets"' to find.
         await open(page, "/settings/automations");
         await page.getByRole("button", { name: "New automation" }).first().click();
-        await dialog.locator("textarea").first().waitFor();
+        await page.locator('[data-slot="sheet-content"] textarea').first().waitFor();
         problems.push(...(await frameProblems(page, "automation editor", screen.width)));
 
         expect(problems, problems.join("\n")).toEqual([]);
@@ -1008,6 +1008,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await page.getByRole("menuitem", { name }).click();
     };
 
+    const AUTOMATIONS = "/settings/automations";
+
     /** Where each sheet is, what opens it, and the button that saves it (none: it only lists or explains). */
     const SHEETS: readonly { sheet: string; path: string; open: readonly Opener[]; save: RegExp | null; asksNothing?: true }[] = [
       { sheet: "models", path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), open: [press(/^Models/)], save: /^Save lineup$/ },
@@ -1037,6 +1039,28 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         open: [press("Add connector"), (page) => page.locator('[data-slot="dialog-content"]').getByRole("button", { name: "Add", exact: true }).first().click()],
         save: /^Connect$/,
       },
+      { sheet: "automation editor, agent prompt", path: AUTOMATIONS, open: [press("New automation"), press(/^More options/)], save: /^Create$/ },
+      {
+        sheet: "automation editor, loop action",
+        path: AUTOMATIONS,
+        open: [press("New automation"), (page) => page.getByRole("radio", { name: "Loop action" }).click(), press(/^More options/)],
+        save: /^Create$/,
+      },
+      {
+        // The one demo project of several repositories: only there is Repository drawn.
+        sheet: "automation editor, with a repository",
+        path: AUTOMATIONS,
+        open: [
+          press("New automation"),
+          (page) => page.locator("#automation-project").click(),
+          (page) => page.getByRole("option", { name: SHOWCASE_ID, exact: true }).click(),
+          (page) => page.locator("#automation-repo").waitFor(),
+        ],
+        save: /^Create$/,
+      },
+      // The demo's fullest of each kind: one with a precheck and a branch, one with loops as chips.
+      { sheet: "automation editor, an existing prompt", path: AUTOMATIONS, open: [press(/^Nightly flake hunt/), press(/^More options/)], save: /^Save$/ },
+      { sheet: "automation editor, an existing loop action", path: AUTOMATIONS, open: [press(/^Pause two coders/), press(/^More options/)], save: /^Save$/ },
     ];
 
     /**
@@ -1131,6 +1155,155 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       } finally {
         await context.close();
       }
+    });
+
+    describe("the automation editor (#1046)", () => {
+      const editor = (page: Page): Locator => page.locator('[data-slot="sheet-content"]');
+      const more = (page: Page): Locator => editor(page).getByRole("button", { name: /^More options/ });
+
+      /** Runs `check` on a new automation's editor, opened and at rest on `screen`. */
+      async function onEditor(screen: { width: number; height: number }, check: (page: Page) => Promise<void>): Promise<void> {
+        const context = await phone();
+        try {
+          const page = await context.newPage();
+          await page.setViewportSize(screen);
+          await openSheet(page, AUTOMATIONS, [press("New automation")]);
+          await check(page);
+        } finally {
+          await context.close();
+        }
+      }
+
+      /** Two frames on: what an event set off has been drawn. */
+      const drawn = (page: Page): Promise<void> =>
+        page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+      it("opens with no field in focus and More options closed, and only Cancel closes it", async () => {
+        await onEditor(SCREENS[0], async (page) => {
+          expect(await page.evaluate(() => document.activeElement?.getAttribute("data-slot"))).toBe("sheet-content");
+          expect(await more(page).getAttribute("aria-expanded")).toBe("false");
+          const summary = await more(page).innerText();
+          await more(page).tap();
+          const timezone = await page.locator("#automation-timezone").inputValue();
+          expect(timezone).not.toBe("");
+          expect(summary).toContain(timezone);
+          expect(summary).toContain(`${await page.locator("#automation-grace").innerText()} grace`);
+          expect(await page.locator("#automation-precheck").inputValue()).toBe("");
+          expect(summary).toContain("no precheck");
+
+          const name = page.locator("#automation-name");
+          await name.fill("Half written");
+          await page.keyboard.press("Escape");
+          await drawn(page);
+          expect(await editor(page).getAttribute("data-state")).toBe("open");
+          // By hand: the sheet is as wide as the screen, so no finger reaches what is behind it.
+          await page.locator('[data-slot="sheet-overlay"]').evaluate((overlay) => {
+            const touch = { bubbles: true, cancelable: true, composed: true, pointerType: "touch", isPrimary: true };
+            overlay.dispatchEvent(new PointerEvent("pointerdown", touch));
+            overlay.dispatchEvent(new PointerEvent("pointerup", touch));
+            overlay.dispatchEvent(new PointerEvent("click", touch));
+          });
+          await drawn(page);
+          expect(await editor(page).getAttribute("data-state")).toBe("open");
+          expect(await name.inputValue()).toBe("Half written");
+
+          await editor(page).getByRole("button", { name: "Cancel" }).tap();
+          await editor(page).waitFor({ state: "detached" });
+        });
+      });
+
+      it("opens More options on a problem in it, and keeps its foot above a keyboard with every problem listed", async () => {
+        await onEditor(SCREENS[0], async (page) => {
+          await more(page).tap();
+          await page.locator("#automation-timezone").fill("");
+          await more(page).tap();
+          await page.locator("#automation-timezone").waitFor({ state: "detached" });
+          // An empty cron line as well: then all that can be wrong with a draft at once is.
+          await page.locator("#automation-schedule").tap();
+          await page.getByRole("option", { name: "Custom" }).tap();
+          await page.getByRole("textbox", { name: "Cron line" }).fill("");
+          await editor(page).getByRole("button", { name: "Create", exact: true }).tap();
+
+          await page.locator("#automation-timezone").waitFor();
+          expect(await more(page).getAttribute("aria-expanded")).toBe("true");
+          const foot = page.locator('[data-slot="sheet-footer"]');
+          await foot.getByText("Name a timezone").waitFor();
+
+          await page.setViewportSize({ width: 390, height: 500 });
+          await settled(page, 390);
+          const problems = foot.getByRole("listitem");
+          expect(await problems.allInnerTexts()).toEqual([
+            expect.stringMatching(/^Name the automation/),
+            expect.stringMatching(/^Write the prompt/),
+            expect.stringMatching(/^A cron line/),
+            expect.stringMatching(/^Name a timezone/),
+          ]);
+          const inView = async (control: Locator): Promise<void> => {
+            const { x, y, width, height } = await boxOf(control);
+            expect([x >= 0, y >= 0, x + width <= 390, y + height <= 500], String(control)).toEqual([true, true, true, true]);
+          };
+          await inView(foot);
+          for (const name of ["Cancel", "Create"]) {
+            const button = foot.getByRole("button", { name, exact: true });
+            await inView(button);
+            expect((await boxOf(button)).height, name).toBeGreaterThanOrEqual(44);
+          }
+          // The list scrolls in its own box, so the last of them is a swipe away and not lost.
+          for (const problem of await problems.all()) {
+            await problem.scrollIntoViewIfNeeded();
+            const seen = await problem.evaluate((item) => {
+              const [own, list] = [item.getBoundingClientRect(), item.parentElement!.getBoundingClientRect()];
+              return own.top >= list.top - 1 && own.bottom <= list.bottom + 1;
+            });
+            expect(seen, await problem.innerText()).toBe(true);
+          }
+        });
+      });
+
+      it("lists its templates inside a short screen, and one picked fills the name and the prompt", async () => {
+        await onEditor({ width: 360, height: 500 }, async (page) => {
+          await editor(page).getByRole("button", { name: "Use template" }).tap();
+          const menu = page.getByRole("menu");
+          await menu.waitFor();
+          // Until it stands still: it opens by growing.
+          await menu.evaluate((element) => Promise.all(element.getAnimations().map(({ finished }) => finished)));
+          const { x, y, width, height } = await boxOf(menu);
+          expect(x).toBeGreaterThanOrEqual(0);
+          expect(y).toBeGreaterThanOrEqual(0);
+          expect(x + width).toBeLessThanOrEqual(360);
+          expect(y + height).toBeLessThanOrEqual(500);
+          await page.getByRole("menuitem", { name: /Weekly dependency audit/ }).tap();
+          await menu.waitFor({ state: "detached" });
+          expect(await page.locator("#automation-name").inputValue()).toBe("Weekly dependency audit");
+          expect(await page.locator("#automation-prompt").inputValue()).toMatch(/^Audit this project's dependencies/);
+        });
+      });
+
+      it("keeps a draft when the phone is turned, and a stray tap or Escape does not lose it there either", async () => {
+        await onEditor(SCREENS[0], async (page) => {
+          await page.locator("#automation-name").fill("Half written");
+          await page.setViewportSize({ width: 844, height: 390 });
+          const dialog = page.locator('[data-slot="dialog-content"]');
+          await dialog.waitFor();
+          const name = dialog.getByRole("textbox", { name: "Name" });
+          expect(await name.inputValue()).toBe("Half written");
+          expect(await name.evaluate((field) => field === document.activeElement)).toBe(false);
+          await page.touchscreen.tap(4, 195);
+          await page.keyboard.press("Escape");
+          await drawn(page);
+          expect(await dialog.getAttribute("data-state")).toBe("open");
+          await dialog.getByRole("button", { name: "Cancel" }).click();
+          await dialog.waitFor({ state: "detached" });
+        });
+      });
+
+      it("is a dialog on a desktop, with Name in focus", async () => {
+        await onEditor({ width: 1280, height: 900 }, async (page) => {
+          expect(await editor(page).count()).toBe(0);
+          expect(await page.locator('[data-slot="dialog-content"]').count()).toBe(1);
+          expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Name");
+        });
+      });
     });
 
     it.concurrent.each([
@@ -1306,6 +1479,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     }
 
     const TALL = "display:block;width:120px;height:40px";
+    const FIELD = "display:block;width:200px;height:40px;font-size:16px";
+    const inDialog = (form: string): string => `<div data-slot="dialog-content" style="position:fixed;inset:16px;background:#fff">${form}</div>`;
 
     it.each([
       ["sideways", "div#wide-box", `<div id="wide-box" style="width:600px;height:20px"></div>`],
@@ -1337,6 +1512,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       ["tap-target", "button#short", `<button id="short" style="height:20px;padding:0">Save</button>`],
       ["tap-target", "a#lone-link", `<div><a id="lone-link" href="#x">Open</a></div>`],
       ["input-zoom", "input#small-type", `<input id="small-type" style="font-size:14px;height:40px">`],
+      ["overlap", "input#first-field", inDialog(`<input id="first-field" style="${FIELD}"><input style="${FIELD};margin-top:-20px">`)],
+      [
+        "overlap",
+        'label[data-slot="label"]#field-title',
+        inDialog(`<label id="field-title" data-slot="label" style="display:block;height:20px">Prompt</label><textarea style="${FIELD};margin-top:-10px"></textarea>`),
+      ],
     ])("of %s is named: %s", async (rule, element, body) => {
       const problems = await problemsOf(body);
       expect(problems).toHaveLength(1);
@@ -1362,6 +1543,19 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       ["a text cut by a box that ends inside the screen", `<div style="width:200px;overflow:hidden;white-space:nowrap">${"many words in a row ".repeat(8)}</div>`],
       ["a label for screen readers only", `<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:normal">Opens a new window</span>`],
       ["what an open dialog covers", `<button style="height:20px;padding:0">Save</button><div data-slot="dialog-content" style="position:fixed;inset:0;background:#fff">Sure?</div>`],
+      [
+        "a dialog's checkbox inside its own label",
+        inDialog(
+          `<label data-slot="label" style="display:flex;align-items:center;height:36px"><button role="checkbox" style="width:16px;height:16px;padding:0"></button>Notify me</label>`,
+        ),
+      ],
+      [
+        "fields scrolled under a dialog's fixed foot, which has a field too",
+        inDialog(
+          `<div style="position:absolute;inset:0;overflow-y:auto">${`<input style="${FIELD}">`.repeat(40)}</div>
+           <div style="position:absolute;inset:auto 0 0;height:60px;background:#fff"><input style="${FIELD}"></div>`,
+        ),
+      ],
     ])("is not seen in %s", async (_what, body) => {
       expect(await problemsOf(body)).toEqual([]);
     });
