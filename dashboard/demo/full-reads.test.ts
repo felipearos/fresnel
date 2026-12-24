@@ -213,13 +213,19 @@ describe("the demo router's full reads", () => {
     }
   });
 
-  it.each(ROUTES)("%s refuses any other number, project and repository, with its reason", async (path, reason) => {
+  it.each(ROUTES)("%s refuses any other number and project, with its reason", async (path, reason) => {
     const known = path === "/ticket" ? 4102 : 7102;
     await refused(await get(`${path}?number=9999`), reason);
     await refused(await get(`${path}?number=${known}`, "storefront"), reason);
+  });
+
+  it.each(["/pull", "/pull/diff"] as const)("%s takes no other repository's number for its own", async (path) => {
     // `web` has a #7102 of its own, which is not this one.
-    await refused(await get(`${path}?number=${known}&repo=web`), reason);
-    await refused(await get(`${path}?number=${known}&repo=docs`), reason);
+    for (const repo of ["web", "docs"]) await refused(await get(`${path}?number=7102&repo=${repo}`), REASONS[path]);
+    // As the live route.
+    const unknown = await get(`${path}?number=7102&repo=nope`);
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({ error: "this project has no such repository" });
   });
 
   it.each(ROUTES)("%s says a malformed number is one, as the live route does", async (path) => {

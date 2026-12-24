@@ -4278,7 +4278,7 @@ of Evals, Usage and the All projects page (`"/evals tab Proposals"`); Usage's
 other spend scopes and the tabs of other pages are not measured. The simulated
 factory stands still meanwhile, so a slow host measures the same page. A sheet may have
 one, by its name in `SHEETS` (`"/ sheet verifier"`,
-`"/backlog?pull=7102 sheet Code"`), measured on its own scroll. A missing line fails the
+`"/backlog?pull=7102 sheet pull request, Code"`), measured on its own scroll. A missing line fails the
 suite, and so does one for something that is gone. The first numbers are the
 lengths of the day the check was added, rounded up to the next half screen. A
 line only goes down: the ticket that shortens a page lowers it, and none is

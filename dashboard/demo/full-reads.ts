@@ -10,8 +10,9 @@
  * `GET /api/pull` and `GET /api/pull/diff`, each null for a number it has
  * nothing written for, which `pages.ts` refuses as the demo's other gaps are.
  *
- * What the backlog says too (a title, a branch, the labels, the ages) is read
- * off `showcase.ts`, so the row and the panel cannot disagree. A file's counts
+ * What the backlog says of a pull request, and a ticket's title, is read off
+ * `showcase.ts`, so the row and the panel cannot disagree; what is typed again
+ * here (a ticket's labels, an age) `full-reads.test.ts` holds to it. A file's counts
  * and a hunk's header are counted off the lines written here, never typed.
  *
  * Fictional by house rule 5: made-up people, `example-org`, `example-bot`.
@@ -39,7 +40,7 @@ import type {
 } from "../contracts";
 import { agoOf, SHOWCASE_ID, type DemoPageContext } from "./page-context";
 import { commitOf, pullRows, pullStates, TITLES } from "./showcase";
-import { HOUR, MINUTE } from "./sim";
+import { HOUR, MINUTE, slugOf } from "./sim";
 
 /** Minutes in an hour and in a day: every age here is written in minutes. */
 const H = HOUR / MINUTE;
@@ -999,7 +1000,7 @@ function standingOf(context: DemoPageContext, number: number): Pick<PullDetailVi
   const row = pullRows(ago).find((entry) => entry.number === number);
   if (row !== undefined) return { title: row.title, state: row.state, draft: row.draft, head: row.head, review: row.review, closes: row.closes, updatedAt: row.updatedAt, mergedAt: null, labels };
   // The backlog lists open pull requests only: a merged one keeps its ticket and its time, and `ada` built this one.
-  return { title: TITLES[status.issue]!, state: status.state, draft: false, head: `ada/${status.issue}-${commandOf(TITLES[status.issue]!)}`, review: "approved", closes: [status.issue], updatedAt: status.mergedAt, mergedAt: status.mergedAt, labels };
+  return { title: TITLES[status.issue]!, state: status.state, draft: false, head: `ada/${status.issue}-${slugOf(TITLES[status.issue]!)}`, review: "approved", closes: [status.issue], updatedAt: status.mergedAt, mergedAt: status.mergedAt, labels };
 }
 
 /** `GET /api/pull`: the pull request in full, or null when the demo has none written for this number. */

@@ -53,21 +53,30 @@ import {
 export const DOCTOR_REPAIR_REFUSED = "A repair would change the project's plugins, and the demo only diagnoses them.";
 
 /** The full reads, on a number the demo has nothing written for: each says why its live read has no match here. */
-export const TICKET_REFUSED = "A ticket's full view is read from the project's tracker on the machine, and the demo's tickets are simulated.";
-export const PULL_REFUSED = "A pull request's full view is read from GitHub on the machine, and the demo's pull requests are simulated.";
-export const PULL_DIFF_REFUSED = "A pull request's patch is read from GitHub on the machine, and the demo's pull requests have no code behind them.";
+const TICKET_REFUSED = "A ticket's full view is read from the project's tracker on the machine, and the demo's tickets are simulated.";
+const PULL_REFUSED = "A pull request's full view is read from GitHub on the machine, and the demo's pull requests are simulated.";
+const PULL_DIFF_REFUSED = "A pull request's patch is read from GitHub on the machine, and the demo's pull requests have no code behind them.";
 
 /** A ticket's or a pull request's number, as the live groups take one. */
 const NUMBER = /^[1-9][0-9]{0,8}$/;
-/** The key of the showcase's home repository, whose pull requests an address without a `repo` means too. */
-const HOME_REPO = "api";
 
-/** One full read, by its `number` and, in a project of several repositories, its `repo`. */
-function fullRead<T>(context: DemoPageContext, search: URLSearchParams, read: (context: DemoPageContext, number: number) => T | null, what: string, reason: string): { body: T } | { status: 400; error: string } {
+/** What a malformed request is answered, in the live routes' words. */
+type Refusal = { status: 400 | 404; error: string };
+
+/** A pull request's full read: as the live route, a `repo` the project does not have is a 404. */
+function pullRead<T>(context: DemoPageContext, search: URLSearchParams, read: (context: DemoPageContext, number: number) => T | null, reason: string): { body: T } | Refusal {
+  const repository = demoRepository(context, search.get("repo"));
+  if (repository === null && NUMBER.test(search.get("number") ?? "")) return { status: 404, error: "this project has no such repository" };
+  // Another repository can have a pull request of the same number, and it is not this one.
+  const isHome = repository?.repo === context.repo;
+  return fullRead(context, search, (home, number) => (isHome ? read(home, number) : null), "pull request", reason);
+}
+
+/** One full read, by its `number`. */
+function fullRead<T>(context: DemoPageContext, search: URLSearchParams, read: (context: DemoPageContext, number: number) => T | null, what: string, reason: string): { body: T } | Refusal {
   const raw = search.get("number") ?? "";
   if (!NUMBER.test(raw)) return { status: 400, error: `number must be a ${what} number` };
-  // Another repository's pull request can share a number with a home one, and is not it.
-  const body = (search.get("repo") ?? HOME_REPO) === HOME_REPO ? read(context, Number(raw)) : null;
+  const body = read(context, Number(raw));
   if (body === null) throw new ControlRouteError(501, "NotInDemo", reason);
   return { body };
 }
@@ -158,8 +167,8 @@ export const DEMO_PAGE_READS = {
   "GET /api/intake/metrics": ({ context }) => ({ body: demoIntakeMetrics(context.page()) }),
   "GET /api/intake/session": ({ context }) => ({ body: demoIntakeSession(context.page()) }),
   "GET /api/ticket": ({ context, search }) => fullRead(context.page(), search, demoTicket, "ticket", TICKET_REFUSED),
-  "GET /api/pull": ({ context, search }) => fullRead(context.page(), search, demoPull, "pull request", PULL_REFUSED),
-  "GET /api/pull/diff": ({ context, search }) => fullRead(context.page(), search, demoPullDiff, "pull request", PULL_DIFF_REFUSED),
+  "GET /api/pull": ({ context, search }) => pullRead(context.page(), search, demoPull, PULL_REFUSED),
+  "GET /api/pull/diff": ({ context, search }) => pullRead(context.page(), search, demoPullDiff, PULL_DIFF_REFUSED),
   "POST /api/doctor": async ({ context }) => {
     const body = await readBody(context.request);
     const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
