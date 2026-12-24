@@ -5,14 +5,6 @@ how learnings are split.
 
 ## Open: fix these
 
-### A superseded GitHub Actions run makes the CI wait report red (2026-12-24)
-<!-- learning: superseded-actions-run-reads-red -->
-- **Seen:** UsageBar PR #237 at 36db79360, 2026-12-24. Marking the PR ready cancelled run 51590547223 ("higher priority waiting request" for the same concurrency group) and started run 51590891839. The wait ended red after one poll, on the cancelled run's `lint-build-test`, while the live run was still queued. An aggregator job with `needs:` gets no check in the new run until its needs finish, so the stale one stays the newest of its name for the whole run.
-- **Workaround:** when the red check is `cancelled`, look for a newer run of the same workflow at the same head (`gh api "repos/<owner>/<repo>/actions/runs?head_sha=<sha>"`). If one is running, do not re-run and do not count a red: note its id, end `RETRY_LATER`, and read that run by its id next time. An `AWAIT_PR` before it finishes comes back red at once.
-- **Fix:** https://github.com/felipearos/fresnel/issues/985
-- **Change:** give `ci/pr-wait.ts` a cancel probe for GitHub Actions beside the Buildkite one in `ci/ci-queue-probe.ts`: a red check whose run concluded `cancelled` with no failed job, and which has a newer unfinished run of the same workflow at the same head, keeps the wait going.
-- **Verify:** a `ci/pr-wait.test.ts` case with a cancelled Actions run plus a newer in-progress run at the same head keeps waiting; the same case with a failed job in the cancelled run stays red.
-
 ### The workspace-write-guard hook refuses briefs and notes written to .ralph/logs with Write (2026-12-23)
 <!-- learning: workspace-write-guard-refuses-ralph-logs -->
 - **Seen:** a team-repository project, ticket 305 (PR 496 there), 2026-12-23: the Write tool was refused for a new `.md` in the worktree ("refusing to create a new markdown file inside the team repo"). The hook blocks every untracked `.md` in that team's repositories, gitignored or not, except `.claude/rules/*.md`. In the same session a Bash call that ran `delegate.sh` on the slice B brief was denied, so that slice was written by hand. The Bash denial gave no reason, and its link to the hook is not established (the hook covers Edit/Write only).
@@ -152,6 +144,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -196,6 +190,7 @@ how learnings are split.
 | A loop's command to start the Android emulator was refused by its permission rail | #911 |
 | The shared GitHub user's API limit runs out and a green PR cannot be enqueued | #944 |
 | An out-of-scope ticket holds its staffing group, so its siblings are never offered | #983 |
+| A superseded GitHub Actions run makes the CI wait report red | #986 |
 
 ## Operator notes
 
