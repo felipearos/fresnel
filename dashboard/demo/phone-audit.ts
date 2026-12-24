@@ -1,7 +1,8 @@
 /**
  * What makes a page of the dashboard hard to use on a phone, as rules a
  * browser can check: `auditPage` runs inside the page, and `verdict` turns
- * what it found into the problems a suite reports.
+ * what it found into the problems a suite reports. `measureLength` says how
+ * long a page is, and `lengthProblems` whether that is over its budget.
  *
  * For tests only (`phone-width.e2e.test.ts`): nothing the demo ships imports it.
  */
@@ -472,6 +473,110 @@ export function verdict(path: string, findings: readonly WidthFinding[], knownFa
     }
   }
   return problems;
+}
+
+/**
+ * How long the page, or the open sheet, is in px once everything in it is laid
+ * out: its own height, and what the boxes that scroll inside it hide. Without
+ * the second part a page could get shorter by putting its list in a box.
+ * Handed to `page.evaluate`, so self-contained like {@link auditPage}.
+ */
+export function measureLength(what: "page" | "sheet"): number {
+  const TOLERANCE = 1;
+  const SHEETS = '[data-slot="sheet-content"], [data-slot="dialog-content"]';
+  const sheet = [...document.querySelectorAll(SHEETS)].at(-1);
+  if (what === "sheet" && sheet === undefined) throw new Error("no sheet or dialog is open, so there is none to measure");
+
+  // The demo's own bar is no part of the dashboard, and the page keeps room for it.
+  const style = document.createElement("style");
+  style.textContent = `
+    [data-demo-banner] { display: none !important; }
+    :root { --demo-banner-height: 0px !important; }
+  `;
+  document.head.append(style);
+
+  const scrolls = (element: Element): boolean => ["auto", "scroll"].includes(getComputedStyle(element).overflowY);
+  const hiddenPart = (element: Element): number => {
+    const hidden = element.scrollHeight - element.clientHeight;
+    return hidden > TOLERANCE ? hidden : 0;
+  };
+  // The screen takes over the body's overflow unless the root has one of its
+  // own: such a body does not scroll, and the document's height has it all.
+  const isDocument = (element: Element): boolean =>
+    element === document.body && getComputedStyle(document.documentElement).overflowY === "visible";
+
+  /** The outermost boxes under `root` that hide something, each with all that it adds. */
+  const boxesIn = (root: Element): { top: number; bottom: number; extra: number }[] =>
+    [...root.children].flatMap((element) => {
+      const { display, overflowX, overflowY } = getComputedStyle(element);
+      if (display === "none") return [];
+      // An open sheet lies over the page and is measured by itself.
+      if (what === "page" && element.matches(SHEETS)) return [];
+      const box = element.getBoundingClientRect();
+      // A box folded to nothing shows none of what is in it.
+      if (overflowY !== "visible" && box.height <= 1) return [];
+      if (overflowX !== "visible" && box.width <= 1) return [];
+      const counts =
+        scrolls(element) &&
+        !isDocument(element) &&
+        box.width > 1 &&
+        box.height > 1 &&
+        hiddenPart(element) > 0 &&
+        element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      if (!counts) return boxesIn(element);
+      return [{ top: box.top, bottom: box.bottom, extra: hiddenPart(element) + extraIn(element) }];
+    });
+
+  /**
+   * What the boxes under `root` add to its length. One under another, each has
+   * to be scrolled through; beside each other, as a board's columns, they are
+   * as long as the longest. So: the longest way down that never takes two
+   * boxes at the same height.
+   */
+  const extraIn = (root: Element): number => {
+    const boxes = boxesIn(root).sort((a, b) => a.bottom - b.bottom);
+    const longest: number[] = [];
+    boxes.forEach(({ top, extra }) => {
+      const above = longest.filter((_, before) => boxes[before]!.bottom <= top + TOLERANCE);
+      longest.push(extra + Math.max(0, ...above));
+    });
+    return Math.max(0, ...longest);
+  };
+
+  try {
+    if (what === "page") return document.documentElement.scrollHeight + extraIn(document.documentElement);
+    return sheet!.getBoundingClientRect().height + hiddenPart(sheet!) + extraIn(sheet!);
+  } finally {
+    style.remove();
+  }
+}
+
+/** The name of a page, of one of its tabs or of a sheet opened from it, in the list of budgets. */
+export function budgetLine(path: string, part?: { tab: string } | { sheet: string }): string {
+  if (part === undefined) return pageName(path);
+  return "tab" in part ? `${pageName(path)} tab ${part.tab}` : `${pageName(path)} sheet ${part.sheet}`;
+}
+
+/** What is wrong with a length of `px` on a screen `screen` px high, against the number of screens `line` may take. */
+export function lengthProblems(line: string, px: number, screen: number, budget: Readonly<Record<string, number>>): string[] {
+  // Up, so a length just over never reads as within; `toFixed` first, so 7.1 is not taken for 7.1000000001.
+  const screens = Math.ceil(Number(((px / screen) * 10).toFixed(6))) / 10;
+  if (!Object.hasOwn(budget, line)) return [`${line}: has no line in PHONE_BUDGET (it is ${screens} screens long)`];
+  const most = budget[line]!;
+  return px > most * screen ? [`${line} is ${screens} screens long, over its budget of ${most}`] : [];
+}
+
+/** What is wrong with the list of budgets itself: a line it lacks, one for something gone, a number that is no budget. */
+export function budgetFaults(
+  budget: Readonly<Record<string, number>>,
+  lines: { required: readonly string[]; possible: readonly string[] },
+): string[] {
+  const missing = lines.required.filter((line) => !Object.hasOwn(budget, line)).map((line) => `${line}: has no line in PHONE_BUDGET`);
+  const wrong = Object.entries(budget).flatMap(([line, screens]) => [
+    ...(lines.possible.includes(line) ? [] : [`${line}: names a page, a tab or a sheet that is gone`]),
+    ...(screens > 0 && Number.isInteger(screens * 2) ? [] : [`${line}: ${screens} is not a positive multiple of 0.5`]),
+  ]);
+  return [...missing, ...wrong];
 }
 
 /** How far down a page's first line may start on a phone, under the header and the harness notice (#990). */
