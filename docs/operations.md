@@ -3757,8 +3757,11 @@ work, and the merge steps and the CI wait go on as before.
   `quota-stand-down.json`, in the same directory.
 - Only projects whose tickets are GitHub issues stand down, and `--once` never
   does. A quota or a start that cannot be read or written means no stand-down.
-- A stand-down does not count towards the `gate-blind` alert, keeps an active
-  hold, and gives the loop turn (#920) back when nothing is begun here.
+- A stand-down is no failed read for the `gate-blind` alert, but it does not end
+  a count that has begun, and a pull request or claim list that could not be
+  read in the same poll counts as ever. It keeps an active hold, and gives the
+  loop turn (#920) back when nothing is begun here. A poll that was offered a
+  ticket and only waited for the turn asks again at the next one.
 - The 1,000 points and the 60 minutes are constants, not settings.
 
 The closed issues (the census that resolves a parent spec's children and

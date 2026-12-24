@@ -54,6 +54,7 @@ import {
   waitingLine,
   type TakeOnePick,
 } from './frontier-gate';
+import { writeCredential } from '../tracker/credentials';
 import { quotaRecordPath } from './github-quota';
 import { RateLimitedError, unreadOf } from './github-rate-limit';
 import { standDownPath } from './quota-stand-down';
@@ -1449,6 +1450,30 @@ const pollGate = async (
   return { lines, argv: readFileSync(argvFile, 'utf8').split('\n').filter(Boolean) };
 };
 
+/** Loggd's project config with its tickets in Linear. */
+const linearProject = (): string => {
+  const project = scratchDir('gate-linear-');
+  cpSync(join(PROJECT, '.ralph'), join(project, '.ralph'), { recursive: true });
+  const configPath = join(project, '.ralph', 'config.json');
+  // `sentinel` and `reviewer` go with the non-coder loops: loggd rosters senti
+  // and revi and carries their blocks (loggd#2909, loggd#3618), and a block with
+  // no loop of its role rostered is refused.
+  const { ciDoctor, prMedic, sentinel, reviewer, loops, ...rest } = JSON.parse(readFileSync(configPath, 'utf8'));
+  void ciDoctor;
+  void prMedic;
+  void sentinel;
+  void reviewer;
+  writeFileSync(
+    configPath,
+    JSON.stringify({
+      ...rest,
+      loops: (loops as unknown[]).filter((loop) => typeof loop === 'string'),
+      tracker: { kind: 'linear', team: 'AND', workspace: 'acme' },
+    }),
+  );
+  return project;
+};
+
 describe('the gate as a process', () => {
   it('--once exits 0 and names the ticket when the frontier has one', () => {
     const run = runGate(['--once'], {
@@ -1798,25 +1823,7 @@ describe('the gate as a process', () => {
     // #334: nothing in the loop can connect the tracker, so the gate must not
     // send an iteration to fail at it, and must not read GitHub issues the
     // project does not use. It says why and waits for the operator.
-    const project = scratchDir('gate-linear-');
-    cpSync(join(PROJECT, '.ralph'), join(project, '.ralph'), { recursive: true });
-    const configPath = join(project, '.ralph', 'config.json');
-    // `sentinel` and `reviewer` go with the non-coder loops: loggd rosters senti
-    // and revi and carries their blocks (loggd#2909, loggd#3618), and a block with
-    // no loop of its role rostered is refused.
-    const { ciDoctor, prMedic, sentinel, reviewer, loops, ...rest } = JSON.parse(readFileSync(configPath, 'utf8'));
-    void ciDoctor;
-    void prMedic;
-    void sentinel;
-    void reviewer;
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        ...rest,
-        loops: (loops as unknown[]).filter((loop) => typeof loop === 'string'),
-        tracker: { kind: 'linear', team: 'AND', workspace: 'acme' },
-      }),
-    );
+    const project = linearProject();
     const run = runGate(['--once'], { RALPH_PROJECT: project, RALPH_LOOP_NAME: 'ralph', XDG_CONFIG_HOME: scratchDir('gate-noconfig-') });
     expect(run.status).not.toBe(0);
     expect(run.stdout).toContain("the project's tracker is not connected");
@@ -2690,6 +2697,8 @@ describe('the gate as a process, while the GitHub quota is low (#1003)', () => {
     writeFileSync(
       script,
       `import { probeForClaim } from ${JSON.stringify(GATE)};\n` +
+        // A Linear tracker reads over fetch, which no test may let out.
+        "globalThis.fetch = async () => { throw new Error('no network in tests'); };\n" +
         "const limits = { readMs: 60000, frontierMs: 60000 };\n" +
         "console.log(JSON.stringify(await probeForClaim('coder', limits, { standDown: async () => '2099-01-01T00:00:00.000Z' })));\n",
     );
@@ -2700,6 +2709,16 @@ describe('the gate as a process, while the GitHub quota is low (#1003)', () => {
     expect(result.stderr).toBe('');
     return JSON.parse(result.stdout);
   };
+
+  it('does not hold a Linear project off its frontier', () => {
+    const config = scratchDir('gate-linear-config-');
+    writeCredential('acme', { kind: 'linear', apiKey: 'placeholder' }, { XDG_CONFIG_HOME: config });
+    const answer = stoodDown({
+      FAKE_FRONTIER_JSON: JSON.stringify(pick({ ticket: 601, title: 'Do the thing' })),
+      RALPH_PROJECT: linearProject(), RALPH_PROJECT_ID: 'acme', RALPH_LOOP_NAME: 'ralph', XDG_CONFIG_HOME: config,
+    });
+    expect(answer).toMatchObject({ verdict: { work: true, why: expect.stringContaining('#601') } });
+  });
 
   // `toEqual` on the whole answer: a `rateLimited` in it would fail these.
   it('is undetermined and not throttled, with nothing asked', () => {

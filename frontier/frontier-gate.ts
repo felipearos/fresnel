@@ -1435,8 +1435,8 @@ export async function probeForClaim(
 
   // Only here, past every probe for work already begun: a low quota holds back
   // new work, never this loop's own (#1003). Undetermined, because an unasked
-  // frontier says nothing about a held subject; never `rateLimited`, because
-  // GitHub refused nothing and the usual interval is the right wait.
+  // frontier says nothing about a held subject; never `rateLimited`, because the
+  // reads left are few and cheap, and the usual interval finds own work sooner.
   if (options.standDown !== undefined && readsGithubIssues(probeTracker())) {
     const resetAt = await options.standDown();
     if (resetAt !== null) {
@@ -1543,8 +1543,8 @@ export interface FrontierGateHooks {
 export interface CoderPollDeps {
   /** `--claim` was passed: only the supervisor's gate claims. */
   claiming: boolean;
-  /** The read-only dry run (`probeForClaim`). */
-  probe: () => Promise<{ verdict: Verdict; claim: ClaimContext | null }>;
+  /** The read-only dry run (`probeForClaim`). `askAnyway`: whatever the GitHub quota says (#1003). */
+  probe: (askAnyway: boolean) => Promise<{ verdict: Verdict; claim: ClaimContext | null }>;
   /** The real `--take-one` (`claimFrontier`). */
   claim: (context: ClaimContext) => Promise<Verdict>;
   /** The #771 hold record (`readHeld`). */
@@ -1570,6 +1570,12 @@ export interface CoderPollDeps {
  */
 export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promise<PollAnswer> {
   let throttledStreak = 0;
+  /**
+   * The last poll was offered a ticket and only waited for the loop's turn
+   * (#920). It may have been the one ask an hour of a low quota allows (#1003),
+   * so the next poll asks again rather than leave the ticket for another hour.
+   */
+  let waitedForTurn = false;
 
   /** What the dry run could not read (#634). Never the claim run: a poll that got that far read its source. */
   const unreadIn = (probed: Verdict): { unread?: Unread | "not-asked"; nothingBegun?: true } =>
@@ -1606,7 +1612,7 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
 
   const once = async (context: PollContext): Promise<PollAnswer> => {
     await beforePoll();
-    const probed = await deps.probe();
+    const probed = await deps.probe(false);
     const wait = turnFor(context, probed.verdict);
     if (wait !== null) return { kind: "idle", reason: wait };
     if (!deps.claiming || probed.claim === null) return answered(probed.verdict);
@@ -1636,12 +1642,14 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
     // any claim: a held subject must not be claimed, which is why the claim
     // waits for a "report" rather than riding on every poll.
     const held = deps.readHeld();
-    const { verdict: probed, claim } = await deps.probe();
+    const { verdict: probed, claim } = await deps.probe(waitedForTurn);
+    waitedForTurn = false;
     const now = deps.now();
     let decision = holdDecision(probed, held, now, deps.holdBudgetHours);
     let polled = probed;
     if (decision === "report") {
       const wait = turnFor(context, probed);
+      waitedForTurn = wait !== null;
       if (wait !== null) return { kind: "idle", reason: wait };
     }
     // A hold names a kind as well as a number. When the dry run offers another
@@ -1777,15 +1785,13 @@ export async function runFrontierGate(argv: string[], hooks: FrontierGateHooks =
   // Once, outside the poll: see `intakeRole`.
   const role = intakeRole(currentLoopName());
   const limits = probeLimits(process.env);
-  // Not for a single ask: its "nothing to do" ends an ungated run as completed.
-  const probeOptions = {
-    ...(recovering ? { recover: recoverClaim } : {}),
-    ...(once ? {} : { standDown: () => standDown({ root }) }),
-  };
+  const probeOptions = recovering ? { recover: recoverClaim } : {};
   const deps: CoderPollDeps = {
     claiming,
-    probe: async () => {
-      const probed = await probeForClaim(role, limits, probeOptions);
+    probe: async (askAnyway) => {
+      // Not for a single ask: its "nothing to do" ends an ungated run as completed.
+      const held = once || askAnyway ? {} : { standDown: () => standDown({ root }) };
+      const probed = await probeForClaim(role, limits, { ...probeOptions, ...held });
       // Work is a break in the stand-down. Not after a single ask, which may be a hand-run check.
       if (!once && probed.verdict.work) await forgetStandDown({ root });
       return probed;

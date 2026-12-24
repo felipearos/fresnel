@@ -142,6 +142,20 @@ describe("the coder's poll on the gate runner", () => {
     ]);
   });
 
+  it("asks the frontier again, whatever the quota, after a poll that only waited for the turn (#1003)", async () => {
+    const asked: boolean[] = [];
+    const waits = ["this loop is working in repository web", null];
+    const gate = coderGate({
+      claiming: true, probe: async (askAnyway) => (asked.push(askAnyway), { verdict: WORK, claim: context(42) }),
+      claim: async () => ({ work: false, why: "lost the race" }), readHeld: () => null,
+      parkSweep: () => {}, holdBudgetHours: 48, throttleCapSeconds: 1800, now: () => START, log: () => {},
+    }, 60);
+    const poll = () => gate.poll({ once: false, poll: 1, intervalSeconds: 60, turn: () => waits.shift() ?? null });
+    for (let n = 0; n < 3; n += 1) await poll();
+    // The second poll had the turn and lost the claim, which is no reason to ask at once again.
+    expect(asked).toEqual([false, true, false]);
+  });
+
   it("asks for the loop's turn before the claim, with a new ticket's place, and claims nothing without it (#920)", async () => {
     const PLACED: Verdict = { ...WORK, place: [1, 1, 0, 42] };
     for (const once of [true, false]) {
