@@ -16,13 +16,7 @@ split.
 
 
 
-### The E2E job dies before any test because the TMDB stub's port is taken (2026-12-23)
-<!-- learning: e2e-tmdb-stub-port-in-ephemeral-range -->
-- **Seen:** queue build 7904 (batch #5946, #5915, #5947, #5949), 2026-12-23: "TMDB upstream stub could not start: port 37904 is already in use", no Playwright test ran, and #5949 was dequeued. `e2e/stub-image.ts` picks 30000 + (build number % 10000), and the agent's ephemeral range is 32768-60999, so most build numbers land on a port any outgoing connection can hold. That is the likely cause; the process holding 37904 was not identified. The next queue build, 7912, passed.
-- **Workaround:** not the diff. Comment `@mergifyio requeue` once on the dequeued PR; the new build number gives a new port.
-- **Fix:** https://github.com/felipearos/loggd/issues/5979
-- **Change:** in `e2e/stub-image.ts`, derive the Buildkite port from a range wholly below 32768 that overlaps no port the E2E job already uses, still varying by build number.
-- **Verify:** a unit test over a full cycle of build numbers shows every derived port is below 32768 and consecutive builds get different ports; the E2E job then starts the stub on such a port.
+
 
 
 
@@ -371,6 +365,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -410,6 +406,7 @@ split.
 | Several open PRs carry the same migration number, so each merge makes the others renumber | #6015 |
 | The E2E job dies at stack start because the Supabase storage container is unhealthy | #6016 |
 | Playwright E2E still goes red on unrelated specs while the host is overloaded | #6014 |
+| The E2E job dies before any test because the TMDB stub's port is taken | #5998 |
 
 ## Host hygiene: check these first when loops go slow or red
 
