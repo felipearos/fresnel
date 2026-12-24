@@ -223,10 +223,11 @@
 /*
  * The report pages (#866): Usage, Learnings, Evals, Ownership, Reconciliation
  * and Labels, marked by `app.tsx`. Their lists are drawn for a mouse, so the
- * rules are about what a thumb needs of any of them, not about one page.
+ * rules are about what a thumb needs of any of them, not about one page. A
+ * record list is left out: its buttons are 44px, which this would bring down.
  */
 @media (width < 48rem) {
-  [data-report-page] button:not([role="checkbox"], [role="switch"], [data-slot="radio-group-item"], p button) {
+  [data-report-page] button:not([role="checkbox"], [role="switch"], [data-slot="radio-group-item"], p button, [data-slot="record-list"] button) {
     min-height: 2rem;
   }
   [data-report-page] [data-slot="button"][data-size^="icon"] {

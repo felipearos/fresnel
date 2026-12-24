@@ -33,7 +33,10 @@ export type FixStatus =
 
 /** One open entry as the panel draws it. */
 export interface LearningItem {
-  /** Unique across both files, for React and for the open/closed state. */
+  /**
+   * Unique across both files, for React and for the open/closed state. Never
+   * the entry's position: that moves when a loop writes another entry above it.
+   */
   key: string;
   /** The entry's `<!-- learning: … -->` slug, or null for an entry written before slugs. */
   slug: string | null;
@@ -129,11 +132,31 @@ function daysSince(date: string | null, nowMs: number): number | null {
   return Math.max(0, Math.floor((nowMs - at) / 86_400_000));
 }
 
-function item(entry: LearningEntryView, scope: LearningScope, order: number, fileHref: string | null, nowMs: number): LearningItem {
+/**
+ * Each entry's key, in the file's order: its slug, or its title when it has
+ * none. Two entries can share either, so a repeat gets a number. The oldest,
+ * last in the file, keeps the plain key: counted from the top, a new twin would
+ * take over the key of the entry somebody has open.
+ */
+function entryKeys(entries: readonly LearningEntryView[], scope: LearningScope): string[] {
+  const taken = new Set<string>();
+  return [...entries]
+    .reverse()
+    .map((entry) => {
+      const plain = `${scope}:${entry.slug ?? `title:${entry.title}`}`;
+      let key = plain;
+      for (let nth = 2; taken.has(key); nth += 1) key = `${plain}:${nth}`;
+      taken.add(key);
+      return key;
+    })
+    .reverse();
+}
+
+function item(entry: LearningEntryView, key: string, scope: LearningScope, order: number, fileHref: string | null, nowMs: number): LearningItem {
   const seenAgain = entry.seenAgain;
   const fix = fixStatus(entry);
   return {
-    key: `${scope}:${entry.slug ?? order}`,
+    key,
     slug: entry.slug,
     scope,
     order,
@@ -158,11 +181,12 @@ function item(entry: LearningEntryView, scope: LearningScope, order: number, fil
 /** One file's row, or the shape of its absence. */
 function row(source: LearningsSourceView, base: string | null, nowMs: number): LearningsRow {
   const href = base === null ? null : `${base}/${source.file}`;
+  const keys = entryKeys(source.entries, source.scope);
   return {
     scope: source.scope,
     file: source.file,
     count: source.entries.length,
-    items: source.entries.map((entry, index) => item(entry, source.scope, index, href, nowMs)),
+    items: source.entries.map((entry, index) => item(entry, keys[index]!, source.scope, index, href, nowMs)),
     fixed: source.fixed,
     href,
     absent: !source.present,
@@ -223,6 +247,16 @@ export function listedItems(panel: LearningsPanelView, filter: LearningsFilter):
   return [...items].sort((a, b) => b.seenCount - a.seenCount || newest(a, b));
 }
 
+/**
+ * The entry of a key, for the sheet that is open on it. Looked for in both
+ * files whatever the filter, so the sheet keeps an entry another tab hides.
+ * Null when it is gone, undefined while there is no panel to look in.
+ */
+export function openItem(panel: LearningsPanelView | null, key: string): LearningItem | null | undefined {
+  if (panel === null) return undefined;
+  return panel.rows.flatMap((row) => row.items).find((one) => one.key === key) ?? null;
+}
+
 export interface LearningsSummary {
   open: number;
   fixed: number;
@@ -243,11 +277,14 @@ export type FilingOutcome =
   | { kind: "queued" }
   | { kind: "problem"; text: string };
 
+/** A filed outcome's label when its URL ends in no number. */
+const NO_NUMBER = "ticket";
+
 export function filingOutcome(view: LearningFiledView): FilingOutcome {
   if (view.problem !== null) return { kind: "problem", text: view.problem };
   if (view.url === null) return { kind: "queued" };
   const number = /\/(\d+)$/.exec(view.url)?.[1];
-  return { kind: "filed", label: number === undefined ? "ticket" : `#${number}`, href: view.url };
+  return { kind: "filed", label: number === undefined ? NO_NUMBER : `#${number}`, href: view.url };
 }
 
 /**
@@ -292,6 +329,146 @@ export function fixCell(item: LearningItem, filed: FilingOutcome | null, canFile
 /** A queued entry the harness can file now rather than wait: offered inside the open entry, the row keeping "Queued". */
 export const fileNow = (item: LearningItem, filed: FilingOutcome | null, canFile: boolean): boolean =>
   canFile && filed === null && item.fix.kind === "queued" && item.fileable && item.slug !== null;
+
+/** How many entries the phone's list shows before "Show all". */
+export const PHONE_FIRST = 10;
+
+/** A File ticket: on its way, over what the one before it came to, or what it answered. */
+export type FilingState = FilingOutcome | { kind: "filing"; before: FilingOutcome | null };
+
+/**
+ * The filing that still counts, or null when the entry speaks for itself. A
+ * ticket or a duplicate in the file beats an older `queued` or `problem`: the
+ * filing may have landed after all, and Retry must not file it twice.
+ */
+export function standingFiling(item: LearningItem, filing: FilingState | null): FilingState | null {
+  if (filing === null || filing.kind === "filing" || filing.kind === "filed") return filing;
+  return item.fix.kind === "ticket" || item.fix.kind === "duplicate" ? null : filing;
+}
+
+/** `Filed #431`, or the verb alone when the ticket's URL held no number. */
+const withNumber = (verb: string, label: string): string => (label === NO_NUMBER ? verb : `${verb} ${label}`);
+
+const seenTimes = (item: LearningItem): string => (item.seenCount === 1 ? "Seen once" : `Seen ${item.seenCount} times`);
+
+/** The mark beside a row's fix: `FixStatus`, and what a filing adds to it. */
+export type PhoneMark = FixStatus["kind"] | "filing" | "failed";
+
+export interface PhoneFix {
+  mark: PhoneMark;
+  text: string;
+}
+
+export interface PhoneRow {
+  seen: string;
+  hot: boolean;
+  fix: PhoneFix;
+  /** The entry is about the harness, not the project. */
+  harness: boolean;
+}
+
+function phoneFix(item: LearningItem, filing: FilingState | null): PhoneFix {
+  const standing = standingFiling(item, filing);
+  switch (standing?.kind) {
+    case "filing":
+      return { mark: "filing", text: "Filing…" };
+    case "filed":
+      return { mark: "ticket", text: withNumber("Filed", standing.label) };
+    case "queued":
+      return { mark: "queued", text: "Queued" };
+    case "problem":
+      return { mark: "failed", text: "Not filed" };
+  }
+  switch (item.fix.kind) {
+    case "ticket":
+      return { mark: "ticket", text: item.fix.label };
+    case "queued":
+      // The filer skips an entry it has no evidence for: nobody is about to fix it.
+      return item.fileable ? { mark: "queued", text: "Queued" } : { mark: "none", text: "No ticket" };
+    case "operator":
+      return { mark: "operator", text: "Operator" };
+    case "duplicate":
+      return { mark: "duplicate", text: "Duplicate" };
+    case "none":
+      return { mark: "none", text: "No ticket" };
+  }
+}
+
+/** The second line of an entry's row on the phone. */
+export function phoneRow(item: LearningItem, filing: FilingState | null): PhoneRow {
+  return { seen: seenTimes(item), hot: item.hot, fix: phoneFix(item, filing), harness: item.scope === "harness" };
+}
+
+/** The sheet's one line on when the entry was seen and written. */
+export function sheetFacts(item: LearningItem): string {
+  const facts = [seenTimes(item)];
+  if (item.lastSeen !== null) facts.push(`last ${item.lastSeen}`);
+  if (item.date !== null) facts.push(`written ${item.date}`);
+  return facts.join(" · ");
+}
+
+export interface SheetNote {
+  text: string;
+  tone: "plain" | "good" | "bad";
+}
+
+export type SheetButton = { kind: "open"; text: string; href: string } | { kind: "file"; text: string; pending: boolean };
+
+export interface SheetAction {
+  notes: SheetNote[];
+  button: SheetButton | null;
+}
+
+const plain = (text: string): SheetNote => ({ text, tone: "plain" });
+
+/** Names only what the entry lacks. Said of a queued entry too: the filer skips it, so it will not become a ticket. */
+function cannotBeFiled(item: LearningItem): SheetNote {
+  const missing = [
+    item.slug === null ? "no id" : null,
+    item.seen === null ? "no Seen text" : null,
+    item.workaround === null ? "no workaround" : null,
+  ].filter((one) => one !== null);
+  const last = missing.pop();
+  const list = missing.length === 0 ? last : `${missing.join(", ")} and ${last}`;
+  return plain(`Cannot be filed yet: the entry has ${list}.`);
+}
+
+/** The notes and the button for where the entry stands, before the lock and the operator's note. */
+function openAction(item: LearningItem, filing: FilingState | null): SheetAction {
+  const file = (text: string, pending = false): SheetButton => ({ kind: "file", text, pending });
+  if (filing?.kind === "filing") return { notes: [], button: file("Filing…", true) };
+  if (filing?.kind === "filed") {
+    return {
+      notes: [{ text: withNumber("Filed", filing.label), tone: "good" }],
+      button: { kind: "open", text: withNumber("Open ticket", filing.label), href: filing.href },
+    };
+  }
+  if (filing?.kind === "queued") return { notes: [plain("GitHub did not take it. The next loop startup files it.")], button: null };
+  if (item.fix.kind === "ticket") {
+    const { label, href } = item.fix;
+    return href === null ? { notes: [plain(`Ticket ${label}`)], button: null } : { notes: [], button: { kind: "open", text: `Open ticket ${label}`, href } };
+  }
+  if (item.fix.kind === "duplicate") return { notes: [plain("A copy of another entry. No ticket needed.")], button: null };
+
+  const failed: SheetNote[] = filing?.kind === "problem" ? [{ text: `Not filed: ${filing.text}`, tone: "bad" }] : [];
+  if (!item.fileable) return { notes: [...failed, cannotBeFiled(item)], button: null };
+  if (failed.length > 0) return { notes: failed, button: file("Retry") };
+  if (item.fix.kind === "queued") return { notes: [plain("Queued. It becomes a ticket at the next publish.")], button: file("File now") };
+  return { notes: [], button: file("File ticket") };
+}
+
+/**
+ * The foot of an entry's sheet: what to say about its ticket and the one
+ * button that acts on it. `lock` is the filing route's: where it cannot file,
+ * the reason stands in the button's place. A link still opens.
+ */
+export function sheetAction(item: LearningItem, filing: FilingState | null, lock: { disabled: boolean; why: string | null }): SheetAction {
+  const { notes, button } = openAction(item, standingFiling(item, filing));
+  const all = item.fix.kind === "operator" ? [plain("The fix is a person's job."), ...notes] : notes;
+  // A filing already on its way is not stopped by a lock that came after it.
+  if (button?.kind !== "file" || button.pending || !lock.disabled) return { notes: all, button };
+  return { notes: lock.why === null ? all : [...all, plain(lock.why)], button: null };
+}
 
 /** The Fixed rows the filter keeps, newest first (the table is written oldest first). */
 export function listedFixed(panel: LearningsPanelView, filter: LearningsFilter): (LearningFixedView & { scope: LearningScope })[] {
