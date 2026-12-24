@@ -194,6 +194,8 @@ export const COMMAND_SURFACE = {
   // The script only reads: no lock, no write, a missing store is empty.
   following: { contract: "verifier-following", script: join("verifier", "following.ts"), args: ["--json"] },
   // Whether little is left of the GitHub quota the host's loops share (#1003).
+  // It changes no loop's state: the CLI only renews the host's record of what
+  // GitHub answered, at most once a minute for the whole host.
   githubQuota: { contract: "github-quota", script: join("frontier", "github-quota.ts"), args: ["--json"] },
 } as const;
 
@@ -2312,7 +2314,10 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * cached census, so the next read loads in the foreground and throws.
    */
   const frontierCache = createTtlCache<FrontierRead>({
-    ttlMs: () => (quotaLow() ? Math.max(frontierTtl, LOW_QUOTA_FRONTIER_TTL_MS) : frontierTtl),
+    // A read with a part that has never been read is tried again at the usual
+    // time, low or not: there is nothing to serve in its place meanwhile.
+    ttlMs: ({ view, prs, pulls }) =>
+      quotaLow() && view !== null && prs != null && pulls != null ? Math.max(frontierTtl, LOW_QUOTA_FRONTIER_TTL_MS) : frontierTtl,
     now,
     staleWhileRevalidate: true,
   });
@@ -2339,15 +2344,17 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
         }),
         pullsFor(root),
       ]);
+      const last = lastGoodFrontier.get(root);
+      // The PR lists are separate reads: each is this refresh's when it read,
+      // else the last good one, whatever became of the census.
+      const lists = { prs: prs ?? last?.prs ?? null, pulls: pulls ?? last?.pulls ?? null, pullsProblem };
       if (read.view !== null) {
-        const fresh: FrontierRead = { ...read, prs, pulls, pullsProblem, failedAt: null };
+        const fresh: FrontierRead = { ...read, ...lists, failedAt: null };
         lastGoodFrontier.set(root, fresh);
         return fresh;
       }
-      const last = lastGoodFrontier.get(root);
-      if (last === undefined) return { ...read, prs, pulls, pullsProblem, failedAt: null };
-      // The PR chips are separate reads: keep this refresh's when they read.
-      return { ...last, prs: prs ?? last.prs ?? null, pulls: pulls ?? last.pulls ?? null, pullsProblem, problem: read.problem, failedAt: read.readAt };
+      if (last === undefined) return { ...read, ...lists, failedAt: null };
+      return { ...last, ...lists, problem: read.problem, failedAt: read.readAt };
     });
 
   /**

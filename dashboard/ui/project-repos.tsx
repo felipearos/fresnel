@@ -286,7 +286,7 @@ function PullRequestCap({ cap, count, onSaved }: { cap: number | null; count: Pu
         {cap !== null &&
           (counted === undefined ? (
             <span className="text-sm text-muted-foreground" data-cap-count>
-              Counted within a minute
+              Counted at the next backlog read
             </span>
           ) : (
             <Tip content={capParts(counted)}>

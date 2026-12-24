@@ -24,7 +24,7 @@ status --json`, `gh issue list --state open --json …` (or `tracker/tracker.ts 
 --json` on a Linear or Jira project), `gh pr list --state open|merged --json
 …`, `project-config --json`, `usage/usage.py --json --no-record`, `timeline.ts
 --json`, `runners/runner-failure.ts status --json`, `frontier/next-tasks.ts --dry-run
---json`, `verifier/following.ts --json`, `sentinel/issues.ts --json`, `reviewer/pulls.ts --json`, and `git ls-tree` / `git cat-file
+--json`, `verifier/following.ts --json`, `frontier/github-quota.ts --json`, `sentinel/issues.ts --json`, `reviewer/pulls.ts --json`, and `git ls-tree` / `git cat-file
 --batch` / `git show` / `git remote get-url origin` against the harness's
 `origin/main`. Jav reads `models/jav.ts --json`, and its page has one write, `jav.ts
 --save`, the only declared entry outside the read set; the intake page has two
@@ -32,7 +32,8 @@ reads, `clerk/clerk-intake.ts --json` and `clerk/clerk-intake.ts --metrics --jso
 those three adapters imports `node:child_process`: they run through the
 executor (`executor.ts`), the one module on the read path that spawns. Beside them
 the observation routes run `controls status --json` and tail the loops' own
-logs for cost; they never start, stop, pause, claim, fetch, or write anything.
+logs for cost; they never start, stop, pause, claim, fetch, or write anything. The one
+record a read renews is the host's own of the GitHub quota, by the quota CLI.
 
 The operator's write paths are separate modules beside them. The loop controls
 are `control-adapter.ts` (the loop's local command inbox and the durable
@@ -481,7 +482,8 @@ minute; a CLI that is missing, fails or prints something else means not low.
 While it is low:
 
 - the frontier and the two pull request lists read with it are refreshed at
-  most every 10 minutes, and the last good read is served meanwhile;
+  most every 10 minutes, and the last good read is served meanwhile, each list
+  on its own; while one of them has never been read, all are tried every minute;
 - the open-issue list is refreshed at most every 4 minutes. A refused refresh
   is still tried again after 20 s, and the last list is kept for up to 10 min;
 - moving leases force a read of the issue list at most once a minute per
@@ -4147,7 +4149,8 @@ bun x vitest run dashboard
 
 The runtime adapter suites (`adapter.test.ts`, `adapter-claims.test.ts`,
 `adapter-performance.test.ts`, `adapter-timeline-failure.test.ts`,
-`adapter-per-loop-cache.test.ts`, `adapter-ref-cache.test.ts`) spawn
+`adapter-per-loop-cache.test.ts`, `adapter-ref-cache.test.ts`,
+`adapter-quota.test.ts`) spawn
 nothing: `adapter-script.ts` builds a scripted world on the recording executor
 with a neutral, contract-valid answer for every surface a snapshot reads, a
 fixed clock, and a scratch root for what the adapter reads off disk. A test

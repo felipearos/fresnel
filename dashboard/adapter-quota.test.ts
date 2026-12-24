@@ -40,7 +40,7 @@ const every = (step: number, from: number, to: number): number[] =>
  */
 function polledWorld(name: string, quota: ExecResult, script: WorldScript = {}) {
   const world = adapterWorld(name, script);
-  const state = { leased: [5], labelled: [5], quota, issues: null as ExecResult | null };
+  const state = { leased: [5], labelled: [5], quota, issues: null as ExecResult | null, frontier: ok(EMPTY_FRONTIER), pullsOpen: ok([]), pullsMerged: ok([]) };
   const reads = new Map<SurfaceName, number[]>();
   const note = (surface: SurfaceName, answer: () => ExecResult): void => {
     world.answer(surface, () => {
@@ -53,9 +53,9 @@ function polledWorld(name: string, quota: ExecResult, script: WorldScript = {}) 
   note("githubQuota", () => state.quota);
   note("github", issueList);
   note("trackerIssues", issueList);
-  note("frontier", () => ok(EMPTY_FRONTIER));
-  note("pullsOpen", () => ok([]));
-  note("pullsMerged", () => ok([]));
+  note("frontier", () => state.frontier);
+  note("pullsOpen", () => state.pullsOpen);
+  note("pullsMerged", () => state.pullsMerged);
   world.answer("claims", () =>
     ok({
       version: 1,
@@ -130,6 +130,35 @@ describe("the slower times while the GitHub quota is low", () => {
     expect(readAt("github")).toEqual([]);
     // The quota is low all the same: the frontier reads GitHub, and waits.
     expect(readAt("frontier")).toEqual([0]);
+  });
+});
+
+describe("a refused backlog read while the quota is low", () => {
+  const refused = fail(1, "API rate limit exceeded");
+
+  it.each(["pullsOpen", "pullsMerged"] as const)("keeps the last good pull request lists when only %s is refused", async (surface) => {
+    const { adapter, state, pollFrom, pollAt, readAt } = await lowWorld(`quota-refused-${surface}`);
+    await pollFrom(5, 600);
+    state[surface] = refused;
+    await pollAt(600);
+    await pollAt(605);
+    expect((await adapter.read()).frontier).toMatchObject({ view: expect.anything(), prs: [], pulls: [], failedAt: null });
+    // Something good is on the page, so the next try waits its ten minutes.
+    await pollFrom(610, 1200);
+    expect(readAt("frontier")).toEqual([0, 600]);
+  });
+
+  it.each(["frontier", "pullsOpen", "pullsMerged"] as const)("is tried again every minute until %s has been read once", async (surface) => {
+    const polled = polledWorld(`quota-never-read-${surface}`, low());
+    const { state, pollFrom, readAt } = polled;
+    const good = state[surface];
+    state[surface] = refused;
+    await pollFrom(0, 125);
+    expect(readAt("frontier")).toEqual([0, 60, 120]);
+    state[surface] = good;
+    await pollFrom(125, 600);
+    // Read at 180: from there the slower time holds.
+    expect(readAt("frontier")).toEqual([0, 60, 120, 180]);
   });
 });
 
