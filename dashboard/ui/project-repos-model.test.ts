@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { ProjectRepoView, ProjectSetupView } from "../contracts";
-import { addBody, EMPTY_ADD, offered, repoState, sentence } from "./project-repos-model";
+import type { LoopSupervisorView, ProjectRepoView, ProjectSetupView } from "../contracts";
+import { addBody, agentsWithout, EMPTY_ADD, offered, repoState, sentence } from "./project-repos-model";
 
 const setup = (over: Partial<ProjectSetupView> = {}): ProjectSetupView => ({ project: "acme", status: "ready", baseBranch: "develop", pr: null, ...over });
 const repo = (over: Partial<ProjectRepoView> = {}): ProjectRepoView => ({
@@ -47,5 +47,25 @@ describe("adding a repository", () => {
     expect(sentence("label 2 open tickets repo:api")).toBe("Label 2 open tickets repo:api");
     expect(sentence("example-org/acme-web is not set up yet")).toBe("example-org/acme-web is not set up yet");
     expect(sentence("")).toBe("");
+  });
+});
+
+describe("the agents there were before a repository joined", () => {
+  const at = (key: string, supervisor: LoopSupervisorView["supervisor"]): LoopSupervisorView => ({ repo: key, worktree: supervisor === "none" ? null : `/ws/${key}`, supervisor, loopStatus: "idle", run: null, stopReason: null });
+  const loops = [
+    { loop: "ralph", supervisors: [at("api", "alive"), at("web", "none")] },
+    { loop: "rafa", supervisors: [at("api", "dead"), at("web", "dead")] },
+    { loop: "tia", supervisors: [at("api", "alive")] },
+  ];
+  const home = repo({ key: "api", home: true });
+
+  it("are listed with the repositories they have no worktree in", () => {
+    expect(agentsWithout(loops, [home, repo()])).toEqual([{ loop: "ralph", repos: ["web"] }]);
+  });
+
+  it("are not while there is no config to make one from, nor in a project of one repository", () => {
+    expect(agentsWithout(loops, [home, repo({ setup: setup({ status: "needs-setup" }) })])).toEqual([]);
+    expect(agentsWithout(loops, [home, repo({ setup: null })])).toEqual([]);
+    expect(agentsWithout([{ loop: "ralph" }], [repo({ key: null, home: true })])).toEqual([]);
   });
 });

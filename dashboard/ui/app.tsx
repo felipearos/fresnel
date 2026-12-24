@@ -96,7 +96,8 @@ import { SentinelPanel } from "./sentinel-panel";
 import { LearningsLoading, LearningsPanel } from "./learnings";
 import { ConfigOffNote } from "./agent-switch";
 import { AgentsMenu } from "./agents-menu";
-import { IssueLink, LabelText } from "./label";
+import { missingCheckouts, supervisorLines } from "./crew-model";
+import { IssueLink, LabelText, RepoChip } from "./label";
 import { PluginDoctor } from "./doctor";
 import { AuditHistory, NotificationsOverview, NotificationsPanel, RunHistory } from "./feed";
 import { LiveOutput } from "./output";
@@ -186,6 +187,7 @@ import { Tip } from "./tip";
 const StatesGallery = lazyNamed(() => import("./states"), "StatesGallery");
 const AgentsAdmin = lazyNamed(() => import("./agents"), "AgentsAdmin", <AgentsAdminLoading />);
 const CreateAgentCheckout = lazyNamed(() => import("./agents"), "CreateAgentCheckout", null);
+const AgentRepositories = lazyNamed(() => import("./agents"), "AgentRepositories", null);
 const WorktreeActions = lazyNamed(() => import("./agents"), "WorktreeActions", null);
 const ProjectSettings = lazyNamed(() => import("./settings"), "ProjectSettings");
 const FactorySettings = lazyNamed(() => import("./factory-settings"), "FactorySettings");
@@ -754,6 +756,16 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
               </p>
             ) : (
               <>
+                {entry.supervisors !== undefined && (
+                  <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs" aria-label={`${entry.loop}'s repositories`}>
+                    {supervisorLines(entry).map((line) => (
+                      <li key={line.repo} className="flex items-center gap-1.5">
+                        <RepoChip repo={line.repo} />
+                        <span className={TONE_TEXT[line.tone]}>{line.state}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <div>
                   <div className="mb-1.5">
                     <Label>Iteration</Label>
@@ -1573,9 +1585,14 @@ function LoopDetail({
                   It is on the roster, but no registered worktree carries its record or name. Nothing about it is
                   known.
                 </p>
-                <CreateAgentCheckout loop={entry.loop} onCreated={refresh} />
+                <CreateAgentCheckout loop={entry.loop} missing={entry.supervisors === undefined ? null : missingCheckouts(entry)} onCreated={refresh} />
               </AlertDescription>
             </Alert>
+          )}
+          {entry.present && entry.supervisors !== undefined && (
+            <Section title="Repositories">
+              <AgentRepositories entry={entry} onChanged={refresh} />
+            </Section>
           )}
           {entry.stateProblem && <StateProblem problem={entry.stateProblem} />}
           {entry.stopReason && <StopReason reason={entry.stopReason} />}

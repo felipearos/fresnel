@@ -120,6 +120,21 @@ describe.skipIf(CHROMIUM === null)("a project's repositories, from the page", ()
     await page.reload();
     await row(page, "web").getByText("Ready", { exact: true }).waitFor();
 
+    // Its agents have no worktree there yet, and get one in each repository from here (#927).
+    const missing = page.locator("[data-missing-checkouts]");
+    await missing.getByText(/ralph has none in/).waitFor();
+    await shot(page, "missing-worktrees.png");
+    await missing.getByRole("button", { name: "Create their worktrees" }).click();
+    await missing.waitFor({ state: "detached" });
+    for (const root of [host.api, host.web]) {
+      const made = host.git(root, "worktree", "list", "--porcelain");
+      for (const loop of ["ralph", "rafa"]) expect(made).toContain(`${loop}-loop`);
+    }
+    await page.goto(`${origin}/p/acme-api`);
+    await page.getByText("ralph", { exact: true }).first().waitFor();
+    await shot(page, "agents.png");
+    await page.goto(`${origin}/p/acme-api/settings`);
+
     // Removing it: refused while its agent runs, by name, and then done.
     const loop = host.runLoopInWeb();
     await row(page, "web").getByRole("button", { name: "Remove…" }).click();

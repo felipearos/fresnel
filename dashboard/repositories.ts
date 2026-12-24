@@ -32,6 +32,8 @@ export interface ProjectFileView {
   repos: ProjectRepository[];
   /** The agents that build tickets, by name: the roles that need no config block of their own. */
   coders: string[];
+  /** The roster is the project's own, not its one repository's config's: `projects.ts add-loop` changes it (#927). */
+  ownRoster: boolean;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -46,6 +48,21 @@ function readJson(path: string): Record<string, unknown> | null {
   }
 }
 
+/** The project file's place under the host's config home. */
+const projectFilePath = (project: string, env: Env): string =>
+  join(env.XDG_CONFIG_HOME?.trim() || join(env.HOME?.trim() || homedir(), ".config"), "ralph", "projects", `${project}.json`);
+
+function markerIn(gitDir: string): (Record<string, unknown> & { project: string }) | null {
+  const marker = existsSync(join(gitDir, "ralph-project.json")) ? readJson(join(gitDir, "ralph-project.json")) : null;
+  return marker === null || !isText(marker.project) || !/^[a-z0-9][a-z0-9._-]*$/.test(marker.project) ? null : { ...marker, project: marker.project };
+}
+
+/** The file the clone's project is kept in, for whoever keeps a read of it; null in a project with none. */
+export function projectFilePathOf(gitDir: string | null, env: Env = process.env): string | null {
+  const marker = gitDir === null ? null : markerIn(gitDir);
+  return marker === null ? null : projectFilePath(marker.project, env);
+}
+
 /**
  * The project the clone with git common directory `gitDir` belongs to, or null:
  * for a project with no file, and for one that cannot be read, which its loops'
@@ -53,9 +70,9 @@ function readJson(path: string): Record<string, unknown> | null {
  */
 export function projectFileOf(gitDir: string | null, env: Env = process.env): ProjectFileView | null {
   if (gitDir === null) return null;
-  const marker = existsSync(join(gitDir, "ralph-project.json")) ? readJson(join(gitDir, "ralph-project.json")) : null;
-  if (marker === null || !isText(marker.project) || !/^[a-z0-9][a-z0-9._-]*$/.test(marker.project)) return null;
-  const file = readJson(join(env.XDG_CONFIG_HOME?.trim() || join(env.HOME?.trim() || homedir(), ".config"), "ralph", "projects", `${marker.project}.json`));
+  const marker = markerIn(gitDir);
+  if (marker === null) return null;
+  const file = readJson(projectFilePath(marker.project, env));
   if (file === null || file.id !== marker.project || !isText(file.name) || !Array.isArray(file.repos)) return null;
   const repos = file.repos.flatMap((repo: unknown): ProjectRepository[] =>
     isRecord(repo) && isText(repo.key) && isText(repo.path) && isAbsolute(repo.path) && isText(repo.slug)
@@ -66,7 +83,7 @@ export function projectFileOf(gitDir: string | null, env: Env = process.env): Pr
   const coders = (Array.isArray(file.loops) ? file.loops : []).flatMap((loop: unknown) =>
     isText(loop) ? [loop] : isRecord(loop) && isText(loop.name) && (loop.role === undefined || loop.role === "coder") ? [loop.name] : [],
   );
-  return { id: marker.project, name: file.name, repos: repos.sort((a, b) => Number(b.home) - Number(a.home)), coders };
+  return { id: marker.project, name: file.name, repos: repos.sort((a, b) => Number(b.home) - Number(a.home)), coders, ownRoster: file.loops !== undefined };
 }
 
 export interface RepositoryRead {
