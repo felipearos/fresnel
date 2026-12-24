@@ -5,7 +5,7 @@
  * Read-only, absent entirely on a project with no ci-doctor, and no network
  * call of any kind — the read is already on the `Dashboard` by the time this
  * draws. Every decision it makes is in `ci-health-model.ts`; this file only
- * draws.
+ * draws. On a phone the top of the page is `ci-health-phone.tsx`'s (#1030).
  */
 import { useState } from "react";
 
@@ -26,6 +26,8 @@ import {
   ciTrend,
   costParts,
   incidentTone,
+  repoMains,
+  retryLine,
   stateWord,
   subjectOf,
   testName,
@@ -35,10 +37,12 @@ import {
   type CiStripTile,
   type CiTrendView,
 } from "./ci-health-model";
+import { CI_PLACES, CiPhoneTop, CiPhoneTopLoading, CiRecordSheet, RepoPicker } from "./ci-health-phone";
 import { IssueLink, PullLink, Quiet } from "./label";
 import { Loading, SkeletonLines, SkeletonRows } from "./loading";
 import { matchesQuery, paginate } from "./pager-model";
 import { FilterChips, Pager, SearchBox } from "./pager";
+import { useDetailSheet } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
 import { Tip } from "./tip";
 
@@ -53,8 +57,8 @@ const TONE_TEXT = {
 } as const;
 
 /** A section heading, in the weight the other panels use for one. */
-const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <div className="space-y-2">
+const Section = ({ title, id, className, children }: { title: string; id?: string; className?: string; children: React.ReactNode }) => (
+  <div id={id} className={cn("space-y-2 outline-none", className)}>
     <p className="text-xs font-medium text-muted-foreground">{title}</p>
     {children}
   </div>
@@ -82,7 +86,7 @@ const TONE_FRAME: Partial<Record<CiStripTile["tone"], string>> = {
 /** The four answers across the top of the panel; `ciStrip` decides them all. */
 function Strip({ tiles }: { tiles: CiStripTile[] }) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div className="grid grid-cols-4 gap-3 max-md:hidden">
       {tiles.map((tile) => (
         <div key={tile.key} className={cn("min-w-0 rounded-lg border p-3", TONE_FRAME[tile.tone])}>
           <p className="text-xs font-medium text-muted-foreground">{tile.label}</p>
@@ -92,7 +96,7 @@ function Strip({ tiles }: { tiles: CiStripTile[] }) {
             </Tip>
             {tile.unit !== null && <span className="text-xs text-muted-foreground">{tile.unit}</span>}
           </p>
-          <p className={cn("mt-1 truncate text-xs text-muted-foreground", WHOLE_ON_PHONE)} title={tile.detail}>
+          <p className="mt-1 truncate text-xs text-muted-foreground" title={tile.detail}>
             {tile.detail}
           </p>
         </div>
@@ -465,21 +469,23 @@ function Unparks({ entry }: { entry: CiParkedView }) {
 /** One of the panel's cards, in the weight every other dashboard card has. */
 const PanelCard = ({
   title,
-  repeated = false,
+  id,
+  className,
   action,
   actionTitle,
   children,
 }: {
   title: string;
-  /** The title is the page's own, which a phone's header already says; only for a card with no `action`. */
-  repeated?: boolean;
-  action?: string | null;
+  /** Where a counter of the phone's strip goes to. */
+  id?: string;
+  className?: string;
+  action?: React.ReactNode;
   actionTitle?: string;
   children: React.ReactNode;
 }) => (
-  <Card className="gap-4 py-5 shadow-none">
-    <CardHeader className={cn("px-5", repeated && "max-md:contents")}>
-      <CardTitle className={cn("text-sm", repeated && "max-md:sr-only")}>{title}</CardTitle>
+  <Card id={id} className={cn("gap-4 py-5 shadow-none outline-none", className)}>
+    <CardHeader className="px-5">
+      <CardTitle className="text-sm">{title}</CardTitle>
       {action != null && (
         <Tip content={actionTitle}>
           <CardAction className="text-xs tabular-nums text-muted-foreground">
@@ -509,36 +515,38 @@ export function CiHealthPanel({
 }) {
   const panel = ciHealthPanel(data, repo);
   const tf = useTimeFormat();
+  const sheet = useDetailSheet("ci-records");
   if (panel === null) return null;
   // Every loop works one repo; any loop's link is the ticket's.
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
   const health = panel.health;
-  const attention =
-    health === null
-      ? null
-      : attentionSummary({
-          incidents: health.incidents.length,
-          cases: health.cases.length,
-          parked: health.parked.length,
-        });
+  const counts = health === null ? null : { incidents: health.incidents.length, cases: health.cases.length, parked: health.parked.length };
+  const attention = counts === null ? null : attentionSummary(counts);
+  // On a phone the incidents are in "Needs you".
+  const phoneAttention = counts === null ? null : attentionSummary({ ...counts, incidents: 0 });
+  const retries = health === null ? null : retryLine(health.retries);
+  const retriesToday = retries !== null && <p className={cn("text-sm md:hidden", retries.tone === "warn" ? TONE_TEXT.warn : "text-muted-foreground")}>{retries.text}</p>;
   return (
     <div data-thumb-links className="space-y-4">
-      <div className={cn("flex items-baseline justify-between gap-3", panel.readAt === null && "max-md:contents")}>
+      <div className="flex items-baseline justify-between gap-3 max-md:contents">
         <h2 className="text-sm font-semibold max-md:sr-only">CI health</h2>
         {/* Every other project-scoped panel dates its picture; this is the one
             read taken fresh on every poll, so saying when is cheap and the
             operator should not have to assume it. */}
         {panel.readAt !== null && (
           <Tip content={panel.readAt}>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs text-muted-foreground max-md:hidden">
               read {tf.timeSeconds(panel.readAt)}
             </span>
           </Tip>
         )}
       </div>
 
+      <CiPhoneTop panel={panel} sheet={sheet} />
+      <CiRecordSheet health={health} sheet={sheet} repoUrl={repoUrl} repo={repo} />
+
       {health === null ? (
-        <PanelCard title="CI health" repeated>
+        <PanelCard title="CI health" className="max-md:hidden">
           <Quiet>CI health is unknown: {panel.problem ?? "the store could not be read."}</Quiet>
         </PanelCard>
       ) : (
@@ -553,9 +561,18 @@ export function CiHealthPanel({
               titled "Needs attention" with nothing in it would ask for
               attention anyway. `attentionSummary` is null exactly then. */}
           {attention !== null && (
-            <PanelCard title="Needs attention" action={attention}>
+            <PanelCard
+              title="Needs attention"
+              className={cn(phoneAttention === null && "max-md:hidden")}
+              action={
+                <>
+                  <span className="max-md:hidden">{attention}</span>
+                  <span className="md:hidden">{phoneAttention}</span>
+                </>
+              }
+            >
               {health.incidents.length > 0 && (
-                <Section title="open infra incidents">
+                <Section title="open infra incidents" className="max-md:hidden">
                   <ul className="divide-y">
                     {health.incidents.map((entry) => (
                       <li key={entry.key} className="flex flex-wrap items-baseline gap-x-3 py-2 text-sm first:pt-0 last:pb-0">
@@ -577,13 +594,13 @@ export function CiHealthPanel({
               )}
 
               {health.cases.length > 0 && (
-                <Section title="flakes and regressions">
+                <Section title="flakes and regressions" id={CI_PLACES.tests}>
                   <Cases cases={health.cases} repoUrl={repoUrl} repo={repo} />
                 </Section>
               )}
 
               {health.parked.length > 0 && (
-                <Section title="tickets parked on a flake">
+                <Section title="tickets parked on a flake" id={CI_PLACES.parked}>
                   <ul className="divide-y">
                     {health.parked.map((entry) => (
                       <li key={entry.issue} className="py-2 first:pt-0 last:pb-0">
@@ -599,7 +616,7 @@ export function CiHealthPanel({
             </PanelCard>
           )}
 
-          <PanelCard title="What it costs">
+          <PanelCard title="What it costs" id={CI_PLACES.cost}>
             <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-3">
               {/* The figure and what it IS, in one breath. It is reds × median
                   BUILD time, because nothing persists a per-job duration, so it
@@ -719,7 +736,7 @@ export function CiHealthPanel({
           whether or not the store could be read. What each one holds is not:
           `caseWord` is told whether the read happened, so an unread store
           says "case unknown" rather than "holding no case". */}
-      {panel.doctors.length > 0 && <PanelCard title="The doctors">
+      {panel.doctors.length > 0 && <PanelCard title="The doctors" id={CI_PLACES.doctors}>
         <ul className="space-y-1">
           {panel.doctors.map((row) => (
             <li key={row.loop} className="flex flex-wrap items-baseline gap-x-3 text-sm">
@@ -732,7 +749,14 @@ export function CiHealthPanel({
             </li>
           ))}
         </ul>
+        {retriesToday}
       </PanelCard>}
+      {/* Another repository's doctors are not known here, but what they retried is. */}
+      {panel.doctors.length === 0 && retriesToday !== false && (
+        <PanelCard title="Retries" id={CI_PLACES.doctors} className="md:hidden">
+          {retriesToday}
+        </PanelCard>
+      )}
     </div>
   );
 }
@@ -752,15 +776,18 @@ export function CiHealthLoading() {
       <div className="flex items-baseline justify-between gap-3 max-md:contents">
         <h2 className="text-sm font-semibold max-md:sr-only">CI health</h2>
       </div>
-      <Loading label="Loading CI health…" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {STRIP_LABELS.map((label) => (
-          <div key={label} className="min-w-0 rounded-lg border p-3">
-            <p className="text-xs font-medium text-muted-foreground">{label}</p>
-            <Skeleton className="mt-2 h-7 w-16" />
-            <Skeleton className="mt-2 h-3 w-24" />
-          </div>
-        ))}
-      </Loading>
+      <CiPhoneTopLoading />
+      <div className="max-md:hidden">
+        <Loading label="Loading CI health…" className="grid grid-cols-4 gap-3">
+          {STRIP_LABELS.map((label) => (
+            <div key={label} className="min-w-0 rounded-lg border p-3">
+              <p className="text-xs font-medium text-muted-foreground">{label}</p>
+              <Skeleton className="mt-2 h-7 w-16" />
+              <Skeleton className="mt-2 h-3 w-24" />
+            </div>
+          ))}
+        </Loading>
+      </div>
       <PanelCard title="What it costs">
         <SkeletonLines count={3} />
       </PanelCard>
@@ -792,7 +819,12 @@ export function CiHealthPage({ data, repoUrls }: { data: Dashboard; repoUrls: Re
   return (
     <div className="space-y-4">
       {repos.length > 1 && (
-        <FilterChips label="Show the CI of" value={repo} onChange={setChosen} options={repos.map(({ key }) => ({ value: key, label: key }))} />
+        <>
+          <div className="max-md:hidden">
+            <FilterChips label="Show the CI of" value={repo} onChange={setChosen} options={repos.map(({ key }) => ({ value: key, label: key }))} />
+          </div>
+          <RepoPicker repos={repos.map(({ key }) => key)} mains={repoMains(data, repos)} value={repo} onChange={setChosen} />
+        </>
       )}
       <CiHealthOf key={repo} data={data} repoUrls={repoUrls} repo={away} />
     </div>

@@ -1912,6 +1912,157 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
+  describe("the top of CI health (#1030)", () => {
+    const CI = ofProject("/ci");
+    const place = (page: Page, id: string): Locator => page.locator(`#${id}`);
+    const strip = (page: Page): Locator => page.getByRole("list", { name: "CI in numbers" });
+    const words = async (locator: Locator): Promise<string> => (await locator.innerText()).replace(/\s+/g, " ").trim();
+
+    it("answers on the first screen, without a scroll", async () => {
+      await onEachScreen(CI, async (page, width) => {
+        const block = page.locator("[data-main-block]");
+        expect(await words(block)).toMatch(/^Main is red 5h .*build #88044 doc is on it: exports a month$/);
+        expect((await strip(page).getByRole("button").allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual([
+          "1 incident",
+          "2 handed off",
+          "Retries 6/6",
+          "3 parked",
+          "10 tests",
+          "66 min lost",
+        ]);
+        const needs = place(page, "ci-needs-you");
+        expect(await needs.getByRole("button").count()).toBe(3);
+        expect(await words(needs)).toMatch(/^Needs you 3 the CI agents .* infra · reported · 5 reds in 72 h upgrades a plan flake · handed off · #4095 PR #7097 .* pr-specific · handed off · #4097$/);
+        // The narrow screen of the suite is a shorter phone; the ticket's picture is the 390 by 844 one.
+        if (width === SCREENS[0].width) {
+          const { y, height } = await boxOf(needs);
+          // What the demo's own bar covers is no part of a phone, so the screen's edge is the measure.
+          expect(y + height).toBeLessThanOrEqual(SCREENS[0].height);
+          expect(await page.evaluate(() => window.scrollY)).toBe(0);
+        }
+        // Only a wider screen draws these.
+        for (const gone of ["Infra incidents", "open infra incidents"]) expect(await page.getByText(gone, { exact: true }).isVisible(), gone).toBe(false);
+        expect(await page.getByText("6 of 6 retries spent today").isVisible()).toBe(true);
+      });
+    });
+
+    it("opens every field of a case and of an incident, with its buttons under the thumb", async () => {
+      await onEachScreen(CI, async (page) => {
+        const sheet = page.locator("[data-detail-sheet]");
+        const labels = () => sheet.locator("dt").allInnerTexts();
+        await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+
+        await page.locator("[data-main-block] button").tap();
+        await still(page);
+        expect(await labels()).toEqual(["File", "Kind", "State", "Held by", "Reds", "Reds on main", "Dequeues", "Ticket", "Pull request"]);
+        expect(await words(sheet)).toContain("e2e/report.spec.ts");
+        for (const name of ["Open ticket #4147", "Open PR #7148"]) expect((await boxOf(sheet.getByRole("link", { name }))).height, name).toBeGreaterThanOrEqual(44);
+        await sheet.getByRole("button", { name: "Close" }).tap();
+        await sheet.waitFor({ state: "detached" });
+
+        await place(page, "ci-needs-you").getByRole("button").first().tap();
+        await still(page);
+        expect(await labels()).toEqual(["Kind", "State", "Reported", "Held by", "Reds", "Reds on main", "Dequeues", "Ticket"]);
+        expect(await words(sheet)).toContain("not filed");
+        expect(await sheet.getByRole("link").count()).toBe(0);
+        await sheet.getByRole("button", { name: "Close" }).tap();
+        await sheet.waitFor({ state: "detached" });
+      });
+    });
+
+    it("jumps from a counter to its section", async () => {
+      await onEachScreen(CI, async (page) => {
+        for (const [counter, id] of [
+          ["1 incident", "ci-needs-you"],
+          ["2 handed off", "ci-needs-you"],
+          ["Retries 6/6", "ci-doctors"],
+          ["3 parked", "ci-parked"],
+          ["10 tests", "ci-tests"],
+          ["66 min lost", "ci-cost"],
+        ] as const) {
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await strip(page).getByRole("button", { name: counter }).tap();
+          expect(await place(page, id).evaluate((element) => element === document.activeElement), counter).toBe(true);
+          const { y } = await boxOf(place(page, id));
+          expect(y, counter).toBeGreaterThanOrEqual(0);
+          expect(y, counter).toBeLessThan(page.viewportSize()!.height);
+        }
+      });
+    });
+
+    it("shows each repository's main on the picker, and its own top", async () => {
+      await onEachScreen(CI, async (page) => {
+        const picker = page.getByRole("group", { name: "Show the CI of" }).filter({ visible: true });
+        expect(await picker.getByRole("button").evaluateAll((all) => all.map((button) => button.textContent))).toEqual(["api, main red", "web, main green", "docs"]);
+        await picker.getByRole("button", { name: /^web/ }).tap();
+        const block = page.locator("[data-main-block]");
+        await expect.poll(() => words(block), { timeout: RENDER_TIMEOUT_MS }).toMatch(/^Main is green 1d 7h .*build #2214 Nothing needs you\.$/);
+        // Not a control: there is no case to open.
+        expect(await block.getByRole("button").count()).toBe(0);
+        expect(await strip(page).count()).toBe(0);
+        expect(await place(page, "ci-needs-you").count()).toBe(0);
+        expect(await words(place(page, "ci-doctors"))).toMatch(/^Retries /);
+      });
+    });
+
+    /** Puts `answer` in the place of the full dashboard's, which the demo gives inside the page. */
+    async function answerWith(page: Page, answer: "unreadable" | "never"): Promise<void> {
+      await page.evaluate(
+        ({ how, url }) => {
+          const real = window.fetch;
+          window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const asked = new URL(input instanceof Request ? input.url : String(input), location.href);
+            if (asked.pathname !== url) return real(input, init);
+            if (how === "never") return new Promise<Response>(() => {});
+            const full = await (await real(input, init)).json();
+            return Response.json({ ...full, ciHealth: { readAt: full.ciHealth.readAt, view: null, problem: "could not read /w/doc/.git" } });
+          }) as typeof window.fetch;
+        },
+        { how: answer, url: `/api/p/${SHOWCASE_ID}/dashboard` },
+      );
+    }
+
+    it("says CI health is unknown and why when the store cannot be read, with no counters and no list", async () => {
+      await onEachScreen(CI, async (page) => {
+        await answerWith(page, "unreadable");
+        // The next poll brings it.
+        await page.getByText("CI health is unknown", { exact: true }).waitFor();
+        expect(await words(page.locator("[data-main-block]"))).toMatch(/^CI health is unknown .*could not read \/w\/doc\/\.git$/);
+        expect(await strip(page).count()).toBe(0);
+        expect(await place(page, "ci-needs-you").count()).toBe(0);
+        expect(await place(page, "ci-doctors").isVisible()).toBe(true);
+        expect((await page.evaluate(auditPage)).filter(({ region }) => region === "page")).toEqual([]);
+      });
+    });
+
+    it("draws placeholders for the block and the counters while it loads, and promises no list", async () => {
+      await onEachScreen(ofProject("/labels"), async (page) => {
+        await answerWith(page, "never");
+        await page.locator('[data-sidebar="trigger"]').tap();
+        await page.locator('[data-slot="sidebar"][data-mobile="true"]').getByRole("link", { name: /^CI health/ }).tap();
+        const loading = page.getByRole("status").filter({ hasText: "Loading CI health…", visible: true });
+        await loading.waitFor();
+        expect(await loading.locator('[data-slot="skeleton"]').count()).toBeGreaterThanOrEqual(4);
+        expect(await page.getByText("Needs you").count()).toBe(0);
+        expect(await page.getByText("The doctors", { exact: true }).isVisible()).toBe(true);
+      });
+    });
+
+    it("leaves a desktop as it was: the tiles, the incidents in their card, and no phone piece", async () => {
+      const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${CI}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        for (const text of ["Infra incidents", "open infra incidents", "1 incident · 10 tests · 3 parked"]) expect(await page.getByText(text, { exact: true }).isVisible(), text).toBe(true);
+        for (const piece of [page.locator("[data-main-block]"), strip(page), place(page, "ci-needs-you"), page.getByText("6 of 6 retries spent today")]) expect(await piece.isVisible()).toBe(false);
+      } finally {
+        await context.close();
+      }
+    });
+  });
+
   describe("the sheets", () => {
     type Opener = (page: Page) => Promise<void>;
     const press = (name: string | RegExp): Opener => (page) => page.getByRole("button", { name }).first().click();
@@ -1976,6 +2127,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "gallery record", path: ofProject("/states"), open: [press(/^Keep the streaming region/)], save: null },
       { sheet: "gallery second view", path: ofProject("/states"), open: [press(/^Keep the streaming region/), press("Read the log")], save: null },
       { sheet: "gallery without a foot", path: ofProject("/states"), open: [press(/^Nightly backup/)], save: null },
+      { sheet: "ci case", path: ofProject("/ci"), open: [press(/is on it: exports a month/)], save: null },
+      { sheet: "ci incident", path: ofProject("/ci"), open: [press(/^the CI agents are not picking up/)], save: null },
       { sheet: "gallery form", path: ofProject("/states"), open: [press(/^Nightly review/)], save: /^Save$/ },
     ];
 
