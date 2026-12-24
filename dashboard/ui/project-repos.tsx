@@ -26,6 +26,8 @@ import { readAnswer, settleCommand, settleWrite } from "./form-draft-session";
 import { FormSection } from "./form-section";
 import { lazyDialog } from "./lazy";
 import { SkeletonFields } from "./loading";
+import { useOldData } from "./page-frame";
+import { oldDataOf } from "./page-frame-model";
 import { addBody, agentsWithout, EMPTY_ADD, offered, repoState, sentence, type AddDraft, type MissingCheckout } from "./project-repos-model";
 import { SetupPanel } from "./setup";
 import { Dot, TONE_TEXT } from "./shell-parts";
@@ -419,6 +421,7 @@ function MissingCheckouts({ agents, onMade }: { agents: readonly MissingCheckout
 
 export function ProjectRepositories({ project }: { project: string }) {
   const { read, refresh } = useProjectRepos(project);
+  useOldData(oldDataOf(read));
   // Adding a repository that was a project of its own takes it off the rail.
   const { refresh: refreshProjects } = useProjects();
   const crew = useDashboard(project);

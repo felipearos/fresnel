@@ -30,6 +30,7 @@ import { page } from "./api";
 import { usePreloadHref } from "./in-app-link";
 import { IssueLink } from "./label";
 import { Loading, SkeletonTable } from "./loading";
+import { PageProse } from "./page-frame";
 import { matchesQuery, paginate } from "./pager-model";
 import { FacetSelect, Pager, SearchBox } from "./pager";
 import { useTimeFormat } from "./use-reads";
@@ -451,17 +452,17 @@ function TaskTable({
           )}
         </div>
       )}
-      <div className="-mx-5 overflow-x-auto border-t">
+      <div className="-mx-5 overflow-x-auto border-t max-md:-mx-4">
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="pl-5">Task</TableHead>
+              <TableHead className="pl-5 max-md:pl-4">Task</TableHead>
               {showLoop && <TableHead>Loop</TableHead>}
               <TableHead className="text-right">Cost</TableHead>
               <TableHead>Where it went</TableHead>
               {unpriced && <TableHead className="text-right">Unpriced tokens</TableHead>}
               <TableHead className="text-right">Iterations</TableHead>
-              <TableHead className="pr-5 text-right">Last activity</TableHead>
+              <TableHead className="pr-5 max-md:pr-4 text-right">Last activity</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -474,7 +475,7 @@ function TaskTable({
             )}
             {shown.rows.map((task) => (
               <TableRow key={`${task.loop}:${task.issue ?? "none"}`}>
-                <TableCell className="pl-5">
+                <TableCell className="pl-5 max-md:pl-4">
                   <IssueCell task={task} repoUrl={repoUrls[task.loop] ?? null} />
                 </TableCell>
                 {showLoop && (
@@ -518,7 +519,7 @@ function TaskTable({
                 )}
                 <TableCell className="text-right tabular-nums">{task.iterations}</TableCell>
                 <Tip content={tf.stamp(task.lastAt)}>
-                  <TableCell className="pr-5 text-right text-xs text-muted-foreground">
+                  <TableCell className="pr-5 max-md:pr-4 text-right text-xs text-muted-foreground">
                     {ago(task.lastAt, nowMs)}
                   </TableCell>
                 </Tip>
@@ -545,22 +546,22 @@ function TaskTable({
 function ModelTable({ models }: { models: ModelSpendView[] }) {
   if (models.length === 0) return <p className="text-sm text-muted-foreground">No model usage recorded.</p>;
   return (
-    <div className="-mx-5 overflow-x-auto border-t">
+    <div className="-mx-5 overflow-x-auto border-t max-md:-mx-4">
       <Table>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead className="pl-5">Model</TableHead>
+            <TableHead className="pl-5 max-md:pl-4">Model</TableHead>
             <TableHead className="text-right">Reported cost</TableHead>
             <TableHead className="text-right">Input</TableHead>
             <TableHead className="text-right">Output</TableHead>
             <TableHead className="text-right">Cache read</TableHead>
-            <TableHead className="pr-5 text-right">Cache write</TableHead>
+            <TableHead className="pr-5 max-md:pr-4 text-right">Cache write</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {models.map((model) => (
             <TableRow key={model.model}>
-              <TableCell className="pl-5 font-mono text-xs">{model.model}</TableCell>
+              <TableCell className="pl-5 max-md:pl-4 font-mono text-xs">{model.model}</TableCell>
               <TableCell className="text-right tabular-nums">
                 {model.costUsd === null ? (
                   <Tip content="This harness reports tokens but no cost">
@@ -573,7 +574,7 @@ function ModelTable({ models }: { models: ModelSpendView[] }) {
               <TableCell className="text-right text-xs tabular-nums">{compactTokens(model.tokens.input)}</TableCell>
               <TableCell className="text-right text-xs tabular-nums">{compactTokens(model.tokens.output)}</TableCell>
               <TableCell className="text-right text-xs tabular-nums">{compactTokens(model.tokens.cacheRead)}</TableCell>
-              <TableCell className="pr-5 text-right text-xs tabular-nums">{compactTokens(model.tokens.cacheWrite)}</TableCell>
+              <TableCell className="pr-5 max-md:pr-4 text-right text-xs tabular-nums">{compactTokens(model.tokens.cacheWrite)}</TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -594,17 +595,17 @@ function LoopSpendTable({ loops, navigate }: { loops: LoopSpendView[]; navigate:
   const codex = sorted.some((loop) => codexTotal(loop) > 0);
   const unpriced = sorted.some((loop) => loop.unpricedTokens > 0);
   return (
-    <div className="-mx-5 overflow-x-auto border-t">
+    <div className="-mx-5 overflow-x-auto border-t max-md:-mx-4">
       <Table>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead className="pl-5">Loop</TableHead>
+            <TableHead className="pl-5 max-md:pl-4">Loop</TableHead>
             <TableHead>All logs</TableHead>
             <TableHead className="text-right">Last 7 days</TableHead>
             <TableHead className="text-right">Runs</TableHead>
-            <TableHead className={cn("text-right", !codex && !unpriced && "pr-5")}>Per run</TableHead>
-            {codex && <TableHead className={cn("text-right", !unpriced && "pr-5")}>Codex tokens</TableHead>}
-            {unpriced && <TableHead className="pr-5 text-right">Unpriced tokens</TableHead>}
+            <TableHead className={cn("text-right", !codex && !unpriced && "pr-5 max-md:pr-4")}>Per run</TableHead>
+            {codex && <TableHead className={cn("text-right", !unpriced && "pr-5 max-md:pr-4")}>Codex tokens</TableHead>}
+            {unpriced && <TableHead className="pr-5 max-md:pr-4 text-right">Unpriced tokens</TableHead>}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -612,7 +613,7 @@ function LoopSpendTable({ loops, navigate }: { loops: LoopSpendView[]; navigate:
             const href = `/loops/${encodeURIComponent(loop.loop)}`;
             return (
               <TableRow key={loop.loop}>
-                <TableCell className="pl-5">
+                <TableCell className="pl-5 max-md:pl-4">
                   <a
                     href={page(href)}
                     className="flex items-center gap-2 underline-offset-4 hover:underline"
@@ -634,14 +635,14 @@ function LoopSpendTable({ loops, navigate }: { loops: LoopSpendView[]; navigate:
                   {loop.last7d === 0 ? "—" : usd(loop.last7d)}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{loop.runs}</TableCell>
-                <TableCell className={cn("text-right text-xs text-muted-foreground tabular-nums", !codex && !unpriced && "pr-5")}>
+                <TableCell className={cn("text-right text-xs text-muted-foreground tabular-nums", !codex && !unpriced && "pr-5 max-md:pr-4")}>
                   {loop.runs === 0 ? "—" : usd(loop.costUsd / loop.runs)}
                 </TableCell>
                 {codex && (
-                  <TableCell className={cn("text-right text-xs tabular-nums", !unpriced && "pr-5")}>{compactTokens(codexTotal(loop))}</TableCell>
+                  <TableCell className={cn("text-right text-xs tabular-nums", !unpriced && "pr-5 max-md:pr-4")}>{compactTokens(codexTotal(loop))}</TableCell>
                 )}
                 {unpriced && (
-                  <TableCell className="pr-5 text-right text-xs tabular-nums">
+                  <TableCell className="pr-5 max-md:pr-4 text-right text-xs tabular-nums">
                     {loop.unpricedTokens === 0 ? <span className="text-muted-foreground">—</span> : compactTokens(loop.unpricedTokens)}
                   </TableCell>
                 )}
@@ -661,27 +662,27 @@ function ProjectSpendTable({ account }: { account: AccountUsageView }) {
   if (sorted.length === 0) return <p className="text-sm text-muted-foreground">No project's logs could be read.</p>;
   const top = Math.max(0, ...sorted.map(({ spend }) => spend.last7d));
   return (
-    <div className="-mx-5 overflow-x-auto border-t">
+    <div className="-mx-5 overflow-x-auto border-t max-md:-mx-4">
       <Table>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead className="pl-5">Project</TableHead>
+            <TableHead className="pl-5 max-md:pl-4">Project</TableHead>
             <TableHead>Last 7 days</TableHead>
             <TableHead className="text-right">Last 5 hours</TableHead>
             <TableHead className="text-right">Last 24 hours</TableHead>
-            <TableHead className="pr-5 text-right">All logs</TableHead>
+            <TableHead className="pr-5 max-md:pr-4 text-right">All logs</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {sorted.map(({ project, spend }) => (
             <TableRow key={project}>
-              <TableCell className="pl-5 font-mono text-xs">{project}</TableCell>
+              <TableCell className="pl-5 max-md:pl-4 font-mono text-xs">{project}</TableCell>
               <TableCell>
                 <ShareBar value={spend.last7d} top={top} />
               </TableCell>
               <TableCell className="text-right tabular-nums">{usd(spend.last5h)}</TableCell>
               <TableCell className="text-right tabular-nums">{usd(spend.last24h)}</TableCell>
-              <TableCell className="pr-5 text-right tabular-nums">{usd(spend.total)}</TableCell>
+              <TableCell className="pr-5 max-md:pr-4 text-right tabular-nums">{usd(spend.total)}</TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -779,7 +780,7 @@ function Breakdown({
   return (
     <Card className="gap-0 py-5 shadow-none">
       <Tabs value={tab} onValueChange={(value) => setChosen(value as BreakdownTab)} className="gap-4">
-        <div className="flex flex-wrap items-center gap-2 px-5">
+        <div className="flex flex-wrap items-center gap-2 px-5 max-md:px-0">
           <TabsList>
             {tabs.map((entry) => (
               <TabsTrigger key={entry.value} value={entry.value}>
@@ -791,7 +792,7 @@ function Breakdown({
           {captions[tab] !== undefined && <span className="ml-auto text-xs text-muted-foreground">{captions[tab]}</span>}
         </div>
         {tabs.map((entry) => (
-          <TabsContent key={entry.value} value={entry.value} className="px-5">
+          <TabsContent key={entry.value} value={entry.value} className="px-5 max-md:px-0">
             {children[entry.value]}
           </TabsContent>
         ))}
@@ -847,7 +848,7 @@ export function UsageOverview({
   return (
     <section className="space-y-4" aria-label="Usage">
       <div className="flex flex-wrap items-center gap-3">
-        <p className="text-sm text-muted-foreground">{INTRO}</p>
+        <PageProse className="text-sm text-muted-foreground" text={INTRO} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {(account !== undefined || machineSpend !== undefined) && (
             <ScopeSwitch scope={scope} onScope={setScope} projects={account !== undefined} machine={machineSpend !== undefined} />
@@ -909,7 +910,7 @@ export function UsageLoading() {
   return (
     <section className="space-y-4" aria-label="Usage">
       <div className="flex flex-wrap items-center gap-3">
-        <p className="text-sm text-muted-foreground">{INTRO}</p>
+        <PageProse className="text-sm text-muted-foreground" text={INTRO} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {/* Disabled, not hidden: a refresh has nothing to do until the first read lands. */}
           <Button size="sm" variant="outline" disabled>
@@ -987,7 +988,7 @@ export function UsageLoading() {
       <Card className="gap-0 py-5 shadow-none">
         {/* The tabs this project's breakdown opens with; they switch once there are rows to switch between. */}
         <Tabs value="tasks" className="gap-4">
-          <div className="flex flex-wrap items-center gap-2 px-5">
+          <div className="flex flex-wrap items-center gap-2 px-5 max-md:px-0">
             <TabsList>
               {["Tasks", "Loops", "Models", "Days"].map((label) => (
                 <TabsTrigger key={label} value={label.toLowerCase()} disabled>
@@ -997,8 +998,8 @@ export function UsageLoading() {
             </TabsList>
             <span className="ml-auto text-xs text-muted-foreground">{TASKS_CAPTION}</span>
           </div>
-          <TabsContent value="tasks" className="px-5">
-            <SkeletonTable columns={TASK_COLUMNS} rows={5} className="-mx-5 rounded-none border-x-0 border-b-0" />
+          <TabsContent value="tasks" className="px-5 max-md:px-0">
+            <SkeletonTable columns={TASK_COLUMNS} rows={5} className="-mx-5 rounded-none border-x-0 border-b-0 max-md:mx-0" />
           </TabsContent>
         </Tabs>
       </Card>

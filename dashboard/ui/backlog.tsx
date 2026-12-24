@@ -56,6 +56,7 @@ import { CutText, IssueLink, PullLink, RepoChip } from "./label";
 import { SkeletonRows, SkeletonStats } from "./loading";
 import { issueHref, issueRef, trackerKind } from "./issue-link";
 import { isPlainClick } from "./in-app-link";
+import { PageProse } from "./page-frame";
 import { PanelLink } from "./panel-link";
 import { awayRepo, pullHref, pullTab, repositories, ticketRepo } from "./repositories";
 import { Tip } from "./tip";
@@ -488,7 +489,7 @@ function Section({
     if (id !== undefined && jump === id) setShown(true);
   }, [id, jump]);
   return (
-    <Collapsible id={id} open={shown} onOpenChange={setShown} className="group scroll-mt-4 rounded-xl border">
+    <Collapsible data-page-bleed id={id} open={shown} onOpenChange={setShown} className="group scroll-mt-4 rounded-xl border">
       <CollapsibleTrigger className="flex w-full cursor-pointer items-baseline gap-3 px-4 py-3 text-left select-none">
         <span className="text-sm font-medium max-md:shrink-0">{title}</span>
         <span className="text-xs tabular-nums text-muted-foreground">{count}</span>
@@ -858,7 +859,7 @@ function Stuck({
   return (
     <div className={cn("grid grid-cols-1 gap-3", shown >= 2 && "md:grid-cols-2", shown >= 3 && "xl:grid-cols-3")}>
       {groups.migration.length > 0 && (
-        <div id={anchor("migration")} className="scroll-mt-4 rounded-xl border border-status-info/30">
+        <div data-page-bleed id={anchor("migration")} className="scroll-mt-4 rounded-xl border border-status-info/30">
           <p className="flex items-baseline gap-3 border-b px-4 py-3">
             <span className="text-sm font-medium">Needs a migration</span>
             <span className="text-xs tabular-nums text-muted-foreground">{groups.migration.length}</span>
@@ -868,7 +869,7 @@ function Stuck({
         </div>
       )}
       {groups.parked.length > 0 && (
-        <div className="rounded-xl border">
+        <div data-page-bleed className="rounded-xl border">
           <p className="flex items-baseline gap-3 border-b px-4 py-3">
             <span className="text-sm font-medium">Parked on a wake condition</span>
             <span className="text-xs tabular-nums text-muted-foreground">{groups.parked.length}</span>
@@ -878,7 +879,7 @@ function Stuck({
         </div>
       )}
       {groups.doctor.length > 0 && (
-        <div className="rounded-xl border">
+        <div data-page-bleed className="rounded-xl border">
           <p className="flex items-baseline gap-3 border-b px-4 py-3">
             <span className="text-sm font-medium">Waiting on the ci-doctor</span>
             <span className="text-xs tabular-nums text-muted-foreground">{groups.doctor.length}</span>
@@ -888,7 +889,7 @@ function Stuck({
         </div>
       )}
       {groups.other.length > 0 && (
-        <div id={anchor("other")} className="scroll-mt-4 rounded-xl border border-status-warn/30">
+        <div data-page-bleed id={anchor("other")} className="scroll-mt-4 rounded-xl border border-status-warn/30">
           <p className="flex items-baseline gap-3 border-b px-4 py-3">
             <span className="text-sm font-medium">Stuck for another reason</span>
             <span className="text-xs tabular-nums text-muted-foreground">{groups.other.length}</span>
@@ -1157,7 +1158,7 @@ function TreeRow({
         data-issue={node.number}
         tabIndex={-1}
         className={cn(
-          "flex items-stretch gap-1.5 px-3 text-[13px] leading-6 hover:bg-muted/40",
+          "flex items-stretch gap-1.5 px-3 text-[13px] max-md:px-4 leading-6 hover:bg-muted/40",
           node.state === "done" && "text-muted-foreground",
           node.state === "blocked" && "bg-status-bad/[0.06]",
         )}
@@ -1284,7 +1285,7 @@ function TreeGroupView({
   if (group.complete) notes.push(group.specStillOpen ? "complete, spec still open" : "complete");
   return (
     <li className="py-1.5">
-      <p data-issue={group.spec?.number} tabIndex={-1} className={cn("flex items-baseline gap-x-2 px-3 text-[13px] leading-5", PHONE_ROW)}>
+      <p data-issue={group.spec?.number} tabIndex={-1} className={cn("flex items-baseline gap-x-2 px-3 text-[13px] max-md:px-4 leading-5", PHONE_ROW)}>
         {group.spec && (
           <span className="shrink-0 font-mono text-xs text-muted-foreground">
             <IssueLink repoUrl={repoUrl} issue={group.spec.number} />
@@ -1313,7 +1314,7 @@ function TreeGroupView({
           </span>
         )}
       </p>
-      {group.spec && <RowActor issue={group.spec.number} named={[group.spec.detail]} className="px-3" />}
+      {group.spec && <RowActor issue={group.spec.number} named={[group.spec.detail]} className="px-3 max-md:px-4" />}
       {group.roots.length > 0 && (
         <ul className="mt-0.5">
           {nestHeld(group.roots).map((node, index, drawn) => (
@@ -1438,7 +1439,7 @@ function Tree({
           </span>
         ))}
       </p>
-      <div id={id} className="rounded-xl border">
+      <div data-page-bleed id={id} className="rounded-xl border">
         {nothing && (
           <p className="px-4 py-6 text-center text-xs text-muted-foreground">
             No open ticket matches.{" "}
@@ -1467,7 +1468,7 @@ function Tree({
           ))}
           {standalone.length > 0 && (
             <li className="py-1.5">
-              <p className={cn("flex items-baseline gap-x-2 px-3 text-[13px] leading-5", PHONE_ROW)}>
+              <p className={cn("flex items-baseline gap-x-2 px-3 text-[13px] max-md:px-4 leading-5", PHONE_ROW)}>
                 <span className="font-medium">Standalone</span>
                 <span className={ROW_NOTE}>
                   {standalone.length} ticket{standalone.length === 1 ? "" : "s"} with no spec
@@ -1486,7 +1487,7 @@ function Tree({
                   />
                 ))}
               </ul>
-              <Pager page={standalonePage} onPage={onStandaloneAt} noun="tickets" className="mt-1 border-t px-3 pt-1.5" />
+              <Pager page={standalonePage} onPage={onStandaloneAt} noun="tickets" className="mt-1 border-t px-3 pt-1.5 max-md:px-4" />
             </li>
           )}
         </ul>
@@ -1529,15 +1530,16 @@ function ViewToggle({ mode, onChange }: { mode: "tree" | "buckets"; onChange: (m
 /* ------------------------------------------------------------------ panel */
 
 /** The backlog's heading and what it is, with the read's own controls beside it; none of it waits on a read. */
-function BacklogIntro({ children }: { children?: React.ReactNode }) {
+/** `bare`: nothing visible beside the prose, so on a phone the row takes no space. */
+function BacklogIntro({ bare = false, children }: { bare?: boolean; children?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-2">
-      <div>
-        <h2 className="text-sm font-medium">Backlog</h2>
-        <p className="text-sm text-muted-foreground">
-          The frontier as the loops read it: what starts now, what waits behind a pick, what is claimed and what is
-          blocked.
-        </p>
+    <div className={cn("flex flex-wrap items-end justify-between gap-2", bare && "max-md:contents")}>
+      <div className="max-md:contents">
+        <h2 className="text-sm font-medium max-md:sr-only">Backlog</h2>
+        <PageProse
+          className="text-sm text-muted-foreground"
+          text="The frontier as the loops read it: what starts now, what waits behind a pick, what is claimed and what is blocked."
+        />
       </div>
       {children}
     </div>
@@ -1553,9 +1555,9 @@ function BacklogIntro({ children }: { children?: React.ReactNode }) {
 export function BacklogLoading() {
   return (
     <section className="space-y-3">
-      <BacklogIntro />
+      <BacklogIntro bare />
       <SkeletonStats labels={["ready", "in flight", "occupied", "blocked", "for you"]} />
-      <div className="rounded-xl border px-3 py-3">
+      <div data-page-bleed className="rounded-xl border px-3 py-3 max-md:px-4">
         <SkeletonRows count={6} />
       </div>
     </section>
@@ -1698,7 +1700,7 @@ export function Backlog({
   return (
     <Clock.Provider value={clock}>
       <section data-thumb-links className="space-y-3">
-        <BacklogIntro>
+        <BacklogIntro bare={frontier === null}>
           <div className="flex items-center gap-3">
             {frontier && (
               <Tip content={tf.stamp(frontier.readAt)}>

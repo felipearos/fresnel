@@ -724,6 +724,7 @@ function LoopCard({ entry, cap }: { entry: DashboardLoop; cap: PullCap | undefin
     <>
     <LinkCard href={pagePath(project, `/loops/${encodeURIComponent(entry.loop)}`)} className="h-full">
       <div
+        data-item-card
         className={cn(
           "h-full rounded-xl border border-border bg-card transition-colors group-hover:border-foreground/30",
           !entry.present && "opacity-70",
@@ -867,7 +868,7 @@ function LoopCard({ entry, cap }: { entry: DashboardLoop; cap: PullCap | undefin
 
 function LoadingCard() {
   return (
-    <Card className="gap-5 py-5 shadow-none">
+    <Card data-item-card className="gap-5 py-5 shadow-none">
       <CardHeader className="px-5">
         <Skeleton className="h-6 w-20" />
         <Skeleton className="h-3.5 w-40" />
@@ -970,7 +971,7 @@ function Reconciliation({ data }: { data: DashboardOverview | null }) {
   return (
     <section className="space-y-3">
       {intro}
-      <div className="overflow-x-auto rounded-xl border">
+      <div data-page-box className="overflow-x-auto rounded-xl border">
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -1365,7 +1366,7 @@ function SeeAll({ to, navigate, children }: { to: string; navigate: (path: strin
 
 function StatTile({ label, value, sub, percent }: { label: string; value: React.ReactNode; sub?: React.ReactNode; percent?: number | null }) {
   return (
-    <Card className="gap-1 px-4 py-3">
+    <Card data-item-card className="gap-1 px-4 py-3">
       <span className="text-xs text-muted-foreground">{label}</span>
       <span className="text-xl font-semibold tabular-nums">
         {value}
@@ -1426,7 +1427,7 @@ function LoopDetailLoading({ name }: { name: string }) {
         <Blobatar name={name} className="size-20" />
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">{name}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight max-md:sr-only">{name}</h1>
             <Loading label={`Loading ${name}…`} className="flex items-center gap-3">
               <Skeleton className="h-5 w-16 rounded-full" />
               <Skeleton className="h-5 w-16 rounded-full" />
@@ -1438,7 +1439,7 @@ function LoopDetailLoading({ name }: { name: string }) {
 
       <Loading className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {LOOP_STAT_LABELS.map((label) => (
-          <Card key={label} className="gap-1 px-4 py-3">
+          <Card key={label} data-item-card className="gap-1 px-4 py-3">
             <span className="text-xs text-muted-foreground">{label}</span>
             <Skeleton className="h-7 w-16" />
           </Card>
@@ -1656,21 +1657,21 @@ function LoopDetail({
               {entry.presence.issues.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No issue history yet.</p>
               ) : (
-                <div className="-mx-5 overflow-x-auto border-t">
+                <div className="-mx-5 overflow-x-auto border-t max-md:-mx-4">
                   <Table>
                     <TableHeader>
                       <TableRow className="hover:bg-transparent">
-                        <TableHead className="pl-5">Issue</TableHead>
+                        <TableHead className="pl-5 max-md:pl-4">Issue</TableHead>
                         <TableHead>State</TableHead>
                         {panels!.pr && <TableHead>PR</TableHead>}
                         <TableHead className="w-full">Title</TableHead>
-                        <TableHead className="pr-5 text-right">When</TableHead>
+                        <TableHead className="pr-5 max-md:pr-4 text-right">When</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody data-thumb-links>
                       {entry.presence.issues.map((issue) => (
                         <TableRow key={issue.issue} className={cn(issue.state === "active" && "bg-muted/20")}>
-                          <TableCell className="pl-5 font-mono text-xs">
+                          <TableCell className="pl-5 max-md:pl-4 font-mono text-xs">
                             <IssueLink repoUrl={entry.repoUrl} issue={issue.issue} />
                           </TableCell>
                           <TableCell>
@@ -1713,7 +1714,7 @@ function LoopDetail({
                               </>
                             )}
                           </TableCell>
-                          <TableCell className="pr-5 text-right text-xs whitespace-nowrap text-muted-foreground">
+                          <TableCell className="pr-5 max-md:pr-4 text-right text-xs whitespace-nowrap text-muted-foreground">
                             <When iso={issue.at} nowMs={nowMs} />
                           </TableCell>
                         </TableRow>

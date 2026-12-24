@@ -268,8 +268,8 @@ const TITLE_WIDTHS = ["w-3/4", "w-1/2", "w-2/3", "w-5/12", "w-7/12"] as const;
 export function LearningsLoading() {
   return (
     <Card className="gap-3 py-5 shadow-none">
-      <CardHeader className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5">
-        <CardTitle className="text-sm">Learnings</CardTitle>
+      <CardHeader className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 max-md:contents">
+        <CardTitle className="text-sm max-md:sr-only">Learnings</CardTitle>
       </CardHeader>
       <CardContent className="px-5">
         <Loading label="Loading learnings…">
@@ -296,8 +296,8 @@ export function LearningsPanel({ data, refresh }: { data: Dashboard; refresh: ()
   const tabs = TABS.filter((tab) => tab.value === "all" || panel.rows.some((row) => row.scope === tab.value));
   return (
     <Card className="gap-3 py-5 shadow-none">
-      <CardHeader className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5">
-        <CardTitle className="text-sm">Learnings</CardTitle>
+      <CardHeader className={cn("flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5", empty && "max-md:contents")}>
+        <CardTitle className="text-sm max-md:sr-only">Learnings</CardTitle>
         {!empty && (
           <span className="text-xs text-muted-foreground">
             {summary.open} open · {summary.fixed} fixed

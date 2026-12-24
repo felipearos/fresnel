@@ -104,7 +104,7 @@ function DailyBars({ days, providers, metric }: { days: SpendDay[]; providers: s
               key={day.date}
               className={cn(
                 "min-w-0 flex-1 whitespace-nowrap",
-                index === days.length - 1 && days.length > 1 ? "text-right" : index > 0 && "text-center",
+                index === days.length - 1 && days.length > 1 ? "text-right max-md:flex max-md:justify-end" : index > 0 && "text-center",
               )}
             >
               {labelled.has(index) ? dayText(day.date) : ""}
@@ -267,20 +267,20 @@ export function ModelBreakdown({ ov }: { ov: SpendOverview }) {
   const top = Math.max(0, ...ov.models.map((model) => model.costUsd ?? 0));
   return (
     <div className="space-y-2">
-      <div className="-mx-5 overflow-x-auto border-t">
+      <div className="-mx-5 overflow-x-auto border-t max-md:-mx-4">
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="pl-5">Model</TableHead>
+              <TableHead className="pl-5 max-md:pl-4">Model</TableHead>
               <TableHead>Cost</TableHead>
               <TableHead className="text-right">Share</TableHead>
-              <TableHead className="pr-5 text-right">Tokens</TableHead>
+              <TableHead className="pr-5 max-md:pr-4 text-right">Tokens</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {ov.models.slice(0, MAX_MODELS).map((model) => (
               <TableRow key={`${model.provider}:${model.model}`}>
-                <TableCell className="pl-5">
+                <TableCell className="pl-5 max-md:pl-4">
                   <span className="flex items-center gap-2">
                     <ProviderMark provider={model.provider} className="size-3.5" />
                     <span className="font-mono text-xs">{model.model}</span>
@@ -298,7 +298,7 @@ export function ModelBreakdown({ ov }: { ov: SpendOverview }) {
                 <TableCell className="text-right text-xs text-muted-foreground tabular-nums">
                   {model.costUsd === null ? "—" : pct(ov.costUsd > 0 ? model.costUsd / ov.costUsd : 0)}
                 </TableCell>
-                <TableCell className="pr-5 text-right text-xs tabular-nums">{compactTokens(model.tokens)}</TableCell>
+                <TableCell className="pr-5 max-md:pr-4 text-right text-xs tabular-nums">{compactTokens(model.tokens)}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -314,31 +314,31 @@ export function DayBreakdown({ ov }: { ov: SpendOverview }) {
   if (ov.activeDays.length === 0) return <p className="text-sm text-muted-foreground">Nothing ran in this range.</p>;
   return (
     <div className="space-y-2">
-      <div className="-mx-5 overflow-x-auto border-t">
+      <div className="-mx-5 overflow-x-auto border-t max-md:-mx-4">
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="pl-5">Day</TableHead>
+              <TableHead className="pl-5 max-md:pl-4">Day</TableHead>
               {ov.providers.map((provider) => (
                 <TableHead key={provider.provider} className="text-right">
                   {providerBrand(provider.provider).name}
                 </TableHead>
               ))}
               <TableHead className="text-right">Total</TableHead>
-              <TableHead className="pr-5 text-right">Tokens</TableHead>
+              <TableHead className="pr-5 max-md:pr-4 text-right">Tokens</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {ov.activeDays.slice(0, MAX_DAYS).map((day) => (
               <TableRow key={day.date}>
-                <TableCell className="pl-5">{dayText(day.date)}</TableCell>
+                <TableCell className="pl-5 max-md:pl-4">{dayText(day.date)}</TableCell>
                 {ov.providers.map((provider, index) => (
                   <TableCell key={provider.provider} className="text-right text-xs text-muted-foreground tabular-nums">
                     {provider.priced ? usd(day.cost[index] ?? 0) : `${compactTokens(day.tokens[index] ?? 0)} tok`}
                   </TableCell>
                 ))}
                 <TableCell className="text-right font-medium tabular-nums">{usd(day.totalCost)}</TableCell>
-                <TableCell className="pr-5 text-right text-xs tabular-nums">{compactTokens(day.totalTokens)}</TableCell>
+                <TableCell className="pr-5 max-md:pr-4 text-right text-xs tabular-nums">{compactTokens(day.totalTokens)}</TableCell>
               </TableRow>
             ))}
           </TableBody>

@@ -103,18 +103,15 @@ export function PageHelpButton({ label = "About this page", after = null }: { la
 /**
  * The amber line under a header while the page draws data whose last read
  * failed. It is there as long as a read says so, and a good one takes it away.
- * `also` is what the frame itself reads for the page.
  */
 export function OldDataLine({
-  also = null,
   clock,
   words = oldDataWords,
 }: {
-  also?: OldData | null;
   clock: FrameClock;
   words?: (time: string | null) => string;
 }) {
-  const old = oldest([also, ...useHeard(useContext(FrameContext)?.old)]);
+  const old = oldest(useHeard(useContext(FrameContext)?.old));
   if (old === null) return null;
   return (
     <p
@@ -129,7 +126,7 @@ export function OldDataLine({
 }
 
 /** What makes a notice's button one 32px line on a phone, the notice's own border included. */
-export const ONE_LINE = "max-md:-mb-px max-md:min-h-8 max-md:py-0";
+const ONE_LINE = "max-md:-mb-px max-md:min-h-8 max-md:py-0";
 
 /**
  * The words of a notice. On a phone they are one line that ends in dots, and
@@ -145,7 +142,7 @@ export function NoticeWords({ children }: { children: ReactNode }) {
       type="button"
       aria-expanded={open}
       onClick={() => setOpen(!open)}
-      className={cn("flex min-w-0 flex-1 items-center gap-2 text-left", ONE_LINE, open && "py-1.5")}
+      className={cn("flex min-w-0 flex-1 items-center gap-2 text-left", ONE_LINE, open && "max-md:py-1.5")}
     >
       <span className={cn("block min-w-0 [overflow-wrap:anywhere]", !open && "truncate")}>{children}</span>
       <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />

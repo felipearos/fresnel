@@ -13,6 +13,7 @@ import { useId, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 import { HelpTip } from "./help-tip";
+import { PageProse } from "./page-frame";
 
 export function FormSection({
   title,
@@ -44,7 +45,7 @@ export function FormSection({
         </h3>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{blurb}</p>
       </div>
-      <div className={cn("min-w-0 rounded-xl border bg-card p-4 sm:p-5", tone === "danger" && "border-destructive/60")}>{children}</div>
+      <div data-page-box className={cn("min-w-0 rounded-xl border bg-card p-4 sm:p-5", tone === "danger" && "border-destructive/60")}>{children}</div>
     </section>
   );
 }
@@ -55,10 +56,10 @@ export function FormSection({
  */
 export function SettingsHeading({ title, blurb, scope }: { title: string; blurb: string; scope?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
-      <div className="min-w-0">
-        <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
-        <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{blurb}</p>
+    <div className={cn("flex flex-wrap items-start justify-between gap-x-6 gap-y-2", scope === undefined && "max-md:contents")}>
+      <div className="min-w-0 max-md:contents">
+        <h2 className="text-xl font-semibold tracking-tight max-md:sr-only">{title}</h2>
+        <PageProse className="mt-1 max-w-2xl text-sm text-muted-foreground" text={blurb} />
       </div>
       {scope}
     </div>

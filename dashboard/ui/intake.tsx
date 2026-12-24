@@ -94,7 +94,7 @@ import { TrailEntryItem } from "./trail-entry";
 import { IntakeThemeSelector } from "./intake-theme";
 import { intakeSignal } from "./intake-signal-model";
 import { IntakeSignalIcon } from "./intake-signal";
-import { OldDataLine, PageFrame, PageHelpButton, useOldData } from "./page-frame";
+import { OldDataLine, PageFrame, PageHelpButton, PageProse, useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
 import { SessionEndedStrip } from "./remote";
 import { useSessionEnded } from "./session";
@@ -532,9 +532,10 @@ function Tickets({ view }: { view: IntakeView | null }) {
         {TICKET_TABS.map((entry) => (
           <TabsContent key={entry.id} value={entry.id} className="flex min-h-0 flex-col gap-2 overflow-hidden">
             {entry.id === "recientes" && view !== null && view.canvasRowCap !== null && (
-              <p className="text-xs text-muted-foreground">
-                Los mismos tickets que muestra el canvas del canal, que tiene un máximo de {view.canvasRowCap} filas por sección.
-              </p>
+              <PageProse
+                className="text-xs text-muted-foreground"
+                text={`Los mismos tickets que muestra el canvas del canal, que tiene un máximo de ${view.canvasRowCap} filas por sección.`}
+              />
             )}
             <DataTable columns={TICKET_COLUMNS} data={ticketsOf(entry.id, filtered)} empty={entry.empty} resetKey={JSON.stringify(filters)} loading={view === null} />
           </TabsContent>

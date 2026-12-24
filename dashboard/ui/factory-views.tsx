@@ -263,7 +263,7 @@ function Panel({
   children: ReactNode;
 }) {
   return (
-    <Collapsible defaultOpen={open} className="group/panel rounded-xl border">
+    <Collapsible data-page-bleed defaultOpen={open} className="group/panel rounded-xl border">
       <CollapsibleTrigger className="flex w-full cursor-pointer items-baseline gap-3 px-4 py-3 text-left select-none max-md:flex-wrap max-md:gap-y-1">
         {mark && <span className="self-center">{mark}</span>}
         <span className="shrink-0 text-sm font-medium">{title}</span>
@@ -278,7 +278,7 @@ function Panel({
 }
 
 function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-xl border px-4 py-8 text-center text-sm text-muted-foreground">{children}</p>;
+  return <p data-page-bleed className="rounded-xl border px-4 py-8 text-center text-sm text-muted-foreground">{children}</p>;
 }
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -490,7 +490,7 @@ function ProjectCard({ project, nowMs }: { project: ProjectSummary; nowMs: numbe
   const quiet = project.agents.filter(isQuiet);
   const { outcome } = project;
   return (
-    <Card size="sm" data-project-card={project.id}>
+    <Card size="sm" data-item-card data-project-card={project.id}>
       <CardHeader>
         <CardTitle className="min-w-0">
           <ProjectName id={project.id} />
@@ -648,7 +648,7 @@ export function Inbox({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: 
   return (
     <div className="space-y-3">
       {nothing && (
-        <p className="rounded-xl border px-4 py-3 text-sm text-muted-foreground">
+        <p data-page-bleed className="rounded-xl border px-4 py-3 text-sm text-muted-foreground">
           {emptyFloorLine(reads, {
             all: "Nothing is waiting on you.",
             some: "Nothing is waiting on you on the projects that were read.",
@@ -691,7 +691,7 @@ export function Inbox({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: 
 
 /** A table in the frame the page's other sections sit in. */
 function Framed({ children }: { children: ReactNode }) {
-  return <div className="overflow-hidden rounded-xl border">{children}</div>;
+  return <div data-page-box className="overflow-hidden rounded-xl border">{children}</div>;
 }
 
 const HEAD = "h-9 text-xs font-normal text-muted-foreground";
@@ -2230,7 +2230,7 @@ export function Timeline({
       ) : all.length === 0 ? (
         <Empty>No agent has been mid-iteration since the page started watching.</Empty>
       ) : (
-        <div className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-xl border p-4 max-md:grid-cols-1 max-md:gap-y-1">
+        <div data-page-bleed className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-xl border p-4 max-md:grid-cols-1 max-md:gap-y-1">
           {all.map((track) => (
             <div key={track.key} className="contents">
               <InAppLink href={track.href} className="group/track inline-flex min-w-0 items-center gap-1.5 text-sm">
@@ -2306,7 +2306,7 @@ export function OverviewLoading({ ids }: { ids: readonly string[] }) {
   return (
     <Loading label={LOADING_LABEL} className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
       {placeholderIds(ids).map((id, index) => (
-        <Card key={id ?? index} size="sm">
+        <Card key={id ?? index} size="sm" data-item-card>
           <CardHeader>
             <CardTitle className="min-w-0">
               <PlaceholderName id={id} />
@@ -2457,6 +2457,7 @@ function TracksLoading() {
   return (
     <Loading
       label={LOADING_LABEL}
+      data-page-bleed
       className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-xl border p-4 max-md:grid-cols-1 max-md:gap-y-1"
     >
       {[0, 1, 2].map((track) => (

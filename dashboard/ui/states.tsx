@@ -24,6 +24,7 @@ import {
 } from "../contracts";
 import { LoopHeader } from "./controls";
 import type { ControlsState } from "./control-model";
+import { PageProse } from "./page-frame";
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
 
@@ -725,11 +726,14 @@ export function StatesGallery() {
   return (
     <div className="space-y-10">
       <div className="space-y-2">
-        <h1 className="text-2xl font-semibold tracking-tight">Loop header states</h1>
-        <p className="text-sm text-muted-foreground">
+        <h1 className="text-2xl font-semibold tracking-tight max-md:sr-only">Loop header states</h1>
+        <PageProse
+          className="text-sm text-muted-foreground"
+          text={`${count} states of the real LoopHeader over canned inputs. Buttons send to a loop that does not exist, so a click shows the failed banner.`}
+        >
           {count} states of the real <code className="font-mono">LoopHeader</code> over canned inputs. Buttons send to a
           loop that does not exist, so a click shows the failed banner.
-        </p>
+        </PageProse>
         <nav className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
           {GROUPS.map((group) => (
             <a key={group.id} href={`#${group.id}`} className="text-muted-foreground underline-offset-4 hover:underline">

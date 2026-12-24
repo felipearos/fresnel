@@ -1673,7 +1673,7 @@ export function LoopHeader({
         />
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">{entry.loop}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight max-md:sr-only">{entry.loop}</h1>
             <RoleBadge role={entry.role} />
             <StatusBadge status={shown} />
             {entry.stage && entry.stage !== shown && (
