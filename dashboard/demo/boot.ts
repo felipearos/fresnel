@@ -118,7 +118,7 @@ class NoEventSource extends EventTarget {
 
 window.EventSource = NoEventSource as unknown as typeof EventSource;
 
-/** The bar's height, reserved under the page and under the shell's fixed panels. */
+/** The bar's height on one line, reserved under the page and under the shell's fixed panels until it is measured. */
 const BANNER_HEIGHT = "2.5rem";
 
 /**
@@ -143,7 +143,7 @@ body { padding-bottom: var(--demo-banner-height); }
 }
 .demo-banner {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483000;
-  box-sizing: border-box; min-height: var(--demo-banner-height);
+  box-sizing: border-box; min-height: calc(${BANNER_HEIGHT} + env(safe-area-inset-bottom, 0px));
   padding: 0.375rem 0.75rem calc(0.375rem + env(safe-area-inset-bottom, 0px));
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.25rem 0.75rem;
   /* Fixed colours: readable on the shell's dark theme without its variables. */
@@ -314,6 +314,11 @@ function addBanner(): void {
 
   banner.append(text, ...clockControls(), reset);
   document.body.append(banner);
+  // On a phone it wraps to two lines, and lay over the foot of the shell's own bar (#991).
+  new ResizeObserver(() => {
+    // Hidden by a test, it has none.
+    if (banner.offsetHeight > 0) document.documentElement.style.setProperty("--demo-banner-height", `${banner.offsetHeight}px`);
+  }).observe(banner);
 }
 
 if (document.body) addBanner();

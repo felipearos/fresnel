@@ -1418,6 +1418,20 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       }, stillPhone);
     });
 
+    it("stands on the demo's banner, however many lines that takes", async () => {
+      await onEachScreen(ofProject("/backlog"), async (page, width) => {
+        for (const insets of [NONE, UPRIGHT]) {
+          await withInsets(page, insets);
+          await expect
+            .poll(async () => {
+              const [bar, banner] = [await boxOf(barOf(page)), await boxOf(page.locator("[data-demo-banner]"))];
+              return Math.round(banner.y - (bar.y + bar.height));
+            }, { timeout: RENDER_TIMEOUT_MS, message: `at ${width}px, home bar of ${insets.bottom}px` })
+            .toBe(0);
+        }
+      });
+    });
+
     it("draws a page's own places instead of the four, for as long as the page gives them", async () => {
       await onStillPhone(async (page) => {
         await open(page, ofProject("/states"));
