@@ -95,6 +95,7 @@ import { JavError, type JavAdapter } from "./jav-adapter";
 import { createProjectSleepAdapter, type ProjectSleepAdapter } from "./project-sleep-adapter";
 import type { AutomationsAdapter } from "./automations-adapter";
 import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
+import type { ProjectReposAdapter } from "./project-repos-adapter";
 import type { PushAdapter } from "./push-adapter";
 import type { HarnessVersionKeeper } from "./harness-version";
 import type { ConnectorsAdapter } from "./connectors-adapter";
@@ -169,6 +170,8 @@ export interface ProjectScope {
   pulls?: PullDetailAdapter;
   /** The same for another repository of the project, by its key (#925). */
   pullsOf?: PullsOf;
+  /** The project's repositories at `/api/repos` (#926). Absent, those paths are not served. */
+  projectRepos?: ProjectReposAdapter;
   /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is not served. */
   tickets?: TicketDetailAdapter;
   /**
@@ -350,6 +353,8 @@ export interface HandlerOptions {
    * start is not gated on the project being ready.
    */
   onboarding?: Onboarding;
+  /** The project's repositories at `/api/repos` (#926), through `projects/projects.ts`. Absent, or with no onboarding, not served. */
+  projectRepos?: ProjectReposAdapter;
   /**
    * Automations (`automations.ts`): the machine's scheduled loop actions and
    * agent prompts, served at the top level under `/api/automations*`, since
@@ -573,6 +578,7 @@ function createProjectHandler({
   chats,
   handback,
   onboarding,
+  projectRepos,
   agents,
   registry,
   account,
@@ -761,6 +767,9 @@ function createProjectHandler({
     ...(intake === undefined ? {} : { intake }),
     ...(lineup === undefined ? {} : { lineup }),
     ...(onboarding === undefined || project === undefined ? {} : { onboarding: { onboarding, project } }),
+    ...(onboarding === undefined || project === undefined || projectRepos === undefined
+      ? {}
+      : { projectRepos: { project, onboarding, repos: projectRepos, changed: forget } }),
   });
   const rowFor = (method: string, pathname: string): RouteRow | undefined =>
     rowsAt(pathname, "project")?.find((entry) => entry.method === method);
@@ -1015,6 +1024,7 @@ export function createHandler({
         ...(scope.intake === undefined ? {} : { intake: scope.intake }),
         ...(scope.pulls === undefined ? {} : { pulls: scope.pulls }),
         ...(scope.pullsOf === undefined ? {} : { pullsOf: scope.pullsOf }),
+        ...(scope.projectRepos === undefined ? {} : { projectRepos: scope.projectRepos }),
         ...(scope.tickets === undefined ? {} : { tickets: scope.tickets }),
         ...(scope.sleep === undefined ? {} : { sleep: scope.sleep }),
         ...(scope.claudeAccounts === undefined ? {} : { claudeAccounts: scope.claudeAccounts }),

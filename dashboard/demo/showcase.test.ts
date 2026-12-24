@@ -38,6 +38,7 @@ import { ACTOR_KINDS, ticketActors, yours } from "../ui/blocked-model";
 import { demoConnectors } from "./connectors";
 import { SHOWCASE_ID, type DemoPageContext } from "./page-context";
 import { NIGHT_BATCH_ID, STATUS_PAGE_ID, nightBatchFacts, statusPageFacts } from "./quiet";
+import { showcaseRepos } from "./repositories";
 import { createDemoRouter } from "./router";
 import { SHOWCASE_ROSTER, showcaseFacts } from "./showcase";
 
@@ -160,6 +161,11 @@ describe("the showcase project", () => {
     expect(new Set(twice.map((pull) => pull.repo ?? "api")).size).toBe(2);
     const repoOf = new Map(frontier.tree.flatMap((group) => group.roots.flatMap(function rows(node): [number, string | undefined][] { return [[node.number, node.repo], ...node.children.flatMap(rows)]; })));
     expect(frontier.blocked.some((row) => row.blockers.some((blocker) => repoOf.get(blocker) !== undefined && repoOf.get(blocker) !== row.repo))).toBe(true);
+    // Settings lists the same ones, the one with no checkout as unknown (#926).
+    const listed = showcaseRepos("example-org/kitchen-sink", facts.project.path, facts.setup);
+    expect(listed.name).toBe(facts.project.name);
+    expect(listed.repos.map(({ key, home }) => [key, home])).toEqual(read.repos!.map(({ key, home }) => [key, home]));
+    expect(listed.repos.filter((repo) => repo.setup === null).map((repo) => repo.problem !== null)).toEqual([true]);
     expect(facts.snapshot.ciHealthOf!.map((entry) => entry.repo).sort()).toEqual(read.repos!.filter((repo) => !repo.home).map((repo) => repo.key).sort());
   });
 

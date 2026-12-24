@@ -244,6 +244,7 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // Whether the checkout is one of a project's several repositories (#916), a
     // leaf the project id and the config are both read through.
     'projects/project-file.ts',
+    'projects/repo-config.ts',
     'roles/roles.ts',
     // The supervisor evals this one at startup for the role's sigils, phases,
     // secrets, invariant and host lease (#140), so a scratch harness without

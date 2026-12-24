@@ -49,6 +49,8 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "dashboard/app-worker.e2e.test.ts": 38,
   // Measured on a loop's host (#872): it starts the remote preview once.
   "dashboard/push-alerts.e2e.test.ts": 30,
+  // Measured on a loop's host (#926): one browser flow over real clones.
+  "dashboard/project-repos.e2e.test.ts": 25,
   "ralph-config.test.ts": 21,
   "triage/triage-apply.test.ts": 20,
   "dashboard/remote/e2e.test.ts": 20,

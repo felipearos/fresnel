@@ -46,6 +46,7 @@ import type {
   ProjectPromptsView,
   ProjectSettingsView,
   SettingsSuggestionsView,
+  ProjectReposView,
   ProjectSetupView,
   ProjectSleepView,
   ClaudeAccountsView,
@@ -141,6 +142,7 @@ import {
   settingsRead,
   promptsRead,
   verifierRead,
+  projectReposRead,
   setupDefaultsRead,
   settingsSuggestionsRead,
   SLOW_POLL_MS,
@@ -642,8 +644,10 @@ export const useSettingsSuggestions = (project: string): OneShot<SettingsSuggest
   useOneShot(isRemote() ? null : settingsSuggestionsRead(project));
 export const useAgentGuide = (): OneShot<GuideView> => useOneShot(agentGuideRead(shellProject()));
 /** The defaults come from the checkout the PR is opened from; the remote page has neither. */
-export const useSetupDefaults = (): OneShot<SetupDefaultsView> =>
-  useOneShot(isRemote() ? null : setupDefaultsRead(shellProject()));
+export const useSetupDefaults = (repo?: string): OneShot<SetupDefaultsView> =>
+  useOneShot(isRemote() ? null : setupDefaultsRead(shellProject(), repo));
+/** Local only: the folders are this machine's, so the remote page reads nothing. */
+export const useProjectRepos = (project: string): Polled<ProjectReposView> => usePolled(isRemote() ? null : projectReposRead(project));
 /** Read while the add dialog is open; the remote page never opens it, since adding is local only. */
 export const useProjectSources = (enabled: boolean): OneShot<ProjectSourcesView> =>
   useOneShot(enabled ? projectSourcesRead() : null);

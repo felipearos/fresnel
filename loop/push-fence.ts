@@ -77,6 +77,12 @@ export function originProblem(root: string, env: Env = process.env): string | nu
   return addressProblem(root, membership.repo, env);
 }
 
+/** The `owner/name` the checkout at `root` fetches from, or null when its `origin` does not say. */
+export const originSlug = (root: string, env: Env = process.env): string | null => {
+  const [address] = addresses(root, withoutPushFence(env));
+  return address === undefined ? null : slugOf(address);
+};
+
 /** `originProblem` for a checkout that is, or is about to be (#923), the repository `repo` of a project. */
 export function addressProblem(root: string, { slug, key }: { slug: string; key: string }, env: Env = process.env): string | null {
   const file = `the project file says repository '${key}' is ${slug}`;

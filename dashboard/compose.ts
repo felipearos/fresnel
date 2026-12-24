@@ -42,6 +42,7 @@ import { createAutomationsAdapter } from "./automations-adapter";
 import { createOnboardingAdapter } from "./onboarding-adapter";
 import type { createProjectSleepAdapter } from "./project-sleep-adapter";
 import { createClaudeAccountsAdapter } from "./claude-accounts-adapter";
+import { createProjectReposAdapter, PROJECT_REPOS_TIMEOUT_MS } from "./project-repos-adapter";
 import { createPushAdapter } from "./push-adapter";
 import { createHarnessVersionKeeper, harnessLoopsFrom } from "./harness-version";
 import { createHarnessVersionAdapter } from "./harness-version-adapter";
@@ -331,6 +332,8 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       pulls: createPullDetailAdapter({ root: project.path, exec: pullsExecutor }),
       // Another repository's of the project (#925), from its own clone.
       pullsOf,
+      // The project's repositories (#926), changed through the harness's CLI in the registered checkout.
+      projectRepos: projectRepos(project.path),
       // Its ticket tab: one ticket, open or closed, through the project's tracker.
       tickets: createTicketDetailAdapter({
         cliDir: harness,
@@ -385,6 +388,15 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   // Cloning a repo takes as long as the network does; it stays under
   // `server.ts`'s `idleTimeout`.
   const onboardingExecutor = deps.executor(240_000);
+  // Its timeout is its own: labelling a long backlog, one ticket at a time, is one run.
+  const projectReposExecutor = deps.executor(PROJECT_REPOS_TIMEOUT_MS);
+  const projectRepos = (root: string) =>
+    createProjectReposAdapter({
+      cliDir: config.cliDir,
+      root,
+      ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
+      exec: projectReposExecutor,
+    });
   const onboarding = createOnboarding({
     adapter: createOnboardingAdapter({
       cliDir: config.cliDir,
@@ -393,6 +405,10 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       exec: onboardingExecutor,
     }),
     registry,
+    nameProject: async (project, name) => {
+      const answer = await projectRepos(project.path).run({ action: "rename", name });
+      return answer.ok ? null : "failed" in answer ? answer.failed : answer.refusals.join("; ");
+    },
   });
   // Automations are the machine's: one adapter over the harness's CLI, run
   // from the harness checkout. A save or a Run now returns at once (the run

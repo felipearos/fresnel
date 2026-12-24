@@ -11,7 +11,6 @@
 import { createContext, Fragment, useContext, useEffect, useId, useMemo, useState } from "react";
 import { CircleAlert, GitMerge, GitPullRequest, GitPullRequestDraft, Loader2, UserRound } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import type {
   DashboardLoop,
   FrontierRead,
@@ -44,16 +43,21 @@ import {
 } from "./blocked-model";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { CommandNotice, useCommand } from "./command";
+import type { CommandError } from "./command-model";
+import { settleCommand } from "./form-draft-session";
 import { ForeignBlockers } from "./foreign-blockers";
 import { CutText, IssueLink, PullLink, RepoChip } from "./label";
 import { SkeletonRows, SkeletonStats } from "./loading";
 import { issueHref, issueRef, trackerKind } from "./issue-link";
 import { isPlainClick } from "./in-app-link";
 import { PanelLink } from "./panel-link";
-import { awayRepo, pullHref, pullTab, ticketRepo } from "./repositories";
+import { awayRepo, pullHref, pullTab, repositories, ticketRepo } from "./repositories";
 import { Tip } from "./tip";
 import { useTimeFormat } from "./use-reads";
 import { Talk } from "./chat";
@@ -361,6 +365,51 @@ function RepositoryNotes({ frontier }: { frontier: FrontierRead }) {
       </p>
     </Tip>
   ));
+}
+
+/**
+ * The way out of "no repository" (#926): label the ticket for one of them, by
+ * hand, since no loop may guess. The page's next census says where it went, so
+ * the row only says it is on its way. Not on the remote page, which cannot.
+ */
+function SendToRepository({ issue }: { issue: number }) {
+  const command = useCommand("/api/repos");
+  const [sent, setSent] = useState<string | null>(null);
+  const [error, setError] = useState<CommandError | null>(null);
+  if (command.disabled) return null;
+  if (sent !== null) return <span role="status" className="text-xs text-status-good">Sent to {sent}</span>;
+  const send = (repo: string): void => {
+    setError(null);
+    void command.send({ action: "route", ticket: issue, repo }).then((result) => {
+      const answer = settleCommand(result);
+      if (answer.kind === "refused") setError(answer.error);
+      else if (answer.kind !== "cancelled") setSent(repo);
+    });
+  };
+  return (
+    <>
+      {error !== null && (
+        <span role="alert" className="text-xs text-status-bad">
+          <CommandNotice error={error} />
+        </span>
+      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs max-md:h-8" disabled={command.pending} aria-label={`Send ${issueRef(issue)} to a repository`}>
+            {command.pending ? "Sending…" : "Send to…"}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {repositories().map(({ key, slug }) => (
+            <DropdownMenuItem key={key} onSelect={() => send(key)}>
+              <span className="font-mono text-xs">{key}</span>
+              <span className="text-xs text-muted-foreground">{slug}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  );
 }
 
 /** Which repository's tickets the page shows, in a project of several. */
@@ -1723,8 +1772,9 @@ export function Backlog({
                         <RowTitle title={row.title} />
                         {/* "for you" is the section's own name; only a more specific reason earns a chip. */}
                         {row.actor.because === "human" && row.human !== null && row.human !== "ready-for-human" && (
-                          <span className="ml-auto shrink-0">
+                          <span className="ml-auto inline-flex shrink-0 items-baseline gap-2 max-md:min-w-0 max-md:shrink max-md:flex-wrap max-md:justify-end max-md:gap-y-0">
                             <HumanChip reason={row.human} detail={row.detail} />
+                            {row.human === "no-repository" && <SendToRepository issue={row.number} />}
                           </span>
                         )}
                       </div>

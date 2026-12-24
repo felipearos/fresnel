@@ -39,6 +39,7 @@ import { createIssueListCache } from "./issue-list-cache";
 import { harnessOf } from "./records";
 import { blobBase, foldLearnings, HARNESS_FILE, type LearningsFileRead } from "./learnings";
 import {
+  REPO_NOT_SET_UP,
   ACTOR_STAGES,
   ACTOR_STATES,
   BLOCK_KINDS,
@@ -2772,14 +2773,16 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     return gitDir === null ? [path] : [path, ...linkedCheckouts(gitDir)];
   };
   /** One repository's part of a joined backlog. It never rejects: one that cannot be read must not take the others with it. */
-  const repositoryFrontier = async (repo: ProjectRepository): Promise<RepositoryRead> => ({
-    repo: { ...repo, url: readRepoUrl(repo.path) },
-    read: await frontierFor(repo.path).catch((error: unknown) => ({
+  const repositoryFrontier = async (repo: ProjectRepository): Promise<RepositoryRead> => {
+    const read: FrontierRead = await frontierFor(repo.path).catch((error: unknown) => ({
       readAt: new Date(now()).toISOString(),
       view: null,
       problem: error instanceof Error ? error.message : String(error),
-    })),
-  });
+    }));
+    // The report says the config is missing as a failure; here it is a setup pull request nobody has merged yet.
+    const unready = read.view === null && commonGitDir(repo.path) !== null && !existsSync(join(configCheckout(repo.path), PROJECT_CONFIG_PATH));
+    return { repo: { ...repo, url: readRepoUrl(repo.path) }, read: unready ? { ...read, problem: REPO_NOT_SET_UP } : read };
+  };
 
   const readSnapshot = async (): Promise<RuntimeSnapshot> => {
     const roster = await readRoster();
