@@ -16,6 +16,7 @@ import { join } from "node:path";
 
 import type { NotificationKind } from "../loop/push-notification";
 import { PROJECT_ID, currentProjectId, projectIdFor } from "../loop/project-id";
+import { membershipOf } from "../projects/project-file";
 import { ALERT_KINDS, HOST_KINDS } from "./kinds";
 
 export interface Choices {
@@ -107,6 +108,9 @@ export const hostProjects = (env: Record<string, string | undefined> = process.e
  * repositories share that name.
  */
 export function registeredProject(root: string, env: Record<string, string | undefined> = process.env): string {
+  // A clone that is one of a project's repositories is that project, whatever its folder is called (#922).
+  const membership = membershipOf(root, env);
+  if (membership.kind !== "none" && membership.marker !== null) return membership.marker.project;
   if (env.RALPH_PROJECT_ID?.trim()) return currentProjectId(root, env);
   const { id, path } = projectIdFor(root);
   return registry(env)?.find((entry) => entry.path === path)?.id ?? id;

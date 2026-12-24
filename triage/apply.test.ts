@@ -293,6 +293,22 @@ describe("applySteps — idempotency", () => {
     expect(post.slice(-2)).toEqual(["-F", "issue_id=9000412"]);
   });
 
+  it.each([
+    ["the ticket's repository label", ["Repo:Web", "spec"], ["repo:api", "repo:web"], ["jav-2", "repo:web"]],
+    ["none when the ticket has none", ["spec"], ["repo:api", "repo:web"], ["jav-2"]],
+    ["none when the ticket has two", ["repo:api", "repo:web"], ["repo:api", "repo:web"], ["jav-2"]],
+    ["nothing more in a project of one repository", ["repo:web"], undefined, ["jav-2"]],
+  ])("opens a split's child with %s (#922)", async (_name, onParent, repoLabels, expected) => {
+    const { context, calls } = harness(
+      plan([{ op: "create-issue", opId: "n1", ref: "child", title: "First slice", body: "## Parent\n\n#100\n", labels: ["jav-2"] }]),
+      stateOf(onParent),
+      (args) => (args[1] === "list" ? ok("[]") : ok("https://github.com/o/r/issues/412\n")),
+    );
+    await applySteps({ ...context, ...(repoLabels === undefined ? {} : { repoLabels }) });
+    const created = calls.find((call) => call[1] === "create")!;
+    expect(created.filter((_, at) => created[at - 1] === "--label")).toEqual(expected);
+  });
+
   it("reuses an issue an earlier run created rather than creating a second", async () => {
     const { context, calls } = harness(
       plan([{ op: "create-issue", opId: "n1", ref: "child", title: "First slice", body: "## Parent\n\n#100\n" }]),

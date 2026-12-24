@@ -58,7 +58,7 @@ import { leasePathFromGit, readLeaseStore, type ClaimLease } from "../claims/cla
 import { recordBlockPark, type BlockParkDeps } from "../claims/block-park";
 import { RATE_LIMITED_EXIT, isRateLimited } from "../frontier/github-rate-limit";
 import { READY_LABEL, currentLoop, doneLabelFor, stuckLabelFor, wipLabelFor } from "../frontier/next-tasks";
-import { claimsHere, repoScopeOf, type RepoScope } from "../frontier/repo-route";
+import { claimsHere, repoRouteOf, repoScopeOf, type RepoScope } from "../frontier/repo-route";
 import { projectRoot } from "../loop/paths";
 import { sectionIfPresent } from "../prompts/sections";
 import { configuredParkStorePath } from "../claims/park-store";
@@ -380,6 +380,8 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
         const created = await t.create({ title, body: text, labels });
         out(`${t.ref(created.number)}\t${created.url}`);
         if (created.warning !== null) err(`tracker: ${t.ref(created.number)}: ${created.warning}`);
+        const route = repoRouteOf(labels, (deps.repos ?? (() => repoScopeOf(projectRoot())))());
+        if (route.kind === "unclear") err(`tracker: ${t.ref(created.number)}: no loop takes it yet: ${route.why}`);
         return EXIT.ok;
       }
       case "label": {

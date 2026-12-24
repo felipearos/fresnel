@@ -226,6 +226,13 @@ describe("reportWatch", () => {
       expect(h.tracker.writes.filter((w) => w.startsWith("create"))).toHaveLength(1);
     });
 
+    it("labels the fix ticket with the watched repository, in a project with several (#922)", async () => {
+      const h = harness();
+      const watch = gap();
+      await reportWatch(watch, storeOf(watch), h.record, { ...h.deps, repoLabels: ["repo:web"] });
+      expect(h.tracker.issues.get(11)!.labels).toEqual(["ready-for-agent", "repo:web"]);
+    });
+
     it("recovers a fix ticket created before a crash through its marker", async () => {
       const h = harness();
       const watch = gap();

@@ -15,7 +15,8 @@
  *     exec`) run in a fresh detached worktree of the project's default branch.
  *     The worktree is removed afterwards when the agent left it clean, and
  *     kept when it holds work, when git could not say whether it does, or
- *     when the automation says to keep it.
+ *     when the automation says to keep it. In a project with several
+ *     repositories it runs in the one the automation names, else in home.
  *
  * Nothing here runs inside a loop or holds one: an automation's failure is a
  * failed run on the Runs page, never a stuck loop (house rule 1). A loop
@@ -76,6 +77,7 @@ import { RALPH_HOME } from "../loop/paths";
 import { cronProblem, isTimezone, latestSlotBetween, nextSlot, parseCron } from "./schedule";
 import { writeInboxCommand } from "../loop/control-inbox";
 import { wasRunningAt } from "../loop/process-start";
+import { membershipOf } from "../projects/project-file";
 import { sleep as sleepProject, sleepPathFor, wake as wakeProject } from "../loop/project-sleep";
 
 /* ------------------------------------------------------------------ shapes */
@@ -91,7 +93,7 @@ export type Trigger = "schedule" | "manual";
 
 export type Action =
   | { kind: "loop"; op: LoopOp; loops: string[] }
-  | { kind: "prompt"; prompt: string; runner: Runner; base: string | null; keepWorkspace: boolean };
+  | { kind: "prompt"; prompt: string; runner: Runner; base: string | null; keepWorkspace: boolean; /** The repository to run in, in a project with several (#922); absent for its home one. */ repo?: string };
 
 export interface Precheck {
   command: string;
@@ -269,6 +271,7 @@ function runAlive(pid: number, startedAt: string): boolean {
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const LOOP_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+const REPO_KEY = /^[a-z0-9][a-z0-9-]*$/;
 const BRANCH = /^[A-Za-z0-9._/-]{1,200}$/;
 
 export class Refusal extends Error {}
@@ -305,12 +308,15 @@ function parseAction(value: unknown): Action {
     if (base !== null && (typeof base !== "string" || !BRANCH.test(base) || base.includes(".."))) {
       refuse("action.base must be a branch name");
     }
+    const repo = value.repo === null || value.repo === undefined || value.repo === "" ? null : value.repo;
+    if (repo !== null && (typeof repo !== "string" || !REPO_KEY.test(repo))) refuse("action.repo must be a repository of the project");
     return {
       kind: "prompt",
       prompt: text(value.prompt, "the prompt", PROMPT_MAX),
       runner: runner as Runner,
       base: base as string | null,
       keepWorkspace: value.keepWorkspace === true,
+      ...(repo === null ? {} : { repo: repo as string }),
     };
   }
   return refuse("action.kind must be loop or prompt");
@@ -353,6 +359,7 @@ export function parseSpec(
   if (action.kind === "loop" && action.loops.length > 0 && project === null) {
     refuse("naming loops needs one project; an all-projects automation reaches every loop");
   }
+  if (action.kind === "prompt" && action.repo !== undefined && project === null) refuse("naming a repository needs one project");
   return {
     id: id as string | null,
     name: text(value.name, "the name", NAME_MAX),
@@ -562,6 +569,21 @@ export function readProjects(paths: Paths): ProjectEntry[] {
     .map((entry) => ({ id: entry.id as string, path: entry.path as string }));
 }
 
+/**
+ * The repositories of a registered project: its own checkout, and in a project
+ * with several (#922) the others too, home first. Throws when its project file
+ * cannot be read: "stop every loop" must not pass for done with one unseen.
+ */
+function reposOf(project: ProjectEntry): { key: string | null; path: string }[] {
+  const membership = membershipOf(project.path);
+  if (membership.kind === "unreadable") throw new Error(membership.reason);
+  if (membership.kind === "none" || membership.project.repos.length < 2) return [{ key: null, path: project.path }];
+  const { home, repos } = membership.project;
+  return [...repos].sort((a, b) => Number(b.key === home) - Number(a.key === home)).map(({ key, path }) => ({ key, path }));
+}
+
+const repoPath = (project: ProjectEntry, key: string): string | null => reposOf(project).find((repo) => repo.key === key)?.path ?? null;
+
 /* ------------------------------------------------------------------ views */
 
 const publicRun = ({ pid: _pid, automation: _automation, ...run }: Run) => run;
@@ -635,6 +657,10 @@ export function save(paths: Paths, input: unknown, now = new Date()): Automation
     const { raw, readable, unread } = definitions;
     const known = readProjects(paths).map((project) => project.id);
     const spec = parseSpec(input, known);
+    if (spec.action.kind === "prompt" && spec.action.repo !== undefined) {
+      const entry = readProjects(paths).find((project) => project.id === spec.project)!;
+      if (repoPath(entry, spec.action.repo) === null) refuse(`project '${entry.id}' has no repository '${spec.action.repo}'`);
+    }
     const stamp = now.toISOString();
     if (spec.id === null) {
       // An unread record still owns its id: once repaired it must not find a
@@ -1017,34 +1043,51 @@ function loopStep(
       return { ok: false, summary: `${project.id}: ${message}` };
     }
   }
-  let all: ReturnType<typeof loopsOf>;
+  const all: { name: string; path: string; repo: string | null }[] = [];
+  const failures: string[] = [];
+  const unlisted = (where: string, error: unknown): string => {
+    const summary = `${where}could not list the loops to ${action.op}: ${error instanceof Error ? error.message : String(error)}`;
+    log.line(`${project.id}: ${summary}`);
+    return summary;
+  };
+  let repos: ReturnType<typeof reposOf>;
   try {
-    all = loopsOf(project.path, listTimeoutMs);
+    repos = reposOf(project);
   } catch (error) {
-    // Caught per project, so an all-projects run still reaches the others.
-    const summary = `${project.id}: could not list the loops to ${action.op}: ${error instanceof Error ? error.message : String(error)}`;
-    log.line(summary);
-    return { ok: false, summary };
+    return { ok: false, summary: `${project.id}: ${unlisted("", error)}` };
+  }
+  for (const repo of repos) {
+    try {
+      all.push(...loopsOf(repo.path, listTimeoutMs).map((loop) => ({ ...loop, repo: repo.key })));
+    } catch (error) {
+      // Caught per project, so an all-projects run still reaches the others, and
+      // per repository, so one whose clone is gone does not spare its siblings' loops.
+      const why = unlisted(repo.key === null ? "" : `${repo.key}: `, error);
+      if (repos.length === 1) return { ok: false, summary: `${project.id}: ${why}` };
+      failures.push(why);
+    }
   }
   const loops = action.loops.length === 0 ? all : all.filter((loop) => action.loops.includes(loop.name));
   const unknown = action.loops.filter((name) => !all.some((loop) => loop.name === name));
   for (const name of unknown) log.line(`${project.id}: no loop called '${name}' has a worktree`);
   if (loops.length === 0) {
-    const summary = `${project.id}: no loop to ${action.op}`;
+    const summary = `${project.id}: ${failures.length > 0 ? failures.join("; ") : `no loop to ${action.op}`}`;
     log.line(summary);
-    return { ok: unknown.length === 0, summary };
+    return { ok: unknown.length === 0 && failures.length === 0, summary };
   }
-  const failures: string[] = [];
+  const missed = failures.length;
   for (const loop of loops) {
+    const label = loop.repo === null ? loop.name : `${loop.repo}/${loop.name}`;
     if (action.op === "start") {
       const result = sh("bash", [join(RALPH_HOME, "start.sh")], {
         cwd: loop.path,
         timeoutMs: 120_000,
-        env: childEnv({ RALPH_LOOP_NAME: loop.name }),
+        // Its folder's name is not the project's, in any repository but home.
+        env: childEnv({ RALPH_LOOP_NAME: loop.name, ...(loop.repo === null ? {} : { RALPH_PROJECT_ID: project.id }) }),
       });
-      log.line(`${project.id}/${loop.name}: start.sh exited ${String(result.status)}`);
-      log.block(`${loop.name} start.sh`, result.stdout + result.stderr);
-      if (result.status !== 0) failures.push(`${loop.name}: ${lastLine(result.stderr || result.stdout) || "start failed"}`);
+      log.line(`${project.id}/${label}: start.sh exited ${String(result.status)}`);
+      log.block(`${label} start.sh`, result.stdout + result.stderr);
+      if (result.status !== 0) failures.push(`${label}: ${lastLine(result.stderr || result.stdout) || "start failed"}`);
       continue;
     }
     const command = {
@@ -1057,10 +1100,10 @@ function loopStep(
       via: "automation",
     };
     const problem = writeInboxCommand(loop.path, command);
-    log.line(`${project.id}/${loop.name}: ${problem ?? `${action.op} sent`}`);
-    if (problem !== null) failures.push(`${loop.name}: ${problem}`);
+    log.line(`${project.id}/${label}: ${problem ?? `${action.op} sent`}`);
+    if (problem !== null) failures.push(`${label}: ${problem}`);
   }
-  const reached = loops.length - failures.length;
+  const reached = loops.length - (failures.length - missed);
   const verb = { start: "started", stop: "stop sent to", pause: "pause sent to", resume: "resume sent to" }[action.op];
   return {
     ok: failures.length === 0 && unknown.length === 0,
@@ -1205,8 +1248,16 @@ export function exec(paths: Paths, runId: string, listTimeoutMs = LIST_LOOPS_TIM
   };
   try {
     const registered = readProjects(paths);
+    // Where a run happens: a prompt that names a repository runs there, its precheck too.
+    const placed = (project: ProjectEntry): ProjectEntry => {
+      const repo = automation.action.kind === "prompt" ? automation.action.repo : undefined;
+      if (repo === undefined) return project;
+      const path = repoPath(project, repo);
+      if (path === null) throw new Error(`project '${project.id}' has no repository '${repo}'`);
+      return { ...project, path };
+    };
     const projects =
-      automation.project === null ? registered : registered.filter((project) => project.id === automation.project);
+      automation.project === null ? registered : registered.filter((project) => project.id === automation.project).map(placed);
     if (projects.length === 0) {
       return finish(
         "failed",

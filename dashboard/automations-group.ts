@@ -115,6 +115,7 @@ function parseAction(value: unknown): AutomationActionView {
       runner: runner as (typeof AUTOMATION_RUNNERS)[number],
       base,
       keepWorkspace: fields.keepWorkspace === true,
+      ...(fields.repo === undefined || fields.repo === null || fields.repo === "" ? {} : { repo: oneLine(requiredText(fields, "repo", BRANCH_MAX), "repo") }),
     };
   }
   throw invalid("'action.kind' must be 'loop' or 'prompt'");

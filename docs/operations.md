@@ -394,6 +394,26 @@ there is no cap, and nothing more is asked of GitHub.
 - A repository whose pull requests cannot be read holds new claims. The gate
   names it, asks again, and the `gate-blind` alert covers it.
 
+**Which agents run where** (#922). The triager, the clerk and the sentinel work
+on the backlog of the whole project, so they run in the home repository only
+(`homeOnly` in `roles/roles.ts`). Started in another one, each waits, saying which
+is home, and asks its tracker nothing. The other roles work on one repository's
+code, checks or pull requests: start one in every repository that needs it.
+
+- A ticket a role files about its own repository carries that repository's label:
+  the ci-doctor's, the verifier's fix ticket and the reviewer's follow-up. A
+  split's children carry the label of the ticket they came from. Nothing else sets
+  one. The triager's plan is refused if it does, and `tracker.ts create` says so
+  when no loop would take the ticket it opened.
+- An alert is the project's, for the devices that chose it, and its subject begins
+  with the repository: `web: …`. The speed ledger's events have it as `repo`. The
+  journal names each repository by its own `displayName`.
+- An automation's start, stop, pause or resume reaches a loop's supervisor in every
+  repository. One whose clone cannot be listed fails the run, and the others are
+  still reached. A prompt runs at home, or in the repository its action names
+  (`"repo": "web"`). The dashboard keeps that field through an edit, but has no
+  picker for it yet (#928).
+
 **When the project file cannot be read** (missing, malformed, from a newer
 harness, or not listing this checkout), nothing falls back to a project of one
 repository. Every role's gate waits, printing the reason, and asks again at its
