@@ -1,9 +1,10 @@
 /**
  * The demo's pages the simulation does not drive: usage, Jav,
- * settings, labels, the Claude accounts, evals, intake and the plugin doctor.
+ * settings, labels, the Claude accounts, evals, intake, the plugin doctor and
+ * the full reads of a ticket or a pull request.
  * Each is fixed facts laid out beside the clock by its own module
  * (`models-pages.ts`, `settings-pages.ts`, `evals-pages.ts`,
- * `intake-pages.ts`, `doctor.ts`), and this is the one place that turns a
+ * `intake-pages.ts`, `doctor.ts`, `full-reads.ts`), and this is the one place that turns a
  * request into a call to one of them: one handler per route-table row, typed
  * by that row (`DemoHandlers`, from `decisions.ts`), so a page that drifts from
  * the live route's contract fails to compile. Each checks the query its route
@@ -29,6 +30,7 @@ import type { DemoHandlers } from "./decisions";
 import { demoDoctor } from "./doctor";
 import { demoEvalInbox, demoEvalPatches, demoEvalProposals, demoEvals, demoEvalSet, demoEvalSetCase, demoEvalSuggestions } from "./evals-pages";
 import type { DemoPageContext } from "./page-context";
+import { demoPull, demoPullDiff, demoTicket } from "./full-reads";
 import { demoIntake, demoIntakeMetrics, demoIntakeSession } from "./intake-pages";
 import { demoJav, demoUsage } from "./models-pages";
 import {
@@ -49,6 +51,26 @@ import {
 
 /** A doctor repair or Fix all: the one write on the pages this module answers. */
 export const DOCTOR_REPAIR_REFUSED = "A repair would change the project's plugins, and the demo only diagnoses them.";
+
+/** The full reads, on a number the demo has nothing written for: each says why its live read has no match here. */
+export const TICKET_REFUSED = "A ticket's full view is read from the project's tracker on the machine, and the demo's tickets are simulated.";
+export const PULL_REFUSED = "A pull request's full view is read from GitHub on the machine, and the demo's pull requests are simulated.";
+export const PULL_DIFF_REFUSED = "A pull request's patch is read from GitHub on the machine, and the demo's pull requests have no code behind them.";
+
+/** A ticket's or a pull request's number, as the live groups take one. */
+const NUMBER = /^[1-9][0-9]{0,8}$/;
+/** The key of the showcase's home repository, whose pull requests an address without a `repo` means too. */
+const HOME_REPO = "api";
+
+/** One full read, by its `number` and, in a project of several repositories, its `repo`. */
+function fullRead<T>(context: DemoPageContext, search: URLSearchParams, read: (context: DemoPageContext, number: number) => T | null, what: string, reason: string): { body: T } | { status: 400; error: string } {
+  const raw = search.get("number") ?? "";
+  if (!NUMBER.test(raw)) return { status: 400, error: `number must be a ${what} number` };
+  // Another repository's pull request can share a number with a home one, and is not it.
+  const body = (search.get("repo") ?? HOME_REPO) === HOME_REPO ? read(context, Number(raw)) : null;
+  if (body === null) throw new ControlRouteError(501, "NotInDemo", reason);
+  return { body };
+}
 
 /** A case id as the live `GET /api/evals/set/case` takes one. */
 const CASE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -135,6 +157,9 @@ export const DEMO_PAGE_READS = {
   "GET /api/intake": ({ context }) => ({ body: demoIntake(context.page()) }),
   "GET /api/intake/metrics": ({ context }) => ({ body: demoIntakeMetrics(context.page()) }),
   "GET /api/intake/session": ({ context }) => ({ body: demoIntakeSession(context.page()) }),
+  "GET /api/ticket": ({ context, search }) => fullRead(context.page(), search, demoTicket, "ticket", TICKET_REFUSED),
+  "GET /api/pull": ({ context, search }) => fullRead(context.page(), search, demoPull, "pull request", PULL_REFUSED),
+  "GET /api/pull/diff": ({ context, search }) => fullRead(context.page(), search, demoPullDiff, "pull request", PULL_DIFF_REFUSED),
   "POST /api/doctor": async ({ context }) => {
     const body = await readBody(context.request);
     const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};

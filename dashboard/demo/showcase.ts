@@ -67,7 +67,7 @@ const BASE = "main";
 const REPO_URL = `https://github.com/example-org/${SHOWCASE_ID}`;
 const worktreeOf = (loop: string, repo?: string): string => `/home/demo/worktrees/${SHOWCASE_ID}/${repo === undefined ? "" : `${repo}/`}${loop}-loop`;
 const runOf = (loop: string, generation = 1): string => `run-${loop}-${String(generation).padStart(2, "0")}`;
-const commitOf = (number: number): string => ((Math.imul(number, 2_654_435_761) >>> 0).toString(16).padStart(8, "0") + "5a0ca5e").repeat(3).slice(0, 40);
+export const commitOf = (number: number): string => ((Math.imul(number, 2_654_435_761) >>> 0).toString(16).padStart(8, "0") + "5a0ca5e").repeat(3).slice(0, 40);
 
 /* ------------------------------------------------------------- the crew */
 
@@ -838,7 +838,7 @@ function journalOf(ago: (ms: number) => string): JournalEntryView[] {
 
 /* ------------------------------------------------------------- frontier */
 
-const TITLES: Record<number, string> = {
+export const TITLES: Readonly<Record<number, string>> = {
   4101: "Export the monthly report as CSV",
   4102: "Remember the table's column widths",
   4103: "Add keyboard shortcuts to the command palette",
@@ -1129,7 +1129,7 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
 }
 
 /** Where each ticket's PR stands: one of every state, a draft among them. */
-function pullStates(ago: (ms: number) => string): PullStatusView[] {
+export function pullStates(ago: (ms: number) => string): PullStatusView[] {
   return [
     { issue: 4102, pr: 7102, state: "failing", draft: false, mergedAt: null, labels: ["merge-rescue", "medi-wip"], branch: "bo/4102-remember-the-table-s-column-widths", waitsOn: null },
     { issue: 4103, pr: 7103, state: "queued", draft: false, mergedAt: null, labels: ["merge-handoff"], branch: "cleo/4103-add-keyboard-shortcuts-to-the-command-pal", waitsOn: null },
@@ -1149,11 +1149,11 @@ function pullStates(ago: (ms: number) => string): PullStatusView[] {
 }
 
 /** The open pull requests as the side panel lists them: loops' and people's, every review decision. */
-function pullRows(ago: (ms: number) => string): PullRowView[] {
+export function pullRows(ago: (ms: number) => string): PullRowView[] {
   const row = (number: number, title: string, state: PullRowView["state"], head: string, author: string | null, review: PullRowView["review"], additions: number, deletions: number, closes: number[], updatedMinutes: number | null, draft = false): PullRowView => ({ number, title, state, draft, head, author, review, additions, deletions, closes, updatedAt: updatedMinutes === null ? null : ago(updatedMinutes * MINUTE) });
   return [
     row(7103, TITLES[4103]!, "queued", "cleo/4103-add-keyboard-shortcuts-to-the-command-pal", "example-bot", "approved", 412, 38, [4103], 3),
-    row(7102, TITLES[4102]!, "failing", "bo/4102-remember-the-table-s-column-widths", "example-bot", null, 96, 12, [4102], 8),
+    row(7102, TITLES[4102]!, "failing", "bo/4102-remember-the-table-s-column-widths", "example-bot", "changes-requested", 96, 12, [4102], 8),
     row(7107, TITLES[4107]!, "green", "gus/4107-drop-the-legacy-v1-export-endpoint", "example-bot", "review-required", 4, 1_280, [4107], 48, true),
     row(7138, "Stabilise the 10 000-row import test", "testing", "doc/4138-flaky-e2e-import-spec-ts-imports-10-000", "example-bot", null, 31, 9, [4138], 15),
     row(7096, TITLES[4096]!, "testing", "cleo/4096-rate-limit-the-public-search-endpoint", "example-bot", "changes-requested", 188, 20, [4096], 95),
