@@ -2,14 +2,23 @@
  * The Buildkite reads behind `ci/ci-queue.ts`'s judgement (the build a pending
  * check links to, and the organization's unfinished builds) and behind
  * `ci/ci-cancelled.ts`'s (the build a red check links to, and the other builds
- * of its commit). Kept apart from
+ * of its commit), with the GitHub Actions reads that answer the same question for
+ * an Actions check (#985). Kept apart from
  * the judging so `ci/pr-wait.ts` can import that without loading `ci/bk-log.ts`,
  * which imports `ci/pr-wait.ts` (see `ci/ci-queue.ts`).
  */
 import { Buildkite, HelperError, parseBuildRef, tokenFrom, type Build, type Fetcher } from "./bk-log";
-import { cancelledClean, judgeCancelled, type CancelProbe, type CancelledBuild } from "./ci-cancelled";
+import {
+  cancelledClean,
+  cancelledCleanRun,
+  judgeCancelled,
+  judgeSuperseded,
+  type CancelProbe,
+  type CancelledBuild,
+} from "./ci-cancelled";
 import { UNFINISHED_BUILD, active, judgeQueue, type QueueProbe, type QueuedBuild } from "./ci-queue";
-import type { Check } from "./check-reading";
+import { runGh, type Check, type Gh } from "./check-reading";
+import { parseActionsUrl, readJobs, readRun, readRunsOf, type ActionsRun } from "./gh-actions-log";
 
 /** The Buildkite build a pending check links to, preferring a `buildkite/*` check. */
 function pendingBuild(checks: readonly Check[]): { org: string; pipeline: string; number: number } | null {
@@ -101,4 +110,40 @@ export function buildkiteCancelProbe(env: NodeJS.ProcessEnv = process.env, fetch
     const answer = await read(check);
     return answer === "unread" ? null : answer;
   };
+}
+
+/**
+ * Whether a red GitHub Actions check belongs to a run that was cancelled with
+ * nothing failed, and that a newer run of the same workflow at the same head
+ * took the place of. Every attempt's jobs are read, as a job that failed before
+ * a re-run is a failure. Null on anything it cannot answer, never a throw.
+ */
+export function actionsCancelProbe(gh: Gh = runGh): CancelProbe {
+  // A run that ended cancelled stays so, and a wait asks about it on every
+  // poll, once per check: only the list of newer runs is worth reading again.
+  const clean = new Map<string, ActionsRun>();
+  return async (check) => {
+    try {
+      const ref = check.url === null ? null : parseActionsUrl(check.url);
+      if (ref === null) return null;
+      const key = `${ref.repo}/${ref.run}`;
+      let run = clean.get(key);
+      if (run === undefined) {
+        run = readRun(gh, ref.repo, ref.run);
+        if (run.conclusion !== "cancelled" || !run.head_sha) return null;
+        if (!cancelledCleanRun(run, readJobs(gh, ref.repo, ref.run, "all"))) return null;
+        clean.set(key, run);
+      }
+      return judgeSuperseded(run, readRunsOf(gh, ref.repo, run.head_sha!), ref.repo);
+    } catch {
+      return null;
+    }
+  };
+}
+
+/** The probe of the CI wait: each provider answers null for a check that is not its own. */
+export function cancelProbe(env: NodeJS.ProcessEnv = process.env, fetcher?: Fetcher, gh?: Gh): CancelProbe {
+  const actions = actionsCancelProbe(gh);
+  const buildkite = buildkiteCancelProbe(env, fetcher);
+  return async (check) => (await actions(check)) ?? (await buildkite(check));
 }

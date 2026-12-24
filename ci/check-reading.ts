@@ -189,7 +189,11 @@ export interface ChecksReading {
   verdict: Verdict;
   /** The checks the verdict was judged on: the required ones when a list is given. */
   checks: Check[];
-  /** Every check on the head, one whose cancelled build is being replaced shown as pending on the replacement. */
+  /**
+   * Every check on the head. One whose cancelled build is being replaced is
+   * shown as pending on the replacement, or left out once the replacement
+   * reports a check of that name itself.
+   */
   reported: Check[];
   /** GitHub showed only part of the head's checks, so nothing is proven passed or absent. */
   incomplete: boolean;
@@ -248,13 +252,33 @@ export async function judgeChecks(
   if (builds === null) return reading;
   const cancelled = [...builds.values()];
   if (cancelled.every((build) => build.replacement === null)) return { ...reading, cancelled };
-  // GitHub still shows the cancelled build's status while its replacement runs,
-  // so the check is pending on the replacement, and links to it.
-  const reported = read.checks.map((check): Check => {
-    const next = builds.get(check)?.replacement;
-    return next ? { ...check, state: "pending", url: next.url } : check;
-  });
-  return { ...reading, verdict: "running", checks: relevantChecks(reported, required), reported, cancelled };
+  const reported: Check[] = [];
+  let waiting = false;
+  for (const check of read.checks) {
+    const next = builds.get(check)?.replacement ?? null;
+    if (next === null) {
+      reported.push(check);
+    } else if (next.url !== null && read.checks.some((own) => own.name === check.name && own.url?.startsWith(`${next.url}/`))) {
+      // GitHub Actions keeps the cancelled run's check beside the new run's of
+      // the same name, for good. The new one is the answer: the old one would
+      // outrank its pass (#985).
+    } else if (next.finished) {
+      // The new run ended without this check, so nothing will ever report it.
+      return reading;
+    } else {
+      // GitHub still shows the cancelled build's status while its replacement
+      // runs, so the check is pending on the replacement, and links to it.
+      waiting = true;
+      reported.push({ ...check, state: "pending", url: next.url });
+    }
+  }
+  const judged = relevantChecks(reported, required);
+  const left = waiting ? "running" : verdictOf(judged);
+  const settled = { ...reading, checks: judged, reported };
+  // What is still red here is a cancelled build that nothing replaces.
+  if (left === "red") return { ...settled, cancelled: cancelled.filter((build) => build.replacement === null) };
+  if (left === "green") return { ...settled, verdict: incomplete ? "running" : "green" };
+  return { ...settled, verdict: "running", cancelled };
 }
 
 export interface GhResult {

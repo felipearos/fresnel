@@ -27,11 +27,14 @@ import {
   requiredFromBase,
   resolveRequired,
   wait,
+  type Check,
   type Gh,
   type Options,
   type PrSnapshot,
   type Read,
 } from "./pr-wait";
+import { actionsCancelProbe, cancelProbe } from "./ci-queue-probe";
+import type { ActionsJob, ActionsRun } from "./gh-actions-log";
 import { MAX_CONSECUTIVE_FAILURES } from "./merge-wait";
 
 subprocessSuite("git");
@@ -352,6 +355,170 @@ const restRun = (name: string, status: string, conclusion: string | null) => ({
   details_url: `https://ci.example/${name}`,
 });
 const restStatus = (name: string, state: string) => ({ context: name, state, target_url: `https://bk/${name}` });
+
+/**
+ * Two Actions runs of one workflow at one head, the older cancelled for the
+ * newer (#985). The shapes are a real pull request's of 2026-12-24, cut down to
+ * the fields read: GitHub listed both runs' checks on the head, and went on
+ * listing them after the newer run had passed.
+ */
+describe("a red check of a superseded GitHub Actions run", () => {
+  const REPO = "acme-org/acme";
+  const OLD = 51490072375;
+  const NEW = 51490320831;
+  const link = (id: number, job = 1): string => `https://github.com/${REPO}/actions/runs/${id}/job/${job}`;
+  const check = (id: number, state: Check["state"], name = "test"): Check => ({ name, state, url: link(id) });
+  const actionsRun = (id: number, status: string, conclusion: string | null, over: Partial<ActionsRun> = {}): ActionsRun => ({
+    id,
+    status,
+    conclusion,
+    head_sha: "abc",
+    workflow_id: 4245,
+    ...over,
+  });
+  const job = (name: string, conclusion: string | null, steps: Array<string | null> = []): ActionsJob => ({
+    id: 1,
+    name,
+    status: "completed",
+    conclusion,
+    steps: steps.map((step, i) => ({ name: `step ${i}`, number: i, status: "completed", conclusion: step })),
+  });
+  const cancelled = actionsRun(OLD, "completed", "cancelled");
+  const live = actionsRun(NEW, "in_progress", null);
+  const CLEAN = [job("plan", "success", ["success"]), job("suite", "cancelled", ["success", "cancelled", "skipped"]), job("test", "cancelled")];
+
+  /** A `gh` that answers the Actions reads from these runs, and `jobs` for the cancelled one. */
+  const actionsGh =
+    (runs: ActionsRun[], jobs: ActionsJob[] = CLEAN, calls: string[] = []): Gh =>
+    (args) => {
+      const path = args[1] ?? "";
+      calls.push(path);
+      const answer = (body: unknown) => ({ status: 0, stdout: JSON.stringify(body), stderr: "" });
+      if (path.includes("/jobs?")) return answer({ total_count: jobs.length, jobs });
+      if (path.includes("/runs?head_sha=abc&")) return answer({ workflow_runs: runs });
+      const one = runs.find((entry) => path === `repos/${REPO}/actions/runs/${entry.id}`);
+      return one ? answer(one) : { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
+    };
+  const reads = (...polls: Check[][]) => {
+    let poll = 0;
+    return (): Read => ({ ok: true, snapshot: snapshot({ checks: polls[Math.min(poll++, polls.length - 1)]! }) });
+  };
+  const required = options({ required: ["test"] });
+  const probed = (gh: Gh) => actionsCancelProbe(gh);
+
+  it("keeps waiting while the newer run is in progress, though it lists no check of the name yet", async () => {
+    const result = await wait(
+      { ...required, ciTimeoutSeconds: 0 },
+      reads([check(OLD, "fail"), check(NEW, "pending", "suite")]),
+      undefined,
+      probed(actionsGh([live, cancelled])),
+    );
+    expect(result.outcome).toBe("timeout");
+    expect(result.checks).toEqual([{ name: "test", state: "pending", url: `https://github.com/${REPO}/actions/runs/${NEW}` }]);
+  });
+
+  it("stays red when a job of the cancelled run failed", async () => {
+    const failed = [job("suite", "failure"), job("test", "cancelled")];
+    const result = await wait(required, reads([check(OLD, "fail")]), undefined, probed(actionsGh([live, cancelled], failed)));
+    expect(result).toMatchObject({ outcome: "red", polls: 1 });
+  });
+
+  it("ends green once the newer run's own check passed, the cancelled one still listed", async () => {
+    const calls: string[] = [];
+    const result = await wait(
+      required,
+      reads(
+        [check(OLD, "fail")],
+        [check(OLD, "fail"), check(NEW, "pending")],
+        [check(OLD, "fail"), check(NEW, "pass")],
+      ),
+      undefined,
+      probed(actionsGh([live, cancelled], CLEAN, calls)),
+    );
+    expect(result).toMatchObject({ outcome: "green", polls: 3 });
+    expect(result.checks).toEqual([check(NEW, "pass")]);
+    // The cancelled run and its jobs are read once, the newer runs on every poll.
+    expect(calls.filter((path) => path.includes("/jobs?"))).toHaveLength(1);
+    expect(calls.filter((path) => path.includes("head_sha="))).toHaveLength(3);
+  });
+
+  it("ends red once the newer run's own check failed", async () => {
+    const failedToo = actionsRun(NEW, "completed", "failure");
+    const result = await wait(
+      required,
+      reads([check(OLD, "fail"), check(NEW, "fail")]),
+      undefined,
+      probed(actionsGh([failedToo, cancelled])),
+    );
+    expect(result.outcome).toBe("red");
+  });
+
+  it("is green on a finished newer run, and red when that run ended without the check", async () => {
+    const gh = actionsGh([actionsRun(NEW, "completed", "success"), cancelled]);
+    expect((await wait(required, reads([check(OLD, "fail"), check(NEW, "pass")]), undefined, probed(gh))).outcome).toBe("green");
+    expect((await wait(required, reads([check(OLD, "fail"), check(NEW, "pass", "suite")]), undefined, probed(gh))).outcome).toBe("red");
+  });
+
+  it("does not call a partly listed head green", async () => {
+    const gh = actionsGh([live, cancelled]);
+    const read = (): Read => ({
+      ok: true,
+      snapshot: snapshot({ checks: [check(OLD, "fail"), check(NEW, "pass")], partial: true }),
+    });
+    expect((await wait({ ...required, ciTimeoutSeconds: 0 }, read, undefined, probed(gh))).outcome).toBe("timeout");
+  });
+
+  it("stays red when another required check really failed", async () => {
+    const both = options({ required: ["test", "lint"] });
+    const lint: Check = { name: "lint", state: "fail", url: "https://ci.example/lint" };
+    const result = await wait(both, reads([check(OLD, "fail"), lint]), undefined, probed(actionsGh([live, cancelled])));
+    expect(result.outcome).toBe("red");
+  });
+
+  it.each<[string, ActionsRun[], ActionsJob[]?]>([
+    ["no run replaces it", [cancelled]],
+    ["the other run is older", [cancelled, actionsRun(OLD - 1, "in_progress", null)]],
+    ["the newer run is another workflow's", [cancelled, { ...live, workflow_id: 9 }]],
+    ["the newer run is of another head", [cancelled, { ...live, head_sha: "def" }]],
+    ["the run failed, not cancelled", [actionsRun(OLD, "completed", "failure"), live]],
+    ["the run names no workflow", [{ ...cancelled, workflow_id: null }, { ...live, workflow_id: null }]],
+    ["the run cannot be read", [live]],
+    ["the run lists no jobs", [cancelled, live], []],
+    ["a job timed out", [cancelled, live], [job("suite", "timed_out")]],
+    ["a cancelled job had a failed step", [cancelled, live], [job("suite", "cancelled", ["failure", "cancelled"])]],
+    ["a job is in a state it does not know", [cancelled, live], [job("suite", null)]],
+  ])("stays red when %s", async (_why, runs, jobs) => {
+    const result = await wait(required, reads([check(OLD, "fail")]), undefined, probed(actionsGh(runs, jobs)));
+    expect(result).toMatchObject({ outcome: "red", polls: 1 });
+  });
+
+  it("stays red when gh answers nonsense, and asks nothing about another provider's check", async () => {
+    const nonsense: Gh = () => ({ status: 0, stdout: "not json", stderr: "" });
+    expect((await wait(required, reads([check(OLD, "fail")]), undefined, probed(nonsense))).outcome).toBe("red");
+    const gh = vi.fn<Gh>(nonsense);
+    expect(await actionsCancelProbe(gh)({ name: "test", state: "fail", url: "https://ci.example/test" })).toBeNull();
+    expect(gh).not.toHaveBeenCalled();
+  });
+
+  it("is asked beside Buildkite by the probe the CI wait runs with, which counts one still red", async () => {
+    const buildkite = "https://buildkite.com/acme-org/acme/builds/12";
+    const build = {
+      number: 12,
+      state: "canceled",
+      commit: "abc",
+      web_url: buildkite,
+      jobs: [{ id: "a", type: "script", name: "e2e", state: "canceled" }],
+    };
+    const fetcher = async (url: string) => new Response(JSON.stringify(url.includes("/builds/12?") ? build : [build]), { status: 200 });
+    const probe = cancelProbe({ RALPH_BUILDKITE_READ_TOKEN: "bkua_test" }, fetcher, actionsGh([live, cancelled]));
+    const stopped: Check = { name: "buildkite/acme", state: "fail", url: buildkite };
+    const both = options({ required: ["test", "buildkite/acme"] });
+    const result = await wait(both, reads([check(OLD, "fail"), check(NEW, "pass"), stopped]), undefined, probe);
+    expect(result.outcome).toBe("cancelled");
+    expect(result.detail).toContain("build 12 cancelled");
+    expect(result.detail).not.toContain(String(OLD));
+  });
+});
 
 describe("ending a CI wait that nothing will change", () => {
   const pending = (name: string) => ({ name, state: "pending" as const, url: null });

@@ -1,5 +1,5 @@
 /**
- * Was a red Buildkite check a build somebody stopped, rather than one that failed?
+ * Was a red check a build somebody stopped, rather than one that failed?
  *
  * Buildkite posts a cancelled build to GitHub as a legacy commit status with
  * state FAILURE, so `ci/pr-wait.ts` read it as red and the next session went
@@ -16,12 +16,19 @@
  * answer, or a failure in another build of the same commit: each answers null,
  * and the check stays red exactly as before this existed.
  *
+ * GitHub Actions has its own case (#985): two runs in one concurrency group, and
+ * the older is cancelled for the newer. Marking a pull request ready does it at
+ * an unchanged head, and the cancelled run's checks stay on that head beside the
+ * new run's, before and after the new run finishes. `judgeSuperseded` says when
+ * such a run may be set aside; a cancelled run with no newer one stays red.
+ *
  * The judging is here and pure; the reads are in `ci/ci-queue-probe.ts`, beside
  * the queued-build probe and for its reason (an import cycle with `bk-log.ts`).
  */
 import type { Build } from "./bk-log";
 import { UNFINISHED_BUILD } from "./ci-queue";
 import type { Check } from "./check-reading";
+import type { ActionsJob, ActionsRun } from "./gh-actions-log";
 
 /**
  * Job states that are no failure in a build that was stopped. `broken` is a
@@ -35,8 +42,12 @@ const NOT_A_JOB = new Set(["waiter", "manual"]);
 export interface CancelledBuild {
   build: number;
   url: string | null;
-  /** Another build of the same commit that has not finished: its result is the one to wait for. */
-  replacement: { build: number; url: string | null } | null;
+  /**
+   * Another build of the same commit whose result is the one to judge. Not
+   * finished, unless `finished` is set (GitHub Actions only: the cancelled
+   * run's checks stay beside the finished one's).
+   */
+  replacement: { build: number; url: string | null; finished?: true } | null;
 }
 
 /** Answers for one red check; null when it cannot say the build was only cancelled. */
@@ -61,6 +72,34 @@ export function judgeCancelled(build: Build, sameCommit: readonly Build[]): Canc
   // A build of this commit that failed is a real red, whichever build's status GitHub shows.
   if (!others.every((other) => other.state === "passed" || cancelledClean(other))) return null;
   return { ...cancelled, replacement: null };
+}
+
+/** Conclusions of a job, or a step, that is no failure in a run that was stopped. An allow-list, as above. */
+const NOT_FAILED_CONCLUSION = new Set(["success", "skipped", "cancelled", "neutral"]);
+
+/** An Actions run that was cancelled, with no job, and no step of a cancelled job, that failed first. */
+export function cancelledCleanRun(run: ActionsRun, jobs: readonly ActionsJob[]): boolean {
+  if (run.status !== "completed" || run.conclusion !== "cancelled" || jobs.length === 0) return false;
+  return jobs.every(
+    (job) =>
+      NOT_FAILED_CONCLUSION.has(job.conclusion ?? "") && !(job.steps ?? []).some((step) => step.conclusion === "failure"),
+  );
+}
+
+/**
+ * `run` is the clean cancelled run a red check links to, `sameHead` the runs of
+ * its commit. Null when no newer run of its workflow took its place. Pure.
+ */
+export function judgeSuperseded(run: ActionsRun, sameHead: readonly ActionsRun[], repo: string): CancelledBuild | null {
+  if (!run.workflow_id || !run.head_sha) return null;
+  const newest = sameHead
+    .filter((other) => other.workflow_id === run.workflow_id && other.head_sha === run.head_sha && other.id > run.id)
+    .sort((a, b) => b.id - a.id)[0];
+  if (newest === undefined) return null;
+  // Spelled as the checks' own links are, so `judgeChecks` can tell which checks are this run's.
+  const url = (id: number): string => `https://github.com/${repo}/actions/runs/${id}`;
+  const finished = newest.status === "completed" ? { finished: true as const } : {};
+  return { build: run.id, url: url(run.id), replacement: { build: newest.id, url: url(newest.id), ...finished } };
 }
 
 /** The one line the `cancelled` outcome's detail carries. */
