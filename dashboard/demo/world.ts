@@ -111,8 +111,8 @@ export type DemoEdit =
   | { kind: "add-project"; at: number; project: string; path: string; repo: string | null }
   | { kind: "setup"; at: number; project: string }
   /**
-   * The operator marked `loop`'s alerts read (#105). `through` is SIMULATED ms,
-   * not the ISO the page sent: every read restamps the alerts against the real
+   * The operator marked `loop`'s alerts read (#105). `through` is SIMULATED ms
+   * (in a project of `fixedAges`, minus the marked alert's age), not the ISO the page sent: every read restamps the alerts against the real
    * clock, so a stored ISO would drift off the alerts it covered. The world
    * itself ignores it; the router folds it into the notification feeds.
    */
@@ -147,6 +147,12 @@ export interface DemoProjectFacts {
   ciWaits?: CiWaitsView;
   /** Each roster loop's raw `.ralph/logs/notifications.jsonl` text, "" for a loop that raised nothing. */
   notifications: Record<string, string>;
+  /**
+   * Set when every stamp is the read's instant less a fixed age, so the alerts
+   * stand beside the world's clock instead of ageing on it: the router then
+   * dates the read marks by age too, or the alerts would overtake them (#1077).
+   */
+  fixedAges?: true;
   /** The sentinel's rules and issue store as its CLI prints them; null where no sentinel runs. */
   sentinel: { rules: SentinelRules; issues: SentinelIssuesView } | null;
   /** The reviewer's rules (defaults filled in) and pull store as its CLI prints them; null where no reviewer runs. */
@@ -442,7 +448,7 @@ export function factsOf(world: DemoWorld, nowMs: number, only?: string): DemoPro
     ...(wanted(SHOWCASE_ID) ? [showcaseFacts(nowMs)] : []),
     ...(wanted(NIGHT_BATCH_ID) ? [nightBatchFacts(world.seed, nowMs)] : []),
     ...(wanted(STATUS_PAGE_ID) ? [statusPageFacts(nowMs)] : []),
-  ];
+  ].map((facts): DemoProjectFacts => ({ ...facts, fixedAges: true }));
   const onboarded = onboardedOf(world).filter((project) => wanted(project.spec.id)).map((project) => onboardedFacts(world, project, nowMs));
   const tiny = wanted(PROJECT_ID) ? [tinyFacts(world, nowMs)] : [];
   // Every project reads its learnings; `kitchen-sink` brings its own, an entry in every state.

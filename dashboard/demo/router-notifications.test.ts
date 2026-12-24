@@ -176,3 +176,68 @@ describe("the demo's mark notifications read", () => {
     expect((await feeds(router)).loops.every((feed) => feed.readThrough === null)).toBe(true);
   });
 });
+
+/**
+ * `kitchen-sink` and `night-batch` stamp their alerts a fixed age before each
+ * read, so nothing in them ages: a mark kept on the moving clock fell behind
+ * the newest alert of every loop (#1077).
+ */
+describe.each(["kitchen-sink", "night-batch"])("the demo's mark notifications read on %s, whose alerts keep their age", (project) => {
+  const path = `/api/p/${project}/notifications`;
+  const view = (router: Router): Promise<NotificationsView> => get<NotificationsView>(router, path);
+  const mark = (router: Router, loop: string, through: string) => post<MarkReadResult>(router, `${path}/read`, { loop, through });
+
+  async function open() {
+    const time = clock();
+    const store = memoryStore();
+    const router = createDemoRouter({ now: time.now, store });
+    const before = await view(router);
+    expect(before.unread).toBeGreaterThan(0);
+    // The visitor reads the page before the tap.
+    time.step(3 * SECOND + 7);
+    return { time, store, router, before };
+  }
+
+  it("keeps every alert read once all are marked, over later refreshes and a reload, until Reset", async () => {
+    const { time, store, router, before } = await open();
+    for (const feed of before.loops.filter((entry) => entry.unread > 0)) {
+      expect((await mark(router, feed.loop, feed.notifications[0]!.at)).body).toMatchObject({ recorded: true, why: null });
+    }
+    for (const step of [0, 1, 5 * SECOND, 7 * MINUTE + 3, 3 * 60 * MINUTE]) {
+      time.step(step);
+      expect((await view(router)).unread, `${step} ms on`).toBe(0);
+      expect((await view(createDemoRouter({ now: time.now, store }))).unread, `reloaded, ${step} ms on`).toBe(0);
+    }
+    await post(router, "/api/demo/reset", {});
+    expect((await view(router)).unread).toBe(before.unread);
+  });
+
+  it("leaves the other loops' alerts unread when one loop is marked", async () => {
+    const { time, router, before } = await open();
+    const marked = before.loops.find((feed) => feed.unread > 0)!;
+    await mark(router, marked.loop, marked.notifications[0]!.at);
+    time.step(7 * MINUTE + 3);
+    for (const feed of (await view(router)).loops) {
+      const was = before.loops.find((entry) => entry.loop === feed.loop)!;
+      expect(feed.unread, feed.loop).toBe(feed.loop === marked.loop ? 0 : was.unread);
+    }
+  });
+
+  it("keeps an alert newer than the mark unread, whichever read the page took the mark from", async () => {
+    for (const reloaded of [false, true]) {
+      const { time, store, router, before } = await open();
+      const feed = before.loops.find((entry) => new Set(entry.notifications.map((alert) => alert.at)).size > 1)!;
+      const older = feed.notifications.find((alert) => alert.at !== feed.notifications[0]!.at)!;
+      const newer = feed.notifications.filter((alert) => alert.at > older.at).length;
+      // A router that never served the page the stamp came from dates it by the clock alone.
+      const at = reloaded ? createDemoRouter({ now: time.now, store }) : router;
+      await mark(at, feed.loop, older.at);
+      for (const step of [0, 7 * MINUTE + 3]) {
+        time.step(step);
+        const now = (await view(at)).loops.find((entry) => entry.loop === feed.loop)!;
+        expect(now.unread, `reloaded: ${reloaded}, ${step} ms on`).toBe(newer);
+        expect(now.notifications.slice(0, newer).every((alert) => !alert.read)).toBe(true);
+      }
+    }
+  });
+});

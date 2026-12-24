@@ -386,7 +386,7 @@ export const DEMO_CONTROL_WRITES = {
     }
     log.reload(nowMs);
     const id = facts.project.id;
-    const elapsed = log.simAt(nowMs);
+    const elapsed = log.alertSimAt(facts, nowMs);
     // Back onto the world's clock, the inverse of the stamp the page read the alert at.
     // Inverted at the click, not at the page's last read, which the demo cannot
     // know: at speed N the mark lands (N-1)x the click's delay past the alert
@@ -403,7 +403,7 @@ export const DEMO_CONTROL_WRITES = {
     // The read the page took the stamp from settles it exactly (`servedMark`);
     // the bounds above are for a stamp this router did not serve.
     const simThrough =
-      log.servedMark(facts, loop, nowMs, throughMs) ?? (log.standsStill(nowMs) ? log.pausedMark(facts, loop, elapsed, nowMs, throughMs) : elapsed - (nowMs - throughMs));
+      log.servedMark(facts, loop, nowMs, throughMs) ?? (log.alertsStandStill(facts, nowMs) ? log.pausedMark(facts, loop, elapsed, nowMs, throughMs) : elapsed - (nowMs - throughMs));
     const edits = log.edits();
     const standing = readMarksOf(edits, id).get(loop);
     if (standing !== undefined && standing >= simThrough) {

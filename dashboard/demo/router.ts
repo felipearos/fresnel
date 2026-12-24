@@ -414,7 +414,7 @@ function withCiHealth(facts: DemoProjectFacts, nowMs: number): DemoProjectFacts 
  * Each roster loop's raw notification lines through the live feed parser,
  * merged by the live fold. A loop's read mark is handed over as the mark
  * file's text the live adapter reads, stamped at this read (`elapsed` is the
- * world's simulated ms now), so it covers the same alerts at every read.
+ * alerts' simulated ms now, `alertSimAt`), so it covers the same alerts at every read.
  */
 function notificationsOf(facts: DemoProjectFacts, generatedAt: string, marks: ReadonlyMap<string, number>, elapsed: number, nowMs: number): NotificationsView {
   return mergeFeeds(
@@ -485,6 +485,16 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   /** The real instant a world standing still stopped at: the pause, or the moment it reached the cap. */
   const stoppedAt = (nowMs: number): number =>
     start.clock.paused ? start.clock.anchorReal : Math.min(nowMs, start.clock.anchorReal + Math.ceil(Math.max(0, DEMO_MAX_SIM_MS - start.clock.anchorSim) / start.clock.speed));
+
+  /**
+   * The clock a project's alerts age on. In a project of `fixedAges` it never
+   * moves: an alert there keeps its age at every read, so it is dated by that
+   * age alone (minus it, from 0), and a mark on it stays level with it (#1077).
+   */
+  const alertSimAt = (facts: DemoProjectFacts, nowMs: number): number => (facts.fixedAges ? 0 : simAt(nowMs));
+  const alertsStandStill = (facts: DemoProjectFacts, nowMs: number): boolean => facts.fixedAges === true || standsStill(nowMs);
+  /** The real instant that clock stopped at: fixed ages have stood since the world began. */
+  const alertsStoppedAt = (facts: DemoProjectFacts, nowMs: number): number => (facts.fixedAges ? start.origin : stoppedAt(nowMs));
 
   // A world at the simulated cap stands still, so it reads as paused.
   const clockView = (nowMs: number) => ({ speed: start.clock.speed, paused: standsStill(nowMs), elapsedMs: simAt(nowMs) });
@@ -561,11 +571,11 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
 
   /** The project's notification feeds at `nowMs`, each loop's read mark folded in. */
   const feedsOf = (facts: DemoProjectFacts, generatedAt: string, nowMs: number): NotificationsView =>
-    notificationsOf(facts, generatedAt, readMarksOf(start.edits, facts.project.id), simAt(nowMs), nowMs);
+    notificationsOf(facts, generatedAt, readMarksOf(start.edits, facts.project.id), alertSimAt(facts, nowMs), nowMs);
 
   /**
    * The feed reads this router served, per project, newest last: the real
-   * instant of each and the world's simulated ms then (#100). A stamp is
+   * instant of each and the alerts' simulated ms then (#100). A stamp is
    * `real - (sim - alert)`, so with the read the page took it from, a Mark
    * read inverts back onto the alert it names exactly, however long the page
    * waited and whatever the clock did. The router runs in the visitor's tab,
@@ -577,7 +587,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   /** `feedsOf` for a page: the read is remembered for `servedMark`. */
   const servedFeeds = (facts: DemoProjectFacts, generatedAt: string, nowMs: number): NotificationsView => {
     const reads = (feedReads.get(facts.project.id) ?? []).filter((read) => read.real !== nowMs);
-    feedReads.set(facts.project.id, [...reads, { real: nowMs, sim: simAt(nowMs) }].slice(-FEED_READS_KEPT));
+    feedReads.set(facts.project.id, [...reads, { real: nowMs, sim: alertSimAt(facts, nowMs) }].slice(-FEED_READS_KEPT));
     return feedsOf(facts, generatedAt, nowMs);
   };
 
@@ -589,7 +599,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
    */
   const servedMark = (facts: DemoProjectFacts, loop: string, nowMs: number, throughMs: number): number | null => {
     const feed = feedsOf(facts, new Date(nowMs).toISOString(), nowMs).loops.find((entry) => entry.loop === loop);
-    const alerts = (feed?.notifications ?? []).map((alert) => simAt(nowMs) - (nowMs - Date.parse(alert.at)));
+    const alerts = (feed?.notifications ?? []).map((alert) => alertSimAt(facts, nowMs) - (nowMs - Date.parse(alert.at)));
     for (const read of [...(feedReads.get(facts.project.id) ?? [])].reverse()) {
       const named = read.sim - (read.real - throughMs);
       const hit = alerts.find((simMs) => Math.abs(simMs - named) <= 1);
@@ -599,14 +609,14 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   };
 
   /**
-   * The simulated instant a paused page's `through` names (#100): the loop's
+   * The simulated instant a page's `through` names while the alerts stand still (#100): the loop's
    * oldest alert at or after the stamp read back as if the page had read it
    * at this click, its earliest possible reading. Stamps are ms, so a ms of
    * slack. No such alert (a stamp from before the pause, or none) maps back
    * from the pause instant, the latest possible reading, as before.
    */
   const pausedMark = (facts: DemoProjectFacts, loop: string, elapsed: number, nowMs: number, throughMs: number): number => {
-    const latest = elapsed - Math.max(0, stoppedAt(nowMs) - throughMs);
+    const latest = elapsed - Math.max(0, alertsStoppedAt(facts, nowMs) - throughMs);
     const earliest = elapsed - (nowMs - throughMs);
     const feed = feedsOf(facts, new Date(nowMs).toISOString(), nowMs).loops.find((entry) => entry.loop === loop);
     const named = (feed?.notifications ?? [])
@@ -625,7 +635,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   const log: DemoLog = {
     reload,
     simAt,
-    standsStill,
+    alertSimAt,
+    alertsStandStill,
     seed: () => start.seed,
     origin: () => start.origin,
     commands: () => start.commands,
