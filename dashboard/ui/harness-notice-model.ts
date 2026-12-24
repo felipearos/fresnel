@@ -81,7 +81,7 @@ function statusOf(checkout: HarnessCheckoutView, nowMs: number): string {
 function updateOf({ update, loops }: HarnessCheckoutView): HarnessCheckoutNotice["update"] {
   if (update === null) return null;
   if ("why" in update) return { why: `A pull cannot update it: ${update.why}.` };
-  return { lead: loops.length === 0 ? "To update it, run:" : "To update it, run this, then restart its loops:", command: update.command };
+  return { lead: loops.length === 0 ? "To update it, run:" : "Restarting one of its loops updates it. To update it by hand, run this, then restart its loops:", command: update.command };
 }
 
 function checkoutNotice(checkout: HarnessCheckoutView, nowMs: number): HarnessCheckoutNotice {

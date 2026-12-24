@@ -698,6 +698,7 @@ Check the first lines:
 
 ```
 Testo run testo-run-20260929T…  — usage ledger: .ralph/logs/usage-ledger.tsv
+Testo: harness v412-abc1234 at /home/you/ralph, the newest
 Testo: models — orchestrator claude-opus-5-6 on claude, executor claude-opus-5-6 on claude, …
 Testo: frontier-gated — waits 300s between checks instead of exiting.
 preflight: ready — …
@@ -719,8 +720,8 @@ dashboard config change is needed.
 | `loop-labels — the repository has no <name>-wip…` | step 6 skipped | create the labels |
 | `loop-identity` denied | no `.ralph/loop-name` and no `RALPH_LOOP_NAME` | step 4 |
 | `ralph.sh` refuses the name / dashboard shows `pending-merge` | roster PR not merged, or worktree not refreshed since | steps 3 and 5 |
-| `the harness at <RALPH_HOME> is missing changes merged to its origin/main: <n>` (warning) | harness checkout stale | the command the warning prints, when no loop is mid-iteration; then restart the running loops |
-| `could not check whether the harness at <RALPH_HOME> is missing merged changes` (warning) | `git fetch` failed twice, or the check did not answer | nothing for the loop, which starts anyway; check the network or `loop/harness-version.ts --home <RALPH_HOME> --line` |
+| `harness <version> at <RALPH_HOME> is missing merged changes and was not updated: <why>` (warning) | the start's own update could not take them: local edits in the way, another branch, commits of its own | fix what it names in that checkout, then restart the loop |
+| `harness <version> at <RALPH_HOME> could not be checked for merged changes: <why>` (warning) | `git fetch` failed twice, or the update did not answer | nothing for the loop, which starts anyway; check the network or `loop/harness-update.ts --home <RALPH_HOME>` |
 | `repository-state` denied | worktree behind base, dirty, or `.env.local` present | step 5 / step 10 |
 | `doppler-scope` denied | secrets CLI not logged in to the scope | step 10 |
 | gate always "no work" while other loops are busy | Jav on with no route, or one ready tree only | step 8 / `frontier/next.ts --dry-run` |

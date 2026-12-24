@@ -427,6 +427,7 @@ function historyOf(
     commands: { state: "read", files },
     signals: { state: "read", text: signals.map((line) => `${line}\n`).join("") },
     repairs: { state: "read", text: "" },
+    runs: { state: "missing" },
   };
 }
 

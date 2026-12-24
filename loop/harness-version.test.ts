@@ -13,7 +13,6 @@ import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import {
   fetchSeconds,
-  lineOf,
   noteTold,
   readHome,
   readLoops,
@@ -84,11 +83,12 @@ function host() {
   };
   let pid = 100;
   /** A supervisor process; `at` null leaves its start unreadable. */
-  const supervisor = (cwd: string, script: string, at: number | null): void => {
+  const supervisor = (cwd: string, script: string, at: number | null, said?: (pid: number) => Record<string, string | number>): void => {
     const dir = join(proc, String(pid++));
     mkdirSync(dir);
     writeFileSync(join(dir, "cmdline"), `bash\0${script}\0${50}\0`);
     symlinkSync(cwd, join(dir, "cwd"));
+    if (said !== undefined) writeFileSync(join(dir, "environ"), Object.entries(said(pid - 1)).map(([name, value]) => `${name}=${value}\0`).join(""));
     if (at === null) return;
     const fields = Array.from({ length: 30 }, () => "0");
     fields[22 - 3] = String((at / 1000 - BTIME) * 100);
@@ -132,7 +132,6 @@ describe("what is missing", () => {
       },
       update: { command: `git -C ${home} pull --ff-only` },
     });
-    expect(lineOf(read)).toBe(`behind\t2\tcommand\tgit -C ${home} pull --ff-only`);
   });
 
   it("takes a merge commit as one change, dated by the merge", async () => {
@@ -190,7 +189,6 @@ describe("what is missing", () => {
     h.git(home, T0, "switch", "-q", "--detach");
     const detached = await readHome(home, h.world());
     expect(only(detached)).toMatchObject({ state: "behind", missing: { count: 1 }, update: { why: expect.stringContaining("detached") } });
-    expect(lineOf(detached)).toMatch(/^behind\t1\twhy\t[^\t\n]+$/);
   });
 
   it("is not turned to another repository by an inherited GIT_DIR", async () => {
@@ -216,7 +214,7 @@ describe("a fetch that fails", () => {
       loops: [{ worktree: loop, harness: "current" }],
     });
     expect(readFileSync(tries, "utf8")).toBe("x\nx\n");
-    expect(lineOf(reading)).toBe("unknown\torigin/main could not be fetched, tried twice");
+    expect(only(reading)).toMatchObject({ state: "unknown", reason: "origin/main could not be fetched, tried twice" });
   });
 
   it("is made up for by a second one that works", async () => {
@@ -308,7 +306,7 @@ describe("which checkout", () => {
     h.supervisor(a, join(project, "ralph", "ralph.sh"), T0 + MINUTE);
     h.supervisor(b, join(plain, "ralph.sh"), T0 + MINUTE);
     expect(await readLoops([a, b], join(project, "start.sh"), h.world())).toEqual({ version: 1, loops: "found", checkouts: [] });
-    for (const home of [join(project, "ralph"), plain, join(h.root, "missing")]) expect(lineOf(await readHome(home, h.world()))).toBe("none");
+    for (const home of [join(project, "ralph"), plain, join(h.root, "missing")]) expect((await readHome(home, h.world())).checkouts).toEqual([]);
   });
 
   it("is the starter's when no loop is found or they cannot be read", async () => {
@@ -363,6 +361,23 @@ describe("which loops are old", () => {
       state: "current",
       loops: [{ worktree: before, harness: "old" }, { worktree: after, harness: "current" }, { worktree: sameSecond, harness: "current" }],
     });
+  });
+
+  it("takes the commit a supervisor says it runs over its start, which its own update came after", async () => {
+    const h = host();
+    const home = h.clone("ralph");
+    const [updated, stale, inherited] = [h.worktree("updated"), h.worktree("stale"), h.worktree("inherited")];
+    const first = h.git(home, T0, "rev-parse", "HEAD");
+    const second = h.merge(T0 + MINUTE, "code", "loop/a.ts");
+    // It pulled 20 minutes after it started, and execs itself under the same pid.
+    h.supervisor(updated, join(home, "ralph.sh"), T0 + 10 * MINUTE, (pid) => ({ RALPH_HARNESS_PID: pid, RALPH_HARNESS_COMMIT: second }));
+    h.git(home, T0 + 20 * MINUTE, "pull", "-q", "--ff-only");
+    h.supervisor(stale, join(home, "ralph.sh"), T0 + 30 * MINUTE, (pid) => ({ RALPH_HARNESS_PID: pid, RALPH_HARNESS_COMMIT: first }));
+    // Another loop's word, inherited: its own start decides.
+    h.supervisor(inherited, join(home, "ralph.sh"), T0 + 30 * MINUTE, () => ({ RALPH_HARNESS_PID: 1, RALPH_HARNESS_COMMIT: first }));
+    expect(only(await readLoops([updated, stale, inherited], join(home, "start.sh"), h.world())).loops).toEqual([
+      { worktree: updated, harness: "current" }, { worktree: stale, harness: "old" }, { worktree: inherited, harness: "current" },
+    ]);
   });
 
   it("names no loop for an update that brought only journal entries", async () => {
@@ -479,8 +494,13 @@ describe("the command line", () => {
     const h = host();
     const home = h.clone("ralph");
     h.merge(T0 + MINUTE, "code", "loop/a.ts");
-    expect(cli(h, "--home", home, "--line")).toMatchObject({ status: 0, stderr: "", stdout: `behind\t1\tcommand\tgit -C ${home} pull --ff-only\n` });
-    expect(cli(h, "--home", h.root, "--line")).toMatchObject({ status: 0, stdout: "none\n" });
+    const asked = (of: string): HarnessReading => {
+      const run = cli(h, "--home", of, "--json");
+      expect(run).toMatchObject({ status: 0, stderr: "" });
+      return JSON.parse(run.stdout) as HarnessReading;
+    };
+    expect(only(asked(home))).toMatchObject({ state: "behind", missing: { count: 1 } });
+    expect(asked(h.root).checkouts).toEqual([]);
     // This host's own loops run in none of these worktrees.
     const run = cli(h, "--json", "--worktree", h.worktree("a"), "--worktree", h.worktree("b"), "--start", join(home, "start.sh"));
     expect(run.status).toBe(0);
@@ -489,7 +509,7 @@ describe("the command line", () => {
     expect(only(reading)).toMatchObject({ path: home, state: "behind", owed: false });
     renameSync(join(home, ".git", "HEAD"), join(home, ".git", "HEAD.off"));
     writeFileSync(join(home, ".git", "HEAD"), "ref: refs/heads/none\n");
-    expect(cli(h, "--home", home, "--line")).toMatchObject({ status: 0, stdout: "unknown\tthe checkout's HEAD could not be read\n" });
+    expect(only(asked(home))).toMatchObject({ state: "unknown", reason: "the checkout's HEAD could not be read" });
   });
 
   it("records an episode, and exits 0 only when it is written", () => {
@@ -507,7 +527,7 @@ describe("the command line", () => {
   it("refuses bad arguments with exit 2 and a line", () => {
     const h = host();
     for (const args of [
-      [], ["--json"], ["--line", "--start", "x"], ["--home", h.dev], ["--home", h.dev, "--json", "--line"], ["--home", "", "--json"],
+      [], ["--json"], ["--line", "--start", "x"], ["--home", h.dev], ["--home", h.dev, "--json", "--start", "x"], ["--home", "", "--json"],
       ["--json", "--start", "x", "--worktree", ""], ["--json", "--start", "x", "--nonsense"], ["told", "--checkout", h.dev], ["told", "--checkout", h.dev, "--commit", "abc"],
     ]) {
       const run = cli(h, ...args);
@@ -521,7 +541,7 @@ describe("the command line", () => {
     const home = h.clone("ralph");
     const pidFile = join(h.root, "pid");
     h.uploadPack(home, `echo $$ > ${pidFile}.new\nmv ${pidFile}.new ${pidFile}\nexec sleep 600\n`);
-    const child = spawn("bun", [CLI, "--home", home, "--line"], { env: h.env, cwd: h.root, stdio: "ignore" });
+    const child = spawn("bun", [CLI, "--home", home, "--json"], { env: h.env, cwd: h.root, stdio: "ignore" });
     const ended = new Promise((resolve) => child.on("exit", resolve));
     while (!existsSync(pidFile)) await new Promise((resolve) => setTimeout(resolve, 20));
     child.kill("SIGTERM");

@@ -98,7 +98,7 @@ import { ConfigOffNote } from "./agent-switch";
 import { AgentsMenu } from "./agents-menu";
 import { IssueLink, LabelText } from "./label";
 import { PluginDoctor } from "./doctor";
-import { AuditHistory, NotificationsOverview, NotificationsPanel } from "./feed";
+import { AuditHistory, NotificationsOverview, NotificationsPanel, RunHistory } from "./feed";
 import { LiveOutput } from "./output";
 import { ChatSheet, TalkButton, useTalk } from "./chat";
 import { talkOnCard } from "./chat-model";
@@ -1440,6 +1440,9 @@ function LoopDetailLoading({ name }: { name: string }) {
             <SkeletonCard title="History" rows={2} />
           </div>
         </DetailRow>
+        <DetailRow id="runs" title="Runs" meta="every start, with its harness version">
+          <SkeletonCard title="Runs" rows={3} />
+        </DetailRow>
         <DetailRow id="run" title="Run" meta={<DetailMetaLoading />}>
           <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
             {["Progress", "Tokens", "Identity", "Live presence", "Claims", "Journal"].map((title) => (
@@ -1777,6 +1780,10 @@ function LoopDetail({
                   </Section>
                   <AuditHistory loop={entry.loop} />
                 </div>
+              </DetailRow>
+
+              <DetailRow id="runs" title="Runs" meta={entry.harness === undefined ? "every start, with its harness version" : `now on ${entry.harness.version}`}>
+                <RunHistory loop={entry.loop} supervisor={entry.supervisor} />
               </DetailRow>
 
               <DetailRow

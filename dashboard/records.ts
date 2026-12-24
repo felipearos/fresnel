@@ -7,7 +7,7 @@
  * functions narrow it to the dashboard's view models. Neither view is a record
  * of its own: the feed is `.ralph/logs/notifications.jsonl` as the loop wrote
  * it, and the history is the command inbox's settled files, the Stop now audit
- * and the plugin doctor's record, merged by time.
+ * and the plugin doctor's record, merged by time, with the loop's runs beside it.
  *
  * Every record may be missing, truncated or not what it should be. A line that
  * is not an entry is skipped; a record that cannot be read is a `problem` on
@@ -22,10 +22,14 @@ import {
   type HistoryView,
   type InterruptCheckName,
   type InterruptSignal,
+  type LoopHarness,
+  type LoopRunsView,
+  type LoopRunView,
   type NotificationFeed,
   type NotificationView,
   type NotificationsView,
   type RecordProblem,
+  type StopKind,
 } from "./contracts";
 
 /** One record as the adapter found it. */
@@ -50,6 +54,7 @@ export interface RawHistory {
   commands: { state: "missing" } | { state: "unreadable"; why: string } | { state: "read"; files: RawCommandFile[] };
   signals: RawFile;
   repairs: RawFile;
+  runs: RawFile;
 }
 
 /** How many alerts a loop's feed shows, and how many the merged feed does. */
@@ -57,6 +62,8 @@ export const FEED_LIMIT = 100;
 export const RECENT_LIMIT = 50;
 /** How many history entries a loop shows. */
 export const HISTORY_LIMIT = 100;
+/** How many runs a loop shows. */
+export const RUNS_LIMIT = 50;
 
 type Row = Record<string, unknown>;
 
@@ -369,6 +376,45 @@ function repairEntries(raw: string): HistoryEntryView[] {
   });
 }
 
+/** The run's harness; nothing for a value that is not one, which must not fail the loop's record. */
+export function harnessOf(value: unknown): { harness?: LoopHarness } {
+  if (!isRow(value)) return {};
+  const { version, commit, update } = value;
+  if (typeof version !== "string" || version === "" || typeof commit !== "string") return {};
+  return { harness: { version, commit, ...(typeof update === "string" && update !== "" ? { update } : {}) } };
+}
+
+/** What a run's ending can be; the loop state's own stop kinds. */
+const isStopKind = (value: unknown): value is StopKind =>
+  value === "completed" || value === "blocked" || value === "failed" || value === "interrupted";
+
+/**
+ * The loop's runs from its run log, newest first: each start line with the
+ * first ending written for it. An ending whose start is gone is not a run.
+ */
+export function runsView(raw: RawFile): LoopRunsView {
+  if (raw.state !== "read") return { runs: [], problem: problemOf(raw, "run log") };
+  const runs = new Map<string, LoopRunView>();
+  for (const row of rowsOf(raw.text)) {
+    const run = text(row.run);
+    const at = text(row.at);
+    if (row.v !== 1 || run === null || at === null) continue;
+    if (row.event === "start") {
+      runs.set(run, { run, harness: harnessOf(row.harness).harness ?? null, startedAt: at, endedAt: null, outcome: "open", why: null, iterations: null });
+      continue;
+    }
+    const started = runs.get(run);
+    if (row.event !== "end" || started === undefined || started.endedAt !== null || !isStopKind(row.kind)) continue;
+    started.endedAt = at;
+    started.outcome = row.kind;
+    started.why = text(row.why);
+    started.iterations = typeof row.iterations === "number" ? row.iterations : null;
+  }
+  const newest = [...runs.values()].reverse();
+  for (const older of newest.slice(1)) if (older.outcome === "open") older.outcome = "died";
+  return { runs: newest.slice(0, RUNS_LIMIT), problem: null };
+}
+
 /** A loop's audit history: every command, Stop now and repair, newest first. */
 export function historyView(loop: string, raw: RawHistory, generatedAt: string): HistoryView {
   const problems: HistoryView["problems"] = [];
@@ -384,5 +430,5 @@ export function historyView(loop: string, raw: RawHistory, generatedAt: string):
   if (raw.repairs.state === "read") entries.push(...repairEntries(raw.repairs.text));
   else problems.push({ source: "repair", problem: problemOf(raw.repairs, "repair history") });
 
-  return { loop, generatedAt, entries: entries.sort(newestFirst).slice(0, HISTORY_LIMIT), problems };
+  return { loop, generatedAt, entries: entries.sort(newestFirst).slice(0, HISTORY_LIMIT), runs: runsView(raw.runs), problems };
 }

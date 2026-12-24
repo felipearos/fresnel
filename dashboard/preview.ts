@@ -1704,13 +1704,21 @@ function buildCannedRecords(worktree: string): RecordsAdapter {
       state: "read" as const,
       text: lines({ version: 1, at: ago(1800), plugin: "board", run, kind: "repair", via: "operator", check: "consumer", action: "rebind", result: "repaired", why: "bound terminal term_7f3 to run_42" }),
     },
+    runs: {
+      state: "read" as const,
+      text: lines(
+        { v: 1, event: "start", run: "run_41", loop, pid: 4100, at: ago(90000), harness: { version: "v398-1234567", commit: "1234567", update: "current" } },
+        { v: 1, event: "end", run: "run_41", at: ago(9000), kind: "failed", why: "iteration 9 and its recovery ended without a sigil", iterations: 9 },
+        { v: 1, event: "start", run, loop, pid: 4242, at: ago(8800), harness: { version: "v412-abc1234", commit: "abc1234", update: "updated: from v398-1234567" } },
+      ),
+    },
   };
   return {
     readFeed: () => ({
       feed: feed === "" ? { state: "missing" } : { state: "read", text: feed },
       readMark: readMarks.has(loop) ? { state: "read", text: JSON.stringify({ version: 1, readThrough: readMarks.get(loop) }) } : { state: "missing" },
     }),
-    readHistory: () => (loop === "remo" ? { commands: { state: "missing" }, signals: { state: "missing" }, repairs: { state: "missing" } } : history),
+    readHistory: () => (loop === "remo" ? { commands: { state: "missing" }, signals: { state: "missing" }, repairs: { state: "missing" }, runs: { state: "missing" } } : history),
     markRead: (through) => {
       readMarks.set(loop, through);
       return { readThrough: through, why: null };

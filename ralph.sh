@@ -15,6 +15,72 @@ RALPH_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
 # shellcheck source=project.sh
 . "${RALPH_HOME}/loop/project.sh"
 
+# --- Self-update ------------------------------------------------------------
+# Every start brings the harness up to date before it reads anything of it, so
+# a restart is all it takes for a merged fix to reach a loop, and it says which
+# version the run is on. `loop/harness-update.ts` decides what may move.
+#
+# Then this script execs itself, always: bash holds the ralph.sh it was started
+# with, and another loop's update may have replaced the file while this one
+# waited for the lock. The exec keeps the pid that start.sh recorded and the
+# scope is named for. RALPH_HARNESS_PID marks the second pass, by pid rather
+# than by a plain flag so that a supervisor started from inside another loop's
+# session, which inherits its environment, updates and names itself anew.
+#
+# Nothing here stops a loop from starting. The updater bounds its own fetch and
+# install; the outer `timeout` is for one that hangs, and one that fails, or
+# waits too long for another loop's update, leaves the code as it is.
+if [ "${RALPH_HARNESS_PID:-}" != "$$" ]; then
+  unset RALPH_HARNESS_VERSION RALPH_HARNESS_COMMIT RALPH_HARNESS_UPDATE RALPH_HARNESS_UPDATE_DETAIL
+  if HARNESS_GIT_DIR="$(git -C "$RALPH_HOME" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+    # `timeout 0` would wait for ever.
+    HARNESS_UPDATE_SECONDS="${RALPH_HARNESS_UPDATE_TIMEOUT:-240}"
+    [ "$HARNESS_UPDATE_SECONDS" -gt 0 ] 2>/dev/null || HARNESS_UPDATE_SECONDS=240
+    # One update of a checkout at a time: at boot every loop starts at once.
+    HARNESS_LOCK=()
+    if command -v flock >/dev/null 2>&1 && [ -d "$HARNESS_GIT_DIR" ]; then
+      HARNESS_LOCK=(flock -o -w 60 "${HARNESS_GIT_DIR}/ralph-harness-update.lock")
+    fi
+    IFS=$'\t' read -r HARNESS_STATE HARNESS_VERSION HARNESS_COMMIT HARNESS_DETAIL < <(
+      timeout -k 5 "$HARNESS_UPDATE_SECONDS" ${HARNESS_LOCK[@]+"${HARNESS_LOCK[@]}"} \
+        bun "${RALPH_HOME}/loop/harness-update.ts" --home "$RALPH_HOME" 2>/dev/null
+    ) || true
+    case "$HARNESS_STATE" in
+      current | updated | held | unknown | off)
+        [ "$HARNESS_VERSION" = - ] || export RALPH_HARNESS_VERSION="$HARNESS_VERSION"
+        [ "$HARNESS_COMMIT" = - ] || export RALPH_HARNESS_COMMIT="$HARNESS_COMMIT"
+        [ "$HARNESS_DETAIL" = - ] || export RALPH_HARNESS_UPDATE_DETAIL="$HARNESS_DETAIL"
+        export RALPH_HARNESS_UPDATE="$HARNESS_STATE"
+        ;;
+      none) ;;
+      *) export RALPH_HARNESS_UPDATE=unknown RALPH_HARNESS_UPDATE_DETAIL="the update did not answer" ;;
+    esac
+  fi
+  export RALPH_HARNESS_PID="$$"
+  # A script that cannot be parsed would end the loop; the one already read runs.
+  if bash -n "${RALPH_HOME}/ralph.sh" 2>/dev/null; then
+    shopt -s execfail
+    exec bash "${RALPH_HOME}/ralph.sh" "$@"
+  fi
+fi
+
+# Said at once, so that a start refused further down still names its version, and
+# again in the run's own log. An update that did not take is a warning and never
+# a refusal: every loop on the machine runs this one checkout.
+HARNESS_LINE=""
+if [ -n "${RALPH_HARNESS_UPDATE:-}" ]; then
+  HARNESS_LINE="harness ${RALPH_HARNESS_VERSION:-of an unknown version} at ${RALPH_HOME}"
+  case "$RALPH_HARNESS_UPDATE" in
+    current) HARNESS_LINE="${HARNESS_LINE}, the newest" ;;
+    updated) HARNESS_LINE="${HARNESS_LINE}, updated" ;;
+    held) HARNESS_LINE="warning: ${HARNESS_LINE} is missing merged changes and was not updated" ;;
+    off) HARNESS_LINE="${HARNESS_LINE}, not updated" ;;
+    *) HARNESS_LINE="warning: ${HARNESS_LINE} could not be checked for merged changes" ;;
+  esac
+  HARNESS_LINE="${HARNESS_LINE}${RALPH_HARNESS_UPDATE_DETAIL:+: ${RALPH_HARNESS_UPDATE_DETAIL}}"
+  echo "ralph.sh: ${HARNESS_LINE}" >&2
+fi
+
 MAX="${1:-15}"
 case "$MAX" in
   ''|*[!0-9]*)
@@ -215,37 +281,6 @@ RALPH_BASE_REF="origin/${RALPH_BASE_BRANCH}"
 # does. Off by default: the loop needs no plugin to run, be controlled, or
 # report its state. See `plugins/plugins.ts`.
 LOOP_PLUGINS="${RALPH_PLUGINS-${RALPH_PROJECT_PLUGINS:-}}"
-
-# --- Harness freshness ------------------------------------------------------
-# The harness is a shared checkout that updates only when somebody pulls it.
-# Unlike the project worktree below, a stale harness is WARNED about rather
-# than refused: every loop on the machine runs this one checkout, and refusing
-# here would stop all of them over a pull nobody has made yet.
-# `loop/harness-version.ts` counts what is missing, as it does for the dashboard,
-# so the two never disagree; journal and learnings commits are not a change. It
-# bounds itself; the outer `timeout` is for a CLI that hangs, and nothing it
-# answers, or fails to, stops the loop from starting.
-if git -C "$RALPH_HOME" rev-parse --git-dir >/dev/null 2>&1; then
-  # `timeout 0` would wait for ever.
-  HARNESS_CHECK_SECONDS="${RALPH_HARNESS_CHECK_TIMEOUT:-100}"
-  [ "$HARNESS_CHECK_SECONDS" -gt 0 ] 2>/dev/null || HARNESS_CHECK_SECONDS=100
-  IFS=$'\t' read -r HARNESS_STATE HARNESS_DETAIL HARNESS_HOW HARNESS_UPDATE < <(
-    timeout -k 5 "$HARNESS_CHECK_SECONDS" bun "$RALPH_HOME/loop/harness-version.ts" --home "$RALPH_HOME" --line 2>/dev/null
-  ) || true
-  case "$HARNESS_STATE" in
-    current | none) ;;
-    behind)
-      echo "${LOOP_DISPLAY}: warning: the harness at ${RALPH_HOME} is missing changes merged to its origin/main: ${HARNESS_DETAIL}." >&2
-      if [ "$HARNESS_HOW" = command ]; then
-        echo "       Update when no loop is mid-iteration: ${HARNESS_UPDATE}" >&2
-      else
-        echo "       A pull cannot update it: ${HARNESS_UPDATE}." >&2
-      fi
-      ;;
-    unknown) echo "${LOOP_DISPLAY}: warning: could not check whether the harness at ${RALPH_HOME} is missing merged changes: ${HARNESS_DETAIL}." >&2 ;;
-    *) echo "${LOOP_DISPLAY}: warning: could not check whether the harness at ${RALPH_HOME} is missing merged changes: the check did not answer." >&2 ;;
-  esac
-fi
 
 # --- Worktree freshness -----------------------------------------------------
 # A loop's worktree does not update itself, and a stale one does not fail as
@@ -2509,6 +2544,7 @@ wait_or_stop() {
 }
 
 say "${LOOP_DISPLAY} run ${RALPH_RUN_ID} — usage ledger: .ralph/logs/usage-ledger.tsv"
+[ -z "$HARNESS_LINE" ] || say "${LOOP_DISPLAY}: ${HARNESS_LINE}"
 # First write of the run: it replaces the previous run's record, so a panel
 # reading a restarted worktree describes this supervisor rather than the last
 # one's ending.

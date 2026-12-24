@@ -35,6 +35,7 @@ import { readTicketTrails } from "./ticket-trails";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
 import { createProcessExecutor, type Executor } from "./executor";
 import { createIssueListCache } from "./issue-list-cache";
+import { harnessOf } from "./records";
 import { blobBase, foldLearnings, HARNESS_FILE, type LearningsFileRead } from "./learnings";
 import {
   ACTOR_STAGES,
@@ -507,6 +508,7 @@ function loopState(contract: string, path: string, value: unknown): LoopStateVie
     ...(typeof raw.lastIterationEndAt === "string" && !Number.isNaN(Date.parse(raw.lastIterationEndAt))
       ? { lastIterationEndAt: raw.lastIterationEndAt }
       : {}),
+    ...harnessOf(raw.harness),
   };
 }
 

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { FEED_LIMIT, historyView, mergeFeeds, notificationFeed, raisedAt, raisedRows, type RawFile, type RawHistory } from "./records";
+import { FEED_LIMIT, historyView, mergeFeeds, notificationFeed, raisedAt, raisedRows, runsView, type RawFile, type RawHistory } from "./records";
 
 const read = (text: string): RawFile => ({ state: "read", text });
 const lines = (...rows: unknown[]): RawFile => read(`${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
@@ -238,7 +238,40 @@ const history = (overrides: Partial<RawHistory> = {}): RawHistory => ({
   commands: { state: "missing" },
   signals: missing,
   repairs: missing,
+  runs: missing,
   ...overrides,
+});
+
+describe("the loop's runs", () => {
+  const harness = { version: "v412-abc1234", commit: "abc", update: "updated: from v398-1234567" };
+  const start = (run: string, at: string, extra: Record<string, unknown> = {}) => ({ v: 1, event: "start", run, loop: "ralph", pid: 1, at, harness, ...extra });
+  const end = (run: string, at: string, extra: Record<string, unknown> = {}) => ({ v: 1, event: "end", run, at, kind: "failed", why: "no sigil", iterations: 4, ...extra });
+
+  it("puts each start with its first ending, newest first, and calls an older one with none dead", () => {
+    const text = lines(
+      start("r1", "2026-12-23T10:00:00.000Z", { harness: null }),
+      start("r2", "2026-12-23T11:00:00.000Z"),
+      end("r2", "2026-12-23T12:00:00.000Z"),
+      end("r2", "2026-12-23T12:30:00.000Z", { kind: "interrupted" }),
+      start("r3", "2026-12-23T13:00:00.000Z", { harness: { version: 7 } }),
+    );
+    const view = historyView("ralph", history({ runs: text }), "2026-12-23T14:00:00.000Z").runs;
+    expect(view).toEqual({
+      problem: null,
+      runs: [
+        { run: "r3", harness: null, startedAt: "2026-12-23T13:00:00.000Z", endedAt: null, outcome: "open", why: null, iterations: null },
+        { run: "r2", harness, startedAt: "2026-12-23T11:00:00.000Z", endedAt: "2026-12-23T12:00:00.000Z", outcome: "failed", why: "no sigil", iterations: 4 },
+        { run: "r1", harness: null, startedAt: "2026-12-23T10:00:00.000Z", endedAt: null, outcome: "died", why: null, iterations: null },
+      ],
+    });
+  });
+
+  it("skips what is not a run, and says why there are none", () => {
+    const text = `{half\n${[end("gone", "2026-12-23T12:00:00.000Z"), start("r1", "2026-12-23T10:00:00.000Z", { v: 2 })].map((row) => JSON.stringify(row)).join("\n")}`;
+    expect(runsView(read(text))).toEqual({ runs: [], problem: null });
+    expect(runsView(missing).problem?.kind).toBe("missing");
+    expect(runsView({ state: "unreadable", why: "EACCES" }).problem).toEqual({ kind: "unreadable", detail: "the run log could not be read: EACCES" });
+  });
 });
 
 describe("counting one kind of alert (the reconciler's bound)", () => {

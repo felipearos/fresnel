@@ -1846,7 +1846,10 @@ them, and refuses the writes.
   forward, and it records nothing but what the operator has seen. No
   confirmation. Client errors are the control route's kinds.
 - `GET /api/loops/:name/history` — the loop's audit history, `{ loop,
-  generatedAt, entries, problems }`, newest first, at most 100. Entries are
+  generatedAt, entries, runs, problems }`, newest first, at most 100. `runs` is
+  `{ runs, problem }`: the loop's last 50 runs from `.ralph/logs/runs.jsonl`
+  (`loop/run-log.ts`), each with the harness version it started on, when it
+  started and ended, how, why and after how many iterations. Entries are
   `command`s (the inbox's pending files and its settled ones beside their
   outcome files: `applied`, `refused`, `replayed`, `needs-reconfirmation`,
   `not-for-this-loop`, or `pending`), `signal`s (each Stop now from
@@ -2346,7 +2349,9 @@ and the **Issues** table. Everything else sits under **Details**, one row per
 topic, each closed until opened (the choice is remembered per browser):
 **Activity** (agents and the step feed), **Raw log** (the live iteration log,
 whose stream opens only while the row is open), **Notifications**, **Control
-history** (control record and audit history), **Run** (progress, tokens,
+history** (control record and audit history), **Runs** (every start of the loop
+with its harness version and how it ended; the version it is on now is also a
+badge beside the loop's name), **Run** (progress, tokens,
 identity, live presence, claims, journal, worktree actions, raw record) and
 **Cost**. The page falls back to the run's `timeline` when observe's presence
 cannot be attributed to the loop.
@@ -3890,8 +3895,9 @@ proves the restart dedupe and the plugin delivery with the real
 
 #### The harness notice: when the loops run a harness that is out of date
 
-Fixes merged to this repository reach the loops only when somebody updates the
-checkout they run from (#941). The server runs `loop/harness-version.ts --json`
+Fixes merged to this repository reach a loop when it next starts, which updates
+the checkout it runs from (`docs/operations.md`, "The harness updates itself");
+until then, or when that update is held, the notice says so (#941). The server runs `loop/harness-version.ts --json`
 with every registered project's loop worktrees (`harness-version-adapter.ts`)
 and keeps the last answer (`harness-version.ts`). A page read or a reconcile
 pass takes that answer at once, and starts the next reading when the last one
@@ -3899,8 +3905,8 @@ began ten minutes ago or more. So a slow network delays neither, and the notice
 can stay up to ten minutes after an update or a restart.
 
 The strip under the top bar (`ui/harness-notice.tsx`) shows when a checkout is
-missing merged changes, when a running loop started before its checkout's last
-update, or when the check could not be made. It opens to the changes, the update
+missing merged changes, when a running loop runs older code than its checkout
+holds, or when the check could not be made. It opens to the changes, the update
 command and the loops that need a restart. The page never updates anything.
 
 After each reconcile pass `watchHarness` raises one `harness-behind` alert for the

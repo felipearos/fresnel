@@ -25,17 +25,60 @@ cd ~/ralph && bun install
 
 Every command below is run from **inside a project worktree** and names the
 harness by path; with the harness cloned elsewhere, put its root in place of
-`~/ralph`. Update the harness with `git -C ~/ralph pull --ff-only` when no
-loop is mid-iteration, then restart the running loops: a supervisor keeps the
-`ralph.sh` it was started with. A supervisor warns (but still starts) when the
-harness is missing changes merged to its `origin/main`, and refuses when the
-project worktree is behind its base branch.
+`~/ralph`. A supervisor refuses to start when the project worktree is behind its
+base branch.
 
-`loop/harness-version.ts` makes that reading (#941), for the start-up warning and
-for the dashboard's notice alike:
+**The harness updates itself.** Every start of a loop, a restart from the
+dashboard and the reconciler's included, first runs `loop/harness-update.ts`,
+which fast-forwards the checkout to `origin/main`, and then runs the `ralph.sh`
+that brought in. So restarting a loop is all it takes for a merged fix to reach
+it. A running supervisor keeps the `ralph.sh` it was started with, but shares
+the checkout: the scripts it calls are the new ones from that moment, as after a
+pull by hand.
+
+- Only a branch that tracks `origin/main` and has no commits of its own is
+  moved. A detached checkout or another branch is left alone.
+- Uncommitted edits are never overwritten: when an update touches the same file,
+  it is held. `models/models.json` is the exception, since the dashboard edits
+  it in place: its local edits are merged with the incoming file, and the update
+  is held only when both changed the same place.
+- `bun install --frozen-lockfile` runs when `package.json` or `bun.lock` changed.
+  One that fails is tried again at the next start.
+- Loops that start together update one at a time (`flock` on
+  `ralph-harness-update.lock` in the checkout's git directory).
+- Whatever goes wrong, the loop starts on the code that is there, with a warning
+  that says why. `ralph.sh` waits at most `RALPH_HARNESS_UPDATE_TIMEOUT` seconds
+  (default 240; anything but a positive whole number is the default).
+- `RALPH_HARNESS_AUTO_UPDATE=off` in the environment of a start leaves the
+  checkout as it is, for one launch on a version you chose.
+
+**Every run has a version**, such as `v412-abc1234`: the 412th merged change and
+its commit. Commits that touch only `journal/` or `learnings/` do not count, so
+two loops with one version run the same code. `+local` at the end marks code
+with uncommitted edits (the lineup aside). The version is the first line of a
+start in `loop.stdout`, is repeated in the run's supervisor log, sits in
+`state.json` as `harness`, and is what `status.sh` and the dashboard show.
+
+`.ralph/logs/runs.jsonl` keeps one line for each run's start, with its version
+and what the update came to, and one for its end, with how, why and after how
+many iterations. A run with no end line was killed. To see which version a loop
+was on when it began to fail, use the loop page's **Runs**, or, in a project
+worktree:
 
 ```bash
-bun ~/ralph/loop/harness-version.ts --home ~/ralph --line    # what ralph.sh asks
+bun ~/ralph/loop/run-log.ts                          # every loop of the project, newest first
+bun ~/ralph/loop/run-log.ts --version v412 --failed  # what failed, stopped blocked or died on v412
+bun ~/ralph/loop/run-log.ts --loop ralph --limit 5 --json
+```
+
+What the run then did is in `.ralph/logs/supervisor-<run>.log`, named after the
+run id the list prints with `--json`.
+
+`loop/harness-version.ts` says what a checkout is missing (#941), for the
+dashboard's notice:
+
+```bash
+bun ~/ralph/loop/harness-version.ts --home ~/ralph --json
 bun ~/ralph/loop/harness-version.ts --json --start ~/ralph/start.sh --worktree <loop worktree>
 ```
 
@@ -43,9 +86,9 @@ It fetches `origin main` (`RALPH_FETCH_TIMEOUT` seconds, default 30, tried twice
 and counts the changes that touch anything outside `journal/` and `learnings/`.
 The answer is `current`, `behind` or `unknown`; a failed fetch is `unknown`. The
 second form reads the checkout each running loop was started from, and says
-which loops started before that checkout's last update. A reading takes at most
-90 seconds. `ralph.sh` stops waiting for it after `RALPH_HARNESS_CHECK_TIMEOUT`
-seconds (default 100; anything but a positive whole number is the default), says the check could not be made, and starts the loop.
+which loops run older code than that checkout now holds: by the commit the
+supervisor carries in its environment, else by its start time. A reading takes at
+most 90 seconds.
 
 When a checkout that running loops use has been missing a change for more than
 24 hours, the dashboard raises one `harness-behind` alert for the whole host,

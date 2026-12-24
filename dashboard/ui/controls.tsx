@@ -1681,6 +1681,13 @@ export function LoopHeader({
                 {entry.stage}
               </Badge>
             )}
+            {entry.harness !== undefined && (
+              <Tip content={`The harness version this run started on${entry.harness.update === undefined ? "" : ` (${entry.harness.update})`}`}>
+                <Badge variant="outline" data-harness-version className="font-mono text-muted-foreground">
+                  {entry.harness.version}
+                </Badge>
+              </Tip>
+            )}
           </div>
           <p data-thumb-links className="flex min-w-0 items-center gap-x-1.5 font-mono text-xs text-muted-foreground max-md:flex-wrap">
             {entry.issue === null && entry.branch === null ? (

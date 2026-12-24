@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import type { HistoryView, NotificationFeed, NotificationView } from "../contracts";
+import type { HistoryView, LoopRunView, NotificationFeed, NotificationView } from "../contracts";
 import {
   alertFacet,
   alertListView,
@@ -13,8 +13,33 @@ import {
   newestAt,
   NO_ALERT_FILTER,
   outcomeTone,
+  runOutcome,
   unreadMarks,
+  updateLineOf,
 } from "./feed-model";
+
+describe("a loop's runs", () => {
+  const run = (over: Partial<LoopRunView> = {}): LoopRunView => ({ run: "r", harness: null, startedAt: "T", endedAt: null, outcome: "open", why: null, iterations: null, ...over });
+  const updated = (update: string): LoopRunView => run({ harness: { version: "v2", commit: "c", update } });
+
+  it("take the loop's own liveness for the run with no ending", () => {
+    expect(runOutcome(run(), "alive")).toEqual({ word: "running", tone: "info" });
+    expect(runOutcome(run(), "dead")).toEqual({ word: "died", tone: "bad" });
+    expect(runOutcome(run(), "unknown").word).toBe("no ending yet");
+    // An older run is over, whatever the loop does now.
+    expect(runOutcome(run({ outcome: "died" }), "alive")).toEqual({ word: "died", tone: "bad" });
+    expect(runOutcome(run({ outcome: "failed" }), "alive")).toEqual({ word: "failed", tone: "bad" });
+  });
+
+  it("say what the update came to, but not that there was none to take", () => {
+    expect(updateLineOf(run())).toBeNull();
+    expect(updateLineOf(updated("current"))).toBeNull();
+    expect(updateLineOf(updated("updated: from v1"))).toEqual({ text: "Updated from v1", tone: "neutral" });
+    expect(updateLineOf(updated("held: its branch does not track origin/main"))).toEqual({ text: "Not updated: its branch does not track origin/main", tone: "warn" });
+    expect(updateLineOf(updated("unknown: no network"))).toEqual({ text: "Could not check for updates: no network", tone: "warn" });
+    expect(updateLineOf(updated("current: its packages could not be installed"))).toEqual({ text: "its packages could not be installed", tone: "warn" });
+  });
+});
 
 const alert = (id: string, at: string, read = false, deliveries: NotificationView["deliveries"] = []): NotificationView => ({
   id,

@@ -877,6 +877,26 @@ describe("the contract guard", () => {
     expect(record("review")).not.toHaveProperty("resumedAt");
   });
 
+  it("carries the harness a run started on, and leaves out one it cannot read, without failing the record", () => {
+    const record = (harness: unknown) =>
+      narrowSnapshot({
+        ...validSnapshot,
+        loops: [
+          {
+            worktree: "/checkout", worktreeStatus: "live", loopStatus: "running", branch: null, stateProblem: null, supervisor: "alive",
+            state: {
+              version: 1, run: "r", owner: { loop: "ralph", pid: null, host: "h" }, worktree: "/checkout", branch: null,
+              stage: "iteration", iteration: null, heartbeat: "T", lastEvent: null, stopReason: null, harness,
+            },
+          },
+        ],
+      }).loops[0]?.state;
+    const harness = { version: "v412-abc1234", commit: "abc", update: "current" };
+    expect(record(harness)?.harness).toEqual(harness);
+    expect(record({ ...harness, update: 4 })?.harness).toEqual({ version: "v412-abc1234", commit: "abc" });
+    for (const value of [undefined, null, "v412", {}, { version: 4, commit: "abc" }]) expect(record(value)).not.toHaveProperty("harness");
+  });
+
   it("carries a parseable lastIterationEndAt and leaves out one it cannot read, without failing the record", () => {
     const record = (lastIterationEndAt: unknown) =>
       narrowSnapshot({

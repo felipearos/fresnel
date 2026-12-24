@@ -2,12 +2,12 @@
 /**
  * Whether the harness the loops run is missing merged changes (#941).
  *
- * The harness is a shared checkout that updates only when somebody pulls it.
- * This CLI is the one reading of how far behind it is: the dashboard shells out
- * to it and `ralph.sh` asks it at start, so there is one count.
+ * The harness is a shared checkout that updates when a loop starts
+ * (`loop/harness-update.ts`) or somebody pulls it. This CLI is the one reading
+ * of how far behind it is, and the dashboard shells out to it.
  *
  *   harness-version.ts --json [--worktree <dir>]... --start <path of start.sh>
- *   harness-version.ts --home <dir> --json|--line
+ *   harness-version.ts --home <dir> --json
  *   harness-version.ts told --checkout <path> --commit <sha>
  *
  * Only the checkouts that running loops were started from are read; a loop
@@ -79,15 +79,15 @@ export const MAX_SUBJECTS = 20;
 const OWED_AFTER_MS = 24 * 60 * 60_000;
 const DEFAULT_FETCH_SECONDS = 30;
 
-const systemWorld = (): World => ({ env: process.env, proc: "/proc", now: Date.now, limitMs: LIMIT_MS });
+export const systemWorld = (): World => ({ env: process.env, proc: "/proc", now: Date.now, limitMs: LIMIT_MS });
 
 /**
  * What every iteration records and no loop runs. Anchored at the top, so that a
  * folder of the same name deeper down still counts.
  */
-const CODE_PATHS = ["--", ":(top)", ":(top,exclude)journal/", ":(top,exclude)learnings/"];
+export const CODE_PATHS = ["--", ":(top)", ":(top,exclude)journal/", ":(top,exclude)learnings/"];
 
-const realOrNull = (path: string): string | null => {
+export const realOrNull = (path: string): string | null => {
   try {
     return realpathSync(path);
   } catch {
@@ -100,11 +100,11 @@ const realOrNull = (path: string): string | null => {
  * ----------------------------------------------------------------------- */
 
 /** `code` is null when git could not be started or was stopped. */
-interface Answer {
+export interface Answer {
   code: number | null;
   out: string;
 }
-type Git = (args: string[], timeoutMs?: number) => Promise<Answer>;
+export type Git = (args: string[], timeoutMs?: number) => Promise<Answer>;
 
 /** How long a stopped git gets to remove its lock files, which would fail every later fetch. */
 const STOP_GRACE_MS = 1_000;
@@ -126,20 +126,21 @@ const FOREIGN_GIT_ENV = [
   "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
 ];
 
-function gitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function gitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const clean = { ...env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -oBatchMode=yes" };
   for (const name of FOREIGN_GIT_ENV) delete (clean as NodeJS.ProcessEnv)[name];
   return clean;
 }
 
-function gitIn(checkout: string, env: NodeJS.ProcessEnv, limit: AbortSignal): Git {
+/** `finishes`: a signal that ends the CLI leaves these gits running, for one that must not stop half way. */
+export function gitIn(checkout: string, env: NodeJS.ProcessEnv, limit: AbortSignal, { finishes = false } = {}): Git {
   return (args, timeoutMs) =>
     new Promise((done) => {
       if (limit.aborted) return done({ code: null, out: "" });
       // Its own process group, so that stopping a fetch stops its ssh too.
       const child = spawn("git", ["-C", checkout, ...args], { env, detached: true, stdio: ["ignore", "pipe", "ignore"] });
       const { pid } = child;
-      if (pid !== undefined) running.add(pid);
+      if (pid !== undefined && !finishes) running.add(pid);
       let out = "";
       let stopped = false;
       let grace: NodeJS.Timeout | undefined;
@@ -178,14 +179,16 @@ export function fetchSeconds(raw: string | undefined): number {
  * One checkout.
  * ----------------------------------------------------------------------- */
 
-/** A loop and when it started, in epoch ms; null when that could not be read. */
+/** A loop, and when it started, in epoch ms; null when that could not be read. */
 interface StartedLoop {
   worktree: string;
   startedAt: number | null;
+  /** The commit the supervisor says it runs, when it does; it wins over the start. */
+  commit: string | null;
 }
 
 /** Ends a reading as `unknown`; the message is shown to the operator. */
-class Unknown extends Error {}
+export class Unknown extends Error {}
 
 /** `owner/name` in lower case from an https, ssh or scp-like URL; null for anything else, a local path included. */
 export function repositoryOf(url: string): string | null {
@@ -194,6 +197,9 @@ export function repositoryOf(url: string): string | null {
   const name = path.replace(/\/$/, "").replace(/\.git$/i, "");
   return /^[\w.-]+\/[\w.-]+$/.test(name) ? name.toLowerCase() : null;
 }
+
+/** A full commit id, SHA-1 or SHA-256. */
+export const isCommit = (text: string): boolean => /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(text);
 
 const shellQuote = (text: string): string => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`);
 
@@ -217,8 +223,26 @@ async function readMissing(git: Git, head: string, main: string): Promise<Harnes
   };
 }
 
+/** Fetch `origin main`, bounded. Twice: a publish at the same moment can hold the ref lock. */
+export async function fetchMain(git: Git, world: World): Promise<void> {
+  // Capped at the limit: a longer timer than 2^31 ms would fire at once.
+  const timeoutMs = Math.min(fetchSeconds(world.env.RALPH_FETCH_TIMEOUT) * 1000, world.limitMs);
+  const fetch = async (): Promise<boolean> => (await git(["fetch", "--quiet", "origin", "main"], timeoutMs)).code === 0;
+  if (!((await fetch()) || (await fetch()))) throw new Unknown("origin/main could not be fetched, tried twice");
+}
+
+/** In groups of their own, the gits would outlive a caller's `timeout`. */
+export function stopGitsOnSignal(): void {
+  for (const [signal, code] of [["SIGTERM", 143], ["SIGINT", 130], ["SIGHUP", 129]] as const) {
+    process.on(signal, () => {
+      for (const pid of running) signalGroup(pid, "SIGTERM");
+      process.exit(code);
+    });
+  }
+}
+
 /** The pull that would update the checkout, or why one cannot. */
-async function readUpdate(git: Git, path: string, head: string, main: string): Promise<HarnessCheckout["update"]> {
+export async function readUpdate(git: Git, path: string, head: string, main: string): Promise<HarnessCheckout["update"]> {
   const failed = new Unknown("the checkout's branch could not be read");
   const branch = await git(["symbolic-ref", "--quiet", "HEAD"]);
   if (branch.code === 1) return { why: "it is not on a branch (detached HEAD), so there is nothing to pull into" };
@@ -229,7 +253,7 @@ async function readUpdate(git: Git, path: string, head: string, main: string): P
   const own = await git(["rev-list", "--count", `${main}..${head}`]);
   if (own.code !== 0) throw failed;
   if (own.out.trim() !== "0") return { why: "it has commits of its own that are not on origin/main" };
-  // It would break the one line `--line` prints.
+  // It would break the one line the command is shown on.
   if (/\p{Cc}/u.test(path)) return { why: "its path holds a control character, so no command can be given" };
   return { command: `git -C ${shellQuote(path)} pull --ff-only` };
 }
@@ -250,14 +274,14 @@ async function judgeLoops(git: Git, head: string, loops: readonly StartedLoop[])
     const { code } = await git(["diff", "--quiet", "--no-ext-diff", commit, head, ...CODE_PATHS]);
     return code === 0 ? "current" : code === 1 ? "old" : "unknown";
   };
-  return Promise.all(loops.map(async ({ worktree, startedAt }) => {
+  return Promise.all(loops.map(async ({ worktree, startedAt, commit }) => {
     // The second of slack `wasRunningAt` gives: `btime` is whole seconds, so a
     // start reads up to one second too early, and a loop started right after a
     // pull would be put before it.
-    const from = startedAt === null ? undefined : moves.find((move) => move.at <= startedAt + 1_000);
+    const from = commit ?? (startedAt === null ? undefined : moves.find((move) => move.at <= startedAt + 1_000)?.commit);
     if (from === undefined) return { worktree, harness: "unknown" as const };
-    if (!compared.has(from.commit)) compared.set(from.commit, compare(from.commit));
-    return { worktree, harness: await compared.get(from.commit)! };
+    if (!compared.has(from)) compared.set(from, compare(from));
+    return { worktree, harness: await compared.get(from)! };
   }));
 }
 
@@ -295,13 +319,7 @@ async function readCheckout(
     // Before the fetch, which may use up the whole limit.
     checkout.loops = await judgeLoops(git, await headNow(), loops);
 
-    // Capped at the limit: a longer timer than 2^31 ms would fire at once.
-    const timeoutMs = Math.min(fetchSeconds(world.env.RALPH_FETCH_TIMEOUT) * 1000, world.limitMs);
-    const fetch = async (): Promise<boolean> => (await git(["fetch", "--quiet", "origin", "main"], timeoutMs)).code === 0;
-    // Twice: a publish at the same moment can hold the ref lock.
-    const fetched = (await fetch()) || (await fetch());
-
-    if (!fetched) throw new Unknown("origin/main could not be fetched, tried twice");
+    await fetchMain(git, world);
     // Shas from here on, so that a pull meanwhile cannot mix two answers.
     const head = await headNow();
     const main = await commit("refs/remotes/origin/main", "origin/main");
@@ -350,13 +368,32 @@ export async function readHome(home: string, world: World = systemWorld()): Prom
  * carries the same command line and starts later. One whose start cannot be
  * read may be the oldest, so it leaves the start unknown.
  */
-function oldestOf(processes: readonly SupervisorProcess[], proc: string): { script: string; startedAt: number | null } | null {
+function oldestOf(processes: readonly SupervisorProcess[], proc: string): { pid: number; script: string; startedAt: number | null } | null {
   const started = processes
     .map(({ pid, script }) => ({ pid, script, startedAt: processStartedAtMs(pid, proc) }))
     // A subshell that has exited since the listing is not a process any more.
     .filter(({ pid, startedAt }) => startedAt !== null || existsSync(join(proc, String(pid))))
     .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0) || a.pid - b.pid);
   return started[0] ?? null;
+}
+
+/**
+ * The commit a supervisor says it runs, from the environment it was exec'd with.
+ * `ralph.sh` updates the checkout and then execs itself, which keeps the pid and
+ * its start time, so the start alone would put every loop that has just updated
+ * before its own update. The pid beside it tells the supervisor's own word from
+ * one inherited from another loop. Null for a supervisor that did
+ * not update itself, or whose environment cannot be read: its start time decides.
+ */
+function commitOf(pid: number, proc: string): string | null {
+  try {
+    const env = readFileSync(join(proc, String(pid), "environ"), "utf8").split("\0");
+    const value = (name: string): string | undefined => env.find((entry) => entry.startsWith(`${name}=`))?.slice(name.length + 1);
+    const commit = value("RALPH_HARNESS_COMMIT") ?? "";
+    return value("RALPH_HARNESS_PID") === String(pid) && isCommit(commit) ? commit : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The checkouts the loops in `worktrees` run from, or the one of `start` when none is found. */
@@ -378,7 +415,7 @@ export async function readLoops(worktrees: readonly string[], start: string, wor
     }
     found = true;
     const path = dirname(script);
-    checkouts.set(path, [...(checkouts.get(path) ?? []), { worktree, startedAt: oldest.startedAt }]);
+    checkouts.set(path, [...(checkouts.get(path) ?? []), { worktree, startedAt: oldest.startedAt, commit: commitOf(oldest.pid, world.proc) }]);
   }
   if (!found) {
     const script = realOrNull(start);
@@ -386,15 +423,6 @@ export async function readLoops(worktrees: readonly string[], start: string, wor
   }
   const loops = found ? "found" : lost || listed === null || listed.sawUnknown ? "unreadable" : "none";
   return { version: 1, loops, checkouts: await readCheckouts(checkouts, worktrees, world) };
-}
-
-/** One line for bash, its fields split by tabs. */
-export function lineOf({ checkouts: [checkout] }: HarnessReading): string {
-  if (checkout === undefined) return "none";
-  if (checkout.state === "unknown") return `unknown\t${checkout.reason}`;
-  if (checkout.missing === null || checkout.update === null) return "current";
-  const { update } = checkout;
-  return ["behind", checkout.missing.count, ..."command" in update ? ["command", update.command] : ["why", update.why]].join("\t");
 }
 
 /* --------------------------------------------------------------------------
@@ -437,11 +465,11 @@ export async function noteTold(checkout: string, commit: string, env: NodeJS.Pro
  * ----------------------------------------------------------------------- */
 
 const USAGE =
-  "usage: harness-version.ts --json [--worktree <dir>]... --start <start.sh> | --home <dir> --json|--line | told --checkout <path> --commit <sha>";
+  "usage: harness-version.ts --json [--worktree <dir>]... --start <start.sh> | --home <dir> --json | told --checkout <path> --commit <sha>";
 
 type Command =
   | { kind: "loops"; worktrees: string[]; start: string }
-  | { kind: "home"; home: string; line: boolean }
+  | { kind: "home"; home: string }
   | { kind: "told"; checkout: string; commit: string };
 
 /** Throws on anything that is not one of the three command lines. */
@@ -450,19 +478,19 @@ function parseCommand(argv: string[]): Command {
   const flag = { type: "boolean" } as const;
   if (argv[0] === "told") {
     const { checkout, commit } = parseArgs({ args: argv.slice(1), options: { checkout: string, commit: string } }).values;
-    if (!checkout || !commit || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commit)) throw new Error("told needs --checkout and a full --commit");
+    if (!checkout || !commit || !isCommit(commit)) throw new Error("told needs --checkout and a full --commit");
     return { kind: "told", checkout, commit };
   }
-  const { json, line, home, start, worktree } = parseArgs({
+  const { json, home, start, worktree } = parseArgs({
     args: argv,
-    options: { json: flag, line: flag, home: string, start: string, worktree: { type: "string", multiple: true } },
+    options: { json: flag, home: string, start: string, worktree: { type: "string", multiple: true } },
   }).values;
   if (home !== undefined) {
-    if (home === "" || start !== undefined || worktree !== undefined || json === line) throw new Error("--home takes a directory and one of --json and --line");
-    return { kind: "home", home, line: line === true };
+    if (home === "" || start !== undefined || worktree !== undefined || !json) throw new Error("--home takes a directory and --json");
+    return { kind: "home", home };
   }
   // An empty path would resolve to the current directory.
-  if (!json || line || !start || worktree?.includes("")) throw new Error("--json needs --start, and a directory for each --worktree");
+  if (!json || !start || worktree?.includes("")) throw new Error("--json needs --start, and a directory for each --worktree");
   return { kind: "loops", worktrees: worktree ?? [], start };
 }
 
@@ -483,15 +511,9 @@ async function main(argv: string[]): Promise<number> {
       return 1;
     }
   }
-  // In groups of their own, the gits would outlive a caller's `timeout`.
-  for (const [signal, code] of [["SIGTERM", 143], ["SIGINT", 130], ["SIGHUP", 129]] as const) {
-    process.on(signal, () => {
-      for (const pid of running) signalGroup(pid, "SIGTERM");
-      process.exit(code);
-    });
-  }
+  stopGitsOnSignal();
   const reading = command.kind === "home" ? await readHome(command.home) : await readLoops(command.worktrees, command.start);
-  console.log(command.kind === "home" && command.line ? lineOf(reading) : JSON.stringify(reading));
+  console.log(JSON.stringify(reading));
   return 0;
 }
 

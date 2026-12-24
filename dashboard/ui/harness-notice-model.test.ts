@@ -90,7 +90,7 @@ describe("what the harness notice opens to", () => {
           status: "It is missing 3 merged changes, the oldest from 2 days ago.",
           subjects: ["gates: a fix (#2)"],
           more: "and 2 more",
-          update: { lead: "To update it, run this, then restart its loops:", command: "git -C /h/ralph pull --ff-only" },
+          update: { lead: "Restarting one of its loops updates it. To update it by hand, run this, then restart its loops:", command: "git -C /h/ralph pull --ff-only" },
           old: { text: "1 loop started before the last update and needs a restart to pick it up:", loops: [{ project: "acme-app", loop: "ada" }] },
           unsure: { text: "Could not tell which version this loop runs:", loops: [{ project: "acme-app", loop: "cy" }] },
         },

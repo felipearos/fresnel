@@ -35,6 +35,7 @@ import {
   type LoopStatus,
   type ParkReason,
   type Phase,
+  type LoopHarness,
   type PullRowView,
   type PullStatusView,
   type ReviewerPullRow,
@@ -396,6 +397,7 @@ function runtimeOf(
       session: `sess-${spec.name}-${spec.iteration}`,
       ...(spec.phase === undefined ? {} : { phase: spec.phase }),
       ...(spec.resumedAt === undefined ? {} : { resumedAt: spec.resumedAt }),
+      harness: harnessOn(spec.name),
       ...(spec.iteration > 1 ? { lastIterationEndAt: minutesAgo((spec.claimedAgo ?? spec.heartbeatAgo ?? eventAgo) + 3) } : {}),
     },
     stateProblem: null,
@@ -521,6 +523,40 @@ function controlOf(spec: LoopSpec, minutesAgo: (minutes: number) => string, ahea
   return { kind: "record", record };
 }
 
+/** The harness a loop's run started on: `ada` is on an older one, as the harness notice says. */
+function harnessOn(loop: string): LoopHarness {
+  return loop === "ada"
+    ? { version: `v409-${commitOf(409).slice(0, 7)}`, commit: commitOf(409), update: "current" }
+    : { version: `v412-${commitOf(412).slice(0, 7)}`, commit: commitOf(412), update: `updated: from v409-${commitOf(409).slice(0, 7)}` };
+}
+
+/**
+ * A loop's run log: the run it is on or ended with, after one that completed,
+ * one that failed, one that was killed with nothing written, and one from
+ * before runs recorded a version.
+ */
+function runsOf(spec: LoopSpec, minutesAgo: (minutes: number) => string): RawHistory["runs"] {
+  const start = (generation: number, ago: number, harness: LoopHarness | null) =>
+    ({ v: 1, event: "start", run: runOf(spec.name, generation), loop: spec.name, pid: 4242, at: minutesAgo(ago), harness });
+  const end = (generation: number, ago: number, kind: string, why: string, iterations: number) =>
+    ({ v: 1, event: "end", run: runOf(spec.name, generation), at: minutesAgo(ago), kind, why, iterations });
+  const older = { version: `v398-${commitOf(398).slice(0, 7)}`, commit: commitOf(398) };
+  // `runtimeOf` names the run in progress as generation 1, so the older ones count up from it.
+  const began = Math.max(spec.stop?.ago ?? 0, spec.lastEvent[1], spec.claimedAgo ?? 0) + 200;
+  const lines: object[] = [
+    start(5, began + 5_000, null),
+    end(5, began + 4_000, "completed", "iteration cap (50) reached", 50),
+    start(4, began + 3_900, { ...older, update: "unknown: origin/main could not be fetched, tried twice" }),
+    end(4, began + 3_000, "failed", "iteration 6 and its recovery ended without a sigil; see .ralph/logs/iter-6.log", 6),
+    start(3, began + 2_900, { ...older, update: "held: its uncommitted changes to ralph.sh would be overwritten" }),
+    start(2, began + 1_500, { ...older, update: "off: RALPH_HARNESS_AUTO_UPDATE is off" }),
+    end(2, began + 5, "interrupted", "stopped by SIGTERM (a shutdown, a reboot or a kill)", 11),
+    start(1, began, harnessOn(spec.name)),
+    ...(spec.stop === undefined ? [] : [end(1, spec.stop.ago, spec.stop.kind, spec.stop.why, spec.iteration)]),
+  ];
+  return { state: "read", text: lines.map((line) => `${JSON.stringify(line)}\n`).join("") };
+}
+
 /** A loop's audit history: operator commands with every outcome, a Stop now with its checks, and a plugin repair. */
 function historyOf(spec: LoopSpec, minutesAgo: (minutes: number) => string): RawHistory {
   const run = runOf(spec.name);
@@ -535,7 +571,7 @@ function historyOf(spec: LoopSpec, minutesAgo: (minutes: number) => string): Raw
     ...signals.map((name) => JSON.stringify({ id, at: minutesAgo(agoMinutes), event: "signal", signal: name, run, reason: "it was rewriting a file the migration owns", via: null })),
     JSON.stringify({ id, at: minutesAgo(agoMinutes), event: "outcome", outcome, detail, checks }),
   ];
-  const none: RawHistory = { commands: { state: "read", files: [] }, signals: { state: "read", text: "" }, repairs: { state: "read", text: "" } };
+  const none: RawHistory = { commands: { state: "read", files: [] }, signals: { state: "read", text: "" }, repairs: { state: "read", text: "" }, runs: runsOf(spec, minutesAgo) };
   switch (spec.name) {
     case "fay":
       return { ...none, commands: { state: "read", files: [file("op-fay-1", "arm-gate", "applied", "gate armed before finish", 140, "look at the PR before it opens"), file("op-fay-2", "pause", "applied", "paused after verify", 96, "hold until the design review on Thursday")] } };
@@ -588,7 +624,7 @@ function historyOf(spec: LoopSpec, minutesAgo: (minutes: number) => string): Raw
     case "moe":
       return { ...none, commands: { state: "read", files: [file("op-moe-1", "stop", "not-for-this-loop", "no supervisor answered for moe", 40, "stop it: the host looks hung")] } };
     case "senti":
-      return { commands: { state: "read", files: [file("op-senti-1", "pause", "refused", "the command has been given up after 5 attempts", 20, null)] }, signals: { state: "unreadable", why: "EACCES: permission denied, open '.ralph/logs/stop-now.jsonl'" }, repairs: { state: "missing" } };
+      return { commands: { state: "read", files: [file("op-senti-1", "pause", "refused", "the command has been given up after 5 attempts", 20, null)] }, signals: { state: "unreadable", why: "EACCES: permission denied, open '.ralph/logs/stop-now.jsonl'" }, repairs: { state: "missing" }, runs: { state: "missing" } };
     default:
       return none;
   }

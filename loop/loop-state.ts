@@ -75,6 +75,7 @@ import { currentLoop } from "../frontier/next-tasks";
 import { isPhase, PHASES, type Phase } from "./phase";
 import { readTimeline, type TimelineRead, type TimelineActivity } from "./timeline";
 import { projectRoot } from "./paths";
+import { harnessFromEnv, logChange, type RunHarness } from "./run-log";
 
 /**
  * A fully resolved path, or the best available answer for one that is gone.
@@ -316,6 +317,12 @@ export interface LoopState {
    * it; see `applyRecord`. Absent until the loop has finished one.
    */
   lastIterationEndAt?: string;
+  /**
+   * The harness this run's supervisor started on, for the whole run: a pull
+   * under a running loop does not change its `ralph.sh`. Absent from records
+   * older than it, and for a harness that is not a git checkout.
+   */
+  harness?: RunHarness;
 }
 
 /**
@@ -581,7 +588,16 @@ export function parseLoopState(raw: string): LoopState | null {
     ...(typeof fields.lastIterationEndAt === "string" && !Number.isNaN(Date.parse(fields.lastIterationEndAt))
       ? { lastIterationEndAt: fields.lastIterationEndAt }
       : {}),
+    ...harnessIn(fields.harness),
   };
+}
+
+/** The `harness` field as a record holds it; nothing for a value that is not one. */
+function harnessIn(value: unknown): Pick<LoopState, "harness"> {
+  if (typeof value !== "object" || value === null) return {};
+  const { version, commit, update } = value as Record<string, unknown>;
+  if (typeof version !== "string" || version === "" || typeof commit !== "string" || commit === "") return {};
+  return { harness: { version, commit, ...(typeof update === "string" ? { update } : {}) } };
 }
 
 export interface LoopObservation {
@@ -941,6 +957,11 @@ function worktreeRegistry(root: string): { self: string; entries: RegistryEntry[
   return { self, entries };
 }
 
+/** The path of every worktree of the project, for a reader of what each one keeps. */
+export function registeredWorktrees(root: string): string[] {
+  return worktreeRegistry(root).entries.filter((entry) => !entry.bare).map((entry) => entry.path);
+}
+
 /** Read one registered worktree using the same reconciliation as the full panel. */
 export function worktreeReport(
   root: string,
@@ -1183,7 +1204,8 @@ export function report(snap: Snapshot, clock: Clock): string[] {
     if (loop.state) {
       lines.push(
         `         run ${loop.state.run} — ${loop.state.lastEvent?.name ?? "no event"}` +
-          ` ${ago(loop.state.lastEvent?.at ?? loop.state.heartbeat, clock.nowMs)}`,
+          ` ${ago(loop.state.lastEvent?.at ?? loop.state.heartbeat, clock.nowMs)}` +
+          (loop.state.harness ? ` — harness ${loop.state.harness.version}` : ""),
       );
       if (
         loop.lastActivity &&
@@ -1241,6 +1263,7 @@ export interface RecordPatch {
   session?: string;
   phase?: Phase;
   resumedAt?: Phase;
+  harness?: RunHarness;
 }
 
 /**
@@ -1290,6 +1313,8 @@ export function applyRecord(
   const session = patch.session ?? prior?.session;
   const phase = patch.phase ?? (stage === "iteration" ? prior?.phase : undefined);
   const resumedAt = patch.resumedAt ?? (phase !== undefined && phase === prior?.resumedAt ? phase : undefined);
+  // The first record of a run names it, and it stands for the run.
+  const harness = prior?.harness ?? patch.harness;
   // `previous`, not `prior`: the one field that crosses a run boundary (above).
   const lastIterationEndAt = patch.event === "iteration-end" ? nowIso : previous?.lastIterationEndAt;
   return {
@@ -1316,6 +1341,7 @@ export function applyRecord(
     ...(phase !== undefined ? { phase } : {}),
     ...(resumedAt !== undefined ? { resumedAt } : {}),
     ...(lastIterationEndAt !== undefined ? { lastIterationEndAt } : {}),
+    ...(harness !== undefined ? { harness } : {}),
   };
 }
 
@@ -1425,6 +1451,7 @@ function runRecord(root: string, argv: string[]): void {
   const iterationRaw = flag(argv, "iteration");
   const maxRaw = flag(argv, "max");
   const branch = branchOf(root);
+  const harness = harnessFromEnv(process.env);
   const state = applyRecord(
     previous,
     {
@@ -1444,6 +1471,7 @@ function runRecord(root: string, argv: string[]): void {
           }
         : {}),
       ...(stopKind !== undefined ? { stop: { kind: stopKind, why: flag(argv, "why") ?? event } } : {}),
+      ...(harness !== null ? { harness } : {}),
       ...(process.env.RALPH_SESSION_ID?.trim() ? { session: process.env.RALPH_SESSION_ID.trim() } : {}),
     },
     {
@@ -1467,6 +1495,7 @@ function runRecord(root: string, argv: string[]): void {
     new Date().toISOString(),
   );
   writeState(statePath, state);
+  logChange(root, previous, state);
 }
 
 function runStatus(root: string, argv: string[]): void {
