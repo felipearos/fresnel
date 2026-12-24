@@ -45,7 +45,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { commonStatePath } from "../claims/claim-lease";
+import { projectStatePath } from "../claims/claim-lease";
 import { readHostSettings } from "../dashboard/host-settings";
 import { cliWakeStamp, parseDuration, parseWakeTime, wakeIn } from "../dashboard/ui/wake-time";
 
@@ -71,7 +71,7 @@ export interface SleepView {
 
 /** Where the marker for the project `root` belongs to lives. */
 export function sleepPathFor(root: string): string {
-  return commonStatePath(SLEEP_FILE_NAME, root);
+  return projectStatePath(SLEEP_FILE_NAME, root);
 }
 
 const text = (value: unknown): string | null =>

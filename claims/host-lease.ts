@@ -82,6 +82,7 @@ import { hasPendingCommand } from "../loop/control-inbox";
 import { controlSliceSeconds, outcomeLine } from "../loop/gate-runner";
 import { parseCheck, readCommitChecks, requiredFromBase, type Check } from "../ci/check-reading";
 import { projectRoot } from "../loop/paths";
+import { sharedStateDir } from "../projects/project-file";
 import { buildkiteFence, fenceConfigFrom, pauseMinutes, type Fence, type FenceHold } from "./buildkite-fence";
 
 export const HOST_LEASE_VERSION = 1 as const;
@@ -544,7 +545,7 @@ export function storePathFromGit(cwd = process.cwd()): string {
     cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
   });
   const common = out.status === 0 ? out.stdout.trim() : "";
-  return common ? join(common, "ralph-host-lease.json") : join(resolve(cwd), ".ralph-host-lease.json");
+  return common ? join(sharedStateDir(common), "ralph-host-lease.json") : join(resolve(cwd), ".ralph-host-lease.json");
 }
 
 export function readStore(path: string): HostLeaseStore {

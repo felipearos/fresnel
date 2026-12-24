@@ -289,7 +289,19 @@ credential and one lineup. What belongs to one app stays apart: the home
 repository's screenshot login is under the project's id, another's under its
 folder's name.
 
-`bun projects/projects.ts show`, run in a checkout, prints its project.
+`bun projects/projects.ts show`, run in a checkout, prints its project, and
+`state-dir` the directory its shared state is in.
+
+The repositories share what says who has a ticket: the claim leases and their
+lock, the sleep, the usage-stop and Claude account overrides, the host lease,
+the speed ledger, the triage locks, and the clerk's and sentinel's stores. All
+of it is in the home repository's git common directory, where a project of one
+repository already keeps it. So wherever this manual says "git's common directory" for
+one of those, a second repository's loops use home's. Parks, blockers, CI
+health, the closed-issue cache and the pr-medic's, reviewer's and verifier's
+stores are about one repository's pull requests, and stay in its own. A claim
+lease records the `repo` it was taken in; one without it is the home
+repository's.
 
 **When the project file cannot be read** (missing, malformed, from a newer
 harness, or not listing this checkout), nothing falls back to a project of one
@@ -5339,7 +5351,8 @@ project lets them all go on at their next poll, every
 the same thing.
 
 The sleep is one marker, `ralph-sleep.json` in git's common directory beside
-the claim leases, so every worktree of the repository shares it. Loops started
+the claim leases, so every worktree of the repository shares it, and every
+[repository of the project](#a-project-with-several-repositories). Loops started
 or restarted while it stands hold at their first checkpoint. It is read at
 each poll and never copied into a loop's own control record, so there is
 nothing per loop to clear after a wake. An operator's own `pause` of one loop

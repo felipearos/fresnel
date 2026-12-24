@@ -22,6 +22,7 @@ import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import type { SentinelMode } from "../loop/project-config";
+import { sharedStateDir } from "../projects/project-file";
 import type { Candidate, Evidence, ReporterKind } from "../reporter/types";
 
 export const SENTINEL_ISSUES_VERSION = 1 as const;
@@ -521,7 +522,7 @@ export function storePathFromGit(cwd = process.cwd()): string {
     cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
   });
   const common = out.status === 0 ? out.stdout.trim() : "";
-  return common ? join(common, STORE_RELATIVE_PATH) : join(resolve(cwd), ".ralph-sentinel-issues.json");
+  return common ? join(sharedStateDir(common), STORE_RELATIVE_PATH) : join(resolve(cwd), ".ralph-sentinel-issues.json");
 }
 
 export type Loaded = { kind: "ok"; store: SentinelStore } | { kind: "missing" } | { kind: "unreadable"; why: string };

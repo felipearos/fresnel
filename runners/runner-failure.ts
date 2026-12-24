@@ -87,6 +87,7 @@ import { fileURLToPath } from "node:url";
 import { currentLoop } from "../frontier/next-tasks";
 import type { ClaimLease, LeaseStore } from "../claims/claim-lease";
 import { projectRoot } from "../loop/paths";
+import { sharedStateDir } from "../projects/project-file";
 
 /** The harness checkout: the pattern file lives beside this module. */
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -218,7 +219,7 @@ export function runAllowed(command: string, args: string[], cwd = projectDir()):
  */
 export function leaseStorePath(cwd = projectDir()): string {
   const common = runAllowed("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd);
-  return common ? join(common, "ralph-claim-leases.json") : join(resolve(cwd), ".ralph-claim-leases.json");
+  return common ? join(sharedStateDir(common), "ralph-claim-leases.json") : join(resolve(cwd), ".ralph-claim-leases.json");
 }
 
 /**

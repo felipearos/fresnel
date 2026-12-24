@@ -19,7 +19,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { ADAPTER_ENV, COMMAND_SURFACE, defaultBunPath, isRecord, narrowSnapshot } from "./adapter";
+import { ADAPTER_ENV, COMMAND_SURFACE, defaultBunPath, isRecord, narrowSnapshot, sharedStateDir } from "./adapter";
 import type { Env, Liveness, LoopEvent, StopReason } from "./contracts";
 import { guarded, type ExecResult, type Executor, type Invocation } from "./control-adapter";
 
@@ -326,7 +326,7 @@ export function parseCheckout(results: CheckoutResults, worktree: string): Check
   const leasePath =
     common === ""
       ? join(worktree, LIFECYCLE_SURFACE.leaseStoreFallback)
-      : join(common, LIFECYCLE_SURFACE.leaseStore);
+      : join(sharedStateDir(common), LIFECYCLE_SURFACE.leaseStore);
   const claims = readLeases(leasePath, worktree);
   return {
     worktree,

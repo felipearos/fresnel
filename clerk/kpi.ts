@@ -31,6 +31,7 @@ import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
 import type { ClerkMode, KpiReportRules } from "../loop/project-config";
+import { sharedStateDir } from "../projects/project-file";
 import {
   DEFAULT_WONT_DO,
   TEXT_OVERRIDE_FIELDS,
@@ -538,7 +539,7 @@ export function clerkKpiStatePath(loop: string, cwd = process.cwd()): string {
     timeout: 10_000,
   });
   const common = out.status === 0 ? out.stdout.trim() : "";
-  return common ? join(common, clerkKpiRelativePath(loop)) : join(resolve(cwd), ".ralph-clerk", `${loop}.kpi.json`);
+  return common ? join(sharedStateDir(common), clerkKpiRelativePath(loop)) : join(resolve(cwd), ".ralph-clerk", `${loop}.kpi.json`);
 }
 
 /** An unreadable state is an empty one: at worst one report goes out again, which beats none going out ever. */

@@ -24,6 +24,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { emptyShadow, type Progress, type ShadowRecord } from "./apply";
 import type { CodeContextApp } from "../loop/project-config";
+import { sharedStateDir } from "../projects/project-file";
 import type { AttachableFile } from "./files";
 import type { App, Assignee, BatchReport, Difficulty, IssueType, Priority, StoryPoints } from "./plan";
 
@@ -387,7 +388,7 @@ export function clerkStorePath(loop: string, cwd = process.cwd()): string {
     stdio: ["ignore", "pipe", "ignore"],
   });
   const common = out.status === 0 ? out.stdout.trim() : "";
-  return common ? join(common, clerkStoreRelativePath(loop)) : join(resolve(cwd), ".ralph-clerk", `${loop}.json`);
+  return common ? join(sharedStateDir(common), clerkStoreRelativePath(loop)) : join(resolve(cwd), ".ralph-clerk", `${loop}.json`);
 }
 
 export interface StoreRead {
