@@ -5,6 +5,14 @@ split.
 
 ## Open: fix these
 
+### The Likes tabs can ask for the same next page twice (2026-12-24)
+<!-- learning: likers-end-reached-render-guard -->
+- **Seen:** PR #6039, Buildkite build 8025, 2026-12-24: `book-log-screen.test.tsx:807` "asks again only on Retry" got 2 reads instead of 1. The comments hooks guarded on render state, which lags the query. They were fixed in b1de9fd6c; the same guard remains for likers in `mobile/app/review/[id].tsx` and `mobile/app/book/[id]/log/[logId].tsx` (`handleEndReached`). The Likes case was found by reading the code, not by a red test.
+- **Workaround:** a red "asked twice" count in a Likes test of either screen is this race, not a flake. Hold the query notify scheduler to reproduce it.
+- **Fix:** https://github.com/felipearos/loggd/issues/6047
+- **Change:** in both screens, load more likers through `useNextPageOnEndReached` instead of the `hasMoreLikers && !isFetchingMoreLikers && !moreLikersFailed` check, as `mobile/hooks/useReviewComments.ts` does.
+- **Verify:** a held-scheduler test per screen, modelled on `useReviewComments.test.tsx`, where two end-reached events while the page loads, or just after it fails, make one read. It must be red on the old code.
+
 ### The build host runs out of memory and E2E times out on unrelated tests (2026-12-23)
 <!-- learning: host-swap-thrash-reds-e2e -->
 - **Seen:** PR #5998, builds 7947 and 7956 (2026-12-23): E2E red on different tests each time, `[host-load]` mean 101 and 98 on 16 CPUs. At 15:46 local, load average 274 with 29 of 40 GB swap used, I/O pressure 84-90% and CPU pressure 5%, so processes were waiting on swap, not CPU. Running at once: two Buildkite builds, and typecheck, lint and Swift builds from several loops. The largest swap holder was `usagebar serve` at 5.8 GB after four days up. #5764 made the E2E log report load; it does not reduce it.
