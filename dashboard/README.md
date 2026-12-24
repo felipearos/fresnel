@@ -4324,10 +4324,18 @@ The walk runs with the harness notice shown.
 
 ### Phone pieces
 
-The phone form of a table or a list (#993, for the pages of #988). The gallery
-at `/states` draws their forms (`ui/phone-gallery.tsx`), and the phone
-suite measures and drives them there.
+What every phone page of #988 is made of: a strip of counters and a fold (#992),
+and the phone form of a table or a list (#993). The gallery at
+`/states` draws their forms (`ui/phone-gallery.tsx`), and the phone suite
+measures and drives them there.
 
+- `SummaryStrip` (`ui/summary-strip.tsx`): the page's counters in one row, 44 px
+  high, that scrolls sideways. The page gives the order; zeros are left out (but
+  the chosen one, so it can be cleared), and an empty strip is not drawn. A
+  counter has an `href` (another page), an `onJump` (a place on this one) or is a
+  `filter`: one can be `chosen`, and a second tap clears it.
+- `Fold` (`ui/fold.tsx`): a section closed to one 48 px line with its title, count
+  and summary, which can carry a `warn` or `bad` tone while closed.
 - `RecordRow` (`ui/record-row.tsx`): a title of up to two lines, one line of
   facts, and optionally a status (an icon and its word), a value at the right, a
   face at the left, an indent and a thin bar. With `onOpen` the whole row is one
@@ -4337,6 +4345,23 @@ suite measures and drives them there.
   a "Show all N" button.
 - `DetailSheet` (`ui/detail-sheet.tsx`) with `useDetailSheet(id)`
   (`ui/use-detail-sheet.ts`): the bottom sheet a row opens.
+
+```tsx
+const issues = useFold();
+<SummaryStrip label="Issues" counters={[{ id: "open", count: open.length, label: "open", onJump: () => issues.reveal() }]} />
+<Fold fold={issues} memory={`${project}-loop-${name}-issues`} title="Issues" count={open.length} summary="2 waiting" needs={waiting}>…</Fold>
+```
+
+A fold starts closed unless `startsOpen` says otherwise. How it was left is
+remembered for the browser's session under `memory`, so each loop can have a key
+of its own; every project shares that storage, so the key names the project too.
+`needs` lists the ids of what waits for the operator: a new id
+opens the fold again, and `undefined` means the data has not been read yet.
+`reveal("id")` opens the fold and brings the element with that id under whatever
+sticks to the top of the screen; `goToPlace("id")` (`ui/scroll-to-place.ts`) does
+that for a place outside a fold. A new strip that sticks there joins `STICKY` in
+that file. What each decides is in
+`ui/summary-strip-model.ts` and `ui/fold-model.ts`.
 
 ```tsx
 const sheet = useDetailSheet("runs"); // one id per sheet of the page
