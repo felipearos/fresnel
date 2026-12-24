@@ -45,10 +45,11 @@ import { HOUR, MINUTE } from "./sim";
 const H = HOUR / MINUTE;
 const D = 24 * H;
 
+// The page draws a login's GitHub picture, so a bare first name would show a real person's: none of these is an account.
 const BOT: PullActorView = { login: "example-bot", bot: true };
-const REVIEW_APP: PullActorView = { login: "review-app[bot]", bot: true };
-const NOOR: PullActorView = { login: "noor", bot: false };
-const SAM: PullActorView = { login: "sam", bot: false };
+const REVIEW_APP: PullActorView = { login: "example-reviewer[bot]", bot: true };
+const NOOR: PullActorView = { login: "example-noor", bot: false };
+const SAM: PullActorView = { login: "example-sam", bot: false };
 
 /* --------------------------------------------------------------- patches */
 
@@ -918,7 +919,7 @@ function dropV1({ at, checks, comment, commit, committed, event, reviewer, said 
 
 - \`GET /v1/export\` answers 410 and names the page that explains v2.
 - \`GET /export.csv\`, the name the first client library used, is gone.
-- The v1 code and its fixture of ${V1_RECORDS.toLocaleString("en-US")} records are deleted. That fixture is almost all of this diff.
+- The v1 code and its fixture of ${V1_RECORDS} records are deleted. That fixture is almost all of this diff.
 
 ## Before it merges
 
@@ -1051,7 +1052,7 @@ const TICKETS: Readonly<Record<number, WrittenTicket>> = {
   4102: {
     pull: 7102,
     closedAgo: null,
-    author: "noor",
+    author: "example-noor",
     assignees: ["example-bot"],
     body: `## Parent
 
@@ -1081,23 +1082,23 @@ The table is \`web/table.tsx\`, and the drag itself already works: \`HeaderCell\
 
 Sharing the widths between two devices.`,
     comments: [
-      [2 * D, "sam", "Should this follow the person to another device?"],
-      [2 * D - 40, "noor", "Not now. The browser is enough, and I wrote that under *Out of scope*."],
+      [2 * D, "example-sam", "Should this follow the person to another device?"],
+      [2 * D - 40, "example-noor", "Not now. The browser is enough, and I wrote that under *Out of scope*."],
       [41, "example-bot", "<!-- ralph:claim loop=bo run=run-bo-01 -->"],
       [11, "example-bot", "PR #7102 is open for this ticket. It is waiting for CI."],
       [8, "example-bot", "CI is red on PR #7102: `web/table.test.ts > keeps the widths after a reload` failed. The pr-medic `medi` takes it."],
     ],
     labels: [
-      [2 * D + 30, "added", "enhancement", "noor"],
-      [2 * D + 30, "added", "repo:api", "noor"],
-      [2 * D - 45, "added", "ready-for-agent", "noor"],
+      [2 * D + 30, "added", "enhancement", "example-noor"],
+      [2 * D + 30, "added", "repo:api", "example-noor"],
+      [2 * D - 45, "added", "ready-for-agent", "example-noor"],
       [41, "added", "bo-wip", "example-bot"],
     ],
   },
   4094: {
     pull: 7094,
     closedAgo: null,
-    author: "sam",
+    author: "example-sam",
     assignees: [],
     body: `## Parent
 
@@ -1122,8 +1123,8 @@ Add one index, on \`(workspace_id, created_at)\`: the only list is a workspace's
 - [ ] \`recordAudit()\` writes a row in the same transaction as the change it records.
 - [ ] A test proves that a change that fails leaves no row behind.`,
     comments: [
-      [3 * D, "noor", "How long do we keep the rows?"],
-      [3 * D - 90, "sam", "For now, always. We can delete old ones later without changing the table."],
+      [3 * D, "example-noor", "How long do we keep the rows?"],
+      [3 * D - 90, "example-sam", "For now, always. We can delete old ones later without changing the table."],
       [421, "example-bot", "<!-- ralph:park loop=hal pr=7094 until=label-removed:needs-migration -->"],
       [
         420,
@@ -1132,9 +1133,9 @@ Add one index, on \`(workspace_id, created_at)\`: the only list is a workspace's
       ],
     ],
     labels: [
-      [3 * D + 20, "added", "enhancement", "sam"],
-      [3 * D + 20, "added", "repo:api", "sam"],
-      [3 * D - 95, "added", "ready-for-agent", "sam"],
+      [3 * D + 20, "added", "enhancement", "example-sam"],
+      [3 * D + 20, "added", "repo:api", "example-sam"],
+      [3 * D - 95, "added", "ready-for-agent", "example-sam"],
       [510, "added", "hal-wip", "example-bot"],
       [420, "added", "needs-migration", "example-bot"],
       [420, "added", "hal-blocked", "example-bot"],
@@ -1144,7 +1145,7 @@ Add one index, on \`(workspace_id, created_at)\`: the only list is a workspace's
   4099: {
     pull: 7099,
     closedAgo: 70,
-    author: "noor",
+    author: "example-noor",
     assignees: ["example-bot"],
     body: `## Parent
 
@@ -1167,16 +1168,16 @@ The page already holds every row, so this needs no new request. Put the text in 
 - [x] A screen reader says the new count, and does not move the focus.
 - [x] The line does not make the page jump while the rows load.`,
     comments: [
-      [D + 60, "sam", "Do we count archived rows?"],
-      [D + 20, "noor", "No, only the rows the table can show."],
+      [D + 60, "example-sam", "Do we count archived rows?"],
+      [D + 20, "example-noor", "No, only the rows the table can show."],
       [150, "example-bot", "<!-- ralph:claim loop=ada run=run-ada-01 -->"],
       [70, "example-bot", "PR #7099 is merged, so this ticket is done. The verifier follows it in production for the next two days."],
       [5, "example-bot", "First check, one hour after the deploy: the line is on every table, and there are no new errors. The next check is in five hours."],
     ],
     labels: [
-      [D + 90, "added", "enhancement", "noor"],
-      [D + 90, "added", "repo:api", "noor"],
-      [D + 15, "added", "ready-for-agent", "noor"],
+      [D + 90, "added", "enhancement", "example-noor"],
+      [D + 90, "added", "repo:api", "example-noor"],
+      [D + 15, "added", "ready-for-agent", "example-noor"],
       [150, "added", "ada-wip", "example-bot"],
       [70, "removed", "ada-wip", "example-bot"],
       [70, "removed", "ready-for-agent", "example-bot"],
