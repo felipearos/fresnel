@@ -74,3 +74,54 @@ of these, and say which in the comment:
 A change to a permission rail (`claude-executor-settings.json`, a role's
 `orchestrator-settings.json`) is ordinary work, provided the ticket
 says the coder runs `claude-executor-rails-probe.sh` after it.
+
+<!-- ralph:section PR_MEDIC -->
+CI is GitHub Actions, on GitHub-hosted runners (`.github/workflows/ci.yml`);
+the Buildkite pipeline is a fallback and is not a case. The required check
+`test` is the last job and only repeats the verdict of the others: the failure
+is in the log of `plan`, `typecheck and lint` or `suite <n>/4`. The merge queue
+is Mergify, and its commands (`@mergifyio queue`, `@mergifyio requeue`) are
+exactly what guardrail 1 forbids you to post.
+
+Pull requests here are often stacked: the base is another pull request's
+branch, not `main`. Read the base first and rebase only onto that branch, never
+onto `main` past it. When the failure or the conflict comes from a pull request
+lower in the stack, wait on that one instead of repairing it here.
+
+Two medics work this repository. A pull request with the other one's `-wip` is
+not yours.
+
+<!-- ralph:section PR_MEDIC_STALE -->
+- **A documentation or conformance test over the whole tree** (for example
+  `tools/docs-sync.test.ts`, `loop/gate-imports.test.ts`,
+  `dashboard/read-only.test.ts`): it can go red on a file the branch never
+  touched and the base has since fixed. If the diff touches neither the file it
+  names nor the rule, it is stale: rebase. Otherwise it is bin B.
+- **Anything the base was red on and has since fixed.** A rebase brings the fix
+  in. A test the base is red on right now is not stale.
+
+<!-- ralph:section PR_MEDIC_JOB_COMMANDS -->
+The failing job maps to one local command, and only this map:
+
+| Actions job | locally, on the failing file only |
+| ----------- | --------------------------------- |
+| `suite <n>/4` | `RALPH_TEST_MAX_WORKERS=3 bun x vitest run <file>` |
+| `typecheck and lint` | `bun run typecheck` or `bun run lint`, whichever its log shows failing |
+| `plan`, `test` | nothing: read the job they report on |
+
+<!-- ralph:section PR_MEDIC_HOST_FENCE -->
+CI does not run on this host, but the other loops and their test gates do. Read
+`uptime` and `nproc` before each batch: a one-minute load above the number of
+cores is a busy host, so defer the heavy commands and record the reading.
+
+<!-- ralph:section PR_MEDIC_GATES -->
+The gate, in this order:
+
+1. `bun x vitest run <paths>` for the suites that own what the fix touched
+2. `bun run typecheck`
+3. `bun run lint`
+4. `bun run test`, the whole suite; if the host is busy by the fence above,
+   leave it to CI and say so in the pull request
+
+A test that only fails on a busy host is fixed by the rules in `AGENTS.md`
+("Tests survive a loaded host"), never by raising `testTimeout`.

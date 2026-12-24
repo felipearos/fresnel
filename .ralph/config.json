@@ -45,6 +45,26 @@
     "rubi",
     "rene",
     "rico",
-    "runa"
-  ]
+    "runa",
+    {
+      "name": "medi",
+      "role": "pr-medic"
+    },
+    {
+      "name": "milo",
+      "role": "pr-medic"
+    }
+  ],
+  "prMedic": {
+    "branches": [
+      "felipearosr/*",
+      "projects/*",
+      "dashboard/*",
+      "ci/*",
+      "site/*",
+      "t3/*"
+    ],
+    "quietMinutes": 15,
+    "maxPushes": 3
+  }
 }
