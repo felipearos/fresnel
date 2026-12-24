@@ -190,6 +190,7 @@ function StripAndFold() {
             { id: "builds", count: 30, label: "builds", onJump: () => builds.reveal() },
             { id: "records", count: 7, label: "records", onJump: () => goToPlace("gallery-records") },
             { id: "claims", count: 4, label: "claims", href: `/p/${encodeURIComponent(project)}/ownership` },
+            { id: "retries", count: 6, value: "6/6", label: "Retries", tone: "warn", onJump: () => goToPlace("gallery-records") },
           ]}
         />
       </div>
