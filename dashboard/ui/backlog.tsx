@@ -9,7 +9,7 @@
  * showing an empty backlog.
  */
 import { createContext, Fragment, useContext, useEffect, useId, useMemo, useState } from "react";
-import { CircleAlert, GitMerge, GitPullRequest, GitPullRequestDraft, Loader2, UserRound } from "lucide-react";
+import { ChevronRight, CircleAlert, GitMerge, GitPullRequest, GitPullRequestDraft, Loader2, UserRound } from "lucide-react";
 
 import type {
   DashboardLoop,
@@ -53,18 +53,22 @@ import type { CommandError } from "./command-model";
 import { settleCommand } from "./form-draft-session";
 import { ForeignBlockers } from "./foreign-blockers";
 import { CutText, IssueLink, PullLink, RepoChip } from "./label";
-import { SkeletonRows, SkeletonStats } from "./loading";
+import { SkeletonRows, SkeletonStats, SkeletonStrip } from "./loading";
 import { issueHref, issueRef, trackerKind } from "./issue-link";
 import { isPlainClick } from "./in-app-link";
-import { PageProse } from "./page-frame";
+import { PageHelp, PageProse } from "./page-frame";
 import { PanelLink } from "./panel-link";
 import { awayRepo, pullHref, pullTab, repositories, ticketRepo } from "./repositories";
+import { scrollToPlace } from "./scroll-to-place";
+import { type Counter, SummaryStrip } from "./summary-strip";
 import { Tip } from "./tip";
 import { useTimeFormat } from "./use-reads";
 import { Talk } from "./chat";
 import { blockingLoop } from "./chat-model";
 import {
   type BacklogLoop,
+  type BacklogNote,
+  backlogNotes,
   EVERY_REPO,
   inRepository,
   NO_REPO,
@@ -348,7 +352,7 @@ function StaleNote({ frontier }: { frontier: FrontierRead }) {
   if (note === null) return null;
   return (
     <Tip content={frontier.problem ?? "no reason was reported"}>
-      <p className="flex items-center gap-1.5 text-xs text-status-warn">
+      <p className="flex items-center gap-1.5 text-xs text-status-warn max-md:hidden">
         <CircleAlert className="size-3.5" />
         {note}
       </p>
@@ -361,12 +365,46 @@ function RepositoryNotes({ frontier }: { frontier: FrontierRead }) {
   const tf = useTimeFormat();
   return repositoryNotes(frontier, (iso) => tf.time(iso)).map(({ repo, text, problem }) => (
     <Tip key={repo} content={problem}>
-      <p className="flex items-start gap-1.5 text-xs text-status-warn" data-repo-note={repo}>
+      <p className="flex items-start gap-1.5 text-xs text-status-warn max-md:hidden" data-repo-note={repo}>
         <CircleAlert className="mt-px size-3.5 shrink-0" />
         {text}
       </p>
     </Tip>
   ));
+}
+
+/**
+ * A phone's one line for all of the backlog's warnings: the heaviest in a few
+ * words and how many more there are. A tap shows every one whole, in its place.
+ */
+function NotesLine({ notes }: { notes: readonly [BacklogNote, ...BacklogNote[]] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button
+      type="button"
+      data-notes-line
+      aria-expanded={open}
+      onClick={() => setOpen(!open)}
+      className="flex min-h-8 w-full items-start gap-1.5 py-2 text-left text-xs text-status-warn md:hidden"
+    >
+      <CircleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
+      {open ? (
+        <span className="min-w-0 flex-1 space-y-1.5">
+          {notes.map((note) => (
+            <span key={note.id} className="block [overflow-wrap:anywhere]">
+              {note.text}
+            </span>
+          ))}
+        </span>
+      ) : (
+        <>
+          <span className="min-w-0 truncate">{notes[0].short}</span>
+          {notes.length > 1 && <span className="shrink-0">· +{notes.length - 1}</span>}
+        </>
+      )}
+      <ChevronRight aria-hidden className={cn("mt-px size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+    </button>
+  );
 }
 
 /**
@@ -465,6 +503,20 @@ function Count({
   );
 }
 
+/**
+ * A phone's counters, what waits for the operator first. `at` is where a tap
+ * goes: a panel above the lists, or a bucket of the By state view.
+ */
+const STRIP = [
+  { id: "for-you", label: "for you", at: "panel" },
+  { id: "other", label: "stuck", tone: "warn", at: "panel" },
+  { id: "migration", label: "need a migration", tone: "info", at: "panel" },
+  { id: "ready", label: "ready", tone: "good", at: "bucket" },
+  { id: "in-flight", label: "in flight", tone: "info", at: "bucket" },
+  { id: "blocked", label: "blocked", tone: "bad", at: "bucket" },
+  { id: "occupied", label: "occupied", tone: "neutral", at: "bucket" },
+] as const satisfies readonly (Pick<Counter, "id" | "label" | "tone"> & { at: "panel" | "bucket" })[];
+
 function Section({
   id,
   title,
@@ -483,13 +535,15 @@ function Section({
 }) {
   const { jump } = useContext(Clock);
   const [shown, setShown] = useState(open);
-  // A jump to this section opens it. A child's effects run before its
-  // parent's, so it is open by the time the panel scrolls to it.
+  // A jump to this section opens it: at once, since the panel measures and
+  // scrolls in the effect of this same render, and then for good, since the
+  // jump is over right after.
+  const jumpedTo = id !== undefined && jump === id;
   useEffect(() => {
-    if (id !== undefined && jump === id) setShown(true);
-  }, [id, jump]);
+    if (jumpedTo) setShown(true);
+  }, [jumpedTo]);
   return (
-    <Collapsible data-page-bleed id={id} open={shown} onOpenChange={setShown} className="group scroll-mt-4 rounded-xl border">
+    <Collapsible data-page-bleed id={id} open={shown || jumpedTo} onOpenChange={setShown} className="group scroll-mt-4 rounded-xl border">
       <CollapsibleTrigger className="flex w-full cursor-pointer items-baseline gap-3 px-4 py-3 text-left select-none">
         <span className="text-sm font-medium max-md:shrink-0">{title}</span>
         <span className="text-xs tabular-nums text-muted-foreground">{count}</span>
@@ -931,6 +985,41 @@ const STATE_WORD: Record<TreeState, string> = {
   blocked: "blocked",
   open: "open",
 };
+
+/** The key to the tree's marks: a line above the tree, and on a phone part of the page's help. */
+function MarkKey() {
+  return (
+    <>
+      <span className="inline-flex items-center gap-1.5">
+        <GitMerge className="size-3 text-status-done" aria-hidden />
+        merged
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        <UserRound className="size-3 text-foreground" strokeWidth={2.5} aria-hidden />
+        for you
+      </span>
+      {(Object.keys(STATE_MARK) as TreeState[]).map((state) => (
+        <span key={state} className="inline-flex items-center gap-1.5">
+          <span className={cn("font-mono", STATE_TEXT[state], state === "done" && "text-muted-foreground")}>
+            {STATE_MARK[state]}
+          </span>
+          {state === "done" ? "closed" : STATE_WORD[state]}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** `MarkKey` for the help button. A constant, since `PageHelp` needs the same node on every render. */
+const MARK_HELP = (
+  <span className="flex flex-wrap gap-x-4 gap-y-1">
+    <MarkKey />
+    <span className="inline-flex items-center gap-1.5">
+      <Loader2 className="size-3 text-status-info motion-safe:animate-spin" aria-hidden />
+      running
+    </span>
+  </span>
+);
 
 /**
  * An in-flight ticket's mark: a spinner while its loop runs, the still dot
@@ -1421,23 +1510,8 @@ function Tree({
           label="Search the backlog"
         />
       </div>
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <GitMerge className="size-3 text-status-done" aria-hidden />
-          merged
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <UserRound className="size-3 text-foreground" strokeWidth={2.5} aria-hidden />
-          for you
-        </span>
-        {(Object.keys(STATE_MARK) as TreeState[]).map((state) => (
-          <span key={state} className="inline-flex items-center gap-1.5">
-            <span className={cn("font-mono", STATE_TEXT[state], state === "done" && "text-muted-foreground")}>
-              {STATE_MARK[state]}
-            </span>
-            {state === "done" ? "closed" : STATE_WORD[state]}
-          </span>
-        ))}
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground max-md:hidden">
+        <MarkKey />
       </p>
       <div data-page-bleed id={id} className="rounded-xl border">
         {nothing && (
@@ -1529,10 +1603,10 @@ function ViewToggle({ mode, onChange }: { mode: "tree" | "buckets"; onChange: (m
 
 /* ------------------------------------------------------------------ panel */
 
-/** The backlog's heading and what it is, with the read's own controls beside it; none of it waits on a read. `bare`: nothing visible beside the prose, so on a phone the row takes no space. */
-function BacklogIntro({ bare = false, children }: { bare?: boolean; children?: React.ReactNode }) {
+/** The backlog's heading and what it is, with the read's own controls beside it; none of it waits on a read. On a phone nothing of it shows, so the row takes no space: the prose is behind the header's `?`, and the controls stand by the lists. */
+function BacklogIntro({ children }: { children?: React.ReactNode }) {
   return (
-    <div className={cn("flex flex-wrap items-end justify-between gap-2", bare && "max-md:contents")}>
+    <div className="flex flex-wrap items-end justify-between gap-2 max-md:contents">
       <div className="max-md:contents">
         <h2 className="text-sm font-medium max-md:sr-only">Backlog</h2>
         <PageProse
@@ -1547,15 +1621,22 @@ function BacklogIntro({ bare = false, children }: { bare?: boolean; children?: R
 
 /**
  * The backlog page before the frontier answers: the heading and the counts'
- * names draw at once, the counts and the tree's rows wait. Only the counts
- * the page always draws are named; the conditional ones (stuck, need a
- * migration) would promise rows that may not exist.
+ * names draw at once, the counts and the tree's rows wait. A wide screen names
+ * only the counts it always draws; the conditional ones (stuck, need a
+ * migration) would promise rows that may not exist. A phone's strip leaves out
+ * any count at zero, so there all of them are named, in the strip's order.
  */
 export function BacklogLoading() {
   return (
     <section className="space-y-3">
-      <BacklogIntro bare />
-      <SkeletonStats labels={["ready", "in flight", "occupied", "blocked", "for you"]} />
+      <BacklogIntro />
+      {/* Hidden from outside: each has a status role of its own, and only one may be announced. */}
+      <div className="md:hidden">
+        <SkeletonStrip labels={STRIP.map(({ label }) => label)} />
+      </div>
+      <div className="max-md:hidden">
+        <SkeletonStats labels={["ready", "in flight", "occupied", "blocked", "for you"]} />
+      </div>
       <div data-page-bleed className="rounded-xl border px-3 py-3 max-md:px-4">
         <SkeletonRows count={6} />
       </div>
@@ -1616,7 +1697,9 @@ export function Backlog({
   useEffect(() => {
     if (jump === null) return;
     const element = document.getElementById(anchor(jump));
-    element?.scrollIntoView({ behavior: "smooth", block: "start" });
+    // A phone's header sticks to the top and would cover the section's own.
+    if (element !== null && window.matchMedia("(max-width: 767px)").matches) scrollToPlace(element);
+    else element?.scrollIntoView({ behavior: "smooth", block: "start" });
     setJump(null);
   });
   const [mode, setMode] = useState<"tree" | "buckets">(() => {
@@ -1639,6 +1722,21 @@ export function Backlog({
     setJump(target);
   };
   const toPanel = (target: string) => () => setJump(target);
+  const counts: Record<(typeof STRIP)[number]["id"], number> = {
+    "for-you": forYou.length,
+    other: stuck.other.length,
+    migration: stuck.migration.length,
+    ready: readyCount,
+    "in-flight": view?.inFlight.length ?? 0,
+    blocked: view?.blocked.length ?? 0,
+    occupied: view?.occupied.length ?? 0,
+  };
+  const counters = STRIP.map(({ at, ...counter }): Counter => ({
+    ...counter,
+    count: counts[counter.id],
+    onJump: at === "panel" ? toPanel(counter.id) : toBucket(counter.id),
+  }));
+  const [firstNote, ...moreNotes] = frontier === null ? [] : backlogNotes(frontier, (iso) => tf.time(iso));
   // What the By spec tree draws: closed tickets hidden by default, since they
   // are most of a long-running spec's rows. The choice is remembered.
   const [show, setShow] = useState<TreeShow>(() => {
@@ -1699,8 +1797,8 @@ export function Backlog({
   return (
     <Clock.Provider value={clock}>
       <section data-thumb-links className="space-y-3">
-        <BacklogIntro bare={frontier === null}>
-          <div className="flex items-center gap-3">
+        <BacklogIntro>
+          <div className="flex items-center gap-3 max-md:hidden">
             {frontier && (
               <Tip content={tf.stamp(frontier.readAt)}>
                 <p className="text-xs text-muted-foreground">read {relative(frontier.readAt, nowMs)}</p>
@@ -1722,14 +1820,17 @@ export function Backlog({
           </Alert>
         ) : (
           <>
+            <PageHelp>{MARK_HELP}</PageHelp>
+            {firstNote !== undefined && <NotesLine notes={[firstNote, ...moreNotes]} />}
             <StaleNote frontier={frontier} />
             <RepositoryNotes frontier={frontier} />
             {held !== null && (
-              <p className="flex items-start gap-1.5 text-xs text-status-warn" data-cap-note>
+              <p className="flex items-start gap-1.5 text-xs text-status-warn max-md:hidden" data-cap-note>
                 <CircleAlert className="mt-px size-3.5 shrink-0" />
                 {held}
               </p>
             )}
+            <SummaryStrip label="Backlog" counters={counters} className="md:hidden" />
             <RepositoryFilter
               choices={choices}
               value={repo}
@@ -1738,7 +1839,7 @@ export function Backlog({
                 setStandaloneAt(0);
               }}
             />
-            <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
+            <div className="flex flex-wrap items-center gap-x-8 gap-y-2 max-md:hidden">
               <Count label="ready" value={readyCount} tone="good" onJump={toBucket("ready")} />
               <Count label="in flight" value={view.inFlight.length} tone="info" onJump={toBucket("in-flight")} />
               <Count label="occupied" value={view.occupied.length} tone="neutral" onJump={toBucket("occupied")} />
@@ -1797,106 +1898,115 @@ export function Backlog({
               </Section>
             )}
 
-            {mode === "tree" ? (
-              <Tree
-                view={view}
-                repoUrl={repoUrl}
-                id={anchor("tree")}
-                show={show}
-                onShow={chooseShow}
-                query={query}
-                onQuery={setQuery}
-                standaloneAt={standaloneAt}
-                onStandaloneAt={setStandaloneAt}
-              />
-            ) : (
-              <div className="space-y-3">
-                <Section id={anchor("ready")} title="Ready now" detail="one agent per group, in parallel" count={readyCount} open>
-                  <Ready view={view} repoUrl={repoUrl} />
-                </Section>
-                <Section
-                  id={anchor("in-flight")}
-                  title="In flight"
-                  detail="claimed by a loop, an assignee or a PR"
-                  count={view.inFlight.length}
-                  open
-                >
-                  <InFlight view={view} repoUrl={repoUrl} />
-                </Section>
-                <Section
-                  id={anchor("occupied")}
-                  title="Occupied"
-                  detail="unblocked, but their staffing group is taken"
-                  count={view.occupied.length}
-                >
-                  <TicketRows
-                    dropped={droppedRefs}
-                    rows={view.occupied}
-                    repoUrl={repoUrl}
-                    note={(ticket) => `held by #${(ticket as FrontierView["occupied"][number]).heldBy}`}
-                    empty="Nothing is waiting behind a pick."
-                  />
-                </Section>
-                <Section id={anchor("blocked")} title="Blocked" detail="open blockers, claimed ones included" count={view.blocked.length}>
-                  <TicketRows
-                    dropped={droppedRefs}
-                    rows={view.blocked}
-                    repoUrl={repoUrl}
-                    note={(ticket) => {
-                      const row = ticket as FrontierView["blocked"][number];
-                      const stuckAs = row.stuck ? stuckWord(row.stuck, reasons.get(row.number), nowMs) : null;
-                      return (
-                        <>
-                          <AllBlockers numbers={row.blockers} foreign={row.foreignBlockers} repoUrl={repoUrl} />
-                          {stuckAs ? ` · ${stuckAs}` : ""}
-                        </>
-                      );
-                    }}
-                    empty="Nothing is blocked."
-                    tone="bad"
-                  />
-                  {view.gates.length > 0 && (
-                    <div className="border-t px-4 py-3">
-                      <p className="text-xs text-muted-foreground">Gates work but are not queued for an agent:</p>
-                      <ul className="mt-1 space-y-1">
-                        {view.gates.map((gate) => (
-                          <li key={gate.number} className={cn("flex items-baseline gap-2 text-sm", PHONE_ROW)}>
-                            <span className="font-mono text-xs text-status-warn">
-                              ⚠ <IssueLink repoUrl={repoUrl} issue={gate.number} />
-                            </span>
-                            <RowTitle title={gate.title} />
-                            {droppedRefs.has(gate.number) && <DroppedChip references={droppedRefs.get(gate.number)!} />}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </Section>
-                {(view.specs.length > 0 || view.stuck.length > 0) && (
+            {/* One block, so that the phone's last line is not the section's
+                last child: hidden there, it would still give the lists above
+                it a bottom margin on a wide screen. */}
+            <div className="max-md:space-y-3">
+              <div className="md:hidden">
+                <ViewToggle mode={mode} onChange={choose} />
+              </div>
+              {mode === "tree" ? (
+                <Tree
+                  view={view}
+                  repoUrl={repoUrl}
+                  id={anchor("tree")}
+                  show={show}
+                  onShow={chooseShow}
+                  query={query}
+                  onQuery={setQuery}
+                  standaloneAt={standaloneAt}
+                  onStandaloneAt={setStandaloneAt}
+                />
+              ) : (
+                <div className="space-y-3">
+                  <Section id={anchor("ready")} title="Ready now" detail="one agent per group, in parallel" count={readyCount} open>
+                    <Ready view={view} repoUrl={repoUrl} />
+                  </Section>
                   <Section
-                    title="Specs and stuck"
-                    detail="containers, not work; and tickets wedged off the queue"
-                    count={view.specs.length + view.stuck.length}
+                    id={anchor("in-flight")}
+                    title="In flight"
+                    detail="claimed by a loop, an assignee or a PR"
+                    count={view.inFlight.length}
+                    open
+                  >
+                    <InFlight view={view} repoUrl={repoUrl} />
+                  </Section>
+                  <Section
+                    id={anchor("occupied")}
+                    title="Occupied"
+                    detail="unblocked, but their staffing group is taken"
+                    count={view.occupied.length}
                   >
                     <TicketRows
                       dropped={droppedRefs}
-                      rows={[...view.specs, ...view.stuck]}
+                      rows={view.occupied}
                       repoUrl={repoUrl}
-                      note={(ticket) =>
-                        "children" in ticket
-                          ? `spec · parent of ${(ticket as FrontierView["specs"][number]).children}`
-                          : stuckWord(
-                              (ticket as FrontierView["stuck"][number]).label,
-                              reasons.get(ticket.number),
-                              nowMs,
-                            )
-                      }
-                      empty=""
+                      note={(ticket) => `held by #${(ticket as FrontierView["occupied"][number]).heldBy}`}
+                      empty="Nothing is waiting behind a pick."
                     />
                   </Section>
-                )}
-              </div>
-            )}
+                  <Section id={anchor("blocked")} title="Blocked" detail="open blockers, claimed ones included" count={view.blocked.length}>
+                    <TicketRows
+                      dropped={droppedRefs}
+                      rows={view.blocked}
+                      repoUrl={repoUrl}
+                      note={(ticket) => {
+                        const row = ticket as FrontierView["blocked"][number];
+                        const stuckAs = row.stuck ? stuckWord(row.stuck, reasons.get(row.number), nowMs) : null;
+                        return (
+                          <>
+                            <AllBlockers numbers={row.blockers} foreign={row.foreignBlockers} repoUrl={repoUrl} />
+                            {stuckAs ? ` · ${stuckAs}` : ""}
+                          </>
+                        );
+                      }}
+                      empty="Nothing is blocked."
+                      tone="bad"
+                    />
+                    {view.gates.length > 0 && (
+                      <div className="border-t px-4 py-3">
+                        <p className="text-xs text-muted-foreground">Gates work but are not queued for an agent:</p>
+                        <ul className="mt-1 space-y-1">
+                          {view.gates.map((gate) => (
+                            <li key={gate.number} className={cn("flex items-baseline gap-2 text-sm", PHONE_ROW)}>
+                              <span className="font-mono text-xs text-status-warn">
+                                ⚠ <IssueLink repoUrl={repoUrl} issue={gate.number} />
+                              </span>
+                              <RowTitle title={gate.title} />
+                              {droppedRefs.has(gate.number) && <DroppedChip references={droppedRefs.get(gate.number)!} />}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </Section>
+                  {(view.specs.length > 0 || view.stuck.length > 0) && (
+                    <Section
+                      title="Specs and stuck"
+                      detail="containers, not work; and tickets wedged off the queue"
+                      count={view.specs.length + view.stuck.length}
+                    >
+                      <TicketRows
+                        dropped={droppedRefs}
+                        rows={[...view.specs, ...view.stuck]}
+                        repoUrl={repoUrl}
+                        note={(ticket) =>
+                          "children" in ticket
+                            ? `spec · parent of ${(ticket as FrontierView["specs"][number]).children}`
+                            : stuckWord(
+                                (ticket as FrontierView["stuck"][number]).label,
+                                reasons.get(ticket.number),
+                                nowMs,
+                              )
+                        }
+                        empty=""
+                      />
+                    </Section>
+                  )}
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground md:hidden">Read {relative(frontier.readAt, nowMs)}</p>
+            </div>
           </>
         )}
       </section>

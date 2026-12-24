@@ -12,6 +12,7 @@ import {
 } from "../contracts";
 import {
   type BacklogLoop,
+  backlogNotes,
   EVERY_REPO,
   inRepository,
   NO_REPO,
@@ -39,6 +40,7 @@ import {
   stuckTip,
 } from "./backlog-model";
 import { ticketActors } from "./blocked-model";
+import { capNote } from "./cap-model";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
 const minutesAgo = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
@@ -279,6 +281,61 @@ describe("staleNote", () => {
     expect(staleNote(read({ problem: "gh: not logged in", failedAt: minutesAgo(1) }), time)).toBe(
       "Stale since 13:58: the latest read failed, retrying on its own.",
     );
+  });
+});
+
+describe("backlogNotes", () => {
+  const time = (iso: string): string => iso.slice(11, 16);
+  const repo = (key: string, problem: string | null = null, staleSince: string | null = null) => ({
+    key, slug: `example-org/${key}`, home: false, url: null, problem, staleSince,
+  });
+  const read = (over: Partial<FrontierRead> = {}): FrontierRead => ({ readAt: "2026-10-13T13:52:00Z", view: view({}), problem: null, ...over });
+  const shorts = (frontier: FrontierRead): string[] => backlogNotes(frontier, time).map((note) => note.short);
+  const full = { max: 6, open: 6, pulls: 5, claims: 1 };
+
+  it("says nothing when all is well, or when there is no backlog to warn about", () => {
+    expect(backlogNotes(read({ view: view({ cap: { ...full, open: 5 } }), repos: [repo("api")] }), time)).toEqual([]);
+    expect(backlogNotes(read({ view: null, problem: "boom", failedAt: minutesAgo(1), repos: [repo("api", "gone")] }), time)).toEqual([]);
+  });
+
+  it("has a short form for each kind", () => {
+    expect(shorts(read({ view: view({ cap: full }) }))).toEqual(["No new claims: 6 of 6 open"]);
+    expect(shorts(read({ view: view({ cap: { unread: "gh: not logged in" } }) }))).toEqual(["No new claims: pull requests not counted"]);
+    expect(shorts(read({ repos: [repo("docs", "gone")] }))).toEqual(["docs not read"]);
+    expect(shorts(read({ repos: [repo("docs", REPO_NOT_SET_UP)] }))).toEqual(["docs not set up"]);
+    expect(shorts(read({ repos: [repo("web", "gone", "2026-10-13T13:40:00Z")] }))).toEqual(["web stale since 13:40"]);
+    expect(shorts(read({ failedAt: minutesAgo(1) }))).toEqual(["Stale since 13:52"]);
+  });
+
+  it("puts the heaviest first, repositories in the project's order, each in the full words", () => {
+    const frontier = read({
+      view: view({ cap: full }),
+      problem: "gh: not logged in",
+      failedAt: minutesAgo(1),
+      repos: [
+        repo("web", "gone", "2026-10-13T13:40:00Z"),
+        repo("docs", REPO_NOT_SET_UP),
+        repo("app", "gone", "2026-10-13T13:45:00Z"),
+        repo("api", "gone"),
+        repo("site"),
+      ],
+    });
+    expect(shorts(frontier)).toEqual([
+      "No new claims: 6 of 6 open",
+      "docs not set up",
+      "api not read",
+      "web stale since 13:40",
+      "app stale since 13:45",
+      "Stale since 13:52",
+    ]);
+    const said = new Map(repositoryNotes(frontier, time).map((note) => [note.repo, note.text]));
+    const notes = backlogNotes(frontier, time);
+    expect(notes.map((note) => note.text)).toEqual([
+      capNote(full),
+      ...["docs", "api", "web", "app"].map((key) => said.get(key)),
+      staleNote(frontier, time),
+    ]);
+    expect(new Set(notes.map((note) => note.id)).size).toBe(notes.length);
   });
 });
 
