@@ -36,6 +36,9 @@ import {
   type Revert,
 } from "../ci-doctor/store";
 import { SPEED_KINDS } from "../loop/speed";
+import { MARKER_NAME as HARNESS_MARKER_NAME, sharedStateDir as harnessSharedStateDir } from "../projects/project-file";
+import { scratchDir } from "../test-support/test-scratch";
+import { sharedStateDir } from "./adapter";
 import { CLOSES_CLAIM, SPEED_RELATIVE_PATH } from "./ticket-trails";
 import {
   AUTOMATION_LOOP_OPS as HARNESS_AUTOMATION_LOOP_OPS,
@@ -262,12 +265,21 @@ describe("the dashboard's copies of the harness enumerations", () => {
     }
   });
 
+  it("finds the claims of a project's repositories where the harness keeps them (#917)", () => {
+    const marker = { version: 1, project: "acme-api", repo: "web", homeGitDir: "/srv/acme-api/.git" };
+    for (const text of [null, JSON.stringify(marker), "{ half", "[]", JSON.stringify({ ...marker, version: 2 }), JSON.stringify({ ...marker, homeGitDir: "../acme-api/.git" })]) {
+      const dir = scratchDir("shared-state-");
+      if (text !== null) writeFileSync(join(dir, HARNESS_MARKER_NAME), text);
+      expect(sharedStateDir(dir), String(text)).toBe(harnessSharedStateDir(dir));
+    }
+  });
+
   it("reads the speed ledger where the loops write it, by the kinds they record", () => {
     // `speedDir` resolves the common directory with `git rev-parse`, which this
     // suite does not spawn, so the join it makes is read off its source.
     const harness = readFileSync(join(import.meta.dirname, "..", "loop", "speed.ts"), "utf8");
     const [, ...parts] = SPEED_RELATIVE_PATH.split(sep);
-    expect(harness).toContain(`join(common, "ralph", ${parts.map((part) => `"${part}"`).join(", ")})`);
+    expect(harness).toContain(`join(sharedStateDir(common), "ralph", ${parts.map((part) => `"${part}"`).join(", ")})`);
     // The trail starts at a claim, resets on a release or a merge, and pairs an
     // iteration's start with its end: a kind renamed there is a trail that
     // silently never starts or never ends.

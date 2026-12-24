@@ -57,7 +57,8 @@ folder by what it does; tests sit beside their sources.
 - `projects/` — a project with several repositories (#914, ADR 0003):
   `project-file.ts` (the host's project file, the marker in a member clone, and
   `membershipOf`, the one question the rest asks; filesystem reads only, since
-  the project id is read through it) and `projects.ts`, the CLI, read-only so
+  the project id is read through it; `sharedStateDir`, where its repositories
+  keep the state they share, #917) and `projects.ts`, the CLI, read-only so
   far. A checkout with no marker is a project of its own and reads neither file.
 - `loop/` — the supervisor's TypeScript half: `paths.ts` (where `RALPH_HOME`
   is), `project-config.ts`, `preflight.ts`, `phase.ts`, `backoff.ts`,
@@ -218,7 +219,7 @@ folder by what it does; tests sit beside their sources.
   drive `ralph.sh` against), `fake-gate-bin.ts` (fake `gh`, `bun` and `git`
   a frontier gate polls through in the gate contract suites);
   `census.ts` (a census out of one list of issues, for the frontier and triage
-  suites); `stalling-server.ts` (a local server that never finishes an answer);
+  suites); `two-repos.ts` (a project of two repositories, on disk, #917); `stalling-server.ts` (a local server that never finishes an answer);
   `push-service.ts` (a fake push service, and a browser that decrypts what it
   gets);
   `fake-gh/` is the fake `gh`, `fixtures/` the mirrored project fixtures.

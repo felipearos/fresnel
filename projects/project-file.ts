@@ -220,6 +220,26 @@ const physical = (path: string): string => {
   }
 };
 
+/**
+ * Where what a project's repositories share is kept (claims, sleep, the host
+ * lease): the home repository's git common directory, given the caller's own.
+ * A project of one repository, home itself included, keeps it where it always
+ * was, so joining a second repository moves nothing (#917).
+ *
+ * Only the marker is asked, never the project file: a lease must stay
+ * renewable while that file cannot be read. A marker that cannot be read
+ * leaves the caller its own directory, and that is safe because nothing is
+ * claimed under one (`projectProblem`, `loop/project-config.ts`). Never throws.
+ */
+export function sharedStateDir(commonDir: string): string {
+  const path = join(commonDir, MARKER_NAME);
+  try {
+    return parseMarker(readFileSync(path, "utf8"), path).homeGitDir;
+  } catch {
+    return commonDir;
+  }
+}
+
 /** Which project the checkout at `root` belongs to, and as which of its repositories. Never throws. */
 export function membershipOf(root: string, env: Env = process.env): Membership {
   const common = gitCommonDir(root);

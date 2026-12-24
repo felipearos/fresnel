@@ -85,6 +85,7 @@ import {
   type UsageStopRule,
   type UsageStopWindow,
 } from "../loop/project-config";
+import { sharedStateDir } from "../projects/project-file";
 
 export const OVERRIDE_FILE = "ralph-usage-stop.json";
 /** The override's project-wide key. */
@@ -338,7 +339,7 @@ function nowMs(): number {
   return Number.isFinite(value) && raw?.trim() ? value : Date.now();
 }
 
-/** Where the override lives: git's common directory, beside the leases. */
+/** Where the override lives: git's common directory, beside the leases, which a project's repositories share. */
 export function overridePath(root: string): string {
   const pinned = process.env.RALPH_USAGE_STOP_FILE?.trim();
   if (pinned) return pinned;
@@ -349,7 +350,7 @@ export function overridePath(root: string): string {
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 10_000,
     }).trim();
-    if (common) return join(common, OVERRIDE_FILE);
+    if (common) return join(sharedStateDir(common), OVERRIDE_FILE);
   } catch {
     // Not a git checkout: the worktree's own state directory.
   }

@@ -80,6 +80,7 @@ import {
   claimLease,
   currentGitDetails,
   leasePathFromGit,
+  leaseRepo,
   leaseStatus,
   readLeaseStore,
   writeLeaseStore,
@@ -94,6 +95,7 @@ import { configuredParkStorePath, listStore, type ListedPark } from "../claims/p
 import { isRoutingExempt, javLabelsFor, javPath, readJav, routeByDifficulty, type JavConfig } from "../models/jav";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, projectProblem } from "../loop/project-config";
+import { sharedStateDir } from "../projects/project-file";
 import { sectionIfPresent } from "../prompts/sections";
 import { recordSpeedEvent } from "../loop/speed";
 import { currentProjectId, loopsWithRole, projectRosterEntries, type RosterEntry } from "../models/roster";
@@ -3454,6 +3456,7 @@ function leaseClaim(number: number, label?: string, unit?: number): {
     worktree: details.worktree,
     branch: details.branch,
     claim: label,
+    repo: leaseRepo(details.worktree),
     nowMs: Date.now(),
     ...(unit !== undefined ? { unit } : {}),
   });
@@ -4155,6 +4158,8 @@ export function recoverLeaseIo(options: {
         worktree: details.worktree,
         branch: details.branch,
         claim,
+        // The recovered claim is where it was made, not where home is.
+        repo: leaseRepo(details.worktree),
         nowMs: clock().nowMs,
       });
       if (result.outcome === "held") throw new Error(leaseHeldReason(result.status, n));
@@ -4216,7 +4221,8 @@ const CLAIM_LOCK_STALE_MS = 120_000;
 /**
  * Where the claim lock lives: the git directory shared by every worktree of
  * this clone. A second Ralph loop IS a second worktree, so both callers
- * resolve the same path and therefore the same lock. Falls back to the temp
+ * resolve the same path and therefore the same lock. The repositories of one
+ * project use the home repository's, beside the leases it guards. Falls back to the temp
  * directory when git cannot answer, which keeps the fence up for a caller run
  * outside a worktree rather than silently dropping it.
  *
@@ -4230,7 +4236,7 @@ const CLAIM_LOCK_STALE_MS = 120_000;
 export async function claimLockPath(): Promise<string> {
   try {
     const common = (await git(["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
-    if (common !== "") return join(common, CLAIM_LOCK_NAME);
+    if (common !== "") return join(sharedStateDir(common), CLAIM_LOCK_NAME);
   } catch {
     // No git, or not a repository: the temp directory still fences two callers
     // on this machine, which is every caller this lock is meant to arbitrate.

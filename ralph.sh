@@ -926,7 +926,12 @@ CONTROL_RETRY_PHASE=""
 # worktree of the project; the cheap existence test runs every slice, and
 # `loop/project-sleep.ts` only once one is there, so a marker it cannot read
 # reads as awake here exactly as it does at the checkpoint.
+# One of a project's several repositories sleeps on the project's marker, which
+# is in the home repository's (#917); no other checkout asks bun anything here.
 RALPH_SLEEP_MARKER="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+if [ -n "$RALPH_SLEEP_MARKER" ] && [ -f "${RALPH_SLEEP_MARKER}/ralph-project.json" ]; then
+  RALPH_SLEEP_MARKER="$(bun "${RALPH_HOME}/projects/projects.ts" state-dir 2>/dev/null || printf '%s' "$RALPH_SLEEP_MARKER")"
+fi
 RALPH_SLEEP_MARKER="${RALPH_SLEEP_MARKER:+${RALPH_SLEEP_MARKER}/ralph-sleep.json}"
 RALPH_SLEEP_MARKER="${RALPH_SLEEP_MARKER:-${PWD}/.ralph-sleep.json}"
 control_pending() {
