@@ -22,6 +22,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 
+import { loopTurn, type Place, type TurnDesk } from "../claims/loop-turn";
 import { hasPendingControl } from "./control-inbox";
 import { blindLimitSeconds, blindStorePath, notePollInFile, UNNAMED_SOURCE, type Alert, type Poll, type Unread } from "./gate-blind";
 import { harnessPath } from "./paths";
@@ -248,6 +249,14 @@ export interface PollContext {
   poll: number;
   /** The interval this run waits between polls (argv, else `defaultPollSeconds`). */
   intervalSeconds: number;
+  /**
+   * Take the loop turn (#920) for a new ticket at `place`, or with null for
+   * work already begun: why this supervisor waits instead, or null to go on. A
+   * poll that claims calls it before the claim, and answers idle with the
+   * reason; for any other work answer the runner asks by itself. Absent, or
+   * always null, in a project of one repository.
+   */
+  turn?: (place: Place | null) => string | null;
 }
 
 export interface GateDefinition {
@@ -286,6 +295,8 @@ export interface GateWorld {
   projectProblem?: () => string | null;
   /** Why it could push to another repository than its own (#919), or null. Absent: never asked. */
   originProblem?: () => string | null;
+  /** The loop's turn among its project's repositories (#920). Absent: it has none to wait for. */
+  turn?: (options: { waitSeconds: number; once: boolean }) => TurnDesk;
 }
 
 /** The world a gate run by `ralph.sh` lives in. */
@@ -304,6 +315,14 @@ export function realWorld(root: string): GateWorld {
     tellBlind: pushBlindAlert,
     projectProblem: () => projectProblem(root),
     originProblem: () => originProblem(root),
+    turn: ({ waitSeconds, once }) => loopTurn({
+      root,
+      loop: process.env.RALPH_LOOP_NAME?.trim() || "ralph",
+      pid: supervisorPidFrom(process.env, process.ppid),
+      waitSeconds,
+      once,
+      say: (line) => console.log(line),
+    }),
   };
 }
 
@@ -478,7 +497,34 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
     if (problem !== null) return { kind: "idle", reason: problem, unread: { source: "the project file", detail: problem } };
     const origin = world.originProblem?.() ?? null;
     if (origin !== null) return { kind: "idle", reason: origin, unread: { source: "which repository this checkout is", detail: origin } };
-    return gate.poll(context);
+    return desk === undefined ? gate.poll(context) : pollInTurn(desk, context);
+  };
+
+  // The loop's supervisors in the project's other repositories take turns with
+  // this one (#920). While one of them has the turn, the tracker is not read.
+  const desk = world.turn?.({ waitSeconds: interval, once: argv.includes("--once") });
+  let forTurn = false;
+  const pollInTurn = async (desk: TurnDesk, context: PollContext): Promise<PollAnswer> => {
+    const waits = (reason: string, lines?: string[]): PollAnswer => {
+      forTurn = true;
+      return { kind: "idle", reason, unread: "not-asked", ...(lines === undefined ? {} : { lines }) };
+    };
+    forTurn = false;
+    const elsewhere = desk.arrive();
+    if (elsewhere !== null) return waits(elsewhere);
+    let said: string | null | undefined;
+    const turn = (place: Place | null): string | null => (said = desk.take(place));
+    let answer: PollAnswer;
+    try {
+      answer = await gate.poll({ ...context, turn });
+    } catch (error) {
+      desk.nothing(false);
+      throw error;
+    }
+    if (answer.kind === "work" && said === undefined) turn(null);
+    if (typeof said === "string") return waits(said, "lines" in answer ? answer.lines : undefined);
+    if (answer.kind === "idle") desk.nothing(answer.unread === undefined);
+    return answer;
   };
 
   if (argv.includes("--once")) {
@@ -527,7 +573,12 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
     const woke = await sleepInSlices(
       wait,
       slice,
-      () => (world.supervisorGone(pid) ? ("orphaned" as const) : world.controlPending() ? ("control" as const) : null),
+      () =>
+        world.supervisorGone(pid) ? ("orphaned" as const)
+        : world.controlPending() ? ("control" as const)
+        // Heard within a slice, so a loop does not idle a whole interval between two repositories.
+        : forTurn && desk?.over() ? ("turn" as const)
+        : null,
       world.nap,
     );
     if (woke === "orphaned") return { kind: "orphaned", pid };

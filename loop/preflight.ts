@@ -1690,6 +1690,7 @@ export const HARNESS_FILES = [
   "loop/push-fence.ts",
   "models/jav.ts",
   "claims/block-reason.ts",
+  "claims/loop-turn.ts",
 ];
 
 export function frontierFiles(config: ProjectConfig | null, home: string = RALPH_HOME): string[] {

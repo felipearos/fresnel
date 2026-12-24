@@ -6,6 +6,8 @@
  *   bun projects/projects.ts show        the project of the checkout it is run in, as JSON
  *   bun projects/projects.ts state-dir   the directory its repositories share state in
  *                                        (claims, sleep), for the scripts that are not TypeScript
+ *   bun projects/projects.ts sibling-key  this repository's key, or nothing in the home repository
+ *                                        or a project of one: what tells its supervisors' units apart
  *
  * Exit 0 with the answer, 1 when the checkout belongs to a project that cannot
  * be read (the reason on stderr), 2 on a usage error.
@@ -40,13 +42,23 @@ function stateDir(root: string): number {
   return 0;
 }
 
-const COMMANDS: Record<string, (root: string) => number> = { show, "state-dir": stateDir };
+function siblingKey(root: string): number {
+  const membership = membershipOf(root);
+  if (membership.kind === "unreadable") {
+    console.error(`projects: ${membership.reason}`);
+    return 1;
+  }
+  if (membership.kind === "member" && membership.repo.key !== membership.project.home) console.log(membership.repo.key);
+  return 0;
+}
+
+const COMMANDS: Record<string, (root: string) => number> = { show, "state-dir": stateDir, "sibling-key": siblingKey };
 
 if (import.meta.main) {
   const argv = process.argv.slice(2);
   const command = argv.length === 1 ? COMMANDS[argv[0]!] : undefined;
   if (command === undefined) {
-    console.error("usage: bun projects/projects.ts show | state-dir");
+    console.error("usage: bun projects/projects.ts show | state-dir | sibling-key");
     process.exitCode = 2;
   } else {
     process.exitCode = command(projectRoot());

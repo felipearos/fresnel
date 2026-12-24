@@ -115,6 +115,7 @@ import {
   type HeldVerdict,
 } from "../claims/gate-verdict-store";
 import { leasePathFromGit, readLeaseStore } from "../claims/claim-lease";
+import type { Place } from "../claims/loop-turn";
 import { spawnSweep } from "../claims/merge-handoff";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import type { Unread } from "../loop/gate-blind";
@@ -150,7 +151,8 @@ const GATE_NAME = "frontier-gate";
  * claim or a pull request.
  */
 export type Verdict =
-  | { work: true; why: string; fields: WorkFields }
+  /** `place`: a new ticket's, in a project with several repositories (#920); absent is work already begun, or a project of one. */
+  | { work: true; why: string; fields: WorkFields; place?: Place }
   | { work: false; why: string }
   | {
       work: false;
@@ -174,6 +176,8 @@ export interface TakeOnePick {
   title: string | null;
   claimed: boolean;
   obstructed: { number: number; reason: string }[];
+  /** Where the ticket comes in the order of the whole project (`placeOf`), only when that has several repositories (#920). */
+  place?: Place;
   /** Absent from a frontier that predates it. */
   rateLimited?: boolean;
   retryAfterSeconds?: number | null;
@@ -540,6 +544,7 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
   const notes = caveat + violation;
 
   if (pick !== null && pick.ticket !== null) {
+    const placed = pick.place === undefined ? {} : { place: pick.place };
     // The frontier now hands out a drained closure parent itself (#810); name
     // it the way the census fallback below does, so the report says what the
     // iteration will actually do rather than calling maintenance a ticket.
@@ -549,6 +554,7 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
         why: `spec #${pick.ticket} has no open children left — closing it is the task${notes}`,
         // A spec to close: no ticket to race for, not claimed, not held.
         fields: {},
+        ...placed,
       };
     }
     const title = pick.title ?? "";
@@ -559,7 +565,7 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
     // pick is NOT claimed, so a title that happens to end in those words is
     // quoted to break the suffix; every other title is left exactly as it was.
     if ((named + notes).endsWith(CLAIM_HELD_NOTE)) named = `frontier ticket #${pick.ticket} — "${title}"`;
-    return { work: true, why: named + notes, fields: { ticket: pick.ticket } };
+    return { work: true, why: named + notes, fields: { ticket: pick.ticket }, ...placed };
   }
 
   // The census fallback: a frontier that predates #810 never offers a closure
@@ -1550,9 +1556,15 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
       ? { kind: "work", case: verdict.why, fields: verdict.fields }
       : { kind: "idle", reason: verdict.why };
 
-  const once = async (): Promise<PollAnswer> => {
+  /** The loop's turn, before the claim (#920): why this supervisor waits for a sibling's, or null. */
+  const turnFor = (context: PollContext, verdict: Verdict): string | null =>
+    verdict.work ? (context.turn?.(verdict.place ?? null) ?? null) : null;
+
+  const once = async (context: PollContext): Promise<PollAnswer> => {
     await beforePoll();
     const probed = await deps.probe();
+    const wait = turnFor(context, probed.verdict);
+    if (wait !== null) return { kind: "idle", reason: wait };
     if (!deps.claiming || probed.claim === null) return answered(probed.verdict);
     const verdict = await deps.claim(probed.claim);
     // A claim run that could not answer (the claim lock busy, a throttle, bad
@@ -1584,6 +1596,10 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
     const now = deps.now();
     let decision = holdDecision(probed, held, now, deps.holdBudgetHours);
     let polled = probed;
+    if (decision === "report") {
+      const wait = turnFor(context, probed);
+      if (wait !== null) return { kind: "idle", reason: wait };
+    }
     // A hold names a kind as well as a number. When the dry run offers another
     // kind of work on the held number (a held closure whose parent is now an
     // ordinary ticket), a number-fenced claim would exclude the very work on
@@ -1640,7 +1656,7 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
     return { kind: "idle", reason: verdict.why, waitSeconds, ...unreadIn(probed) };
   };
 
-  return (context) => (context.once ? once() : blocking(context));
+  return (context) => (context.once ? once(context) : blocking(context));
 }
 
 /** The coder's gate on the runner: `frontier-gate`, polled by `coderPoll`. */
