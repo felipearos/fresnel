@@ -65,7 +65,9 @@ import {
   verdict,
   type WidthFinding,
 } from "./phone-audit";
+import { DEMO_CLOCK_PATH } from "./router";
 import { SHOWCASE_ROSTER } from "./showcase";
+import { DEMO_SEED, DEMO_SPEED } from "./world";
 
 subprocessSuite("builds the demo with bun, serves it and drives a headless chromium", 240_000);
 
@@ -148,12 +150,13 @@ const FACTORY_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline", "L
  * How long each page may be, in screens of 390 by 844, as it opens: no fold
  * opened, nothing tapped but the tab. A number only goes down: the ticket that
  * shortens a page lowers it, and none is raised to let a page grow. Every page
- * and every tab has a line; a sheet may have one, and those over two screens do.
+ * and every tab has a line; a sheet may have one, as those
+ * did that were over two screens when the check was added (#989).
  */
 const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/": 24,
   "/loops/ada": 3.5,
-  "/notifications": 3,
+  "/notifications": 1.5,
   "/backlog": 8.5,
   "/ci": 3.5,
   "/usage": 4.5,
@@ -407,6 +410,26 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     return context;
   };
 
+  /**
+   * A phone whose simulated factory stands still at its start. The demo runs at
+   * ten times real time, and All projects draws its busy projects: with the
+   * clock on, a page's length would depend on how slow the host is.
+   */
+  const stillPhone = async (): Promise<BrowserContext> => {
+    const context = await phone();
+    await context.addInitScript(
+      ({ seed, speed }) => {
+        // `STORAGE_KEY` of `boot.ts`, which only runs in a browser. Kept over the pages of one context, as a visitor's is.
+        const key = "software-factory.demo";
+        if (localStorage.getItem(key) !== null) return;
+        const origin = Date.now();
+        localStorage.setItem(key, JSON.stringify({ seed, origin, commands: [], edits: [], clock: { speed, paused: true, anchorReal: origin, anchorSim: 0 } }));
+      },
+      { seed: DEMO_SEED, speed: DEMO_SPEED },
+    );
+    return context;
+  };
+
   beforeAll(async () => {
     execFileSync(bunPath(), [join(import.meta.dirname, "build.ts"), dist], { stdio: "pipe" });
     demo = await serve(dist);
@@ -477,7 +500,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     const problems = new Map<string, string[]>();
     const waiting = [...PHONE_PAGES];
     const worker = async (): Promise<void> => {
-      const context = await phone();
+      const context = await stillPhone();
       const page = await context.newPage();
       for (let path = waiting.shift(); path !== undefined; path = waiting.shift()) {
         problems.set(path, Date.now() > deadline ? [`${path}: not measured, the walk's ${WALK_DEADLINE_MS}ms were up`] : await walk(page, path));
@@ -657,8 +680,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   });
 
   /** Runs `use` on a fresh phone at `path`, once per screen, each of them drawn and laid out. */
-  async function onEachScreen(path: string, use: (page: Page, width: number) => Promise<void>): Promise<void> {
-    const context = await phone();
+  async function onEachScreen(path: string, use: (page: Page, width: number) => Promise<void>, open: () => Promise<BrowserContext> = phone): Promise<void> {
+    const context = await open();
     try {
       const page = await context.newPage();
       page.setDefaultTimeout(RENDER_TIMEOUT_MS);
@@ -687,6 +710,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       const tabs = page.getByRole("tablist", { name: "View the factory" }).getByRole("tab");
       const names = await tabs.allTextContents();
       expect(names).toEqual(FACTORY_VIEWS);
+      // A stored world the demo no longer reads would run, and the lengths with it.
+      expect(await page.evaluate(async (path) => (await fetch(path)).json(), DEMO_CLOCK_PATH)).toMatchObject({ paused: true, elapsedMs: 0 });
       // Backwards too: the strip then has to scroll both ways to show the chosen tab.
       for (const [at, name] of [...names, "Overview"].entries()) {
         const tab = tabs.filter({ hasText: name });
@@ -706,7 +731,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const findings = await page.evaluate(auditPage);
         problems.push(...verdict("/factory", findings.map((finding) => ({ ...finding, width })), KNOWN_FAULTS).map((problem) => `${name}: ${problem}`));
       }
-    });
+    }, stillPhone);
     expect(problems, problems.join("\n")).toEqual([]);
   });
 

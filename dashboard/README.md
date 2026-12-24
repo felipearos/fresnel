@@ -4267,7 +4267,9 @@ length and its budget. A page is measured as it opens, with no fold opened, and
 what a box that scrolls inside it hides is added (boxes side by side count as
 the longest one), so moving a list into a box does not make a page shorter.
 Every page has a line (`"/backlog"`, `"factory:/factory"`), and so has every tab
-of Evals, Usage and All projects (`"/evals tab Proposals"`). A sheet may have
+of Evals, Usage and the All projects page (`"/evals tab Proposals"`); Usage's
+other spend scopes and the tabs of other pages are not measured. The simulated
+factory stands still meanwhile, so a slow host measures the same page. A sheet may have
 one, by its name in `SHEETS` (`"/ sheet verifier"`). A missing line fails the
 suite, and so does one for something that is gone. The first numbers are the
 lengths of the day the check was added, rounded up to the next half screen. A
@@ -4275,10 +4277,9 @@ line only goes down: the ticket that shortens a page lowers it, and none is
 raised to let a page grow.
 
 The pages come from `PHONE_PAGES`, compared with `ui/route-tree.ts`: a new
-route goes there, or in `NOT_AUDITED` with the reason. A new page
-needs its line in `PHONE_BUDGET` as well. The demo's own banner is
-hidden while measuring, and the suite brings its own fonts, so the result does
-not depend on the host's.
+route goes there, with a line in `PHONE_BUDGET`, or in `NOT_AUDITED` with the
+reason. The demo's own banner is hidden while measuring, and the suite brings
+its own fonts, so the result does not depend on the host's.
 
 `ui/phone.css` holds the phone rules of the frame, of the controls in its
 dialogs and side sheets, and of the marked pages. All of it sits inside media

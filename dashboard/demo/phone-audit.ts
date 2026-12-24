@@ -1,7 +1,8 @@
 /**
  * What makes a page of the dashboard hard to use on a phone, as rules a
  * browser can check: `auditPage` runs inside the page, and `verdict` turns
- * what it found into the problems a suite reports.
+ * what it found into the problems a suite reports. `measureLength` says how
+ * long a page is, and `lengthProblems` whether that is over its budget.
  *
  * For tests only (`phone-width.e2e.test.ts`): nothing the demo ships imports it.
  */
