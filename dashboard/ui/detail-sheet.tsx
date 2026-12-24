@@ -85,7 +85,9 @@ function placeOf(form: boolean, keyboard: Keyboard | null): CSSProperties {
     // The keyboard is over the home bar, so there is nothing to keep clear of.
     return { bottom: keyboard.bottom, maxHeight: room, ...(form && { height: room }), "--safe-bottom": "0px" } as CSSProperties;
   }
-  return form ? { height: `calc(100dvh - ${clear} - 0.5rem)` } : { maxHeight: "90dvh" };
+  // `--sheet-lifted` is what the sheet stands on instead of the screen's edge: the demo has a bar there.
+  const whole = `calc(100dvh - ${clear} - var(--sheet-lifted, 0px) - 0.5rem)`;
+  return form ? { height: whole } : { maxHeight: `min(90dvh, ${whole})` };
 }
 
 /** The row on the page that opens `record`. The hidden ones are a wider screen's. */

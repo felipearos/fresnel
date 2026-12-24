@@ -923,6 +923,18 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       expect(new URL(page.url()).pathname).toBe(STATES);
     }));
 
+    it.concurrent("stays under the notch when it stands on the demo's bar", inGallery(async ({ expect, page, sheet, openRow }) => {
+      await page.addStyleTag({ content: ":root { --safe-top: 59px !important; --demo-banner-height: 94px !important }" });
+      const edges = () => sheet.evaluate((element) => [element.getBoundingClientRect().top, element.getBoundingClientRect().bottom].map(Math.round));
+      for (const name of [LONG, /^Nightly review/]) {
+        await openRow(name);
+        await expect.poll(async () => (await edges())[1], { timeout: RENDER_TIMEOUT_MS }).toBe(844 - 94);
+        expect((await edges())[0]).toBeGreaterThanOrEqual(59);
+        await page.goBack();
+        await sheet.waitFor({ state: "detached" });
+      }
+    }));
+
     it.concurrent("keeps the foot above the keyboard and clear of the home bar, inside the screen", inGallery(async ({ expect, page, sheet, openRow }) => {
       await page.addStyleTag({ content: ":root { --safe-top: 59px !important; --safe-bottom: 34px !important }" });
       const foot = () => sheet.locator("[data-sheet-foot]").evaluate((element) => Math.round(element.getBoundingClientRect().bottom));
