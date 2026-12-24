@@ -80,7 +80,7 @@ function EntryRow({ item, filing, sheet }: { item: LearningItem; filing: FilingS
   const tone = fix.mark === "failed" ? "text-status-bad" : standingFiling(item, filing)?.kind === "filed" ? "text-status-good" : undefined;
   return (
     <RecordRow
-      className="px-5"
+      className="px-4"
       title={<Inline text={item.title} />}
       facts={[
         <span className={cn(hot && "font-semibold text-status-bad")}>{seen}</span>,
@@ -97,10 +97,10 @@ function EntryRow({ item, filing, sheet }: { item: LearningItem; filing: FilingS
   );
 }
 
-/** The open entries below `md`, out to the card's edges. */
+/** The open entries below `md`, out to the screen's edges: the page's gutter is theirs (#990). */
 export function PhoneEntries({ items, sheet, filings }: { items: readonly LearningItem[]; sheet: DetailSheetControl; filings: Filings }) {
   return (
-    <div className="-mx-5 border-t md:hidden">
+    <div className="-mx-4 border-t md:hidden">
       <RecordList
         groups={[{ items }]}
         first={PHONE_FIRST}
