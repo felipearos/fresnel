@@ -407,7 +407,15 @@ describe("the frontier read", () => {
       triage: { staffing: 0, routing: 0, intake: 0, oversize: 0, rescue: 0 },
     };
 
-    it("carries the untriaged tickets and a count for every bucket", () => {
+    it("carries the count against the project's cap, and leaves out one it cannot read (#928)", () => {
+    const report = { ready: [], occupied: [], specs: [], inFlight: [], blocked: [], gates: [], stuck: [], tree: [], stuckReasons: [], untriaged: [], triage: { staffing: 0, routing: 0, intake: 0, oversize: 0, rescue: 0 }, human: [], dropped: [] };
+    const cap = { max: 6, open: 6, pulls: 5, claims: 1 };
+    expect(narrowFrontier({ ...report, cap }).cap).toEqual(cap);
+    expect(narrowFrontier({ ...report, cap: { unread: "HTTP 502" } }).cap).toEqual({ unread: "HTTP 502" });
+    for (const odd of [undefined, 6, { ...cap, open: "6" }]) expect(narrowFrontier({ ...report, cap: odd })).not.toHaveProperty("cap");
+  });
+
+  it("carries the untriaged tickets and a count for every bucket", () => {
       const view = narrowFrontier({
         ...empty,
         untriaged: [{ number: 1131, title: "Diary heatmap" }],
@@ -1205,6 +1213,7 @@ describe("the contract guard", () => {
         configChanges: "commit",
         fragments: { prompt: null, coder: null, plan: null },
         gates: [],
+        merge: { by: "loop", method: null, handoff: false },
         requiredChecks: [],
         refuseFiles: [],
         worktreeSetup: [],

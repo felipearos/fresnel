@@ -5,6 +5,7 @@ import type {
   Dashboard,
   DashboardLoop,
   FrontierTreeNode,
+  PullCap,
   FrontierView,
   LoopRole,
   ParkReason,
@@ -157,6 +158,16 @@ describe("an agent's line", () => {
       doing: "nothing to take",
     });
     expect(agentLine("loggd", loop("rita", "coder", dead), NOW)).toMatchObject({ state: "down", doing: "not running" });
+  });
+
+  it("says the cap on open pull requests is what a coder with no ticket waits on (#928)", () => {
+    const cap = { max: 6, open: 6, pulls: 5, claims: 1 };
+    const looking = { ...idle, stage: "gate" } as const;
+    const doing = (role: Parameters<typeof loop>[1], over: Parameters<typeof loop>[2], count?: PullCap) => agentLine("loggd", loop("remo", role, over), NOW, count).doing;
+    expect(doing("coder", looking, cap)).toContain("6 of 6 open");
+    expect(doing("coder", looking, { unread: "HTTP 502" })).toContain("not counted");
+    for (const said of [doing("coder", looking), doing("coder", looking, { ...cap, open: 5 }), doing("triager", looking, cap)]) expect(said).toBe("nothing to take");
+    expect(doing("coder", { issue: 7, phase: "review" }, cap)).toBe("review");
   });
 });
 

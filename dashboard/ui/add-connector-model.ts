@@ -501,8 +501,14 @@ export function configNotice(name: string, result: ProposeProjectResult, { store
       return { tone: "bad", text: `${lead}The setup PR was refused: ${result.why}` };
     case "pr-failed":
       return { tone: "warn", text: `${lead}The setup branch may be pushed, but the PR was not opened: ${result.why}` };
+    case "saved":
+      return savedNotice(`${lead}${name} is the project's tracker now, in every one of its repositories. Its agents read it at their next look for work.`, result);
   }
 }
+
+/** A change to the project's own file: in force already, with what the harness says nobody does for you. */
+const savedNotice = (text: string, { notes }: Extract<ProposeProjectResult, { outcome: "saved" }>): SaveNotice =>
+  notes.length === 0 ? { tone: "good", text } : { tone: "warn", text: `${text} Note: ${notes.join("; ")}.` };
 
 /**
  * Whether a connect's config PR settled what the form asked for: opened,
@@ -510,7 +516,7 @@ export function configNotice(name: string, result: ProposeProjectResult, { store
  * The form closes then; a refusal or an unopened PR leaves it up to retry.
  */
 export const configSettled = (result: ProposeProjectResult): boolean =>
-  result.outcome === "proposed" || result.outcome === "reused" || (result.outcome === "refused" && result.why.startsWith(NOTHING_TO_CHANGE));
+  result.outcome === "saved" || result.outcome === "proposed" || result.outcome === "reused" || (result.outcome === "refused" && result.why.startsWith(NOTHING_TO_CHANGE));
 
 /**
  * Whether the stored Linear or Jira credential may go now: only when the base
@@ -520,7 +526,7 @@ export const configSettled = (result: ProposeProjectResult): boolean =>
  * it mid-claim, so an opened or reused PR keeps the credential.
  */
 export const trackerCredentialFree = (result: ProposeProjectResult | null): boolean =>
-  result !== null && result.outcome === "refused" && result.why.startsWith(NOTHING_TO_CHANGE);
+  result !== null && (result.outcome === "saved" || (result.outcome === "refused" && result.why.startsWith(NOTHING_TO_CHANGE)));
 
 /**
  * What a Linear or Jira disconnect says: the PR taking it out, which keeps
@@ -541,9 +547,10 @@ export function trackerDisconnectNotice(
       return { tone: "warn", text: `The PR taking ${name} out is already open. ${stays}`, url: result.pr.url };
     case "pr-failed":
       return { tone: "warn", text: `The branch may be pushed, but the PR taking ${name} out was not opened (${result.why}), ${kept}` };
+    case "saved":
     case "refused": {
-      if (!trackerCredentialFree(result)) return { tone: "bad", text: `The PR taking ${name} out was refused (${result.why}), ${kept}` };
-      const lead = `${name} is already out of the project config.`;
+      if (result.outcome === "refused" && !trackerCredentialFree(result)) return { tone: "bad", text: `The PR taking ${name} out was refused (${result.why}), ${kept}` };
+      const lead = result.outcome === "saved" ? savedNotice(`${name} is no longer the project's tracker.`, result).text : `${name} is already out of the project config.`;
       // A removal not sent has no failure text; the UI always sends it once the base branch is off.
       if (removal === null) return { tone: "bad", text: `${lead} The stored credential was not removed${failure ? `: ${failure}` : "."}` };
       return { tone: "good", text: `${lead} ${removal.removed ? "Removed the stored credential." : "No stored credential to remove."}` };
@@ -564,6 +571,8 @@ export function dopplerDisconnectNotice(...[result, failure]: SettledStep<Propos
       return { tone: "bad", text: `The PR taking Doppler out was refused: ${result.why}` };
     case "pr-failed":
       return { tone: "warn", text: `The branch may be pushed, but the PR taking Doppler out was not opened: ${result.why}` };
+    case "saved":
+      return savedNotice("Doppler is out of the project config.", result);
   }
 }
 
@@ -734,6 +743,9 @@ export function chatDisconnectNotice(name: string, ...[result, removal, failure]
       return { tone: "warn", text: `The PR switching ${name} off is already open. ${stays}`, url: result.pr.url };
     case "pr-failed":
       return { tone: "warn", text: `The branch may be pushed, but the PR switching ${name} off was not opened (${result.why}), ${kept}` };
+    // Only a tracker is ever saved without a PR.
+    case "saved":
+      return savedNotice(`${name} is off.`, result);
     case "refused": {
       if (!chatSettingsFree(result)) return { tone: "bad", text: `The PR switching ${name} off was refused (${result.why}), ${kept}` };
       const lead = `${name} is already off in the project config.`;
@@ -765,6 +777,8 @@ export function onePasswordDisconnectNotice(...[result, failure]: SettledStep<Pr
       return { tone: "bad", text: `The PR taking 1Password out was refused: ${result.why}` };
     case "pr-failed":
       return { tone: "warn", text: `The branch may be pushed, but the PR taking 1Password out was not opened: ${result.why}` };
+    case "saved":
+      return savedNotice("1Password is out of the project config.", result);
   }
 }
 

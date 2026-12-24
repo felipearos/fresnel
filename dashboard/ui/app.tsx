@@ -42,6 +42,7 @@ import type {
   IssueState,
   PresenceView,
   ProjectSetupView,
+  PullCap,
   ProjectView,
   StopKind,
 } from "../contracts";
@@ -96,6 +97,7 @@ import { SentinelPanel } from "./sentinel-panel";
 import { LearningsLoading, LearningsPanel } from "./learnings";
 import { ConfigOffNote } from "./agent-switch";
 import { AgentsMenu } from "./agents-menu";
+import { capHeld, capParts } from "./cap-model";
 import { missingCheckouts, supervisorLines } from "./crew-model";
 import { IssueLink, LabelText, RepoChip } from "./label";
 import { PluginDoctor } from "./doctor";
@@ -697,7 +699,8 @@ function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: Set
 
 /* -------------------------------------------------------------- overview */
 
-function LoopCard({ entry }: { entry: DashboardLoop }) {
+function LoopCard({ entry, cap }: { entry: DashboardLoop; cap: PullCap | undefined }) {
+  const held = capHeld(entry, cap);
   const { ref: gazeRef } = useGaze({ travel: 3, lookAt: "pointer" });
   const panels = ROLE_PANELS[entry.role];
   const currentClaims = entry.claims.filter((claim) => claim.status !== "expired");
@@ -765,6 +768,11 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
                       </li>
                     ))}
                   </ul>
+                )}
+                {held !== null && cap !== undefined && (
+                  <p className="text-xs text-status-warn" data-cap-held>
+                    Takes no new ticket: <span title={capParts(cap)}>{held}</span>
+                  </p>
                 )}
                 <div>
                   <div className="mb-1.5">
@@ -987,7 +995,7 @@ function Reconciliation({ data }: { data: DashboardOverview | null }) {
   );
 }
 
-function AgentCard({ entry, navigate, onSent }: { entry: DashboardLoop; navigate: (path: string) => void; onSent: () => void }) {
+function AgentCard({ entry, cap, navigate, onSent }: { entry: DashboardLoop; cap: PullCap | undefined; navigate: (path: string) => void; onSent: () => void }) {
   const control = useLoopControl(entry.loop);
   const refreshControl = control.refresh;
   const refresh = useCallback(() => {
@@ -996,7 +1004,7 @@ function AgentCard({ entry, navigate, onSent }: { entry: DashboardLoop; navigate
   }, [refreshControl, onSent]);
   return (
     <Controls entry={entry} status={control.read.state === "loading" ? null : control.read.data} onSent={refresh} contextMenu navigate={navigate}>
-      <LoopCard entry={entry} />
+      <LoopCard entry={entry} cap={cap} />
     </Controls>
   );
 }
@@ -1078,7 +1086,7 @@ function Overview({
               <Separator />
               <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {data
-                  ? data.loops.map((entry) => <AgentCard key={entry.loop} entry={entry} navigate={navigate} onSent={refresh} />)
+                  ? data.loops.map((entry) => <AgentCard key={entry.loop} entry={entry} cap={data.frontier?.view?.cap} navigate={navigate} onSent={refresh} />)
                   : [0, 1, 2].map((index) => <LoadingCard key={index} />)}
               </div>
             </>

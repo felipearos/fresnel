@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import type { ProjectSettingsView, SettingsWorktreeView } from "../contracts";
-import { settingsModel } from "./settings-model";
+import type { MergeRuleView, ProjectSettingsView, SettingsWorktreeView } from "../contracts";
+import { MERGE_LABEL, settingsModel } from "./settings-model";
 import { timeFormat } from "./time-format";
 
 // The page passes its global-zone formatter; UTC keeps the expected stamp fixed.
@@ -53,6 +53,13 @@ describe("settingsModel", () => {
       { path: "/home/op/wt/gone", branch: "old", loop: null, use: "unowned", tone: "warn", detail: "prunable" },
     ]);
     expect(model.worktreesProblem).toBeNull();
+  });
+
+  it("says who merges, and how (#928)", () => {
+    const merging = (merge: MergeRuleView) => settingsModel(view({ config: { ...view().config!, merge } }), STAMP).fields!.at(-1);
+    expect(merging({ by: "human", method: null, handoff: false })).toEqual({ label: MERGE_LABEL, value: "A person merges each pull request", mono: false });
+    expect(merging({ by: "loop", method: "mergify", handoff: true })?.value).toBe("An agent merges its own pull requests through the Mergify queue, and takes its next ticket while they wait");
+    expect(merging({ by: "loop", method: null, handoff: false })?.value).toBe("An agent merges its own pull requests");
   });
 
   it("shows a project's own worktrees folder without the default mark", () => {

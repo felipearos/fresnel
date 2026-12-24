@@ -91,6 +91,7 @@ import {
   type TreeShow,
 } from "./backlog-model";
 import { matchesQuery, pageOf, paginate } from "./pager-model";
+import { capNote } from "./cap-model";
 import { FilterChips, Pager, SearchBox } from "./pager";
 
 /* ------------------------------------------------------------- primitives */
@@ -1584,6 +1585,7 @@ export function Backlog({
   // A repository taken out of the project, or the last unplaced ticket placed, leaves nothing to filter by.
   const repo = choices.includes(chosen) ? chosen : EVERY_REPO;
   const whole = frontier?.view ?? null;
+  const held = capNote(whole?.cap);
   const view = useMemo(() => (whole === null ? null : inRepository(whole, repo)), [whole, repo]);
   const readyCount = view === null ? 0 : view.ready.reduce((sum, group) => sum + group.tickets.length, 0);
   const stuck = view === null ? noStuckGroups() : stuckGroups(view, loops, nowMs);
@@ -1721,6 +1723,12 @@ export function Backlog({
           <>
             <StaleNote frontier={frontier} />
             <RepositoryNotes frontier={frontier} />
+            {held !== null && (
+              <p className="flex items-start gap-1.5 text-xs text-status-warn" data-cap-note>
+                <CircleAlert className="mt-px size-3.5 shrink-0" />
+                {held}
+              </p>
+            )}
             <RepositoryFilter
               choices={choices}
               value={repo}

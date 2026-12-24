@@ -69,6 +69,7 @@ import type {
   VerifierRulesView,
   WorktreeSetupRecord,
   WorktreeSetupStepConfig,
+  MergeRuleView,
   WorktreeSetupStepState,
   WorktreeSetupStepView,
 } from "./contracts";
@@ -356,6 +357,8 @@ export interface AgentProjectConfig {
    * them, never every agent path.
    */
   worktreeSetup: WorktreeSetupStepConfig[];
+  /** Who merges, as `project-config --json` resolves it. Never a reason to fail the read: the Settings page shows it. */
+  merge: MergeRuleView;
   /**
    * The config's `tracker` and `secrets` blocks as `project-config --json`
    * resolves them (defaults filled), or null when not an object. Optional and
@@ -992,6 +995,7 @@ export function parseAgentConfig(result: ExecResult): Read<AgentProjectConfig> {
       requiredChecks: narrowStrings(value.requiredChecks),
       refuseFiles: narrowStrings(value.refuseFiles),
       worktreeSetup: narrowWorktreeSetup(value.worktreeSetup),
+      merge: { by: value.merge === "human" ? "human" : "loop", method: optionalText(value.mergeMethod), handoff: isRecord(value.mergeHandoff) },
       tracker: isRecord(value.tracker) ? value.tracker : null,
       secrets: isRecord(value.secrets) ? value.secrets : null,
       plugins: narrowStrings(value.plugins),

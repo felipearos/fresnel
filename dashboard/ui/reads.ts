@@ -298,17 +298,20 @@ export function javRead(project: string | null): ReadTarget<RouteResponse<"GET /
   return oneShot(scoped(project, "/api/jav"));
 }
 
+/** One of the project's other repositories, as a read asks for it; absent, the first (#926, #928). */
+export const ofRepo = (repo: string | undefined): string => (repo === undefined ? "" : `?repo=${encodeURIComponent(repo)}`);
+
 /** The Settings page's overview (#689); a snapshot row, so the remote page reads it too. */
-export function settingsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/settings">> {
-  return oneShot(scoped(project, "/api/settings"));
+export function settingsRead(project: string | null, repo?: string): ReadTarget<RouteResponse<"GET /api/settings">> {
+  return oneShot(scoped(project, `/api/settings${ofRepo(repo)}`));
 }
 
 /**
  * The Settings page's Prompts section (#695); a relayed snapshot, so the
  * remote page reads it too. Read once: prompts change by a merged PR, rarely.
  */
-export function promptsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/settings/prompts">> {
-  return oneShot(scoped(project, "/api/settings/prompts"));
+export function promptsRead(project: string | null, repo?: string): ReadTarget<RouteResponse<"GET /api/settings/prompts">> {
+  return oneShot(scoped(project, `/api/settings/prompts${ofRepo(repo)}`));
 }
 
 /**
@@ -382,8 +385,8 @@ export function gateRunUrl(project: string | null): string {
  * presets, check names). Served by the local page only, and read once: the
  * check names cost the host a dozen gh calls, which the server caches.
  */
-export function settingsSuggestionsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/settings/suggestions">> {
-  return oneShot(scoped(project, "/api/settings/suggestions"));
+export function settingsSuggestionsRead(project: string | null, repo?: string): ReadTarget<RouteResponse<"GET /api/settings/suggestions">> {
+  return oneShot(scoped(project, `/api/settings/suggestions${ofRepo(repo)}`));
 }
 
 /** The worktrees folder check's URL: asked as the operator types, debounced, on the local page only. */
@@ -396,7 +399,7 @@ export function agentGuideRead(project: string | null): ReadTarget<RouteResponse
 }
 
 export function setupDefaultsRead(project: string | null, repo?: string): ReadTarget<RouteResponse<"GET /api/setup/defaults">> {
-  return oneShot(scoped(project, repo === undefined ? "/api/setup/defaults" : `/api/setup/defaults?repo=${encodeURIComponent(repo)}`));
+  return oneShot(scoped(project, `/api/setup/defaults${ofRepo(repo)}`));
 }
 
 /** The project's repositories and where each one's setup stands (#926). Polled: a merged setup pull request shows by itself. */
