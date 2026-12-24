@@ -79,9 +79,10 @@ export function HarnessNotice() {
         data-harness-notice
         className="border-b border-status-warn/30 bg-status-warn/[0.08] text-xs [overflow-wrap:anywhere]"
       >
-        <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2 px-4 py-1.5 text-left text-foreground hover:bg-status-warn/[0.06] max-md:min-h-8">
+        <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2 px-4 py-1.5 text-left text-foreground hover:bg-status-warn/[0.06] max-md:-mb-px max-md:min-h-8 max-md:py-0 max-md:data-[state=open]:py-1.5">
           <TriangleAlert className="size-3.5 shrink-0 text-status-warn" aria-hidden />
-          <span className="min-w-0">{notice.line}</span>
+          {/* One line on a phone, all of it once open. */}
+          <span className="min-w-0 max-md:group-data-[state=closed]:truncate">{notice.line}</span>
           <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" aria-hidden />
         </CollapsibleTrigger>
         <CollapsibleContent className="space-y-4 px-4 pt-1 pb-3 md:pl-9.5">

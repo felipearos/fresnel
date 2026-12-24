@@ -118,6 +118,8 @@ import { SESSION_ENDED, sessionEndedText, snapshotStamp } from "./remote-model";
 import { ReviewerPanel } from "./reviewer-panel";
 import type { LiveStatus } from "./live-stream";
 import type { Read } from "./query-reads";
+import { OldDataLine, PageFrame, PageHelpButton, PageProse, useOldData } from "./page-frame";
+import { oldDataOf, oldest } from "./page-frame-model";
 import { ReadNote } from "./read-note";
 import { POLL_MS } from "./reads";
 import { dataOf, fullListView, recentRows, recentTotal } from "./full-lists-model";
@@ -941,12 +943,12 @@ function Summary({ data }: { data: DashboardOverview }) {
  */
 function Reconciliation({ data }: { data: DashboardOverview | null }) {
   const intro = (
-    <div>
-      <h2 className="text-sm font-medium">Reconciliation</h2>
-      <p className="text-sm text-muted-foreground">
-        Checkouts Git still lists that are gone or prunable, and loop records no roster loop owns. They are not
-        loops.
-      </p>
+    <div className="max-md:contents">
+      <h2 className="text-sm font-medium max-md:sr-only">Reconciliation</h2>
+      <PageProse
+        className="text-sm text-muted-foreground"
+        text="Checkouts Git still lists that are gone or prunable, and loop records no roster loop owns. They are not loops."
+      />
     </div>
   );
   if (data === null) {
@@ -1039,6 +1041,9 @@ function repoUrlsOf(loops: readonly { loop: string; repoUrl: string | null }[]):
   return Object.fromEntries(loops.map((entry) => [entry.loop, entry.repoUrl]));
 }
 
+/** The pages drawn from the dashboard feed. */
+const FEED_PAGES: ReadonlySet<Page> = new Set<Page>(["agents", "backlog", "ownership", "reconciliation"]);
+
 /** One overview page, reading the dashboard feed the app polls for the sidebar too. */
 function Overview({
   project,
@@ -1063,6 +1068,8 @@ function Overview({
   const problem =
     view.kind === "error" || view.kind === "not-ready" ? <ReadProblem title="The loops could not be read" problem={view} /> : null;
   const repoUrls = repoUrlsOf(data?.loops ?? []);
+  // The other pages draw a read of their own, and say themselves when it is old.
+  useOldData(FEED_PAGES.has(page) && data !== null ? oldDataOf(feed) : null);
 
   switch (page) {
     case "agents":
@@ -1136,7 +1143,9 @@ function BacklogOverview({
   data: DashboardOverview;
   repoUrls: Record<string, string | null>;
 }) {
-  const view = fullListView(useFrontier(project).read);
+  const { read } = useFrontier(project);
+  useOldData(oldDataOf(read));
+  const view = fullListView(read);
   if (view.kind === "loading") return <BacklogLoading />;
   // A failed first read says so; a failed poll keeps drawing the last frontier.
   if (view.kind === "error") return <FullListError title="The backlog could not be read" message={view.message} />;
@@ -1183,6 +1192,7 @@ function FullDashboardOverview({
   draw: (full: Dashboard, refresh: () => void) => React.ReactNode;
 }) {
   const { read, refresh } = useFullDashboard(project);
+  useOldData(oldDataOf(read));
   const view = fullListView(read);
   if (view.kind === "loading") return loading;
   if (view.kind === "error") return <FullListError title="The dashboard could not be read" message={view.message} />;
@@ -1531,6 +1541,7 @@ function LoopDetail({
   const loopSpend = usageData?.loops.find((row) => row.loop === name) ?? null;
   const loopTasks = usageData?.tasks.filter((task) => task.loop === name) ?? [];
   const lastCommand = controlStatus?.commands[0] ?? null;
+  useOldData(oldest([oldDataOf(feed), oldDataOf(panel)]));
 
   const back = (
     <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" asChild>
@@ -2366,13 +2377,17 @@ function DashboardApp() {
   if (screen.page === "landing") return <Outlet />;
   // The host's settings apply before any project exists (or while the list is
   // unreadable), so they draw in a bare shell rather than wait on one.
-  if (chrome === null && screen.page === "host-settings") return <BareShell title={HOST_SETTINGS_TITLE} />;
+  if (chrome === null && screen.page === "host-settings") return <PageFrame><BareShell title={HOST_SETTINGS_TITLE} /></PageFrame>;
   if (chrome === null) return <NoProjectYet projects={projects} go={go} opening={screen.page === "factory" ? "Opening All projects…" : undefined} />;
   // Keyed by project: switching remounts every page, so nothing on screen
   // belongs to the project that was shown before. One element for the floor
   // and a project's pages, so moving between the floor and the project whose
   // sidebar it keeps does not remount the chrome.
-  return <ProjectApp key={chrome} project={chrome} screen={screen} rest={rest} projects={list} go={go} />;
+  return (
+    <PageFrame>
+      <ProjectApp key={chrome} project={chrome} screen={screen} rest={rest} projects={list} go={go} />
+    </PageFrame>
+  );
 }
 
 /**
@@ -2394,16 +2409,26 @@ export function LandingPage(): React.ReactNode {
   return <NoProjectYet projects={projects} go={go} />;
 }
 
+/** Between the frame and the page: on a phone, 16px at the sides and 12px under the header (#990). */
+const GUTTER = "px-4 pt-3 pb-8 md:px-8 md:pt-8";
+
+/** What every project page says of itself, at its foot or, on a phone, in the header's help. */
+const REFRESH_NOTE = `Refreshes every ${POLL_MS / 1000} seconds. Loop controls leave a command in the loop's inbox, applied at its next iteration boundary; the outcome shown is what the loop recorded.`;
+
 /** A page that needs no project, drawn without the project chrome while there is none: its title and the route's body. */
 function BareShell({ title }: { title: string }) {
   const sessionEnded = useSessionEnded();
+  const tf = useTimeFormat();
   return (
     <div data-bare-shell className="min-h-svh">
       <header data-frame-header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
         <h1 className="truncate text-sm font-medium">{title}</h1>
+        <div className="ml-auto md:hidden">
+          <PageHelpButton />
+        </div>
       </header>
-      {sessionEnded && <SessionEndedStrip text={SESSION_ENDED} />}
-      <main className="mx-auto w-full max-w-6xl px-6 py-8 sm:px-8">
+      {sessionEnded ? <SessionEndedStrip text={SESSION_ENDED} /> : <OldDataLine clock={tf} />}
+      <main data-page-body className={cn("mx-auto w-full max-w-6xl", GUTTER)}>
         <Outlet />
       </main>
     </div>
@@ -2746,8 +2771,14 @@ function ProjectApp({
               )}
               {screen.page === "factory" && (
                 <div className="ml-auto flex items-center gap-1">
+                  <PageHelpButton after={REFRESH_NOTE} />
                   <FloorSettingsLink />
                   <AddProjectButton go={go} />
+                </div>
+              )}
+              {settingsMode && (
+                <div className="ml-auto md:hidden">
+                  <PageHelpButton />
                 </div>
               )}
               {/* The stamp and routing are one project's; the floor reads every project and says so itself. */}
@@ -2756,6 +2787,7 @@ function ProjectApp({
                   <div className="mr-2 hidden items-center gap-2 sm:flex">
                     <FeedStamp feed={feed} setup={stamp} live={liveStatus} />
                   </div>
+                  <PageHelpButton after={REFRESH_NOTE} />
                   {/* Project-wide, like the sheets beside it: it pauses every agent of the project. */}
                   <ProjectSleepToggle project={project} compact />
                   {/* Verifier, Sentinel, Reviewer and Difficulty routing, each with its state, behind one button. */}
@@ -2775,6 +2807,8 @@ function ProjectApp({
                 </div>
               )}
             </header>
+            {/* The strip of an ended session says how old the page is itself. */}
+            {!sessionEnded && <OldDataLine clock={tf} />}
             {/* Shown on every page of the project, the floor included: a sleeping project explains its idle agents. */}
             <ProjectSleepBanner project={project} />
             {/* About the host, so the same on every project's pages and on the floor. */}
@@ -2809,7 +2843,7 @@ function ProjectApp({
               onLayoutChanged={split.onLayoutChanged}
             >
               <ResizablePanel id="page" minSize={panelOpen ? PAGE_MIN_SIZE : undefined} className="flex min-w-0 flex-col" style={{ overflow: "visible", maxHeight: "none" }}>
-                <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8 sm:px-8">
+                <div data-page-body className={cn("mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8", GUTTER)}>
                   {/* The page body is the matched route's (router.tsx); it reads what it needs from this context. */}
                   <ProjectPageContext.Provider value={page}>
                     {/* None on a page without the panel: numbers stay plain links out. */}
@@ -2818,10 +2852,8 @@ function ProjectApp({
                     </PanelOpenerContext.Provider>
                   </ProjectPageContext.Provider>
 
-                  <footer className={cn("mt-auto pt-4 text-xs text-muted-foreground", settingsMode && "hidden")}>
-                    Refreshes every {POLL_MS / 1000} seconds. Loop controls leave a command in the loop's inbox, applied at
-                    its next iteration boundary; the outcome shown is what the loop recorded.
-                  </footer>
+                  {/* On a phone the header's help says it. */}
+                  <footer className={cn("mt-auto pt-4 text-xs text-muted-foreground max-md:hidden", settingsMode && "hidden")}>{REFRESH_NOTE}</footer>
                 </div>
               </ResizablePanel>
               {panelOpen && (

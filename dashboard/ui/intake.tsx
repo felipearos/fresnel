@@ -94,6 +94,8 @@ import { TrailEntryItem } from "./trail-entry";
 import { IntakeThemeSelector } from "./intake-theme";
 import { intakeSignal } from "./intake-signal-model";
 import { IntakeSignalIcon } from "./intake-signal";
+import { OldDataLine, PageFrame, PageHelpButton, useOldData } from "./page-frame";
+import { oldDataOf } from "./page-frame-model";
 import { SessionEndedStrip } from "./remote";
 import { useSessionEnded } from "./session";
 import { Tip } from "./tip";
@@ -108,8 +110,11 @@ function shown<T>(read: Read<T>): T | null {
   return read.state === "loading" ? null : read.data;
 }
 
+const REFRESH_NOTE = "Actualización automática cada minuto";
+
 /** A refresh failed but earlier data is still on screen: say so, quietly. */
 function Stale<T>({ read }: { read: Read<T> }) {
+  useOldData(oldDataOf(read));
   if (read.state !== "error" || read.data === null) return null;
   return <p className="text-xs text-muted-foreground">No se pudo actualizar: {read.message}</p>;
 }
@@ -1055,7 +1060,7 @@ function IntakeSidebar({
         ))}
       </SidebarContent>
       <SidebarFooter className="border-t p-4 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
-        Actualización automática cada minuto
+        {REFRESH_NOTE}
       </SidebarFooter>
     </Sidebar>
   );
@@ -1085,7 +1090,21 @@ export function IntakeNotFound({ project }: { project: string | null }) {
   );
 }
 
-export function IntakePage({ project }: { project: string }) {
+/** The frame's clock here is Chile's, as every time on this page. */
+const CLOCK = { date: chileDate, time: chileTime, dayTime: chileDateTime };
+
+const oldDataText = (time: string | null): string =>
+  time === null ? "Datos antiguos, la última lectura falló" : `Datos ${time.includes(" ") ? "del" : "de las"} ${time}, la última lectura falló`;
+
+export function IntakePage(props: { project: string }) {
+  return (
+    <PageFrame>
+      <Intake {...props} />
+    </PageFrame>
+  );
+}
+
+function Intake({ project }: { project: string }) {
   const tickets = useIntake(project).read;
   const view = shown(tickets);
   const sessionEnded = useSessionEnded();
@@ -1116,10 +1135,12 @@ export function IntakePage({ project }: { project: string }) {
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-3">
             <Badge variant="outline" className="hidden sm:inline-flex">{section === "tickets" ? "Tickets" : "Métricas"}</Badge>
+            <PageHelpButton label="Acerca de esta página" after={`${REFRESH_NOTE}.`} />
             <IntakeThemeSelector />
           </div>
         </header>
         {sessionEnded && <SessionEndedStrip text="Tu sesión terminó." action="Iniciar sesión" />}
+        {!sessionEnded && <OldDataLine clock={CLOCK} words={oldDataText} />}
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-4 py-3 md:px-6">
           <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
             <h2 className="text-base font-medium">{section === "tickets" ? "Tickets" : "Métricas"}</h2>
@@ -1130,7 +1151,7 @@ export function IntakePage({ project }: { project: string }) {
             )}
           </div>
           <div className={section === "tickets" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"}>
-            <Stale read={tickets} />
+            {section === "tickets" && <Stale read={tickets} />}
             {/* Loading and ready draw the same `Tickets` in the same slot, so
                 filters typed before the read lands survive it. */}
             {view === null && tickets.state === "error" ? (
