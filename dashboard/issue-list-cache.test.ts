@@ -275,4 +275,71 @@ describe("createIssueListCache", () => {
     await expect(early).resolves.toEqual(["early"]);
     await expect(cache.get("k", async () => ["never"])).resolves.toEqual(["late"]);
   });
+
+  describe("with limits for one get", () => {
+    const LONGER = { ttlMs: 4 * TTL, maxStaleMs: 2 * MAX_STALE };
+
+    it("serves a value by that get's TTL, and by the cache's own on a get without limits", async () => {
+      const { clock, cache } = setup();
+      await cache.get("k", async () => ["old"]);
+      clock.t += LONGER.ttlMs - 1;
+      const load = vi.fn(async () => ["new"]);
+      await expect(cache.get("k", load, LONGER)).resolves.toEqual(["old"]);
+      expect(load).not.toHaveBeenCalled();
+      // The same value at the same moment, past the cache's own TTL.
+      await expect(cache.get("k", load)).resolves.toEqual(["old"]);
+      expect(load).toHaveBeenCalledTimes(1);
+    });
+
+    it("refreshes a value past that get's TTL", async () => {
+      const { clock, cache } = setup();
+      await cache.get("k", async () => ["old"]);
+      clock.t += LONGER.ttlMs;
+      const load = vi.fn(async () => ["new"]);
+      await expect(cache.get("k", load, LONGER)).resolves.toEqual(["old"]);
+      expect(load).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the last good value through a degraded load up to that get's max stale", async () => {
+      const { clock, cache } = setup();
+      await cache.get("k", async () => ["good"]);
+      clock.t += LONGER.maxStaleMs;
+      await expect(cache.get("k", async () => null, LONGER)).resolves.toEqual(["good"]);
+      // Settled under the same limits: the degraded load did not drop it.
+      await settle();
+      expect(cache.failing("k")).toBe(true);
+      clock.t += 1;
+      await expect(cache.get("k", async () => null, LONGER)).resolves.toBeNull();
+    });
+
+    it("does not serve a value past the cache's own max stale on a get without limits", async () => {
+      const { clock, cache } = setup();
+      await cache.get("k", async () => ["good"]);
+      clock.t += MAX_STALE + 1;
+      await expect(cache.get("k", async () => ["never"], { ...LONGER, ttlMs: 2 * MAX_STALE })).resolves.toEqual(["good"]);
+      await expect(cache.get("k", async () => null)).resolves.toBeNull();
+    });
+
+    it("tries a degraded load again after retryMs, and a good one only after ttlMs", async () => {
+      const { clock, cache } = setup();
+      const limits = { ...LONGER, retryMs: 5_000 };
+      await cache.get("k", async () => ["good"], limits);
+      clock.t += limits.ttlMs;
+      const degraded = vi.fn(async () => null);
+      await cache.get("k", degraded, limits);
+      await settle();
+      clock.t += limits.retryMs - 1;
+      await expect(cache.get("k", degraded, limits)).resolves.toEqual(["good"]);
+      expect(degraded).toHaveBeenCalledTimes(1);
+      clock.t += 1;
+      const better = vi.fn(async () => ["better"]);
+      await expect(cache.get("k", better, limits)).resolves.toEqual(["good"]);
+      expect(better).toHaveBeenCalledTimes(1);
+      await settle();
+      // Working again: back to the TTL.
+      clock.t += limits.ttlMs - 1;
+      await expect(cache.get("k", better, limits)).resolves.toEqual(["better"]);
+      expect(better).toHaveBeenCalledTimes(1);
+    });
+  });
 });
