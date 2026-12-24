@@ -53,7 +53,14 @@ it("shows the project of a checkout, from a linked worktree too, and why it cann
   expect(member.status, member.stderr).toBe(0);
   expect(JSON.parse(member.stdout)).toMatchObject({ id: "acme-api", name: "Acme", repo: "web", home: "api", repos: [{ key: "api" }, { label: "repo:web" }] });
 
+  // What `start.sh` puts in the name of a supervisor's unit (#920): nothing at home.
+  const key = (cwd: string) => { const { status, stdout } = show(cwd, "sibling-key"); return [status, stdout]; };
+  expect(key(loop)).toEqual([0, "web\n"]);
+  expect(key(api)).toEqual([0, ""]);
+  expect(key(clone("acme-solo"))).toEqual([0, ""]);
+
   rmSync(file);
+  expect(key(loop)).toEqual([1, ""]);
   const broken = show(loop, "show");
   expect(broken.status).toBe(1);
   expect(broken.stderr).toContain("belongs to project 'acme-api'");
