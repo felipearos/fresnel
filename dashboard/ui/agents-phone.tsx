@@ -10,7 +10,6 @@ import { flushSync } from "react-dom";
 import type { ControlView, DashboardLoop, DashboardOverview, PullCap } from "../contracts";
 import { ROLE_PANELS } from "../contracts";
 import { Blobatar } from "@/components/ui/blobatar";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { type AgentRow, agentRows, firstWith, offSummary, shownFor } from "./agent-rows-model";
@@ -19,7 +18,9 @@ import { capHeld, capParts } from "./cap-model";
 import { ChatSheet, TalkButton, useTalk } from "./chat";
 import { talkOnCard } from "./chat-model";
 import { caseLine } from "./ci-health-model";
-import { Controls, controlsBusy, type ControlsMemory, useControlsMemories } from "./controls";
+import { answerSettled, waitingLine } from "./agent-actions-model";
+import { settledBy } from "./control-model";
+import { Controls, controlsBusy, HoldNotice, useControlsMemories } from "./controls";
 import { supervisorLines } from "./crew-model";
 import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
 import { rowMark } from "./detail-sheet-model";
@@ -88,13 +89,15 @@ export function PhoneAgents({
   const [allRunning, setAllRunning] = useState(false);
   const memoryOf = useControlsMemories();
   // Apart from the rows': each half shows the answers to its own commands.
-  const heldMemoryOf = useControlsMemories();
+  const footMemoryOf = useControlsMemories();
   // The chats live here and not in the sheet: closing an agent's sheet must not lose what was said in it.
   const [talks, setTalks] = useState<ReadonlyMap<string, Talk>>(new Map());
   const keepTalk = useCallback((loop: string, talk: Talk) => setTalks((all) => new Map(all).set(loop, talk)), []);
 
   const controlOf = (loop: string): ControlView | null => controls.get(loop) ?? null;
-  const rows = agentRows(loops, { controlOf, cap, offOf });
+  /** What a row says of a command sent from its sheet, once the sheet is closed over the answer. */
+  const waitsOf = (loop: string): string | null => (sheet.isOpen && sheet.record === loop ? null : waitingLine(footMemoryOf(loop).state));
+  const rows = agentRows(loops, { controlOf, cap, offOf, waitsOf });
   // Without these an agent that waits for an answer would sit among the paused ones, then jump to the top.
   const settled = useWaited(CONTROLS_WAIT_MS) || (reads.length === loops.length && reads.every((read) => read.state !== "loading"));
 
@@ -133,7 +136,7 @@ export function PhoneAgents({
     const hidden = busy.find((loop) => placeOf(loop) === null);
     if (settled && hidden !== undefined) goTo(hidden);
   };
-  const busy = loops.map((entry) => entry.loop).filter((loop) => controlsBusy(memoryOf(loop)));
+  const busy = loops.map((entry) => entry.loop).filter((loop) => controlsBusy(memoryOf(loop)) || waitsOf(loop) !== null);
   const groupOf = new Map([...rows.needs, ...rows.running, ...rows.off].map((row) => [row.entry.loop, row.group]));
   const moved = busy.map((loop) => `${loop} ${groupOf.get(loop)}`).join();
   useEffect(() => {
@@ -141,6 +144,15 @@ export function PhoneAgents({
     const timer = window.setTimeout(() => settle.current());
     return () => window.clearTimeout(timer);
   }, [settled, moved]);
+
+  // A closed sheet draws no controls, so the page lets an answer go once the agent shows what it promised.
+  useEffect(() => {
+    for (const entry of loops) {
+      const { state, dispatch } = footMemoryOf(entry.loop);
+      if (settledBy(state.last, state.lastBody, controlOf(entry.loop))) dispatch({ type: "dismiss" });
+      else if (!state.seen && answerSettled(state.last, entry)) dispatch({ type: "seen" });
+    }
+  });
 
   const backlog = pagePath(project, "/backlog");
   const counters: Counter[] = [
@@ -223,14 +235,19 @@ export function PhoneAgents({
               control={controlOf(entry.loop)}
               cap={cap}
               talk={talks.get(entry.loop) ?? null}
-              memory={heldMemoryOf(entry.loop)}
-              onSent={sentFor(entry.loop)}
             />
           ),
           foot: (
-            <Button type="button" variant="outline" className="h-11 flex-1" onClick={() => navigate(`/loops/${encodeURIComponent(entry.loop)}`)}>
-              Open page
-            </Button>
+            <Controls
+              entry={entry}
+              status={controlOf(entry.loop)}
+              onSent={sentFor(entry.loop)}
+              contextMenu
+              part="foot"
+              shown={sheet.isOpen}
+              memory={footMemoryOf(entry.loop)}
+              navigate={navigate}
+            />
           ),
         })}
       </DetailSheet>
@@ -309,16 +326,12 @@ function AgentDetail({
   control,
   cap,
   talk,
-  memory,
-  onSent,
 }: {
   entry: DashboardLoop;
   control: ControlView | null;
   cap: PullCap | undefined;
   /** Null for the one draw before the page has it. */
   talk: Talk | null;
-  memory: ControlsMemory;
-  onSent: () => void;
 }) {
   const held = capHeld(entry, cap);
   const panels = ROLE_PANELS[entry.role];
@@ -345,7 +358,8 @@ function AgentDetail({
         <p className="text-sm text-muted-foreground">No checkout is attributed to this loop, so nothing about it is known.</p>
       ) : (
         <>
-          <Controls entry={entry} status={control} onSent={onSent} contextMenu part="hold" memory={memory} />
+          {/* A hold a dead supervisor left behind is not what the agent waits for. */}
+          {entry.supervisor === "alive" && <HoldNotice entry={entry} status={control} />}
           {entry.stopReason && <StopReason reason={entry.stopReason} action={offerTalk && talkButton("Investigate")} />}
           {entry.runnerFailure.current && <RunnerFailure failure={entry.runnerFailure} repoUrl={entry.repoUrl} />}
           {entry.retry && <RetryState retry={entry.retry} />}

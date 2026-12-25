@@ -53,6 +53,7 @@ import {
   scoped,
   settledBy,
 } from "./control-model";
+import { type MenuEntry, type MenuIcon, type MenuItem, type MenuRun, askFirst, mainAction, menuOf, phoneMenu } from "./agent-actions-model";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
@@ -487,10 +488,10 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 /**
  * The confirmation every destructive action goes through: Stop (after this
- * iteration or phase), Stop now, Restart and giving a ticket back. One dialog,
- * so the right-click menu and the page ask the same way: what happens, in
- * plain words, what stays in the worktree, an optional reason, and the
- * mechanics folded away under "Technical details".
+ * iteration or phase), Stop now, Restart, giving a ticket back and, on a
+ * phone, Stop loop. One dialog, so the right-click menu and the page ask the
+ * same way: what happens, in plain words, what stays in the worktree, an
+ * optional reason, and the mechanics folded away under "Technical details".
  */
 function ConfirmDialog({
   entry,
@@ -530,7 +531,8 @@ function ConfirmDialog({
     );
   if (confirm === null || copy === null) return null;
   const body = (
-    <div className="space-y-3">
+    // The dialog is a grid: without a floor of 0, a long file name in the worktree's list pushes it off a phone.
+    <div className="min-w-0 space-y-3">
       <div className="rounded-md border bg-muted/20 p-3">
         <p className="mb-1.5 text-xs font-medium">What stays in the worktree</p>
         {worktree}
@@ -550,7 +552,7 @@ function ConfirmDialog({
       </DisabledTip>
       {copy.details && (
         <details className="text-xs text-muted-foreground">
-          <summary className="cursor-pointer select-none">Technical details</summary>
+          <summary className="cursor-pointer select-none max-md:py-2">Technical details</summary>
           <p className="mt-1.5">{copy.details}</p>
         </details>
       )}
@@ -622,6 +624,14 @@ function confirmCopy(
           "SIGTERM to the loop's process group, then SIGKILL if it has not ended within 10 seconds. Only the process group named by this checkout's supervisor.pid is signalled, and only once that pid is checked to be this checkout's ralph.sh. Every signal is recorded in .ralph/control/signals.jsonl.",
         confirm: "Stop now",
         icon: <Zap className="size-3.5" />,
+      };
+    case "deny":
+      return {
+        title: `Stop ${loop} instead of continuing?`,
+        description: "Ends this run as blocked. Its claim, branch and worktree stay as they are, and Start runs it again.",
+        details: "Sent as deny: the answer to what the loop asked, recorded as a blocked stop.",
+        confirm: "Stop loop",
+        icon: <CircleStop className="size-3.5" />,
       };
     case "restart":
       return {
@@ -704,6 +714,77 @@ function SplitButton({
   );
 }
 
+const MENU_ICON: Record<MenuIcon, Icon> = {
+  retry: RotateCw,
+  play: Play,
+  undo: Undo2,
+  check: Check,
+  x: X,
+  pause: Pause,
+  stop: CircleStop,
+  zap: Zap,
+  restart: RotateCcw,
+  activity: Activity,
+  settings: Settings,
+  folder: FolderPlus,
+};
+
+function MenuGlyph({ icon }: { icon: MenuIcon }) {
+  const Glyph = MENU_ICON[icon];
+  return <Glyph />;
+}
+
+/** The page and Models open without a command, so nothing on its way turns them off. */
+const sends = ({ run }: MenuItem): boolean => run.kind !== "page" && run.kind !== "models";
+
+function Unsaved({ count }: { count: number }) {
+  return count > 0 ? <span className="ml-auto text-xs text-status-info">{count} unsaved</span> : null;
+}
+
+/** One entry of the long-press menu, as `menuOf` lists them. */
+function LongPressEntry({
+  entry,
+  busy,
+  lockTitle,
+  drafts,
+  onRun,
+}: {
+  entry: MenuEntry;
+  busy: boolean;
+  lockTitle: string | undefined;
+  drafts: number;
+  onRun: (item: MenuItem) => void;
+}) {
+  if (entry === "separator") return <ContextMenuSeparator />;
+  if ("note" in entry) return <ContextMenuItem disabled>{entry.note}</ContextMenuItem>;
+  const itemOf = (item: MenuItem, under?: MenuIcon) => (
+    <ContextMenuItem
+      key={item.id}
+      disabled={busy && sends(item)}
+      title={sends(item) ? lockTitle : undefined}
+      variant={item.red ? "destructive" : "default"}
+      onSelect={() => onRun(item)}
+    >
+      {/* The submenu's own icon is not said again on each line of it. */}
+      {item.icon !== under && <MenuGlyph icon={item.icon} />}
+      {item.label}
+      {item.run.kind === "models" && <Unsaved count={drafts} />}
+    </ContextMenuItem>
+  );
+  if (!("items" in entry)) return itemOf(entry);
+  return (
+    <ContextMenuSub>
+      <ContextMenuSubTrigger disabled={busy} title={lockTitle} className={entry.red ? "text-destructive" : undefined}>
+        <MenuGlyph icon={entry.icon} />
+        {entry.label}
+      </ContextMenuSubTrigger>
+      <ContextMenuSubContent>
+        {entry.items.map((item, index) => (item === "separator" ? <ContextMenuSeparator key={index} /> : itemOf(item, entry.icon)))}
+      </ContextMenuSubContent>
+    </ContextMenuSub>
+  );
+}
+
 /** What a loop's controls remember between draws. */
 export interface ControlsMemory {
   state: ControlsState;
@@ -782,6 +863,7 @@ export function Controls({
   initial,
   contextMenu = false,
   part,
+  shown = false,
   memory,
   navigate,
   children,
@@ -792,11 +874,13 @@ export function Controls({
   initial?: Partial<ControlsState>;
   contextMenu?: boolean;
   /**
-   * One half of what `contextMenu` draws, for a phone (#996): `menu` is the
-   * row with its long press, `hold` what the loop is held for with its
-   * buttons, for the sheet the row opens. Each shows the answers to its own.
+   * What a phone draws in place of the card (#996, #997): `menu` is the row
+   * with its long press, `foot` the actions at the foot of the sheet the row
+   * opens. Each shows the answers to its own, and both ask before Stop loop.
    */
-  part?: "menu" | "hold";
+  part?: "menu" | "foot";
+  /** With `foot`: whether its sheet is open, so that an answer drawn in it has been seen. */
+  shown?: boolean;
   /** Where the state is kept, for a page that may draw this loop's controls in another place while a command is out. */
   memory?: ControlsMemory;
   navigate?: (path: string) => void;
@@ -816,6 +900,8 @@ export function Controls({
   // A saved orchestrator change waits for this run to be restarted.
   const restartRun = useLineupRestart(entry.loop);
   const menuTrigger = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const controls = controlsFor(entry, status);
   const {
     live,
     hold,
@@ -835,13 +921,12 @@ export function Controls({
     recoverable,
     unavailable,
     canGate,
-    canCreateCheckout,
     canReissue,
     nothingApplies,
-  } = controlsFor(entry, status);
+  } = controls;
   // The sidebar and the agent cards are narrow: there a hold's decision buttons
-  // must sit side by side without crowding the question they answer. The sheet has the room.
-  const holdSize = contextMenu && part !== "hold" ? "xs" : "sm";
+  // must sit side by side without crowding the question they answer.
+  const holdSize = contextMenu ? "xs" : "sm";
 
   const send = useCallback(
     async (action: Action, body: Record<string, unknown> = {}): Promise<Answer | null> => {
@@ -962,6 +1047,8 @@ export function Controls({
         return void send("stop-now", { ...withWhy(null), confirm: true });
       case "restart":
         return void send("restart", { stopKind: "blocked", ...withWhy("restarted from the dashboard to apply the lineup"), confirm: true });
+      case "deny":
+        return void send("deny", withWhy(null));
       case "claim":
         return void send(subject.action, { issue: subject.issue, ...withWhy(null), confirm: true });
     }
@@ -972,16 +1059,313 @@ export function Controls({
   const busy = pending !== null || lock.disabled;
   const lockTitle = lock.disabled ? (lock.why ?? undefined) : undefined;
   const label = (action: Action) => (pending?.action === action ? `${ACTION_LABEL[action]}…` : ACTION_LABEL[action]);
-  const question = status?.pendingApprovals[0]?.question ?? hold?.why;
   const stale = live && entry.run !== null && restartRun === entry.run;
   const failure = canRetry ? entry.stopReason : null;
   const retryAndStart = () => void sendChain([["retry", {}], ["start", {}]], { recorded: true });
   const continueAndStopAsking = (phase: Phase) => void sendChain([["approve", {}], ["disarm-gate", { phase }]]);
+  const openPage = () => navigate?.(`/loops/${encodeURIComponent(entry.loop)}`);
+  /** What an item of the long press or of the sheet's foot does. */
+  const run = (item: MenuItem): void => {
+    const what: MenuRun = part === undefined ? item.run : askFirst(item.run);
+    switch (what.kind) {
+      case "send":
+        return void send(what.action, what.body);
+      case "retry-start":
+        return retryAndStart();
+      case "stop-asking":
+        return continueAndStopAsking(what.phase);
+      case "confirm":
+        return open(what.confirm);
+      case "page":
+        return openPage();
+      case "models":
+        return setSettingsOpen(true);
+    }
+  };
+
+  const inFoot = part === "foot";
+  useEffect(() => {
+    if (inFoot && shown && last !== null && !state.seen) dispatch({ type: "seen" });
+  }, [inFoot, shown, last, state.seen, dispatch]);
+  // A phone's Back closes the sheet from under its dialog: left open, the dialog would be there when the sheet opens next.
+  useEffect(() => {
+    if (!inFoot) return;
+    return () => {
+      dispatch({ type: "close-confirm" });
+      setSettingsOpen(false);
+    };
+  }, [inFoot, dispatch, setSettingsOpen]);
+
+  const models = (
+    <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
+      <SheetTrigger asChild>
+        <Button size="sm" variant="outline" className={contextMenu ? "hidden" : undefined}>
+          <Settings className="size-3.5" />
+          Models
+          {draftChanges > 0 && (
+            <span className="inline-flex items-center gap-1 text-xs font-normal text-status-info">
+              <span className="size-1.5 rounded-full bg-status-info" aria-hidden />
+              {draftChanges} unsaved
+            </span>
+          )}
+        </Button>
+      </SheetTrigger>
+      <SheetContent
+        className="w-full gap-0 overflow-y-auto sm:max-w-2xl"
+        onCloseAutoFocus={contextMenu ? (event) => {
+          event.preventDefault();
+          (inFoot ? more : menuTrigger).current?.focus();
+        } : undefined}
+      >
+        <SheetHeader className="border-b pr-12">
+          <SheetTitle className="flex items-center gap-2">
+            Model lineup
+            <Badge variant="outline" className="font-mono font-normal text-muted-foreground">
+              {entry.loop}
+            </Badge>
+          </SheetTitle>
+          <SheetDescription>Which model runs each stage of this loop.</SheetDescription>
+        </SheetHeader>
+        <div className="p-4">
+          <LineupEditor
+            loop={entry.loop}
+            role={entry.role}
+            // Restart's own confirmation, with its worktree warning, over the page.
+            onRestart={canRestart && !busy ? () => {
+              setSettingsOpen(false);
+              open({ kind: "restart" });
+            } : undefined}
+            // The run going now read the previous lineup: the page says so until it is restarted.
+            onOrchestratorSaved={live && entry.run !== null ? () => keepLineupRestart(entry.loop, entry.run) : undefined}
+          />
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+  const dialog = (
+    <ConfirmDialog
+      entry={entry}
+      confirm={confirm}
+      checkout={checkout}
+      why={why}
+      busy={busy}
+      lockTitle={lockTitle}
+      still={confirm !== null && confirm === seededConfirm}
+      onWhy={(text) => dispatch({ type: "edit-why", text })}
+      onCancel={() => dispatch({ type: "close-confirm" })}
+      onConfirm={confirmed}
+    />
+  );
+  const waiting = (
+    <>
+      {queued && (
+        <Notice tone="info" icon={Clock} title="Relayed">
+          {RELAY_QUEUED}…
+        </Notice>
+      )}
+
+      {pending?.action === "stop-now" && !queued && (
+        <Notice tone="info" icon={Clock} title="Stopping now">
+          Signalling the loop's process group and waiting for it to exit…
+        </Notice>
+      )}
+    </>
+  );
+  const restarting = pending?.action === "restart" && (
+    <Notice tone="info" icon={Clock} title="Restarting">
+      Waiting for the stop to be confirmed and the supervisor to exit…
+    </Notice>
+  );
+  const answer = (
+    <>
+      {last && "failed" in last && (
+        <Notice tone="bad" icon={CircleAlert} title="The command could not be sent" onDismiss={() => dispatch({ type: "dismiss" })}>
+          <CommandErrorNotice error={last.failed} />
+        </Notice>
+      )}
+      {last && "action" in last && last.action === "start" && (
+        <Notice
+          tone={START_LOOK[last.outcome].tone}
+          icon={START_LOOK[last.outcome].icon}
+          title={START_LOOK[last.outcome].label}
+          meta={
+            <>
+              {last.pid !== null && <Chip mono>pid {last.pid}</Chip>}
+              <Age iso={last.at} />
+            </>
+          }
+          onDismiss={() => dispatch({ type: "dismiss" })}
+        >
+          {last.why}
+        </Notice>
+      )}
+      {last && "action" in last && last.action === "restart-to-apply" && (
+        <Notice
+          tone={RESTART_LOOK[last.outcome].tone}
+          icon={RESTART_LOOK[last.outcome].icon}
+          title={RESTART_LOOK[last.outcome].label}
+          meta={
+            <>
+              {last.halt && <Chip mono>{last.halt}</Chip>}
+              <Chip>stop {last.confirmation ?? "not sent"}</Chip>
+              {last.start?.pid != null && <Chip mono>pid {last.start.pid}</Chip>}
+              <Age iso={last.at} />
+            </>
+          }
+          onDismiss={() => dispatch({ type: "dismiss" })}
+          hint={
+            last.stop?.outcome === "needs-reconfirmation"
+              ? "Nothing was stopped: the loop restarted since this page loaded. Restart again to restart the new run."
+              : undefined
+          }
+        >
+          <p>{last.why}</p>
+          {last.checkout && (last.checkout.dirty || last.checkout.midTicket || !last.checkout.readable) && (
+            <div className="mt-2">
+              <CheckoutWarnings checkout={last.checkout} />
+            </div>
+          )}
+        </Notice>
+      )}
+      {last && "action" in last && last.action === "stop-now" && (
+        <Notice
+          tone={stopNowLook(last).tone}
+          icon={stopNowLook(last).icon}
+          title={stopNowLook(last).label}
+          meta={
+            <>
+              {last.target.pid !== null && <Chip mono>pid {last.target.pid}</Chip>}
+              {last.target.group !== null && <Chip mono>group {last.target.group}</Chip>}
+              {last.signals.map((signal) => (
+                <Chip key={signal} mono>
+                  {signal}
+                </Chip>
+              ))}
+              {last.stop && <Chip>stop {last.stop.confirmation}</Chip>}
+              <Age iso={last.at} />
+            </>
+          }
+          hint={`Recorded in ${last.audit}.`}
+          onDismiss={() => dispatch({ type: "dismiss" })}
+        >
+          <p>{last.why}</p>
+          {last.checks.length > 0 && <SignalChecks checks={last.checks} />}
+        </Notice>
+      )}
+      {last && "action" in last && last.action === "resume-work" && (
+        <Notice
+          tone={RESUME_LOOK[last.outcome].tone}
+          icon={RESUME_LOOK[last.outcome].icon}
+          title={RESUME_LOOK[last.outcome].label}
+          meta={
+            <>
+              {last.pid !== null && <Chip mono>pid {last.pid}</Chip>}
+              <Age iso={last.at} />
+            </>
+          }
+          onDismiss={() => dispatch({ type: "dismiss" })}
+        >
+          {last.why}
+        </Notice>
+      )}
+      {last &&
+        "action" in last &&
+        last.action !== "start" &&
+        last.action !== "restart-to-apply" &&
+        last.action !== "stop-now" &&
+        last.action !== "resume-work" && (
+        <CommandNotice
+          result={last}
+          body={lastBody}
+          // Until the page has read the run that replaced the named one, a
+          // re-issue would name the replaced run again.
+          busy={busy || !canReissue || (last.outcome === "needs-reconfirmation" && entry.run === last.run)}
+          onDismiss={() => dispatch({ type: "dismiss" })}
+          onReissue={() => {
+            // Re-issued against the run the loop holds now, from a fresh read,
+            // and only when the operator asks. The destructive ones still ask
+            // first (the reducer reopens their confirmation; a plain command
+            // is sent from here, since the reducer cannot send).
+            const next = reissueOf(state.last, state.lastBody);
+            const tail = next?.kind === "send" && chainTail.current?.answer === state.last ? chainTail.current.steps : [];
+            if (part !== undefined && next?.kind === "send" && next.action === "deny") {
+              // On a phone Stop loop asks first, the second time too.
+              dispatch({ type: "dismiss" });
+              open({ kind: "deny" });
+              return;
+            }
+            dispatch({ type: "reissue" });
+            if (next?.kind === "send") void sendChain([[next.action, next.body], ...tail]);
+          }}
+        />
+      )}
+    </>
+  );
+
+  if (inFoot) {
+    const main = mainAction(entry, controls);
+    const { items, last: ending } = phoneMenu(controls);
+    const isOut = pending !== null && main !== null && (main.run.kind === "send" ? main.run.action === pending.action : pending.action === "retry" || pending.action === "start");
+    // Said in words: a phone has no hover, and a control that is off without a reason reads as broken.
+    const off = lock.disabled ? lock.why : unavailable ? "Controls load with the next refresh" : null;
+    const itemOf = (item: MenuItem) => (
+      <DropdownMenuItem key={item.id} className="min-h-11" variant={item.red ? "destructive" : "default"} disabled={busy && sends(item)} onSelect={() => run(item)}>
+        <MenuGlyph icon={item.icon} />
+        {item.label}
+        {item.run.kind === "models" && <Unsaved count={draftChanges} />}
+      </DropdownMenuItem>
+    );
+    return (
+      <div data-agent-foot className="flex w-full min-w-0 flex-col gap-2">
+        {dialog}
+        {models}
+        {/* A long answer scrolls in its own box: the buttons under it stay in reach. */}
+        <div className="max-h-[35dvh] space-y-2 overflow-y-auto overscroll-contain empty:hidden">
+          {waiting}
+          {restarting}
+          {answer}
+        </div>
+        {off !== null && <p className="text-xs text-status-warn">{off}</p>}
+        {main !== null && (
+          // At the far sides of the foot: one ends the run, and a thumb slips.
+          <div className="flex justify-between gap-2">
+            {canDecide && (
+              <Button variant="outline" className={cn("h-11 min-w-28", TONE_TEXT.bad)} disabled={busy} onClick={() => open({ kind: "deny" })}>
+                <CircleStop />
+                {label("deny")}
+              </Button>
+            )}
+            <Button className={cn("h-11", canDecide ? "min-w-28" : "flex-1")} disabled={busy} onClick={() => run(main)}>
+              <MenuGlyph icon={main.icon} />
+              {isOut ? `${main.label}…` : main.label}
+            </Button>
+          </div>
+        )}
+        <div className="flex gap-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button ref={more} variant="outline" className="h-11 flex-1">
+                More
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top" className="w-72">
+              {items.map(itemOf)}
+              {ending.length > 0 && <DropdownMenuSeparator />}
+              {ending.map(itemOf)}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button variant={main === null ? "default" : "outline"} className="h-11 flex-1" onClick={openPage}>
+            Open page
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     // On a card (contextMenu) the wrapper fills its grid cell, so every card in a row ends level.
     <div className={contextMenu ? "flex h-full flex-col gap-3" : "space-y-3"}>
-      {part !== "hold" && <div className={cn("flex flex-wrap items-start justify-between gap-4", contextMenu && "flex-1")}>
+      <div className={cn("flex flex-wrap items-start justify-between gap-4", contextMenu && "flex-1")}>
         {contextMenu ? (
           <ContextMenu>
             <ContextMenuTrigger asChild>
@@ -991,65 +1375,9 @@ export function Controls({
             </ContextMenuTrigger>
             <ContextMenuContent aria-label={`${entry.loop} actions`}>
               <ContextMenuLabel>{entry.loop}</ContextMenuLabel>
-              {/* What the loop's state asks for comes first; the page links and Models last. */}
-              {canRetry && <>
-                <ContextMenuItem disabled={busy} title={lockTitle} onSelect={retryAndStart}><RotateCw />Retry &amp; start</ContextMenuItem>
-                <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("start")}><Play />Start without retry</ContextMenuItem>
-              </>}
-              {canStart && !canRetry && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("start")}><Play />Start</ContextMenuItem>}
-              {interrupted && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("resume-work")}><Play />Pick up where it left off</ContextMenuItem>}
-              {interrupted && ticket !== null && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => open({ kind: "claim", action: "release", issue: ticket })}><Undo2 />Give #{ticket} back…</ContextMenuItem>}
-              {recoverable.map(({ claim, action }) => (
-                <ContextMenuItem key={`${action}-${claim.issue}`} disabled={busy} title={lockTitle} onSelect={() => open({ kind: "claim", action, issue: claim.issue })}>
-                  <Undo2 />Give #{claim.issue} back…
-                </ContextMenuItem>
+              {menuOf(controls).map((entry, index) => (
+                <LongPressEntry key={index} entry={entry} busy={busy} lockTitle={lockTitle} drafts={draftChanges} onRun={run} />
               ))}
-              {canDecide && <>
-                <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("approve")}><Check />Continue</ContextMenuItem>
-                {stopAsking && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => continueAndStopAsking(stopAsking)}><Check />Continue and stop asking before {stopAsking}</ContextMenuItem>}
-              </>}
-              {canResume && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("resume")}><Play />Resume</ContextMenuItem>}
-              {retryable && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("retry-phase")}><RotateCw />Redo {retryable}</ContextMenuItem>}
-              {canDecide && <ContextMenuItem disabled={busy} title={lockTitle} variant="destructive" onSelect={() => void send("deny")}><X />Stop loop</ContextMenuItem>}
-              {canPause && (phases ? (
-                <ContextMenuSub>
-                  <ContextMenuSubTrigger disabled={busy} title={lockTitle}><Pause />Pause</ContextMenuSubTrigger>
-                  <ContextMenuSubContent>
-                    <ContextMenuItem disabled={busy} onSelect={() => void send("pause")}>After this iteration</ContextMenuItem>
-                    <ContextMenuItem disabled={busy} onSelect={() => void send("pause", scoped("phase"))}>After this phase</ContextMenuItem>
-                  </ContextMenuSubContent>
-                </ContextMenuSub>
-              ) : (
-                <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("pause")}><Pause />Pause</ContextMenuItem>
-              ))}
-              {canStop && (
-                <ContextMenuSub>
-                  <ContextMenuSubTrigger disabled={busy} title={lockTitle} className="text-destructive"><CircleStop />Stop</ContextMenuSubTrigger>
-                  <ContextMenuSubContent>
-                    <ContextMenuItem disabled={busy} variant="destructive" onSelect={() => open({ kind: "stop", scope: "iteration" })}>After this iteration…</ContextMenuItem>
-                    {phases && <ContextMenuItem disabled={busy} variant="destructive" onSelect={() => open({ kind: "stop", scope: "phase" })}>After this phase…</ContextMenuItem>}
-                    <ContextMenuSeparator />
-                    <ContextMenuItem disabled={busy} variant="destructive" onSelect={() => open({ kind: "stop-now" })}><Zap />Right now…</ContextMenuItem>
-                    {canRestart && <>
-                      <ContextMenuSeparator />
-                      <ContextMenuItem disabled={busy} onSelect={() => open({ kind: "restart" })}><RotateCcw />Restart with current lineup…</ContextMenuItem>
-                    </>}
-                  </ContextMenuSubContent>
-                </ContextMenuSub>
-              )}
-              {unavailable && <ContextMenuItem disabled>Controls load with the next refresh</ContextMenuItem>}
-              <ContextMenuSeparator />
-              <ContextMenuItem onSelect={() => navigate?.(`/loops/${encodeURIComponent(entry.loop)}`)}><Activity />View details</ContextMenuItem>
-              <ContextMenuItem onSelect={() => setSettingsOpen(true)}><Settings />Models{draftChanges > 0 && <span className="ml-auto text-xs text-status-info">{draftChanges} unsaved</span>}</ContextMenuItem>
-              {canCreateCheckout && (
-                // The request itself belongs on the loop page, where its
-                // answer has somewhere to be read, so this item says where it
-                // goes rather than offering what the card cannot do. No
-                // ellipsis: in this UI that marks a confirmation.
-                <ContextMenuItem onSelect={() => navigate?.(`/loops/${encodeURIComponent(entry.loop)}`)}>
-                  <FolderPlus />Create checkout on its page
-                </ContextMenuItem>
-              )}
             </ContextMenuContent>
           </ContextMenu>
         ) : children}
@@ -1120,82 +1448,17 @@ export function Controls({
               )}
             </SplitButton>
           )}
-          <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
-            <SheetTrigger asChild>
-              <Button size="sm" variant="outline" className={contextMenu ? "hidden" : undefined}>
-                <Settings className="size-3.5" />
-                Models
-                {draftChanges > 0 && (
-                  <span className="inline-flex items-center gap-1 text-xs font-normal text-status-info">
-                    <span className="size-1.5 rounded-full bg-status-info" aria-hidden />
-                    {draftChanges} unsaved
-                  </span>
-                )}
-              </Button>
-            </SheetTrigger>
-            <SheetContent
-              className="w-full gap-0 overflow-y-auto sm:max-w-2xl"
-              onCloseAutoFocus={contextMenu ? (event) => {
-                event.preventDefault();
-                menuTrigger.current?.focus();
-              } : undefined}
-            >
-              <SheetHeader className="border-b pr-12">
-                <SheetTitle className="flex items-center gap-2">
-                  Model lineup
-                  <Badge variant="outline" className="font-mono font-normal text-muted-foreground">
-                    {entry.loop}
-                  </Badge>
-                </SheetTitle>
-                <SheetDescription>Which model runs each stage of this loop.</SheetDescription>
-              </SheetHeader>
-              <div className="p-4">
-                <LineupEditor
-                  loop={entry.loop}
-                  role={entry.role}
-                  // Restart's own confirmation, with its worktree warning, over the page.
-                  onRestart={canRestart && !busy ? () => {
-                    setSettingsOpen(false);
-                    open({ kind: "restart" });
-                  } : undefined}
-                  // The run going now read the previous lineup: the page says so until it is restarted.
-                  onOrchestratorSaved={live && entry.run !== null ? () => keepLineupRestart(entry.loop, entry.run) : undefined}
-                />
-              </div>
-            </SheetContent>
-          </Sheet>
+          {models}
           {nothingApplies && (
             <span className="text-sm text-muted-foreground">
               {entry.present ? "No action applies to this loop right now." : "No checkout yet: create one below to run this loop."}
             </span>
           )}
         </div>
-      </div>}
+      </div>
 
-      <ConfirmDialog
-        entry={entry}
-        confirm={confirm}
-        checkout={checkout}
-        why={why}
-        busy={busy}
-        lockTitle={lockTitle}
-        still={confirm !== null && confirm === seededConfirm}
-        onWhy={(text) => dispatch({ type: "edit-why", text })}
-        onCancel={() => dispatch({ type: "close-confirm" })}
-        onConfirm={confirmed}
-      />
-
-      {queued && (
-        <Notice tone="info" icon={Clock} title="Relayed">
-          {RELAY_QUEUED}…
-        </Notice>
-      )}
-
-      {pending?.action === "stop-now" && !queued && (
-        <Notice tone="info" icon={Clock} title="Stopping now">
-          Signalling the loop's process group and waiting for it to exit…
-        </Notice>
-      )}
+      {dialog}
+      {waiting}
 
       {!contextMenu && stale && (
         <Notice
@@ -1346,39 +1609,12 @@ export function Controls({
         </Notice>
       )}
 
-      {pending?.action === "restart" && (
-        <Notice tone="info" icon={Clock} title="Restarting">
-          Waiting for the stop to be confirmed and the supervisor to exit…
-        </Notice>
-      )}
+      {restarting}
 
-      {hold && part !== "menu" && (!contextMenu || canDecide || (part === "hold" && live)) && (
-        <Notice
-          tone="warn"
-          icon={hold.kind === "pause" ? Pause : TriangleAlert}
-          iconClassName={hold.kind === "pause" ? "fill-current" : undefined}
-          title={
-            hold.kind === "pause"
-              ? hold.phase
-                ? `Paused before ${hold.phase}`
-                : "Paused"
-              : `${entry.loop} is waiting for you`
-          }
-          meta={
-            <>
-              {hold.kind === "approval" && hold.phase && <Chip mono>before {hold.phase}</Chip>}
-              {hold.gate && <Chip mono>{hold.gate} gate</Chip>}
-              <Age iso={hold.since} />
-            </>
-          }
-          hint={
-            [
-              canDecide ? "Stop loop ends this run as blocked." : null,
-              retryable ? `Redo runs ${retryable} again in a fresh session, then goes on to ${hold.phase}.` : null,
-            ]
-              .filter(Boolean)
-              .join(" ") || undefined
-          }
+      {hold && part === undefined && (!contextMenu || canDecide) && (
+        <HoldNotice
+          entry={entry}
+          status={status}
           actions={
             <>
               {retryable && (
@@ -1433,9 +1669,7 @@ export function Controls({
               )}
             </>
           }
-        >
-          {hold.kind === "approval" ? question : hold.why}
-        </Notice>
+        />
       )}
 
       {!contextMenu && status && canGate && (
@@ -1449,122 +1683,49 @@ export function Controls({
 
       {!contextMenu && status && <ChannelNotices status={status} present={entry.present} />}
 
-      {last && "failed" in last && (
-        <Notice tone="bad" icon={CircleAlert} title="The command could not be sent" onDismiss={() => dispatch({ type: "dismiss" })}>
-          <CommandErrorNotice error={last.failed} />
-        </Notice>
-      )}
-      {last && "action" in last && last.action === "start" && (
-        <Notice
-          tone={START_LOOK[last.outcome].tone}
-          icon={START_LOOK[last.outcome].icon}
-          title={START_LOOK[last.outcome].label}
-          meta={
-            <>
-              {last.pid !== null && <Chip mono>pid {last.pid}</Chip>}
-              <Age iso={last.at} />
-            </>
-          }
-          onDismiss={() => dispatch({ type: "dismiss" })}
-        >
-          {last.why}
-        </Notice>
-      )}
-      {last && "action" in last && last.action === "restart-to-apply" && (
-        <Notice
-          tone={RESTART_LOOK[last.outcome].tone}
-          icon={RESTART_LOOK[last.outcome].icon}
-          title={RESTART_LOOK[last.outcome].label}
-          meta={
-            <>
-              {last.halt && <Chip mono>{last.halt}</Chip>}
-              <Chip>stop {last.confirmation ?? "not sent"}</Chip>
-              {last.start?.pid != null && <Chip mono>pid {last.start.pid}</Chip>}
-              <Age iso={last.at} />
-            </>
-          }
-          onDismiss={() => dispatch({ type: "dismiss" })}
-          hint={
-            last.stop?.outcome === "needs-reconfirmation"
-              ? "Nothing was stopped: the loop restarted since this page loaded. Restart again to restart the new run."
-              : undefined
-          }
-        >
-          <p>{last.why}</p>
-          {last.checkout && (last.checkout.dirty || last.checkout.midTicket || !last.checkout.readable) && (
-            <div className="mt-2">
-              <CheckoutWarnings checkout={last.checkout} />
-            </div>
-          )}
-        </Notice>
-      )}
-      {last && "action" in last && last.action === "stop-now" && (
-        <Notice
-          tone={stopNowLook(last).tone}
-          icon={stopNowLook(last).icon}
-          title={stopNowLook(last).label}
-          meta={
-            <>
-              {last.target.pid !== null && <Chip mono>pid {last.target.pid}</Chip>}
-              {last.target.group !== null && <Chip mono>group {last.target.group}</Chip>}
-              {last.signals.map((signal) => (
-                <Chip key={signal} mono>
-                  {signal}
-                </Chip>
-              ))}
-              {last.stop && <Chip>stop {last.stop.confirmation}</Chip>}
-              <Age iso={last.at} />
-            </>
-          }
-          hint={`Recorded in ${last.audit}.`}
-          onDismiss={() => dispatch({ type: "dismiss" })}
-        >
-          <p>{last.why}</p>
-          {last.checks.length > 0 && <SignalChecks checks={last.checks} />}
-        </Notice>
-      )}
-      {last && "action" in last && last.action === "resume-work" && (
-        <Notice
-          tone={RESUME_LOOK[last.outcome].tone}
-          icon={RESUME_LOOK[last.outcome].icon}
-          title={RESUME_LOOK[last.outcome].label}
-          meta={
-            <>
-              {last.pid !== null && <Chip mono>pid {last.pid}</Chip>}
-              <Age iso={last.at} />
-            </>
-          }
-          onDismiss={() => dispatch({ type: "dismiss" })}
-        >
-          {last.why}
-        </Notice>
-      )}
-      {last &&
-        "action" in last &&
-        last.action !== "start" &&
-        last.action !== "restart-to-apply" &&
-        last.action !== "stop-now" &&
-        last.action !== "resume-work" && (
-        <CommandNotice
-          result={last}
-          body={lastBody}
-          // Until the page has read the run that replaced the named one, a
-          // re-issue would name the replaced run again.
-          busy={busy || !canReissue || (last.outcome === "needs-reconfirmation" && entry.run === last.run)}
-          onDismiss={() => dispatch({ type: "dismiss" })}
-          onReissue={() => {
-            // Re-issued against the run the loop holds now, from a fresh read,
-            // and only when the operator asks. The destructive ones still ask
-            // first (the reducer reopens their confirmation; a plain command
-            // is sent from here, since the reducer cannot send).
-            const next = reissueOf(state.last, state.lastBody);
-            const tail = next?.kind === "send" && chainTail.current?.answer === state.last ? chainTail.current.steps : [];
-            dispatch({ type: "reissue" });
-            if (next?.kind === "send") void sendChain([[next.action, next.body], ...tail]);
-          }}
-        />
-      )}
+      {answer}
     </div>
+  );
+}
+
+/**
+ * What a held loop waits for: its question, or why it is paused. A phone's
+ * sheet draws it with no buttons, since those are at the sheet's foot (#997).
+ */
+export function HoldNotice({ entry, status, actions }: { entry: DashboardLoop; status: ControlView | null; actions?: React.ReactNode }) {
+  const { hold, canDecide, retryable } = controlsFor(entry, status);
+  if (hold === null) return null;
+  return (
+    <Notice
+      tone="warn"
+      icon={hold.kind === "pause" ? Pause : TriangleAlert}
+      iconClassName={hold.kind === "pause" ? "fill-current" : undefined}
+      title={
+        hold.kind === "pause"
+          ? hold.phase
+            ? `Paused before ${hold.phase}`
+            : "Paused"
+          : `${entry.loop} is waiting for you`
+      }
+      meta={
+        <>
+          {hold.kind === "approval" && hold.phase && <Chip mono>before {hold.phase}</Chip>}
+          {hold.gate && <Chip mono>{hold.gate} gate</Chip>}
+          <Age iso={hold.since} />
+        </>
+      }
+      hint={
+        [
+          canDecide ? "Stop loop ends this run as blocked." : null,
+          retryable ? `Redo runs ${retryable} again in a fresh session, then goes on to ${hold.phase}.` : null,
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
+      actions={actions}
+    >
+      {hold.kind === "approval" ? (status?.pendingApprovals[0]?.question ?? hold.why) : hold.why}
+    </Notice>
   );
 }
 

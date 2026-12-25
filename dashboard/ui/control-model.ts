@@ -183,12 +183,14 @@ export type Pending = { action: Action; body: Record<string, unknown> };
  * Stop, Stop now, Restart and giving a claim back all confirm the same way:
  * one dialog, a plain consequence, what stays in the worktree, an optional
  * reason. `claim` is a release or an abandon: the page calls both "give back"
- * and the action says which one the loop is sent.
+ * and the action says which one the loop is sent. `deny` is Stop loop on a
+ * held agent: a phone asks first, the desktop sends it at once.
  */
 export type Confirm =
   | { kind: "stop"; scope: Scope }
   | { kind: "stop-now" }
   | { kind: "restart" }
+  | { kind: "deny" }
   | { kind: "claim"; action: ClaimAction; issue: number };
 
 /**
@@ -211,6 +213,8 @@ export interface ControlsState {
   last: Answer | null;
   /** The body the last answered command was sent with: its scope, phase or ticket, for its headline and re-issue. */
   lastBody: Record<string, unknown> | null;
+  /** Whether the operator has seen `last` where answers are drawn: a phone's sheet may be closed before it comes. */
+  seen: boolean;
   /** Remote only: the command is with the machine and has not been applied yet. */
   queued: boolean;
 }
@@ -223,6 +227,7 @@ export const INITIAL_CONTROLS: ControlsState = {
   recovery: null,
   last: null,
   lastBody: null,
+  seen: false,
   queued: false,
 };
 
@@ -241,6 +246,7 @@ export type ControlsEvent =
   // The operator cancelled the send: nothing to show, so the last answer stays (#336).
   | { type: "cancelled" }
   | { type: "queued" }
+  | { type: "seen" }
   | { type: "checkout-read"; report: CheckoutReport }
   | { type: "checkout-failed"; message: string }
   | { type: "recovery-reading" }
@@ -295,15 +301,18 @@ export function controlsReducer(state: ControlsState, event: ControlsEvent): Con
     case "send":
       return { ...state, confirm: null, why: "", pending: { action: event.action, body: event.body } };
     case "answer":
-      return { ...state, last: event.answer, lastBody: state.pending?.body ?? null, pending: null, queued: false };
+      return { ...state, last: event.answer, lastBody: state.pending?.body ?? null, seen: false, pending: null, queued: false };
     case "failed":
-      return { ...state, last: { failed: event.error }, lastBody: state.pending?.body ?? null, pending: null, queued: false };
+      return { ...state, last: { failed: event.error }, lastBody: state.pending?.body ?? null, seen: false, pending: null, queued: false };
     case "cancelled":
       // A cancel is the operator's own doing, not a failure: the send ends and
       // what was on screen before it stays.
       return { ...state, pending: null, queued: false };
     case "queued":
       return { ...state, queued: true };
+    case "seen":
+      // The same object when nothing changes, so an effect that reports it does not draw again.
+      return state.seen ? state : { ...state, seen: true };
     case "checkout-read":
       return { ...state, checkout: event.report };
     case "checkout-failed":
