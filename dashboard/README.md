@@ -2490,9 +2490,11 @@ loop. Under them the sheet marks the alert read and goes on (#1022). A loop has
 one read mark, a time, so the button says which older alerts go with it ("Mark
 read with 4 older from jax"), and a line above it how many of those are high
 priority. After a mark the sheet moves to the next unread alert of the list it
-was opened from, and closes when none is left; **Next** moves without marking,
+was opened from, and closes when none is left after it; **Next** moves without marking,
 and opening an alert never marks it. A failed mark, the wait for a remote
-machine and why a button is disabled are lines above the button. There the **Notifications** page has no pager (#1021): it opens on the
+machine and why a button is disabled are lines above the button.
+
+On a phone the **Notifications** page has no pager (#1021): it opens on the
 unread alerts of high priority, with the other unread ones and those already read
 folded under them, 8 of each until **Show all** (50 more at a time in a long
 feed). A new alert of high priority opens its section again if it was closed. A search, or a loop, a kind or
@@ -3732,7 +3734,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   Every hover hint is one popover card (`ui/tip.tsx`): `Tip` for a sentence,
   `TipCard` (a mono eyebrow, a title, label and value rows, a footer) for
   anything with parts, as the pipeline's ticket chip draws it, and
-  `DisabledTip` for a disabled control's reason. A mark or caption that only
+  `DisabledTip` for a disabled control's reason (on a phone, a line of text above
+  the control: a tooltip does not open to a thumb). A mark or caption that only
   explains takes `HelpTip` or `TapTooltip` (`ui/help-tip.tsx`) instead: a plain
   tooltip opens on hover and focus, so a finger never sees it, and these open on
   a tap too. A page's intro is longer than a tip and takes `PageProse`. A native `title` is kept

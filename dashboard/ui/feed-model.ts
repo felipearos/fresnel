@@ -154,7 +154,8 @@ const markTime = (at: string): number => {
 /**
  * What marking `alert` read marks besides it: a loop has one read mark, a time,
  * so its other unread alerts up to that time go with it. The button says so
- * before it is pressed, because it cannot be undone.
+ * before it is pressed, because it cannot be undone. Like `unreadCounts`, it
+ * counts what the server sends, a loop's newest 100: the mark reaches past them.
  */
 export function markCover(alert: NotificationView, alerts: readonly NotificationView[]): { older: number; high: number } {
   const key = alertKey(alert);

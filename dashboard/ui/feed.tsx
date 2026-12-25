@@ -170,15 +170,15 @@ function useMarkRead(onDone: () => void) {
   // In an object, so a second failure in the same words is a new answer.
   const [failed, setFailed] = useState<{ error: CommandError | string } | null>(null);
   const command = useCommand("/api/notifications/read");
-  /** Answers whether every mark was taken. */
-  const send = async (marks: ReadMarks): Promise<boolean> => {
+  /** Answers with why a mark failed; null when none did. */
+  const send = async (marks: ReadMarks): Promise<CommandError | string | null> => {
     setBusy(true);
     const error = await markRead(marks, command, () => setQueued(true));
     setFailed(error === null ? null : { error });
     setQueued(false);
     setBusy(false);
     onDone();
-    return error === null;
+    return error;
   };
   return { busy, queued, failed, command, send };
 }
@@ -484,9 +484,11 @@ function AlertSheet({
   onLoop?: (alert: NotificationView) => void;
 }) {
   const tf = useTimeFormat();
-  // Here and not in the foot, which is drawn anew for each alert: a failure is still there when its alert is opened again.
-  const { busy, queued, failed, command, send } = useMarkRead(onMarked);
-  /** The alert last marked, which the failure and the wait belong to. */
+  // Here and not in the foot, which is drawn anew for each alert.
+  const { busy, queued, command, send } = useMarkRead(onMarked);
+  /** The last failure of each alert's mark, by its key: still there when the alert is opened again, and never under another. */
+  const [failures, setFailures] = useState<Readonly<Record<string, { error: CommandError | string } | null>>>({});
+  /** The alert last marked, which the wait belongs to. */
   const [about, setAbout] = useState<string | null>(null);
   /** What was marked here: the feed can still call it unread when the sheet moves on. */
   const taken = useRef<ReadMarks>([]);
@@ -499,7 +501,9 @@ function AlertSheet({
     const key = alertKey(alert);
     const made = { loop: alert.loop, through: alert.at };
     setAbout(key);
-    if (!(await send([made]))) return;
+    setFailures((last) => ({ ...last, [key]: null }));
+    const error = await send([made]);
+    if (error !== null) return setFailures((last) => ({ ...last, [key]: { error } }));
     taken.current.push(made);
     const now = live.current;
     // Closed meanwhile, or on another alert: the reader has moved on by themselves.
@@ -517,7 +521,7 @@ function AlertSheet({
     const why = busy && !mine ? "The mark before this one is still on its way." : command.why;
     const warning = alert.read ? null : markWarning(cover);
     return (
-      <MarkReadRow failed={mine && !alert.read ? failed : null} queued={mine && queued} why={alert.read ? null : why} wide>
+      <MarkReadRow failed={alert.read ? null : (failures[key] ?? null)} queued={mine && queued} why={alert.read ? null : why} wide>
         {next === null && <p className="text-xs text-muted-foreground">This is the last alert here.</p>}
         {warning !== null && <p className="text-xs text-status-warn">{warning}</p>}
         <div className="flex gap-2">
@@ -663,7 +667,8 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
   const sheet = useDetailSheet("loop-alerts");
   const [run, setRun] = useState<OpenedRun>(null);
   // The whole list the filter leaves, not only its page: Next goes past the pager.
-  const rows = openedFrom(sheet, filterAlerts(data?.notifications ?? [], filter), setRun);
+  const matching = filterAlerts(data?.notifications ?? [], filter);
+  const rows = openedFrom(sheet, matching, setRun);
   const through = data === null ? null : newestAt(data.notifications.filter((alert) => !alert.read));
 
   return (
@@ -710,7 +715,8 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
       <AlertSheet
         sheet={sheet}
         alerts={data?.notifications ?? []}
-        run={run}
+        // After a reload no row was tapped: this page is one list, without the sections the sheet would fall back to.
+        run={sheet.record !== null && run?.includes(sheet.record) ? run : matching.map(alertKey)}
         filter={filter}
         onMarked={reload}
         error={error}

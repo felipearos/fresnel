@@ -5228,6 +5228,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           expect.stringMatching(/^Mark read( with \d+ older)?$/),
           "Next",
         ]);
+        // The page is one list, so Next takes the next row, also after a reload, when no row was tapped.
+        const subjects = await alertRows(page).locator(".line-clamp-2").allInnerTexts();
+        await page.reload();
+        await sheetOpen(page, RED);
+        await nextButton(page).tap();
+        await sheetOpen(page, subjects[subjects.indexOf(RED) + 1]!);
       });
     });
 
@@ -5564,10 +5570,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const subject = await subjectOf(alertRows(page).first());
         await page.evaluate(() => {
           const real = window.fetch;
-          const seen = window as Window & { __refuse?: boolean };
+          const seen = window as Window & { __refuse?: boolean; __hold?: boolean };
           seen.__refuse = true;
           window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
+            while (seen.__hold && pathname.endsWith("/notifications/read")) await new Promise((resolve) => requestAnimationFrame(resolve));
             if (seen.__refuse && pathname.endsWith("/notifications/read")) return Response.json({ error: "WriteFailed", message: "the mark could not be written" }, { status: 500 });
             return real(input, init);
           }) as typeof window.fetch;
@@ -5582,12 +5589,19 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await nextButton(page).tap();
         await alertSheet(page).getByRole("heading", { name: subject, exact: true }).waitFor({ state: "detached" });
         expect(await reason.count()).toBe(0);
+        // Nor while its own mark is on the way, which moves on once it is taken.
+        await page.evaluate(() => void Object.assign(window, { __refuse: false, __hold: true }));
+        const second = await alertSheet(page).getByRole("heading").first().innerText();
+        await markButton(page).tap();
+        await expect.poll(() => nextButton(page).isDisabled(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+        expect(await reason.count()).toBe(0);
+        await page.evaluate(() => void Object.assign(window, { __hold: false }));
+        await alertSheet(page).getByRole("heading", { name: second, exact: true }).waitFor({ state: "detached" });
         await page.goBack();
         await alertSheet(page).waitFor({ state: "detached" });
 
         await openAlert(page, alertRows(page).first());
         await reason.waitFor();
-        await page.evaluate(() => void ((window as Window & { __refuse?: boolean }).__refuse = false));
         await markButton(page).tap();
         await alertSheet(page).getByRole("heading", { name: subject, exact: true }).waitFor({ state: "detached" });
         expect(await alertSheet(page).count()).toBe(1);
