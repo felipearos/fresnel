@@ -118,7 +118,7 @@ class NoEventSource extends EventTarget {
 
 window.EventSource = NoEventSource as unknown as typeof EventSource;
 
-/** The bar's height, reserved under the page and under the shell's fixed panels. */
+/** The bar's height on one line, reserved under the page and under the shell's fixed panels until it is measured. */
 const BANNER_HEIGHT = "2.5rem";
 
 /**
@@ -137,11 +137,13 @@ body { padding-bottom: var(--demo-banner-height); }
 [data-detail-sheet] { --sheet-lifted: var(--demo-banner-height); }
 @media (width < 48rem) {
   [data-slot="sidebar"][data-mobile="true"] { bottom: var(--demo-banner-height); height: auto; }
-  [data-corner-note] { bottom: calc(1rem + var(--demo-banner-height)); }
+  [data-corner-note], [data-save-bar] { bottom: calc(1rem + var(--demo-banner-height) + var(--dock, 0px)); }
+  /* The banner is over the home bar already. */
+  [data-phone-dock] { bottom: var(--demo-banner-height); --safe-bottom: 0px; }
 }
 .demo-banner {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483000;
-  box-sizing: border-box; min-height: var(--demo-banner-height);
+  box-sizing: border-box; min-height: calc(${BANNER_HEIGHT} + env(safe-area-inset-bottom, 0px));
   padding: 0.375rem 0.75rem calc(0.375rem + env(safe-area-inset-bottom, 0px));
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.25rem 0.75rem;
   /* Fixed colours: readable on the shell's dark theme without its variables. */
@@ -312,6 +314,13 @@ function addBanner(): void {
 
   banner.append(text, ...clockControls(), reset);
   document.body.append(banner);
+  // On a phone it wraps to two lines, and lay over the foot of the shell's own bar (#991).
+  new ResizeObserver(() => {
+    // Not rounded, or a hair of the page shows between the two. Hidden by a test, it has none.
+    const { height } = banner.getBoundingClientRect();
+    if (height > 0) document.documentElement.style.setProperty("--demo-banner-height", `${height}px`);
+    // The border box: the room for the home bar is padding, which the default does not watch.
+  }).observe(banner, { box: "border-box" });
 }
 
 if (document.body) addBanner();

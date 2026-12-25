@@ -4,6 +4,10 @@
  * in them (#867). Also what a page fit for a thumb is marked with (#864, #865)
  * and, at the end, what the report pages share (#866).
  *
+ * `--dock` is the height of what stays at the foot of the screen, the bottom
+ * bar and a page's action bar, without the home bar (#991). `bottom-bar.tsx`
+ * measures it; it is 0px, or not set, where nothing is drawn there.
+ *
  * Every rule here sits inside a media query for phones, so nothing in this
  * file can reach a desktop; `phone-css.test.ts` pins that. The rules are
  * unlayered on purpose: they outrank Tailwind's utilities (which live in a
@@ -26,6 +30,7 @@
   /* A row scrolled to by script stops under the header, which is taller by the notch. */
   html {
     scroll-padding-top: var(--safe-top);
+    scroll-padding-bottom: calc(var(--safe-bottom) + var(--dock, 0px));
   }
 
   [data-frame-header] {
@@ -48,7 +53,12 @@
   }
   [data-slot="sidebar-inset"] {
     padding-right: var(--safe-right);
-    padding-bottom: var(--safe-bottom);
+    padding-bottom: calc(var(--safe-bottom) + var(--dock, 0px));
+  }
+  /* The bar stands on the home bar, whose strip has its colour. Empty, it draws nothing. */
+  [data-phone-dock]:has([data-bottom-bar], [data-action-bar]) {
+    padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+    background: var(--background);
   }
   /* The frame while there is no project, which has no sidebar around it. */
   [data-bare-shell] {
@@ -109,10 +119,10 @@
 
   [data-corner-note] {
     right: calc(1rem + var(--safe-right));
-    bottom: calc(1rem + var(--safe-bottom));
+    bottom: calc(1rem + var(--safe-bottom) + var(--dock, 0px));
   }
   [data-save-bar] {
-    bottom: calc(1rem + var(--safe-bottom));
+    bottom: calc(1rem + var(--safe-bottom) + var(--dock, 0px));
   }
 
   /* Centred between the insets, not on the glass. */
@@ -162,8 +172,8 @@
     padding-block: max(0px, (2rem - 1lh) / 2);
   }
 
-  /* The actions of a detail sheet are the page's main ones (#993). */
-  [data-slot="sheet-content"] [data-sheet-foot] :is(button, a)[data-size]:not([data-variant="link"]) {
+  /* The actions of a detail sheet are the page's main ones (#993), and so are those of its action bar (#991). */
+  :is([data-slot="sheet-content"] [data-sheet-foot], [data-action-bar]) :is(button, a)[data-size]:not([data-variant="link"]) {
     min-height: 2.75rem;
   }
 
