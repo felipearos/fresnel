@@ -3,13 +3,7 @@
  * repository is missing, and the repository's labels no loop needs. `.tsx` has
  * no tests, so what the page shows is pinned in `labels-model.test.ts`.
  */
-import {
-  CODER_FRONTIER_LABELS,
-  type LabelsView,
-  type LabelUserView,
-  type LoopRole,
-  type ProjectLabelView,
-} from "../contracts";
+import type { LabelsView, LabelUserView, LoopRole, ProjectLabelView } from "../contracts";
 
 export interface LabelsPage {
   /** Labels at least one roster loop needs, missing ones first, then by name. */
@@ -85,10 +79,14 @@ export function neededBy(label: ProjectLabelView): string | null {
   return label.usedBy.length === 0 ? null : `Needed by ${loopsText(label.usedBy)}`;
 }
 
+/** What the label means, or null: GitHub hands back an empty description for a label that has none. */
+export function descriptionOf(label: ProjectLabelView): string | null {
+  return label.description === null || label.description.trim() === "" ? null : label.description;
+}
+
 /** Line two of a row in a fold: what the label means, else who needs it. */
 export function rowFact(label: ProjectLabelView): string | null {
-  // GitHub hands back an empty description for a label that has none.
-  return label.description !== null && label.description.trim() !== "" ? label.description : neededBy(label);
+  return descriptionOf(label) ?? neededBy(label);
 }
 
 export function labelState(
@@ -96,18 +94,6 @@ export function labelState(
 ): "Missing from the repository" | "On the repository" | "Not checked" {
   if (label.onRepo === null) return "Not checked";
   return label.onRepo ? "On the repository" : "Missing from the repository";
-}
-
-/** What a missing label costs, or null for one that is not known to be missing. */
-export function stopsText(label: ProjectLabelView): string | null {
-  if (label.onRepo !== false) return null;
-  // A coder's preflight does not ask for these, so a coder starts without them
-  // and then finds no work. Any other role that lists one cannot start.
-  const frontier = CODER_FRONTIER_LABELS.some((name) => labelKey(name) === labelKey(label.name));
-  const stopped = label.usedBy.filter((user) => !(frontier && user.role === "coder"));
-  const start = stopped.length === 0 ? null : `${loopsText(stopped)} cannot start`;
-  const pick = stopped.length === label.usedBy.length ? null : "Coders cannot pick work by it";
-  return start !== null && pick !== null ? `${start}. ${pick}.` : (start ?? pick);
 }
 
 /** The loops that need a label under their roles, both in the order given. */

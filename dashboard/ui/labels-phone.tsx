@@ -17,6 +17,7 @@ import { Fold } from "./fold";
 import { Quiet } from "./label";
 import {
   createCommand,
+  descriptionOf,
   findLabel,
   labelHref,
   labelKey,
@@ -25,7 +26,6 @@ import {
   neededBy,
   phoneLabels,
   rowFact,
-  stopsText,
   swatch,
   type LabelsPage,
 } from "./labels-model";
@@ -210,10 +210,9 @@ export function LabelSheet({ view, sheet }: { view: LabelsView | null; sheet: De
 }
 
 function LabelBody({ label, repo }: { label: ProjectLabelView; repo: string | null }) {
-  const stops = stopsText(label);
+  const description = descriptionOf(label);
   const hex = swatch(label.color);
   const fields: { label: string; value: ReactNode }[] = [{ label: "State", value: labelState(label) }];
-  if (stops !== null) fields.push({ label: "Stops", value: stops });
   if (hex !== null) {
     fields.push({
       label: "Colour",
@@ -225,8 +224,7 @@ function LabelBody({ label, repo }: { label: ProjectLabelView; repo: string | nu
       ),
     });
   }
-  // GitHub hands back an empty description for a label that has none.
-  if (label.description !== null && label.description.trim() !== "") fields.push({ label: "Description", value: label.description });
+  if (description !== null) fields.push({ label: "Description", value: description });
   fields.push({ label: "Needed by", value: <Users label={label} /> });
   if (label.onRepo === false) {
     // Selectable, and with its spaces kept: this is the way out when the copy is refused.

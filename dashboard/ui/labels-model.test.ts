@@ -19,7 +19,6 @@ import {
   neededBy,
   phoneLabels,
   rowFact,
-  stopsText,
   swatch,
 } from "./labels-model";
 
@@ -153,33 +152,6 @@ describe("labelState", () => {
     expect(labelState(label("x", { onRepo: false }))).toBe("Missing from the repository");
     expect(labelState(label("x", { onRepo: true }))).toBe("On the repository");
     expect(labelState(label("x", { onRepo: null }))).toBe("Not checked");
-  });
-});
-
-describe("stopsText", () => {
-  const missing = (name: string, usedBy: LabelUserView[]) => stopsText(label(name, { onRepo: false, usedBy }));
-
-  it("names the loops that cannot start", () => {
-    expect(missing("bo-wip", users(["bo"]))).toBe("bo cannot start");
-    expect(missing("migration-applied", users(EIGHTEEN))).toBe("ada, bo and 16 more cannot start");
-  });
-
-  it("does not say a coder cannot start without a label its preflight does not ask for", () => {
-    expect(missing("ready-for-agent", users(["ada", "bo"]))).toBe("Coders cannot pick work by it");
-    expect(missing("Ready-For-Agent", users(["ada"]))).toBe("Coders cannot pick work by it");
-  });
-
-  it("still counts another role that needs the same label", () => {
-    const tria = users(["tria"], "triager");
-    expect(missing("ready-for-agent", [...users(["ada", "bo"]), ...tria])).toBe(
-      "tria cannot start. Coders cannot pick work by it.",
-    );
-    expect(missing("ready-for-agent", tria)).toBe("tria cannot start");
-  });
-
-  it("says nothing for a label that is there or was not checked", () => {
-    expect(stopsText(label("ralph-wip"))).toBeNull();
-    expect(stopsText(label("ralph-wip", { onRepo: null }))).toBeNull();
   });
 });
 

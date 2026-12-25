@@ -3288,10 +3288,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const sheet = page.locator("[data-detail-sheet]");
         await sheet.waitFor();
         await still(page);
-        expect(await sheet.locator("dt").allInnerTexts()).toEqual(["State", "Stops", "Needed by", "Create command"]);
+        expect(await sheet.locator("dt").allInnerTexts()).toEqual(["State", "Needed by", "Create command"]);
         expect(await words(sheet.locator("dd").nth(0))).toBe("Missing from the repository");
-        expect(await words(sheet.locator("dd").nth(1))).toBe("ada, bo and 16 more cannot start");
-        const roles = await sheet.locator("dd").nth(2).locator("li").allInnerTexts();
+        const roles = await sheet.locator("dd").nth(1).locator("li").allInnerTexts();
         const named = roles.flatMap((role) => role.replace(/^[^:]+:/, "").split(",").map((loop) => loop.trim()));
         expect(new Set(named).size).toBe(18);
         expect(roles[0]).toMatch(/^coder: ada, bo, /);
@@ -3299,8 +3298,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(command).toMatch(/^gh label create migration-applied --repo \S+$/);
         const copy = sheet.getByRole("button", { name: "Copy command" });
         expect((await copy.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-        await copy.tap();
-        await sheet.getByText("Copied", { exact: true }).waitFor();
+        // "Copied" goes by itself, so the wait is on before the tap.
+        await Promise.all([sheet.getByText("Copied", { exact: true }).waitFor(), copy.tap()]);
         expect(await page.evaluate(() => (window as Window & { __copied?: string[] }).__copied)).toEqual([command]);
         await page.evaluate(() => {
           (window as Window & { __refuse?: boolean }).__refuse = true;
