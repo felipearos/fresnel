@@ -11,7 +11,6 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
-  ChevronsUpDown,
   CircleDot,
   CircleSlash,
   CircleX,
@@ -157,6 +156,8 @@ import { landingProject, pagePath, parseLocation, projectName } from "./project-
 import { AddProjectButton, ProjectRail } from "./project-rail";
 import { HealthPills, ProjectCrumb } from "./project-header";
 import { loopHealth } from "./project-header-model";
+import { settingsPlaceTitle, type SettingsPlace } from "./settings-menu-model";
+import { SettingsMenuPhone } from "./settings-menu-phone";
 import { SettingsNav } from "./settings-nav";
 import { useSectionChanges } from "./settings-changes";
 import { factorySection, projectSection } from "./settings-sections";
@@ -344,8 +345,10 @@ const SETTINGS_PAGE = { title: SETTINGS_TITLE, path: "/settings/general", icon: 
 /** The Factory's settings (#134): one per machine, so the unscoped `/settings/<section>`, not a page of a project. */
 const HOST_SETTINGS_TITLE = SETTINGS_TITLE;
 
-/** Whether the screen is a Settings page, Factory or project: the sidebar turns into the Settings one there. */
-const isSettingsScreen = (screen: Screen): screen is Extract<Screen, { page: "settings" | "host-settings" }> =>
+type SettingsScreen = Extract<Screen, { page: "settings" | "host-settings" }>;
+
+/** Whether the screen is a Settings page, Factory or project: on a wide screen the sidebar turns into the Settings one there. */
+const isSettingsScreen = (screen: Screen): screen is SettingsScreen =>
   screen.page === "settings" || screen.page === "host-settings";
 
 /** What a project tile's menu in the rail offers: every page, then the settings. */
@@ -2073,32 +2076,6 @@ function LoopDetail({
 
 /* ------------------------------------------------------------------- app */
 
-/**
- * The sheet of a phone, which holds two menus in Settings: the project's pages,
- * from the bar's More, and the sections, from the header's title (#991). Each
- * way in says which one it opens; a wider sidebar always shows the sections.
- */
-interface PhoneMenu {
-  pages: boolean;
-  openPages: () => void;
-  openSections: () => void;
-}
-
-const PhoneMenuContext = createContext<PhoneMenu>({ pages: false, openPages: () => {}, openSections: () => {} });
-
-function PhoneMenuProvider({ children }: { children: React.ReactNode }) {
-  const { setOpenMobile } = useSidebar();
-  const [pages, setPages] = useState(false);
-  const menu = useMemo<PhoneMenu>(() => {
-    const open = (next: boolean) => () => {
-      setPages(next);
-      setOpenMobile(true);
-    };
-    return { pages, openPages: open(true), openSections: open(false) };
-  }, [pages, setOpenMobile]);
-  return <PhoneMenuContext.Provider value={menu}>{children}</PhoneMenuContext.Provider>;
-}
-
 /** What the bottom bar and the phone's sidebar say of the project, from one read each. */
 interface PhoneMarks {
   /** Null while unknown. */
@@ -2115,8 +2092,7 @@ function usePhoneMarks(loops: readonly DashboardLoop[], wanted: boolean): PhoneM
 
 /** The bottom bar of a project's pages. None on All projects, which gives its own places (`factory.tsx`). */
 function ProjectDock({ project, screen, marks, children }: { project: string; screen: Screen; marks: PhoneMarks; children: React.ReactNode }) {
-  const { openMobile } = useSidebar();
-  const { openPages } = useContext(PhoneMenuContext);
+  const { openMobile, setOpenMobile } = useSidebar();
   const here = barPageOf(screen.page);
   const places: BarPlace[] = BAR_PAGES.map(({ page: id, label }) => {
     const { path, icon } = PAGES.find((entry) => entry.id === id)!;
@@ -2125,7 +2101,7 @@ function ProjectDock({ project, screen, marks, children }: { project: string; sc
     if (id === "notifications") return { ...place, mark: { count: marks.unread ?? 0, says: `${marks.unread ?? 0} unread` } };
     return place;
   });
-  places.push({ id: "more", label: "More", icon: Menu, current: here === null, onTap: openPages, expanded: openMobile });
+  places.push({ id: "more", label: "More", icon: Menu, current: here === null, onTap: () => setOpenMobile(true), expanded: openMobile });
   return <PhoneDock places={screen.page === "factory" ? null : places}>{children}</PhoneDock>;
 }
 
@@ -2187,13 +2163,11 @@ function PageNavLink({
 
 /**
  * The sidebar's link into Settings: the project's own General page, where the
- * Factory's pages are one click away. On a phone the sheet stays open, because
- * it turns into the Settings menu: closed, only General would show, with
- * nothing on the page to say that there are other sections.
+ * Factory's pages are one click away. On a phone it closes the mobile sheet like
+ * NavLink, and the header's title there opens the other sections.
  */
 function SettingsLink({ project, children, ...props }: Omit<React.ComponentProps<"a">, "href" | "onClick"> & { project: string }) {
-  const { isMobile } = useSidebar();
-  const { openSections } = useContext(PhoneMenuContext);
+  const { isMobile, setOpenMobile } = useSidebar();
   return (
     <RouterLink
       {...props}
@@ -2201,7 +2175,7 @@ function SettingsLink({ project, children, ...props }: Omit<React.ComponentProps
       params={{ project, section: "general" }}
       onClick={(event) => {
         scrollTopOnPlainClick(event);
-        if (isMobile) openSections();
+        if (isMobile) setOpenMobile(false);
       }}
     >
       {children}
@@ -2214,8 +2188,6 @@ function SettingsLink({ project, children, ...props }: Omit<React.ComponentProps
  * rail alone. On a phone its menu has one too (`floor-menu.tsx`).
  */
 function FloorSettingsLink() {
-  const { isMobile } = useSidebar();
-  const { openSections } = useContext(PhoneMenuContext);
   return (
     <Tip content={SETTINGS_TITLE}>
       <Button asChild variant="ghost" size="icon" className="size-8 text-muted-foreground">
@@ -2223,11 +2195,7 @@ function FloorSettingsLink() {
           to="/settings/$section"
           params={{ section: "general" }}
           aria-label={SETTINGS_TITLE}
-          onClick={(event) => {
-            scrollTopOnPlainClick(event);
-            // The Settings menu, as from a project's sidebar.
-            if (isMobile) openSections();
-          }}
+          onClick={scrollTopOnPlainClick}
         >
           <SettingsIcon className="size-4" />
         </RouterLink>
@@ -2324,7 +2292,6 @@ function AppSidebar({
   unread: number | null;
 }) {
   const { isMobile, setOpenMobile } = useSidebar();
-  const menu = useContext(PhoneMenuContext);
   const view = overviewView(feed, setup);
   const data = view.kind === "data" ? view.data : null;
   const badges: Partial<Record<Page, number | string>> = data
@@ -2343,7 +2310,7 @@ function AppSidebar({
   const [adding, setAdding] = useState(false);
   // Left open by the browser's Back, it would open again on the next visit.
   if (adding && !onFloor) setAdding(false);
-  const settingsMode = isSettingsScreen(screen) && !(isMobile && menu.pages);
+  const inSettings = isSettingsScreen(screen);
   const sectionChanges = useSectionChanges();
   const path = projects?.find((entry) => entry.id === project)?.path ?? null;
   // On a phone All projects has a menu of its own, with the projects by name (#1028).
@@ -2363,7 +2330,6 @@ function AppSidebar({
             setOpenMobile(false);
             setAdding(true);
           }}
-          onSettings={menu.openSections}
         />
       ) : (
       <>
@@ -2373,9 +2339,10 @@ function AppSidebar({
         </div>
         {/* On the floor no project is open, so the project's pages and loops step aside and the rail stands alone. */}
         <div className={cn("flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden", onFloor && "hidden")}>
-          {settingsMode ? (
+          {/* On a phone this is More, the project's pages: the header's title has the sections. */}
+          {isSettingsScreen(screen) && !isMobile ? (
             <SettingsNav
-              place={screen.page === "host-settings" ? { scope: "factory", section: screen.section } : { scope: "project", project, section: screen.section }}
+              place={settingsPlace(screen, project)}
               project={project}
               projects={projects}
               changes={sectionChanges}
@@ -2450,8 +2417,9 @@ function AppSidebar({
           <SidebarFooter>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton asChild tooltip={SETTINGS_PAGE.title}>
-                  <SettingsLink project={project}>
+                <SidebarMenuButton asChild isActive={inSettings} tooltip={SETTINGS_PAGE.title}>
+                  {/* "true", not "page": it opens General, and any section may be the one on screen. */}
+                  <SettingsLink project={project} aria-current={inSettings ? "true" : undefined}>
                     <SETTINGS_PAGE.icon />
                     <span>{SETTINGS_PAGE.title}</span>
                   </SettingsLink>
@@ -2568,7 +2536,7 @@ function DashboardApp() {
   if (screen.page === "landing") return <Outlet />;
   // The host's settings apply before any project exists (or while the list is
   // unreadable), so they draw in a bare shell rather than wait on one.
-  if (chrome === null && screen.page === "host-settings") return <PageFrame><BareShell title={HOST_SETTINGS_TITLE} /></PageFrame>;
+  if (chrome === null && screen.page === "host-settings") return <PageFrame><BareShell section={screen.section} /></PageFrame>;
   if (chrome === null) return <NoProjectYet projects={projects} go={go} opening={screen.page === "factory" ? "Opening All projects…" : undefined} />;
   // Keyed by project: switching remounts every page, so nothing on screen
   // belongs to the project that was shown before. One element for the floor
@@ -2606,14 +2574,16 @@ const GUTTER = "px-4 pt-3 pb-8 md:px-8 md:pt-8";
 /** What every project page says of itself, at its foot or, on a phone, in the header's help. */
 const REFRESH_NOTE = `Refreshes every ${POLL_MS / 1000} seconds. Loop controls leave a command in the loop's inbox, applied at its next iteration boundary; the outcome shown is what the loop recorded.`;
 
-/** A page that needs no project, drawn without the project chrome while there is none: its title and the route's body. */
-function BareShell({ title }: { title: string }) {
+/** The host's settings, drawn without the project chrome while there is no project: their title and the route's body. */
+function BareShell({ section }: { section: string }) {
+  const phone = usePhone();
   const sessionEnded = useSessionEnded();
   const tf = useTimeFormat();
   return (
     <div data-bare-shell className="min-h-svh">
       <header data-frame-header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
-        <h1 className="truncate text-sm font-medium">{title}</h1>
+        {!phone && <h1 className="truncate text-sm font-medium">{HOST_SETTINGS_TITLE}</h1>}
+        <SettingsMenuPhone place={{ scope: "factory", section }} phone={phone} project={null} projects={null} />
         <div className="ml-auto md:hidden">
           <PageHelpButton />
         </div>
@@ -2766,33 +2736,32 @@ function usePanelAddress(): { tab: AddressTab | null; open: (tab: AddressTab, ho
   return { tab, open, close };
 }
 
-/** The header of a Settings page: where it sits, Factory or a project, then the page. */
-function SettingsCrumb({ screen, project }: { screen: Extract<Screen, { page: "settings" | "host-settings" }>; project: string }) {
-  const factory = screen.page === "host-settings";
-  const section = factory ? factorySection(screen.section).title : projectSection(screen.section).title;
-  const { isMobile } = useSidebar();
-  const { openSections } = useContext(PhoneMenuContext);
-  const crumb = (
+/** Where a Settings page sits; `project` is the one in the chrome. */
+const settingsPlace = (screen: SettingsScreen, project: string): SettingsPlace =>
+  screen.page === "host-settings" ? { scope: "factory", section: screen.section } : { scope: "project", project, section: screen.section };
+
+/**
+ * The header of a Settings page: where it sits, Factory or a project, then the
+ * page. On a phone, which has no sidebar beside it, it opens the other pages.
+ */
+function SettingsCrumb({ screen, project, projects }: { screen: SettingsScreen; project: string; projects: readonly ProjectView[] | null }) {
+  const phone = usePhone();
+  const place = settingsPlace(screen, project);
+  const { scope, section } = settingsPlaceTitle(place, projects);
+  return (
     <>
-      <span className="text-muted-foreground">{SETTINGS_TITLE}</span>
-      <span className="text-muted-foreground/60">/</span>
-      <span className="truncate text-muted-foreground">{factory ? "Factory" : project}</span>
-      <span className="text-muted-foreground/60">/</span>
-      <span data-frame-title className="shrink-0 font-medium">{section}</span>
+      {!phone && (
+        <h1 className="flex min-w-0 items-center gap-1.5 truncate text-sm">
+          <span className="text-muted-foreground">{SETTINGS_TITLE}</span>
+          <span className="text-muted-foreground/60">/</span>
+          <span className="truncate text-muted-foreground">{scope}</span>
+          <span className="text-muted-foreground/60">/</span>
+          <span data-frame-title className="shrink-0 font-medium">{section}</span>
+        </h1>
+      )}
+      <SettingsMenuPhone place={place} phone={phone} project={project} projects={projects} />
     </>
   );
-  // On a phone the menu of sections is in a closed sheet, so the title opens it, as the project's name opens the switcher.
-  if (isMobile) {
-    return (
-      <h1 className="min-w-0 text-sm">
-        <button type="button" className="flex h-9 max-w-full items-center gap-1.5" aria-haspopup="dialog" onClick={openSections}>
-          {crumb}
-          <ChevronsUpDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        </button>
-      </h1>
-    );
-  }
-  return <h1 className="flex min-w-0 items-center gap-1.5 truncate text-sm">{crumb}</h1>;
 }
 
 function ProjectApp({
@@ -2943,7 +2912,6 @@ function ProjectApp({
             } as React.CSSProperties
           }
         >
-          <PhoneMenuProvider>
           <AppSidebar
             screen={screen}
             feed={feed}
@@ -2965,7 +2933,7 @@ function ProjectApp({
               {screen.page === "factory" ? (
                 <h1 className="truncate text-sm font-medium">{screenTitle(screen)}</h1>
               ) : settingsMode ? (
-                <SettingsCrumb screen={screen} project={projectName(projects, project)} />
+                <SettingsCrumb screen={screen} project={project} projects={projects} />
               ) : (
                 <>
                   <ProjectCrumb project={project} title={screenTitle(screen)} rail={rail} go={go} />
@@ -3088,7 +3056,6 @@ function ProjectApp({
             />
           </SidebarInset>
           </ProjectDock>
-          </PhoneMenuProvider>
         </SidebarProvider>
       </BridgeContext.Provider>
     </ProjectSleepsContext.Provider>
@@ -3227,9 +3194,8 @@ export function HostSettingsPage(): React.ReactNode {
 /** `/factory`: every project, drawn in the chrome of the project used last. */
 export function FloorPage(): React.ReactNode {
   const { projects } = useProjectPage();
-  const { openMobile } = useSidebar();
-  const { openPages } = useContext(PhoneMenuContext);
-  return <Factory projects={projects} more={{ open: openMobile, onOpen: openPages }} />;
+  const { openMobile, setOpenMobile } = useSidebar();
+  return <Factory projects={projects} more={{ open: openMobile, onOpen: () => setOpenMobile(true) }} />;
 }
 
 /** `/p/$project/intake`: the intake surface, outside the project chrome (App draws none around it). */
