@@ -17,11 +17,13 @@ import {
   type FrontierView,
   type HumanReason,
   type PullState,
+  type PullStatusView,
   type StuckReason,
   type TreeState,
 } from "../contracts";
-import { type NextActor, parkText, type TicketActor, yours } from "./blocked-model";
+import { actorName, type NextActor, parkText, stuckWord, type TicketActor, yours } from "./blocked-model";
 import { capCount, capHolds, capNote } from "./cap-model";
+import { issueRef } from "./issue-link";
 import { matchesQuery } from "./pager-model";
 
 export type BacklogLoop = Pick<DashboardLoop, "loop" | "role" | "supervisor" | "claims" | "issue" | "phase" | "lastEvent">;
@@ -560,4 +562,170 @@ export function standaloneRoots(groups: readonly FrontierTreeGroup[]): FrontierT
 export function rootIndexOf<N extends { number: number; children: readonly N[] }>(roots: readonly N[], issue: number): number {
   const holds = (node: N): boolean => node.number === issue || node.children.some(holds);
   return roots.findIndex(holds);
+}
+
+/** A ticket where the page draws it; `held` when it hangs under the ticket holding its group, not under a blocker. */
+export type DrawnNode = Omit<FrontierTreeNode, "children"> & { held: boolean; children: DrawnNode[] };
+
+/** A list of tickets and all that hang under them. */
+export const countNodes = (nodes: readonly FrontierTreeNode[]): number => nodes.reduce((sum, node) => sum + 1 + countNodes(node.children), 0);
+
+/**
+ * Hang each occupied ticket under the ticket holding its staffing group,
+ * when that holder is a root of the same spec. The script nests by
+ * dependency only; on a page, "behind #1095" reads better as a subtree than
+ * as eight repeated notes. The relation is carried on the node (`held`), so
+ * the row can draw it differently from a blocking edge.
+ */
+export function nestHeld(roots: readonly FrontierTreeNode[]): DrawnNode[] {
+  const drawn = new Map<number, DrawnNode>();
+  const asDrawn = (node: FrontierTreeNode): DrawnNode => {
+    const copy: DrawnNode = { ...node, held: false, children: node.children.map(asDrawn) };
+    drawn.set(copy.number, copy);
+    return copy;
+  };
+  const top = roots.map(asDrawn);
+  const kept: DrawnNode[] = [];
+  for (const node of top) {
+    const holder = node.heldBy === null ? undefined : drawn.get(node.heldBy);
+    if (holder !== undefined && holder !== node && top.includes(holder)) {
+      holder.children.push({ ...node, held: true });
+    } else {
+      kept.push(node);
+    }
+  }
+  return kept;
+}
+
+/* ------------------------------------------------- one row, on a phone */
+
+/**
+ * The open tickets that hold each ticket or spec, in number order; one that
+ * nothing holds has no entry. Built once per view, read per row and by the
+ * ticket's sheet, so the two cannot name different blockers.
+ */
+export function openBlockers(view: FrontierView): Map<number, number[]> {
+  const holders = new Map<number, Set<number>>();
+  const closed = new Set<number>();
+  const hold = (issue: number, by: readonly number[]): void => {
+    const known = holders.get(issue) ?? new Set<number>();
+    for (const number of by) known.add(number);
+    holders.set(issue, known);
+  };
+  const walk = (node: FrontierTreeNode, parent: FrontierTreeNode | null): void => {
+    if (node.state === "done") closed.add(node.number);
+    hold(node.number, node.otherBlockers);
+    // The frontier nests a ticket only under one that blocks it, and leaves
+    // that one out of `otherBlockers`. The holder of a staffing group is none.
+    if (parent !== null && parent.number !== node.heldBy) hold(node.number, [parent.number]);
+    for (const child of node.children) walk(child, node);
+  };
+  for (const { spec, roots } of view.tree) {
+    if (spec?.state === "done") closed.add(spec.number);
+    if (spec !== null) hold(spec.number, spec.blockers);
+    for (const root of roots) walk(root, null);
+  }
+  for (const row of view.blocked) hold(row.number, row.blockers);
+  return new Map(
+    [...holders].flatMap(([issue, by]) => {
+      const open = [...by].filter((number) => !closed.has(number)).sort((a, b) => a - b);
+      return open.length === 0 ? [] : [[issue, open] as const];
+    }),
+  );
+}
+
+/** Whether tickets name a spec that is in neither the open nor the closed tickets read: then nobody knows how it stands. */
+export const unreadSpec = ({ state, title }: Pick<NonNullable<FrontierTreeGroup["spec"]>, "state" | "title">): boolean => state === null && title === null;
+
+/** What a row reads of its ticket: a tree node is one, and the page can make one of a spec. */
+export type RowTicket = Pick<FrontierTreeNode, "number" | "stuck" | "heldBy" | "frees" | "detail"> & { state: TreeState };
+
+/** What the rows look their tickets up in, each map by ticket number and built once per view. */
+export interface RowSources {
+  actors: ReadonlyMap<number, TicketActor>;
+  /** `runningTickets`. */
+  running: ReadonlySet<number>;
+  /** Null when the PRs are unknown, or close another tracker's tickets. */
+  prs: ReadonlyMap<number, PullStatusView> | null;
+  /** `openBlockers`. */
+  blockers: ReadonlyMap<number, readonly number[]>;
+  /** `foreignByNumber`. */
+  foreign: ReadonlyMap<number, readonly FrontierForeignBlocker[]>;
+  nowMs: number;
+}
+
+export type TicketMark = "yours" | "running" | "claimed" | "ready" | "occupied" | "blocked" | "merging" | "merged" | "closed" | "open";
+
+/** The one mark a row wears. The operator's own outranks the state, so a ticket looks here as it does in For you. */
+export function ticketMark({ number, state }: Pick<RowTicket, "number" | "state">, { actors, running, prs }: RowSources): TicketMark {
+  const pull = prs?.get(number);
+  if (state === "done") return pull?.state === "merged" ? "merged" : "closed";
+  if (actors.get(number)?.actor?.who === "you") return "yours";
+  if (pull?.state === "queued") return "merging";
+  if (state === "in-flight") return running.has(number) ? "running" : "claimed";
+  return state;
+}
+
+/**
+ * The one fact a row has room for, or null when its mark says it all. The
+ * first that applies wins: what the operator has to do, then what holds the
+ * ticket, then who moves it on, and last what it would set free.
+ */
+export function rowFact(ticket: RowTicket, { actors, prs, blockers, foreign, nowMs }: RowSources): string | null {
+  const { number, state, stuck, heldBy, frees, detail } = ticket;
+  const pull = prs?.get(number);
+  if (state === "done") return pull?.state === "merged" ? `merged in PR #${pull.pr}` : null;
+
+  const entry = actors.get(number);
+  const actor = entry?.actor ?? null;
+  if (actor?.who === "you") return actorWords(actor);
+
+  const holding = [...(blockers.get(number) ?? []).map(issueRef), ...holdingForeign(foreign.get(number) ?? []).map((blocker) => blocker.reference)];
+  if (holding.length > 0) return `blocked by ${holding.join(", ")}`;
+  if (heldBy !== null) return `held by ${issueRef(heldBy)}`;
+  if (actor?.who === "nobody") return actor.line;
+
+  const standing = pull === undefined || pull.state === "merged" ? null : `PR #${pull.pr} ${PULL_LOOK[pull.state].word}`;
+  if (pull?.state === "failing" || pull?.state === "testing") return standing;
+  // A block record can outlive its label, and is a block all the same.
+  if (underBlock({ stuck, reason: entry?.reason })) return stuckWord(stuck ?? "blocked", entry?.reason, nowMs);
+  if (actor !== null) return actor.who === "wait" ? actor.line : `${actorName(actor)} ${actor.line}`;
+  // A claim that is only its PR says less than where that PR stands.
+  if (state === "in-flight" && detail && detail !== `PR #${pull?.pr}`) return detail;
+  if (standing !== null) return standing;
+  return frees > 0 ? `frees ${frees} ${frees === 1 ? "ticket" : "tickets"}` : null;
+}
+
+/**
+ * How far a spec's tickets are, in the one line of its fold. `total` counts
+ * closed tickets the tree no longer draws, so done is what is left of it. The
+ * operator's tickets count as theirs alone, not as blocked or ready too. A spec
+ * whose work is all in its sub-specs says that.
+ */
+export function treeProgress(roots: readonly FrontierTreeNode[], total: number, mine: ReadonlySet<number>, subSpecs = 0): string {
+  let open = 0;
+  let forYou = 0;
+  let blocked = 0;
+  let ready = 0;
+  const walk = (nodes: readonly FrontierTreeNode[]): void => {
+    for (const node of nodes) {
+      walk(node.children);
+      if (node.state === "done") continue;
+      open += 1;
+      if (mine.has(node.number)) forYou += 1;
+      else if (node.state === "blocked") blocked += 1;
+      else if (node.state === "ready") ready += 1;
+    }
+  };
+  walk(roots);
+  const parts: [number, string][] = [
+    [open, "open"],
+    [Math.max(total - open, 0), "done"],
+    [forYou, "for you"],
+    [blocked, "blocked"],
+    [ready, "ready"],
+  ];
+  const said = parts.filter(([count]) => count > 0).map(([count, word]) => `${count} ${word}`);
+  if (said.length > 0) return said.join(" · ");
+  return subSpecs === 0 ? "no tickets yet" : `${subSpecs} ${subSpecs === 1 ? "sub-spec" : "sub-specs"}`;
 }
