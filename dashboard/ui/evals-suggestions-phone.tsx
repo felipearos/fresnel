@@ -42,11 +42,11 @@ export function SuggestionsPhone({ phone, rows, onChanged }: {
     const id = suggestionLabel(suggestion);
     const result = await adds.send(id, body);
     if (result === null) return;
-    if (!result.ok || result.value?.ok === false) return refused(id, writeNotice(result, "Not added", ""));
+    if (!result.ok || result.value?.ok === false) return refused(id, <AnswerLine>{writeNotice(result, "Not added", "")}</AnswerLine>);
     setForms((last) => new Map([...last].filter(([key]) => key !== id)));
     // A queued remote add answers null: nothing is committed yet, so there is no id to name.
     const as = result.value === null ? null : result.value.id;
-    settled(id, <span className="text-status-good">{as === null ? "Added. It shows in the Test set and leaves these suggestions." : `Added ${id} as case ${as}. It shows in the Test set.`}</span>);
+    settled(id, <AnswerLine className="text-status-good">{as === null ? "Added. It shows in the Test set and leaves these suggestions." : `Added ${id} as case ${as}. It shows in the Test set.`}</AnswerLine>);
   };
 
   const addView = (suggestion: EvalSuggestionView): SheetView => {
