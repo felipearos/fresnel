@@ -170,7 +170,7 @@ const FACTORY_WIDE_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline
  */
 const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/": 2.5,
-  "/loops/ada": 1.4,
+  "/loops/ada": 1.3,
   "/notifications": 1.3,
   "/backlog": 1.6,
   "/ci": 1.3,
@@ -737,6 +737,43 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await settled(page, screen.width);
         await use(page, screen.width);
       }
+    } finally {
+      await context.close();
+    }
+  }
+
+  /**
+   * Runs `check` on a fresh phone at `path`, with a count of the commands the
+   * page sent. While `__hold` is set, their answers wait for `__release`;
+   * `__views` counts the answers of the controls' own read. The plugin check a
+   * loop's page runs by itself is a POST too, and no command.
+   */
+  async function onCommandsAt(path: string, check: (page: Page, sent: () => Promise<number>) => Promise<void>, screen: (typeof SCREENS)[number] = SCREENS[0]): Promise<void> {
+    const context = await phone();
+    try {
+      await context.addInitScript(() => {
+        const at = window as unknown as { __commands: number; __views: number; __hold: boolean; __release: () => void };
+        let release = (): void => {};
+        const released = new Promise<void>((resolve) => (release = resolve));
+        Object.assign(at, { __commands: 0, __views: 0, __hold: false, __release: release });
+        let inner = window.fetch;
+        const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+          const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
+          if (init?.method === "POST" && !pathname.endsWith("/doctor")) {
+            at.__commands += 1;
+            if (at.__hold) await released;
+          }
+          const answered = await inner(input, init);
+          if (pathname.endsWith("/controls")) at.__views += 1;
+          return answered;
+        };
+        Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+      await page.setViewportSize(screen);
+      await page.goto(`${demo!.origin}${path}`);
+      await check(page, () => page.evaluate(() => (window as unknown as { __commands: number }).__commands));
     } finally {
       await context.close();
     }
@@ -3729,6 +3766,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const said = await page.locator("[data-page-body]").innerText();
         expect(said.match(/529/g)).toHaveLength(1);
         expect(said).toMatch(/Retrying, attempt 2 of 5, next at \S+/);
+        // The action bar has it (#1010), so the notice does not draw it a second time.
+        expect(await noticeOf(page).getByRole("button", { name: "Retry & start", exact: true }).count()).toBe(0);
         await noticeOf(page).getByRole("button", { name: "What the runner said" }).tap();
         await sheetOn(page).getByText("retry 3 of 3 in 40s").waitFor();
         await sheetOn(page).getByRole("button", { name: "Retry & start", exact: true }).waitFor();
@@ -3793,39 +3832,348 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
-  it("gives Pause, Stop, their menus and Models room for a thumb, and keeps Pause and Stop apart", async () => {
-    await onEachScreen(ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), async (page, width) => {
-      // Inside the page: the demo's own banner has a Pause too.
-      const button = (name: string): Locator => page.locator("[data-thumb]").getByRole("button", { name, exact: true });
-      const pause = button("Pause");
-      const morePause = button("More pause options");
-      const stop = button("Stop…");
-      const moreStop = button("More stop options");
-      const small: string[] = [];
-      const measure = async (what: string, control: Locator): Promise<void> => {
-        const box = await boxOf(control);
-        if (box.width < 32 || box.height < 32) small.push(`${what} at ${width}px: ${box.width}x${box.height}`);
+  describe("the action bar of a loop's page (#1010)", () => {
+    type Command = (page: Page, sent: () => Promise<number>) => Promise<void>;
+    const onLoop = (loop: string, check: Command, screen?: (typeof SCREENS)[number]): Promise<void> =>
+      onCommandsAt(ofProject(`/loops/${loop}`), async (page, sent) => {
+        expect(await rendered(page)).toBe(true);
+        await check(page, sent);
+      }, screen);
+
+    const actionsOf = (page: Page): Locator => page.locator("[data-action-bar]");
+    /** By its whole name, and in the bar: the demo's own banner has a Pause too. */
+    const inBar = (page: Page, name: string): Locator => actionsOf(page).getByRole("button", { name, exact: true });
+    const wordsOf = (page: Page): Locator => actionsOf(page).locator("[data-bar-words]");
+    const answerOf = (page: Page): Locator => actionsOf(page).locator("[data-bar-answer]");
+    const sheetOn = (page: Page): Locator => page.locator("[data-detail-sheet]");
+    const controlsOf = (page: Page): Locator => page.locator("[data-loop-controls]");
+    const inSheet = (page: Page, name: string | RegExp): Locator => controlsOf(page).getByRole("button", { name, exact: true });
+    const dialogOf = (page: Page): Locator => page.locator('[data-slot="dialog-content"]');
+
+    async function openControls(page: Page): Promise<void> {
+      await inBar(page, "Controls").tap();
+      await controlsOf(page).waitFor();
+      await still(page);
+    }
+
+    /** Leaves no sheet behind: the history keeps an open one, and the next screen loads the page with it. */
+    async function closeSheet(page: Page): Promise<void> {
+      await sheetOn(page).getByRole("button", { name: "Close", exact: true }).tap();
+      await sheetOn(page).waitFor({ state: "detached" });
+    }
+
+    const faultsOf = async (page: Page): Promise<string[]> => (await page.evaluate(auditPage)).map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`);
+
+    const scrollTo = (page: Page, where: "top" | "end"): Promise<void> =>
+      page.evaluate((to) => window.scrollTo({ top: to === "top" ? 0 : document.documentElement.scrollHeight, behavior: "instant" }), where);
+
+    it.each([
+      { loop: "ada", main: "Pause", deny: false },
+      { loop: "gus", main: "Continue", deny: true },
+      { loop: "fay", main: "Resume", deny: false },
+      { loop: "ivy", main: "Retry & start", deny: false },
+      { loop: "jax", main: "Retry & start", deny: false },
+      { loop: "lux", main: "Pick up where it left off", deny: false },
+      { loop: "hal", main: "Start", deny: false },
+      { loop: "kai", main: "Start", deny: false },
+      { loop: "quin", main: "Start", deny: false },
+      { loop: "pia", main: null, deny: false },
+    ])("has what the state of $loop asks for in reach as the page opens, 44 px high", async ({ loop, main, deny }) => {
+      await onEachScreen(ofProject(`/loops/${loop}`), async (page, width) => {
+        const where = `${loop} at ${width}px`;
+        if (main !== null) await expect.poll(() => inBar(page, main).isEnabled(), { timeout: RENDER_TIMEOUT_MS, message: where }).toBe(true);
+        const buttons = actionsOf(page).getByRole("button");
+        // Beside two others Controls is its icon alone, and has its name for a screen reader.
+        expect(await buttons.allInnerTexts(), where).toEqual([...(deny ? ["Stop loop…"] : []), ...(main === null ? [] : [main]), deny ? "" : "Controls"]);
+        await inBar(page, "Controls").waitFor();
+
+        const bar = await boxOf(actionsOf(page));
+        const places = await boxOf(page.locator("[data-bottom-bar]"));
+        expect(await page.evaluate(() => window.scrollY), where).toBe(0);
+        expect(bar.y + bar.height, `${where}: over the bottom bar`).toBeLessThanOrEqual(places.y);
+        expect([bar.x, bar.width], where).toEqual([0, width]);
+        for (const button of await buttons.all()) {
+          const box = await boxOf(button);
+          expect(box.height, `${where}: ${button}`).toBeGreaterThanOrEqual(44);
+          expect(box.width, `${where}: ${button}`).toBeGreaterThanOrEqual(44);
+          expect([box.x >= 0, box.x + box.width <= width, box.y >= bar.y, box.y + box.height <= bar.y + bar.height], `${where}: ${button}`).toEqual([true, true, true, true]);
+        }
+        if (deny) {
+          const stop = await boxOf(inBar(page, "Stop loop…"));
+          expect((await boxOf(inBar(page, "Continue"))).x - (stop.x + stop.width), `${where}: between Stop loop and Continue`).toBeGreaterThanOrEqual(16);
+        }
+        if (main === null) {
+          const room = await actionsOf(page).evaluate((element) => {
+            const { paddingLeft, paddingRight } = getComputedStyle(element);
+            return element.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+          });
+          expect((await boxOf(inBar(page, "Controls"))).width, `${where}: as wide as the bar`).toBeCloseTo(room, 0);
+        }
+        expect(await faultsOf(page), where).toEqual([]);
+      });
+    });
+
+    it("has every other action in the Controls sheet, in order, with the stops last under a heading of their own", async () => {
+      await onEachScreen(ofProject("/loops/ada"), async (page, width) => {
+        await inBar(page, "Pause").and(page.locator(":enabled")).waitFor();
+        await openControls(page);
+        await sheetOn(page).getByRole("heading", { name: "ada controls", exact: true }).waitFor();
+        const PHASES = ["select", "implement", "verify", "review", "finish"];
+        const STOPS = ["After this iteration…", "After this phase…", "Right now (cut it short)…"];
+        const rows = controlsOf(page).getByRole("button");
+        // The text as written: CSS gives a phase its capital.
+        const names = async (of: Locator): Promise<string[]> => (await of.allTextContents()).map((text) => text.trim());
+        expect(await names(rows)).toEqual(["Pause after this iteration", "Pause after this phase", ...PHASES, "Models", "Restart with current lineup…", ...STOPS]);
+        const phases = controlsOf(page).getByRole("group", { name: "Ask me before", exact: true }).getByRole("button");
+        expect(await names(phases)).toEqual(PHASES);
+        expect(await phases.evaluateAll((all) => all.map((row) => row.getAttribute("aria-pressed")))).toEqual(PHASES.map(() => "false"));
+        const stops = controlsOf(page).getByRole("group", { name: "Stop ada", exact: true });
+        await stops.getByRole("heading", { name: "Stop ada", exact: true }).waitFor();
+        expect(await names(stops.getByRole("button"))).toEqual(STOPS);
+        for (const row of await rows.all()) expect((await boxOf(row)).height, `${row} at ${width}px`).toBeGreaterThanOrEqual(44);
+        expect(await faultsOf(page), `at ${width}px`).toEqual([]);
+        await closeSheet(page);
+      });
+    });
+
+    it.each([
+      { loop: "gus", rows: ["Continue and stop asking before finish"], armed: ["finish"] },
+      { loop: "fay", rows: ["Redo verify"], armed: ["review", "finish"] },
+      { loop: "lux", rows: ["Give #4109 back…"], armed: [] },
+      { loop: "ivy", rows: ["Start without retry"], armed: [] },
+    ])("has what only the state of $loop offers in its sheet", async ({ loop, rows, armed }) => {
+      await onEachScreen(ofProject(`/loops/${loop}`), async (page, width) => {
+        await openControls(page);
+        for (const name of rows) expect((await boxOf(inSheet(page, name))).height, `${name} at ${width}px`).toBeGreaterThanOrEqual(44);
+        const pressed = controlsOf(page).getByRole("group", { name: "Ask me before", exact: true }).locator('[aria-pressed="true"] .capitalize');
+        expect(await pressed.allTextContents()).toEqual(armed);
+        expect(await faultsOf(page), `${loop} at ${width}px`).toEqual([]);
+        await closeSheet(page);
+      });
+    });
+
+    it.each(SCREENS)("asks before every stop, a restart and a give back, and sends one command once confirmed ($width px)", async (screen) => {
+      /** Presses `row`, wherever it is, and finds the question alone over the page, with nothing sent. */
+      const asks = async (page: Page, sent: () => Promise<number>, row: Locator, title: string): Promise<void> => {
+        await row.tap();
+        await dialogOf(page).getByRole("heading", { name: title, exact: true }).waitFor();
+        await sheetOn(page).waitFor({ state: "detached" });
+        await still(page);
+        expect(await faultsOf(page), title).toEqual([]);
+        expect(await sent(), title).toBe(0);
       };
-      for (const control of [pause, morePause, stop, moreStop, button("Models")]) await measure(String(control), control);
+      const cancel = async (page: Page): Promise<void> => {
+        await dialogOf(page).getByRole("button", { name: "Cancel" }).tap();
+        await dialogOf(page).waitFor({ state: "detached" });
+      };
+      /** The dialog's own button; one command, once the page has its answer. */
+      const confirm = async (page: Page, sent: () => Promise<number>, name: string): Promise<void> => {
+        await dialogOf(page).getByRole("button", { name, exact: true }).tap();
+        await answerOf(page).waitFor();
+        expect(await sent(), name).toBe(1);
+      };
 
-      // Side by side, or one row under the other: 8px of nothing between the two either way.
-      const [left, right] = [await boxOf(morePause), await boxOf(stop)];
-      const apart = Math.max(right.x - (left.x + left.width), right.y - (left.y + left.height));
-      expect(apart, `Pause and Stop at ${width}px`).toBeGreaterThanOrEqual(8);
+      await onLoop("gus", async (page, sent) => {
+        const title = "Stop gus instead of continuing?";
+        // The notice's own sheet covers the bar, so it has the buttons too, and asks as the bar does.
+        await page.locator("[data-loop-notice]").getByRole("button", { name: "More", exact: true }).tap();
+        await still(page);
+        await asks(page, sent, sheetOn(page).getByRole("button", { name: "Stop loop…", exact: true }), title);
+        await cancel(page);
+        await asks(page, sent, inBar(page, "Stop loop…"), title);
+        await confirm(page, sent, "Stop loop");
+      }, screen);
 
-      for (const more of [morePause, moreStop]) {
-        await more.tap();
-        const items = page.getByRole("menuitem");
-        await items.first().waitFor();
-        // Until it stands still: it opens by growing.
-        await page.getByRole("menu").evaluate((menu) => Promise.all(menu.getAnimations().map(({ finished }) => finished)));
-        for (const item of await items.all()) await measure(String(await item.textContent()), item);
-        await page.keyboard.press("Escape");
-        await page.getByRole("menu").waitFor({ state: "detached" });
+      await onLoop("ada", async (page, sent) => {
+        for (const [row, title] of [
+          ["After this iteration…", "Stop ada after this iteration?"],
+          ["After this phase…", "Stop ada after this phase?"],
+          ["Right now (cut it short)…", "Stop ada right now?"],
+          ["Restart with current lineup…", "Restart ada with the current lineup?"],
+        ] as const) {
+          await openControls(page);
+          await asks(page, sent, inSheet(page, row), title);
+          await cancel(page);
+        }
+        await openControls(page);
+        await asks(page, sent, inSheet(page, "After this iteration…"), "Stop ada after this iteration?");
+        await confirm(page, sent, "Stop");
+      }, screen);
+
+      await onLoop("lux", async (page, sent) => {
+        await openControls(page);
+        await asks(page, sent, inSheet(page, "Give #4109 back…"), "Give #4109 back?");
+        await confirm(page, sent, "Give #4109 back");
+      }, screen);
+    });
+
+    it.each(SCREENS)("says above the buttons what became of a command, wherever the page stands ($width px)", async (screen) => {
+      await onLoop("ada", async (page, sent) => {
+        for (const [at, where] of (["end", "top"] as const).entries()) {
+          await inBar(page, "Pause").and(page.locator(":enabled")).waitFor();
+          await scrollTo(page, where);
+          await inBar(page, "Pause").tap();
+          // The showcase stands still, so the demo refuses it.
+          await answerOf(page).waitFor();
+          expect(await sent()).toBe(at + 1);
+          await settled(page, screen.width);
+
+          const [bar, line, pause] = [await boxOf(actionsOf(page)), await boxOf(answerOf(page)), await boxOf(inBar(page, "Pause"))];
+          expect([bar.x, bar.width], `from the ${where}`).toEqual([0, screen.width]);
+          expect([line.x >= 0, line.x + line.width <= screen.width, line.y >= 0], `from the ${where}`).toEqual([true, true, true]);
+          expect(line.y + line.height, `from the ${where}`).toBeLessThanOrEqual(pause.y);
+          expect(await faultsOf(page), `from the ${where}`).toEqual([]);
+
+          const said = answerOf(page).getByRole("button").first();
+          const title = (await said.locator(".font-medium").innerText()).trim();
+          const why = (await said.locator(".text-muted-foreground").first().innerText()).trim();
+          expect(why).not.toBe("");
+          await said.tap();
+          await still(page);
+          await sheetOn(page).getByRole("heading", { name: "The last command", exact: true }).waitFor();
+          // All of it: neither the title nor the reason ends in dots there.
+          for (const text of [title, why]) {
+            const whole = sheetOn(page).getByText(text).first();
+            await whole.waitFor();
+            expect(await whole.evaluate((element) => element.scrollWidth <= element.clientWidth || getComputedStyle(element).textOverflow !== "ellipsis"), text).toBe(true);
+          }
+          expect(await faultsOf(page), `the answer's sheet, from the ${where}`).toEqual([]);
+
+          // Once from the sheet, and once from the line itself.
+          if (where === "end") await sheetOn(page).getByRole("button", { name: "Dismiss", exact: true }).tap();
+          else {
+            await closeSheet(page);
+            await answerOf(page).getByRole("button", { name: "Dismiss", exact: true }).tap();
+          }
+          await sheetOn(page).waitFor({ state: "detached" });
+          await answerOf(page).waitFor({ state: "detached" });
+        }
+      }, screen);
+    });
+
+    it("says on the button itself that its command is on its way", async () => {
+      await onLoop("ada", async (page, sent) => {
+        await inBar(page, "Pause").and(page.locator(":enabled")).waitFor();
+        await page.evaluate(() => void ((window as unknown as { __hold: boolean }).__hold = true));
+        await inBar(page, "Pause").tap();
+        await inBar(page, "Pause…").waitFor();
+        expect(await inBar(page, "Pause…").isDisabled()).toBe(true);
+        expect(await sent()).toBe(1);
+        await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
+        await answerOf(page).waitFor();
+        await inBar(page, "Pause").and(page.locator(":enabled")).waitFor();
+      });
+    });
+
+    it("keeps the sheet open through a phase's toggle and a refresh of the page", async () => {
+      await onLoop("ada", async (page, sent) => {
+        const views = (): Promise<number> => page.evaluate(() => (window as unknown as { __views: number }).__views);
+        await inBar(page, "Pause").and(page.locator(":enabled")).waitFor();
+        await openControls(page);
+        const before = await views();
+        await expect.poll(views, { timeout: RENDER_TIMEOUT_MS, message: "no further answer of the controls' read" }).toBeGreaterThan(before);
+        await settled(page, SCREENS[0].width);
+        expect(await controlsOf(page).isVisible()).toBe(true);
+        expect(await sent()).toBe(0);
+
+        await inSheet(page, "review").tap();
+        // The answer is said in the sheet, which covers the bar.
+        await controlsOf(page).locator("[data-bar-answer]").waitFor();
+        expect(await controlsOf(page).isVisible()).toBe(true);
+        expect(await sent()).toBe(1);
+      });
+    });
+
+    it("has Pause drawn off, and says why, while the controls are not read", async () => {
+      const unread = async (): Promise<BrowserContext> => {
+        const context = await phone();
+        await context.addInitScript(() => {
+          let inner = window.fetch;
+          const wrapped = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+            const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
+            return pathname.endsWith("/controls") ? new Promise<Response>(() => {}) : inner(input, init);
+          };
+          Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
+        });
+        return context;
+      };
+      await onEachScreen(ofProject("/loops/ada"), async (page, width) => {
+        const words = await boxOf(wordsOf(page).getByText("Reading the controls…", { exact: true }));
+        const pause = inBar(page, "Pause");
+        expect(await pause.isDisabled()).toBe(true);
+        expect(words.y + words.height, `at ${width}px`).toBeLessThanOrEqual((await boxOf(pause)).y);
+      }, unread);
+    });
+
+    it.each(SCREENS)("leaves the page's end clear while an answer is above the buttons ($width px)", async (screen) => {
+      await onLoop("ada", async (page) => {
+        await inBar(page, "Pause").and(page.locator(":enabled")).waitFor();
+        const { dock: without } = await page.evaluate(roomAboveDock);
+        await inBar(page, "Pause").tap();
+        await answerOf(page).waitFor();
+        await settled(page, screen.width);
+        const { room, last, dock } = await page.evaluate(roomAboveDock);
+        expect(dock, "the dock grew by the answer's line").toBeGreaterThan(without);
+        expect(last).not.toBe("");
+        expect(room, `the dock over "${last}"`).toBeGreaterThanOrEqual(0);
+      }, screen);
+    });
+
+    it("is not on a desktop: the header keeps its buttons and the chips", async () => {
+      const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${ofProject("/loops/ada")}`);
+        expect(await rendered(page)).toBe(true);
+        const body = page.locator("[data-page-body]");
+        for (const name of ["Pause", "Stop…", "Models"]) await body.getByRole("button", { name, exact: true }).waitFor();
+        // The group's help button is no chip.
+        const chips = body.getByRole("group", { name: "Ask me before" }).locator("button[aria-pressed]");
+        expect((await chips.allTextContents()).map((text) => text.trim().toLowerCase())).toEqual(["select", "implement", "verify", "review", "finish"]);
+        expect(await actionsOf(page).count()).toBe(0);
+      } finally {
+        await context.close();
       }
-      expect(small).toEqual([]);
     });
   });
+
+  /**
+   * Scrolls to the end, and says how far above the dock the last thing drawn
+   * in the page's body ends: negative when the dock is over it. What is drawn,
+   * not the body's own box, whose padding would hide a few lost px. Handed to
+   * `page.evaluate`, so self-contained; one call, so no refresh comes between.
+   */
+  function roomAboveDock(): { room: number; last: string; dock: number } {
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+    const body = document.querySelector("[data-page-body]")!;
+    let end = -Infinity;
+    let last = "";
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const text = node.nodeType === Node.TEXT_NODE;
+      const element = text ? node.parentElement! : (node as Element);
+      // A box of its own ends the page only when a finger can use it, or it is a picture.
+      if (text ? node.nodeValue!.trim() === "" : !element.matches("button, a[href], input, select, textarea, img, svg")) continue;
+      if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      const range = document.createRange();
+      range.selectNode(node);
+      const box = range.getBoundingClientRect();
+      let [top, bottom, left, right] = [box.top, box.bottom, box.left, box.right];
+      // What a box that scrolls or cuts hides is not drawn: the words for a screen reader too.
+      for (let around: Element | null = element; around !== null && around !== body; around = around.parentElement) {
+        const { overflowX, overflowY } = getComputedStyle(around);
+        const edge = around.getBoundingClientRect();
+        if (overflowY !== "visible") [top, bottom] = [Math.max(top, edge.top), Math.min(bottom, edge.bottom)];
+        if (overflowX !== "visible") [left, right] = [Math.max(left, edge.left), Math.min(right, edge.right)];
+      }
+      if (bottom - top <= 1 || right - left <= 1 || bottom <= end) continue;
+      end = bottom;
+      last = (element.textContent ?? "").trim().slice(0, 40) || element.tagName.toLowerCase();
+    }
+    const dock = document.querySelector("[data-phone-dock]")!.getBoundingClientRect();
+    return { room: dock.top - end, last, dock: dock.height };
+  }
 
   /** An iPhone with a notch, upright and on its side. */
   const UPRIGHT: Insets = { top: 47, right: 0, bottom: 34, left: 0 };
@@ -4225,43 +4573,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       const { width, height } = page.viewportSize()!;
       await page.touchscreen.tap(width - 15, height / 2);
       await menuOf(page).waitFor({ state: "detached" });
-    }
-
-    /**
-     * Scrolls to the end, and says how far above the dock the last thing drawn
-     * in the page's body ends: negative when the dock is over it. What is drawn,
-     * not the body's own box, whose padding would hide a few lost px. Handed to
-     * `page.evaluate`, so self-contained; one call, so no refresh comes between.
-     */
-    function roomAboveDock(): { room: number; last: string; dock: number } {
-      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
-      const body = document.querySelector("[data-page-body]")!;
-      let end = -Infinity;
-      let last = "";
-      const walker = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-        const text = node.nodeType === Node.TEXT_NODE;
-        const element = text ? node.parentElement! : (node as Element);
-        // A box of its own ends the page only when a finger can use it, or it is a picture.
-        if (text ? node.nodeValue!.trim() === "" : !element.matches("button, a[href], input, select, textarea, img, svg")) continue;
-        if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
-        const range = document.createRange();
-        range.selectNode(node);
-        const box = range.getBoundingClientRect();
-        let [top, bottom, left, right] = [box.top, box.bottom, box.left, box.right];
-        // What a box that scrolls or cuts hides is not drawn: the words for a screen reader too.
-        for (let around: Element | null = element; around !== null && around !== body; around = around.parentElement) {
-          const { overflowX, overflowY } = getComputedStyle(around);
-          const edge = around.getBoundingClientRect();
-          if (overflowY !== "visible") [top, bottom] = [Math.max(top, edge.top), Math.min(bottom, edge.bottom)];
-          if (overflowX !== "visible") [left, right] = [Math.max(left, edge.left), Math.min(right, edge.right)];
-        }
-        if (bottom - top <= 1 || right - left <= 1 || bottom <= end) continue;
-        end = bottom;
-        last = (element.textContent ?? "").trim().slice(0, 40) || element.tagName.toLowerCase();
-      }
-      const dock = document.querySelector("[data-phone-dock]")!.getBoundingClientRect();
-      return { room: dock.top - end, last, dock: dock.height };
     }
 
     /** How far above `under` `note` ends, once it stands still: a toast slides in. NaN if it never does. */
@@ -6256,35 +6567,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       const moreMenu = (page: Page): Locator => page.getByRole("menu", { name: "More" });
       const dialogOf = (page: Page): Locator => page.locator('[data-slot="dialog-content"]');
 
-      /** The commands the page sent; while `__hold` is set, their answers wait for `__release`. */
-      async function onCommands(check: (page: Page, sent: () => Promise<number>) => Promise<void>, screen: (typeof SCREENS)[number] = SCREENS[0]): Promise<void> {
-        const context = await phone();
-        try {
-          await context.addInitScript(() => {
-            const at = window as unknown as { __commands: number; __hold: boolean; __release: () => void };
-            let release = (): void => {};
-            const released = new Promise<void>((resolve) => (release = resolve));
-            Object.assign(at, { __commands: 0, __hold: false, __release: release });
-            let inner = window.fetch;
-            const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-              if (init?.method === "POST") {
-                at.__commands += 1;
-                if (at.__hold) await released;
-              }
-              return inner(input, init);
-            };
-            Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
-          });
-          const page = await context.newPage();
-          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
-          await page.setViewportSize(screen);
-          await page.goto(`${demo!.origin}${AGENTS}`);
+      const onCommands = (check: (page: Page, sent: () => Promise<number>) => Promise<void>, screen?: (typeof SCREENS)[number]): Promise<void> =>
+        onCommandsAt(AGENTS, async (page, sent) => {
           await rowOf(page, "gus").waitFor();
-          await check(page, () => page.evaluate(() => (window as unknown as { __commands: number }).__commands));
-        } finally {
-          await context.close();
-        }
-      }
+          await check(page, sent);
+        }, screen);
 
       it("leads with the action of the agent's state, 44 px high, and More opens inside the screen", async () => {
         const MAIN = { gus: "Continue", fay: "Resume", jax: "Retry & start", lux: "Pick up where it left off", quin: "Start", ada: null, pia: null, kai: "Start" };
@@ -11258,7 +11545,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
     /** Where each sheet is, what opens it, and the button that saves it (none: it only lists or explains). */
     const SHEETS: readonly { sheet: string; path: string; open: readonly Opener[]; save: RegExp | null; asksNothing?: true }[] = [
-      { sheet: "models", path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), open: [press(/^Models/)], save: /^Save lineup$/ },
+      { sheet: "models", path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), open: [press("Controls"), (page) => page.locator("[data-loop-controls]").getByRole("button", { name: /^Models/ }).click()], save: /^Save lineup$/ },
+      { sheet: "controls", path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), open: [press("Controls"), (page) => page.locator("[data-loop-controls]").waitFor()], save: null },
       { sheet: "difficulty routing", path: ofProject("/"), open: [fromMenu("Difficulty routing")], save: /^Save routing$/ },
       { sheet: "running eval run", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-59"]').click()], save: /^Stop \(resumable\)$/, asksNothing: true },
       { sheet: "running eval run, asked to stop", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-59"]').click(), press("Stop (resumable)")], save: /^Stop run$/, asksNothing: true },
