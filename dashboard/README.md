@@ -2285,9 +2285,15 @@ them, and refuses the writes.
   person, each ticket once). Under it are two closed folds (#1031) in place of
   the "Needs attention" card, each absent when its list is empty: **Tests** (8
   rows, then "Show all N"; the kind is in the filter sheet, and the search shows
-  above 12 cases) and **Parked tickets**. Their counters open them. Every row
+  above 12 cases) and **Parked tickets**. Then three more folds in place of the
+  other cards (#1032): **Cost**, **History** (the 14-day chart, then the
+  reverts) and **The doctors**, with today's retries; for another repository of
+  the project, whose doctors are not known here, that one is **Retries**. The
+  chart is one slider: a touch, a slide or an arrow key picks a day, and the line
+  above it says that day's numbers. The counters open their fold. Every row
   opens the page's one detail sheet. What all of this says, its order and its
-  colours are in `ui/ci-health-model.ts`.
+  colours are in `ui/ci-health-model.ts`; the cost figures and the chart's
+  legend, which a wider screen draws too, are in `ui/ci-health-shared.tsx`.
   `lostTime.minutes` is an ESTIMATE from median red-BUILD wall time, not the
   per-job time it stands for: nothing in the store persists a job duration, so
   every surface that prints it says so.
