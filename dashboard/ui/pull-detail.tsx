@@ -85,7 +85,6 @@ import {
   labelStyle,
   parseDiff,
   pullHeaderStatus,
-  pullsNamed,
   splitPath,
   tallyChecks,
   threadsByLine,
@@ -94,11 +93,13 @@ import {
   type DiffFileStatus,
   visibleText,
 } from "./pull-detail-model";
+import { OpenBar } from "./open-bar";
 import { ReadNote } from "./read-note";
 import { pullHref, pullRepo, pullTab, repoPage, repositories, ticketRepo } from "./repositories";
 import type { PanelTab, TicketRow } from "./side-panel-model";
 import { shortAge, tabKey, TICKET_GROUP_WORD } from "./side-panel-model";
 import { CHECK_LOOK, DetailHeader, Diffstat, GROUP_ICON, Quiet, REVIEW_LOOK, Sep, ticketNote, TrackerIcon, useNow } from "./side-panel";
+import { linkedPulls, type TicketPull } from "./ticket-phone-model";
 import { Tip } from "./tip";
 import { usePullDetail, usePullDiff, useTicketDetail } from "./use-reads";
 
@@ -151,7 +152,7 @@ const FILE_LOOK: Record<DiffFileStatus, { icon: LucideIcon; tone: string; word: 
 /* ------------------------------------------------------------ primitives */
 
 /** A person: their GitHub picture when `github` (a tracker or git name is not a GitHub login), else their initials. */
-function Who({ actor, size = "sm", github = true }: { actor: PullActorView | null; size?: "sm" | "xs"; github?: boolean }) {
+export function Who({ actor, size = "sm", github = true }: { actor: PullActorView | null; size?: "sm" | "xs"; github?: boolean }) {
   if (actor === null) return <span className="text-muted-foreground">someone</span>;
   const name = displayLogin(actor.login);
   return (
@@ -214,7 +215,7 @@ function Markdown({ children, className }: { children: string; className?: strin
  * mask), not a band painted over it, so it reads the same on a card, the
  * page, the side panel or a drawer, whatever colour is behind it.
  */
-function Folding({ body }: { body: string }) {
+export function Folding({ body }: { body: string }) {
   const folds = foldsAt(body);
   const [open, setOpen] = useState(!folds);
   return (
@@ -308,6 +309,7 @@ export function PullDetailPanel({
   linked,
   open,
   alone = false,
+  phone = false,
 }: {
   project: string;
   number: number;
@@ -324,6 +326,8 @@ export function PullDetailPanel({
   open: (tab: PanelTab) => void;
   /** Whether it stands on its own, with no list behind it to go back to. */
   alone?: boolean;
+  /** Over a phone's whole screen, whose own bar has the number, Refresh and Close; the way out is at its foot. */
+  phone?: boolean;
 }) {
   const { read, refresh } = usePullDetail(project, number, repo);
   const [tab, setTab] = useState<DetailTab>("summary");
@@ -331,26 +335,30 @@ export function PullDetailPanel({
   const href = detail?.url ?? pullHref(repoUrl, number, repo);
   const page = repoPage(repoUrl, repo);
   const busy = read.state === "loading";
+  // The numbers a pull request closes are this project's tickets only on GitHub.
+  const ticket = linked ? (detail?.closes ?? row?.closes ?? (status === null ? [] : [status.issue]))[0] : undefined;
 
   return (
     <>
-      <DetailHeader
-        back={alone ? null : () => open({ kind: "pulls" })}
-        href={href}
-        crumb={
-          <span className="inline-flex min-w-0 items-center gap-1.5">
-            {page && <span className="truncate font-medium text-muted-foreground">{page.replace(/^https?:\/\/[^/]+\//, "")}</span>}
-            <span className="font-mono text-foreground">#{number}</span>
-          </span>
-        }
-      >
-        <Tip content="Read it again">
-          <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label="Refresh" onClick={refresh} disabled={busy}>
-            <RotateCw className={cn("size-3.5", busy && "animate-spin")} />
-          </Button>
-        </Tip>
-      </DetailHeader>
-      <PullHeader number={number} detail={detail} row={row} merged={status?.state === "merged"} pending={busy} />
+      {!phone && (
+        <DetailHeader
+          back={alone ? null : () => open({ kind: "pulls" })}
+          href={href}
+          crumb={
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              {page && <span className="truncate font-medium text-muted-foreground">{page.replace(/^https?:\/\/[^/]+\//, "")}</span>}
+              <span className="font-mono text-foreground">#{number}</span>
+            </span>
+          }
+        >
+          <Tip content="Read it again">
+            <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label="Refresh" onClick={refresh} disabled={busy}>
+              <RotateCw className={cn("size-3.5", busy && "animate-spin")} />
+            </Button>
+          </Tip>
+        </DetailHeader>
+      )}
+      <PullHeader number={number} detail={detail} row={row} merged={status?.state === "merged"} pending={busy} repo={phone ? pullRepo(repo) : null} />
       {/* Above the tabs, so old data does not pass for current on any of them. */}
       <div className="shrink-0 px-4 pb-3 empty:hidden">
         <ReadNote read={read} />
@@ -359,10 +367,10 @@ export function PullDetailPanel({
         read.status === NOT_RELAYED ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
             {(row !== null || status !== null) && <KnownPull row={row} status={status} loop={loop} linked={linked} open={open} />}
-            <ElsewhereNote what="The description, the comments and the patch are" where="GitHub" href={href} />
+            <ElsewhereNote what="The description, the comments and the patch are" where="GitHub" href={href} linkBelow={phone} />
           </div>
         ) : (
-          <Unread message={read.message} where="GitHub" href={href} />
+          <Unread message={read.message} where="GitHub" href={phone ? null : href} />
         )
       ) : (
         <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="min-h-0 min-w-0 flex-1 gap-0">
@@ -395,6 +403,13 @@ export function PullDetailPanel({
           </TabsContent>
         </Tabs>
       )}
+      {phone && (
+        <OpenBar
+          linked={ticket === undefined ? null : { label: `Ticket ${issueRef(ticket)}`, open: () => open({ kind: "ticket", number: ticket }) }}
+          href={href}
+          where="GitHub"
+        />
+      )}
     </>
   );
 }
@@ -409,7 +424,7 @@ function Count({ value }: { value: number | null }) {
 }
 
 /** The hosted dashboard's answer to a local-only read: the details need this machine's `gh` and tracker CLI. */
-const NOT_RELAYED = 403;
+export const NOT_RELAYED = 403;
 
 /** What the backlog alone knows of a PR, where its details are not relayed (#862): a merged one is only in its ticket's status. */
 function KnownPull({
@@ -462,11 +477,11 @@ function KnownPull({
 }
 
 /** Where to read what the hosted dashboard does not carry. Nothing failed, so nothing here looks like it did. */
-function ElsewhereNote({ what, where, href }: { what: string; where: string; href: string | null }) {
+function ElsewhereNote({ what, where, href, linkBelow = false }: { what: string; where: string; href: string | null; /** The foot of a phone's sheet has the link already. */ linkBelow?: boolean }) {
   return (
     <div className="space-y-3 border-t px-4 py-4">
       <p className="text-xs text-muted-foreground">{what} on the machine's own dashboard{href === null ? "." : `, and on ${where}.`}</p>
-      {href !== null && <OpenOut where={where} href={href} />}
+      {href !== null && !linkBelow && <OpenOut where={where} href={href} />}
     </div>
   );
 }
@@ -504,7 +519,22 @@ function BodySkeleton() {
   );
 }
 
-function PullHeader({ number, detail, row, merged, pending }: { number: number; detail: PullDetailView | null; row: PullRowView | null; merged: boolean; pending: boolean }) {
+function PullHeader({
+  number,
+  detail,
+  row,
+  merged,
+  pending,
+  repo,
+}: {
+  number: number;
+  detail: PullDetailView | null;
+  row: PullRowView | null;
+  merged: boolean;
+  pending: boolean;
+  /** Its repository, where nothing above the header names it. */
+  repo: string | null;
+}) {
   const now = useNow();
   const title = headerTitle(detail?.title || row?.title || null, pending, `#${number}`);
   const status = pullHeaderStatus(detail, row) ?? (merged ? "merged" : null);
@@ -522,6 +552,7 @@ function PullHeader({ number, detail, row, merged, pending }: { number: number; 
             {look.word}
           </Badge>
         )}
+        <RepoChip repo={repo} />
         {detail?.author ? <Who actor={detail.author} /> : row?.author ? <span className="font-medium text-foreground">{row.author}</span> : null}
         {updated && (
           <>
@@ -685,7 +716,7 @@ function ChecksList({ checks }: { checks: readonly PullCheckView[] }) {
   );
 }
 
-function CommentCard({ comment, flat = false, github = true }: { comment: PullCommentView; flat?: boolean; github?: boolean }) {
+export function CommentCard({ comment, flat = false, github = true }: { comment: PullCommentView; flat?: boolean; github?: boolean }) {
   const now = useNow();
   const verdict = comment.verdict && comment.verdict !== "commented" ? VERDICT_LOOK[comment.verdict] : null;
   return (
@@ -1169,17 +1200,6 @@ function FragmentRows({ children }: { children: ReactNode }) {
 
 /* ---------------------------------------------------------------- ticket */
 
-/** A PR the ticket is tied to, from whichever read knows it, each number once. */
-interface TicketPull {
-  number: number;
-  /** The key of its repository; absent for the project's home one. */
-  repo?: string;
-  /** The open list's row, when it is open. */
-  row: PullRowView | null;
-  /** Where it stands when only the per-ticket status knows it (merged, most often). */
-  state: PullStatusView["state"] | null;
-}
-
 export function TicketDetailPanel({
   project,
   number,
@@ -1217,20 +1237,10 @@ export function TicketDetailPanel({
   const href = detail?.url ?? issueHref(repoUrl, number);
   const title = headerTitle(detail?.title || row?.title || doneTitle, pending, issueRef(number));
 
-  const linked = useMemo(() => {
-    // By tab: two repositories can each have a pull request of the same number.
-    const byTab = new Map<string, TicketPull>();
-    const add = (pull: TicketPull): void => {
-      const key = tabKey({ kind: "pull", ...pull });
-      if (!byTab.has(key)) byTab.set(key, pull);
-    };
-    for (const pull of pulls ?? []) if (pull.closes.includes(number)) add({ number: pull.number, repo: pull.repo, row: pull, state: pull.state });
-    if (status !== null) add({ number: status.pr, repo: status.repo, row: null, state: status.state });
-    for (const { number: pr, repo } of pullsNamed(detail?.pullRequests ?? [], repoUrl, repositories())) {
-      add({ number: pr, repo, row: pulls?.find((pull) => pull.number === pr && pull.repo === repo) ?? null, state: null });
-    }
-    return [...byTab.values()];
-  }, [pulls, status, detail, number, repoUrl]);
+  const linked = useMemo(
+    () => linkedPulls({ number, pulls, status, urls: detail?.pullRequests ?? [], repoUrl, repos: repositories() }),
+    [pulls, status, detail, number, repoUrl],
+  );
 
   // A comment holding only the loops' hidden markers draws as an empty card: leave it out, and say how many.
   const comments = detail === null ? null : detail.comments.filter((comment) => visibleText(comment.body) !== "");
