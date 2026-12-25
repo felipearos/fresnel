@@ -1,7 +1,6 @@
 /**
- * The loop records the observer reads beside presence: claimed tickets, the
- * machine-wide ownership map, the loop's journal, its token usage, and the
- * runner failure recorded for its run.
+ * The loop records the observer reads beside presence: its claimed tickets, its
+ * journal, its token usage, and the runner failure recorded for its run.
  *
  * Every one of them keeps the API's distinction between unknown and empty: a
  * `null` is a source that could not be read and says so, never an empty list
@@ -20,11 +19,8 @@ import type {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { IssueLink, Quiet } from "./label";
-import { SkeletonTable } from "./loading";
-import { PageProse } from "./page-frame";
 import type { TimeFormat } from "./time-format";
 import { compactTokens } from "./usage";
 import { useTimeFormat } from "./use-reads";
@@ -48,7 +44,7 @@ const STATUS_TONE: Record<string, Tone> = {
   contested: "bad",
 };
 
-function StatusChip({ status }: { status: string }) {
+export function StatusChip({ status }: { status: string }) {
   return (
     <Badge variant="outline" className={cn("capitalize", TONE_TINT[STATUS_TONE[status] ?? "neutral"])}>
       {status}
@@ -66,7 +62,7 @@ export function expiry(claim: ClaimView, tf: TimeFormat): string {
 }
 
 /** Where a claim's evidence comes from: the lease, the label, or both. */
-function evidence(claim: ClaimView): string {
+export function evidence(claim: ClaimView): string {
   const label = claim.labeled === null ? "label unknown" : claim.labeled ? "labeled" : "no label";
   return claim.leased ? `leased · ${label}` : label;
 }
@@ -93,98 +89,6 @@ export function ClaimsList({ claims, repoUrl }: { claims: ClaimView[]; repoUrl: 
         </li>
       ))}
     </ul>
-  );
-}
-
-/* -------------------------------------------------------------- ownership */
-
-/** The ownership table's columns, drawn before its rows have been read too. */
-const OWNERSHIP_COLUMNS = ["Issue", "Owner", "Status", "Claims", "Working", "Title"] as const;
-
-/**
- * Every claimed or in-flight ticket on the machine and the loop that owns it.
- * A contested ticket — two loops contending for it — is the row to look for.
- * `null` is the dashboard still on its first read: the heading and the
- * table's columns draw at once and only its rows wait, never an empty list.
- */
-export function Ownership({
-  ownership,
-  repoUrls,
-}: {
-  ownership: Dashboard["ownership"] | null;
-  repoUrls: Record<string, string | null>;
-}) {
-  const intro = (
-    <div className="max-md:contents">
-      <h2 className="text-sm font-medium max-md:sr-only">Ownership</h2>
-      <PageProse
-        className="text-sm text-muted-foreground"
-        text="Claimed and in-flight tickets across every loop on this machine, and which loop owns each."
-      />
-    </div>
-  );
-  if (ownership === null) {
-    return (
-      <section className="space-y-3">
-        {intro}
-        <SkeletonTable columns={OWNERSHIP_COLUMNS} rows={4} />
-      </section>
-    );
-  }
-  const blind = Object.entries(ownership.sources)
-    .filter(([, health]) => health !== "ok")
-    .map(([source]) => source);
-  // Every loop works one repo; any loop's link is the ticket's.
-  const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
-  return (
-    <section className="space-y-3">
-      {intro}
-      {blind.length > 0 && (
-        <Alert className="bg-transparent">
-          <CircleAlert className="text-status-warn" />
-          <AlertTitle>Unavailable: {blind.join(", ")}</AlertTitle>
-          <AlertDescription>Claims that source would confirm show as unknown.</AlertDescription>
-        </Alert>
-      )}
-      {ownership.issues.length === 0 ? (
-        <Quiet>No claimed or in-flight tickets.</Quiet>
-      ) : (
-        <div data-page-box className="overflow-x-auto rounded-xl border">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="w-20">Issue</TableHead>
-                <TableHead>Owner</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Claims</TableHead>
-                <TableHead>Working</TableHead>
-                <TableHead className="w-full">Title</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {ownership.issues.map((entry) => (
-                <TableRow key={entry.issue} data-contested={entry.status === "contested" || undefined} className={cn(entry.status === "contested" && "bg-status-bad/[0.04]")}>
-                  <TableCell className="font-mono text-xs">
-                    <IssueLink repoUrl={repoUrl} issue={entry.issue} />
-                  </TableCell>
-                  <TableCell>{entry.owner ?? <span className="text-muted-foreground">none</span>}</TableCell>
-                  <TableCell>
-                    <StatusChip status={entry.status} />
-                  </TableCell>
-                  <TableCell className="text-xs whitespace-nowrap text-muted-foreground">
-                    {entry.claims.map((claim) => `${claim.loop} (${claim.status})`).join(", ") || "—"}
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{entry.working.join(", ") || "—"}</TableCell>
-                  <TableCell className="max-md:min-w-64 max-md:whitespace-normal md:max-w-0 md:truncate" title={entry.title ?? undefined}>
-                    {entry.title ?? <span className="text-muted-foreground">title unknown</span>}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-    </section>
   );
 }
 
