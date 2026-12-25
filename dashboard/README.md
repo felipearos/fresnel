@@ -2550,16 +2550,31 @@ identity, live presence, claims, journal, worktree actions, raw record) and
 **Cost**. The page falls back to the run's `timeline` when observe's presence
 cannot be attributed to the loop.
 
-On a phone the same page has another order (#1008): the header and alerts, what
-the loop is doing now, a summary strip in place of the four numbers, and then
-every section as a closed fold with one line of its state: Activity, Issues,
-Repositories, Plugins, Notifications, Raw log, Cost, Runs, Control history, Run.
-A section that does not apply to the loop has no row. The strip counts the
-repositories with no checkout and the plugins to fix, then gives the context in
-percent, the cost of 7 days and of this ticket, and the iteration, without those
-that are zero or unknown; a tap on one opens the fold it counts. How each fold
-was left is kept per loop for the browser's session. Only Repositories opens by
-itself, when the loop has a checkout but none of its repositories can take work:
+On a phone the first screen answers for the loop (#1009). Its head is a small
+face, the status, the role and the ticket; the name is in the frame's header, the
+harness version is the summary of Runs and the branch is in Run. Under it is one
+notice in full, the first that applies: it waits for you, failed, was
+interrupted, is paused, has no checkout, then what the control record and the
+observer say, and last how it ended. A failure is told once, with the retry
+schedule in one line and the runner's record behind **What the runner said**. The
+other notices are one line each. A tap on a line, or on **More**, opens the
+detail sheet with the full text and the notice's buttons. Then comes **Now**, or
+**Last seen** when the loop is not running: the phase, its segments and the last
+action. The command buttons follow it. Data whose last read failed is said by the
+frame's one line, the controls' read included.
+`ui/loop-notices-model.ts` decides the order and the words, and
+`ui/loop-phone.tsx` draws them.
+
+The rest of the page has another order there too (#1008): a summary strip in
+place of the four numbers, and then every section as a closed fold with one line
+of its state: Activity, Issues, Repositories, Plugins, Notifications, Raw log,
+Cost, Runs, Control history, Run. A section that does not apply to the loop has
+no row. The strip counts the repositories with no checkout and the plugins to
+fix, then gives the context in percent, the cost of 7 days and of this ticket,
+and the iteration, without those that are zero or unknown; a tap on one opens
+the fold it counts. How each fold was left is kept per loop for the browser's
+session. Only Repositories opens by itself, when the loop has a checkout but
+none of its repositories can take work:
 each has no checkout, cannot be seen, failed or is blocked. One that is only not
 running does not count, since Start brings it back. The plugin check still runs
 once when the page opens, as its answer is the row's summary.
@@ -4370,7 +4385,8 @@ sheets and failed reads (#1024), and its Agents view in each grouping, folded an
 all open (#1025), with its last two hours and an agent's stretches (#1027), and
 its Pipeline in every stage, folded and all open, with a ticket and its pull
 request (#1026); the loop page's Pause, Stop, their menus and Models; its folds,
-each opened, and its strip (#1008); the top of the Backlog
+each opened, and its strip (#1008); its first screen in each state, with the
+sheets of its notices (#1009); the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
 1280 px page without them); the tickets that wait for you there, their sheet and
 the way back from a ticket opened in it (#1002); its By spec folds, all of them
