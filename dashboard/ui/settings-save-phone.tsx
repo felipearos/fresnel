@@ -3,7 +3,7 @@
  * that counts them, or leads to what is wrong with them, and the sheet that
  * reviews them and sends them as one PR.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { GitPullRequest, Loader2, Trash2, X } from "lucide-react";
 
@@ -99,6 +99,7 @@ export function SettingsSaveBar({ project, section, sheet, edit, count, problems
   }
   if (!edit) return null;
   const loose = problems.filter((problem) => problem.field.kind === "other");
+  const blocked = problems.length > 0 || tooLong;
   const fix = problems.length === 1 ? "Fix 1 problem" : `Fix ${problems.length} problems`;
   return (
     <ActionBar label="Unsent settings">
@@ -114,10 +115,19 @@ export function SettingsSaveBar({ project, section, sheet, edit, count, problems
               {fix}
             </Button>
           )}
-          <Button type="button" className="h-11 shrink-0" disabled={problems.length > 0 || tooLong} data-record={record} onClick={onOpen}>
-            <GitPullRequest aria-hidden />
-            Review and open PR
-          </Button>
+          <div className="flex shrink-0 items-center gap-1">
+            {/* The review holds Discard all, and a draft that cannot be sent must not be one that cannot be dropped. */}
+            {blocked && (
+              <Button type="button" variant="ghost" className="size-11" aria-label="Discard changes" data-record={record} onClick={onOpen}>
+                <Trash2 aria-hidden />
+              </Button>
+            )}
+            <Button type="button" className="h-11" disabled={blocked} data-record={blocked ? undefined : record} onClick={onOpen}>
+              {/* Its room goes to the button beside it on the narrowest phone. */}
+              {!blocked && <GitPullRequest aria-hidden />}
+              Review and open PR
+            </Button>
+          </div>
         </div>
         {tooLong && <TooLongNote />}
         {loose.length > 0 && (
@@ -138,13 +148,15 @@ interface SettingsReviewSheetProps {
   /** The branch the PR is against. */
   base: string;
   pending: boolean;
+  /** The draft has a problem or is too long: it can be read and discarded here, not sent. */
+  blocked: boolean;
   /** Relayed from the remote page and not yet taken by the machine. */
   queued: boolean;
   onDiscard: () => void;
   onConfirm: () => void;
 }
 
-export function SettingsReviewSheet({ sheet, rows, count, base, pending, queued, onDiscard, onConfirm }: SettingsReviewSheetProps) {
+export function SettingsReviewSheet({ sheet, rows, count, base, pending, blocked, queued, onDiscard, onConfirm }: SettingsReviewSheetProps) {
   return (
     <DetailSheet sheet={sheet} find={() => rows ?? undefined}>
       {(shown) => ({
@@ -180,7 +192,7 @@ export function SettingsReviewSheet({ sheet, rows, count, base, pending, queued,
           </div>
         ),
         foot: (
-          <Button type="button" className="h-auto min-h-11 w-full whitespace-normal [overflow-wrap:anywhere]" disabled={pending || shown.length === 0} onClick={onConfirm}>
+          <Button type="button" className="h-auto min-h-11 w-full whitespace-normal [overflow-wrap:anywhere]" disabled={pending || blocked || shown.length === 0} onClick={onConfirm}>
             <GitPullRequest aria-hidden />
             {pending ? "Opening…" : `Open PR against ${base}`}
           </Button>
@@ -193,20 +205,21 @@ export function SettingsReviewSheet({ sheet, rows, count, base, pending, queued,
 /** Away from the button that sends, and asked first: what it throws away was typed by hand. */
 function DiscardAll({ count, disabled, onDiscard }: { count: number; disabled: boolean; onDiscard: () => void }) {
   const [armed, setArmed] = useState(false);
+  const question = useId();
   return (
     <div className="border-b pb-3">
       {armed ? (
         <>
-          <p role="status" className="text-sm">
+          <p id={question} className="text-sm">
             Discard {changes(count)}? {count === 1 ? "It was" : "They were"} not sent.
           </p>
           <div className="mt-2 flex gap-2">
+            {/* First, where Discard all was: a second tap by accident then loses nothing. The focus stays in the sheet too. */}
+            <Button type="button" variant="outline" className="h-11 flex-1" autoFocus aria-describedby={question} onClick={() => setArmed(false)}>
+              Keep them
+            </Button>
             <Button type="button" variant="destructive" className="h-11 flex-1" disabled={disabled} onClick={onDiscard}>
               Discard all
-            </Button>
-            {/* The tapped button is gone, and the focus must stay in the sheet. */}
-            <Button type="button" variant="outline" className="h-11 flex-1" autoFocus onClick={() => setArmed(false)}>
-              Keep them
             </Button>
           </div>
         </>

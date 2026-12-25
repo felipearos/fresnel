@@ -3,7 +3,7 @@
  * sheet it opens, with every PR and the one restart they share. What the row
  * says and the order of the sheet are decided in `settings-suggestions-model.ts`.
  */
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Check, ExternalLink, GitPullRequest, Loader2, RotateCcw } from "lucide-react";
 
 import type { RestartResult } from "../contracts";
@@ -26,25 +26,30 @@ export interface LoopRestart {
   busy: string | null;
   /** Each loop's answer in the last run, as they came. */
   lines: ReturnType<typeof restartLine>[];
-  run: (loops: readonly string[]) => Promise<void>;
+  /** The PRs, by address, that the last run was for: a PR merged since then still waits for one. */
+  applied: readonly string[];
+  run: (loops: readonly string[], prs?: readonly string[]) => Promise<void>;
 }
 
 /** Restarts loops onto the merged config, for the wide strip and the phone's sheet. `reload` re-reads the settings after. */
-export function useLoopRestart(reload: () => void): LoopRestart {
+export function useLoopRestart(project: string, reload: () => void): LoopRestart {
   const { disabled, send } = useCommand("/api/restart");
   const [busy, setBusy] = useState<string | null>(null);
   const [lines, setLines] = useState<LoopRestart["lines"]>([]);
+  const [applied, setApplied] = useState<readonly string[]>([]);
   /** Off the state: a second tap can come before the page has drawn the first. */
   const running = useRef(false);
 
-  const run = async (loops: readonly string[]): Promise<void> => {
+  const run = async (loops: readonly string[], prs: readonly string[] = []): Promise<void> => {
     if (running.current) return;
     running.current = true;
     setLines([]);
+    setApplied(prs);
     // One at a time, in order: each restart reads its own loop's checkout, and a stack of them at once is load nobody asked for.
     for (const loop of loops) {
       setBusy(loop);
-      const result = await send<unknown>({ loop, why: "restarted from Settings to apply a merged settings PR", confirm: true });
+      // To this project by name: the operator may open another one before the last loop is asked.
+      const result = await send<unknown>({ loop, why: "restarted from Settings to apply a merged settings PR", confirm: true }, { project });
       const settled = settleResult(result, readAnswer<RestartResult>);
       // A cancelled send shows nothing; the loops after it are still asked.
       if (settled === null) continue;
@@ -56,7 +61,7 @@ export function useLoopRestart(reload: () => void): LoopRestart {
     // Re-read whatever the answers (#336): a refused or cancelled restart may still have landed.
     reload();
   };
-  return { disabled, busy, lines, run };
+  return { disabled, busy, lines, applied, run };
 }
 
 interface SettingsPrsPhoneProps {
@@ -90,11 +95,16 @@ export function SettingsPrsPhone({ project, phone, sheet, items, loops, restart,
       )}
       {/* Never null, even with none left: the answers of a restart are still to be read. */}
       <DetailSheet sheet={sheet} find={() => items ?? undefined}>
-        {(shown) => ({
-          title: "Settings PRs",
-          body: <PrsBody items={settingsPrsSheetOrder(shown)} lines={restart.lines} onDismiss={onDismiss} />,
-          foot: (restart.busy !== null || shown.some((item) => item.stage === "merged")) && <RestartFoot project={project} loops={loops} restart={restart} />,
-        })}
+        {(shown) => {
+          const merged = shown.filter((item) => item.stage === "merged").map((item) => item.url);
+          // Under a PR merged since that run, its answers would read as if the loops had this one too.
+          const lines = merged.every((url) => restart.applied.includes(url)) ? restart.lines : [];
+          return {
+            title: "Settings PRs",
+            body: <PrsBody items={settingsPrsSheetOrder(shown)} lines={lines} onDismiss={onDismiss} />,
+            foot: (restart.busy !== null || merged.length > 0) && <RestartFoot project={project} loops={loops} merged={merged} restart={restart} />,
+          };
+        }}
       </DetailSheet>
     </>
   );
@@ -150,9 +160,10 @@ function PrsBody({ items, lines, onDismiss }: { items: SettingsPrItem[]; lines: 
 
 const FOOT_BUTTON = "min-h-11 w-full";
 
-function RestartFoot({ project, loops, restart }: { project: string; loops: readonly string[]; restart: LoopRestart }) {
+function RestartFoot({ project, loops, merged, restart }: { project: string; loops: readonly string[]; merged: readonly string[]; restart: LoopRestart }) {
   /** Here, not with the restart: a question left open is asked again when the sheet comes back. */
   const [armed, setArmed] = useState(false);
+  const question = useId();
 
   // First: a restart on its way is told whatever has changed since it began.
   if (restart.busy !== null) {
@@ -187,22 +198,23 @@ function RestartFoot({ project, loops, restart }: { project: string; loops: read
   return (
     <>
       {/* It scrolls when the loops are many: the buttons must stay on a low screen. */}
-      <p role="status" className="max-h-32 w-full overflow-y-auto overscroll-contain text-xs [overflow-wrap:anywhere]">
+      <p id={question} className="max-h-32 w-full overflow-y-auto overscroll-contain text-xs [overflow-wrap:anywhere]">
         Restart {loops.join(", ")}? Each stops at its next iteration boundary and starts again on the merged config.
       </p>
       <Button
         type="button"
         variant="destructive"
-        className="min-h-11 flex-1"
+        className={FOOT_BUTTON}
         onClick={() => {
           setArmed(false);
-          void restart.run(loops);
+          void restart.run(loops, merged);
         }}
       >
         <RotateCcw aria-hidden />
         Confirm restart
       </Button>
-      <Button type="button" variant="outline" className="min-h-11" onClick={() => setArmed(false)}>
+      {/* Last, where the first tap was: a second one by accident then restarts nothing. */}
+      <Button type="button" variant="outline" className={FOOT_BUTTON} autoFocus aria-describedby={question} onClick={() => setArmed(false)}>
         Cancel
       </Button>
     </>

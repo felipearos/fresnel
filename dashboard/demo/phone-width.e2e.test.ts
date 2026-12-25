@@ -4397,6 +4397,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await sheetOf(page).getByRole("button", { name: "Cancel" }).tap();
         expect(await page.getByRole("list", { name: "Restart results" }).count()).toBe(0);
 
+        // A double tap must not confirm what nobody has read.
+        await twice(page, restart);
+        await restart.waitFor();
+        expect(await page.getByRole("list", { name: "Restart results" }).count()).toBe(0);
+
         await restart.tap();
         await sheetOf(page).getByRole("button", { name: "Confirm restart" }).tap();
         await sheetOf(page).getByRole("button", { name: "Close" }).tap();
@@ -4499,10 +4504,30 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await sheetOf(page).getByText("Discard 1 change? It was not sent.").waitFor();
         await sheetOf(page).getByRole("button", { name: "Keep them" }).tap();
         expect(await sheetOf(page).innerText()).toContain("lint-css");
-        await discard.tap();
+        // The second of a double tap must not answer the question.
+        await twice(page, discard);
+        expect(await sheetOf(page).innerText()).toContain("lint-css");
+        if ((await sheetOf(page).getByRole("button", { name: "Keep them" }).count()) === 0) await discard.tap();
         await discard.tap();
         await sheetOf(page).waitFor({ state: "detached" });
         await page.getByRole("button", { name: "Add gate lint-css" }).waitFor();
+        expect(await saveBar(page).count()).toBe(0);
+      });
+    });
+
+    it("can be discarded while a problem keeps them from being sent, in the same one row", async () => {
+      await onEachScreen(GATES, async (page) => {
+        await page.locator('[data-draft-fields] input[aria-label*="ommand"]').first().fill("");
+        const bin = saveBar(page).getByRole("button", { name: "Discard changes" });
+        await bin.waitFor();
+        expect((await boxOf(page.locator("[data-action-bar]"))).height).toBeLessThanOrEqual(64);
+        expect(await page.evaluate(auditPage)).toEqual([]);
+        await bin.tap();
+        await still(page);
+        expect(await sheetOf(page).getByRole("button", { name: "Open PR against main" }).isDisabled()).toBe(true);
+        await sheetOf(page).getByRole("button", { name: "Discard all" }).tap();
+        await sheetOf(page).getByRole("button", { name: "Discard all" }).tap();
+        await sheetOf(page).waitFor({ state: "detached" });
         expect(await saveBar(page).count()).toBe(0);
       });
     });
@@ -4531,6 +4556,16 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await context.close();
       }
     });
+
+    /** Two taps on the one spot, the second on whatever the first put there. */
+    async function twice(page: Page, button: Locator): Promise<void> {
+      const { x, y, width, height } = await boxOf(button);
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+      const drawn = (): Promise<void> => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await drawn();
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+      await drawn();
+    }
 
     /** Runs `check` on `path`, on a phone whose factory stands still. */
     async function onStill(path: string, check: (page: Page) => Promise<void>): Promise<void> {
@@ -4593,6 +4628,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       },
       { sheet: "add project, cloned", path: "/factory", open: [press("Add project"), press(/^Clone from GitHub/)], save: /^Clone and add$/ },
       { sheet: "a settings change", path: ofProject("/settings/gates"), open: [press("Add gate lint-css"), press("Review and open PR")], save: /^Open PR against /, asksNothing: true },
+      {
+        sheet: "a settings change, asked to discard",
+        path: ofProject("/settings/gates"),
+        open: [press("Add gate lint-css"), press("Review and open PR"), press("Discard all")],
+        save: /^Open PR against /,
+        asksNothing: true,
+      },
       { sheet: "settings PRs", path: ofProject("/settings/gates"), open: [press(/merged changes wait for a restart/)], save: /^Restart \d+ loops$/, asksNothing: true },
       {
         sheet: "settings PRs, asked to restart",

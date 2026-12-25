@@ -85,7 +85,7 @@ import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
 import { isRemote } from "./api";
 import { AnswerLine, CommandNotice, useCommand, useCommandAvailability, type SendOptions } from "./command";
-import { type CommandError, type CommandPath } from "./command-model";
+import type { CommandError, CommandPath } from "./command-model";
 import { ConnectorsPage } from "./connectors";
 import { useFormDraft } from "./form-draft";
 import { readAnswer, settleWrite } from "./form-draft-session";
@@ -291,7 +291,7 @@ function RepositorySettings({
   const strip = settingsPrStrip(view?.settingsPrs, dismissedPrs);
   const phone = usePhone();
   // Here rather than in the phone's sheet, whose content goes when it closes: a restart and its answers outlive that.
-  const phoneRestart = useLoopRestart(settings.reload);
+  const phoneRestart = useLoopRestart(project, settings.reload);
 
   const discard = () => session.reset();
 
@@ -348,7 +348,7 @@ function RepositorySettings({
           onDismiss={readOnly ? null : dismissPr}
         />
       )}
-      {draftSection && !phone && <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} reload={settings.reload} onDismiss={readOnly ? null : dismissPr} />}
+      {draftSection && !phone && <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} elsewhere={phoneRestart.busy} reload={settings.reload} onDismiss={readOnly ? null : dismissPr} />}
       <div className="min-w-0 space-y-8 pb-4">
         {/* The section's heading is the page's own and draws at once; only its fields wait on the read. */}
         {draftSection &&
@@ -484,6 +484,7 @@ function RepositorySettings({
         count={settingsChangeTotal(rows)}
         base={view?.config?.baseBranch ?? "the base branch"}
         pending={proposing.pending}
+        blocked={problems.length > 0 || tooLong}
         queued={proposing.queued}
         onDiscard={discard}
         onConfirm={() => void proposeFromSheet()}
@@ -536,12 +537,15 @@ function SettingsPrStrip({
   project,
   items,
   loops,
+  elsewhere,
   reload,
   onDismiss,
 }: {
   project: string;
   items: SettingsPrItem[];
   loops: string[];
+  /** The loop a restart begun in the phone's sheet is at, before the phone was turned: no second run beside it. */
+  elsewhere: string | null;
   /** Re-reads the settings, whose running loops a restart changes. */
   reload: () => void;
   onDismiss: ((url: string) => void) | null;
@@ -560,7 +564,7 @@ function SettingsPrStrip({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <GitPullRequest className={cn("size-4 shrink-0", item.stage === "open" ? TONE_TEXT.info : TONE_TEXT.warn)} aria-hidden />
             <span className="min-w-0 flex-1">
-              <a className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline max-md:min-h-8" href={item.url} target="_blank" rel="noreferrer">
+              <a className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline" href={item.url} target="_blank" rel="noreferrer">
                 #{item.number} {item.title}
                 <ExternalLink className="size-3" aria-hidden />
               </a>
@@ -577,7 +581,7 @@ function SettingsPrStrip({
               </Button>
             )}
           </div>
-          {item.stage === "merged" && <RestartLoops project={project} loops={loops} reload={reload} />}
+          {item.stage === "merged" && <RestartLoops project={project} loops={loops} elsewhere={elsewhere} reload={reload} />}
         </li>
       ))}
     </ul>
@@ -590,8 +594,9 @@ function SettingsPrStrip({
  * after a confirm that names them. Where that command is not offered, the
  * agents page, which restarts each loop, is a link away.
  */
-function RestartLoops({ project, loops, reload }: { project: string; loops: string[]; reload: () => void }) {
-  const { disabled, busy, lines, run } = useLoopRestart(reload);
+function RestartLoops({ project, loops, elsewhere, reload }: { project: string; loops: string[]; elsewhere: string | null; reload: () => void }) {
+  const { disabled, busy: own, lines, run } = useLoopRestart(project, reload);
+  const busy = own ?? elsewhere;
   const [armed, setArmed] = useState(false);
 
   if (disabled) {
@@ -2023,7 +2028,7 @@ function PendingBar({
           <div className="min-w-0 flex-1">
             <SentText sent={sent} />
           </div>
-          <Button size="icon-xs" variant="ghost" className="max-md:size-8" aria-label="Dismiss" onClick={onDismiss}>
+          <Button size="icon-xs" variant="ghost" aria-label="Dismiss" onClick={onDismiss}>
             <X />
           </Button>
         </div>
@@ -2034,7 +2039,7 @@ function PendingBar({
             <span className="rounded-sm border border-status-warn/50 px-1.5 py-0.5 font-medium text-status-warn">
               {count === 1 ? "1 change" : `${count} changes`}
             </span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground max-md:basis-full max-md:whitespace-normal">{labels.join(" · ")}</span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">{labels.join(" · ")}</span>
             {problems > 0 && <span className={TONE_TEXT.bad}>{problems === 1 ? "Fix 1 problem first" : `Fix ${problems} problems first`}</span>}
             <Button size="sm" variant="ghost" onClick={onDiscard}>
               Discard

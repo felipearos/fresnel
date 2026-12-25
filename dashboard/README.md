@@ -3710,7 +3710,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   (`ui/settings-prs-phone.tsx`); a restart goes on, and keeps its answers, when
   the sheet closes. The save bar is one row in the dock
   (`ui/settings-save-phone.tsx`), whose count of problems leads to the first
-  one, and the review is a sheet that holds Discard all, which asks first.
+  one, and the review is a sheet that holds Discard all, which asks first; a
+  draft that cannot be sent opens it from a bin in the bar.
   What both widths draw of a proposal is in `ui/settings-save-parts.tsx`. On the local page the suggestions read
   (`GET /api/settings/suggestions`) offers, in a click, the gates
   `package.json` defines, the check names recent PRs reported, the usual
@@ -4300,7 +4301,7 @@ spend scope, and there a text that ends in an ellipsis fails too (#866).
 
 It also opens the sheets the settings are edited in (#867): models, difficulty
 routing, verifier, sentinel, reviewer, add agent, add project, add connector,
-the review of a settings change, and the automation editor, new and existing,
+the review of a settings change, the settings PRs (#1039), and the automation editor, new and existing,
 with a loop action and with an agent prompt (#1046). The ticket and the pull
 request open there too, by address, on the full reads of ticket 4102 and of each
 tab of pull request 7102 (#1014), the ticket once more with everything in it
