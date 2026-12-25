@@ -24,6 +24,7 @@ import {
   mergeNotice,
   NAME_POOL,
   nextAction,
+  nextStepLine,
   prChecksText,
   readinessGroups,
   retryLabelsNotice,
@@ -211,6 +212,37 @@ describe("a new agent's next step", () => {
     expect(prChecksText({ ...pr, checks: "failing", mergeable: false })).toBe("checks failing · has conflicts");
     expect(prChecksText(pr)).toBe("");
     expect(prChecksText(null)).toBe("");
+  });
+
+  it.each<[string, Partial<PendingAgentView>]>([
+    ["Merge PR #7, checks passed", { pr: { ...pr, checks: "passing", mergeable: true } }],
+    ["Merge PR #7, checks passed", { pr: { ...pr, checks: "passing" } }],
+    ["Merge PR #7, no checks", { pr: { ...pr, checks: "none", mergeable: true } }],
+    ["Merge PR #7", { pr }],
+    ["Merge PR", { pr: { ...pr, url: "https://example.org/change/7" } }],
+    ["Open PR #7, checks running", { pr: { ...pr, checks: "pending", mergeable: true } }],
+    ["Open PR #7, checks running, has conflicts", { pr: { ...pr, checks: "pending", mergeable: false } }],
+    ["Open PR #7, checks failing", { pr: { ...pr, checks: "failing", mergeable: true } }],
+    ["Open PR #7, checks failing, has conflicts", { pr: { ...pr, checks: "failing", mergeable: false } }],
+    ["Open PR #7, checks passed, has conflicts", { pr: { ...pr, checks: "passing", mergeable: false } }],
+    ["Open PR #7, checks passed", { pr: { ...pr, checks: "passing", mergeable: null } }],
+    ["Open PR #7, no checks, has conflicts", { pr: { ...pr, checks: "none", mergeable: false } }],
+    ["Open PR #7", { pr: { ...pr, mergeable: false } }],
+    ["PR #7 merged, waiting for the base branch", { pr: { ...pr, state: "merged", checks: "passing" } }],
+    ["Open the roster PR again", { pr: null }],
+    ["Open the roster PR again", { pr: { ...pr, state: "closed" } }],
+    ["Choose its role, then open the roster PR again", { pr: null, role: null }],
+  ])("says the step in one line: %s", (line, over) => {
+    expect(nextStepLine(agent(over))).toBe(line);
+  });
+
+  it("counts on the Start line only the checks that fail and block it", () => {
+    const item = (state: ReadinessItem["state"], effect: ReadinessItem["effect"]): ReadinessItem => ({ key: "labels", label: "claim labels exist", state, effect, reason: "" });
+    const line = (...readiness: ReadinessItem[]) => nextStepLine(agent({ status: "ready", readiness }));
+    expect(line()).toBe("Start it");
+    expect(line(item("pass", "blocks"), item("unknown", "blocks"), item("fail", "advisory"), item("fail", "start-fixes"))).toBe("Start it");
+    expect(line(item("fail", "blocks"), item("fail", "advisory"))).toBe("Start it, 1 check fails");
+    expect(line(item("fail", "blocks"), item("fail", "blocks"))).toBe("Start it, 2 checks fail");
   });
 
   it("asks for a hand only when a Create step failed", () => {

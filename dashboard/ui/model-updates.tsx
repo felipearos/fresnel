@@ -11,6 +11,10 @@
  * now and a menu for the rest. An answer that moved an agent takes its row
  * away on the next read, so what moved is listed under the panel until the
  * page reloads: the change itself waits for that agent's next start.
+ *
+ * On a phone the same content is a fold, closed at first (#999): one line says
+ * how many agents are behind. The answers live in the panel, not in the fold,
+ * so closing it or turning the device loses none.
  */
 import { useMemo, useState } from "react";
 import { Clock, Ellipsis } from "lucide-react";
@@ -19,10 +23,14 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { usePhone } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
 import type { ModelUpdateAnswer, ModelUpdateResult } from "../../lineup/contracts";
 import { AnswerLine, CommandNotice, useCommand } from "./command";
 import type { CommandError } from "./command-model";
-import { answerBody, answerMessage, menuAnswers, stageChange, updatePanel, type UpdateCard } from "./model-updates-model";
+import { Fold } from "./fold";
+import { answerBody, answerMessage, menuAnswers, stageChange, updatePanel, type UpdateCard, updatesLine } from "./model-updates-model";
+import { screenProject } from "./screen-project";
 import { useModelUpdates, useTimeFormat } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
 
@@ -34,6 +42,7 @@ type Outcome = { kind: "done"; text: string } | { kind: "failed"; error: Command
 const MOVES: readonly ModelUpdateAnswer[] = ["update", "auto"];
 
 export function ModelUpdatesPanel() {
+  const phone = usePhone();
   const tf = useTimeFormat();
   const updates = useModelUpdates();
   const answer = useCommand(ROUTE);
@@ -100,101 +109,128 @@ export function ModelUpdatesPanel() {
         ? "Agents on an older model"
         : null;
   const latest = data === null ? [] : Object.entries(data.latest);
+  const note = (
+    <span className="inline-flex items-center gap-1">
+      <Clock aria-hidden className="size-3" />
+      Applies at each agent's next start; nothing here restarts one.
+    </span>
+  );
+  const sections = (
+    <>
+      {latest.length > 0 && (
+        <Section title="Latest">
+          <ul className="flex flex-wrap gap-1.5" aria-label="Latest model per family">
+            {latest.map(([family, id]) => (
+              <li key={family}>
+                <Badge variant="outline" className="gap-1 font-mono text-[11px] font-normal">
+                  <span className="text-muted-foreground">{family}</span>
+                  {id}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+      {asking.length > 0 && (
+        <Section
+          title="Older model"
+          wrapActions={phone}
+          count={asking.length}
+          actions={
+            <>
+              <DisabledTip why={why} disabled={locked}>
+                <Button size="xs" disabled={locked} onClick={() => void sendAll("update")}>
+                  {busy === "*" ? "Saving…" : asking.length === 1 ? "Update" : `Update all ${asking.length}`}
+                </Button>
+              </DisabledTip>
+              <DisabledTip why={why} disabled={locked}>
+                <Button size="xs" variant="outline" disabled={locked} onClick={() => void sendAll("auto")}>
+                  {asking.length === 1 ? "Always keep it updated" : "Always update all"}
+                </Button>
+              </DisabledTip>
+            </>
+          }
+        >
+          {bulk !== null && <p className="text-xs text-destructive">{bulk}</p>}
+          <ul className="divide-y" aria-label="Agents on an older model">
+            {asking.map((card) => (
+              <AskingRow
+                key={card.key}
+                card={card}
+                busy={busy === card.key}
+                disabled={locked}
+                why={why}
+                outcome={outcomes[card.key]}
+                onAnswer={(choice) => void send(card, choice)}
+              />
+            ))}
+          </ul>
+        </Section>
+      )}
+      {quiet.length > 0 && (
+        <Section title="Not asking" count={quiet.length}>
+          <ul className="divide-y">
+            {quiet.map((card) => (
+              <li key={card.key} className={ROW}>
+                <span className="font-mono font-medium">{card.name}</span>
+                <span className="font-mono text-xs text-muted-foreground">{card.agent.outdated.map(stageChange).join(", ")}</span>
+                <span className="text-xs text-muted-foreground">{card.quiet}</span>
+                <span className="ml-auto">
+                  <DisabledTip why={why} disabled={locked}>
+                    <Button size="xs" variant="ghost" disabled={locked} onClick={() => void send(card, "ask")}>
+                      Ask again
+                    </Button>
+                  </DisabledTip>
+                </span>
+                <OutcomeLine outcome={outcomes[card.key]} />
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+      {moved.length > 0 && (
+        <Section title="Waiting for the next start" count={moved.length}>
+          <ul className="divide-y" aria-label="Waiting for the next start">
+            {moved.map((entry) => (
+              <li key={entry.key} className={`${ROW} text-xs text-status-info`}>
+                <Clock aria-hidden className="size-3 shrink-0 self-center" />
+                <span>{entry.text}</span>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+    </>
+  );
+  if (phone) {
+    return (
+      <Fold
+        memory={`${screenProject() ?? "all"}.model-updates`}
+        title="Model updates"
+        summary={updatesLine(asking.length, quiet.length, moved.length) ?? undefined}
+        tone={asking.length > 0 ? "warn" : undefined}
+        // Both edges of the screen, with the text at the page's gutter, as the "Not running" fold.
+        className="-mx-4 [&_[data-slot=collapsible-trigger]]:px-4"
+      >
+        {/* A long agent name breaks before it can push its row's buttons off a narrow screen. */}
+        <div data-thumb className="space-y-5 px-4 pb-4 wrap-anywhere">
+          <p className="text-xs text-muted-foreground">{note}</p>
+          {sections}
+        </div>
+      </Fold>
+    );
+  }
   return (
     <Card className="gap-4 py-5 shadow-none">
       <CardHeader className="px-5">
         <CardTitle className="text-sm">Model updates</CardTitle>
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
           {headline !== null && <span className="text-status-warn">{headline}</span>}
-          <span className="inline-flex items-center gap-1">
-            <Clock aria-hidden className="size-3" />
-            Applies at each agent's next start; nothing here restarts one.
-          </span>
+          {note}
         </div>
       </CardHeader>
       <CardContent className="space-y-5 px-5">
-        {latest.length > 0 && (
-          <Section title="Latest">
-            <ul className="flex flex-wrap gap-1.5" aria-label="Latest model per family">
-              {latest.map(([family, id]) => (
-                <li key={family}>
-                  <Badge variant="outline" className="gap-1 font-mono text-[11px] font-normal">
-                    <span className="text-muted-foreground">{family}</span>
-                    {id}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-          </Section>
-        )}
-        {asking.length > 0 && (
-          <Section
-            title="Older model"
-            count={asking.length}
-            actions={
-              <>
-                <DisabledTip why={why} disabled={locked}>
-                  <Button size="xs" disabled={locked} onClick={() => void sendAll("update")}>
-                    {busy === "*" ? "Saving…" : asking.length === 1 ? "Update" : `Update all ${asking.length}`}
-                  </Button>
-                </DisabledTip>
-                <DisabledTip why={why} disabled={locked}>
-                  <Button size="xs" variant="outline" disabled={locked} onClick={() => void sendAll("auto")}>
-                    {asking.length === 1 ? "Always keep it updated" : "Always update all"}
-                  </Button>
-                </DisabledTip>
-              </>
-            }
-          >
-            {bulk !== null && <p className="text-xs text-destructive">{bulk}</p>}
-            <ul className="divide-y" aria-label="Agents on an older model">
-              {asking.map((card) => (
-                <AskingRow
-                  key={card.key}
-                  card={card}
-                  busy={busy === card.key}
-                  disabled={locked}
-                  why={why}
-                  outcome={outcomes[card.key]}
-                  onAnswer={(choice) => void send(card, choice)}
-                />
-              ))}
-            </ul>
-          </Section>
-        )}
-        {quiet.length > 0 && (
-          <Section title="Not asking" count={quiet.length}>
-            <ul className="divide-y">
-              {quiet.map((card) => (
-                <li key={card.key} className={ROW}>
-                  <span className="font-mono font-medium">{card.name}</span>
-                  <span className="font-mono text-xs text-muted-foreground">{card.agent.outdated.map(stageChange).join(", ")}</span>
-                  <span className="text-xs text-muted-foreground">{card.quiet}</span>
-                  <span className="ml-auto">
-                    <DisabledTip why={why} disabled={locked}>
-                      <Button size="xs" variant="ghost" disabled={locked} onClick={() => void send(card, "ask")}>
-                        Ask again
-                      </Button>
-                    </DisabledTip>
-                  </span>
-                  <OutcomeLine outcome={outcomes[card.key]} />
-                </li>
-              ))}
-            </ul>
-          </Section>
-        )}
-        {moved.length > 0 && (
-          <Section title="Waiting for the next start" count={moved.length}>
-            <ul className="divide-y" aria-label="Waiting for the next start">
-              {moved.map((entry) => (
-                <li key={entry.key} className={`${ROW} text-xs text-status-info`}>
-                  <Clock aria-hidden className="size-3 shrink-0 self-center" />
-                  <span>{entry.text}</span>
-                </li>
-              ))}
-            </ul>
-          </Section>
-        )}
+        {sections}
       </CardContent>
     </Card>
   );
@@ -203,7 +239,20 @@ export function ModelUpdatesPanel() {
 const ROW = "flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-sm first:pt-0 last:pb-0";
 
 /** A section heading with its count, in the weight the other Agents-page panels use. */
-function Section({ title, count, actions, children }: { title: string; count?: number; actions?: React.ReactNode; children: React.ReactNode }) {
+function Section({
+  title,
+  count,
+  actions,
+  wrapActions = false,
+  children,
+}: {
+  title: string;
+  count?: number;
+  actions?: React.ReactNode;
+  /** On a phone two buttons may need a line each. */
+  wrapActions?: boolean;
+  children: React.ReactNode;
+}) {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -216,7 +265,7 @@ function Section({ title, count, actions, children }: { title: string; count?: n
             </>
           )}
         </p>
-        {actions !== undefined && <span className="ml-auto flex items-center gap-1.5">{actions}</span>}
+        {actions !== undefined && <span className={cn("ml-auto flex items-center gap-1.5", wrapActions && "flex-wrap justify-end")}>{actions}</span>}
       </div>
       {children}
     </div>

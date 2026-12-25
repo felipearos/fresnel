@@ -69,12 +69,15 @@ export function PhoneAgents({
   project,
   data,
   counts,
+  settingUpAt,
   navigate,
   onSent,
 }: {
   project: string;
   data: DashboardOverview;
   counts: AgentCounts;
+  /** Takes the place of the agents the roster does not list yet, after those that need the operator: `AgentsAdmin` draws them there. */
+  settingUpAt: (place: HTMLElement | null) => void;
   navigate: (path: string) => void;
   onSent: () => void;
 }) {
@@ -194,7 +197,10 @@ export function PhoneAgents({
       {!settled ? (
         <RowsLoading />
       ) : loops.length === 0 ? (
-        <p className="py-6 text-center text-sm text-muted-foreground">No agents yet</p>
+        <>
+          <p className="py-6 text-center text-sm text-muted-foreground">No agents yet</p>
+          <div ref={settingUpAt} className="empty:hidden" />
+        </>
       ) : (
         <>
           {rows.needs.length === 0 ? (
@@ -207,6 +213,7 @@ export function PhoneAgents({
               <RecordList groups={[{ items: rows.needs }]} render={draw} itemKey={keyOf} first={NEEDS_FIRST} all={allNeeds} onAll={setAllNeeds} />
             </Group>
           )}
+          <div ref={settingUpAt} className="empty:hidden" />
           {rows.running.length > 0 && (
             <Group id={RUNNING_ID} title="Running" count={rows.running.length}>
               <RecordList groups={[{ items: rows.running }]} render={draw} itemKey={keyOf} first={RUNNING_FIRST} all={allRunning} onAll={setAllRunning} />
@@ -282,7 +289,7 @@ function useWaited(ms: number): boolean {
 const viewOf = (read: ReturnType<typeof useLoopControls>["reads"][number] | undefined): ControlView | null =>
   read === undefined || read.state === "loading" ? null : read.data;
 
-function Group({ id, title, count, children }: { id: string; title: string; count: number; children: ReactNode }) {
+export function Group({ id, title, count, children }: { id: string; title: string; count: number; children: ReactNode }) {
   return (
     <section aria-labelledby={id} className={TO_THE_EDGES}>
       <h2 id={id} className="px-4 pb-1 text-sm font-medium outline-none">

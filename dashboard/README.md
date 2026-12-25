@@ -3596,7 +3596,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   whatever the answer; `settleAnswer` sits on `settleResult`. The project
   sleep toggle and dialog, the Claude accounts rows, the loop controls (a
   cancelled send is a `cancelled` event that keeps the last answer), the
-  Agents page's actions (`saidOf` in `ui/agents.tsx`), the doctor, the feed's
+  Agents page's actions (`saidOf` in `ui/agent-setup.tsx`), the doctor, the feed's
   mark-read, filing a learning, and the settings page's gate run and stop,
   worktrees folder, worktree cleanup and restarts all use it, and keep their
   own checks on a real answer. A cancelled request shows nothing on any of
@@ -4697,6 +4697,21 @@ screen's row; a triage unit opens its ticket. The panels' own files
 (`ui/triage.tsx`, `ui/following.tsx`, `ui/sentinel-panel.tsx`,
 `ui/reviewer-panel.tsx`) keep the wide cards and decide when a panel is absent,
 so a field added to a card goes into the fold's sheet too.
+
+An agent that is still being set up is a row in *Setting up*, after Needs you,
+with its next step (`nextStepLine`, #999). `ui/agents-setup-phone.tsx` draws the
+rows and their sheet: the steps, the roster PR and its checks, the setup output,
+the next step in the foot, and Cancel or Retire under "More". Merge and Cancel ask
+in the sheet's second view, so Back takes the question away. `AgentsAdmin` loads
+on demand, so the page never waits inside it: it keeps the reads, the commands'
+state (`usePendingSetups` of `ui/agent-setup.tsx`, by agent, which the card uses
+too), the sheet and the Add agent dialog, and draws the rows in the place the
+page leaves for them (`rowsAt`). Turning the device keeps an open dialog. On a phone that
+dialog opens no keyboard by itself, names the taken names only on a clash, and
+scrolls between its steps and its foot. The demo has no
+agent being set up, so `SHEETS` has no row for this sheet: the suite answers the two
+reads itself (`withSetup`). Model updates is a closed fold, whose line is
+`updatesLine`.
 
 ### All projects on a phone
 
