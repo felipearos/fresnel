@@ -43,10 +43,12 @@ import {
   treeNumbers,
   forYouGroups,
   forYouRows,
+  inFlightFact,
   inFlightTip,
   runningTickets,
   since,
   staleNote,
+  stateRows,
   stuckTip,
   underBlock,
   waitingRows,
@@ -943,6 +945,167 @@ describe("the rows of By spec on a phone (#1004)", () => {
       expect(fact({ state: "ready", frees: 3 })).toBe("frees 3 tickets");
       expect(fact({ state: "ready" })).toBeNull();
       expect(rowFact(node(2), from())).toBeNull();
+    });
+  });
+
+  describe("inFlightFact", () => {
+    const works = actor("loop", "works on it", { running: true });
+    const flying = (known: Parameters<typeof from>[0], ticket: Partial<RowTicket> = {}) =>
+      inFlightFact(node(1, { state: "in-flight", ...ticket }), from(known));
+
+    it("adds where the PR stands to who works on the ticket", () => {
+      expect(flying({ actor: works, pr: pull("green") })).toBe("ada, PR #7 ready to merge");
+      expect(flying({ pr: pull("open") }, { detail: "branch ada/1-thing" })).toBe("branch ada/1-thing, PR #7 no checks");
+    });
+
+    it("puts who works on it before a PR's standing that stood alone", () => {
+      expect(flying({ actor: works, pr: pull("testing") })).toBe("ada, PR #7 testing");
+      expect(flying({ actor: actor("person", "works on it", { name: "grace" }), pr: pull("failing") })).toBe("grace, PR #7 failing");
+    });
+
+    it("says who works on it before what blocks it, and what blocks one that nobody claimed", () => {
+      expect(flying({ actor: works, blockers: [3] })).toBe("ada works on it");
+      expect(flying({ actor: works, blockers: [3], pr: pull("testing") })).toBe("ada, PR #7 testing");
+      expect(flying({ blockers: [3], pr: pull("testing") })).toBe("blocked by #3, PR #7 testing");
+    });
+
+    it("names a medic that works on it", () => {
+      expect(flying({ actor: actor("medic", "works on PR #7", { name: "medi", running: true }), pr: pull("failing") })).toBe("medi works on PR #7, failing");
+    });
+
+    it("leaves the standing alone when nobody has claimed it", () => {
+      expect(flying({ pr: pull("testing") })).toBe("PR #7 testing");
+      expect(flying({ actor: actor("wait", "waits on PR #9", { because: "pull" }), pr: pull("failing") })).toBe("PR #7 failing");
+      expect(flying({ actor: actor("medic", "a medic may take it", { name: "A medic", because: "pull" }), pr: pull("failing") })).toBe("PR #7 failing");
+    });
+
+    it("never names one PR twice", () => {
+      const onIt = actor("loop", "works on PR #7", { running: true });
+      expect(flying({ actor: onIt, pr: pull("testing") })).toBe("ada works on PR #7, testing");
+      expect(flying({ actor: onIt, pr: pull("green") })).toBe("ada works on PR #7, ready to merge");
+    });
+
+    it("does not take a longer number for the PR's own", () => {
+      expect(flying({ actor: actor("wait", "waits on PR #71", { because: "pull" }), pr: pull("green") })).toBe("waits on PR #71, PR #7 ready to merge");
+    });
+
+    it("returns what the operator has to do as it is", () => {
+      expect(flying({ actor: actor("you", "blocked: needs a key"), pr: pull("failing") })).toBe("needs a key");
+    });
+
+    it("is rowFact's when no PR is open", () => {
+      expect(flying({ actor: works })).toBe("ada works on it");
+      expect(flying({ actor: works, pr: pull("merged") })).toBe("ada works on it");
+      expect(flying({})).toBeNull();
+      expect(flying({ actor: works, pr: pull("merged") }, { state: "done" })).toBe("merged in PR #7");
+    });
+  });
+
+  describe("stateRows", () => {
+    const listed = (number: number) => ({ number, title: `#${number}` });
+    const pick = (number: number, frees = 0) => ({ ...listed(number), frees, stuck: null });
+    const readyGroup = (spec: number | null, tickets: number[], waiting = 0) => ({
+      spec: spec === null ? null : { number: spec, title: `Spec ${spec}` },
+      staffingGroup: null,
+      waiting,
+      tickets: tickets.map((number) => pick(number)),
+    });
+    const heads = (ready: FrontierView["ready"]) =>
+      stateRows(view({ ready })).ready.map(({ heading, items }) => [heading, items.map(({ ticket }) => ticket.number)]);
+
+    it("has no rows for an empty view", () => {
+      expect(stateRows(view({}))).toEqual({ ready: [], inFlight: [], occupied: [], blocked: [], gates: [], specsAndStuck: [] });
+    });
+
+    it("heads a ready group with its spec, and what waits behind it", () => {
+      expect(heads([readyGroup(10, [1]), readyGroup(20, [3, 2], 2)])).toEqual([
+        ["Spec 10 · #10", [1]],
+        ["Spec 20 · #20 · 2 behind this one", [3, 2]],
+      ]);
+    });
+
+    it("names a group's staffing group in its heading", () => {
+      expect(heads([{ ...readyGroup(10, [1], 1), staffingGroup: "reports" }])).toEqual([["Spec 10 · #10 · reports · 1 behind this one", [1]]]);
+    });
+
+    it("has a claimed spec in flight whatever its heading says", () => {
+      const inFlight = [{ ...listed(10), loop: "ada", claim: "ada-wip", queued: true }];
+      expect(stateRows(view({ tree: [group([], { state: "open" })], inFlight })).inFlight[0]!.ticket).toMatchObject({ state: "in-flight", detail: "ada-wip" });
+    });
+
+    it("merges the groups of no spec that follow each other, and heads them only after a spec's", () => {
+      expect(heads([readyGroup(null, [1]), readyGroup(null, [2]), readyGroup(10, [3]), readyGroup(null, [4]), readyGroup(null, [5], 1)])).toEqual([
+        [undefined, [1, 2]],
+        ["Spec 10 · #10", [3]],
+        ["Standalone", [4, 5]],
+      ]);
+      expect(stateRows(view({ ready: [readyGroup(null, [1])] })).ready[0]).not.toHaveProperty("heading");
+    });
+
+    it("takes a ticket the tree does not have from its list, in the list's order", () => {
+      const rows = stateRows(
+        view({
+          ready: [{ ...readyGroup(null, []), tickets: [{ ...pick(1, 2), stuck: "ada-blocked", repo: "api" }] }],
+          inFlight: [{ ...listed(3), loop: "ada", claim: "ada-wip", queued: true }, { ...listed(2), loop: null, claim: "PR #7", queued: true }],
+          occupied: [{ ...listed(4), heldBy: 1 }],
+          blocked: [{ ...listed(5), blockers: [1], stuck: "rita-blocked" }],
+          gates: [listed(6)],
+          specs: [{ ...listed(9), children: 6 }, { ...listed(8), children: 1 }],
+          stuck: [{ ...listed(7), label: "ada-blocked" }],
+        }),
+      );
+      const ticket = (number: number, state: RowTicket["state"], over: Partial<RowTicket> = {}) => ({
+        ticket: { number, state, stuck: null, heldBy: null, frees: 0, detail: null, ...over },
+        title: `#${number}`,
+      });
+      expect(rows).toEqual({
+        ready: [{ items: [{ ...ticket(1, "ready", { frees: 2, stuck: "ada-blocked" }), repo: "api" }] }],
+        inFlight: [ticket(3, "in-flight", { detail: "ada-wip" }), ticket(2, "in-flight", { detail: "PR #7" })],
+        occupied: [ticket(4, "occupied", { heldBy: 1 })],
+        blocked: [ticket(5, "blocked", { stuck: "rita-blocked" })],
+        gates: [ticket(6, "open")],
+        specsAndStuck: [
+          { ...ticket(9, "open"), otherwise: "parent of 6 tickets" },
+          { ...ticket(8, "open"), otherwise: "parent of 1 ticket" },
+          ticket(7, "open", { stuck: "ada-blocked" }),
+        ],
+      });
+    });
+
+    it("takes a ticket from the tree at any depth", () => {
+      const said = { state: "in-flight", stuck: "ada-blocked", heldBy: 3, frees: 4, detail: "ada-wip" } as const;
+      const tree = [group([node(5, { children: [node(6, { children: [node(1, said)] })] })])];
+      const blocked = [{ ...listed(1), blockers: [], stuck: "rita-blocked" }];
+      expect(stateRows(view({ tree, blocked })).blocked[0]!.ticket).toEqual({ number: 1, ...said });
+    });
+
+    it("lets the list say what the tree's node leaves out", () => {
+      const tree = [group([node(1, { state: "occupied" }), node(2, { state: "in-flight" }), node(3, { state: "blocked" })])];
+      const rows = stateRows(
+        view({
+          tree,
+          occupied: [{ ...listed(1), heldBy: 2 }],
+          inFlight: [{ ...listed(2), loop: "ada", claim: "ada-wip", queued: true }],
+          blocked: [{ ...listed(3), blockers: [2], stuck: "ada-blocked" }],
+        }),
+      );
+      expect(rows.occupied[0]!.ticket.heldBy).toBe(2);
+      expect(rows.inFlight[0]!.ticket.detail).toBe("ada-wip");
+      expect(rows.blocked[0]!.ticket.stuck).toBe("ada-blocked");
+    });
+
+    it("takes a spec from its heading, open when that has no state", () => {
+      const tree = [group([], { state: "in-flight", detail: "ada-wip", stuck: "ada-blocked" }), group([], { number: 20, state: null })];
+      const specs = [{ ...listed(10), children: 0 }, { ...listed(20), children: 0 }];
+      expect(stateRows(view({ tree, specs })).specsAndStuck.map(({ ticket }) => ticket)).toEqual([
+        { number: 10, state: "in-flight", detail: "ada-wip", stuck: "ada-blocked", heldBy: null, frees: 0 },
+        { number: 20, state: "open", detail: null, stuck: null, heldBy: null, frees: 0 },
+      ]);
+    });
+
+    it("lets a heading win over the node of the same ticket", () => {
+      const tree = [group([], { state: "blocked" }), group([node(10, { state: "open", frees: 2 })], { number: 20 })];
+      expect(stateRows(view({ tree, gates: [listed(10)] })).gates[0]!.ticket).toMatchObject({ state: "blocked", frees: 2 });
     });
   });
 
