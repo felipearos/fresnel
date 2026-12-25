@@ -367,10 +367,10 @@ export function PullDetailPanel({
         read.status === NOT_RELAYED ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
             {(row !== null || status !== null) && <KnownPull row={row} status={status} loop={loop} linked={linked} open={open} />}
-            <ElsewhereNote what="The description, the comments and the patch are" where="GitHub" href={href} />
+            <ElsewhereNote what="The description, the comments and the patch are" where="GitHub" href={href} linkBelow={phone} />
           </div>
         ) : (
-          <Unread message={read.message} where="GitHub" href={href} />
+          <Unread message={read.message} where="GitHub" href={phone ? null : href} />
         )
       ) : (
         <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="min-h-0 min-w-0 flex-1 gap-0">
@@ -477,11 +477,11 @@ function KnownPull({
 }
 
 /** Where to read what the hosted dashboard does not carry. Nothing failed, so nothing here looks like it did. */
-function ElsewhereNote({ what, where, href }: { what: string; where: string; href: string | null }) {
+function ElsewhereNote({ what, where, href, linkBelow = false }: { what: string; where: string; href: string | null; /** The foot of a phone's sheet has the link already. */ linkBelow?: boolean }) {
   return (
     <div className="space-y-3 border-t px-4 py-4">
       <p className="text-xs text-muted-foreground">{what} on the machine's own dashboard{href === null ? "." : `, and on ${where}.`}</p>
-      {href !== null && <OpenOut where={where} href={href} />}
+      {href !== null && !linkBelow && <OpenOut where={where} href={href} />}
     </div>
   );
 }
