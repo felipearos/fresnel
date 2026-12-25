@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Dashboard, DashboardLoop, FrontierTreeNode, FrontierView, LoopRole, PullStatusView } from "../contracts";
 import { overviewOf } from "../overview";
 import { factoryFloor, type ProjectRead } from "./factory-model";
-import { type AgentGroup, agentGroups, agentWord, type Grouping, GROUPINGS, isGrouping, PHONE_VIEWS, phoneView } from "./floor-agents-model";
+import { type AgentGroup, agentGroups, agentWord, type Grouping, GROUPINGS, isGrouping, PHONE_VIEWS, phoneView, WIDE_VIEWS, wideView } from "./floor-agents-model";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
 
@@ -279,5 +279,19 @@ describe("the phone's view", () => {
     ["constructor", "overview"],
   ])("opens %j as %s", (remembered, view) => {
     expect(phoneView(remembered)).toBe(view);
+  });
+});
+
+describe("the desktop's view", () => {
+  it("finds its own again, whatever a phone made of it", () => {
+    for (const [id] of WIDE_VIEWS) expect(wideView(id)).toBe(id);
+  });
+
+  it.each([
+    ["agents", "matrix"],
+    ["", "overview"],
+    ["constructor", "overview"],
+  ])("opens %j as %s", (remembered, view) => {
+    expect(wideView(remembered)).toBe(view);
   });
 });

@@ -13,6 +13,17 @@ import { type AgentLine, byAgentOrder, type ProjectSummary, projectSummaries } f
 
 /* ------------------------------------------------------------------- views */
 
+/** The desktop's views, by the names on their tabs. */
+export const WIDE_VIEWS = [
+  ["overview", "Overview"],
+  ["inbox", "Inbox"],
+  ["matrix", "Matrix"],
+  ["pipeline", "Pipeline"],
+  ["timeline", "Timeline"],
+  ["lanes", "Lanes"],
+] as const;
+export type WideView = (typeof WIDE_VIEWS)[number][0];
+
 export type PhoneView = "overview" | "agents" | "pipeline" | "timeline";
 
 export const PHONE_VIEWS: readonly (readonly [PhoneView, string])[] = [
@@ -30,6 +41,12 @@ export const PHONE_VIEWS: readonly (readonly [PhoneView, string])[] = [
 export function phoneView(remembered: string): PhoneView {
   if (remembered === "matrix" || remembered === "lanes") return "agents";
   return PHONE_VIEWS.find(([id]) => id === remembered)?.[0] ?? "overview";
+}
+
+/** The desktop's view for the one the page remembers: a phone's Agents, which it does not have, opens the Matrix. */
+export function wideView(remembered: string): WideView {
+  if (remembered === "agents") return "matrix";
+  return WIDE_VIEWS.find(([id]) => id === remembered)?.[0] ?? "overview";
 }
 
 /* ------------------------------------------------------------------ groups */
@@ -84,8 +101,13 @@ function lastMs({ lastAt }: AgentLine, unread: number): number {
 const longestFirst: Order = (a, b) => lastMs(a, Number.MAX_SAFE_INTEGER) - lastMs(b, Number.MAX_SAFE_INTEGER) || byName(a, b);
 const freshestFirst: Order = (a, b) => lastMs(b, 0) - lastMs(a, 0) || byName(a, b);
 
+export type StateGroup = "stopped" | "working" | "waiting" | "idle" | "down";
+
+/** The id of a group by state, for a counter that opens one. */
+export const stateGroupId = (group: StateGroup): string => `state:${group}`;
+
 /** The groups by state, in order; idle takes the paused, as `attention` groups them. */
-const STATE_GROUPS: readonly { key: string; title: string; states: readonly AgentState[]; order: Order; startsOpen: boolean }[] = [
+const STATE_GROUPS: readonly { key: StateGroup; title: string; states: readonly AgentState[]; order: Order; startsOpen: boolean }[] = [
   { key: "stopped", title: "Stopped", states: ["blocked"], order: longestFirst, startsOpen: true },
   { key: "working", title: "Working", states: ["working"], order: freshestFirst, startsOpen: true },
   { key: "waiting", title: "Waiting on CI or merge", states: ["waiting"], order: freshestFirst, startsOpen: false },
@@ -95,7 +117,7 @@ const STATE_GROUPS: readonly { key: string; title: string; states: readonly Agen
 
 function stateGroups(agents: readonly AgentLine[]): AgentGroup[] {
   return STATE_GROUPS.map(({ key, title, states, order, startsOpen }): AgentGroup => ({
-    id: `state:${key}`,
+    id: stateGroupId(key),
     key,
     title,
     summary: null,
