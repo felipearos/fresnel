@@ -4587,7 +4587,7 @@ address: Back closes the second view, then the sheet, and a ticket opened from
 the sheet lies over it. A `PanelLink` with `leavesSheet` takes the sheet's place
 instead, so that closing the ticket shows the list. What goes to another
 place on the page closes the sheet and moves in `onClosed`, once the sheet is
-away; returning true there keeps the focus from going back to the row. What else rewrites the entry
+away and the focus is back. What else rewrites the entry
 while a sheet may be open must carry `keptSheetState`, or the sheet closes.
 
 `SHEETS` in the phone suite has a row for each form of the sheet.

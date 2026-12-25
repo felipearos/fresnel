@@ -17,7 +17,6 @@ import type {
   FrontierRead,
   FrontierTicket,
   FrontierTreeGroup,
-  FrontierTreeNode,
   FrontierDroppedReference,
   FrontierForeignBlocker,
   FrontierView,
