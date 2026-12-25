@@ -73,7 +73,13 @@ export function standsLine(chip: TicketChip, nowMs: number): StatusPart {
     const failing = ticketNow(pr);
     return next === null ? failing : { ...failing, text: `${failing.text} · ${next}` };
   }
-  if (act !== null && next !== null) return { text: next, tone: trouble !== null ? "bad" : act.who === "you" ? "warn" : "muted" };
+  // The claim's own words are "works on it": the row names the agent already, and of a stopped one they are not true.
+  const claimOnly = act !== null && act.because === "claim" && act.running === true;
+  if (act !== null && next !== null && !claimOnly) {
+    // A held ticket's reason is its trouble; one in flight has to say it.
+    const first = trouble !== null && held === null ? `${capital(trouble)} · ` : "";
+    return { text: `${first}${next}`, tone: trouble !== null ? "bad" : act.who === "you" ? "warn" : "muted" };
+  }
   if (held !== null) return { text: capital(held), tone: trouble !== null ? "bad" : "muted" };
   if (pr !== null) {
     const now = ticketNow(pr);
@@ -81,7 +87,7 @@ export function standsLine(chip: TicketChip, nowMs: number): StatusPart {
     return trouble === null ? now : { text: `${now.text} · ${trouble}`, tone: "bad" };
   }
   const wrong = trail === null ? null : ticketWrong(chip, nowMs);
-  if (wrong !== null) return trouble === null ? wrong : { ...wrong, tone: "bad" };
+  if (wrong !== null) return trouble === null ? wrong : { text: trouble === "stopped" ? `Stopped · ${wrong.text}` : wrong.text, tone: "bad" };
   // A stopped agent's ticket is not being coded, whether or not its trail was read.
   if (trouble !== null) return { text: capital(trouble), tone: "bad" };
   if (trail !== null && trail.ms !== null) return { text: `Being coded for ${duration(trail.ms)}`, tone: "muted" };

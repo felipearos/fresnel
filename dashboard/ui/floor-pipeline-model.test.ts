@@ -130,10 +130,22 @@ describe("where a ticket stands", () => {
   });
 
   it("says who acts next, louder when it is the operator and loudest when something is wrong", () => {
-    expect(says({ act: act(), pr: pull("testing") })).toEqual({ text: "remo: works on it", tone: "muted" });
+    expect(says({ act: act({ because: "pull", line: "answers the review" }), pr: pull("testing") })).toEqual({ text: "remo: answers the review", tone: "muted" });
     const you = act({ who: "you", name: "You", running: null, line: "answer it" });
     expect(says({ act: you, held: "triaged for a person", heldKind: "human" })).toEqual({ text: "You: answer it", tone: "warn" });
     expect(says({ act: you, held: "stuck (remo)", heldKind: "stuck" })).toEqual({ text: "You: answer it", tone: "bad" });
+  });
+
+  it("does not repeat a running agent's claim, nor say that a stopped one works on it", () => {
+    expect(says({ act: act(), agent: agent("working"), pr: pull("testing") })).toEqual({ text: "Checks running", tone: "warn" });
+    expect(says({ act: act(), agent: agent("working") })).toEqual({ text: "Being coded", tone: "muted" });
+    expect(says({ act: act(), agent: agent("blocked") })).toEqual({ text: "Stopped", tone: "bad" });
+    // Whose claim it is still matters when that loop is not running, or is a person.
+    expect(says({ act: act({ running: false }), agent: agent("down") })).toEqual({ text: "remo (not running): works on it", tone: "muted" });
+    expect(says({ act: act({ who: "nobody", name: "Nobody", running: null, line: "nobody has it", because: "pull" }), pr: pull("green"), trail: quiet })).toEqual({
+      text: "Stuck · Nobody: nobody has it",
+      tone: "bad",
+    });
   });
 
   it("says why a queued ticket waits when nobody is named", () => {
@@ -151,7 +163,7 @@ describe("where a ticket stands", () => {
     expect(says({ trail: quiet })).toEqual({ text: "No agent on it for 5h", tone: "bad" });
     const retried = trail({ ms: HOUR, all: [step(HOUR, MINUTE, { ended: "retry later" }), step(MINUTE, MINUTE, { live: true, ended: null })] });
     expect(says({ agent: agent("working"), trail: retried })).toEqual({ text: "1 try ended unfinished", tone: "warn" });
-    expect(says({ agent: agent("blocked"), trail: retried })).toEqual({ text: "1 try ended unfinished", tone: "bad" });
+    expect(says({ agent: agent("blocked"), trail: retried })).toEqual({ text: "Stopped · 1 try ended unfinished", tone: "bad" });
     // An agent is on it, so the trail has no words of its own for the quiet.
     expect(says({ agent: agent("idle"), trail: quiet })).toEqual({ text: "Stuck", tone: "bad" });
     expect(says({ agent: agent("working"), trail: trail({ ms: 20 * MINUTE }) })).toEqual({ text: "Being coded for 20m", tone: "muted" });
