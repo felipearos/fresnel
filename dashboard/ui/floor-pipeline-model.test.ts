@@ -9,10 +9,12 @@ import {
   FIRST_STAGE,
   healthLine,
   offTicket,
+  sheetTab,
   STAGES,
   stageProjects,
   standsLine,
 } from "./floor-pipeline-model";
+import { tabKey } from "./side-panel-model";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
 const MINUTE = 60_000;
@@ -320,4 +322,10 @@ it("names the agents on no ticket and counts the ones that are down", () => {
     { project: "a", awake: ["tria", "medi"], down: 2 },
     { project: "c", awake: [], down: 1 },
   ]);
+});
+
+it("finds the ticket or pull request a second view is named after", () => {
+  const tabs = [{ kind: "ticket", number: 12 }, { kind: "pull", number: 90 }, { kind: "pull", number: 90, repo: "web:app" }] as const;
+  for (const tab of tabs) expect(sheetTab(tabKey(tab))).toEqual(tab);
+  for (const other of [null, "", "tickets:", "ticket:0", "ticket:12:web", "log"]) expect(sheetTab(other)).toBeNull();
 });

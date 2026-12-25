@@ -28,6 +28,7 @@ import {
 } from "./factory-views-model";
 import { ticketsOutcome } from "./floor-phone-model";
 import { emptyFloorLine } from "./floor-reads-model";
+import type { AddressTab } from "./panel-address";
 
 /* ------------------------------------------------------------------ stages */
 
@@ -214,4 +215,16 @@ export function offTicket(rows: readonly PipelineRow[]): { project: string; awak
       const awake = row.bench.filter((agent) => agent.state !== "down").map((agent) => agent.loop);
       return { project: row.id, awake, down: row.bench.length - awake.length };
     });
+}
+
+/* ------------------------------------------------------------------- sheet */
+
+/** What a second view over a ticket's sheet shows, off the name it was opened by, `tabKey`'s; null for any other name. */
+export function sheetTab(view: string | null): AddressTab | null {
+  const found = /^(ticket|pull):([1-9]\d*)(?::(.+))?$/.exec(view ?? "");
+  if (found === null) return null;
+  const [, kind, digits, repo] = found;
+  const number = Number(digits);
+  if (kind === "ticket") return repo === undefined ? { kind, number } : null;
+  return repo === undefined ? { kind: "pull", number } : { kind: "pull", number, repo };
 }

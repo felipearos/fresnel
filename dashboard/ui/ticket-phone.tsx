@@ -43,6 +43,7 @@ export function TicketPhone({
   pulls,
   status,
   open,
+  bar = true,
 }: {
   project: string;
   number: number;
@@ -56,6 +57,8 @@ export function TicketPhone({
   /** The newest PR the backlog ties to it, open or merged. */
   status: PullStatusView | null;
   open: (tab: PanelTab) => void;
+  /** Whether its own foot shows; false in a sheet that has one. */
+  bar?: boolean;
 }) {
   const { read, refresh } = useTicketDetail(project, number);
   const busy = useReadBusy(ticketRead(project, number));
@@ -152,11 +155,13 @@ export function TicketPhone({
           </Fold>
         )}
       </div>
-      <OpenBar
-        linked={first === undefined ? null : { label: `Pull #${first.number}`, open: () => open(pullTab(first.number, first.repo)) }}
-        href={href}
-        where={where}
-      />
+      {bar && (
+        <OpenBar
+          linked={first === undefined ? null : { label: `Pull #${first.number}`, open: () => open(pullTab(first.number, first.repo)) }}
+          href={href}
+          where={where}
+        />
+      )}
     </>
   );
 }

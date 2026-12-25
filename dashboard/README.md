@@ -4558,7 +4558,8 @@ const sheet = useDetailSheet("runs"); // one id per sheet of the page
 `find` reads the page's live data on every draw. `null` means the record is
 gone: the sheet stays open on how it was last seen, says so, and its foot stops
 working. `undefined` means the data has not been read yet. `sheet.open(id)` on
-an open sheet swaps the record; `form: true` gives a view the full height. The
+an open sheet swaps the record; `form: true` gives a view the full height, and `whole: true` that and
+a body that brings its own scroll, as a ticket does. The
 words of the list and of the sheet are set with `texts`. The sheet is for a
 phone: where a page has room for the ticket panel, a ticket opened from it goes
 to the panel, behind it.
@@ -4686,7 +4687,7 @@ that wait on a person, by reason; one row per project with one status; and the
 projects with no agent running, folded. A stopped agent's row opens its loop
 page. A reason's row opens a sheet with its tickets, and a project's a sheet with
 what its desktop card shows, Open project, and Sleep or Wake. The tabs come above
-all of it. Pipeline keeps its figures, under the tabs. A failed read
+all of it. A failed read
 is one amber line that opens to the reasons. A project's tickets are a read of
 their own (`tickets` of `ProjectRead`): while they are unread the page neither
 counts them nor says that nothing waits.
@@ -4711,3 +4712,19 @@ the clock marks and the colour key. A tap on a line opens a sheet with every
 stretch the bar draws, newest first: phase, ticket, from, to and how long, with a
 link to the loop page. The history is this browser's own polls, recorded whichever
 view is open.
+
+**Pipeline** is `ui/floor-pipeline.tsx`, with its rules in
+`ui/floor-pipeline-model.ts` (#1026), over the same rows as the desktop's table.
+Four choices on top, Queued, Coding, PR and CI and Shipped, each with its count;
+its tab opens it on PR and CI, the strip's queued and shipped counters on theirs.
+Under them the stage's line of health, then a fold per project with tickets there.
+A project with a failing or stuck ticket, or a stopped agent on one, comes first
+and starts open; with none, the first project does. A row says the ticket's title,
+number, agent and where it stands in words, what went wrong first, five until Show
+all. Queued keeps the desktop's groups, Shipped the bars of the last 24 hours, and
+Coding ends with the agents that hold no ticket. A row opens the ticket in the
+detail sheet: the phone's own ticket view and its trail as two tabs, and what the
+desktop's right click offers as buttons at the foot. A pull request it links to
+opens over it, and Back returns. The strip's queued count takes in the triager's
+queue and leaves out what is stuck or waits on a person, so it differs from the
+Queued stage's.
