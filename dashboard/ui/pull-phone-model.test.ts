@@ -6,14 +6,19 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { PullCheckResult, PullCheckView, PullCommentView, PullDetailView, PullReviewerView, PullRowView, PullStatusView, PullThreadView } from "../contracts";
+import type { PullCheckResult, PullCheckView, PullCommentView, PullDetailView, PullEventView, PullReviewerView, PullRowView, PullStatusView, PullThreadView } from "../contracts";
 import type { NextActor } from "./blocked-model";
-import type { CheckTally } from "./pull-detail-model";
+import { type CheckTally, parseDiff } from "./pull-detail-model";
 import {
   checksSummary,
   commentsFold,
+  excerptOf,
+  FIRST_EVENTS,
   inTheWay,
   type KnownPull,
+  lineHang,
+  lineNumber,
+  numberDigits,
   orderThreads,
   pullActor,
   pullAge,
@@ -21,6 +26,8 @@ import {
   repliesWord,
   restWord,
   splitChecks,
+  threadsWord,
+  timelineRows,
   type WayRow,
 } from "./pull-phone-model";
 import type { TicketRow } from "./side-panel-model";
@@ -422,6 +429,121 @@ describe("commentsFold", () => {
   it("says when there is nothing to show", () => {
     expect(fold()).toEqual({ count: 0, summary: "No comments yet", startsOpen: false, tone: undefined });
     expect(fold({ comments: [comment({ body: "<!-- ralph:x -->" })] })).toMatchObject({ count: 0, summary: "Only hidden markers" });
+  });
+});
+
+describe("timelineRows", () => {
+  const event = (kind: PullEventView["kind"], ref: string): PullEventView => ({ kind, at: null, actor: null, text: null, url: null, verdict: null, label: null, subject: null, ref });
+  const commit = (ref: string) => event("committed", ref);
+  const others = (count: number) => Array.from({ length: count }, (_, at) => event("labeled", `l${at}`));
+  const said = (events: PullEventView[], all = false) => timelineRows(events, all).map((row) => row.events.map(({ ref }) => ref));
+  const keys = (events: PullEventView[], all: boolean) => new Map(timelineRows(events, all).flatMap((row) => row.events.map(({ ref }) => [ref, row.key] as const)));
+
+  it("puts the newest first, in a run of commits too", () => {
+    expect(said([commit("a"), commit("b"), event("commented", "c"), commit("d")])).toEqual([["d"], ["c"], ["b", "a"]]);
+    expect(said([])).toEqual([]);
+  });
+
+  it("cuts inside a run, which keeps the key it has when whole", () => {
+    const events = [event("assigned", "z"), commit("a"), commit("b"), commit("c"), ...others(FIRST_EVENTS - 2)];
+    expect(said(events).at(-1)).toEqual(["c", "b"]);
+    expect(said(events, true).slice(-2)).toEqual([["c", "b", "a"], ["z"]]);
+    expect(keys(events, false).get("c")).toBe(keys(events, true).get("c"));
+  });
+
+  it("leaves one commit of a run cut to its last", () => {
+    expect(said([commit("a"), commit("b"), ...others(FIRST_EVENTS - 1)]).at(-1)).toEqual(["b"]);
+  });
+
+  it("counts events, not rows, and cuts nothing at exactly ten", () => {
+    const count = (events: PullEventView[]) => timelineRows(events, false).flatMap((row) => row.events).length;
+    expect(count(others(FIRST_EVENTS))).toBe(10);
+    expect(said(others(FIRST_EVENTS))).toEqual(said(others(FIRST_EVENTS), true));
+    expect(count([commit("a"), commit("b"), commit("c"), ...others(FIRST_EVENTS)])).toBe(10);
+    expect(count([...others(FIRST_EVENTS), commit("a"), commit("b"), commit("c")])).toBe(10);
+  });
+
+  it("keeps every key when an event arrives", () => {
+    const events = [commit("a"), commit("b"), event("commented", "c"), commit("d")];
+    for (const next of [commit("new"), event("merged", "new")]) {
+      const after = keys([...events, next], true);
+      for (const [ref, key] of keys(events, true)) expect(after.get(ref)).toBe(key);
+    }
+    // A commit made before the last events, and pushed after them.
+    const late = [event("assigned", "z"), event("commented", "c"), event("reviewed", "r")];
+    const landed = keys([late[0]!, commit("new"), ...late.slice(1)], true);
+    for (const [ref, key] of keys(late, true)) expect(landed.get(ref)).toBe(key);
+    // One more event moves the cut into the run; its key stays.
+    const long = [commit("a"), commit("b"), ...others(FIRST_EVENTS - 2)];
+    expect(keys([...long, event("merged", "new")], false).get("b")).toBe(keys(long, false).get("b"));
+  });
+});
+
+describe("the keys of timelineRows", () => {
+  it("tells two events that are alike apart", () => {
+    const twin: PullEventView = { kind: "labeled", at: "2026-12-25T10:00:00Z", actor: null, text: null, url: null, verdict: null, label: { name: "a", color: null, description: null }, subject: null, ref: null };
+    expect(new Set(timelineRows([twin, { ...twin }], true).map(({ key }) => key)).size).toBe(2);
+  });
+});
+
+describe("excerptOf", () => {
+  it("draws a short body whole", () => {
+    expect(excerptOf("Looks **good**.")).toBeNull();
+    expect(excerptOf("x".repeat(100))).toBeNull();
+    expect(excerptOf("one\n\ntwo\n\nthree")).toBeNull();
+  });
+
+  it("cuts a body with more text or more lines, to its plain words", () => {
+    expect(excerptOf("x".repeat(101))).toBe("x".repeat(101));
+    expect(excerptOf("- **one**\n- two\n- three\n- four")).toBe("one two three four");
+  });
+
+  it("does not count hidden markers", () => {
+    expect(excerptOf(`<!-- ${"x".repeat(200)} -->\nDone.`)).toBeNull();
+    expect(excerptOf(`<!-- ${"x".repeat(200)} -->`)).toBeNull();
+  });
+
+  it("draws an image alone whole, however long its address", () => {
+    expect(excerptOf(`![](https://example.org/${"x".repeat(200)}.png)`)).toBeNull();
+  });
+});
+
+describe("the lines of a patch", () => {
+  const fileOf = (...lines: string[]) => parseDiff(["diff --git a/a.ts b/a.ts", ...lines].join("\n"))[0]!;
+
+  it("shows the old number on a removed line, the new one on any other, and none on a note", () => {
+    const file = fileOf("@@ -9,2 +19,2 @@", " same", "-gone", "+here", "\\ No newline at end of file");
+    expect(file.hunks[0]!.lines.map(lineNumber)).toEqual([19, 10, 20, null]);
+  });
+
+  it("makes the number column as wide as the longest number shown", () => {
+    expect(numberDigits(fileOf("@@ -1 +1 @@", "-a", "+b"))).toBe(1);
+    expect(numberDigits(fileOf("@@ -99,2 +9,1 @@", "-a", "-b", "@@ -200 +12 @@", "+c"))).toBe(3);
+    // The old number of a line that stays is not shown, so it takes no room.
+    expect(numberDigits(fileOf("@@ -1000 +10 @@", " same"))).toBe(2);
+    expect(numberDigits(fileOf())).toBe(1);
+  });
+
+  it("hangs a wrapped line under its own first character", () => {
+    expect(lineHang("one two")).toEqual({ lead: "", hang: 0 });
+    expect(lineHang("    one  two")).toEqual({ lead: "    ", hang: 4 });
+    expect(lineHang("")).toEqual({ lead: "", hang: 0 });
+  });
+
+  it("counts a tab to its next stop, two columns apart", () => {
+    expect(lineHang("\t\tone\ttwo")).toEqual({ lead: "\t\t", hang: 4 });
+    expect(lineHang(" \tone").hang).toBe(2);
+    expect(lineHang("\t one").hang).toBe(3);
+  });
+
+  it("keeps room for a deeply nested line", () => {
+    expect(lineHang(`${" ".repeat(16)}one`).hang).toBe(16);
+    expect(lineHang(`${" ".repeat(40)}one`)).toEqual({ lead: " ".repeat(40), hang: 16 });
+  });
+
+  it("counts a file's threads in words", () => {
+    expect(threadsWord(1)).toBe("1 thread");
+    expect(threadsWord(2)).toBe("2 threads");
   });
 });
 

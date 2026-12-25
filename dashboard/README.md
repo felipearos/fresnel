@@ -2151,7 +2151,15 @@ them, and refuses the writes.
   comments could not be read; closed, it names who spoke last and when. It holds
   the latest comment, the earlier ones behind a tap, then a row for each review
   thread, the outdated ones last, which opens in place on its folder, its quoted
-  lines, wrapped, and its replies. Without the full read **In the way** comes from the
+  lines, wrapped, and its replies. The Timeline tab (`ui/pull-timeline-phone.tsx`,
+  #1018) starts at the newest event and holds ten until "Show all"; a run of
+  commits is one line that opens, and a long comment or review is cut to three
+  lines. The Code tab (`ui/pull-code-phone.tsx`, #1018) opens as the list of
+  files, all closed, each with its folder, its size and its count of threads. An
+  open file keeps its name under the tabs, wraps its lines under their own
+  indent beside one number (the old one on a removed line), and holds its
+  threads between them. `Code` in `ui/pull-detail.tsx` reads the patch for both
+  widths. Without the full read **In the way** comes from the
   backlog, which then says "Checks passed", never "Ready to merge". What the
   two share is in `ui/phone-parts.tsx`. A tablet or a narrow window keeps the
   panel's look.
@@ -3111,7 +3119,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   (4102, 4094, 4099) and four of its pull requests (7102, 7103, 7107, 7099) open in
   full, with description, comments, checks, timeline and patch
   (`demo/full-reads.ts`, #1014; its test holds them to the backlog's title, state,
-  branch and size), but for the review comments of 7107, which could not be read;
+  branch and size), but for the review comments and the timeline of 7107, which
+  could not be read;
   any other number is refused with its reason — and, in
   `demo/quiet.ts`, `night-batch`, the crew engine's world frozen at the
   moment its operator put it to sleep (loops parked and holding their
@@ -4412,7 +4421,8 @@ request open there too, by address, on the full reads of ticket 4102 and of each
 tab of pull request 7102 (#1014), the ticket once more with everything in it
 opened, and ticket 4097, whose full read the demo refuses (#1015); and the same
 two for pull requests 7102 and 7096 (#1016), and 7107, whose review comments could
-not be read (#1017). Each passes the same rules at both widths, and
+not be read (#1017), and the Timeline and Code tabs of 7102 with their folds
+open (#1018). Each passes the same rules at both widths, and
 at 390 by 500 px, about what an open keyboard leaves, every field and the save
 button can be scrolled clear of whatever covers them. The New run sheet of Evals
 is held to them too (#1052), and so are a run that is going, one asked to stop, and two that ended, one with

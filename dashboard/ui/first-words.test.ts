@@ -21,12 +21,13 @@ describe("firstWords", () => {
     ["HTML tags", "**<sub><sub>![P1 Badge](https://example.com/p1.svg)</sub></sub>  Keep the gate**", "P1 Badge Keep the gate"],
     ["an HTML image and entities", '<img src="a_b_c.png" alt="A shot"> <b>1 &lt; 2</b><br/>&amp; `<T>`', "A shot 1 < 2& <T>"],
     ["a quoted fence its quote ends", "> ```\n> *x*\n\nThe **fix** is `y`", "*x* The fix is y"],
+    ["a table", "Sizes:\n\n| Page | Before |\n| :--- | ---: |\n| **Members** | 1 \\| 2 |\n| Reports | |\n\nDone", "Sizes: Page · Before Members · 1 | 2 Reports Done"],
     ["whitespace", "a\r\n\r\n  b\t c", "a b c"],
   ])("reads %s as plain text", (_, body, expected) => {
     expect(firstWords(body)).toBe(expected);
   });
 
-  it.each(["snake_case_name", "2 * 3 * 4", "2*3*4", "a < b", "a < b and c > d", "имя_файла_тут", "array[0]", "m[0][1]", "f(*args, **kwargs)", "src/**/*.ts and test/**/*.ts", "#1017 is next", "~5 or ~6"])(
+  it.each(["snake_case_name", "2 * 3 * 4", "2*3*4", "a < b", "a < b and c > d", "имя_файла_тут", "array[0]", "m[0][1]", "f(*args, **kwargs)", "src/**/*.ts and test/**/*.ts", "#1017 is next", "~5 or ~6", "a | b", "|| a ||", "|delta| > |limit|"])(
     "leaves ordinary text alone: %s",
     (body) => {
       expect(firstWords(body)).toBe(body);
