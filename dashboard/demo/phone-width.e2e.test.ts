@@ -3185,7 +3185,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         // The decision is answered from the sheet, as under the card.
         await openAgent(page, "gus");
         await sheetOf(page).getByText("two partners still call; ship it now or wait for the deprecation window?").waitFor();
-        for (const name of ["Stop loop", "Continue"]) expect(await sheetOf(page).getByRole("button", { name, exact: true }).isEnabled(), name).toBe(true);
+        for (const name of ["Stop loop…", "Continue"]) expect(await sheetOf(page).getByRole("button", { name, exact: true }).isEnabled(), name).toBe(true);
         await sheetOf(page).getByRole("link", { name: "#4107", exact: true }).first().tap();
         await page.locator("[data-panel-sheet]").waitFor();
         await page.goBack();
@@ -3271,6 +3271,209 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       } finally {
         await context.close();
       }
+    });
+
+    describe("the foot of an agent's sheet (#997)", () => {
+      const footOf = (page: Page): Locator => page.locator("[data-agent-foot]");
+      const inFoot = (page: Page, name: string): Locator => footOf(page).getByRole("button", { name, exact: true });
+      const pressedMenu = (page: Page, loop: string): Locator => page.getByRole("menu", { name: `${loop} actions` });
+      const moreMenu = (page: Page): Locator => page.getByRole("menu", { name: "More" });
+      const dialogOf = (page: Page): Locator => page.locator('[data-slot="dialog-content"]');
+
+      /** The commands the page sent; while `__hold` is set, their answers wait for `__release`. */
+      async function onCommands(check: (page: Page, sent: () => Promise<number>) => Promise<void>, screen: (typeof SCREENS)[number] = SCREENS[0]): Promise<void> {
+        const context = await phone();
+        try {
+          await context.addInitScript(() => {
+            const at = window as unknown as { __commands: number; __hold: boolean; __release: () => void };
+            let release = (): void => {};
+            const released = new Promise<void>((resolve) => (release = resolve));
+            Object.assign(at, { __commands: 0, __hold: false, __release: release });
+            let inner = window.fetch;
+            const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+              if (init?.method === "POST") {
+                at.__commands += 1;
+                if (at.__hold) await released;
+              }
+              return inner(input, init);
+            };
+            Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
+          });
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await page.setViewportSize(screen);
+          await page.goto(`${demo!.origin}${AGENTS}`);
+          await rowOf(page, "gus").waitFor();
+          await check(page, () => page.evaluate(() => (window as unknown as { __commands: number }).__commands));
+        } finally {
+          await context.close();
+        }
+      }
+
+      it("leads with the action of the agent's state, 44 px high, and More opens inside the screen", async () => {
+        const MAIN = { gus: "Continue", fay: "Resume", jax: "Retry & start", lux: "Pick up where it left off", quin: "Start", ada: null, pia: null, kai: "Start" };
+        await onEachScreen(AGENTS, async (page, width) => {
+          await page.getByRole("button", { name: "Show all 14" }).tap();
+          if ((await notRunning(page).getAttribute("aria-expanded")) === "false") await notRunning(page).tap();
+          for (const [loop, main] of Object.entries(MAIN)) {
+            await openAgent(page, loop);
+            const names = [...(loop === "gus" ? ["Stop loop…"] : []), ...(main === null ? [] : [main]), "More", "Open page"];
+            expect(await footOf(page).getByRole("button").allInnerTexts(), loop).toEqual(names);
+            for (const name of names) expect((await boxOf(inFoot(page, name))).height, `${loop}: ${name}`).toBeGreaterThanOrEqual(44);
+            if (loop === "gus") {
+              const stop = await boxOf(inFoot(page, "Stop loop…"));
+              expect((await boxOf(inFoot(page, "Continue"))).x - (stop.x + stop.width), "between Stop loop and Continue").toBeGreaterThanOrEqual(44);
+            }
+            await inFoot(page, "More").tap();
+            await moreMenu(page).getByRole("menuitem", { name: "Models" }).waitFor();
+            await still(page);
+            // An open menu is modal, so what is under it is meant to be out of reach.
+            const faults = (await page.evaluate(auditPage)).filter(({ rule }) => rule !== "covered");
+            expect(faults.map(({ rule, element, detail }) => `${loop} at ${width}px: ${rule}: ${element} (${detail})`)).toEqual([]);
+            const menu = await boxOf(moreMenu(page));
+            expect([menu.x >= 0, menu.x + menu.width <= width, menu.y >= 0], `${loop}: the menu at ${width}px`).toEqual([true, true, true]);
+            await page.keyboard.press("Escape");
+            await moreMenu(page).waitFor({ state: "detached" });
+            await closeAgent(page);
+          }
+        });
+      });
+
+      it("offers under More what a long press on the row does, with what ends the run last", async () => {
+        await onCommands(async (page) => {
+          for (const loop of ["gus", "lux", "jax"]) {
+            await rowOf(page, loop).click({ button: "right" });
+            // A submenu is flat under More, so its own line stands for its items.
+            const pressed = (await pressedMenu(page, loop).getByRole("menuitem").allInnerTexts()).map((text) => text.trim()).filter((text) => text !== "Stop");
+            await page.keyboard.press("Escape");
+            await pressedMenu(page, loop).waitFor({ state: "detached" });
+            await openAgent(page, loop);
+            await inFoot(page, "More").tap();
+            await moreMenu(page).waitFor();
+            const offered = (await moreMenu(page).getByRole("menuitem").allInnerTexts()).map((text) => text.trim());
+            expect(offered, loop).toEqual(expect.arrayContaining(pressed));
+            if (loop === "gus") expect(offered.slice(-5)).toEqual(["Stop loop…", "Stop after this iteration…", "Stop after this phase…", "Stop right now…", "Restart with current lineup…"]);
+            await page.keyboard.press("Escape");
+            await moreMenu(page).waitFor({ state: "detached" });
+            await closeAgent(page);
+          }
+          await openAgent(page, "gus");
+          await inFoot(page, "More").tap();
+          await moreMenu(page).getByRole("menuitem", { name: "Models" }).tap();
+          await page.getByRole("dialog", { name: /Model lineup/ }).waitFor();
+          // Back leaves the sheet and what was over it, and neither is there when it opens next.
+          await page.goBack();
+          await page.getByRole("dialog").waitFor({ state: "detached" });
+          await openAgent(page, "gus");
+          expect(await page.getByRole("dialog", { name: /Model lineup/ }).count()).toBe(0);
+        });
+      });
+
+      it.each(SCREENS)("continues a held agent in two taps, with the whole question on the screen ($width px)", async (screen) => {
+        await onCommands(async (page, sent) => {
+          await rowOf(page, "gus").tap();
+          const question = sheetOf(page).getByText("this removes a public endpoint two partners still call; ship it now or wait for the deprecation window?");
+          await question.waitFor();
+          await still(page);
+          const { y, height } = await boxOf(question);
+          expect(y + height).toBeLessThanOrEqual((await boxOf(footOf(page))).y);
+          expect(await sent()).toBe(0);
+          await inFoot(page, "Continue").tap();
+          await expect.poll(sent, { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+        }, screen);
+      });
+
+      it.each(SCREENS)("asks before Stop loop, a stop and a give back, from the sheet and from the long press ($width px)", async (screen) => {
+        await onCommands(async (page, sent) => {
+          const asks = async (title: RegExp): Promise<void> => {
+            await dialogOf(page).getByRole("heading", { name: title }).waitFor();
+            await still(page);
+            const faults = await page.evaluate(auditPage);
+            expect(faults.map(({ rule, element, detail }) => `${title}: ${rule}: ${element} (${detail})`)).toEqual([]);
+            expect(await sent(), String(title)).toBe(0);
+            await dialogOf(page).getByRole("button", { name: "Cancel" }).tap();
+            await dialogOf(page).waitFor({ state: "detached" });
+          };
+          await rowOf(page, "gus").click({ button: "right" });
+          await pressedMenu(page, "gus").getByRole("menuitem", { name: "Stop loop…" }).click();
+          await asks(/^Stop gus instead of continuing\?$/);
+
+          await openAgent(page, "gus");
+          await inFoot(page, "Stop loop…").tap();
+          await asks(/^Stop gus instead of continuing\?$/);
+          await inFoot(page, "More").tap();
+          await moreMenu(page).getByRole("menuitem", { name: "Stop after this iteration…" }).tap();
+          await asks(/^Stop gus after this iteration\?$/);
+          await closeAgent(page);
+
+          await openAgent(page, "lux");
+          await inFoot(page, "More").tap();
+          await moreMenu(page).getByRole("menuitem", { name: /^Give #\d+ back…$/ }).first().tap();
+          await asks(/^Give #\d+ back\?$/);
+          await closeAgent(page);
+
+          await openAgent(page, "gus");
+          await inFoot(page, "Stop loop…").tap();
+          await dialogOf(page).getByRole("button", { name: "Stop loop" }).tap();
+          await expect.poll(sent, { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+        }, screen);
+      });
+
+      it("says in the sheet that a stop is on its way, each time it opens", async () => {
+        const context = await phone();
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await context.addInitScript(() => {
+            let inner = window.fetch;
+            let stopped: Record<string, unknown> | null = null;
+            const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+              const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
+              if (init?.method === "POST" && pathname.endsWith("/control")) {
+                const at = new Date().toISOString();
+                stopped = { kind: "blocked", why: "stopped from the dashboard", at, confirmation: "pending", iteration: null, issue: null };
+                return Response.json({ loop: "ada", action: "stop", key: "k", run: null, outcome: "applied", recorded: true, why: "recorded", at, issue: null, stop: stopped });
+              }
+              const answered = await inner(input, init);
+              if (stopped === null || !pathname.endsWith("/controls")) return answered;
+              const { loops } = (await answered.json()) as { loops: Record<string, object> };
+              return Response.json({ loops: { ...loops, ada: { ...loops.ada, stop: stopped } } });
+            };
+            Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
+          });
+          await page.goto(`${demo!.origin}${AGENTS}`);
+          await openAgent(page, "ada");
+          await inFoot(page, "More").tap();
+          await moreMenu(page).getByRole("menuitem", { name: "Stop after this iteration…" }).tap();
+          await dialogOf(page).getByRole("button", { name: "Stop", exact: true }).tap();
+          await sheetOf(page).getByText("Stop pending", { exact: true }).waitFor();
+          await closeAgent(page);
+          await openAgent(page, "ada");
+          await sheetOf(page).getByText("Stop pending", { exact: true }).waitFor();
+        } finally {
+          await context.close();
+        }
+      });
+
+      it.each(SCREENS)("says on the row that an answer waits when the sheet closed before it, until it is read ($width px)", async (screen) => {
+        await onCommands(async (page) => {
+          await page.evaluate(() => void ((window as unknown as { __hold: boolean }).__hold = true));
+          await openAgent(page, "gus");
+          await inFoot(page, "Continue").tap();
+          await footOf(page).getByRole("button", { name: "Continue…" }).waitFor();
+          await closeAgent(page);
+          await rowOf(page, "gus").getByText("Continue sent · this removes a public endpoint").waitFor();
+          await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
+          // The showcase stands still, so the demo refuses it.
+          await rowOf(page, "gus").getByText("tap to see why").waitFor();
+          await openAgent(page, "gus");
+          await footOf(page).getByRole("button", { name: "Dismiss" }).waitFor();
+          const faults = await page.evaluate(auditPage);
+          expect(faults.map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
+          await closeAgent(page);
+          await rowOf(page, "gus").getByText("this removes a public endpoint").waitFor();
+        }, screen);
+      });
     });
 
     describe("without the whole crew", () => {
