@@ -48,14 +48,14 @@ import { DisabledTip, Tip } from "./tip";
 export function VerdictFields({ entry, form, onChange, phone = false }: { entry: EvalCaseView; form: CalibrationForm; onChange: (form: CalibrationForm) => void; phone?: boolean }) {
   const arms = entry.arms.map((arm) => arm.arm);
   const chip = (arm: string, on: boolean, onClick: () => void) => (
-    <Button key={arm} type="button" size="xs" className={cn(phone && "h-auto min-h-11 max-w-full px-3 text-sm [overflow-wrap:anywhere] whitespace-normal")} variant={on ? "default" : "outline"} aria-pressed={on} onClick={onClick}>{armLabel(arm, entry)}</Button>
+    <Button key={arm} type="button" size="xs" className={cn(phone && "h-auto max-w-full px-3 py-[11px] text-sm [overflow-wrap:anywhere] whitespace-normal")} variant={on ? "default" : "outline"} aria-pressed={on} onClick={onClick}>{armLabel(arm, entry)}</Button>
   );
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span>On</span>
         <Select value={form.axis} onValueChange={(axis) => onChange({ ...form, axis: axis as CalibrationForm["axis"] })}>
-          <SelectTrigger size="sm" aria-label="Axis" className={cn("w-36", phone && "min-h-11")}><SelectValue /></SelectTrigger>
+          <SelectTrigger size="sm" aria-label="Axis" className={cn("w-36", phone && "data-[size=sm]:h-11")}><SelectValue /></SelectTrigger>
           <SelectContent>
             {EVAL_AXES.map((axis) => <SelectItem key={axis} value={axis}>{EVAL_AXIS_LABELS[axis]}</SelectItem>)}
           </SelectContent>

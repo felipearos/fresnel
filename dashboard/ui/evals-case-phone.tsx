@@ -98,12 +98,12 @@ export function caseView(props: CaseViewProps): SheetView {
     body: (
       <CaseBody {...props}>
         {form !== null && (
-          <section aria-label="I disagree" data-case-form className="space-y-3 rounded-md border p-3">
+          <section aria-label="I disagree" data-case-form className="scroll-mb-3 space-y-3 rounded-md border p-3">
             <VerdictFields phone entry={entry} form={form} onChange={(next) => verdicts.put(id, next)} />
           </section>
         )}
         {adding && (
-          <section aria-label="Add this case" data-case-form>
+          <section aria-label="Add this case" data-case-form className="scroll-mb-3">
             <AddThisCase entry={entry} onChanged={onSetChanged} onAdded={(as) => verdicts.setAdded({ id, text: caseAdded(as) })} />
           </section>
         )}
