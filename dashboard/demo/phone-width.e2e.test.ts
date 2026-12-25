@@ -2823,13 +2823,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         }, stillPhone);
       });
 
-      it("opens Settings from its menu, which turns into the menu of Settings", async () => {
+      it("opens Settings from its menu, where the title opens the sections", async () => {
         await onEachScreen("/factory", async (page) => {
           await openMenu(page);
           await menuOf(page).getByRole("link", { name: "Settings", exact: true }).tap();
           await page.waitForURL(`${demo!.origin}/settings/general`);
-          await menuOf(page).getByRole("link", { name: "Claude accounts" }).waitFor();
-          expect(await menuOf(page).isVisible()).toBe(true);
+          await menuOf(page).waitFor({ state: "detached" });
+          await toSettings(page, "/settings/accounts");
         }, stillPhone);
       });
     });
@@ -3310,6 +3310,17 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   /** What is written under the icons of `places`, without what a screen reader hears of a mark. */
   const labelsOf = (places: Locator): Promise<string[]> =>
     places.evaluateAll((all) => all.map((place) => place.querySelector(":scope > span:not([aria-hidden]):not(:has(svg))")!.textContent!));
+
+  /** The title of a Settings page, which opens the sheet of sections (#1038). */
+  const settingsTitle = (page: Page): Locator => page.locator("[data-frame-header] h1").getByRole("button");
+
+  /** From a Settings page to the one at `path`, as a finger goes: its title, then the section's row. */
+  async function toSettings(page: Page, path: string): Promise<void> {
+    await settingsTitle(page).tap();
+    await page.locator(`[data-detail-sheet] a[href="${path}"]`).tap();
+    await page.waitForURL(`**${path}`);
+    await page.locator("[data-detail-sheet]").waitFor({ state: "detached" });
+  }
 
   describe("the frame", () => {
     /** What is wrong with the frame as it stands: the seven rules, then its controls under a notch. */
@@ -4001,21 +4012,24 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it("opens the project's pages in Settings, where the title opens the sections", async () => {
       await onStillPhone(async (page) => {
         const link = (name: string): Locator => menuOf(page).getByRole("link", { name, exact: true });
+        const section = page.locator("[data-detail-sheet]").getByRole("link", { name: "Claude accounts" });
         await open(page, ofProject("/settings/gates"));
         await moreOf(page).tap();
         await link("Backlog").waitFor();
+        expect(await link("Settings").getAttribute("aria-current")).toBe("true");
         expect(await link("Claude accounts").count()).toBe(0);
         await closeSheet(page);
-        await page.locator("[data-frame-header] h1").getByRole("button").tap();
-        await link("Claude accounts").waitFor();
-        expect(await link("Backlog").count()).toBe(0);
+        await settingsTitle(page).tap();
+        await section.waitFor();
+        expect(await menuOf(page).count()).toBe(0);
 
         await open(page, ofProject("/backlog"));
         await moreOf(page).tap();
         await link("Settings").tap();
         await page.waitForURL(`**${ofProject("/settings/general")}`);
-        await link("Claude accounts").waitFor();
-        expect(await menuOf(page).isVisible()).toBe(true);
+        await menuOf(page).waitFor({ state: "detached" });
+        await settingsTitle(page).tap();
+        await section.waitFor();
       });
     });
   });
@@ -9081,6 +9095,291 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
+  describe("the way around Settings (#1038)", () => {
+    const GATES = ofProject("/settings/gates");
+    const DANGER = ofProject("/settings/danger");
+    /** What the top line of each section says of its changes. */
+    const WORDS: Readonly<Record<string, string>> = {
+      general: "Changes open a PR",
+      gates: "Changes open a PR",
+      worktrees: "Changes open a PR",
+      agents: "Saved on this machine",
+      connectors: "Saved on this machine",
+      prompts: "Read only",
+      danger: "Saved on this machine",
+    };
+    const sheetOf = (page: Page): Locator => page.locator("[data-detail-sheet]");
+    const rowTo = (page: Page, path: string): Locator => sheetOf(page).locator(`a[href="${path}"]`);
+    const saveBar = (page: Page): Locator => page.locator("[data-save-bar]");
+    const topLine = (page: Page): Locator => page.locator("[data-settings-top-line]");
+    const question = (page: Page): Locator => page.getByRole("dialog", { name: "Leave without sending your changes?" });
+    const drawn = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+    /** Opens the sheet from the title, and waits until it stands still. */
+    async function openSections(page: Page): Promise<void> {
+      await settingsTitle(page).tap();
+      await sheetOf(page).waitFor();
+      await still(page);
+    }
+
+    /** Waits for the section at `path` with no sheet over it, and none that comes after. */
+    async function isAt(page: Page, path: string, title: string): Promise<void> {
+      await page.waitForURL(`**${path}`);
+      await settingsTitle(page).locator("[data-frame-title]", { hasText: title }).waitFor();
+      await sheetOf(page).waitFor({ state: "detached" });
+      await drawn(page);
+      expect(await sheetOf(page).count(), path).toBe(0);
+      expect(await settingsTitle(page).getAttribute("aria-expanded"), path).toBe("false");
+    }
+
+    /** Runs `check` on `path`, on a phone whose factory stands still; `before` adds to the page before it loads. */
+    async function onStill(path: string, check: (page: Page) => Promise<void>, before?: (page: Page) => Promise<void>): Promise<void> {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await before?.(page);
+        await open(page, path);
+        await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+        await check(page);
+      } finally {
+        await context.close();
+      }
+    }
+
+    it("is two taps from every section to another, and one Back returns", async () => {
+      await onStill(GATES, async (page) => {
+        for (const [at, { id, title }] of PROJECT_SECTIONS.entries()) {
+          const from = ofProject(`/settings/${id}`);
+          const next = PROJECT_SECTIONS[(at + 1) % PROJECT_SECTIONS.length]!;
+          await open(page, from);
+          await settingsTitle(page).tap();
+          await rowTo(page, ofProject(`/settings/${next.id}`)).tap();
+          await isAt(page, ofProject(`/settings/${next.id}`), next.title);
+          await page.evaluate(() => history.back());
+          await isAt(page, from, title);
+        }
+      });
+    });
+
+    it("opens the same section of another project, and one Back returns from there too", async () => {
+      await onStill(GATES, async (page) => {
+        await openSections(page);
+        await sheetOf(page).getByRole("button", { name: "Another project" }).tap();
+        const others = sheetOf(page).getByRole("list", { name: "Projects" });
+        await others.waitFor();
+        expect(await others.locator(`a[href="${GATES}"]`).count()).toBe(0);
+        for (const row of await others.getByRole("link").all()) {
+          expect(await row.getAttribute("href")).toMatch(/^\/p\/[^/]+\/settings\/gates$/);
+          expect((await boxOf(row)).height).toBeGreaterThanOrEqual(44);
+        }
+        await rowTo(page, "/p/storefront/settings/gates").tap();
+        await isAt(page, "/p/storefront/settings/gates", "Gates");
+        await page.evaluate(() => history.back());
+        await isAt(page, GATES, "Gates");
+      });
+    });
+
+    it("shows the seven sections at once, each a thumb high, with the current one marked", async () => {
+      await onStill(GATES, async (page) => {
+        expect((await boxOf(settingsTitle(page))).height).toBeGreaterThanOrEqual(44);
+        await openSections(page);
+        const own = sheetOf(page).getByRole("region").first();
+        const rows = await own.getByRole("link").evaluateAll((links) =>
+          links.map((link) => {
+            const box = link.getBoundingClientRect();
+            // The box that scrolls, not the sheet: its title is over what is scrolled away.
+            const around = link.closest("[data-scroll-restoration-id]")!.getBoundingClientRect();
+            return {
+              title: link.textContent,
+              current: link.getAttribute("aria-current"),
+              high: box.height >= 44,
+              inside: box.top >= around.top && box.bottom <= Math.min(around.bottom, window.innerHeight),
+            };
+          }),
+        );
+        expect(rows).toEqual(PROJECT_SECTIONS.map(({ id, title }) => ({ title, current: id === "gates" ? "page" : null, high: true, inside: true })));
+        expect(await sheetOf(page).locator("[aria-current]").count()).toBe(1);
+      });
+    });
+
+    it("lists the Factory's four first on a Factory page", async () => {
+      await onStill("/settings/accounts", async (page) => {
+        await openSections(page);
+        const [first, second] = [sheetOf(page).getByRole("region").nth(0), sheetOf(page).getByRole("region").nth(1)];
+        expect(await first.getByRole("link").allTextContents()).toEqual(FACTORY_SECTIONS.map(({ title }) => title));
+        expect(await second.getByRole("link").allTextContents()).toEqual(PROJECT_SECTIONS.map(({ title }) => title));
+        expect(await sheetOf(page).locator('[aria-current="page"]').allTextContents()).toEqual(["Claude accounts"]);
+      });
+    });
+
+    it("counts an unsent edit beside its section, and keeps it on the way to General and back", async () => {
+      await onStill(GATES, async (page) => {
+        await page.getByRole("button", { name: "Add gate lint-css" }).tap();
+        await saveBar(page).getByText("1 change").waitFor();
+        await openSections(page);
+        expect(await rowTo(page, GATES).textContent()).toBe("Gates1 unsent");
+        expect(await sheetOf(page).getByText("unsent").count()).toBe(1);
+        await rowTo(page, ofProject("/settings/general")).tap();
+        await isAt(page, ofProject("/settings/general"), "General");
+        await saveBar(page).getByText("1 change").waitFor();
+        await toSettings(page, GATES);
+        await isAt(page, GATES, "Gates");
+        await saveBar(page).getByText("1 change").waitFor();
+        expect(await page.getByRole("button", { name: "Add gate lint-css" }).count()).toBe(0);
+      });
+    });
+
+    it.each([
+      { where: "a Factory page", to: "/settings/accounts", title: "Claude accounts", more: false },
+      { where: "another project", to: "/p/storefront/settings/gates", title: "Gates", more: true },
+    ])("asks before a move to $where loses an unsent edit", async ({ to, title, more }) => {
+      await onStill(GATES, async (page) => {
+        await page.getByRole("button", { name: "Add gate lint-css" }).tap();
+        await saveBar(page).getByText("1 change").waitFor();
+        const pick = async (): Promise<void> => {
+          await openSections(page);
+          if (more) await sheetOf(page).getByRole("button", { name: "Another project" }).tap();
+          await rowTo(page, to).tap();
+          await question(page).waitFor();
+        };
+        await pick();
+        await question(page).getByRole("button", { name: "Stay" }).tap();
+        await question(page).waitFor({ state: "detached" });
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await isAt(page, GATES, "Gates");
+        await saveBar(page).getByText("1 change").waitFor();
+
+        await pick();
+        await question(page).getByRole("link", { name: "Leave" }).tap();
+        await isAt(page, to, title);
+        await page.evaluate(() => history.back());
+        await isAt(page, GATES, "Gates");
+        await page.getByRole("button", { name: "Add gate lint-css" }).waitFor();
+        expect(await saveBar(page).count()).toBe(0);
+      });
+    });
+
+    it("cuts a long project name in the title, and never the section", async () => {
+      const name = "The storefront of the northern warehouses and their returns desk";
+      const renamed = (page: Page): Promise<unknown> =>
+        page.addInitScript(
+          ({ id, name }) => {
+            let inner = window.fetch;
+            const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+              const answered = await inner(input, init);
+              if (new URL(input instanceof Request ? input.url : input, location.href).pathname !== "/api/projects") return answered;
+              const read = (await answered.json()) as { projects: { id: string }[] };
+              return Response.json({ ...read, projects: read.projects.map((project) => (project.id === id ? { ...project, name } : project)) });
+            };
+            Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => { inner = next; } });
+          },
+          { id: SHOWCASE_ID, name },
+        );
+      await onStill(
+        DANGER,
+        async (page) => {
+          for (const screen of SCREENS) {
+            await page.setViewportSize(screen);
+            await settingsTitle(page).getByText(name).waitFor();
+            await settled(page, screen.width);
+            const [scope, section] = await settingsTitle(page)
+              .locator(":scope > span")
+              .evaluateAll((parts) => [parts[0]!, parts.at(-1)!].map((part) => ({ text: part.textContent, cut: part.scrollWidth > part.clientWidth && getComputedStyle(part).overflow === "hidden" })));
+            expect(scope, `at ${screen.width}px`).toEqual({ text: name, cut: true });
+            expect(section, `at ${screen.width}px`).toEqual({ text: "Danger zone", cut: false });
+            const { x, width } = await boxOf(settingsTitle(page).locator("[data-frame-title]"));
+            expect(x + width).toBeLessThanOrEqual(screen.width);
+            expect(await page.evaluate(auditPage)).toEqual([]);
+          }
+        },
+        async (page) => void (await renamed(page)),
+      );
+    });
+
+    it("says in one line where a section's changes go, in place of its title and intro", async () => {
+      await onStill(GATES, async (page) => {
+        for (const { id, title } of PROJECT_SECTIONS) {
+          await open(page, ofProject(`/settings/${id}`));
+          await topLine(page).waitFor();
+          expect((await boxOf(topLine(page))).height, id).toBe(44);
+          await topLine(page).getByText(WORDS[id]!, { exact: true }).waitFor();
+          // Only the sections of one repository let you choose it.
+          expect(await topLine(page).locator("[data-repository-chooser]").count(), id).toBe(["general", "gates", "worktrees", "prompts"].includes(id) ? 1 : 0);
+          // Still there for a screen reader, in a pixel.
+          const heading = await boxOf(page.getByRole("heading", { level: 2, name: title, exact: true }));
+          expect([heading.width, heading.height], id).toEqual([1, 1]);
+          for (const prose of await page.locator("[data-page-body] [data-page-prose]").all()) expect(await prose.isVisible(), id).toBe(false);
+        }
+      });
+    });
+
+    it("removes a project only from the red button of a sheet, where a refusal stays on show", async () => {
+      const posts = (page: Page): Promise<string[]> => page.evaluate(() => (window as Window & { __posts?: string[] }).__posts!);
+      await onStill(
+        DANGER,
+        async (page) => {
+          const opener = page.getByRole("button", { name: "Remove project", exact: true });
+          const red = sheetOf(page).getByRole("button", { name: "Remove kitchen-sink", exact: true });
+          const refusal = sheetOf(page).getByText(/It would unregister a project from the machine/);
+          expect((await boxOf(opener)).height).toBeGreaterThanOrEqual(44);
+          await opener.tap();
+          await still(page);
+          for (const button of [red, sheetOf(page).getByRole("button", { name: "Cancel" })]) expect((await boxOf(button)).height).toBeGreaterThanOrEqual(44);
+          await sheetOf(page).getByRole("button", { name: "Cancel" }).tap();
+          await sheetOf(page).waitFor({ state: "detached" });
+          expect(await posts(page)).not.toContain("/api/projects/remove");
+
+          await opener.tap();
+          await still(page);
+          await red.tap();
+          await refusal.waitFor();
+          expect((await posts(page)).filter((path) => path === "/api/projects/remove")).toHaveLength(1);
+          await drawn(page);
+          expect(await sheetOf(page).getAttribute("data-state")).toBe("open");
+          expect(await red.isEnabled()).toBe(true);
+          expect(new URL(page.url()).pathname).toBe(DANGER);
+        },
+        // The demo answers inside the page, so no request of the browser's shows a command.
+        (page) =>
+          page.addInitScript(() => {
+            const sent: string[] = [];
+            (window as Window & { __posts?: string[] }).__posts = sent;
+            let inner = window.fetch;
+            const wrapped = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+              const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+              if (method === "POST") sent.push(new URL(input instanceof Request ? input.url : input, location.href).pathname);
+              return inner(input, init);
+            };
+            Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => { inner = next; } });
+          }),
+      );
+    });
+
+    it("stays in the sidebar on a desktop, with the page's title and the Danger zone's card", async () => {
+      const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await open(page, GATES);
+        const sidebar = page.locator('[data-slot="sidebar"]');
+        for (const { id } of PROJECT_SECTIONS) await sidebar.locator(`[data-slot="sidebar-menu-sub-button"][href="${ofProject(`/settings/${id}`)}"]`).waitFor();
+        for (const { id } of FACTORY_SECTIONS) await sidebar.locator(`a[href="/settings/${id}"]`).waitFor();
+        expect(await page.locator("[data-frame-header] h1").textContent()).toMatch(/^Settings\/.+\/Gates$/);
+        expect(await settingsTitle(page).count()).toBe(0);
+        expect((await boxOf(page.getByRole("heading", { level: 2, name: "Gates", exact: true }))).height).toBeGreaterThan(20);
+        expect(await topLine(page).count()).toBe(0);
+
+        await open(page, DANGER);
+        await page.getByRole("group", { name: "Remove project" }).getByRole("button", { name: "Remove project…" }).waitFor();
+        expect(await topLine(page).count()).toBe(0);
+        expect(await sheetOf(page).count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+  });
+
   describe("a project's settings changes (#1039)", () => {
     const GATES = ofProject("/settings/gates");
     const DRAFT_SECTIONS = ["general", "gates", "worktrees"] as const;
@@ -9218,10 +9517,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await fix.tap();
         await atProblem();
 
-        await page.locator("[data-frame-header] h1").getByRole("button").tap();
-        await page.locator(`[data-sidebar="sidebar"][data-mobile="true"] a[href$="${ofProject("/settings/general")}"]`).tap();
-        await page.waitForURL(`**${ofProject("/settings/general")}`);
-        await page.locator('[data-slot="sidebar"][data-mobile="true"]').waitFor({ state: "detached" });
+        await toSettings(page, ofProject("/settings/general"));
         await fix.tap();
         await page.waitForURL(`**${GATES}`);
         await atProblem();
@@ -9717,10 +10013,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await still(page);
         await closed(page);
 
-        await page.locator("[data-frame-header] h1").getByRole("button").tap();
-        await page.locator(`[data-sidebar="sidebar"][data-mobile="true"] a[href$="${ofProject("/settings/gates")}"]`).tap();
-        await page.waitForURL(`**${ofProject("/settings/gates")}`);
-        await page.locator('[data-slot="sidebar"][data-mobile="true"]').waitFor({ state: "detached" });
+        await toSettings(page, ofProject("/settings/gates"));
         await fix.tap();
         await page.waitForURL(`**${GENERAL}`);
         await sheetOf(page).getByText("Not a branch name").waitFor();
@@ -9960,6 +10253,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         save: /^Confirm restart$/,
         asksNothing: true,
       },
+      // The header's title opens it, and its second view has the other projects (#1038).
+      { sheet: "settings sections", path: ofProject("/settings/gates"), open: [(page) => settingsTitle(page).click()], save: null },
+      { sheet: "settings sections, another project", path: ofProject("/settings/gates"), open: [(page) => settingsTitle(page).click(), press("Another project")], save: null },
+      { sheet: "project removal", path: ofProject("/settings/danger"), open: [press("Remove project")], save: /^Remove kitchen-sink$/, asksNothing: true },
       { sheet: "setting of the config", path: ofProject("/settings/general"), open: [press(/^Base branch/)], save: /^Done$/ },
       { sheet: "setting saved on the machine", path: ofProject("/settings/general"), open: [press(/^Most open pull requests/)], save: /^Save$/ },
       { sheet: "agents without a worktree", path: ofProject("/settings/general"), open: [press(/no worktree in a repository$/)], save: /^Create their worktrees$/, asksNothing: true },
@@ -10414,15 +10711,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await moreOf(page).tap();
           await menu.getByRole("link", { name: "Settings", exact: true }).tap();
         }
-        // The one tap on Settings shows every section, not only the page it opens on.
-        await menu.getByRole("link", { name: "Claude accounts" }).waitFor();
-        await menu.getByRole("link", { name: "Notifications", exact: true }).tap();
+        await page.waitForURL("**/settings/general");
+        await menu.waitFor({ state: "detached" });
+        await toSettings(page, "/settings/notifications");
         await page.getByRole("heading", { name: "This device" }).waitFor();
-        expect(new URL(page.url()).pathname).toBe("/settings/notifications");
-        await menu.waitFor({ state: "hidden" });
-        // And from a section, its title opens the menu again.
-        await page.locator("[data-frame-header] h1").getByRole("button").tap();
-        await menu.getByRole("link", { name: "Automations" }).waitFor();
       } finally {
         await context.close();
       }
