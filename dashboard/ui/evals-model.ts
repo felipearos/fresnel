@@ -337,6 +337,13 @@ export function inboxCost(trials: number | null, history: EvalsView["history"] |
   return parts.length === 0 ? `${count}; no run yet to estimate usage from` : `${count}: ${parts.join(", ")}, from this project's median trial`;
 }
 
+/** `inboxCost` for a phone's inbox row: the trials and the time. The tokens are left to the sheet, which has the room. */
+export function inboxShortCost(trials: number | null, history: EvalsView["history"] | null): string {
+  if (trials === null) return "trials picked at start";
+  const count = `up to ${trials} trial${trials === 1 ? "" : "s"}`;
+  return history?.trialSeconds == null ? count : `${count}, about ${durationLabel(trials * history.trialSeconds)}`;
+}
+
 /** `a` is the merged PR; every other arm by its own name. */
 export const armLabel = (arm: string, run: Pick<EvalCaseView, "reference">): string =>
   arm !== "a" ? arm : run.reference === "loop" ? "reference (loop)" : run.reference === "mixed" ? "reference" : "reference (person)";
@@ -765,6 +772,29 @@ export function missingLine(missing: EvalSuggestionsView["missing"]): string | n
 /** `acme/app#2731`: the suggestion's PR. */
 export const suggestionLabel = (suggestion: Pick<EvalSuggestionView, "repo" | "pr">): string => `${suggestion.repo}#${suggestion.pr}`;
 
+const SIGNAL_WORDS: Record<string, string> = {
+  blocked: "blocked",
+  parked: "parked",
+  reverted: "reverted",
+  reviewRounds: "many review rounds",
+  doctor: "needed a doctor",
+  slow: "slow",
+  finishedByPerson: "finished by a person",
+};
+
+/** A ranker's signal in plain words. One this page does not know yet keeps its own name rather than vanishing. */
+export const signalWord = (signal: string): string => (Object.hasOwn(SIGNAL_WORDS, signal) ? SIGNAL_WORDS[signal] ?? signal : signal);
+
+/** How many signals a phone's suggestion row names before it only counts them. */
+const SIGNALS_NAMED = 2;
+
+/** Why a suggestion ranks, for a phone's row: `reverted, many review rounds +5`; null when it gives no reason. */
+export function signalsLine(reasons: EvalSuggestionView["reasons"]): string | null {
+  if (reasons.length === 0) return null;
+  const named = reasons.slice(0, SIGNALS_NAMED).map((reason) => signalWord(reason.signal)).join(", ");
+  return reasons.length > SIGNALS_NAMED ? `${named} +${reasons.length - SIGNALS_NAMED}` : named;
+}
+
 /** The bounds of a noise-floor run's identical arms: a spread needs two, and a run holds at most `MAX_ARMS`. */
 export const MIN_NOISE_FLOOR_ARMS = 2;
 
@@ -987,6 +1017,55 @@ export const proposalStatus = (status: EvalProposalStatus, kind?: EvalProposalKi
 export const proposalOpensPr = (row: Pick<EvalProposalRowView, "status" | "kind">): boolean =>
   row.status === "passed" && !isTestSetProposal(row.kind);
 
+/**
+ * The screen where a proposal's next step waits on the operator, if one does: a
+ * proposed one's subset run in the Inbox, a suggested set change on the Test
+ * set. A fresh prompt has none: its re-judge is a command on the machine.
+ */
+export function proposalNextTab(row: Pick<EvalProposalRowView, "status" | "kind">): EvalsTab | null {
+  if (row.status === "proposed") return isPromptProposal(row.kind) ? null : "inbox";
+  return row.status === "suggested" && isTestSetProposal(row.kind) ? "set" : null;
+}
+
+export interface ProposalGroups<Row> { ready: Row[]; waiting: Row[]; testing: Row[]; settled: Row[] }
+
+const isSettled = (status: EvalProposalStatus): boolean => status === "passed" || status === "failed" || status === "confirmed";
+
+/** The proposals by what they ask of the operator: open a PR, act on another screen, or nothing. Each row is in one group, in the read's order. */
+export function proposalGroups<Row extends Pick<EvalProposalRowView, "status" | "kind">>(rows: readonly Row[]): ProposalGroups<Row> {
+  const groups: ProposalGroups<Row> = { ready: [], waiting: [], testing: [], settled: [] };
+  for (const row of rows) {
+    // Ready is asked before settled: a passed proposal still owed its PR is not done.
+    const group = proposalOpensPr(row) ? "ready" : proposalNextTab(row) !== null ? "waiting" : isSettled(row.status) ? "settled" : "testing";
+    groups[group].push(row);
+  }
+  return groups;
+}
+
+/** The settled group's count by outcome: `2 passed, 3 failed, 1 confirmed`, zeros left out. */
+export const settledSummary = (rows: readonly Pick<EvalProposalRowView, "status">[]): string =>
+  (["passed", "failed", "confirmed"] as const)
+    .map((status) => ({ status, count: rows.filter((row) => row.status === status).length }))
+    .filter(({ count }) => count > 0)
+    .map(({ status, count }) => `${count} ${status}`)
+    .join(", ");
+
+export type ProposalMark = { label: string; tone: "info" | "good" | "bad" | "warn" | "done" };
+
+const PROPOSAL_MARK: Record<EvalProposalStatus, ProposalMark> = {
+  proposed: { label: "In Inbox", tone: "info" },
+  "subset-run": { label: "Subset run", tone: "info" },
+  "full-run": { label: "Full run", tone: "info" },
+  passed: { label: "Passed", tone: "good" },
+  failed: { label: "Failed", tone: "bad" },
+  suggested: { label: "To confirm", tone: "warn" },
+  confirmed: { label: "Confirmed", tone: "done" },
+};
+
+/** `proposalStatus` in one or two words, for a phone's row. */
+export const proposalMark = (row: Pick<EvalProposalRowView, "status" | "kind">): ProposalMark =>
+  row.status === "proposed" && isPromptProposal(row.kind) ? { label: "Re-judge", tone: "info" } : PROPOSAL_MARK[row.status];
+
 const PROPOSAL_KIND_LABEL: Record<EvalProposalKind, string> = {
   "prompt-overlay": "Prompt overlay",
   lineup: "Lineup",
@@ -1000,6 +1079,10 @@ const PROPOSAL_KIND_LABEL: Record<EvalProposalKind, string> = {
 /** What the proposal aims at and what it changes, as the row's headline. */
 export const proposalLabel = (row: Pick<EvalProposalRowView, "goal" | "kind">): string =>
   `${row.goal === "quality" ? "Quality" : "Cost"} · ${PROPOSAL_KIND_LABEL[row.kind]}`;
+
+/** The label with its target when the project sends one: `Quality · New case: add acme/app#820`. */
+export const proposalTitle = (row: Pick<EvalProposalRowView, "goal" | "kind" | "target">): string =>
+  row.target ? `${proposalLabel(row)}: ${row.target}` : proposalLabel(row);
 
 /**
  * What a test-set suggestion asks of the operator, in one line (#878): the
@@ -1053,6 +1136,19 @@ export function proposalVerdictSummary(verdict: EvalProposalRowView["verdict"]):
     ? `pass · ${verdict.conditions.length} condition${verdict.conditions.length === 1 ? "" : "s"}`
     : `fail · ${failed} of ${verdict.conditions.length} condition${verdict.conditions.length === 1 ? "" : "s"} failed`;
   return { headline, conditions: verdict.conditions.map((condition) => ({ pass: condition.pass, label: guardrailConditionLabel(condition) })) };
+}
+
+/** How much of its verdict a proposal met: `5 of 5 conditions`; null when there is nothing to count. */
+export function conditionsMet(verdict: EvalProposalRowView["verdict"]): string | null {
+  if (verdict === null || verdict.conditions.length === 0) return null;
+  const total = verdict.conditions.length;
+  return `${verdict.conditions.filter((condition) => condition.pass).length} of ${total} condition${total === 1 ? "" : "s"}`;
+}
+
+/** The summary's conditions with the failed ones first: on a phone, what lost it must not be below the fold. */
+export function verdictConditions(verdict: EvalProposalRowView["verdict"]): { pass: boolean; label: string }[] {
+  const conditions = proposalVerdictSummary(verdict)?.conditions ?? [];
+  return [...conditions.filter((condition) => !condition.pass), ...conditions.filter((condition) => condition.pass)];
 }
 
 
