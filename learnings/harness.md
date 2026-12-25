@@ -12,6 +12,7 @@ how learnings are split.
 - **Fix:** https://github.com/felipearos/fresnel/issues/1155
 - **Change:** split `dashboard/demo/phone-width.e2e.test.ts` by screen (#1155), and give each new file its measured CI seconds in `SECONDS`, so the parts spread over the four shards. One file cannot be spread, so a new figure alone does not shorten it.
 - **Verify:** in a full run on GitHub Actions no shard takes more than about 10 minutes, and every test name of the old file still runs.
+- **Seen again:** 2026-12-25
 
 ### Phone pull requests knock each other out of the merge queue over one test file (2026-12-25)
 <!-- learning: phone-suite-one-file-conflicts -->
