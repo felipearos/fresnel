@@ -138,6 +138,20 @@ export function SkeletonStats({ labels, className }: { labels: readonly string[]
   );
 }
 
+/** A phone's `SummaryStrip` whose counters are known before their counts: one row, cut at the screen's edge. */
+export function SkeletonStrip({ labels, className }: { labels: readonly string[]; className?: string }) {
+  return (
+    <Loading className={cn("flex h-11 gap-2 overflow-hidden", className)}>
+      {labels.map((label) => (
+        <div key={label} className="flex h-full shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm whitespace-nowrap">
+          <Skeleton className="h-4 w-4" />
+          <span className="text-muted-foreground">{label}</span>
+        </div>
+      ))}
+    </Loading>
+  );
+}
+
 /** A form still to come: a label and a field per row. */
 export function SkeletonFields({ count = 3, className }: { count?: number; className?: string }) {
   return (

@@ -1,7 +1,7 @@
 /**
  * The frame every page sits in on a phone (#990): the header's help button,
  * the line that says the data is old, and a notice cut to one line. A page
- * speaks to it through `PageProse` and `useOldData`, wherever it is in the
+ * speaks to it through `PageProse`, `PageHelp` and `useOldData`, wherever it is in the
  * tree, and need not know which frame is around it: the shell, or the intake
  * with its own header and its own language.
  *
@@ -27,7 +27,7 @@ import {
 } from "./page-frame-model";
 
 interface Frame {
-  help: Notes<string>;
+  help: Notes<ReactNode>;
   old: Notes<OldData>;
 }
 
@@ -36,7 +36,7 @@ const FrameContext = createContext<Frame | null>(null);
 
 /** Holds what the page inside says to the frame. One per header. */
 export function PageFrame({ children }: { children: ReactNode }) {
-  const [frame] = useState<Frame>(() => ({ help: createNotes<string>(), old: createNotes(sameOldData) }));
+  const [frame] = useState<Frame>(() => ({ help: createNotes<ReactNode>(), old: createNotes(sameOldData) }));
   return <FrameContext.Provider value={frame}>{children}</FrameContext.Provider>;
 }
 
@@ -74,15 +74,28 @@ export function PageProse({ text, className, children }: { text: string; classNa
 }
 
 /**
- * The `?` in a header: the page's intros, then `after`, what the frame itself
+ * Help that is no intro, such as the key to a page's marks: it draws nothing
+ * where it stands, and is behind the header's help button for as long as it
+ * is mounted. `children` must be the same node on every render, a constant of
+ * its module: notes are compared with `Object.is` and said again after every
+ * render, so one made in the render would redraw the button each time. The
+ * button puts it in a `<p>`, so it may hold only what a paragraph can.
+ */
+export function PageHelp({ children }: { children: ReactNode }) {
+  useSay(useContext(FrameContext)?.help, children);
+  return null;
+}
+
+/**
+ * The `?` in a header: the page's intros and other help, then `after`, what the frame itself
  * has to say. Nothing to say, no button. A popover and not a `HelpTip`, since
  * it holds paragraphs, which may have to scroll.
  */
 export function PageHelpButton({ label = "About this page", after = null }: { label?: string; after?: string | null }) {
   const said = useHeard(useContext(FrameContext)?.help);
   // Two parts of a page may say the same, such as two repositories that each wait on a setup PR: once is enough.
-  const texts = [...new Set(after === null ? said : [...said, after])];
-  if (texts.length === 0) return null;
+  const notes = [...new Set(after === null ? said : [...said, after])];
+  if (notes.length === 0) return null;
   return (
     <Popover>
       <PopoverTrigger
@@ -98,8 +111,9 @@ export function PageHelpButton({ label = "About this page", after = null }: { la
         aria-label={label}
         className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-2rem)] space-y-2 overflow-y-auto leading-relaxed md:hidden"
       >
-        {texts.map((text) => (
-          <p key={text}>{text}</p>
+        {/* By place: a note that is a node has no text to be its key, and no paragraph holds state. */}
+        {notes.map((note, index) => (
+          <p key={index}>{note}</p>
         ))}
       </PopoverContent>
     </Popover>

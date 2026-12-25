@@ -3240,6 +3240,250 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(faults.map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
       });
     });
+
+    describe("the top of the Backlog (#1001)", () => {
+      const PROSE = "The frontier as the loops read it";
+      /** Every counter of the strip, in its order. */
+      const COUNTERS = ["for you", "stuck", "need a migration", "ready", "in flight", "blocked", "occupied"];
+      /** The section each counter leads to, by the end of its id, and whether that section is only in the By state view. */
+      const PLACES: Readonly<Record<string, { id: string; bucket: boolean }>> = {
+        "for you": { id: "for-you", bucket: false },
+        stuck: { id: "other", bucket: false },
+        "need a migration": { id: "migration", bucket: false },
+        ready: { id: "ready", bucket: true },
+        "in flight": { id: "in-flight", bucket: true },
+        blocked: { id: "blocked", bucket: true },
+        occupied: { id: "occupied", bucket: true },
+      };
+
+      const pageBody = (page: Page): Locator => page.locator("[data-page-body]");
+      const strip = (page: Page): Locator => page.locator('[data-slot="summary-strip"]');
+      const notesLine = (page: Page): Locator => page.locator("[data-notes-line]");
+      const placeOf = (page: Page, label: string): Locator => pageBody(page).locator(`[id$="-${PLACES[label]!.id}"]`);
+      const pageFaults = async (page: Page): Promise<string[]> =>
+        (await page.evaluate(auditPage)).map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`);
+
+      /** The strip's counters as they stand: each one's number by its label. */
+      const countersOf = async (page: Page): Promise<{ count: number; label: string }[]> =>
+        (await strip(page).locator("li").allInnerTexts()).map((text) => {
+          const [, count, label] = /^(\d+) (.+)$/.exec(text.trim())!;
+          return { count: Number(count), label: label! };
+        });
+
+      /** Taps the counter named `label` with the page scrolled to its top; the tap brings the counter into the strip's view first. */
+      async function tapCounter(page: Page, label: string): Promise<void> {
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+        await strip(page).getByRole("button", { name: new RegExp(`^\\d+ ${label}$`) }).tap();
+      }
+
+      /** Waits until the section `label` leads to is open, with its heading and its first ticket in sight. */
+      async function arrived(page: Page, label: string): Promise<void> {
+        const look = () =>
+          placeOf(page, label).evaluateAll(([place]) => {
+            if (place === undefined) return "not drawn";
+            const top = document.querySelector("[data-frame-header]")!.getBoundingClientRect().bottom;
+            // Asked of the screen too, which knows what the header or a bar at the bottom lies over.
+            const inSight = (element: Element | null): boolean => {
+              if (element === null) return false;
+              const box = element.getBoundingClientRect();
+              const hit = document.elementFromPoint(box.left + Math.min(box.width / 2, 20), box.top + box.height / 2);
+              return box.height > 0 && box.top >= top && box.bottom <= window.innerHeight && hit !== null && element.contains(hit);
+            };
+            return {
+              // The two panels of stuck tickets do not fold.
+              open: place.getAttribute("data-state") !== "closed",
+              heading: inSight(place.firstElementChild),
+              ticket: inSight(place.querySelector("[data-row-title]")),
+            };
+          });
+        await expect.poll(look, { timeout: RENDER_TIMEOUT_MS, message: `after a tap on "${label}"` }).toEqual({ open: true, heading: true, ticket: true });
+      }
+
+      /** Has the demo's own answer to the backlog's read replaced by an unread one, or never given. */
+      async function withFrontier(page: Page, answer: "unread" | "held"): Promise<void> {
+        await page.addInitScript((how) => {
+          // The demo puts its `fetch` in place before the page's first read, so this waits for that one and wraps it.
+          let current = window.fetch;
+          Object.defineProperty(window, "fetch", {
+            configurable: true,
+            get: () => current,
+            set: (demo: typeof window.fetch) => {
+              current = (async (input: RequestInfo | URL, init?: RequestInit) => {
+                const { pathname } = new URL(input instanceof Request ? input.url : input, window.location.href);
+                if (!/^\/api\/.*\bfrontier$/.test(pathname)) return demo(input, init);
+                if (how === "held") return new Promise<Response>(() => {});
+                const read = (await (await demo(input, init)).json()) as FrontierRead;
+                return Response.json({ ...read, view: null, problem: "gh: the host is away" });
+              }) as typeof window.fetch;
+            },
+          });
+        }, answer);
+      }
+
+      it.each(SCREENS)("says its warnings in one line at $width px, and a tap shows each one whole", async (screen) => {
+        await onPhone("/backlog", screen, async (page) => {
+          const line = notesLine(page);
+          const folded = async (): Promise<number> => {
+            expect((await boxOf(line)).height).toBeLessThanOrEqual(32);
+            const said = /^No new claims: (\d+) of \1 open · \+(\d+)$/.exec((await line.textContent())!);
+            expect(said, (await line.textContent())!).not.toBeNull();
+            return Number(said![2]);
+          };
+          const more = await folded();
+          expect(more).toBeGreaterThan(0);
+
+          await line.tap();
+          await expect.poll(() => line.getAttribute("aria-expanded"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+          const shown = await line.evaluate((button) => {
+            const edge = button.getBoundingClientRect();
+            return [...button.querySelectorAll("span > span")].map((note) => {
+              const box = note.getBoundingClientRect();
+              const inside = box.left >= edge.left && box.right <= edge.right && box.top >= edge.top && box.bottom <= edge.bottom;
+              return { text: note.textContent!, whole: inside && note.scrollWidth <= note.clientWidth && note.scrollHeight <= note.clientHeight };
+            });
+          });
+          expect(shown).toHaveLength(more + 1);
+          expect(shown.filter(({ whole }) => !whole)).toEqual([]);
+          // In the words a wide screen draws, which are in the document, hidden.
+          const wide = await page.locator("[data-cap-note], [data-repo-note]").allTextContents();
+          expect(wide.length).toBeGreaterThan(0);
+          expect(shown.map(({ text }) => text)).toEqual(expect.arrayContaining(wide));
+          await settled(page, screen.width);
+          expect(await pageFaults(page)).toEqual([]);
+
+          await line.tap();
+          await expect.poll(() => line.getAttribute("aria-expanded"), { timeout: RENDER_TIMEOUT_MS }).toBe("false");
+          expect(await folded()).toBe(more);
+        });
+      });
+
+      it.each(SCREENS)("leads from every counter of its strip to the open section and its first ticket, at $width px", async (screen) => {
+        await onPhone("/backlog", screen, async (page) => {
+          expect((await boxOf(strip(page))).height).toBe(44);
+          const tops = await strip(page).locator("li").evaluateAll((items) => items.map((item) => item.getBoundingClientRect().top));
+          expect(new Set(tops).size).toBe(1);
+          const counters = await countersOf(page);
+          const labels = counters.map(({ label }) => label);
+          expect(labels).toEqual(COUNTERS.filter((label) => labels.includes(label)));
+          expect(counters.filter(({ count }) => count === 0)).toEqual([]);
+          // The showcase holds every state, so a counter that is gone would leave its jump untested.
+          expect(labels).toEqual(COUNTERS);
+
+          const view = (name: string): Locator => pageBody(page).getByRole("button", { name, exact: true });
+          for (const label of labels) {
+            if (PLACES[label]!.bucket) {
+              // Where the page starts: the section is not drawn until the tap switches the view.
+              await view("By spec").tap();
+              await placeOf(page, label).waitFor({ state: "detached" });
+            }
+            await tapCounter(page, label);
+            await arrived(page, label);
+          }
+
+          // And from By state, where the two that start closed are drawn already.
+          for (const label of ["blocked", "occupied"]) {
+            await view("By spec").tap();
+            await placeOf(page, label).waitFor({ state: "detached" });
+            await view("By state").tap();
+            await placeOf(page, label).waitFor();
+            expect(await placeOf(page, label).getAttribute("data-state"), label).toBe("closed");
+            await tapCounter(page, label);
+            await arrived(page, label);
+          }
+
+          // One the operator had shut opens again.
+          const forYou = placeOf(page, "for you");
+          await forYou.locator('[data-slot="collapsible-trigger"]').tap();
+          await expect.poll(() => forYou.getAttribute("data-state"), { timeout: RENDER_TIMEOUT_MS }).toBe("closed");
+          await tapCounter(page, "for you");
+          await arrived(page, "for you");
+        });
+      });
+
+      it("keeps its prose and the key to the marks behind the help button, and the time of the read at its end", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          const drawn = await page.locator("body").innerText();
+          expect(drawn).not.toContain(PROSE);
+          expect(drawn.match(/\bread \d+[smh] ago/gi)).toHaveLength(1);
+          expect((await pageBody(page).innerText()).trim()).toMatch(/\nRead \d+[smh] ago$/);
+
+          await page.locator("[data-frame-header]").getByRole("button", { name: "About this page" }).tap();
+          const help = page.locator("[data-page-help]");
+          await help.getByText(PROSE).waitFor();
+          // A mark that is a character is in the same element as its word.
+          for (const mark of ["ready", "blocked", "merged", "for you"]) {
+            expect(await help.getByText(new RegExp(`^\\W*${mark}$`)).isVisible(), mark).toBe(true);
+          }
+        });
+      });
+
+      it("says that the backlog could not be read, and nothing about its tickets", async () => {
+        const context = await phone();
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await withFrontier(page, "unread");
+          await page.goto(`${demo!.origin}${ofProject("/backlog")}`);
+          const alert = pageBody(page).getByRole("alert").filter({ hasText: "The frontier could not be read" });
+          await alert.waitFor();
+          expect(await alert.innerText()).toContain("gh: the host is away");
+          expect(await strip(page).count()).toBe(0);
+          expect(await notesLine(page).count()).toBe(0);
+          expect(await pageBody(page).innerText()).not.toMatch(/\bread \d+[smh] ago/i);
+        } finally {
+          await context.close();
+        }
+      });
+
+      it.each(SCREENS)("holds the place of its strip and rows while the backlog is read, at $width px", async (screen) => {
+        const context = await phone();
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await page.setViewportSize(screen);
+          await withFrontier(page, "held");
+          await page.goto(`${demo!.origin}${ofProject("/backlog")}`);
+          const loading = pageBody(page).getByRole("status").filter({ hasText: "need a migration", visible: true });
+          await loading.waitFor();
+          await settled(page, screen.width);
+          expect((await boxOf(loading)).height).toBe(44);
+          const words = await loading.innerText();
+          expect(COUNTERS.filter((label) => !words.includes(label))).toEqual([]);
+          expect(await pageBody(page).locator('[data-page-bleed] [data-slot="skeleton"]').filter({ visible: true }).count()).toBeGreaterThan(0);
+          expect(await page.locator("body").innerText()).not.toContain(PROSE);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(screen.width);
+          expect(await pageFaults(page)).toEqual([]);
+          expect(await loading.isVisible(), "the read was answered before the page was measured").toBe(true);
+        } finally {
+          await context.close();
+        }
+      });
+
+      it("keeps its prose, its row of seven counters and the time beside its title on a desktop", async () => {
+        const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await page.goto(`${demo!.origin}${ofProject("/backlog")}`);
+          expect(await rendered(page)).toBe(true);
+          const body = pageBody(page);
+          await body.getByText(PROSE).waitFor();
+          expect(await body.getByText(/^read \d+[smh] ago$/).isVisible()).toBe(true);
+          // Each is in the document, so that it is hidden says something.
+          for (const phones of [strip(page), notesLine(page), body.getByText(/^Read \d+[smh] ago$/)]) {
+            expect(await phones.count()).toBe(1);
+            expect(await phones.isVisible()).toBe(false);
+          }
+          const tops: number[] = [];
+          for (const label of COUNTERS) {
+            tops.push((await boxOf(body.getByRole("button", { name: new RegExp(`^\\d+ ?${label}$`) }))).y);
+          }
+          expect(new Set(tops).size).toBe(1);
+        } finally {
+          await context.close();
+        }
+      });
+    });
   });
 
   describe("the Intake page's tabs (#1075)", () => {

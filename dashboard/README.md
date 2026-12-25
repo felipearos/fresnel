@@ -2127,6 +2127,12 @@ them, and refuses the writes.
   back to the migration group or to "waits for you". So does a live park only a
   person can end (`hold-lifted`, `label-removed`): the probe watches it, but
   somebody has to take the label off.
+  On a phone the top of the panel is two lines (#1001): the warnings as one
+  (`backlogNotes` in `ui/backlog-model.ts`: "No new claims: 6 of 6 open · +2",
+  heaviest first, and a tap shows each whole) and the counts as a
+  `SummaryStrip`, what waits for the operator first. A count opens the section
+  it goes to. The key to the marks is behind the header's `?`, and "Read 1m
+  ago" is the last line of the page.
 - **Who acts next** (#942). One pure function, `whoActs` in
   `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,
   and `ui/actor-line.tsx` draws it.
@@ -4261,7 +4267,9 @@ measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab, and its Overview's counters,
 sheets and failed reads (#1024); the loop page's Pause, Stop,
-their menus and Models; its Details, each row opened; the Notifications
+their menus and Models; its Details, each row opened; the top of the Backlog
+(#1001: every counter's jump, the notes, the unread and loading page, and the
+1280 px page without them); the Notifications
 page's confirmation before marking every alert read, opened at both widths,
 an alert's sheet, its actions and the way back to the list (#1020), and its
 sections, search and filters, with the page loading, failing and empty (#1021); and
@@ -4347,6 +4355,7 @@ nothing at 768 px or wider. A page tells the frame what it needs to:
 | A page has | It uses | On a phone |
 | --- | --- | --- |
 | an intro | `<PageProse text="…">` | the text is behind the `?` in the header (`PageHelpButton`); a tab with an intro of its own changes it |
+| other help, such as the key to its marks | `<PageHelp>` around a node that is a constant of its module | it is behind the `?` too, and nowhere on the page |
 | a title the header already shows | `max-md:sr-only` on its heading | only a screen reader finds it |
 | a read that can fail and keep its data | `useOldData(oldDataOf(read))` | one amber line under the header, "Data from 10:42, the last read failed", until a read succeeds; `ReadNote` says it already |
 | a notice across the page | `<NoticeWords>` around its words | one 32 px line, which a tap opens; the harness notice folds more than its words, so it takes `ONE_LINE` alone |
