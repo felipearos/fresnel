@@ -477,8 +477,8 @@ export function PanelSheet({
         aria-describedby={undefined}
         onOpenAutoFocus={(event) => {
           opener.current = document.activeElement;
-          // The sheet itself, or a phone draws a ring around the first button of its bar. Asked here, not of
-          // `phone`: a sheet opened by its address takes focus before that one is known.
+          // The sheet itself, or a phone draws a ring around the first button of its bar. Asked as the
+          // focus lands, so a window resized since the last render gets the right one.
           if (!isMobileNow()) return;
           event.preventDefault();
           (event.currentTarget as HTMLElement).focus({ preventScroll: true });
