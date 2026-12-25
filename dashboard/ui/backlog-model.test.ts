@@ -963,9 +963,14 @@ describe("the rows of By spec on a phone (#1004)", () => {
       expect(flying({ actor: actor("person", "works on it", { name: "grace" }), pr: pull("failing") })).toBe("grace works on it, PR #7 failing");
     });
 
-    it("leaves the standing alone when no loop or person works on it", () => {
+    it("names a medic that works on it", () => {
+      expect(flying({ actor: actor("medic", "works on PR #7", { name: "medi", running: true }), pr: pull("failing") })).toBe("medi works on PR #7, failing");
+    });
+
+    it("leaves the standing alone when nobody has claimed it", () => {
       expect(flying({ pr: pull("testing") })).toBe("PR #7 testing");
-      expect(flying({ actor: actor("wait", "waits on PR #9"), pr: pull("failing") })).toBe("PR #7 failing");
+      expect(flying({ actor: actor("wait", "waits on PR #9", { because: "pull" }), pr: pull("failing") })).toBe("PR #7 failing");
+      expect(flying({ actor: actor("medic", "a medic may take it", { name: "A medic", because: "pull" }), pr: pull("failing") })).toBe("PR #7 failing");
     });
 
     it("never names one PR twice", () => {

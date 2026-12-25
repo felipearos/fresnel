@@ -87,8 +87,8 @@ const rowId = (issue: number): string => `backlog-row-${issue}`;
 
 /* ------------------------------------------------------------------- rows */
 
-/** What every row of the view is drawn from. */
-interface RowContext {
+/** What every row of the ticket lists is drawn from. */
+export interface RowContext {
   sources: RowSources;
   sheet: DetailSheetControl;
   /** Whether a row names its repository: not when the page shows one repository's. */
@@ -132,24 +132,27 @@ function specRow(spec: TreeSpec, under: number | null): Row {
 /** 12px a level, and no more than two of them: a long chain must not squeeze its titles. */
 const indentOf = (level: number): number => Math.min(level, 2) * 0.75;
 
-function TicketRow({ row, context: { sources, sheet, named } }: { row: Row; context: RowContext }) {
-  const { ticket, title, repo, away, level, otherwise } = row;
+export interface TicketRowProps {
+  row: Pick<Row, "ticket" | "title" | "repo" | "otherwise"> & Partial<Pick<Row, "away" | "level">>;
+  context: RowContext;
+  /** The one fact, for a list with one of its own. */
+  fact?: string | null;
+  /** In place of the ticket's mark, for a list that is about something else. */
+  mark?: ReactNode;
+}
+
+/** A ticket as every list of the phone draws it, but For you and Waiting. */
+export function TicketRow({ row, context: { sources, sheet, named }, fact, mark }: TicketRowProps) {
+  const { ticket, title, repo, away = ticket.state === "done", level = 0, otherwise } = row;
   return (
-    // What a jump goes to: the row itself is a button, and its id is not the page's to set.
-    <div id={rowId(ticket.number)} className="outline-none">
-      <RecordRow
-        className="px-4"
-        title={ticket.state === "done" ? <span className="text-muted-foreground">{title}</span> : title}
-        facts={[issueRef(ticket.number), named && ticketRepo(repo), rowFact(ticket, sources) ?? otherwise]}
-        value={
-          <span className="flex h-5 items-center">
-            <Mark mark={ticketMark(ticket, sources)} />
-          </span>
-        }
-        indent={indentOf(level)}
-        {...sheet.row(away ? closedRecord(ticket.number) : String(ticket.number))}
-      />
-    </div>
+    <RecordRow
+      className="px-4"
+      title={ticket.state === "done" ? <span className="text-muted-foreground">{title}</span> : title}
+      facts={[issueRef(ticket.number), named && ticketRepo(repo), (fact === undefined ? rowFact(ticket, sources) : fact) ?? otherwise]}
+      value={<span className="flex h-5 items-center">{mark ?? <Mark mark={ticketMark(ticket, sources)} />}</span>}
+      indent={indentOf(level)}
+      {...sheet.row(away ? closedRecord(ticket.number) : String(ticket.number))}
+    />
   );
 }
 
@@ -202,7 +205,10 @@ function TicketFold({ context, jump, title, summary, memory, level, blocks, firs
           render={(rows) => (
             <div className="divide-y">
               {rows.map((row) => (
-                <TicketRow key={row.ticket.number} row={row} context={context} />
+                // What a jump goes to: the row itself is a button, and its id is not the page's to set.
+                <div key={row.ticket.number} id={rowId(row.ticket.number)} className="outline-none">
+                  <TicketRow row={row} context={context} />
+                </div>
               ))}
             </div>
           )}

@@ -714,7 +714,8 @@ export function inFlightFact(ticket: RowTicket, sources: RowSources): string | n
   if (fact === null || open === null || ticket.state === "done" || actor?.who === "you") return fact;
 
   const standing = `${open.pr} ${open.word}`;
-  const working = actor?.who === "loop" || actor?.who === "person" ? `${actorName(actor)} ${actor.line}` : null;
+  // Whoever holds a claim, a medic too: one that only may take the PR does not work on it.
+  const working = actor?.because === "claim" ? `${actorName(actor)} ${actor.line}` : null;
   const said = fact === standing ? working : fact;
   if (said === null) return standing;
   // Only a whole number names the PR: "PR #51" says nothing of PR #5.
