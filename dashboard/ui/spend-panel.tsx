@@ -6,10 +6,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { niceCeil, SPEND_RANGES, type SpendDay, type SpendMetric, type SpendOverview, type SpendRange } from "./spend-model";
+import { cacheShare } from "./spend-phone-model";
 import type { SpendKpi } from "./usage-limits-model";
 import { ProviderMark, providerColor, Segmented } from "./usage-parts";
 import { TONE_TEXT } from "./shell-parts";
-import { compactTokens, usd } from "./usage-format";
+import { compactTokens, pct, usd } from "./usage-format";
 import { calendarDay } from "./time-format";
 import { Tip, TipCard } from "./tip";
 import { providerBrand } from "./usagebar-brand";
@@ -24,8 +25,6 @@ import { providerBrand } from "./usagebar-brand";
 const CHART_HEIGHT = 168;
 const MAX_MODELS = 12;
 const MAX_DAYS = 12;
-
-const pct = (fraction: number): string => `${(Number.isFinite(fraction) ? fraction * 100 : 0).toFixed(1)}%`;
 
 /** `Nov 4`, read as a calendar date so no time zone moves it. */
 const dayText = calendarDay;
@@ -175,7 +174,6 @@ export function SpendPanel({
 }) {
   const [metric, setMetric] = useState<SpendMetric>("cost");
   const providers = ov.providers.map((provider) => provider.provider);
-  const observed = ov.cacheRead + ov.input + ov.cacheWrite;
 
   return (
     <Card className="gap-5 py-5 shadow-none">
@@ -243,7 +241,7 @@ export function SpendPanel({
           </div>
           <div className="flex gap-1">
             <dt className="order-2">input from cache</dt>
-            <dd className="font-medium text-foreground tabular-nums">{pct(observed > 0 ? ov.cacheRead / observed : 0)}</dd>
+            <dd className="font-medium text-foreground tabular-nums">{pct(cacheShare(ov))}</dd>
           </div>
           <Tip content={`${compactTokens(ov.cacheWrite)} cache writes`}>
             <div className="flex gap-1">
