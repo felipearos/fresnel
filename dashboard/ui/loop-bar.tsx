@@ -82,7 +82,7 @@ export function LoopActionBar({ entry, status, controls, busy, off, isOut, progr
 
   return (
     <>
-      <ActionBar label={`${entry.loop} actions`} className="flex-col items-stretch gap-0">
+      <ActionBar label={`${entry.loop} actions`} className="flex-col flex-nowrap items-stretch gap-0">
         {/* Always there: a screen reader speaks what changes in it, not what arrives with it. */}
         <div role="status" data-bar-words>
           {words}
@@ -221,7 +221,7 @@ function ControlRows({
       {pause.map(row)}
       {hold.map(row)}
       {controls.canGate && (
-        <section role="group" aria-label="Ask me before" className="border-y py-2 first:border-t-0">
+        <section role="group" aria-label="Ask me before" className={cn("border-b py-2", pause.length + hold.length > 0 && "border-t")}>
           <h3 className="text-sm font-medium">Ask me before</h3>
           <p className="pb-1 text-xs text-muted-foreground">The loop pauses before the phase you pick, every iteration, and waits for you to continue or stop it.</p>
           {PHASES.map((phase) => {
