@@ -70,9 +70,16 @@ function AgentRecord({ agent, nowMs }: { agent: AgentLine; nowMs: number }) {
           <AgentDot state={agent.state} />
           <span>
             {agentWord(agent)}
-            {since !== null && (
+            {since !== null ? (
               <>
                 <span className="sr-only">, last seen</span> {since} <span className="sr-only">ago</span>
+              </>
+            ) : (
+              // Said, not left out: a row without an age would read as one that was cut.
+              <>
+                {" "}
+                <span aria-hidden>—</span>
+                <span className="sr-only">, last seen at no known time</span>
               </>
             )}
           </span>
