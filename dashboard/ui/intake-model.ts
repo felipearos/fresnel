@@ -5,6 +5,7 @@
  */
 import { chileDate, chileDateTime, chileDayMonth, chileTime, instantMs } from "./chile-time";
 import type { CommandError } from "./command-model";
+import type { FilterGroup } from "./filter-sheet-model";
 import { workflowState } from "./intake-signal-model";
 import { latestRank, latestStep, stepLabel } from "./intake-trail";
 import type { IntakeAssignee, IntakeMetricsRow, IntakeMetricsView, IntakeSessionView, IntakeTicketView, IntakeView } from "../contracts";
@@ -120,6 +121,14 @@ export const NO_FILTERS: IntakeFilters = { text: "", status: ALL, app: ALL, diff
 /** The four filters off. The text stays: it is typed in the page's search box, not in the filter sheet. */
 export const clearFilters = (filters: IntakeFilters): IntakeFilters => ({ ...NO_FILTERS, text: filters.text });
 
+/** The filters of the page beside its search, in the order they are drawn. */
+export const FILTER_FIELDS = [
+  { field: "status", label: "Estado" },
+  { field: "app", label: "App" },
+  { field: "difficulty", label: "Dificultad" },
+  { field: "assignee", label: "Asignado a" },
+] as const;
+
 type Field = "status" | "app" | "difficulty" | "assignee";
 
 const valueOf = (ticket: IntakeTicketView, field: Field): string => ticket[field] ?? NONE;
@@ -213,6 +222,48 @@ export interface TicketSort {
 
 /** The order the tickets came in, which is the board's own. */
 export const BOARD_ORDER: TicketSort = { by: "board", direction: "asc" };
+
+/** What "Ordenar por" offers for the tickets. */
+export const TICKET_SORT_CHOICES = [{ by: "board", label: "Orden del tablero" }, ...TICKET_SORTS] as const;
+
+/**
+ * The sort of a list, as the filter sheet's last groups. `unsorted` is the
+ * choice that keeps the list's own order, which has no direction to choose.
+ * The direction comes under the columns, so its arrival moves none of them.
+ */
+export function sortGroups<By extends string>(
+  choices: readonly { by: By; label: string }[],
+  unsorted: By,
+  sort: { by: By; direction: SortDirection },
+  onChange: (sort: { by: By; direction: SortDirection }) => void,
+): FilterGroup[] {
+  const by: FilterGroup = {
+    id: "sort",
+    label: "Ordenar por",
+    kind: "sort",
+    value: sort.by,
+    choices: choices.map((choice) => ({ value: choice.by, label: choice.label })),
+    onChange: (value) => {
+      const choice = choices.find((each) => each.by === value);
+      if (choice !== undefined) onChange({ ...sort, by: choice.by });
+    },
+  };
+  if (sort.by === unsorted) return [by];
+  return [
+    by,
+    {
+      id: "direction",
+      label: "Dirección",
+      kind: "sort",
+      value: sort.direction,
+      choices: [
+        { value: "asc", label: "Ascendente" },
+        { value: "desc", label: "Descendente" },
+      ],
+      onChange: (value) => onChange({ ...sort, direction: value === "desc" ? "desc" : "asc" }),
+    },
+  ];
+}
 
 /** Numeric, so INT-9 comes before INT-10; one for all, since making a collator is the slow part of a comparison. */
 const COLLATOR = new Intl.Collator("es", { numeric: true });

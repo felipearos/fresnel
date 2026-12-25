@@ -20,14 +20,17 @@ import {
   reporterLabel,
   rowDate,
   rowNumber,
+  sortGroups,
   sortTickets,
   testReports,
+  TICKET_SORT_CHOICES,
   TICKET_SORTS,
   ticketCount,
   ticketFields,
   ticketNumbers,
   ticketsOf,
   valuableRate,
+  type TicketSort,
   type TicketSortColumn,
   computedAtLabel,
   loginProblem,
@@ -242,6 +245,25 @@ describe("the sort of a phone's rows", () => {
       "Fecha y hora",
       "Cerrado",
     ]);
+  });
+
+  it("offers a direction only when a column is chosen, and a pick of one keeps the other", () => {
+    const groups = (sort: TicketSort) => {
+      const picks: TicketSort[] = [];
+      return { picks, groups: sortGroups(TICKET_SORT_CHOICES, "board", sort, (next) => picks.push(next)) };
+    };
+    const pick = (made: ReturnType<typeof groups>, id: string, value: string) => {
+      const group = made.groups.find((each) => each.id === id)!;
+      if (group.kind === "sort") group.onChange(value);
+      return made.picks;
+    };
+    expect(groups(BOARD_ORDER).groups.map(({ id, kind }) => [id, kind])).toEqual([["sort", "sort"]]);
+    expect(groups(BOARD_ORDER).groups[0]!.choices[0]).toEqual({ value: "board", label: "Orden del tablero" });
+    const byApp: TicketSort = { by: "app", direction: "desc" };
+    expect(groups(byApp).groups.map(({ id }) => id)).toEqual(["sort", "direction"]);
+    expect(pick(groups(byApp), "sort", "type")).toEqual([{ by: "type", direction: "desc" }]);
+    expect(pick(groups(byApp), "direction", "asc")).toEqual([{ by: "app", direction: "asc" }]);
+    expect(pick(groups(byApp), "sort", "no such column")).toEqual([]);
   });
 
   it("leaves the board's order alone, whatever the direction", () => {

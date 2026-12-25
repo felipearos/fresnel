@@ -744,6 +744,14 @@ filter change goes back to the first page, the minute's refresh does not.
   (in Historial, when it was closed). The first 15 show, and **Mostrar todos**
   opens the rest. A tap opens a sheet with every stage of the trail, every
   field and **Abrir ticket**. A first read that failed offers **Reintentar**.
+  **Filtros**, beside the search, opens one sheet with the four filters and
+  **Ordenar por** (#1071), and says how many filters are on; the sort and the
+  search are not counted. The sort offers the board's order and every column of
+  the desktop's table, Fecha and Hora as one; a ticket with no value goes last in
+  both directions. **Limpiar filtros** there keeps the search and the sort. A
+  change of tab, search, filter or sort goes back to the top of the list.
+  `sortTickets` and `sortGroups` in `ui/intake-model.ts` decide the order and
+  what the sheet offers.
   Métricas still draws its tables there.
 - The navbar, filters and tabs remain visible while each table scrolls; its
   column headers stay pinned. The navbar offers **Claro**, **Oscuro** and
@@ -4458,8 +4466,9 @@ through the alerts with Next and a mark, a mark that fails, and an alert raised
 under the confirmation (#1022), and its
 sections, search and filters, with the page loading, failing and empty (#1021);
 the Intake page's tab rows, swiped with touch events (#1075); and its tickets'
-rows, their sheet, an empty search and each state of the read (#1070); and the
-Learnings page's counters, its Fixed fold and each state of its read (#1062).
+rows, their sheet, an empty search and each state of the read (#1070), and the
+filter sheet with every filter and every order (#1071); and the Learnings page's
+counters, its Fixed fold and each state of its read (#1062).
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every
@@ -4711,7 +4720,8 @@ A page's filters go in that same sheet:
 
 The page holds what is chosen, and a pick applies at once. The button counts the
 groups that filter: `one` is off at its `rest` choice, `many` with none chosen,
-and a `sort` never counts. `onClear` is one call for all of them; it takes off
+and a `sort` never counts. `onClosed` runs after the sheet is gone and the page's
+scroll is put back, which is when a page may move it. `onClear` is one call for all of them; it takes off
 the page's search too, so that Clear brings back every result, and leaves the
 order, which hides none. Keep the filters in the page's state, not in its
 address: closing the sheet is a step back in the history, to the address from
