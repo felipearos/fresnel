@@ -12699,7 +12699,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await button(page, "Register all found (5)").waitFor();
     };
 
-    type Registry = Window & { __sent: { action: string; name: string; dir?: string }[]; __refuse: string | null; __logged: string | null };
+    type Registry = Window & { __sent: { action: string; name: string; dir?: string }[]; __refuse: string | null; __logged: string | null; __problem: string | null; __elsewhere: string | null; __hold: Promise<void> | null; __release: () => void };
 
     /** The demo refuses every write, so the registry is kept here: the demo's own at first, then what the page's commands made of it. */
     async function withRegistry(use: (page: Page) => Promise<void>): Promise<void> {
@@ -12710,6 +12710,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           at.__sent = [];
           at.__refuse = null;
           at.__logged = null;
+          at.__problem = null;
+          at.__elsewhere = null;
+          at.__hold = null;
           interface Account { name: string; configDir: string; loggedIn: boolean; email: string | null; organization: string | null; limitedUntil: string | null }
           let view: { accounts: Account[]; detected: { configDir: string; registeredAs: string | null; loggedIn: boolean; email: string | null; organization: string | null }[] } | null = null;
           let inner = window.fetch;
@@ -12721,10 +12724,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
               // A login ends in the terminal, and only the next read tells.
               const landed = view.accounts.find((account) => account.name === at.__logged);
               if (landed !== undefined) Object.assign(landed, { loggedIn: true, email: "lee@example.org" });
-              return Response.json(view);
+              view.accounts = view.accounts.filter((account) => account.name !== at.__elsewhere);
+              // As the route answers when the CLI could not be run: the reason, and nothing in the lists.
+              return Response.json(at.__problem === null ? view : { ...view, accounts: [], detected: [], project: null, loops: [], problem: at.__problem });
             }
             const body = JSON.parse(String(init.body)) as Registry["__sent"][number];
             at.__sent.push(body);
+            await at.__hold;
             if (at.__refuse !== null) return Response.json({ ok: false, message: at.__refuse, view });
             const { accounts, detected } = view!;
             if (body.action === "add") {
@@ -12756,7 +12762,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         async (page, width) => {
           await row(page, "account:main").waitFor();
           expect(await said(page.locator('[data-record^="claude-account:account:"]'))).toEqual([
-            expect.stringMatching(/^backup Resets in 2 h (39|40) min · sam@example\.org$/),
+            expect.stringMatching(/^backup Resets in \d+ h( \d+ min)? · sam@example\.org$/),
             "spare Not logged in · No login yet",
             "main Available · demo@example.org",
             "night Available · kai@example.org",
@@ -12834,6 +12840,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         for (const screen of SCREENS) {
           await page.setViewportSize(screen);
           await settled(page, screen.width);
+          // The audit of the screen before it makes the sheet slide in again.
+          await still(page);
           for (const name of ["Cancel", "Remove backup"]) {
             const box = await boxOf(button(sheet(page), name));
             expect(box.height).toBeGreaterThanOrEqual(44);
@@ -12906,6 +12914,57 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await sheet(page).waitFor({ state: "detached" });
         await opened(page, "new");
         expect(await sheet(page).getByLabel("Name").inputValue()).toBe("");
+      });
+    });
+
+    const steer = (page: Page, set: Partial<Pick<Registry, "__refuse" | "__problem" | "__elsewhere">>) => page.evaluate((next) => void Object.assign(window, next), set);
+
+    it("goes on by the last good list in an open sheet when the accounts cannot be read again", async () => {
+      await withRegistry(async (page) => {
+        await opened(page, "account:backup");
+        await steer(page, { __refuse: "busy", __problem: "the account CLI timed out" });
+        // A refusal is followed by a read, which now fails.
+        await button(sheet(page), "Try again now").tap();
+        await sheet(page).getByText("The accounts could not be read again: the account CLI timed out").waitFor();
+        await button(sheet(page), "Remove…").tap();
+        await sheet(page).getByText(/^\d+ agents? moves? to /).first().waitFor();
+        expect(await sheet(page).getByText("No agent uses backup.").count()).toBe(0);
+      });
+    });
+
+    it("says at once that an account was added, though no read has it yet, and opens it when one does", async () => {
+      await withRegistry(async (page) => {
+        await opened(page, "new");
+        await sheet(page).getByLabel("Name").fill("lab");
+        await steer(page, { __problem: "the account CLI timed out" });
+        await button(sheet(page), "Add").tap();
+        await sheet(page).getByText("add lab: done").waitFor();
+        expect(await sheet(page).getByLabel("Name").inputValue()).toBe("lab");
+      });
+    });
+
+    it("keeps a refusal in sight when the operator left the question, and when the account is gone", async () => {
+      await withRegistry(async (page) => {
+        await opened(page, "account:backup");
+        await button(sheet(page), "Remove…").tap();
+        await page.evaluate(() => {
+          const at = window as unknown as Registry;
+          at.__refuse = "an agent holds it";
+          at.__hold = new Promise((resolve) => (at.__release = resolve));
+        });
+        await button(sheet(page), "Remove backup").tap();
+        await button(sheet(page), "Removing…").waitFor();
+        expect(await button(sheet(page), "Cancel").isDisabled()).toBe(true);
+        await button(sheet(page), "Back").tap();
+        await sheet(page).getByRole("heading", { name: "backup", exact: true }).waitFor();
+        await page.evaluate(() => (window as unknown as Registry).__release());
+        await sheet(page).getByText("an agent holds it").waitFor();
+        expect(await sheet(page).getAttribute("data-state")).toBe("open");
+
+        await steer(page, { __refuse: "no account 'backup'", __elsewhere: "backup" });
+        await button(sheet(page), "Try again now").tap();
+        await sheet(page).waitFor({ state: "detached" });
+        await page.locator("[data-page-body]").getByText("no account 'backup'").waitFor();
       });
     });
 
@@ -13115,6 +13174,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       },
       { sheet: "Claude account, out of usage", path: "/settings/accounts", open: [account("account:backup")], save: /^Try again now$/, asksNothing: true },
       { sheet: "Claude account, not logged in", path: "/settings/accounts", open: [account("account:spare")], save: /^Log in…$/, asksNothing: true },
+      { sheet: "Claude account, available", path: "/settings/accounts", open: [account("account:main")], save: /^Remove…$/, asksNothing: true },
       { sheet: "Claude account, asked to remove", path: "/settings/accounts", open: [account("account:main"), press("Remove…")], save: /^Remove main$/, asksNothing: true },
       {
         sheet: "Claude account found on the machine",

@@ -5,7 +5,8 @@
  * spent account agents wait on; each row says whether it follows the Factory
  * (the machine login), the project, or sets its own. **Accounts**, in the
  * Factory's Settings: the accounts this machine has, registered and found,
- * adding, logging in, retrying and removing them.
+ * adding, logging in, retrying and removing them; on a phone that half is
+ * `claude-accounts-phone.tsx`.
  *
  * On a phone the Agents half is rows and a sheet (`agent-accounts-phone.tsx`).
  *

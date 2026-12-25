@@ -4880,7 +4880,9 @@ logged in" and "5 found", then the accounts, out of usage first, then not logged
 available. An account's sheet has every field and the action its state asks for ("Try
 again now", or "Log in…" with "Copy command"), and Remove, which asks in the same
 sheet with one group of agents for each outcome (`removalGroups`). What a command
-answered stays in the sheet, or stands over the list when the sheet is closed. The logins found on the machine
+answered stays in the sheet, or stands over the list when the sheet is closed; "Register
+all found" answers under the list. While the accounts cannot be read, an open sheet goes
+on by the last good list and says so. The logins found on the machine
 are in a closed fold, each with a sheet to rename and register it. That sheet, and the one of
 "New account", becomes the account's own once a read has it, so the login is the next
 tap. The order, the counts and the words are in `ui/claude-accounts-model.ts`; from

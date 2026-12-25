@@ -392,11 +392,14 @@ export function accountsByNeed(accounts: readonly ClaudeAccountView[], now: numb
   return order.flatMap((state) => accounts.filter((account) => accountState(account, now) === state));
 }
 
-/** An account's state as a short mark. Minutes read "min" here: with no words around it, a bare "m" could be months or metres. */
+/** `timeLeft` with its minutes written "min": in a row's mark a bare "m" could be months or metres. */
+export const timeLeftWritten = (iso: string, now: number): string => timeLeft(iso, now).replace(/ m$/, " min");
+
+/** An account's state as a short mark. */
 export function accountMark(account: ClaudeAccountView, now: number): { tone: "good" | "warn"; label: string } {
   switch (accountState(account, now)) {
     case "limited":
-      return { tone: "warn", label: `Resets in ${timeLeft(account.limitedUntil!, now).replace(/ m$/, " min")}` };
+      return { tone: "warn", label: `Resets in ${timeLeftWritten(account.limitedUntil!, now)}` };
     case "logged-out":
       return { tone: "warn", label: "Not logged in" };
     case "available":

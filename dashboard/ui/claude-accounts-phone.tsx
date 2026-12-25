@@ -24,6 +24,7 @@ import {
   normalizeName,
   removalGroups,
   removalLine,
+  timeLeftWritten,
   unregistered,
   waitingOn,
 } from "./claude-accounts-model";
@@ -49,6 +50,7 @@ const foundKey = (dir: string): string => `found:${dir}`;
 
 const BUTTON = "min-h-11 w-full";
 
+const BLURB = "Registered here, usable by every project's agents.";
 const HELP = "The accounts live on this machine. A change applies at each agent's next iteration: nothing is committed and no agent restarts.";
 
 /** What the sheet can be open on. */
@@ -84,8 +86,8 @@ export function AccountsOnPhone({
   const sheet = useDetailSheet(SHEET);
   const fold = useFold();
   const command = useAccountsCommand(project, refresh);
-  /** Which record the command in flight is about. */
-  const [acting, setActing] = useState<string | null>(null);
+  /** What the command in flight does, and to which record. */
+  const [acting, setActing] = useState<{ record: string; action: ClaudeAccountsRequest["action"] } | null>(null);
   /** What a command answered, in the sheet it was sent from. */
   const [inSheet, setInSheet] = useState<{ record: string; said: Said } | null>(null);
   /** The same with no sheet to say it in: it was closed, or its account is gone. */
@@ -100,8 +102,11 @@ export function AccountsOnPhone({
   const [custom, setCustom] = useState(false);
   const [typedDir, setTypedDir] = useState("");
 
-  // A read that says why it has no list has no accounts to judge by either.
-  const list = view === null || view.problem !== null ? null : view;
+  // A read that says why it has no list has empty ones. An open sheet goes on by the last good
+  // list: from an empty one, the question before a removal would say that no agent uses the account.
+  const [good, setGood] = useState<ClaudeAccountsView | null>(null);
+  if (view !== null && view.problem === null && view !== good) setGood(view);
+  const list = view !== null && view.problem === null ? view : good;
   const found = list === null ? [] : unregistered(list.detected);
   const taken = new Set(list?.accounts.map((account) => account.name));
   const { open, close } = sheet;
@@ -109,6 +114,10 @@ export function AccountsOnPhone({
 
   /** The record on show now, for an answer that comes later. */
   const showing = useRef(shown);
+  const asking = useRef(false);
+  useEffect(() => {
+    asking.current = sheet.view === REMOVE;
+  }, [sheet.view]);
   useEffect(() => {
     showing.current = shown;
     if (shown === null) setInSheet(null);
@@ -133,6 +142,11 @@ export function AccountsOnPhone({
   useEffect(() => {
     if (landed === null) return;
     setLanding(null);
+    if (landed.from === NEW) {
+      setName("");
+      setTypedDir("");
+      setCustom(false);
+    }
     const said = { ok: true, text: `Added ${landed.name}` };
     if (showing.current !== landed.from) return setOnPage(said);
     const record = accountKey(landed.name);
@@ -142,9 +156,13 @@ export function AccountsOnPhone({
 
   // An account removed elsewhere has nothing left to say or to do. One that is being registered leaves the found ones first.
   const gone = shown !== null && landing?.from !== shown && find(shown) === null;
+  const left = gone && inSheet !== null && inSheet.record === shown ? inSheet.said : null;
   useEffect(() => {
-    if (gone) close();
-  }, [gone, close]);
+    if (!gone) return;
+    // Refused because it is gone: the answer outlives the sheet it was in.
+    if (left !== null) setOnPage(left);
+    close();
+  }, [gone, left, close]);
 
   // Say so when a login lands: the next read flips the row, and nothing else would.
   const wasIn = useRef(new Map<string, boolean>());
@@ -164,7 +182,7 @@ export function AccountsOnPhone({
   }, [list, awaiting]);
 
   const send = async (record: string, request: ClaudeAccountsRequest): Promise<Said> => {
-    setActing(record);
+    setActing({ record, action: request.action });
     setInSheet(null);
     try {
       return await command.run(request);
@@ -172,7 +190,8 @@ export function AccountsOnPhone({
       setActing(null);
     }
   };
-  const off = command.disabled || command.pending;
+  // With no list ever read, nothing says what a command would do.
+  const off = command.disabled || command.pending || list === null;
   const waits = (account: string): void => setAwaiting((now) => (now.includes(account) ? now : [...now, account]));
 
   const clearLimit = (account: ClaudeAccountView): void => {
@@ -197,7 +216,8 @@ export function AccountsOnPhone({
         return;
       }
       // Refused: the answer stands beside the button it is about.
-      if (here) sheet.back();
+      // Only from the question: the operator may have gone back while it ran, and one more step closes the sheet.
+      if (here && asking.current) sheet.back();
       say(record, said);
     });
   };
@@ -210,16 +230,15 @@ export function AccountsOnPhone({
         return;
       }
       setLanding({ from, name: account, added: true });
-      if (from !== NEW) return;
-      setName("");
-      setTypedDir("");
-      setCustom(false);
+      // At once: the read that has the account may be a poll away.
+      say(from, said);
     });
   };
 
   /** What a sheet's command answered, over its buttons, and why they are off. */
   const answer = (record: string): ReactNode => (
     <>
+      {failed !== null && <p className={cn("line-clamp-3 w-full text-xs [overflow-wrap:anywhere]", TONE_TEXT.warn)}>The accounts could not be read again: {failed}</p>}
       {command.why !== null && <p className={cn("w-full text-xs", TONE_TEXT.warn)}>{command.why}</p>}
       {inSheet !== null && inSheet.record === record && inSheet.said !== null && (
         // A long refusal scrolls in its own box: the buttons under it stay in reach.
@@ -233,7 +252,7 @@ export function AccountsOnPhone({
   const accountSheet = (account: ClaudeAccountView): SheetRecord => {
     const record = accountKey(account.name);
     const state = accountState(account, now);
-    const busy = acting === record;
+    const busy = acting?.record === record ? acting.action : null;
     const line = loginCommand(account.configDir);
     const waiting = list === null ? [] : waitingOn(list, account.name);
     const fields: { label: string; value: ReactNode }[] = [
@@ -248,7 +267,7 @@ export function AccountsOnPhone({
     ];
     if (state === "limited") {
       fields.push(
-        { label: "Resets", value: `${tf.stamp(account.limitedUntil!)}, ${accountMark(account, now).label.replace("Resets ", "")}` },
+        { label: "Resets", value: `${tf.stamp(account.limitedUntil!)}, in ${timeLeftWritten(account.limitedUntil!, now)}` },
         { label: "Waiting for it", value: waiting.length === 0 ? "No agent" : <span className="font-mono">{waiting.join(", ")}</span> },
       );
     }
@@ -277,7 +296,7 @@ export function AccountsOnPhone({
             <>
               <Button className={BUTTON} disabled={off} onClick={() => clearLimit(account)}>
                 <RotateCcw />
-                {busy ? "Trying…" : "Try again now"}
+                {busy === "clear-limit" ? "Trying…" : "Try again now"}
               </Button>
               <p className="w-full text-xs text-muted-foreground">Use this if the limit was lifted early (new plan, extra usage).</p>
             </>
@@ -286,7 +305,7 @@ export function AccountsOnPhone({
             <>
               <Button className={BUTTON} disabled={off} onClick={() => login(account)}>
                 <SquareTerminal />
-                {busy ? "Opening…" : "Log in…"}
+                {busy === "login" ? "Opening…" : "Log in…"}
               </Button>
               <p className="w-full text-xs text-muted-foreground">Opens a terminal on the machine.</p>
               <CopyFoot text={line} label="Copy command" variant="outline" onCopied={() => waits(account.name)} />
@@ -306,7 +325,7 @@ export function AccountsOnPhone({
           </div>
         </>
       ),
-      views: { [REMOVE]: removeView(account, busy) },
+      views: { [REMOVE]: removeView(account, busy === "remove") },
     };
   };
 
@@ -336,7 +355,7 @@ export function AccountsOnPhone({
         <>
           {answer(accountKey(account.name))}
           <div className="flex w-full gap-2">
-            <Button variant="outline" className="h-11" onClick={sheet.back}>
+            <Button variant="outline" className="h-11" disabled={busy} onClick={sheet.back}>
               Cancel
             </Button>
             <Button variant="destructive" className="h-auto min-h-11 min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere]" disabled={off} onClick={() => remove(account)}>
@@ -456,6 +475,7 @@ export function AccountsOnPhone({
     <>
       {phone && (
         <div className="space-y-4" aria-label="Claude accounts" role="group">
+          <PageHelp>{BLURB}</PageHelp>
           <PageHelp>{HELP}</PageHelp>
           {onPage !== null && <SaidLine said={onPage} />}
           {failed !== null ? (
@@ -541,6 +561,8 @@ export function AccountsOnPhone({
           )}
         </div>
       )}
+      {/* The sheet works on a phone turned on its side, so what it leaves behind is said there too. */}
+      {!phone && onPage !== null && <SaidLine said={onPage} />}
       <DetailSheet sheet={sheet} find={find}>
         {(on) => (on.kind === "account" ? accountSheet(on.account) : on.kind === "found" ? foundSheet(on.entry) : newSheet())}
       </DetailSheet>
