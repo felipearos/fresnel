@@ -76,7 +76,7 @@ const linesOf = (lines: string | readonly string[]): string[] => (typeof lines =
 const signed = (sign: "+" | "-", text: string): string[] => text.replace(/^\n/, "").replace(/\n$/, "").split("\n").map((line) => sign + line);
 
 /** One file of a patch, as `git diff` prints it, with the hunk headers and the totals counted off its lines. */
-function patchFile(path: string, status: "modified" | "added" | "deleted", written: readonly WrittenHunk[]): PatchFile {
+function patchFile(path: string, status: "modified" | "added" | "deleted" | "renamed", written: readonly WrittenHunk[], from = path): PatchFile {
   let additions = 0;
   let deletions = 0;
   const hunks = written.map(([oldStart, section, body]): Hunk => {
@@ -94,9 +94,10 @@ function patchFile(path: string, status: "modified" | "added" | "deleted", writt
   const head = {
     modified: [`index ${was}..${blob} 100644`, `--- a/${path}`, `+++ b/${path}`],
     added: ["new file mode 100644", `index 0000000..${blob}`, "--- /dev/null", `+++ b/${path}`],
+    renamed: ["similarity index 80%", `rename from ${from}`, `rename to ${path}`, `index ${was}..${blob} 100644`, `--- a/${from}`, `+++ b/${path}`],
     deleted: ["deleted file mode 100644", `index ${was}..0000000`, `--- a/${path}`, "+++ /dev/null"],
   }[status];
-  const text = [`diff --git a/${path} b/${path}`, ...head, ...hunks.flatMap((hunk) => [hunk.header, ...hunk.lines])].join("\n");
+  const text = [`diff --git a/${from} b/${path}`, ...head, ...hunks.flatMap((hunk) => [hunk.header, ...hunk.lines])].join("\n");
   return { path, additions, deletions, hunks, text };
 }
 
@@ -693,6 +694,24 @@ export function RowCount({ shown, total }: RowCountProps) {
      </section>`,
     ],
   ]),
+  // The one renamed file, and the one indented with tabs, as a makefile is.
+  patchFile(
+    "web/pages.mk",
+    "renamed",
+    [
+      [
+        4,
+        "",
+        [
+          " preview: node_modules",
+          "-\tbun run build --page table",
+          '+\tbun run build --page table --page row-count --out "$(PREVIEW_DIR)/$(shell git rev-parse --short HEAD)"',
+          " \t@echo done",
+        ],
+      ],
+    ],
+    "web/table.mk",
+  ),
 ];
 
 const PATCHES: Readonly<Record<number, readonly PatchFile[]>> = { 7102: COLUMN_WIDTHS, 7103: PALETTE_SHORTCUTS, 7107: DROP_V1, 7099: ROW_COUNT };
@@ -902,7 +921,7 @@ Press \`g\`, then \`r\`: the reports open. Type the same letters in a text field
         id: "9103101",
         ...anchorOn(PALETTE_SHORTCUTS, "web/command-palette.tsx", "if (isTyping(event.target)) return;"),
         outdated: false,
-        comments: [reply(9_103_101, 12, NOOR, "Does `esc` still close the palette while the search field has the focus?"), reply(9_103_102, 10, BOT, "Yes: the dialog closes itself on `esc`, before this runs:\n\n```tsx\n<Dialog open={open} onOpenChange={(next) => (next ? show() : close())} aria-label=\"Command palette\">\n```")],
+        comments: [reply(9_103_101, 12, NOOR, "Does `esc` still close the palette while the search field has the focus?"), reply(9_103_102, 10, BOT, "Yes: the dialog closes itself on `esc`, before this runs. The palette's own files:\n\n| File | What it does with `esc` |\n| --- | --- |\n| `web/components/command-palette/command-palette-dialog.tsx` | closes |\n\n```tsx\n<Dialog open={open} onOpenChange={(next) => (next ? show() : close())} aria-label=\"Command palette\">\n```")],
       },
     ],
     timeline: [...commits.map(committed), event("review-requested", 20, BOT, { subject: NOOR.login }), said(review), labeled("merge-handoff", 3.5), said(queued)],

@@ -10,7 +10,7 @@ import { useState } from "react";
 import type { PullDetailView, PullThreadView } from "../contracts";
 import { cn } from "@/lib/utils";
 import { firstWords } from "./first-words";
-import { CommentList, PRESS } from "./phone-parts";
+import { CommentList, PRESS, WRAPS } from "./phone-parts";
 import { CommentCard, PartUnread, quotedLines } from "./pull-detail";
 import { displayLogin, splitPath } from "./pull-detail-model";
 import { orderThreads, repliesWord } from "./pull-phone-model";
@@ -103,7 +103,7 @@ export function ThreadComments({ thread }: { thread: PullThreadView }) {
   const [root, ...replies] = thread.comments;
   if (root === undefined) return null;
   return (
-    <div className="space-y-3 px-4 [&_pre]:[overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap">
+    <div className={cn("space-y-3 px-4", WRAPS)}>
       <CommentCard comment={root} flat />
       {replies.length > 0 && (
         <div className="space-y-3 border-l-2 pl-3">

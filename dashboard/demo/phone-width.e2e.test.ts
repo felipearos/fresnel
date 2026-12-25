@@ -3555,11 +3555,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
-    it("wraps the code in a thread's reply too", async () => {
+    it("wraps the code and the table in a thread's reply too", async () => {
       await onPull(7103, SCREENS[1], async (_page, sheet) => {
         await sheet.getByRole("button", { name: /^Comments/ }).tap();
         await sheet.locator("[data-threads] button").first().tap();
         await sheet.locator("[data-threads] article pre").getByText("Command palette").waitFor();
+        // And a table with a cell longer than the screen.
+        await sheet.locator("[data-threads] article table").getByText(/command-palette-dialog/).waitFor();
         expect(await draggable(sheet)).toEqual([]);
       });
     });
@@ -3783,6 +3785,26 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await file.getByRole("button").tap();
         await expect.poll(() => file.locator('[data-line="del"]').count(), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(1_200);
         expect(await offScreen(sheet)).toEqual([]);
+      });
+    });
+
+    it("says what a renamed file was called, and keeps the indent of a line that starts with a tab", async () => {
+      await onPull(7099, SCREENS[1], async (_page, sheet) => {
+        await openTab(sheet, /^Code/);
+        const file = sheet.locator('[data-file="web/pages.mk"]');
+        await file.getByRole("button").tap();
+        await file.getByText("Renamed from web/table.mk", { exact: true }).waitFor();
+        expect(await offScreen(sheet)).toEqual([]);
+        const { rows, indent } = await file.locator('[data-line="add"]').evaluate((line) => {
+          const code = line.children[2]!;
+          const range = document.createRange();
+          range.selectNodeContents(code.lastChild!);
+          const lefts = [...range.getClientRects()].filter(({ width }) => width > 0).map(({ left }) => Math.round(left));
+          return { rows: [...new Set(lefts)], indent: lefts[0]! - code.getBoundingClientRect().left };
+        });
+        // Every row of it starts at one place, which is not the edge.
+        expect(rows).toHaveLength(1);
+        expect(indent).toBeGreaterThan(8);
       });
     });
 

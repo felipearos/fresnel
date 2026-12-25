@@ -44,6 +44,7 @@ export function FilePhone({ file, threads, folded, toggle }: CodeFileProps) {
         type="button"
         aria-expanded={!folded}
         onClick={press}
+        // `top-11` is the height of the tabs (`PullTabs` in `pull-phone.tsx`).
         // The hover is solid too: the lines pass behind the row.
         className={cn("sticky top-11 z-10 flex min-h-11 w-full items-center gap-3 bg-background px-4 py-2 text-left", PRESS, "hover:bg-muted", !folded && "border-b")}
       >

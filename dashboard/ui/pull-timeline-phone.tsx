@@ -4,7 +4,7 @@
  * so what happened last was many screens down. This one starts at the newest,
  * and folds a run of commits and a long comment to what says enough.
  * `pull-phone-model.ts` holds which rows there are and what is cut; the words
- * of an event are the desktop's own (`EventWords`).
+ * of any other event are the desktop's own (`EventWords`).
  */
 import { ChevronRight } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -12,7 +12,7 @@ import { useMemo, useState } from "react";
 import type { PullDetailView, PullEventView } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { PRESS } from "./phone-parts";
+import { PRESS, WRAPS } from "./phone-parts";
 import { eventLook, EventWords, Markdown, Marker, PartUnread, When } from "./pull-detail";
 import { displayLogin, visibleText } from "./pull-detail-model";
 import { excerptOf, FIRST_EVENTS, timelineRows } from "./pull-phone-model";
@@ -117,7 +117,7 @@ function EventRow({ event, now }: { event: PullEventView; now: number }) {
   );
 }
 
-/** What a comment or a review says: whole when short, else its first three lines until it is opened. */
+/** What a comment or a review says: whole when short, else its first three lines until it is opened. No `CutText`: opened, it is Markdown and no longer plain text. */
 function EventBody({ body }: { body: string }) {
   const [open, setOpen] = useState(false);
   const excerpt = useMemo(() => excerptOf(body), [body]);
@@ -126,8 +126,7 @@ function EventBody({ body }: { body: string }) {
       {excerpt !== null && !open ? (
         <p className="line-clamp-3 text-[13px] [overflow-wrap:anywhere]">{excerpt}</p>
       ) : (
-        // Code wraps: nothing here is dragged sideways.
-        <Markdown className="[&_pre]:[overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap">{body}</Markdown>
+        <Markdown className={WRAPS}>{body}</Markdown>
       )}
       {excerpt !== null && (
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn("-mb-1.5 -ml-2 flex h-11 items-center rounded-md px-2 text-xs font-medium text-muted-foreground", PRESS)}>

@@ -203,20 +203,28 @@ export const FIRST_EVENTS = 10;
 
 /** One row of the timeline: an event, or a run of commits, newest first. */
 export interface TimelineRow {
-  /** Where its oldest event stands in the whole timeline, so that an open row stays open when an event arrives or older ones are shown. */
-  key: number;
+  /** Its oldest event's own, so that an open row stays open wherever another event lands, and when older ones are shown. */
+  key: string;
   events: PullEventView[];
 }
+
+/** What tells one event from the others. Two can be alike, as when one label comes and goes in a second. */
+const eventId = ({ kind, at, ref, url, actor, label, subject }: PullEventView): string => JSON.stringify([kind, at, ref, url, actor?.login, label?.name, subject]);
 
 /** The timeline's rows, newest first, out of `events`, oldest first: the last `FIRST_EVENTS` of them, or `all`. */
 export function timelineRows(events: readonly PullEventView[], all: boolean): TimelineRow[] {
   const from = all ? 0 : Math.max(0, events.length - FIRST_EVENTS);
   const rows: TimelineRow[] = [];
-  let key = 0;
+  // Not the place in the list: a commit pushed late lands among older events, by the time it was made.
+  const seen = new Map<string, number>();
+  let key = "";
   events.forEach((event, at) => {
     const inRun = event.kind === "committed" && events[at - 1]?.kind === "committed";
+    const own = eventId(event);
+    const twins = seen.get(own) ?? 0;
+    seen.set(own, twins + 1);
     // Followed before the cut too: a run cut in two keeps the key it has when it is whole.
-    if (!inRun) key = at;
+    if (!inRun) key = `${own} ${twins}`;
     if (at < from) return;
     const newest = rows[0];
     if (inRun && newest !== undefined) newest.events.unshift(event);

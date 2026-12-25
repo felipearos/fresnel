@@ -436,21 +436,23 @@ describe("timelineRows", () => {
   const event = (kind: PullEventView["kind"], ref: string): PullEventView => ({ kind, at: null, actor: null, text: null, url: null, verdict: null, label: null, subject: null, ref });
   const commit = (ref: string) => event("committed", ref);
   const others = (count: number) => Array.from({ length: count }, (_, at) => event("labeled", `l${at}`));
-  const said = (events: PullEventView[], all = false) => timelineRows(events, all).map((row) => [row.key, ...row.events.map(({ ref }) => ref)]);
+  const said = (events: PullEventView[], all = false) => timelineRows(events, all).map((row) => row.events.map(({ ref }) => ref));
+  const keys = (events: PullEventView[], all: boolean) => new Map(timelineRows(events, all).flatMap((row) => row.events.map(({ ref }) => [ref, row.key] as const)));
 
   it("puts the newest first, in a run of commits too", () => {
-    expect(said([commit("a"), commit("b"), event("commented", "c"), commit("d")])).toEqual([[3, "d"], [2, "c"], [0, "b", "a"]]);
+    expect(said([commit("a"), commit("b"), event("commented", "c"), commit("d")])).toEqual([["d"], ["c"], ["b", "a"]]);
     expect(said([])).toEqual([]);
   });
 
   it("cuts inside a run, which keeps the key it has when whole", () => {
     const events = [event("assigned", "z"), commit("a"), commit("b"), commit("c"), ...others(FIRST_EVENTS - 2)];
-    expect(said(events).at(-1)).toEqual([1, "c", "b"]);
-    expect(said(events, true).slice(-2)).toEqual([[1, "c", "b", "a"], [0, "z"]]);
+    expect(said(events).at(-1)).toEqual(["c", "b"]);
+    expect(said(events, true).slice(-2)).toEqual([["c", "b", "a"], ["z"]]);
+    expect(keys(events, false).get("c")).toBe(keys(events, true).get("c"));
   });
 
   it("leaves one commit of a run cut to its last", () => {
-    expect(said([commit("a"), commit("b"), ...others(FIRST_EVENTS - 1)]).at(-1)).toEqual([0, "b"]);
+    expect(said([commit("a"), commit("b"), ...others(FIRST_EVENTS - 1)]).at(-1)).toEqual(["b"]);
   });
 
   it("counts events, not rows, and cuts nothing at exactly ten", () => {
@@ -463,14 +465,24 @@ describe("timelineRows", () => {
 
   it("keeps every key when an event arrives", () => {
     const events = [commit("a"), commit("b"), event("commented", "c"), commit("d")];
-    const keys = (list: PullEventView[], all: boolean) => new Map(timelineRows(list, all).flatMap((row) => row.events.map(({ ref }) => [ref, row.key] as const)));
     for (const next of [commit("new"), event("merged", "new")]) {
       const after = keys([...events, next], true);
       for (const [ref, key] of keys(events, true)) expect(after.get(ref)).toBe(key);
     }
+    // A commit made before the last events, and pushed after them.
+    const late = [event("assigned", "z"), event("commented", "c"), event("reviewed", "r")];
+    const landed = keys([late[0]!, commit("new"), ...late.slice(1)], true);
+    for (const [ref, key] of keys(late, true)) expect(landed.get(ref)).toBe(key);
     // One more event moves the cut into the run; its key stays.
     const long = [commit("a"), commit("b"), ...others(FIRST_EVENTS - 2)];
     expect(keys([...long, event("merged", "new")], false).get("b")).toBe(keys(long, false).get("b"));
+  });
+});
+
+describe("the keys of timelineRows", () => {
+  it("tells two events that are alike apart", () => {
+    const twin: PullEventView = { kind: "labeled", at: "2026-12-25T10:00:00Z", actor: null, text: null, url: null, verdict: null, label: { name: "a", color: null, description: null }, subject: null, ref: null };
+    expect(new Set(timelineRows([twin, { ...twin }], true).map(({ key }) => key)).size).toBe(2);
   });
 });
 

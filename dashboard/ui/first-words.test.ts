@@ -27,7 +27,7 @@ describe("firstWords", () => {
     expect(firstWords(body)).toBe(expected);
   });
 
-  it.each(["snake_case_name", "2 * 3 * 4", "2*3*4", "a < b", "a < b and c > d", "имя_файла_тут", "array[0]", "m[0][1]", "f(*args, **kwargs)", "src/**/*.ts and test/**/*.ts", "#1017 is next", "~5 or ~6", "a | b", "|| a ||"])(
+  it.each(["snake_case_name", "2 * 3 * 4", "2*3*4", "a < b", "a < b and c > d", "имя_файла_тут", "array[0]", "m[0][1]", "f(*args, **kwargs)", "src/**/*.ts and test/**/*.ts", "#1017 is next", "~5 or ~6", "a | b", "|| a ||", "|delta| > |limit|"])(
     "leaves ordinary text alone: %s",
     (body) => {
       expect(firstWords(body)).toBe(body);

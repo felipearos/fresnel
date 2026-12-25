@@ -849,7 +849,7 @@ function timelineItems(events: readonly PullEventView[]): TimelineItem[] {
   return items;
 }
 
-export function Timeline({ detail }: { detail: PullDetailView }) {
+function Timeline({ detail }: { detail: PullDetailView }) {
   const now = useNow();
   const items = useMemo(() => timelineItems(detail.timeline ?? []), [detail.timeline]);
   if (detail.timeline === null) {

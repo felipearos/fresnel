@@ -1,6 +1,6 @@
 /**
- * A Markdown comment as one line of plain text (#1017), for a row that has
- * room for its first words only: the marks go, the words and all code stay.
+ * A Markdown comment as one line of plain text (#1017), for a place that
+ * has room for its first words only, a row or three lines: the marks go, the words and all code stay.
  */
 import { visibleText } from "./pull-detail-model";
 
@@ -78,7 +78,9 @@ export function firstWords(body: string): string {
   const lines: string[] = [];
   let fence: { mark: string; quoted: boolean } | null = null;
   // Cut after the hidden markers are gone: one can be longer than the cut and stand before the words.
-  for (const line of visibleText(body).slice(0, FIRST_WORDS_CHARS).replace(/[\uE000\uE001]/g, "").split(/\r?\n/)) {
+  const source = visibleText(body).slice(0, FIRST_WORDS_CHARS).replace(/[\uE000\uE001]/g, "").split(/\r?\n/);
+  let inTable = false;
+  for (const [at, line] of source.entries()) {
     // A quote that ends takes its open fence with it.
     if (fence?.quoted && !/^\s*>/.test(line)) fence = null;
     if (fence !== null) {
@@ -91,9 +93,12 @@ export function firstWords(body: string): string {
     const marks = BLOCK_MARKS.exec(line)?.[0] ?? "";
     const text = line.slice(marks.length).trim();
     const opened = /^(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(text);
+    // Only the rule under its head makes a table: `|a| > |b|` alone is text.
+    inTable = TABLE_ROW.test(text) && (inTable || TABLE_RULE.test((source[at + 1] ?? "").replace(/^[\s>]*/, "").trim()));
     if (opened !== null) fence = { mark: (opened[1] ?? opened[2])!, quoted: marks.includes(">") };
-    else if (TABLE_ROW.test(text) && !TABLE_RULE.test(text)) lines.push(cellsOf(text));
-    else if (!RULE.test(text) && !TABLE_RULE.test(text)) lines.push(/^#{1,6}(?:\s|$)/.test(text) ? text.replace(/^#+\s*/, "").replace(/(?:^|\s)#+$/, "") : text);
+    else if (inTable && TABLE_RULE.test(text)) continue;
+    else if (inTable) lines.push(cellsOf(text));
+    else if (!RULE.test(text)) lines.push(/^#{1,6}(?:\s|$)/.test(text) ? text.replace(/^#+\s*/, "").replace(/(?:^|\s)#+$/, "") : text);
   }
 
   return lines
