@@ -5,6 +5,12 @@ how learnings are split.
 
 ## Open: fix these
 
+### The phone suite's frame test finds Sleep project under the notch on some runs (2026-12-25)
+<!-- learning: phone-frame-short-dialog-flake -->
+- **Seen:** 2026-12-25, while landing PR #1137: `dashboard/demo/phone-width.e2e.test.ts` "the frame > has no fault at 390 px" failed with "dialog on a short screen ...: under the notch or the home bar: button Sleep project". Red in 2 of 6 local runs on clean `origin/main` (load average about 40) and in 1 of 3 on the PR's branch. Not seen red in CI.
+- **Workaround:** if this is the only red and the diff does not touch the frame or the dialog, treat it as a flake: run the file again on clean `origin/main` to compare, and in CI re-run once. The cause is suspected, not proven: the test measures right after `setViewportSize` to a height of 380, with no wait for the dialog to lay out again.
+- **Fix:** https://github.com/felipearos/fresnel/issues/1149
+
 ### The demo's browser-safe test times out in the merge queue (2026-12-25)
 <!-- learning: demo-browser-safe-timeout -->
 - **Seen:** 2026-12-25, `dashboard/demo/browser-safe.test.ts` timed out at 5000ms in `suite 4/4` of two merge queue builds of different pull requests: runs 51791274802 and 51795656340 (the second dequeued #1130, queued with #1125). The file took 10.9s and 12.3s there, and 1.8s on the loop host. It passed on the same merged tree locally.
