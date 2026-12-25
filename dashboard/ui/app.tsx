@@ -1010,7 +1010,7 @@ function Overview({
       // Keyed by project: a harness entry has the same key in each, and a filing must not show in another's.
       return <FullDashboardOverview project={project} loading={<LearningsLoading />} draw={(full, refresh) => <LearningsPanel key={project} data={full} refresh={refresh} />} />;
     case "evals":
-      return <EvalsPage />;
+      return <EvalsPage repoUrls={repoUrls} />;
     case "ownership":
       if (problem !== null) return problem;
       return <OwnershipPage project={project} ownership={data?.ownership ?? null} repoUrls={repoUrls} />;

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { EvalArmTotalView, EvalCaseArmView, EvalCaseView, EvalNoiseStatusView, EvalRunView, EvalSetRowView, EvalSetView } from "../contracts";
 import type { EvalProposalRowView, EvalsView } from "../contracts";
-import { armLine, armProblems, attentionCount, estimateChips, judgeFamilies, judgeProblems, judgingSummary, knownJudgeModels, knownOverlays, openablePrCount, pickAgainst, pickBetter, runHeadline, runProgress, setupChecklist, slugArmName, type CalibrationForm } from "./evals-model";
+import { armLine, armProblems, attentionCount, estimateChips, judgeFamilies, judgeProblems, judgingSummary, knownJudgeModels, knownOverlays, openablePrCount, pickAgainst, pickBetter, runAnswer, runDecision, runHeadline, runMark, runProgress, setupChecklist, slugArmName, type CalibrationForm } from "./evals-model";
+import { armFacts, caseFacts, caseOrder, guardrailConditions, modelLines, plotLine, progressLabel, repoSlug, sourceTitle, type QualityCostPoint } from "./evals-model";
 import { proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, suggestionConfirm, suggestionLine, accuracyAxisLines, judgeAccuracyHeadline, accuracyLabel, contestedExcludedLabel, armGapLabel, calibrationBody, calibrationCaseId, calibrationCountLabel, calibrationDefaults, calibrationVerdictLabel, goalVerdictLabel, guardrailConditionLabel, defaultNoiseFloorArms, floorRunLabel, gapLabel, noiseFloorForm, noiseFloorPlan, noiseStatusLabel, missingLine, suggestionAddForm, suggestionLabel, SUGGESTION_REASON_MAX, armLabel, armResolutionFor, caseHasGrade, graderLabel, judgeScoreLabel, judgeTotalLabel, objectiveLabel, objectiveTotalLabel, runHasGrades, buildCaseAdd, buildCaseCheck, buildCaseEdit, buildPlan, caseEditForm, caseLabel, defaultCaseRepo, lastRunLabel, saturationNote, parseTags, setVersionLabel, contestedFor, defaultForm, estimate, inboxCost, restoreForm, selectSetCases, setTagsOffered, firstTrialLabel, parsePrs, spreadLabel, modelsLabel, patchOpens, qualityCostPlot, rankingLabel, runConfigLabel, runStatus, sourceLabel, type RunForm } from "./evals-model";
 
 const form = (over: Partial<RunForm> = {}): RunForm => ({ ...defaultForm(null), prs: "2731", ...over });
@@ -1059,6 +1060,167 @@ describe("runHeadline", () => {
     expect(runHeadline(run(3, 4, { totals: [total("live", 1)] }))).toBeNull();
     expect(runHeadline(run(3, 4, { cases: [] }))).toBeNull();
   });
+
+  const noise = (verdict: "within" | "beyond") =>
+    ({ noise: { state: "fresh", gaps: [{ arm: "short", vs: "live", objective: { gap: null, verdict: null }, judge: { gap: 0.5, verdict } }] } }) as unknown as Partial<EvalRunView>;
+  const guardrails = (quality: boolean, cost: boolean) =>
+    ({ guardrails: { baseline: "live", proposal: "short", goals: [{ goal: "quality", pass: quality, conditions: [] }, { goal: "cost", pass: cost, conditions: [] }] } }) as Partial<EvalRunView>;
+  const trailing: Partial<EvalRunView> = {
+    cases: [entry({ arms: [scored("live", 3.5), { ...scored("short", 4), axes: [{ judge: "opus", scores: { correctness: 4, scope: 3, tests: 4, maintainability: 4, review: 4 }, better: "" }] }] })],
+  };
+
+  describe("runDecision", () => {
+    it("gives the winner, the trailing axes and the cost as data", () => {
+      expect(runDecision(run(3.5, 4, trailing))).toMatchObject({ winner: { arm: "short" }, loser: { arm: "live" }, beyond: false, trails: ["scope"], cost: { unit: "usd", change: -18, partial: false } });
+      expect(runDecision(run(3.4, 3.9, noise("beyond")))).toMatchObject({ winner: { arm: "short" }, beyond: true, trails: [] });
+    });
+
+    it("says whether the noise floor or the tie rule left it without a winner", () => {
+      expect(runDecision(run(3.5, 3.52))).toMatchObject({ winner: null, challenger: { arm: "short" }, base: { arm: "live" }, within: false });
+      expect(runDecision(run(3.4, 3.9, noise("within")))).toMatchObject({ winner: null, within: true });
+    });
+  });
+
+  describe("runAnswer", () => {
+    const answer = (short: Partial<EvalArmTotalView>, live: Partial<EvalArmTotalView> = {}) =>
+      runAnswer(run(3.4, 3.9, { totals: [{ ...total("live", 40), ...live }, { ...total("short", 40), ...short }] }));
+
+    it("words a win with its cost, partial when either side is", () => {
+      expect(answer({ costUsd: 32.8 })).toBe("short beats live, 18% lower cost");
+      expect(answer({ costUsd: 50 })).toBe("short beats live, 25% higher cost");
+      expect(answer({})).toBe("short beats live, same cost");
+      expect(answer({ costUsd: 32.8, costPartial: true })).toBe("short beats live, 18% lower cost (partial)");
+      expect(answer({}, { costPartial: true })).toBe("short beats live, same cost (partial)");
+    });
+
+    it("says tokens when that is all it knows, and nothing when the cost is unknown", () => {
+      expect(answer({ costUsd: null, tokens: 430 }, { costUsd: null, tokens: 1000 })).toBe("short beats live, 57% fewer tokens");
+      expect(answer({ costUsd: null, tokens: 1500 }, { costUsd: null, tokens: 1000 })).toBe("short beats live, 50% more tokens");
+      expect(answer({ costUsd: null, tokens: 1000 }, { costUsd: null, tokens: 1000 })).toBe("short beats live, same tokens");
+      expect(answer({ costUsd: null })).toBe("short beats live");
+    });
+
+    it("names both arms without a winner, and is null without a decision", () => {
+      expect(runAnswer(run(3.5, 3.52))).toBe("No clear winner: short, live");
+      expect(runAnswer(run(3.4, 3.9, noise("within")))).toBe("No clear winner: short, live");
+      expect(runAnswer(run(3, 4, { cases: [] }))).toBeNull();
+      expect(runAnswer(run(3, 4, { running: true }))).toBeNull();
+    });
+
+    it("names the winner the headline names", () => {
+      for (const each of [run(3.4, 3.9), run(4, 3), run(3.5, 4, trailing), run(3.4, 3.9, guardrails(true, false))]) {
+        const winner = runDecision(each)?.winner?.arm;
+        expect(winner).toBeDefined();
+        expect(runAnswer(each)?.startsWith(`${winner} beats `)).toBe(true);
+        expect(runHeadline(each)?.text.startsWith(`${winner} beats `)).toBe(true);
+      }
+    });
+  });
+
+  describe("runMark", () => {
+    const ended = (live: number, cand: number, over: Partial<EvalRunView> = {}) => run(live, cand, { problem: null, finishedAt: "t", stoppedBy: null, ...over });
+    const failed = guardrails(true, false);
+
+    it("marks each state of a run", () => {
+      expect(runMark(ended(3, 4, { running: true, cases: [] }))).toEqual({ label: "Starting", tone: "info" });
+      expect(runMark(ended(3, 4, { running: true }))).toEqual({ label: "Running", tone: "info" });
+      expect(runMark(ended(3, 4, { problem: "no report" }))).toEqual({ label: "Stopped", tone: "warn" });
+      expect(runMark(ended(3, 4, { finishedAt: null }))).toEqual({ label: "Resumable", tone: "warn" });
+      expect(runMark(ended(3, 4, failed))).toEqual({ label: "Guardrails fail", tone: "warn" });
+      expect(runMark(ended(3, 4, { stoppedBy: "batch-cap" }))).toEqual({ label: "Batch cap", tone: "warn" });
+      expect(runMark(ended(3.5, 4, trailing))).toEqual({ label: "Mixed", tone: "warn" });
+      expect(runMark(ended(3.5, 3.52))).toEqual({ label: "No winner", tone: "warn" });
+      expect(runMark(ended(3, 4))).toEqual({ label: "Win", tone: "good" });
+      expect(runMark(ended(3, 4, guardrails(true, true)))).toEqual({ label: "Win", tone: "good" });
+      expect(runMark(ended(3, 4, { cases: [] }))).toEqual({ label: "Finished", tone: "quiet" });
+    });
+
+    it("puts a failed guardrail before every result, and a run that did not end before that", () => {
+      const label = (each: EvalRunView) => runMark(each).label;
+      expect(label(ended(3.5, 4, { ...trailing, ...failed }))).toBe("Guardrails fail");
+      expect(label(ended(3.5, 3.52, failed))).toBe("Guardrails fail");
+      expect(label(ended(3, 4, { stoppedBy: "batch-cap", ...failed }))).toBe("Guardrails fail");
+      expect(label(ended(3, 4, { cases: [], ...failed }))).toBe("Guardrails fail");
+      expect(label(ended(3, 4, { problem: "no report", ...failed }))).toBe("Stopped");
+      expect(label(ended(3, 4, { finishedAt: null, ...failed }))).toBe("Resumable");
+      expect(label(ended(3, 4, { running: true, ...failed }))).toBe("Running");
+      expect(label(ended(3, 4, { problem: "no report", finishedAt: null }))).toBe("Stopped");
+    });
+  });
+
+  it("puts an arm's totals on one line, leaving out what it has none of", () => {
+    const facts = { ...total("short", null), ran: 10, green: 10, judged: 10, wins: 3, medianWallSeconds: 5520 };
+    expect(armFacts(facts)).toBe("10/10 green, 3/10 panel wins, 1h 32m");
+    expect(armFacts({ ...facts, judged: 0, wins: 0, medianWallSeconds: null })).toBe("10/10 green");
+  });
+});
+
+describe("a run's short labels on a phone (#1053)", () => {
+  const from = (repo: string, prs: number[]) => ({ source: { kind: "pr", repo, prs, ticket: null } }) as unknown as EvalRunView;
+
+  it("names a source by its PRs alone when the repo is the project's own", () => {
+    expect(sourceTitle(from("acme/app", [912]), "Acme/App")).toBe("PR #912");
+    expect(sourceTitle(from("acme/app", [877, 881]), "acme/app")).toBe("PRs #877, #881");
+    expect(sourceTitle(from("acme/shared-ui", [12]), "acme/app")).toBe("acme/shared-ui #12");
+    expect(sourceTitle(from("acme/app", [12]), null)).toBe("acme/app #12");
+    expect(sourceTitle({ source: { kind: "clerk", clerk: "clara" } } as EvalRunView, "acme/app")).toBe("clerk clara's person tickets");
+  });
+
+  it("cuts a long list of PRs to three and a count", () => {
+    const prs = [500, 511, 522, ...Array.from({ length: 11 }, (_, i) => 600 + i)];
+    expect(sourceTitle(from("acme/app", prs), "acme/app")).toBe("PRs #500, #511, #522 +11");
+    expect(sourceTitle(from("acme/shared-ui", prs), "acme/app")).toBe("acme/shared-ui #500, #511, #522 +11");
+    expect(sourceTitle(from("acme/app", [1, 2, 3]), "acme/app")).toBe("PRs #1, #2, #3");
+  });
+
+  it("counts a running run's cases", () => {
+    const running = (done: number, source: EvalRunView["source"]) => ({ running: true, cases: Array.from({ length: done }, () => entry()), source });
+    const set: EvalRunView["source"] = { kind: "set", version: null, tags: [], cases: ["a", "b", "c", "d", "e", "f", "g"], unrunnable: [] };
+    const clerk: EvalRunView["source"] = { kind: "clerk", clerk: "clara" };
+    expect(progressLabel(running(3, set))).toBe("3 of 7 cases");
+    expect(progressLabel(running(2, clerk))).toBe("2 cases reported");
+    expect(progressLabel(running(0, { kind: "pr", repo: "acme/app", prs: [1], ticket: null }))).toBe("1 case planned");
+    expect(progressLabel(running(0, clerk))).toBeNull();
+    expect(progressLabel({ ...running(3, set), running: false })).toBeNull();
+  });
+
+  it("gives an arm's models a line each", () => {
+    expect(modelLines({ stages: [{ stage: "coder", runner: "claude", model: "claude-opus-5-6", effort: "high" }, { stage: "executor", runner: "codex", model: "gpt-5.5", effort: null }], overlayHash: "3f2a1b9c0d4e5f60" }))
+      .toEqual(["coder claude-opus-5-6 (high)", "executor codex gpt-5.5", "overlay 3f2a1b9c"]);
+    expect(modelLines(undefined)).toEqual([]);
+  });
+
+  it("lists contested cases first and leaves the read's list alone", () => {
+    const cases = [entry({ key: "1", contested: [] }), entry({ key: "2" }), entry({ key: "3", contested: [] }), entry({ key: "4" })];
+    expect(caseOrder(cases).map((each) => each.key)).toEqual(["2", "4", "1", "3"]);
+    expect(cases.map((each) => each.key)).toEqual(["1", "2", "3", "4"]);
+  });
+
+  it("says a case's PRs, winner and grader, each only when it has one", () => {
+    expect(caseFacts(entry({ prs: [877, 881], ranking: [["proposal"], ["current"]], grade: { grader: "tests", noEvidence: false } }))).toEqual(["#877, #881", "proposal won", "grader: tests"]);
+    expect(caseFacts(entry({ ranking: [["proposal", "current"], ["a"]] }))).toEqual(["#12", "tied: proposal, current"]);
+    expect(caseFacts(entry({ ranking: [["a"]] }))).toEqual(["#12", "reference (person) won"]);
+    expect(caseFacts(entry({ ranking: [] }))).toEqual(["#12"]);
+    expect(caseFacts(entry({ prs: [], ranking: null }))).toEqual([]);
+  });
+
+  it("puts a goal's failed conditions first", () => {
+    const conditions = [{ id: "1", pass: true, reason: "" }, { id: "2", pass: false, reason: "" }, { id: "3", pass: true, reason: "" }, { id: "4", pass: false, reason: "" }];
+    expect(guardrailConditions({ goal: "quality", pass: false, conditions }).map((condition) => condition.id)).toEqual(["2", "4", "1", "3"]);
+  });
+
+  it("writes an arm's line under the plot", () => {
+    const point = (over: Partial<QualityCostPoint>): QualityCostPoint =>
+      ({ arm: "proposal", quality: 4.3, y: 0.825, heldOut: 5 / 6, heldOutY: 5 / 6, heldOutLabel: "5/6", cost: 35.89, costPartial: false, costLabel: "$35.89", ...over });
+    const unheld = { heldOut: null, heldOutY: null, heldOutLabel: null };
+    const unscored = { quality: null, y: null };
+    expect(plotLine(point({}), 0, "usd")).toEqual({ number: "1", text: "proposal, 4.3 of 5, held-out 83%, $35.89" });
+    expect(plotLine(point({ arm: "lean", ...unscored, heldOut: 0.5 }), 1, "usd")).toEqual({ number: "2", text: "lean, no panel score, held-out 50%, $35.89" });
+    expect(plotLine(point({ arm: "deep", ...unscored, ...unheld }), 2, "usd")).toEqual({ number: "3", text: "deep, not scored, $35.89" });
+    expect(plotLine(point({ ...unheld, cost: null, costLabel: "unknown" }), 0, "tokens").text).toBe("proposal, 4.3 of 5, cost unknown");
+    expect(plotLine(point({ ...unheld, costPartial: true, costLabel: "≥ $1.50" }), 0, "usd").text).toBe("proposal, 4.3 of 5, ≥ $1.50");
+    expect(plotLine(point({ ...unheld, cost: 1_500_000, costLabel: "1.5M" }), 0, "tokens").text).toBe("proposal, 4.3 of 5, 1.5M tokens");
+  });
 });
 
 describe("pickBetter", () => {
@@ -1113,5 +1275,16 @@ describe("attentionCount and openablePrCount", () => {
 
   it("counts the proposals that passed and still open a PR", () => {
     expect(openablePrCount([{ kind: "prompt-overlay", status: "passed" }, { kind: "case", status: "passed" }, { kind: "lineup", status: "failed" }] as unknown as EvalProposalRowView[])).toBe(1);
+  });
+});
+
+describe("repoSlug", () => {
+  it("reads owner/name out of a repository address, or nothing", () => {
+    expect(repoSlug("https://github.com/acme/app")).toBe("acme/app");
+    expect(repoSlug("https://github.com/acme/app.git")).toBe("acme/app");
+    expect(repoSlug("https://github.com/acme/app/")).toBe("acme/app");
+    expect(repoSlug("git@github.com:acme/app.git")).toBe("acme/app");
+    expect(repoSlug(null)).toBeNull();
+    expect(repoSlug(undefined)).toBeNull();
   });
 });

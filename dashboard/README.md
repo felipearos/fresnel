@@ -4415,7 +4415,8 @@ two for pull requests 7102 and 7096 (#1016), and 7107, whose review comments cou
 not be read (#1017). Each passes the same rules at both widths, and
 at 390 by 500 px, about what an open keyboard leaves, every field and the save
 button can be scrolled clear of whatever covers them. The New run sheet of Evals
-is held to them too (#1052). A new sheet gets a row in
+is held to them too (#1052), and so are a run that is going, one asked to stop, and two that ended, one with
+every fold open (#1053). A new sheet gets a row in
 `SHEETS`. The remove button of
 a chip must work over a full 32 px square of its own.
 
@@ -4665,6 +4666,18 @@ after the sheet was closed. The page goes to that answer, or to the started run,
 `DetailSheet`'s `onClosed`: closing is a step back in the history, after which the router
 puts the page's scroll back and the sheet its focus. The tabs have an order of their own on a phone (Runs,
 Inbox, Proposals, Test set, Suggestions), in the document too, so the focus follows it.
+
+The runs under that button are rows (`ui/evals-runs-phone.tsx`, #1053): every run that is
+going, then the last 5 that ended and "Show all N". An ended row's title is the short answer
+(`runAnswer`) and its one mark says whether to trust it (`runMark`); both word the same
+`runDecision` as the desktop's sentence, and a failed guardrail always comes before a win. The
+sheet has every section of the desktop's card, as blocks and folds. A case still opens as the
+desktop draws it, from `ui/evals-run-parts.tsx`, which the card shares. The plot has a drawing of
+its own (`PhoneQualityCostChart`), one unit to a pixel, where each mark has a number and a list says
+the rest; `ui/evals-plot-model.ts` keeps the numbers clear of each other. A run link and a fresh start open the
+sheet once the list has the run, wait 15 seconds for it, and then the page says that it is not in
+the list yet; another tab, a run's row or the New run form calls that off. A stop asks once, and its
+answer, like the improver's, is held by the page until the sheet that showed it is closed.
 
 Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): the missing
 labels first, then "Could not be read", "On the repository" ("Not checked" when

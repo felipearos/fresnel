@@ -48,7 +48,7 @@ const IS_REMOTE_ALLOWED: Record<string, { count: number; why: string }> = {
   "lineup.tsx": { count: 2, why: "read-side: the harness catalog read and its refresh button" },
   "settings.tsx": { count: 1, why: "read-side: the gate run read (and its poll) is local-only, so the remote page never asks for it" },
   "agent-switch.tsx": { count: 2, why: "read-side: a card's Off line, and the same line on a phone's row (#996), read the local-only rules route, as the Sentinel and Verifier sheets do" },
-  "evals.tsx": { count: 1, why: "read-side: a trial's Patch link opens the local-only patch read, so the remote page offers none" },
+  "evals-run-parts.tsx": { count: 1, why: "read-side: a trial's Patch link opens the local-only patch read, so the remote page offers none" },
   "evals-set.tsx": { count: 1, why: "read-side: the edit form reads a case's notes from the local-only case route, so the remote page reads none" },
 };
 
