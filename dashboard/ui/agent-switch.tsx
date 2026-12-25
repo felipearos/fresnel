@@ -6,6 +6,7 @@
  */
 import { Power } from "lucide-react";
 
+import type { LoopRole } from "../contracts";
 import { agentSwitch } from "./rules-save-model";
 import { isRemote } from "./api";
 import { useReviewerRules, useSentinelRules, useVerifierRules } from "./use-reads";
@@ -52,4 +53,20 @@ export function ConfigOffNote({ role }: { role: string }) {
   if (role === "verifier") return <VerifierOff />;
   if (role === "reviewer") return <ReviewerOff />;
   return null;
+}
+
+/**
+ * The same line for every role of a list at once, by role: a phone's rows say
+ * it in their second line (#996). Only the roles of `roles` are read.
+ */
+export function useSwitchedOff(roles: ReadonlySet<LoopRole>): (role: LoopRole) => string | null {
+  const wants = (role: LoopRole): boolean => !isRemote() && roles.has(role);
+  const sentinel = useSentinelRules(wants("sentinel")).read;
+  const verifier = useVerifierRules(wants("verifier")).read;
+  const reviewer = useReviewerRules(wants("reviewer")).read;
+  return (role) => {
+    const read = role === "sentinel" ? sentinel : role === "verifier" ? verifier : role === "reviewer" ? reviewer : null;
+    if (read === null || read.state === "loading" || read.data === null) return null;
+    return agentSwitch(read.data.rules, role as "sentinel" | "verifier" | "reviewer", read.data.configChanges, read.data.baseBranch).card;
+  };
 }

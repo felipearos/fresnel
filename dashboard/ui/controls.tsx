@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { type Dispatch, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useGaze } from "@blobatar/react/gaze";
 import {
   Activity,
@@ -38,6 +38,7 @@ import {
   type Action,
   type Answer,
   type Confirm,
+  type ControlsEvent,
   type ControlsState,
   COMMAND_LABEL,
   NEW_RUN_LABEL,
@@ -45,6 +46,7 @@ import {
   controlsFor,
   controlsReducer,
   headlineOf,
+  INITIAL_CONTROLS,
   initialControls,
   reissueOf,
   requestFor,
@@ -702,6 +704,61 @@ function SplitButton({
   );
 }
 
+/** What a loop's controls remember between draws. */
+export interface ControlsMemory {
+  state: ControlsState;
+  dispatch: Dispatch<ControlsEvent>;
+  /** Whether the Models sheet is open. */
+  settingsOpen: boolean;
+  setSettingsOpen: (open: boolean) => void;
+  /**
+   * The steps a chain still had to send when its last answer asked to be
+   * re-issued against a new run: "Send to the new run" sends them too, so a
+   * re-issued Retry & start still starts. Kept with the very answer it
+   * follows, so a later plain command's answer can never pick up another
+   * chain's leftover steps.
+   */
+  chainTail: { current: { answer: Answer; steps: [Action, Record<string, unknown>][] } | null };
+}
+
+function useOwnMemory(initial?: Partial<ControlsState>): ControlsMemory {
+  const [state, dispatch] = useReducer(controlsReducer, initial, initialControls);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const chainTail: ControlsMemory["chainTail"] = useRef(null);
+  return { state, dispatch, settingsOpen, setSettingsOpen, chainTail };
+}
+
+/** Whether the controls have a dialog open, a command out or an answer to show. */
+export const controlsBusy = ({ state, settingsOpen }: ControlsMemory): boolean =>
+  settingsOpen || state.confirm !== null || state.pending !== null || state.last !== null;
+
+type Kept = { state: ControlsState; settingsOpen: boolean };
+const NOTHING_KEPT: Kept = { state: INITIAL_CONTROLS, settingsOpen: false };
+
+/**
+ * The memory of every loop on a page, by name. A list that sorts its loops
+ * into groups draws a loop anew when it changes group, often because of the
+ * very command that is out: kept here, its answer and a half-typed reason stay.
+ */
+export function useControlsMemories(): (loop: string) => ControlsMemory {
+  const [kept, setKept] = useState<ReadonlyMap<string, Kept>>(new Map());
+  // One set of handles per loop for good, since the controls' effects and callbacks depend on them.
+  const handles = useRef(new Map<string, Pick<ControlsMemory, "dispatch" | "setSettingsOpen" | "chainTail">>()).current;
+  return (loop) => {
+    let handle = handles.get(loop);
+    if (handle === undefined) {
+      const change = (next: (before: Kept) => Kept) => setKept((all) => new Map(all).set(loop, next(all.get(loop) ?? NOTHING_KEPT)));
+      handle = {
+        dispatch: (event) => change((before) => ({ ...before, state: controlsReducer(before.state, event) })),
+        setSettingsOpen: (settingsOpen) => change((before) => ({ ...before, settingsOpen })),
+        chainTail: { current: null },
+      };
+      handles.set(loop, handle);
+    }
+    return { ...(kept.get(loop) ?? NOTHING_KEPT), ...handle };
+  };
+}
+
 /**
  * The buttons at the top of a loop page, and what the last one said back.
  * The rules below are `controlsFor`'s (`ui/control-model.ts`); this
@@ -724,6 +781,8 @@ export function Controls({
   onSent,
   initial,
   contextMenu = false,
+  part,
+  memory,
   navigate,
   children,
 }: {
@@ -732,18 +791,26 @@ export function Controls({
   onSent: () => void;
   initial?: Partial<ControlsState>;
   contextMenu?: boolean;
+  /**
+   * One half of what `contextMenu` draws, for a phone (#996): `menu` is the
+   * row with its long press, `hold` what the loop is held for with its
+   * buttons, for the sheet the row opens. Each shows the answers to its own.
+   */
+  part?: "menu" | "hold";
+  /** Where the state is kept, for a page that may draw this loop's controls in another place while a command is out. */
+  memory?: ControlsMemory;
   navigate?: (path: string) => void;
   // The loop's heading; the action buttons sit to its right.
-  children: React.ReactNode;
+  children?: React.ReactNode;
 }) {
-  const [state, dispatch] = useReducer(controlsReducer, initial, initialControls);
+  const own = useOwnMemory(initial);
+  const { state, dispatch, settingsOpen, setSettingsOpen, chainTail } = memory ?? own;
   const tf = useTimeFormat();
   const { pending, confirm, why, checkout, recovery, last, lastBody, queued } = state;
   // Every Controls route is a relayed one, so `/api/control`'s lock is theirs.
   const command = useCommand("/api/control");
   const lock = { disabled: command.disabled, why: command.why };
 
-  const [settingsOpen, setSettingsOpen] = useState(false);
   // Lineup edits outlive the sheet; the Models button says when some are waiting.
   const draftChanges = useLineupDraftCount(entry.loop);
   // A saved orchestrator change waits for this run to be restarted.
@@ -773,8 +840,8 @@ export function Controls({
     nothingApplies,
   } = controlsFor(entry, status);
   // The sidebar and the agent cards are narrow: there a hold's decision buttons
-  // must sit side by side without crowding the question they answer.
-  const holdSize = contextMenu ? "xs" : "sm";
+  // must sit side by side without crowding the question they answer. The sheet has the room.
+  const holdSize = contextMenu && part !== "hold" ? "xs" : "sm";
 
   const send = useCallback(
     async (action: Action, body: Record<string, unknown> = {}): Promise<Answer | null> => {
@@ -800,17 +867,8 @@ export function Controls({
         onSent();
       }
     },
-    [entry, onSent, command.send],
+    [entry, onSent, command.send, dispatch],
   );
-
-  /**
-   * The steps a chain still had to send when its last answer asked to be
-   * re-issued against a new run: "Send to the new run" sends them too, so a
-   * re-issued Retry & start still starts.
-   */
-  // Kept with the very answer it follows, so a later plain command's answer
-  // can never pick up another chain's leftover steps.
-  const chainTail = useRef<{ answer: Answer; steps: [Action, Record<string, unknown>][] } | null>(null);
 
   /**
    * Commands sent one after another, each only once the last landed
@@ -831,7 +889,7 @@ export function Controls({
         }
       }
     },
-    [send],
+    [send, chainTail],
   );
 
   const open = (next: Confirm) => dispatch({ type: "open-confirm", confirm: next });
@@ -923,7 +981,7 @@ export function Controls({
   return (
     // On a card (contextMenu) the wrapper fills its grid cell, so every card in a row ends level.
     <div className={contextMenu ? "flex h-full flex-col gap-3" : "space-y-3"}>
-      <div className={cn("flex flex-wrap items-start justify-between gap-4", contextMenu && "flex-1")}>
+      {part !== "hold" && <div className={cn("flex flex-wrap items-start justify-between gap-4", contextMenu && "flex-1")}>
         {contextMenu ? (
           <ContextMenu>
             <ContextMenuTrigger asChild>
@@ -1112,7 +1170,7 @@ export function Controls({
             </span>
           )}
         </div>
-      </div>
+      </div>}
 
       <ConfirmDialog
         entry={entry}
@@ -1294,7 +1352,7 @@ export function Controls({
         </Notice>
       )}
 
-      {hold && (!contextMenu || canDecide) && (
+      {hold && part !== "menu" && (!contextMenu || canDecide || (part === "hold" && live)) && (
         <Notice
           tone="warn"
           icon={hold.kind === "pause" ? Pause : TriangleAlert}

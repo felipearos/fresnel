@@ -279,6 +279,13 @@ function RowForms() {
         />
         <RecordRow title="A row with that one fact alone" firstGives facts={["a-loop-with-a-name-far-too-long-for-the-one-line-it-has-all-to-itself"]} />
       </Example>
+      <Example name="record row · line two on two lines">
+        <RecordRow
+          title="A row whose text says too little in one line"
+          factLines={2}
+          facts={["a question that takes more than the one line it would have, and more than the two it gets here, so that its end is cut with dots at the second"]}
+        />
+      </Example>
       <Example name="record row · every status">
         {tones.map((tone) => (
           <RecordRow key={tone} title={`A row whose status is ${tone}`} status={{ tone, label: tone }} facts={["ada"]} value="3h" />

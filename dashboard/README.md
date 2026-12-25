@@ -3650,7 +3650,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   or verifier's card (local only; it reads `/api/agents/sentinel?pending=skip`
   or `/api/agents/verifier?pending=skip`, the base branch's rules the gate
   re-reads, without the open-PR lookup (#65)). Off, the gate keeps polling and
-  does nothing else until it is switched on again.
+  does nothing else until it is switched on again. `useSwitchedOff` gives the
+  same line to the phone's rows (#996).
 - `ui/settings.tsx`, `ui/settings-model.ts`, `ui/settings-form-model.ts` —
   a project's Settings pages (`/p/<project>/settings/<section>`), its own
   module so each section is added here rather than in the app shell. One
@@ -4440,9 +4441,9 @@ measures and drives them there.
   face at the left, an indent and a thin bar. With `onOpen` the whole row is one
   button, at least 44 px high, that opens a sheet; with `href` it is a link to a
   page. A row whose text may be cut must have one of them: there is no `CutText`
-  in a row, the sheet or the page shows the whole. `strong` is for a record
-  nobody has read; with `firstGives` the first fact is the one cut, so the ones
-  after it stay whole.
+  in a row, the sheet or the page shows the whole. `strong` is for a title
+  that is a name, or a record nobody has read; with `firstGives` the first fact is the one cut, so the ones
+  after it stay whole, and `factLines={2}` gives line two a second line.
 - `RecordList` (same file): rows under small group headings, the `first` few and
   a "Show all N" button. A page that opens the list from elsewhere holds its
   state with `all` and `onAll`.
@@ -4548,3 +4549,27 @@ sheet has every loop that needs the label, by role, and one action: "Copy
 command" for a missing label, "Open on GitHub" for any other. It closes when a
 read no longer has its label. The lists and the words are in
 `ui/labels-model.ts`; from `md` up the page keeps its two cards.
+
+### The Agents page on a phone
+
+`ui/agents-phone.tsx` draws the page under 768 px (#996); wider, it is the cards
+of `ui/app.tsx`. `ui/agent-rows-model.ts` gives each agent its group, its place
+and its two lines, from the overview, its control view and the cap:
+
+- *Needs you*: held for a decision, failed, failed and retrying, orphaned,
+  interrupted, blocked, stale, unknown, paused, in that order and the oldest
+  first. Twelve show before "Show all N".
+- *Running*: the others with a live supervisor, coders first. Six show.
+- *Not running*: completed, idle, and those with no checkout, in a closed fold.
+
+A counter of the strip goes to the first agent it counts, or to the page that
+lists its tickets. A tap on a row opens a sheet with every fact of the card,
+uncut (`ui/loop-parts.tsx` holds the parts both draw); a long press opens the
+card's menu. `Controls` draws the two halves of what sits on a card apart, with
+`part="menu"` on the row and `part="hold"` in the sheet. The rows wait for the
+control views for four seconds at most, so a read that hangs hides nobody.
+
+What must outlive a row or the sheet is kept by the page, by agent: the state of
+its controls (`useControlsMemories`), since a command often moves its agent to
+another group while its answer is still out, and its chat (`KeptTalk`), since
+closing the sheet is not the end of a conversation.
