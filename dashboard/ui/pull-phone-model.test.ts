@@ -6,12 +6,14 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { PullCheckResult, PullCheckView, PullCommentView, PullDetailView, PullReviewerView, PullRowView, PullStatusView, PullThreadView } from "../contracts";
+import type { PullCheckResult, PullCheckView, PullCommentView, PullDetailView, PullEventView, PullReviewerView, PullRowView, PullStatusView, PullThreadView } from "../contracts";
 import type { NextActor } from "./blocked-model";
 import type { CheckTally } from "./pull-detail-model";
 import {
   checksSummary,
   commentsFold,
+  excerptOf,
+  FIRST_EVENTS,
   inTheWay,
   type KnownPull,
   orderThreads,
@@ -21,6 +23,7 @@ import {
   repliesWord,
   restWord,
   splitChecks,
+  timelineRows,
   type WayRow,
 } from "./pull-phone-model";
 import type { TicketRow } from "./side-panel-model";
@@ -422,6 +425,70 @@ describe("commentsFold", () => {
   it("says when there is nothing to show", () => {
     expect(fold()).toEqual({ count: 0, summary: "No comments yet", startsOpen: false, tone: undefined });
     expect(fold({ comments: [comment({ body: "<!-- ralph:x -->" })] })).toMatchObject({ count: 0, summary: "Only hidden markers" });
+  });
+});
+
+describe("timelineRows", () => {
+  const event = (kind: PullEventView["kind"], ref: string): PullEventView => ({ kind, at: null, actor: null, text: null, url: null, verdict: null, label: null, subject: null, ref });
+  const commit = (ref: string) => event("committed", ref);
+  const others = (count: number) => Array.from({ length: count }, (_, at) => event("labeled", `l${at}`));
+  const said = (events: PullEventView[], all = false) => timelineRows(events, all).map((row) => [row.key, ...row.events.map(({ ref }) => ref)]);
+
+  it("puts the newest first, in a run of commits too", () => {
+    expect(said([commit("a"), commit("b"), event("commented", "c"), commit("d")])).toEqual([[3, "d"], [2, "c"], [0, "b", "a"]]);
+    expect(said([])).toEqual([]);
+  });
+
+  it("cuts inside a run, which keeps the key it has when whole", () => {
+    const events = [event("assigned", "z"), commit("a"), commit("b"), commit("c"), ...others(FIRST_EVENTS - 2)];
+    expect(said(events).at(-1)).toEqual([1, "c", "b"]);
+    expect(said(events, true).slice(-2)).toEqual([[1, "c", "b", "a"], [0, "z"]]);
+  });
+
+  it("leaves one commit of a run cut to its last", () => {
+    expect(said([commit("a"), commit("b"), ...others(FIRST_EVENTS - 1)]).at(-1)).toEqual([0, "b"]);
+  });
+
+  it("counts events, not rows, and cuts nothing at exactly ten", () => {
+    const count = (events: PullEventView[]) => timelineRows(events, false).flatMap((row) => row.events).length;
+    expect(count(others(FIRST_EVENTS))).toBe(10);
+    expect(said(others(FIRST_EVENTS))).toEqual(said(others(FIRST_EVENTS), true));
+    expect(count([commit("a"), commit("b"), commit("c"), ...others(FIRST_EVENTS)])).toBe(10);
+    expect(count([...others(FIRST_EVENTS), commit("a"), commit("b"), commit("c")])).toBe(10);
+  });
+
+  it("keeps every key when an event arrives", () => {
+    const events = [commit("a"), commit("b"), event("commented", "c"), commit("d")];
+    const keys = (list: PullEventView[], all: boolean) => new Map(timelineRows(list, all).flatMap((row) => row.events.map(({ ref }) => [ref, row.key] as const)));
+    for (const next of [commit("new"), event("merged", "new")]) {
+      const after = keys([...events, next], true);
+      for (const [ref, key] of keys(events, true)) expect(after.get(ref)).toBe(key);
+    }
+    // One more event moves the cut into the run; its key stays.
+    const long = [commit("a"), commit("b"), ...others(FIRST_EVENTS - 2)];
+    expect(keys([...long, event("merged", "new")], false).get("b")).toBe(keys(long, false).get("b"));
+  });
+});
+
+describe("excerptOf", () => {
+  it("draws a short body whole", () => {
+    expect(excerptOf("Looks **good**.")).toBeNull();
+    expect(excerptOf("x".repeat(100))).toBeNull();
+    expect(excerptOf("one\n\ntwo\n\nthree")).toBeNull();
+  });
+
+  it("cuts a body with more text or more lines, to its plain words", () => {
+    expect(excerptOf("x".repeat(101))).toBe("x".repeat(101));
+    expect(excerptOf("- **one**\n- two\n- three\n- four")).toBe("one two three four");
+  });
+
+  it("does not count hidden markers", () => {
+    expect(excerptOf(`<!-- ${"x".repeat(200)} -->\nDone.`)).toBeNull();
+    expect(excerptOf(`<!-- ${"x".repeat(200)} -->`)).toBeNull();
+  });
+
+  it("draws an image alone whole, however long its address", () => {
+    expect(excerptOf(`![](https://example.org/${"x".repeat(200)}.png)`)).toBeNull();
   });
 });
 

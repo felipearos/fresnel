@@ -172,12 +172,12 @@ export function Who({ actor, size = "sm", github = true, whole = false }: { acto
   );
 }
 
-export function LabelChip({ label }: { label: PullLabelView }) {
+export function LabelChip({ label, whole = false }: { label: PullLabelView; /** A long name wraps instead of being cut. */ whole?: boolean }) {
   const style = labelStyle(label.color);
   return (
     // A description says something the chip does not; without one the native title only finishes a cut name.
     <Tip content={label.description}>
-      <Badge variant="outline" className="max-w-48 truncate rounded-full font-normal" style={style ?? undefined} title={label.description ? undefined : label.name}>
+      <Badge variant="outline" className={whole ? "h-auto max-w-full rounded-xl text-left font-normal [overflow-wrap:anywhere] whitespace-normal" : "max-w-48 truncate rounded-full font-normal"} style={style ?? undefined} title={label.description ? undefined : label.name}>
         {label.name}
       </Badge>
     </Tip>
@@ -200,7 +200,7 @@ const MARKDOWN = cn(
   "[&_img]:inline-block [&_img]:max-w-full [&_table]:block [&_table]:overflow-x-auto [&_table]:text-xs",
 );
 
-function Markdown({ children, className }: { children: string; className?: string }) {
+export function Markdown({ children, className }: { children: string; className?: string }) {
   return (
     <div className={cn(MARKDOWN, className)}>
       <Streamdown mode="static" controls={false} className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
@@ -872,15 +872,15 @@ export function Timeline({ detail }: { detail: PullDetailView }) {
   );
 }
 
-function Marker({ icon: Icon, tone }: { icon: LucideIcon; tone?: string | undefined }) {
+export function Marker({ icon: Icon, tone, className }: { icon: LucideIcon; tone?: string | undefined; className?: string }) {
   return (
-    <span className="relative z-10 grid size-5 shrink-0 place-items-center rounded-full border bg-background">
+    <span className={cn("relative z-10 grid size-5 shrink-0 place-items-center rounded-full border bg-background", className)}>
       <Icon className={cn("size-3", tone ?? "text-muted-foreground")} aria-hidden />
     </span>
   );
 }
 
-function When({ at, now }: { at: string | null; now: number }) {
+export function When({ at, now }: { at: string | null; now: number }) {
   const age = shortAge(at, now);
   return age === null ? null : <span className="ml-auto shrink-0 pl-2 text-muted-foreground tabular-nums">{age}</span>;
 }
@@ -916,9 +916,14 @@ function CommitsItem({ events, now }: { events: PullEventView[]; now: number }) 
   );
 }
 
-function EventItem({ event, now }: { event: PullEventView; now: number }) {
-  const verdict = event.kind === "reviewed" && event.verdict ? VERDICT_LOOK[event.verdict] : null;
-  const look = verdict ? { icon: verdict.icon, tone: verdict.tone } : EVENT_LOOK[event.kind];
+const verdictOf = (event: PullEventView) => (event.kind === "reviewed" && event.verdict ? VERDICT_LOOK[event.verdict] : null);
+
+/** An event's icon and its colour: a review's are its verdict's. */
+export const eventLook = (event: PullEventView): { icon: LucideIcon; tone?: string } => verdictOf(event) ?? EVENT_LOOK[event.kind];
+
+/** What happened, in words: the same on the desktop and on a phone, where a long label name wraps (`wholeLabel`). */
+export function EventWords({ event, wholeLabel = false }: { event: PullEventView; wholeLabel?: boolean }) {
+  const verdict = verdictOf(event);
   const who = <span className="font-medium text-foreground">{event.actor ? displayLogin(event.actor.login) : "someone"}</span>;
   let line: ReactNode;
   switch (event.kind) {
@@ -928,7 +933,7 @@ function EventItem({ event, now }: { event: PullEventView; now: number }) {
     case "reviewed":
       line = (
         <>
-          {who} {verdict?.word === "Commented" ? "reviewed" : (verdict?.word.toLowerCase() ?? "reviewed")}
+          {who} {verdict === null || verdict.word === "Commented" ? "reviewed" : verdict.word.toLowerCase()}
         </>
       );
       break;
@@ -936,7 +941,7 @@ function EventItem({ event, now }: { event: PullEventView; now: number }) {
     case "unlabeled":
       line = (
         <>
-          {who} {event.kind === "labeled" ? "added" : "removed"} {event.label ? <LabelChip label={event.label} /> : "a label"}
+          {who} {event.kind === "labeled" ? "added" : "removed"} {event.label ? <LabelChip label={event.label} whole={wholeLabel} /> : "a label"}
         </>
       );
       break;
@@ -1011,13 +1016,20 @@ function EventItem({ event, now }: { event: PullEventView; now: number }) {
     default:
       line = who;
   }
+  return line;
+}
+
+function EventItem({ event, now }: { event: PullEventView; now: number }) {
+  const look = eventLook(event);
   const card = (event.kind === "commented" || event.kind === "reviewed") && event.text !== null;
   return (
     <>
       <Marker icon={look.icon} tone={look.tone} />
       <div className="min-w-0 flex-1 pt-0.5 text-xs">
         <p className="flex items-center text-muted-foreground">
-          <span className="flex min-w-0 flex-wrap items-center gap-1">{line}</span>
+          <span className="flex min-w-0 flex-wrap items-center gap-1">
+            <EventWords event={event} />
+          </span>
           <When at={event.at} now={now} />
         </p>
         {card && (

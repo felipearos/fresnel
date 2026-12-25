@@ -46,7 +46,6 @@ import {
   PullTabs,
   RESULT_LOOK,
   STATUS_LOOK,
-  Timeline,
   VERDICT_LOOK,
   Who,
   type DetailTab,
@@ -54,6 +53,7 @@ import {
 } from "./pull-detail";
 import { checkDuration, displayLogin, headerTitle, labelStyle, pullHeaderStatus, tallyChecks, type PullHeaderStatus } from "./pull-detail-model";
 import { checksSummary, commentsFold, inTheWay, pullActor, pullAge, pullDetailsSummary, restWord, splitChecks, type WayPart, type WayRow, type WayTone } from "./pull-phone-model";
+import { TimelinePhone } from "./pull-timeline-phone";
 import { ReadNote } from "./read-note";
 import { pullRead } from "./reads";
 import { pullHref, repoPage } from "./repositories";
@@ -217,7 +217,7 @@ export function PullPhone({
               )}
             </TabsContent>
             <TabsContent value="timeline" className="min-w-0">
-              {detail === null ? <BodySkeleton /> : <Timeline detail={detail} />}
+              {detail === null ? <BodySkeleton /> : <TimelinePhone detail={detail} />}
             </TabsContent>
             {/* `clip`, not `hidden`: that one would make a second scroll of it. */}
             <TabsContent value="code" className="min-w-0 overflow-x-clip">

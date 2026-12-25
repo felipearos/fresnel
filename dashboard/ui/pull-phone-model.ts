@@ -1,15 +1,16 @@
 /**
  * A pull request on a phone (#1016): what stands between it and `main`, who
- * acts next, which checks need a look, the order of its review threads, and the
- * one line each folded part says.
+ * acts next, which checks need a look, the order of its review threads, the rows
+ * of its timeline, and the one line each folded part says.
  * `.tsx` has no tests, so these decisions are here. The backlog knows less of a
  * pull request than its full read does, so the sheet says what it can from the
  * row or the per-ticket status until that read arrives.
  */
 import { discountLeftoverRules, isQueueCheck } from "../check-reading";
-import type { PullCheckView, PullCommentView, PullDetailView, PullRowView, PullState, PullStatusView, PullThreadView } from "../contracts";
+import type { PullCheckView, PullCommentView, PullDetailView, PullEventView, PullRowView, PullState, PullStatusView, PullThreadView } from "../contracts";
 import type { NextActor } from "./blocked-model";
-import { checksLine, type CheckTally, displayLogin, tallyChecks } from "./pull-detail-model";
+import { firstWords } from "./first-words";
+import { checksLine, type CheckTally, displayLogin, tallyChecks, visibleText } from "./pull-detail-model";
 import { shortAge, type TicketRow } from "./side-panel-model";
 import { splitComments } from "./ticket-phone-model";
 
@@ -193,6 +194,47 @@ export function commentsFold(
   const author = newest?.author ? displayLogin(newest.author.login) : "someone";
   const age = shortAge(newest?.at ?? null, nowMs);
   return { count, summary: age === null ? author : `${author} · ${age}`, startsOpen, tone: undefined };
+}
+
+/* ---------------------------------------------------------------- timeline */
+
+/** How many events the timeline starts with: what happened last is what a phone is opened for. */
+export const FIRST_EVENTS = 10;
+
+/** One row of the timeline: an event, or a run of commits, newest first. */
+export interface TimelineRow {
+  /** Where its oldest event stands in the whole timeline, so that an open row stays open when an event arrives or older ones are shown. */
+  key: number;
+  events: PullEventView[];
+}
+
+/** The timeline's rows, newest first, out of `events`, oldest first: the last `FIRST_EVENTS` of them, or `all`. */
+export function timelineRows(events: readonly PullEventView[], all: boolean): TimelineRow[] {
+  const from = all ? 0 : Math.max(0, events.length - FIRST_EVENTS);
+  const rows: TimelineRow[] = [];
+  let key = 0;
+  events.forEach((event, at) => {
+    const inRun = event.kind === "committed" && events[at - 1]?.kind === "committed";
+    // Followed before the cut too: a run cut in two keeps the key it has when it is whole.
+    if (!inRun) key = at;
+    if (at < from) return;
+    const newest = rows[0];
+    if (inRun && newest !== undefined) newest.events.unshift(event);
+    else rows.unshift({ key, events: [event] });
+  });
+  return rows;
+}
+
+/** A body this short is drawn whole: it takes about the three lines an excerpt would. */
+const WHOLE_CHARS = 100;
+const WHOLE_LINES = 3;
+
+/** The plain text a long body is cut to three lines of, or null when it is drawn whole. */
+export function excerptOf(body: string): string | null {
+  const text = visibleText(body);
+  if (text.length <= WHOLE_CHARS && text.split("\n").filter((line) => line.trim() !== "").length <= WHOLE_LINES) return null;
+  // No words, such as an image alone: there is nothing to cut.
+  return firstWords(body) || null;
 }
 
 /* ----------------------------------------------------------------- details */
