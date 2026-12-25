@@ -143,8 +143,9 @@ const TABBED = [
   { page: "/usage", tabs: ["Tasks", "Loops", "Models", "Days"], choices: ["All projects", "This machine"] },
 ] as const;
 
-/** The views of All projects, by the names on their tabs. */
-const FACTORY_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline", "Lanes"] as const;
+/** The views of All projects on a phone and on a desktop, by the names on their tabs. */
+const FACTORY_PHONE_VIEWS = ["Overview", "Agents", "Pipeline", "Timeline"] as const;
+const FACTORY_WIDE_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline", "Lanes"] as const;
 
 /**
  * How long each page may be, in screens of 390 by 844, as it opens: no fold
@@ -193,11 +194,9 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/usage tab Models": 4,
   "/usage tab Days": 4,
   "factory:/factory tab Overview": 1.5,
-  "factory:/factory tab Inbox": 5.5,
-  "factory:/factory tab Matrix": 2.5,
+  "factory:/factory tab Agents": 2.0,
   "factory:/factory tab Pipeline": 4.5,
   "factory:/factory tab Timeline": 4.5,
-  "factory:/factory tab Lanes": 3,
   "/loops/ada sheet models": 2.5,
   "/ sheet difficulty routing": 2.5,
   "/ sheet verifier": 2.5,
@@ -213,7 +212,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
 const BUDGETED: readonly string[] = [
   ...PHONE_PAGES.map((path) => budgetLine(path)),
   ...TABBED.flatMap(({ page, tabs }) => tabs.map((tab) => budgetLine(ofProject(page), { tab }))),
-  ...FACTORY_VIEWS.map((tab) => budgetLine("/factory", { tab })),
+  ...FACTORY_PHONE_VIEWS.map((tab) => budgetLine("/factory", { tab })),
 ];
 
 /** The lines of sheets, which are checked beside the list of the sheets. */
@@ -722,7 +721,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     await onEachScreen("/factory", async (page, width) => {
       const tabs = page.getByRole("tablist", { name: "View the factory" }).getByRole("tab");
       const names = await tabs.allTextContents();
-      expect(names).toEqual(FACTORY_VIEWS);
+      expect(names).toEqual(FACTORY_PHONE_VIEWS);
+      // All of them at once, with nothing to swipe.
+      expect(await page.getByRole("tablist", { name: "View the factory" }).evaluate((strip) => strip.scrollWidth - strip.clientWidth)).toBeLessThanOrEqual(0);
+      for (const [at, name] of names.entries()) {
+        const { x, width: wide } = await boxOf(tabs.nth(at));
+        if (x < 0 || x + wide > width) problems.push(`${name} at ${width}px: the tab does not fit beside the others`);
+      }
       // A stored world the demo no longer reads would run, and the lengths with it.
       expect(await page.evaluate(async (path) => (await fetch(path)).json(), DEMO_CLOCK_PATH)).toMatchObject({ paused: true, elapsedMs: 0 });
       // Backwards too: the strip then has to scroll both ways to show the chosen tab.
@@ -753,12 +758,28 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     const ROW = '[data-slot="record-row"]';
     /** The header's height: a place that was jumped to starts right under it. */
     const HEADER = 48;
+    /** Where the page remembers its view, a phone's or a desktop's. */
+    const VIEW_KEY = "ralph.factory.view";
 
     const sheetOn = (page: Page): Locator => page.locator("[data-detail-sheet]");
     /** By its mark: what needs you names the project in its rows too. */
     const projectRow = (page: Page, id: string): Locator => page.locator(`[data-record="floor-project:${id}"]`);
     const counter = (page: Page, label: string): Locator => page.locator(STRIP).getByRole("button", { name: label });
     const heading = (page: Page, name: string | RegExp): Locator => page.getByRole("heading", { level: 3, name });
+
+    /** One choice of what the Agents view groups by. */
+    const grouping = (page: Page, name: string, checked?: boolean): Locator =>
+      page.getByRole("radiogroup", { name: "Group the agents by" }).getByRole("radio", { name, exact: true, ...(checked === undefined ? {} : { checked }) });
+    /** The button that folds a group by state, whose name ends in how many it holds. */
+    const groupHeader = (page: Page, title: string): Locator => heading(page, new RegExp(`^${title} \\d+$`)).getByRole("button");
+
+    /** Drops the choices and folds the tab remembers: the next screen is opened in the same tab and has to start as new. */
+    async function forget(page: Page): Promise<void> {
+      await page.evaluate((key) => {
+        sessionStorage.clear();
+        localStorage.removeItem(key);
+      }, VIEW_KEY);
+    }
 
     async function waitFocus(place: Locator, what: string): Promise<void> {
       await expect.poll(() => place.evaluate((element) => element === document.activeElement), { timeout: RENDER_TIMEOUT_MS, message: `the focus is on ${what}` }).toBe(true);
@@ -788,15 +809,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       (await page.evaluate(auditPage)).map(({ rule, element, detail }) => `${what} at ${width}px: ${rule}: ${element} (${detail})`);
 
     /** How a project's reads are answered, by project id or "*" for all of them; the demo's own answer when it has no line. */
-    type Reads = Record<string, "fail" | "never" | "empty" | "no tickets" | "tickets pending">;
+    type Reads = Record<string, "fail" | "never" | "empty" | "no tickets" | "tickets pending" | "one on CI">;
     type Steered = Window & { __reads: Reads; __sent: string[] };
 
     /**
-     * A phone at All projects whose project reads answer as `reads` says from
-     * the very first. The demo puts its own `fetch` on the window when it
-     * boots, so what it puts there is wrapped, not what was there before.
+     * A phone whose project reads answer as `reads` says from the very first.
+     * The demo puts its own `fetch` on the window when it boots, so what it
+     * puts there is wrapped, not what was there before.
      */
-    async function steeredPhone(reads: Reads): Promise<{ context: BrowserContext; page: Page }> {
+    async function steeredContext(reads: Reads): Promise<BrowserContext> {
       const context = await stillPhone();
       await context.addInitScript((first) => {
         const seen = window as unknown as Steered;
@@ -816,10 +837,25 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           // As the server answers a census it could not take: a good response that holds none.
           if (how === "no tickets" && read === "frontier") return Response.json({ readAt: new Date().toISOString(), view: null, problem: "the quota is spent" });
           const response = await real.call(window, input, init);
+          if (how === "one on CI" && read === "loops") {
+            const body = await response.json();
+            const agent = body.loops.find((loop: { supervisor: string; loopStatus: string }) => loop.supervisor === "alive" && loop.loopStatus === "running");
+            agent.lastEvent = { ...agent.lastEvent, name: "ci-wait" };
+            return Response.json(body);
+          }
           return how === "empty" ? Response.json({ ...(await response.json()), loops: [], frontier: null }) : response;
         };
         Object.defineProperty(window, "fetch", { configurable: true, get: () => steered, set: (next: typeof window.fetch) => { real = next; } });
       }, reads);
+      return context;
+    }
+
+    /** The demo stands still at a moment when no agent waits on CI, and a counter at zero is not drawn. */
+    const phoneWithOneOnCi = (): Promise<BrowserContext> => steeredContext({ storefront: "one on CI" });
+
+    /** Such a phone, at All projects. */
+    async function steeredPhone(reads: Reads): Promise<{ context: BrowserContext; page: Page }> {
+      const context = await steeredContext(reads);
       const page = await context.newPage();
       page.setDefaultTimeout(RENDER_TIMEOUT_MS);
       await page.goto(`${demo!.origin}/factory`, { timeout: RENDER_TIMEOUT_MS });
@@ -878,16 +914,35 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await expectUnderHeader(firstTicket);
         const problems = await faultsOf(page, "the whole list", width);
 
-        for (const [label, tab] of [["working", "Inbox"], ["queued", "Pipeline"]] as const) {
-          await counter(page, label).tap();
-          const chosen = page.getByRole("tab", { name: tab, selected: true });
-          await chosen.waitFor();
-          await waitFocus(chosen, `the ${tab} tab`);
+        const toOverview = async (): Promise<void> => {
           await page.getByRole("tab", { name: "Overview" }).tap();
           await page.locator(STRIP).waitFor();
+        };
+        const groups = [["working", "Working"], ["waiting on CI", "Waiting on CI or merge"], ["idle", "Idle"]] as const;
+        for (const [at, [label, title]] of groups.entries()) {
+          await counter(page, label).tap();
+          await page.getByRole("tab", { name: "Agents", selected: true }).waitFor();
+          await grouping(page, "State", true).waitFor();
+          const header = groupHeader(page, title);
+          await waitFocus(header, `the ${title} group`);
+          expect(await header.getAttribute("aria-expanded")).toBe("true");
+          // A page that ends before the header reaches the top still shows it. Listed, not thrown: one run then says it of every counter.
+          const { y } = await boxOf(header);
+          const left = await page.evaluate(() => Math.round(document.documentElement.scrollHeight - window.innerHeight - window.scrollY));
+          const placed = y >= HEADER && (y <= HEADER + 16 || (left <= 1 && y + 48 <= page.viewportSize()!.height));
+          if (!placed) problems.push(`${title} at ${width}px: its header is at ${Math.round(y)}px, not right under the page's, with ${left}px left to scroll`);
+          // Those no counter has opened yet are still closed: it was the counter that opened this one.
+          for (const [, later] of groups.slice(at + 1)) expect(await groupHeader(page, later).getAttribute("aria-expanded"), later).toBe("false");
+          await toOverview();
         }
+        await counter(page, "queued").tap();
+        const pipeline = page.getByRole("tab", { name: "Pipeline", selected: true });
+        await pipeline.waitFor();
+        await waitFocus(pipeline, "the Pipeline tab");
+        await toOverview();
+        await forget(page);
         expect(problems, problems.join("\n")).toEqual([]);
-      }, stillPhone);
+      }, phoneWithOneOnCi);
     });
 
     it("opens a project's card and a reason's tickets in a sheet, and Back closes it", async () => {
@@ -1029,6 +1084,198 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       }
     });
 
+    describe("the Agents view (#1025)", () => {
+      const PANEL = '[role="tabpanel"][data-state="active"]';
+
+      interface DrawnGroup {
+        /** The header's text: the title, then a count or a summary. */
+        header: string;
+        open: boolean;
+        rows: { href: string | null; tag: string; title: string; text: string; cut: boolean }[];
+        /** The button under the rows, or "". */
+        more: string;
+      }
+
+      /** Every group as it is drawn, in one reading: a poll can redraw the rows between two. */
+      const groupsOn = (page: Page): Promise<DrawnGroup[]> =>
+        page.locator(`${PANEL} [data-slot="fold"]`).evaluateAll((folds, rowSelector) => {
+          const plain = (element: Element | null): string => (element?.textContent ?? "").replace(/\s+/g, " ").trim();
+          return folds.map((fold) => {
+            const button = fold.querySelector("h3 > button")!;
+            return {
+              header: plain(button),
+              open: button.getAttribute("aria-expanded") === "true",
+              rows: [...fold.querySelectorAll(rowSelector)].map((row) => {
+                const title = row.querySelector(".line-clamp-2")!;
+                return {
+                  href: row.getAttribute("href"),
+                  tag: row.tagName,
+                  title: plain(title),
+                  text: plain(row),
+                  cut: title.scrollHeight > title.clientHeight + 1 || title.scrollWidth > title.clientWidth,
+                };
+              }),
+              more: plain(fold.querySelector('[data-slot="record-list"] > button')),
+            };
+          });
+        }, ROW);
+
+      /** Opens every group and all of each list. Clicked in the page: there are dozens. */
+      async function openAll(page: Page): Promise<void> {
+        await page.waitForFunction(
+          (panel) => {
+            const closed = [...document.querySelectorAll<HTMLElement>(`${panel} h3 > button[aria-expanded="false"], ${panel} [data-slot="record-list"] > button[aria-expanded="false"]`)];
+            for (const button of closed) button.click();
+            return closed.length === 0;
+          },
+          PANEL,
+          { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+        );
+      }
+
+      async function choose(page: Page, name: string, width: number): Promise<void> {
+        await grouping(page, name).tap();
+        await grouping(page, name, true).waitFor();
+        await settled(page, width);
+      }
+
+      const holdsStopped = ({ rows }: DrawnGroup): boolean => rows.some(({ text }) => /Stopped, last seen/.test(text));
+
+      it("lists the same agents by state, by project and by role, each a link to its page", async () => {
+        await onEachScreen("/factory", async (page, width) => {
+          const problems: string[] = [];
+          const counted = async (label: string): Promise<number> => Number.parseInt(await counter(page, label).innerText(), 10);
+          const [stopped, working, waiting, idle] = [await counted("agents stopped"), await counted("working"), await counted("waiting on CI"), await counted("idle")];
+          expect([stopped, waiting]).toEqual([3, 1]);
+
+          await page.getByRole("tab", { name: "Agents" }).tap();
+          await grouping(page, "State", true).waitFor();
+          await settled(page, width);
+
+          const byState = await groupsOn(page);
+          expect(byState.map(({ header, open }) => [header, open])).toEqual([
+            [`Stopped ${stopped}`, true],
+            [`Working ${working}`, true],
+            [`Waiting on CI or merge ${waiting}`, false],
+            [`Idle ${idle}`, false],
+            [expect.stringMatching(/^Down [1-9]\d*$/), false],
+          ]);
+          expect(byState[0]!.rows).toHaveLength(stopped);
+          expect(byState[0]!.rows[0]!.text).toContain("#4106 Move the settings page to tabs");
+          expect(byState[1]!.rows).toHaveLength(8);
+          expect(byState[1]!.more).toBe(`Show all ${working}`);
+          problems.push(...(await faultsOf(page, "by state", width)));
+
+          /** Everything open: what holds in every grouping, and the agents it lists. */
+          const everyAgent = async (what: string): Promise<{ groups: DrawnGroup[]; hrefs: string[] }> => {
+            await openAll(page);
+            await settled(page, width);
+            const groups = await groupsOn(page);
+            const rows = groups.flatMap((group) => group.rows);
+            for (const { href, tag, title, text, cut } of rows) {
+              const loop = /^\/p\/[^/]+\/loops\/([^/]+)$/.exec(href ?? "")?.[1];
+              const said = `${what} at ${width}px: ${text}`;
+              if (tag !== "A" || loop === undefined || !title.startsWith(`${decodeURIComponent(loop)} · `)) problems.push(`${said}: is no link to its loop's page (${href})`);
+              if (!/(Stopped|Working|Waiting|Idle|Paused|Down), last seen (<1m|\d+\s?[smhd].*) ago|(Idle|Down) —, last seen at no known time/.test(text)) problems.push(`${said}: lacks its state or its age`);
+              if (cut) problems.push(`${said}: its title is cut`);
+            }
+            problems.push(...(await faultsOf(page, `${what}, all open`, width)));
+            return { groups, hrefs: rows.map(({ href }) => href ?? "").sort() };
+          };
+
+          const { groups, hrefs } = await everyAgent("by state");
+          expect(groups[1]!.rows).toHaveLength(working);
+          for (const { header, rows } of groups) expect(header).toMatch(new RegExp(` ${rows.length}$`));
+          expect(hrefs).toHaveLength(56);
+          expect(new Set(hrefs).size).toBe(56);
+
+          for (const name of ["Project", "Role"]) {
+            const what = `by ${name.toLowerCase()}`;
+            await choose(page, name, width);
+            const opened = (await groupsOn(page)).filter(({ open }) => open).map(({ header }) => header);
+            problems.push(...(await faultsOf(page, what, width)));
+            const all = await everyAgent(what);
+            expect(opened.length, what).toBeGreaterThan(0);
+            expect(opened, `${what}: only a stopped agent opens a group`).toEqual(all.groups.filter(holdsStopped).map(({ header }) => header));
+            expect(all.hrefs, what).toEqual(hrefs);
+          }
+
+          const row = page.locator(`${PANEL} ${ROW}`).last();
+          const href = (await row.getAttribute("href"))!;
+          await row.tap();
+          await page.waitForURL(`${demo!.origin}${href}`);
+          await page.locator(PANEL).waitFor({ state: "detached" });
+          expect(await rendered(page)).toBe(true);
+          expect(await page.locator("[data-page-body]").innerText()).toContain(decodeURIComponent(href.split("/").at(-1)!));
+          // Back finds the list as it was left: the grouping, the folds and every "Show all".
+          await page.goBack();
+          await grouping(page, "Role", true).waitFor();
+          expect((await groupsOn(page)).flatMap(({ rows }) => rows)).toHaveLength(56);
+          // From a counter that goes with its view, the focus goes to the new view's tab.
+          await page.getByRole("tab", { name: "Pipeline" }).tap();
+          await page.getByRole("button", { name: /need you$/ }).tap();
+          await waitFocus(page.getByRole("tab", { name: "Overview", selected: true }), "the Overview tab");
+          await forget(page);
+          expect(problems, problems.join("\n")).toEqual([]);
+        }, phoneWithOneOnCi);
+      });
+
+      it("says which project was not read, and why", async () => {
+        const { context, page } = await steeredPhone({ storefront: "fail" });
+        try {
+          expect(await rendered(page)).toBe(true);
+          await page.getByRole("tab", { name: "Agents" }).tap();
+          await grouping(page, "Project").tap();
+          const group = page.locator(`${PANEL} [data-slot="fold"]`).filter({ has: heading(page, /storefront/) });
+          const header = group.getByRole("button");
+          expect(await header.innerText()).toContain("Could not be read");
+          // A count of its agents would be a zero nobody checked.
+          expect(await header.innerText()).not.toMatch(/\d/);
+          await header.tap();
+          await group.getByText(/the host is away/).waitFor();
+          const problems: string[] = [];
+          for (const screen of SCREENS) {
+            await page.setViewportSize(screen);
+            await settled(page, screen.width);
+            expect(await group.getByText(/the host is away/).isVisible()).toBe(true);
+            problems.push(...(await faultsOf(page, "a project not read", screen.width)));
+          }
+          expect(problems, problems.join("\n")).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      });
+
+      it("opens for a view only the desktop has, and the other way round, and leaves what is remembered", async () => {
+        const context = await stillPhone();
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await page.goto(`${demo!.origin}/factory`, { timeout: RENDER_TIMEOUT_MS });
+          const desktop = { width: 1280, height: 900 };
+          for (const { remembered, screens, tab } of [
+            { remembered: "matrix", screens: SCREENS, tab: "Agents" },
+            { remembered: "inbox", screens: SCREENS, tab: "Overview" },
+            { remembered: "agents", screens: [desktop], tab: "Matrix" },
+          ]) {
+            await page.evaluate(([key, view]) => localStorage.setItem(key, view), [VIEW_KEY, remembered] as const);
+            await page.setViewportSize(screens[0]!);
+            await page.reload({ timeout: RENDER_TIMEOUT_MS });
+            for (const screen of screens) {
+              await page.setViewportSize(screen);
+              expect(await rendered(page)).toBe(true);
+              await settled(page, screen.width);
+              const chosen = page.getByRole("tablist", { name: "View the factory" }).getByRole("tab", { selected: true });
+              expect(await chosen.allTextContents(), `${remembered} at ${screen.width}px`).toEqual([tab]);
+              expect(await page.evaluate((key) => localStorage.getItem(key), VIEW_KEY)).toBe(remembered);
+            }
+          }
+        } finally {
+          await context.close();
+        }
+      });
+    });
+
     it("is as it was on a desktop: six tabs, six figures and the project cards", async () => {
       const context = await stoodStill(await browser!.newContext({ viewport: { width: 1280, height: 900 } }));
       try {
@@ -1036,7 +1283,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         page.setDefaultTimeout(RENDER_TIMEOUT_MS);
         await page.goto(`${demo!.origin}/factory`, { timeout: RENDER_TIMEOUT_MS });
         expect(await rendered(page)).toBe(true);
-        expect(await page.getByRole("tablist", { name: "View the factory" }).getByRole("tab").allTextContents()).toEqual(FACTORY_VIEWS);
+        expect(await page.getByRole("tablist", { name: "View the factory" }).getByRole("tab").allTextContents()).toEqual(FACTORY_WIDE_VIEWS);
         await page.getByText("10 projects · 56 agents", { exact: true }).waitFor();
         // The figures stand over the tabs, each a number and its label.
         const figures = page.locator("[data-page-body] .text-2xl + span");
