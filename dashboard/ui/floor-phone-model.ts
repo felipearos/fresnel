@@ -18,8 +18,8 @@ import { emptyFloorLine, floorNotes } from "./floor-reads-model";
 
 export type NeedsRow = { kind: "agent"; key: string; item: AttentionItem } | { kind: "ask"; key: string; ask: TicketAsk };
 
-/** When an agent stopped; a time nobody can read sorts after every known one. */
-function stoppedAt({ at }: AttentionItem): number {
+/** When an agent stopped, to put the longest stopped first; a time nobody can read sorts after every known one. */
+export function stoppedMs(at: string | null): number {
   const ms = Date.parse(at ?? "");
   return Number.isNaN(ms) ? Number.MAX_SAFE_INTEGER : ms;
 }
@@ -31,7 +31,7 @@ function stoppedAt({ at }: AttentionItem): number {
  */
 export function needsRows(reads: readonly ProjectRead[], nowMs: number): NeedsRow[] {
   // Both sorts are stable: ties keep attention()'s project and loop order, and ticketAsks()'s order of the reads.
-  const agents = [...attention(reads, nowMs)["needs-you"]].sort((a, b) => stoppedAt(a) - stoppedAt(b));
+  const agents = [...attention(reads, nowMs)["needs-you"]].sort((a, b) => stoppedMs(a.at) - stoppedMs(b.at));
   const asks = [...ticketAsks(reads, nowMs)].sort((a, b) => askRank(a.why) - askRank(b.why));
   return [
     ...agents.map((item): NeedsRow => ({ kind: "agent", key: item.key, item })),

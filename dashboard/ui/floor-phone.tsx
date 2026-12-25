@@ -16,6 +16,7 @@ import type { ProjectRead, ReadOutcome } from "./factory-model";
 import { age, type ProjectSummary, projectSummaries, type TicketAsk } from "./factory-views-model";
 import { AgentFace, FloorContext, LOADING_LABEL, placeholderIds, plural, ProjectAgents, ProjectMark, TicketBar } from "./factory-views";
 import { askTitle, floorCounts, isAsleep, type NeedsRow, needsRows, nothingLine, projectFacts, projectStatus, ticketsOutcome, ticketsPending } from "./floor-phone-model";
+import type { StateGroup } from "./floor-agents-model";
 import { Fold } from "./fold";
 import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
@@ -35,7 +36,7 @@ const NEEDS_ID = "floor-needs-you";
 const TICKETS_ID = "floor-needs-tickets";
 
 /** Rows of 16 px padding, so their text sits on the page's gutter. */
-const ROW = "px-4";
+export const ROW = "px-4";
 
 /** What the notes about failed reads say, in one amber line that opens to the sentences. */
 export function PhoneNotes({ line, notes }: { line: string; notes: readonly string[] }) {
@@ -70,7 +71,7 @@ function Section({ id, title, count, children }: { id?: string; title: string; c
 }
 
 /** What a project is called; its id when it has no name of its own. */
-function useProjectName(): (id: string) => string {
+export function useProjectName(): (id: string) => string {
   const { names } = useContext(FloorContext);
   return (id) => names?.get(id) ?? id;
 }
@@ -187,11 +188,12 @@ export interface PhoneOverviewProps {
   /** Every project's id, known before any has answered. */
   ids: readonly string[];
   nowMs: number;
-  /** Goes to another view of the page, which lists what a counter counts. */
-  onView: (view: "inbox" | "pipeline") => void;
+  /** Goes to the Agents view, by state, with the group a counter counts open. */
+  onAgents: (group: StateGroup) => void;
+  onPipeline: () => void;
 }
 
-export function PhoneOverview({ reads, failed, loaded, ids, nowMs, onView }: PhoneOverviewProps) {
+export function PhoneOverview({ reads, failed, loaded, ids, nowMs, onAgents, onPipeline }: PhoneOverviewProps) {
   const nameOf = useProjectName();
   const sleeps = useProjectSleeps();
   const tf = useTimeFormat();
@@ -237,11 +239,11 @@ export function PhoneOverview({ reads, failed, loaded, ids, nowMs, onView }: Pho
               goToPlace(TICKETS_ID);
             },
           },
-          { id: "working", count: counts.working, label: "working", onJump: () => onView("inbox") },
-          { id: "waiting", count: counts.waiting, label: "waiting on CI", onJump: () => onView("inbox") },
-          { id: "idle", count: counts.idle, label: "idle", onJump: () => onView("inbox") },
-          { id: "queued", count: counts.queued, label: "queued", onJump: () => onView("pipeline") },
-          { id: "shipped", count: counts.shipped, label: "shipped 24h", tone: "good", onJump: () => onView("pipeline") },
+          { id: "working", count: counts.working, label: "working", onJump: () => onAgents("working") },
+          { id: "waiting", count: counts.waiting, label: "waiting on CI", onJump: () => onAgents("waiting") },
+          { id: "idle", count: counts.idle, label: "idle", onJump: () => onAgents("idle") },
+          { id: "queued", count: counts.queued, label: "queued", onJump: onPipeline },
+          { id: "shipped", count: counts.shipped, label: "shipped 24h", tone: "good", onJump: onPipeline },
         ]}
       />
       {needs.length === 0 ? (
@@ -318,7 +320,7 @@ export function PhoneOverview({ reads, failed, loaded, ids, nowMs, onView }: Pho
 }
 
 /** A row's shape while its text is read. */
-function RowPlaceholder({ leading, title }: { leading: ReactNode; title?: string }) {
+export function RowPlaceholder({ leading, title }: { leading: ReactNode; title?: string }) {
   return (
     <div className="flex min-h-14 items-center gap-3 px-4 py-2">
       {leading}
