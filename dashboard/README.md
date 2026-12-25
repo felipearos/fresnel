@@ -586,6 +586,16 @@ bar) and Loops (with cost per run), or Projects on all projects, then Models
 and Days over the Spend range. A column every row leaves empty (Codex tokens,
 unpriced tokens) is hidden. The decisions live in `ui/usage-limits-model.ts`.
 
+On a phone the Limits card is a section of short rows (#1034,
+`ui/usage-limits-phone.tsx`): only the providers whose state is red or amber,
+worst first, each with the window that explains its state and when that
+resets; with none in trouble, the one nearest its limit. The others are in one
+closed fold that counts the failed reads first. A row opens a sheet with every
+window, its exact reset time, the pace, the account, the plan and the note.
+Projects whose logs could not be read are an amber line under the fold, which
+opens the reasons. Refresh is an icon beside the section's title. What shows,
+and in what order, is decided in `ui/usage-limits-phone-model.ts`.
+
 A project's **status** is derived on every read, never stored: `ready` once
 `.ralph/config.json` is on `origin/<baseBranch>`, `setup-pending` while a PR
 from `ralph-setup` is open, `needs-setup` when that PR list reads and finds
@@ -4428,7 +4438,8 @@ the sheets, their actions and answers, and each state of the read (#1047); the l
 each opened, and its strip (#1008); its first screen in each state, with the
 sheets of its notices (#1009); the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
-1280 px page without them); the tickets that wait for you there, their sheet and
+1280 px page without them); the Limits of Usage, their fold, sheets and failed
+or slow read (#1034); the tickets that wait for you there, their sheet and
 the way back from a ticket opened in it (#1002); its By spec folds, all of them
 open, and the way from a blocker to its row (#1004); the Notifications
 page's confirmation before marking every alert read, opened at both widths,
@@ -4597,7 +4608,8 @@ measures and drives them there.
   counter has an `href` (another page), an `onJump` (a place on this one) or is a
   `filter`: one can be `chosen`, and a second tap clears it.
 - `Fold` (`ui/fold.tsx`): a section closed to one 48 px line with its title, count
-  and summary, which can carry a `warn` or `bad` tone while closed.
+  and summary, which can carry a `warn` or `bad` tone while closed. The summary
+  is cut to one line; `summaryWraps` gives it a second, and the header its height.
 - `RecordRow` (`ui/record-row.tsx`): a title of up to two lines, one line of
   facts, and optionally a status (an icon and its word), a value at the right, a
   face at the left, an indent and a thin bar. With `onOpen` the whole row is one

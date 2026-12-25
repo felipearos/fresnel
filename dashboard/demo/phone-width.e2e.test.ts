@@ -174,7 +174,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/notifications": 1.3,
   "/backlog": 1.6,
   "/ci": 1.3,
-  "/usage": 4.5,
+  "/usage": 2.6,
   "/learnings": 1,
   "/evals": 1.5,
   "/ownership": 1,
@@ -200,10 +200,10 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/evals tab Inbox": 4.5,
   // 6.98 screens with one host's arrow and 7.01 with another's, as on CI: see above.
   "/evals tab Proposals": 7.5,
-  "/usage tab Tasks": 4.5,
-  "/usage tab Loops": 4.5,
-  "/usage tab Models": 4,
-  "/usage tab Days": 4,
+  "/usage tab Tasks": 2.6,
+  "/usage tab Loops": 2.9,
+  "/usage tab Models": 2.2,
+  "/usage tab Days": 2.4,
   "factory:/factory tab Overview": 1.5,
   "factory:/factory tab Agents": 2.0,
   "factory:/factory tab Pipeline": 2.5,
@@ -550,6 +550,21 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       );
     }
 
+    /** Closes the folds above the tabs again: they outlive a change of tab, and the next one is measured as it opens. */
+    async function refold(page: Page): Promise<void> {
+      await page.waitForFunction(
+        () => {
+          const open = [...document.querySelectorAll<HTMLElement>('[data-report-page] [data-slot="fold"] [data-slot="collapsible-trigger"][data-state="open"]')].filter(
+            (trigger) => trigger.closest('[data-slot="tabs-content"]') === null,
+          );
+          for (const trigger of open) trigger.click();
+          return open.length === 0;
+        },
+        undefined,
+        { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+      );
+    }
+
     /** The texts that end in an ellipsis. The audit allows one, since a tap may show the rest; on these pages none does. */
     const shortened = (): string[] =>
       [...document.querySelectorAll("[data-report-page] *")]
@@ -591,6 +606,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
               }
               for (const text of await page.evaluate(shortened)) problems.push(`${path}, ${scope}${await tab.textContent()} at ${screen.width}px: ends in dots: ${text}`);
             }
+            await refold(page);
           }
         };
         await measureTabs("");
@@ -9104,6 +9120,246 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
+  describe("the limits of Usage (#1034)", () => {
+    const USAGE = ofProject("/usage");
+
+    async function openUsage(screen: { width: number; height: number }, check: (page: Page) => Promise<void>): Promise<void> {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(screen);
+        await page.goto(`${demo!.origin}${USAGE}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+        await settled(page, screen.width);
+        await check(page);
+      } finally {
+        await context.close();
+      }
+    }
+
+    const rowsOf = (page: Page): Locator => page.locator('button[data-slot="record-row"]');
+    const rowOf = (page: Page, provider: string): Locator => page.locator(`button[data-record="usage-limits:provider:${provider}"]`);
+    const sheetOf = (page: Page): Locator => page.locator("[data-detail-sheet]");
+    const foldOf = (page: Page): Locator => page.getByRole("button", { name: /^5 more providers/ });
+    const unreadOf = (page: Page): Locator => page.locator("[data-limits-unread]");
+    const wordsOf = async (locator: Locator): Promise<string> => (await locator.innerText()).replace(/\s+/g, " ").trim();
+
+    /** The texts in `locator` that end in dots: cut across, or at their second line. */
+    const cutIn = (locator: Locator): Promise<string[]> =>
+      locator.evaluateAll((elements) =>
+        elements
+          .flatMap((element) => [...element.querySelectorAll<HTMLElement>(".line-clamp-2, .truncate")])
+          .filter((part) => part.scrollHeight > part.clientHeight + 1 || part.scrollWidth > part.clientWidth + 1)
+          .map((part) => part.textContent ?? ""),
+      );
+
+    async function unfold(page: Page): Promise<void> {
+      await foldOf(page).tap();
+      await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(9);
+    }
+
+    /** Closes the open sheet, and waits until `opener` has the focus again. */
+    async function closeSheet(page: Page, opener: Locator): Promise<void> {
+      await sheetOf(page).getByRole("button", { name: "Close", exact: true }).tap();
+      await sheetOf(page).waitFor({ state: "detached" });
+      await expect.poll(() => opener.evaluate((element) => element === document.activeElement), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+    }
+
+    it.each(SCREENS)("shows the four plans in trouble, the worst first, and folds the others, at $width px", async (screen) => {
+      await openUsage(screen, async (page) => {
+        const wanted = [
+          /^Claude 100% Rate limited · Session \(5h\), resets in \d/,
+          /^z\.ai \/ GLM 100% Limit reached · Tokens \(5h\), resets in \d/,
+          /^OpenCode Go 78% Past 75% · Monthly, resets on the 1st/,
+          /^Amp 58% Runs out .+ before reset · Weekly/,
+        ];
+        expect(await rowsOf(page).count()).toBe(wanted.length);
+        for (const [index, words] of wanted.entries()) {
+          const row = rowsOf(page).nth(index);
+          expect(await wordsOf(row)).toMatch(words);
+          expect((await boxOf(row)).height).toBeGreaterThanOrEqual(44);
+        }
+        // Its state says the reset already.
+        expect(await wordsOf(rowOf(page, "amp"))).not.toContain("resets in");
+        expect(await cutIn(rowsOf(page))).toEqual([]);
+
+        expect(await foldOf(page).getAttribute("aria-expanded")).toBe("false");
+        expect(await wordsOf(foldOf(page))).toBe("5 more providers 2 read problems · 1 within limits · 2 no current reading");
+        expect(await cutIn(foldOf(page))).toEqual([]);
+
+        const refresh = await boxOf(page.getByRole("button", { name: "Refresh", exact: true }));
+        expect([refresh.width, refresh.height]).toEqual([44, 44]);
+        expect(await page.getByText("Shared by every project").count()).toBe(0);
+
+        // The narrow screen of the suite is a shorter phone; the ticket's picture is the 390 by 844 one.
+        if (screen === SCREENS[0]) {
+          const amp = await boxOf(rowOf(page, "amp"));
+          expect(await page.evaluate(() => window.scrollY)).toBe(0);
+          expect(amp.y + amp.height).toBeLessThanOrEqual((await boxOf(barOf(page))).y);
+        }
+      });
+    });
+
+    it.each(SCREENS)("has no fault with the fold open, at $width px", async (screen) => {
+      await openUsage(screen, async (page) => {
+        await unfold(page);
+        await settled(page, screen.width);
+        expect((await page.evaluate(auditPage)).filter(({ region }) => region === "page")).toEqual([]);
+      });
+    });
+
+    it("opens each provider in a sheet that names it, and gives the focus back to its row", async () => {
+      /** What each sheet says beside its provider's name, in the order of the rows. */
+      const providers: readonly { id: string; name: string; says: readonly (string | RegExp)[] }[] = [
+        {
+          id: "claude",
+          name: "Claude",
+          says: [
+            "Rate limited",
+            /reported "Rate limited" after UsageBar's reading\./,
+            // The date and the time, which a wide screen has in a tip.
+            /Resets in \d[^·]* · [^·]*\d:\d\d/,
+            "At an even pace: 62% by now",
+            /Plan Max /,
+            "Account demo@example.org",
+            "Every project shares these limits.",
+          ],
+        },
+        { id: "zai", name: "z.ai / GLM", says: ["Limit reached"] },
+        { id: "opencodego", name: "OpenCode Go", says: ["Resets on the 1st"] },
+        { id: "amp", name: "Amp", says: ["at this pace"] },
+        { id: "codex", name: "Codex", says: ["Within limits"] },
+        { id: "copilot", name: "Copilot", says: ["GitHub answered 429: rate limited. Trying again in 15 minutes. Showing the last reading."] },
+        { id: "cursor", name: "Cursor", says: ["Reset since this reading"] },
+        { id: "gemini", name: "Gemini", says: ["Not signed in. Run `gemini` once to log in."] },
+        { id: "openrouter", name: "OpenRouter", says: ["No limit windows reported."] },
+      ];
+      await openUsage(SCREENS[0], async (page) => {
+        await unfold(page);
+        expect(await rowsOf(page).evaluateAll((rows) => rows.map((row) => row.getAttribute("data-record")))).toEqual(providers.map(({ id }) => `usage-limits:provider:${id}`));
+        for (const { id, name, says } of providers) {
+          const row = rowOf(page, id);
+          await row.tap();
+          await sheetOf(page).getByRole("heading", { name, exact: true }).waitFor();
+          await still(page);
+          const words = await wordsOf(sheetOf(page));
+          for (const said of says) {
+            if (typeof said === "string") expect(words, name).toContain(said);
+            else expect(words, name).toMatch(said);
+          }
+          if (id === "claude") {
+            const windows = await sheetOf(page).getByRole("list", { name: "Limits" }).getByRole("listitem").allInnerTexts();
+            expect(windows.map((text) => text.replace(/\s+/g, " "))).toEqual([
+              expect.stringMatching(/^Session \(5h\) 100% /),
+              expect.stringMatching(/^Weekly 93% /),
+              expect.stringMatching(/^Sonnet 12% /),
+            ]);
+          }
+          await closeSheet(page, row);
+        }
+      });
+    });
+
+    it("says in sight that a project's logs were not read, and which and why on a tap, and Back stays on the page", async () => {
+      await openUsage(SCREENS[0], async (page) => {
+        const line = unreadOf(page);
+        expect(await wordsOf(line)).toBe("1 project's logs not read");
+        expect(await line.isVisible()).toBe(true);
+        expect((await boxOf(line)).height).toBeGreaterThanOrEqual(44);
+        await line.tap();
+        await sheetOf(page).getByRole("heading", { name: "1 project's logs not read", exact: true }).waitFor();
+        await still(page);
+        expect(await wordsOf(sheetOf(page))).toContain("Not read: 1 project's logs, so the Claude reading may be older than the newest one.");
+        const projects = await sheetOf(page).getByRole("listitem").allInnerTexts();
+        expect(projects).toEqual([expect.stringMatching(/^\S+: its logs directory could not be read: permission denied$/)]);
+        await page.goBack();
+        await sheetOf(page).waitFor({ state: "detached" });
+        expect(new URL(page.url()).pathname).toBe(USAGE);
+        expect(await rowsOf(page).count()).toBe(4);
+      });
+    });
+
+    it("leaves a desktop its card of every provider, and no phone piece", async () => {
+      const context = await stoodStill(await browser!.newContext({ viewport: { width: 1280, height: 900 } }));
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${USAGE}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        const card = page.locator('[data-slot="card"]').filter({ hasText: "Shared by every project" });
+        expect(await card.getByText("Shared by every project", { exact: true }).isVisible()).toBe(true);
+        const items = (await card.locator("ul.divide-y > li").allInnerTexts()).map((text) => text.trim());
+        const names = ["Claude", "Codex", "Amp", "OpenCode Go", "z.ai / GLM", "Copilot", "Cursor", "Gemini", "OpenRouter"];
+        expect(items).toHaveLength(names.length);
+        names.forEach((name, index) => expect(items[index]!.startsWith(name), `${name} is row ${index + 1}`).toBe(true));
+        expect(await wordsOf(page.getByRole("button", { name: "Refresh", exact: true }))).toBe("Refresh");
+        for (const piece of ["[data-limits-unread]", '[data-slot="record-row"]']) expect(await page.locator(piece).count(), piece).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+
+    /** Opens Usage with its read never answered, or refused until the page's Try again is tapped. */
+    async function onFirstRead(answer: "held" | "refused", check: (page: Page) => Promise<void>): Promise<void> {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.addInitScript((how) => {
+          let refused = how === "refused";
+          // By the tap itself, before the page hears of it: a poll must not bring the rows first.
+          document.addEventListener("click", ({ target }) => void (target instanceof Element && target.closest("button")?.textContent === "Try again" && (refused = false)), true);
+          // The demo puts its `fetch` in place before the page's first read, so this waits for that one and wraps it.
+          let current = window.fetch;
+          Object.defineProperty(window, "fetch", {
+            configurable: true,
+            get: () => current,
+            set: (real: typeof window.fetch) => {
+              current = (async (input: RequestInfo | URL, init?: RequestInit) => {
+                const { pathname } = new URL(input instanceof Request ? input.url : input, window.location.href);
+                if (!/^\/api\/.*\busage$/.test(pathname)) return real(input, init);
+                if (how === "held") return new Promise<Response>(() => {});
+                return refused ? Response.json({ error: "the logs are away" }, { status: 500 }) : real(input, init);
+              }) as typeof window.fetch;
+            },
+          });
+        }, answer);
+        await page.goto(`${demo!.origin}${USAGE}`, { timeout: RENDER_TIMEOUT_MS });
+        await check(page);
+      } finally {
+        await context.close();
+      }
+    }
+
+    it("holds the place of its rows under the heading while the first read is out", async () => {
+      await onFirstRead("held", async (page) => {
+        const section = page.getByRole("region", { name: "Limits", exact: true });
+        const loading = section.getByRole("status").filter({ hasText: "Loading limits…" });
+        await loading.waitFor();
+        expect(await section.getByRole("heading", { name: "Limits", exact: true }).isVisible()).toBe(true);
+        expect(await section.getByRole("button", { name: "Refresh", exact: true }).isDisabled()).toBe(true);
+        const places = loading.locator("[data-page-bleed] > div");
+        expect(await places.count()).toBe(3);
+        for (const place of await places.all()) expect(await place.locator('[data-slot="skeleton"]').count()).toBeGreaterThan(0);
+        expect(await rowsOf(page).count()).toBe(0);
+      });
+    });
+
+    it("says that the usage could not be read, and Try again reads it", async () => {
+      await onFirstRead("refused", async (page) => {
+        await page.getByText("Usage could not be read", { exact: true }).waitFor();
+        expect(await rowsOf(page).count()).toBe(0);
+        const again = page.getByRole("button", { name: "Try again", exact: true });
+        expect((await boxOf(again)).height).toBeGreaterThanOrEqual(44);
+        await again.tap();
+        await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(4);
+        expect(await page.getByText("Usage could not be read", { exact: true }).count()).toBe(0);
+      });
+    });
+  });
+
   describe("Learnings (#1061)", () => {
     async function openLearnings(project: string, screen: { width: number; height: number }, check: (page: Page) => Promise<void>): Promise<void> {
       const context = await phone();
@@ -10628,6 +10884,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "ci parked ticket", path: ofProject("/ci"), open: [press(/^Parked tickets 3/), press(/^#4138/)], save: null },
       { sheet: "ci revert", path: ofProject("/ci"), open: [press(/^History/), press(/^[0-9a-f]{7} open/)], save: null },
       { sheet: "ci test filters", path: ofProject("/ci"), open: [press(/^Tests 10/), press("Filter")], save: /^Show 10$/ },
+      // The provider with the most to say, one behind the fold whose read failed, and the projects not read (#1034).
+      { sheet: "usage provider", path: ofProject("/usage"), open: [press(/^Claude/)], save: null },
+      { sheet: "usage provider with a failed read", path: ofProject("/usage"), open: [press(/^5 more providers/), press(/^Copilot/)], save: null },
+      { sheet: "usage logs not read", path: ofProject("/usage"), open: [press(/1 project's logs not read/)], save: null },
       { sheet: "gallery form", path: ofProject("/states"), open: [press(/^Nightly review/)], save: /^Save$/ },
       { sheet: "gallery filters", path: ofProject("/states"), open: [press("Filter, 3 active")], save: /^Show 2$/ },
       // A learning in each state its foot has in the demo (#1061); a row is found by its title, or by where its fix stands.
