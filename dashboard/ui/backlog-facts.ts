@@ -159,13 +159,15 @@ export function ticketFacts(issue: number, { view, actors, loops, prs, nowMs }: 
 
 /**
  * What the read still knows of a ticket or spec that has closed, for a row
- * that shows it: where it was, and the PR that closed it. Null when the tree
- * has no such ticket.
+ * that shows it: where it was, and the PR that closed it. Null for one that is
+ * open, or that the tree does not have.
  */
 export function closedFacts(issue: number, { view, prs }: Pick<FactSources, "view" | "prs">): TicketFacts | null {
   const { heading, node, spec } = placeOf(issue, view);
+  // The read has no state of a spec that has closed.
+  const state = heading === null ? node?.state : (heading.state ?? "done");
+  if (state !== "done") return null;
   const closing = trackerKind() === "github" ? prs?.find((pull) => pull.issue === issue) : undefined;
-  if (heading === null && node?.state !== "done") return null;
   return {
     number: issue,
     title: heading?.title ?? node?.title ?? "",

@@ -2181,6 +2181,16 @@ them, and refuses the writes.
   ticket is in one of the two. A row opens a sheet with all the page knows of
   the ticket (`ticketFacts` in `ui/backlog-facts.ts`), what a desktop keeps in
   hover text included, and with Open ticket, Open PR, Ask and Send to.
+  By spec is folds there too (#1004, `ui/backlog-tree-phone.tsx`): one closed
+  fold per spec with its progress in a line (`treeProgress`: "#4140 · 3 open ·
+  2 done · 1 ready"), then Standalone and Finished specs, ten at first. Inside,
+  the spec's own row and then its tickets, 12 px in per level and 24 at most.
+  A row wears one mark (`ticketMark`) and says one fact (`rowFact`: what waits
+  for you, else what blocks or holds it, else who works on it), both in
+  `ui/backlog-model.ts`, and opens the same sheet. A blocker in the sheet that
+  has a row closes the sheet and goes to it, opening its fold and clearing a
+  filter that hides it. While the search has text, the folds with a match are
+  open.
 - **Who acts next** (#942). One pure function, `whoActs` in
   `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,
   and `ui/actor-line.tsx` draws it.
@@ -4353,7 +4363,8 @@ loop page's Pause, Stop, their menus and Models; its folds, each opened, and its
 strip (#1008); the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
 1280 px page without them); the tickets that wait for you there, their sheet and
-the way back from a ticket opened in it (#1002); the Notifications
+the way back from a ticket opened in it (#1002); its By spec folds, all of them
+open, and the way from a blocker to its row (#1004); the Notifications
 page's confirmation before marking every alert read, opened at both widths,
 an alert's sheet, its actions and the way back to the list (#1020), and its
 sections, search and filters, with the page loading, failing and empty (#1021);
