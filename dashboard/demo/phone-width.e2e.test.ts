@@ -3836,7 +3836,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   async function panelsStill(page: Page): Promise<void> {
     await page.waitForFunction(
       () =>
-        [...document.querySelectorAll('[data-slot="dialog-content"], [data-slot="sheet-content"]')].every((panel) =>
+        // The menu behind More too: until it is in, a tap falls through it to the overlay.
+        [...document.querySelectorAll('[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="sidebar"][data-mobile="true"]')].every((panel) =>
           panel.getAnimations().every(({ playState }) => playState === "finished"),
         ),
       undefined,
