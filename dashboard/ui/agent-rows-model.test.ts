@@ -197,6 +197,26 @@ describe("the page's order", () => {
   });
 });
 
+describe("a row whose command waits to be read", () => {
+  const asked = held("approval", [{ gate: "merge", question: "Merge #12?", since: HELD }]);
+
+  it("says so on line two, and changes nothing else", () => {
+    expect(row(agent(), FREE, { waits: "Pause sent" })).toEqual({ ...row(agent()), line: "Pause sent" });
+  });
+
+  it("keeps the question of an agent that waits for a decision", () => {
+    const plain = row(agent(), asked);
+    expect(row(agent(), asked, { waits: "Restart sent" })).toEqual({ ...plain, line: "Restart sent · Merge #12?" });
+    expect(row(agent(), asked, { waits: null })).toEqual(plain);
+  });
+
+  it("is asked for each agent by name, and keeps its place", () => {
+    const loops = [agent({ loop: "rafa" }), agent({ loop: "remo" })];
+    const { running } = agentRows(loops, { controlOf: () => FREE, waitsOf: (loop) => (loop === "remo" ? "Pause sent" : null) });
+    expect(running.map((each) => [each.entry.loop, each.line])).toEqual([["rafa", "coder · no ticket"], ["remo", "Pause sent"]]);
+  });
+});
+
 describe("the lists", () => {
   it("sums up the agents that are off", () => {
     const { off } = rowsOf([dead("completed"), dead("idle"), dead("completed"), agent({ present: false })]);
