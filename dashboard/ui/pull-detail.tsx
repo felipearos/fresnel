@@ -286,7 +286,7 @@ const None = ({ children = "None" }: { children?: ReactNode }) => <span classNam
  * Stands where a part of the PR that has its own read would be, when that
  * read failed: an empty list there would pass for a PR with nothing in it.
  */
-function PartUnread({ what, reason }: { what: string; reason: string | null }) {
+export function PartUnread({ what, reason }: { what: string; reason: string | null }) {
   return (
     <div className="flex gap-2 rounded-lg border border-status-warn/40 bg-status-warn/10 px-3 py-2 text-xs">
       <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-status-warn" aria-hidden />
@@ -721,7 +721,13 @@ export function CommentCard({ comment, flat = false, github = true }: { comment:
   const verdict = comment.verdict && comment.verdict !== "commented" ? VERDICT_LOOK[comment.verdict] : null;
   return (
     <article className={cn(!flat && "rounded-lg border bg-card shadow-xs")}>
-      <header className={cn("flex items-center gap-2 text-xs", flat ? "pb-1.5" : "border-b px-3 py-2")}>
+      {/* Flat on a phone, the verdict or the age goes to a second line before the name is cut. */}
+      <header
+        className={cn(
+          "flex items-center gap-2 text-xs",
+          flat ? "pb-1.5 max-md:flex-wrap max-md:gap-y-0 max-md:[&_.truncate]:[overflow-wrap:anywhere] max-md:[&_.truncate]:whitespace-normal" : "border-b px-3 py-2",
+        )}
+      >
         <Who actor={comment.author} github={github} />
         {verdict && (
           <Badge variant="outline" className={cn("gap-1 rounded-full font-normal", verdict.tone)}>
@@ -729,12 +735,21 @@ export function CommentCard({ comment, flat = false, github = true }: { comment:
             {verdict.word}
           </Badge>
         )}
-        <span className="ml-auto shrink-0 text-muted-foreground tabular-nums">{shortAge(comment.at, now)}</span>
-        {comment.url && (
-          <a href={comment.url} target="_blank" rel="noreferrer" className="shrink-0 text-muted-foreground hover:text-foreground" aria-label="Open on GitHub">
-            <Link2 className="size-3" />
-          </a>
-        )}
+        <span className="ml-auto flex shrink-0 items-center gap-2">
+          <span className="text-muted-foreground tabular-nums">{shortAge(comment.at, now)}</span>
+          {comment.url && (
+            <a
+              href={comment.url}
+              target="_blank"
+              rel="noreferrer"
+              // A thumb's room around the icon, which stays in line with the text's right edge.
+              className={cn("shrink-0 text-muted-foreground hover:text-foreground", flat && "max-md:-mr-2.5 max-md:-ml-2 max-md:flex max-md:size-8 max-md:items-center max-md:justify-center")}
+              aria-label="Open on GitHub"
+            >
+              <Link2 className="size-3" />
+            </a>
+          )}
+        </span>
       </header>
       <div className={cn(!flat && "px-3 py-2.5")}>
         {visibleText(comment.body) === "" ? <p className="text-xs text-muted-foreground">No text.</p> : <Folding body={comment.body} />}
@@ -779,8 +794,10 @@ function ThreadCard({ thread, showPath = false }: { thread: PullThreadView; show
 }
 
 /** The last few lines of the hunk a thread was left on: enough to say where. */
+export const quotedLines = (hunk: string): string[] => hunk.split("\n").filter((line) => !line.startsWith("@@")).slice(-4);
+
 function HunkQuote({ hunk }: { hunk: string }) {
-  const lines = hunk.split("\n").filter((line) => !line.startsWith("@@")).slice(-4);
+  const lines = quotedLines(hunk);
   return (
     <pre className="overflow-x-auto border-b font-mono text-[11px] leading-5">
       {lines.map((line, index) => (

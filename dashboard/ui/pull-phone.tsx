@@ -35,11 +35,10 @@ import { issueRef } from "./issue-link";
 import { SkeletonLines } from "./loading";
 import { OpenBar } from "./open-bar";
 import { NumberButton, Part, UnreadNotice } from "./phone-parts";
+import { PRESS, PullComments } from "./pull-comments-phone";
 import {
   BodySkeleton,
   Code,
-  Conversation,
-  conversationCount,
   Folding,
   MERGE_WORD,
   NO_THREADS,
@@ -54,7 +53,7 @@ import {
   type HeldTab,
 } from "./pull-detail";
 import { checkDuration, displayLogin, headerTitle, labelStyle, pullHeaderStatus, tallyChecks, type PullHeaderStatus } from "./pull-detail-model";
-import { checksSummary, inTheWay, pullActor, pullAge, pullDetailsSummary, restWord, splitChecks, type WayPart, type WayRow, type WayTone } from "./pull-phone-model";
+import { checksSummary, commentsFold, inTheWay, pullActor, pullAge, pullDetailsSummary, restWord, splitChecks, type WayPart, type WayRow, type WayTone } from "./pull-phone-model";
 import { ReadNote } from "./read-note";
 import { pullRead } from "./reads";
 import { pullHref, repoPage } from "./repositories";
@@ -274,10 +273,6 @@ function InTheWay({ rows, go }: { rows: readonly WayRow[]; go: ((part: WayPart) 
   );
 }
 
-/** The ring is inset: a row reaches the edge of the screen, which would cut one drawn outside it. */
-const PRESS =
-  "cursor-pointer transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted";
-
 /** While the full read is out. More may turn up in the way once it arrives, so "Checks passed" waits. */
 function PendingSummary({ rows }: { rows: readonly WayRow[] }) {
   const passed = rows.some((row) => row.key === "passed");
@@ -314,6 +309,7 @@ function Summary({
   const comments = useFold();
   const tally = tallyChecks(detail.checks);
   const alarmed = tally.fail > 0 || tally.pending > 0;
+  const said = commentsFold(detail, useNow());
   return (
     <>
       <InTheWay rows={rows} go={(part) => (part === "checks" ? checks : comments).reveal()} />
@@ -323,10 +319,8 @@ function Summary({
       <Fold fold={checks} memory={null} title="Checks" summary={checksSummary(tally)} startsOpen={alarmed} tone={tally.fail > 0 ? "bad" : undefined} level={3} className={FOLD}>
         <Checks checks={detail.checks} />
       </Fold>
-      <Fold fold={comments} memory={null} title="Comments" count={conversationCount(detail) ?? undefined} startsOpen level={3} className={FOLD}>
-        <div className="px-4 pb-4">
-          <Conversation detail={detail} />
-        </div>
+      <Fold fold={comments} memory={null} title="Comments" count={said.count} summary={said.summary} startsOpen={said.startsOpen} tone={said.tone} level={3} className={FOLD}>
+        <PullComments detail={detail} />
       </Fold>
       <DetailsFold summary={pullDetailsSummary(detail)}>
         <Details detail={detail} closes={closes} repository={repository} open={open} />

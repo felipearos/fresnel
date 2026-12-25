@@ -748,7 +748,7 @@ function partsOf(context: DemoPageContext, number: number) {
 type Parts = ReturnType<typeof partsOf>;
 
 /** What only the full read says of a pull request; the rest is the backlog's. */
-type WrittenPull = Pick<PullDetailView, "body" | "createdAt" | "mergeState" | "assignees" | "reviewers" | "checks" | "commits" | "comments" | "threads" | "timeline"> & Partial<Pick<PullDetailView, "mergeable">>;
+type WrittenPull = Pick<PullDetailView, "body" | "createdAt" | "mergeState" | "assignees" | "reviewers" | "checks" | "commits" | "comments" | "threads" | "timeline"> & Partial<Pick<PullDetailView, "mergeable" | "problems">>;
 
 /** #7102: red, asked to change, and in a medic's hands. */
 function columnWidths({ at, checks, comment, commit, committed, event, labeled, reply, reviewer, said }: Parts): WrittenPull {
@@ -939,7 +939,9 @@ Two partners still call the endpoint. A person has to say whether they get more 
     ]),
     commits,
     comments: [held],
-    threads: [],
+    // The one whose review comments GitHub did not give, which must not look like none.
+    threads: null,
+    problems: { timeline: null, threads: "gh api comments: HTTP 502: Bad Gateway" },
     timeline: [...commits.map(committed), event("review-requested", 69, BOT, { subject: NOOR.login }), event("assigned", 69, BOT, { subject: BOT.login }), said(held)],
   };
 }

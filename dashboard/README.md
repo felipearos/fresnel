@@ -2135,7 +2135,12 @@ them, and refuses the writes.
   stops it from merging, or one row that says where it stands. A tap on a
   checks or review row opens those checks or the comments. Below are the
   description, the checks with the failed and running ones first, the comments
-  and a closed Details fold. Without the full read the same list comes from the
+  and a closed Details fold. The Comments fold (`ui/pull-comments-phone.tsx`,
+  #1017) opens by itself when changes were requested, or to say that the review
+  comments could not be read; closed, it names who spoke last and when. It holds
+  the latest comment, the earlier ones behind a tap, then a row for each review
+  thread, the outdated ones last, which opens in place on its folder, its quoted
+  lines, wrapped, and its replies. Without the full read the same list comes from the
   backlog, which then says "Checks passed", never "Ready to merge". What the
   two share is in `ui/phone-parts.tsx`. A tablet or a narrow window keeps the
   panel's look.

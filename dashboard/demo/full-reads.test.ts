@@ -124,13 +124,13 @@ describe("a pull request in full", () => {
   it.each(PULLS)("#%i has its live threads on lines its patch really has", (number) => {
     const detail = pull(number);
     const files = patch(number);
-    for (const thread of detail.threads!) {
+    for (const thread of detail.threads ?? []) {
       expect(files.map((file) => file.path)).toContain(thread.path);
       ascending(thread.comments.map((comment) => comment.at));
     }
     const placed = files.flatMap((file) => {
       const slots = new Set(file.hunks.flatMap((hunk) => hunk.lines.map((line) => (line.kind === "del" ? threadSlot("left", line.old!) : threadSlot("right", line.new!)))));
-      const threads = [...threadsByLine(detail.threads!, file.path).placed];
+      const threads = [...threadsByLine(detail.threads ?? [], file.path).placed];
       for (const [slot] of threads) expect(slots.has(slot), `${file.path} ${slot}`).toBe(true);
       // The quoted hunk ends on the line the thread is about.
       const texts = file.hunks.flatMap((hunk) => hunk.lines);
@@ -140,7 +140,7 @@ describe("a pull request in full", () => {
       }
       return threads.flatMap(([, entries]) => entries);
     });
-    expect(placed).toHaveLength(detail.threads!.filter((thread) => !thread.outdated).length);
+    expect(placed).toHaveLength((detail.threads ?? []).filter((thread) => !thread.outdated).length);
   });
 
   it.each(PULLS)("#%i has a history in time order, between its loop's claim and its last change", (number) => {

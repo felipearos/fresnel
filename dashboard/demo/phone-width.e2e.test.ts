@@ -213,7 +213,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/settings/connectors sheet add connector": 2.5,
   // 5 px under one screen with the suite's fonts: a line that wraps on another host would be over it.
   "/backlog?ticket=4102 sheet ticket": 1.1,
-  "/backlog?pull=7102 sheet pull request, Summary": 3.3,
+  "/backlog?pull=7102 sheet pull request, Summary": 1.8,
   "/backlog?pull=7102 sheet pull request, Timeline": 2,
   "/backlog?pull=7102 sheet pull request, Code": 5,
 };
@@ -3482,6 +3482,87 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
+    it.each(SCREENS)("opens the comments of a pull request asked to change on the latest, then a row for each thread, at $width px", async (screen) => {
+      await onPull(7102, screen, async (_page, sheet) => {
+        const comments = sheet.getByRole("button", { name: /^Comments/ });
+        const rows = sheet.locator("[data-threads] > li");
+        await rows.first().waitFor();
+        expect(await comments.getAttribute("aria-expanded")).toBe("true");
+        expect(await said(comments)).toMatch(/^Comments 6 example-bot · \d+m$/);
+        const articles = sheet.locator("article");
+        expect(await articles.count()).toBe(1);
+        expect(await said(articles)).toContain("has this pull request now");
+        expect(await Promise.all((await rows.all()).map(said))).toEqual([
+          expect.stringMatching(/^column-widths\.ts:\d+ 1 reply example-noor: setItem throws when the storage is full/),
+          expect.stringMatching(/^table\.tsx:\d+ No replies example-noor: The print page used/),
+          expect.stringMatching(/^table\.test\.ts:47 2 replies Outdated · example-noor: Nothing waits for the save/),
+        ]);
+        for (const row of await rows.getByRole("button").all()) expect((await boxOf(row)).height).toBeGreaterThanOrEqual(44);
+
+        await sheet.getByRole("button", { name: "Show 2 earlier comments" }).tap();
+        await expect.poll(() => articles.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(3);
+        // Newest first, the verdict beside a name that is whole.
+        const review = articles.nth(1);
+        expect(await said(review.locator("header"))).toMatch(/^EX example-noor Changes requested \d+m$/i);
+        expect(await review.getByText("example-noor", { exact: true }).evaluate((name) => name.scrollWidth <= name.clientWidth)).toBe(true);
+        const links = await articles.getByRole("link", { name: "Open on GitHub" }).evaluateAll((all) => all.map((link) => link.getAttribute("href")));
+        expect(new Set(links).size).toBe(3);
+        for (const link of links) expect(link).toMatch(/\/pull\/7102#/);
+      });
+    });
+
+    it.each(SCREENS)("opens a review thread in place, with its folder, wrapped lines and replies, at $width px", async (screen) => {
+      await onPull(7102, screen, async (page, sheet) => {
+        const rows = sheet.locator("[data-threads] > li");
+        await rows.first().waitFor();
+        for (const [index, replies, line] of [
+          [0, 1, "store.setItem("],
+          [1, 0, "columns.map(() => COLUMN_WIDTH"],
+          [2, 2, "const again = await table.reload();"],
+        ] as const) {
+          const row = rows.nth(index);
+          const button = row.getByRole("button").first();
+          expect(await button.getAttribute("aria-expanded")).toBe("false");
+          await button.tap();
+          expect(await button.getAttribute("aria-expanded")).toBe("true");
+          expect(await row.locator("article").count()).toBe(1 + replies);
+          await row.getByText("web/", { exact: true }).waitFor();
+          expect(await row.locator("pre").innerText()).toContain(line);
+          expect(await row.getByRole("link", { name: "Open on GitHub" }).count()).toBe(1 + replies);
+        }
+        // No second sheet, and nothing in them to drag sideways.
+        expect(await page.locator('[data-slot="sheet-content"], [data-slot="dialog-content"]').count()).toBe(1);
+        const wide = await sheet.locator("[data-threads]").evaluate((list) => [list, ...list.querySelectorAll("*")].filter((part) => part.scrollWidth > part.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(part).overflowX)).map((part) => part.outerHTML.slice(0, 120)));
+        expect(wide).toEqual([]);
+      });
+    });
+
+    it.each([
+      [7103, /^Comments 3 example-reviewer · \d+m$/],
+      [7099, /^Comments 2 example-sam · 1h$/],
+    ] as const)("keeps the comments of pull request %i closed to one line", async (number, line) => {
+      await onPull(number, SCREENS[0], async (_page, sheet) => {
+        const comments = sheet.getByRole("button", { name: /^Comments/ });
+        await comments.waitFor();
+        expect(await comments.getAttribute("aria-expanded")).toBe("false");
+        expect(await said(comments)).toMatch(line);
+        expect(await sheet.locator("article").count()).toBe(0);
+      });
+    });
+
+    it.each(SCREENS)("opens the comments to say that the review comments could not be read, at $width px", async (screen) => {
+      await onPull(7107, screen, async (_page, sheet) => {
+        const comments = sheet.getByRole("button", { name: /^Comments/ });
+        await comments.waitFor();
+        expect(await comments.getAttribute("aria-expanded")).toBe("true");
+        await sheet.getByText("The review comments could not be read: gh api comments: HTTP 502: Bad Gateway").waitFor();
+        expect(await sheet.getByText("No comments yet").count()).toBe(0);
+        expect(await sheet.locator("article").count()).toBe(1);
+        await comments.tap();
+        expect(await said(comments)).toContain("Review comments could not be read");
+      });
+    });
+
     it("draws the failed and running checks first, the rest after one tap, and each opens its own page", async () => {
       await onPull(7102, SCREENS[0], async (_page, sheet) => {
         const rows = sheet.locator("[data-checks] > li");
@@ -3519,7 +3600,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
     it.each(SCREENS)("keeps the bar and the tabs while the title scrolls away, on each tab, at $width px", async (screen) => {
       await onPull(7102, screen, async (page, sheet) => {
-        await sheet.locator("article").last().scrollIntoViewIfNeeded();
+        await sheet.locator("[data-threads] > li").last().scrollIntoViewIfNeeded();
         const tabs = sheet.getByRole("tablist");
         const at = (await boxOf(tabs)).y;
         expect(at).toBeLessThanOrEqual(50);
@@ -3570,7 +3651,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.goto(`${demo!.origin}${ofProject("/backlog?pull=7102")}`);
         await page.getByText("Reviewers", { exact: true }).waitFor();
         await expect.poll(() => page.locator("article").count(), { timeout: RENDER_TIMEOUT_MS }).toBe(12);
-        expect(await page.locator("[data-open-bar], [data-in-the-way]").count()).toBe(0);
+        expect(await page.locator("[data-open-bar], [data-in-the-way], [data-threads]").count()).toBe(0);
         // Every check a row, with none behind a button.
         expect(await page.locator('a[href*="/actions/runs/"]').count()).toBe(14);
       } finally {
@@ -6861,9 +6942,24 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "ticket", path: ofProject("/backlog?ticket=4102"), open: [full("article", 1, /^CI is red on PR/)], save: null },
       { sheet: "ticket, all of it open", path: ofProject("/backlog?ticket=4102"), open: [full("article", 1, /^CI is red on PR/), press("Show 3 earlier comments"), press(/^Details/), press("Show more")], save: null },
       { sheet: "ticket without its full read", path: ofProject("/backlog?ticket=4097"), open: [(page) => page.getByRole("button", { name: "Try again" }).waitFor()], save: null },
-      // A thread is an article, and so is each comment in it.
-      { sheet: "pull request, Summary", path: ofProject("/backlog?pull=7102"), open: [full("article", 12, "Good, thank you.")], save: null },
-      { sheet: "pull request, all of it open", path: ofProject("/backlog?pull=7102"), open: [full("article", 12, "Good, thank you."), press(/^Show 11 passed/), press(/^Details/)], save: null },
+      { sheet: "pull request, Summary", path: ofProject("/backlog?pull=7102"), open: [full("[data-threads] > li", 3, /^table\.test\.ts/)], save: null },
+      {
+        sheet: "pull request, all of it open",
+        path: ofProject("/backlog?pull=7102"),
+        open: [
+          full("[data-threads] > li", 3, /^table\.test\.ts/),
+          press("Show 2 earlier comments"),
+          press(/^column-widths\.ts/),
+          press(/^table\.tsx/),
+          press(/^table\.test\.ts/),
+          // Three comments, and six in the threads.
+          full("article", 9, "Good, thank you."),
+          press(/^Show 11 passed/),
+          press(/^Details/),
+        ],
+        save: null,
+      },
+      { sheet: "pull request, review comments unread", path: ofProject("/backlog?pull=7107"), open: [(page) => page.getByText(/^The review comments could not be read/).waitFor()], save: null },
       { sheet: "pull request without its full read", path: ofProject("/backlog?pull=7096"), open: [(page) => page.getByRole("button", { name: "Try again" }).waitFor(), press(/^Details/)], save: null },
       // Three commits in a row are one event.
       { sheet: "pull request, Timeline", path: ofProject("/backlog?pull=7102"), open: [tab(/^Timeline/), full('[role="tabpanel"] > ol > li', 10, /has this pull request now/)], save: null },
