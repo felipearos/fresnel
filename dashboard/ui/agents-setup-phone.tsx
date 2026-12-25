@@ -3,7 +3,7 @@
  * next step, and a sheet with what its card holds on a wide screen. The
  * commands are the card's own (`usePendingSetups`).
  */
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ExternalLink, GitMerge, GitPullRequest, Play, RotateCw, Tag, Trash2 } from "lucide-react";
 
@@ -22,10 +22,10 @@ import { useDetailSheet } from "./use-detail-sheet";
 
 const SHEET = "setting-up";
 
-/** Line two of a row: a command sent from the sheet, while it runs and when it failed, else the next step. */
+/** Line two of a row: a command sent from the sheet, while it runs and when it failed with the sheet closed, else the next step. */
 function rowLine(agent: PendingAgentView, { busy, notice }: PendingSetup): string {
   if (busy) return "Command sent, waiting for its answer";
-  if (notice !== null && ("failure" in notice || notice.tone === "bad")) return "Command failed, open to see why";
+  if (notice !== null && ("failure" in notice || notice.tone === "bad" || notice.tone === "warn")) return "Command failed, open to see why";
   return nextStepLine(agent);
 }
 
@@ -58,8 +58,16 @@ export function SettingUp({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [started]);
 
+  // An answer is read once its sheet closes: the row then says the next step again, which may be another one by now.
+  const { forget, dismiss } = setups;
+  const shown = useRef<string | null>(null);
+  useEffect(() => {
+    const now = isOpen ? record : null;
+    if (shown.current !== null && shown.current !== now) dismiss(shown.current);
+    shown.current = now;
+  }, [isOpen, record, dismiss]);
+
   // What Cancel answered stays readable in the sheet, which outlives its agent.
-  const { forget } = setups;
   useEffect(() => {
     if (pending === null) return;
     forget((name) => !pending.some((agent) => agent.name === name) && !(isOpen && record === name));
@@ -73,13 +81,14 @@ export function SettingUp({
   const draw = (agent: PendingAgentView): SheetRecord => {
     const { name } = agent;
     const card = pendingCard(agent);
-    const { busy, notice, setup } = setups.of(name);
+    const { busy, queued, notice, setup } = setups.of(name);
+    const step = nextAction(agent);
     // The base branch lists it already: removing it now takes it off the roster by PR.
     const retiring = agent.status === "ready";
     const remove = retiring ? "Retire" : "Cancel";
 
     const { main, why } = ((): { main: ReactNode; why: string | null } => {
-      switch (nextAction(agent)) {
+      switch (step) {
         case "merge":
           return {
             why: setups.merging.why,
@@ -156,7 +165,7 @@ export function SettingUp({
         <div className="flex w-full min-w-0 flex-col gap-2">
           {/* A long answer scrolls in its own box: the buttons under it stay in reach. */}
           <div className="max-h-[35dvh] space-y-2 overflow-y-auto overscroll-contain empty:hidden">
-            {busy && <p className="text-xs text-muted-foreground">{setups.starting.queued ? `${RELAY_QUEUED}…` : "Working…"}</p>}
+            {busy && <p className="text-xs text-muted-foreground">{queued ? `${RELAY_QUEUED}…` : "Working…"}</p>}
             {notice && <Answer notice={notice} />}
           </div>
           {[...reasons].map((reason) => (
@@ -197,26 +206,29 @@ export function SettingUp({
         </div>
       ),
       views: {
-        merge: {
-          title: `Merge ${prName(card)}?`,
-          body: (
-            <p className="text-sm">
-              This merges {prName(card)} into the base branch, which puts {name} on the roster{agent.role !== null && ` as a ${agent.role}`}.
-            </p>
-          ),
-          foot: (
-            <Question
-              confirm="Merge into the base branch"
-              keep="Not now"
-              disabled={busy || setups.merging.disabled}
-              onKeep={sheet.back}
-              onConfirm={() => {
-                sheet.back();
-                void setups.merge(agent);
-              }}
-            />
-          ),
-        },
+        // Gone with the step: the sheet then goes back by itself, and a PR whose checks turned red is not merged.
+        ...(step === "merge" && {
+          merge: {
+            title: `Merge ${prName(card)}?`,
+            body: (
+              <p className="text-sm">
+                This merges {prName(card)} into the base branch, which puts {name} on the roster{agent.role !== null && ` as a ${agent.role}`}.
+              </p>
+            ),
+            foot: (
+              <Question
+                confirm="Merge into the base branch"
+                keep="Not now"
+                disabled={busy || setups.merging.disabled}
+                onKeep={sheet.back}
+                onConfirm={() => {
+                  sheet.back();
+                  void setups.merge(agent);
+                }}
+              />
+            ),
+          },
+        }),
         remove: {
           title: `${remove} ${name}?`,
           body: (

@@ -148,19 +148,21 @@ export const prName = (card: PendingCard | null): string => card?.pr?.title ?? "
 /** What one agent being set up waits for, and what its last command answered. */
 export interface PendingSetup {
   busy: boolean;
+  /** Its start was relayed, and waits for the machine. */
+  queued: boolean;
   notice: Said | null;
   /** The last setup run's steps. */
   setup: WorktreeSetupRecord | null;
 }
 
-const NO_SETUP: PendingSetup = { busy: false, notice: null, setup: null };
+const NO_SETUP: PendingSetup = { busy: false, queued: false, notice: null, setup: null };
 
 export type PendingSetups = ReturnType<typeof usePendingSetups>;
 
 /**
  * The commands of agents that are being set up, and where each agent stands
- * with its own. By name and above what draws them, so on a phone an answer
- * outlives the sheet it was asked from.
+ * with its own. By name and above what draws them, so an answer outlives the
+ * sheet it was asked from, and the turn from the phone's sheet to the card.
  */
 export function usePendingSetups(onChanged: () => void, onStarted: (name: string) => void) {
   const [states, setStates] = useState<ReadonlyMap<string, PendingSetup>>(new Map());
@@ -178,7 +180,7 @@ export function usePendingSetups(onChanged: () => void, onStarted: (name: string
     patch(name, { busy: true, notice: null });
     const result = await send();
     const settled = settleWrite(result, readAnswer<T>, onChanged);
-    patch(name, { busy: false, notice: saidOf(settled, paint) });
+    patch(name, { busy: false, queued: false, notice: saidOf(settled, paint) });
     return settled;
   };
 
@@ -188,6 +190,13 @@ export function usePendingSetups(onChanged: () => void, onStarted: (name: string
     forget: useCallback((gone: (name: string) => boolean) => {
       setStates((all) => ([...all.keys()].some(gone) ? new Map([...all].filter(([name]) => !gone(name))) : all));
     }, []),
+    /** Its answer was read. */
+    dismiss: useCallback((name: string) => {
+      setStates((all) => {
+        const state = all.get(name);
+        return state === undefined || state.notice === null ? all : new Map(all).set(name, { ...state, notice: null });
+      });
+    }, []),
     merging,
     starting,
     rerunning,
@@ -196,7 +205,7 @@ export function usePendingSetups(onChanged: () => void, onStarted: (name: string
     relabelling,
     merge: ({ name }: PendingAgentView) => run(name, () => merging.send<MergeRosterPrResult>({ name, confirm: true }), mergeNotice),
     start: async ({ name }: PendingAgentView) => {
-      const settled = await run(name, () => starting.send<StartResult>({ name }), startNotice);
+      const settled = await run(name, () => starting.send<StartResult>({ name }, { onQueued: () => patch(name, { queued: true }) }), startNotice);
       if (settled?.ok && settled.answer.outcome === "started") {
         patch(name, { notice: null });
         onStarted(name);

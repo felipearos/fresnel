@@ -7301,7 +7301,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         pending?: readonly object[];
         older?: readonly object[];
       }
-      type Asked = Window & { __asked: { path: string; body: unknown }[] };
+      type Asked = Window & { __asked: { path: string; body: unknown }[]; __hold?: Promise<void>; __release?: () => void; __list: (pending: readonly object[]) => void };
 
       /** The two reads answered here, since the demo has neither state, and the writes about them noted and answered. */
       async function withSetup({ pending = PENDING, older = OLDER }: Setup, use: (page: Page) => Promise<void>, context?: BrowserContext): Promise<void> {
@@ -7313,9 +7313,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
               (window as unknown as Asked).__asked = asked;
               let listed = pending as { name: string }[];
               let behind = older as { block: string }[];
+              (window as unknown as Asked).__list = (next) => void (listed = next as { name: string }[]);
               let inner = window.fetch;
               const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
                 const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
+                if (init?.method === "POST" && pathname.endsWith("/agents")) return Response.json({ name: "kip", outcome: "refused", worktree: null, pr: null, setup: null, why: "origin still has a branch of that name" });
                 if (init?.method === "POST" && /\/(agents\/(merge|start|setup|roster-pr|delete|labels)|lineup\/updates\/answer)$/.test(pathname)) {
                   const body = JSON.parse(String(init.body)) as { name: string; block: string; answer: string };
                   asked.push({ path: pathname.replace(/^.*?\/(agents|lineup)\//, "$1/"), body });
@@ -7323,6 +7325,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
                   if (pathname.endsWith("/merge")) return Response.json({ name, outcome: "refused", pr: null, why: "a check went red" });
                   if (pathname.endsWith("/start")) return Response.json({ loop: name, outcome: "started", why: "", detail: "" });
                   if (pathname.endsWith("/setup")) {
+                    await (window as unknown as Asked).__hold;
                     const step = { name: "install", command: "bun install", state: "failed", durationMs: 1200, exitCode: 1, output: "no space left on device", truncated: false, limitMs: 60000, error: null };
                     return Response.json({ name, worktree: `/work/${name}`, outcome: "failed", why: "install failed", setup: { ranAt: new Date().toISOString(), steps: [step] } });
                   }
@@ -7550,6 +7553,67 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           // Everybody moved or stays by choice: the count is down to the pinned one.
           await expect.poll(() => fold.innerText(), { timeout: RENDER_TIMEOUT_MS }).toMatch(/1 agent runs an older model, not asking$/);
           expect((await asked(page)).map(({ body }) => body)).toEqual([{ block: "ada", answer: "update" }, { block: "bo", answer: "update" }]);
+        });
+      });
+
+      it("says on the row that a command failed until its sheet was opened, then the next step again", async () => {
+        await withSetup({}, async (page) => {
+          const row = page.locator('[data-record="setting-up:kip"]');
+          await page.evaluate(() => {
+            const steered = window as unknown as Asked;
+            steered.__hold = new Promise((resolve) => (steered.__release = resolve));
+          });
+          await openRow(page, "kip");
+          await more(page, "Rerun setup");
+          await sheet(page).getByText("Working…").waitFor();
+          await button(sheet(page), "Close").tap();
+          await sheet(page).waitFor({ state: "detached" });
+          await row.getByText("Command sent, waiting for its answer").waitFor();
+          await page.evaluate(() => (window as unknown as Asked).__release!());
+          await row.getByText("Command failed, open to see why").waitFor();
+          await openRow(page, "kip");
+          await sheet(page).getByRole("list", { name: "Setup steps" }).waitFor();
+          await button(sheet(page), "Close").tap();
+          await sheet(page).waitFor({ state: "detached" });
+          await row.getByText("Merge PR #31, checks passed").waitFor();
+        });
+      });
+
+      it("takes the merge question away when the checks turn red under it", async () => {
+        await withSetup({}, async (page) => {
+          await openRow(page, "kip");
+          await button(sheet(page), "Merge PR #31…").tap();
+          await button(sheet(page), "Merge into the base branch").waitFor();
+          const red = PENDING.map((agent) => (agent.name === "kip" ? { ...agent, pr: pr(31, { checks: "failing" }) } : agent));
+          await page.evaluate((next) => (window as unknown as Asked).__list(next), red);
+          await sheet(page).getByRole("heading", { name: "kip", exact: true }).waitFor();
+          await sheet(page).locator("[data-sheet-foot]").getByRole("link", { name: "Open PR #31" }).waitFor();
+          expect(await asked(page)).toEqual([]);
+        });
+      });
+
+      it("shows why Create was refused above a keyboard, with every role in reach", async () => {
+        await withSetup({}, async (page) => {
+          await page.getByRole("button", { name: "Add agent" }).tap();
+          await dialog(page).waitFor();
+          await page.setViewportSize({ width: 390, height: 500 });
+          await settled(page, 390);
+          await still(page);
+          const inView = async (part: Locator): Promise<void> => {
+            const { y, height } = await boxOf(part);
+            expect(y).toBeGreaterThanOrEqual(0);
+            expect(y + height).toBeLessThanOrEqual(500);
+          };
+          for (const role of await dialog(page).getByRole("group", { name: "New agent role" }).getByRole("button").all()) {
+            await role.tap();
+            expect(await role.getAttribute("aria-pressed")).toBe("true");
+          }
+          await button(dialog(page), "Create agent").tap();
+          const why = dialog(page).getByText("origin still has a branch of that name");
+          await why.waitFor();
+          await settled(page, 390);
+          await inView(why);
+          await inView(button(dialog(page), "Create agent"));
         });
       });
 

@@ -4665,7 +4665,9 @@ state (`usePendingSetups` of `ui/agent-setup.tsx`, by agent, which the card uses
 too), the sheet and the Add agent dialog, and draws the rows in the place the
 page leaves for them (`rowsAt`). Turning the device keeps an open dialog. On a phone that
 dialog opens no keyboard by itself, names the taken names only on a clash, and
-scrolls between its steps and its foot. Model updates is a closed fold, whose line is
+scrolls between its steps and its foot. The demo has no
+agent being set up, so `SHEETS` has no row for this sheet: the suite answers the two
+reads itself (`withSetup`). Model updates is a closed fold, whose line is
 `updatesLine`.
 
 ### All projects on a phone

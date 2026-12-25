@@ -82,6 +82,7 @@ import {
   FlowSteps,
   labelsMissing,
   PendingFacts,
+  type PendingSetups,
   prName,
   RemovalList,
   ROLELESS,
@@ -1014,9 +1015,16 @@ function AddAgentFlow({
               ))}
 
             {starting.queued && <p className="text-xs text-muted-foreground">{RELAY_QUEUED}…</p>}
-            {notice && <Answer notice={notice} />}
+            {!phone && notice && <Answer notice={notice} />}
             <SetupSteps record={setup} />
           </div>
+
+          {/* By the button that was pressed: at the end of what scrolls it could be out of sight. */}
+          {phone && notice && (
+            <div className="max-h-[35dvh] shrink-0 overflow-y-auto overscroll-contain">
+              <Answer notice={notice} />
+            </div>
+          )}
 
           <DialogFooter className={phone ? "shrink-0 flex-row flex-wrap items-center justify-between [&_:is(button,a)]:min-h-11" : "items-center sm:justify-between"}>
             <Button variant="ghost" size="sm" onClick={() => setGuide(true)}>
@@ -1120,23 +1128,22 @@ function AddAgentFlow({
  */
 function PendingAgentCard({
   agent,
+  setups,
   onOpen,
   onChanged,
-  onStarted,
 }: {
   agent: PendingAgentView;
+  setups: PendingSetups;
   onOpen: () => void;
   onChanged: () => void;
-  onStarted: (name: string) => void;
 }) {
   const card = pendingCard(agent);
   const action = nextAction(agent);
   const [cancelling, setCancelling] = useState(false);
   const [mergeArmed, setMergeArmed] = useState(false);
   const [dropLabels, setDropLabels] = useState(false);
-  const setups = usePendingSetups(onChanged, onStarted);
   const { merging, starting, rerunning, reopening, deleting, relabelling } = setups;
-  const { busy, notice, setup } = setups.of(agent.name);
+  const { busy, queued, notice, setup } = setups.of(agent.name);
 
   const primary: ReactNode = (() => {
     switch (action) {
@@ -1299,7 +1306,7 @@ function PendingAgentCard({
           </Button>
         </div>
       )}
-      {starting.queued && <p className="text-xs text-muted-foreground">{RELAY_QUEUED}…</p>}
+      {queued && <p className="text-xs text-muted-foreground">{RELAY_QUEUED}…</p>}
       {notice && <Answer notice={notice} />}
       <SetupSteps record={setup} />
     </div>
@@ -1368,6 +1375,11 @@ export function AgentsAdmin({ onChanged, wide, rowsAt = null }: { onChanged: () 
     setStarted(name);
   }, []);
   const setups = usePendingSetups(changed, onStarted);
+  // On a phone the sheet does this: there an answer outlives its agent until it is read.
+  const { forget } = setups;
+  useEffect(() => {
+    if (!wide && view !== null) forget((name) => !view.pending.some((agent) => agent.name === name));
+  }, [wide, view, forget]);
 
   return (
     <section className="space-y-3" aria-label="Add and set up agents">
@@ -1400,9 +1412,9 @@ export function AgentsAdmin({ onChanged, wide, rowsAt = null }: { onChanged: () 
               <PendingAgentCard
                 key={agent.name}
                 agent={agent}
+                setups={setups}
                 onOpen={() => setFlow({ kind: "resume", name: agent.name })}
                 onChanged={changed}
-                onStarted={onStarted}
               />
             ))}
           </div>
