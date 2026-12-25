@@ -5,6 +5,9 @@
  * or on a phone a full-height sheet (#1046), two layouts over one draft and one
  * set of fields.
  *
+ * Under 768 px the lists are rows and sheets (`automations-phone.tsx`, #1047);
+ * the reads, what is shown, the editor and the answers are held here for both.
+ *
  * An automation belongs to the machine, not a project: it reaches one project
  * or every one, so it lives in the Factory's Settings. It opens on every
  * automation unless `opening` narrows it; the filter changes that.
@@ -103,6 +106,7 @@ import {
   type SchedulePreset,
   type ScopeFilter,
 } from "./automations-model";
+import { AutomationSheets, AutomationsOnPhone, useAutomationSheets, type AutomationsShown, type AutomationsTab, type Said } from "./automations-phone";
 import { copyText } from "./copy-text";
 import { Quiet } from "./label";
 import { SkeletonTable } from "./loading";
@@ -118,9 +122,6 @@ const REMOVE = "/api/automations/remove";
 const ENABLED = "/api/automations/enabled";
 const RUN = "/api/automations/run";
 
-type Tab = "automations" | "runs";
-type Said = { ok: boolean; text: string } | null;
-
 export function AutomationsPage({ project, opening }: { project: string; opening?: ScopeFilter }) {
   // The routes are local only: the automations and their timer live on the machine.
   if (isRemote()) return <Quiet>{LOCAL_ONLY}</Quiet>;
@@ -132,113 +133,143 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
   useOldData(oldDataOf(read));
   const projectsRead = useProjects().read;
   const projects = projectsRead.state === "loading" ? [] : (projectsRead.data?.projects.map((entry) => entry.id) ?? []);
-  const [tab, setTab] = useState<Tab>("automations");
-  const [filter, setFilter] = useState<ScopeFilter>(opening);
-  const [query, setQuery] = useState("");
+  const [shown, setShown] = useState<AutomationsShown>({ tab: "automations", filter: opening, query: "", chosen: { automations: null, runs: null } });
+  const show = (next: Partial<AutomationsShown>) => setShown((last) => ({ ...last, ...next }));
+  const { tab, filter, query } = shown;
   const [editing, setEditing] = useState<AutomationDraft | null>(null);
   const [said, setSaid] = useState<Said>(null);
   // Read here, not in the editor, so both ways to open one get the same form.
   const phone = useIsMobile();
+  const sheets = useAutomationSheets({
+    onSaid: setSaid,
+    onSent: refresh,
+    onRuns: (name) => setShown((last) => ({ ...last, tab: "runs", query: name, chosen: { ...last.chosen, runs: null } })),
+  });
   const nowMs = Date.now();
 
   const loading = read.state === "loading";
   // `null` only while the first read is out: the intro, the buttons, the tabs
   // and the filters draw at once, and placeholders hold the table and figures.
   const view: AutomationsView | null = loading ? null : read.data;
-  if (!loading && view === null) {
-    const why = read.state === "error" ? read.message : "no answer";
-    return <Quiet>The automations could not be read ({why}). They are read on the machine running the loops.</Quiet>;
+  const unread = loading || view !== null ? null : read.state === "error" ? read.message : "no answer";
+  if (unread !== null && !phone) {
+    return <Quiet>The automations could not be read ({unread}). They are read on the machine running the loops.</Quiet>;
   }
-  const stale = read.state === "error" ? read.message : null;
+  const stale = view !== null && read.state === "error" ? read.message : null;
+  const projectIds = [...new Set([project, ...projects])];
+  const onNew = () => setEditing(emptyDraft(project));
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <PageProse className="mr-auto max-w-prose text-xs text-muted-foreground" text="They run on this machine whether or not this page is open." />
-        <Button size="sm" variant="outline" disabled={busy || loading} onClick={refresh} aria-label="Refresh">
-          <RotateCw className={cn("size-3.5", busy && "animate-spin")} />
-        </Button>
-        {/* Not before the list lands: a draft started blind could duplicate
-            one the page has not drawn yet, and its project picker would
-            offer only this project. */}
-        <Button size="sm" disabled={loading} onClick={() => setEditing(emptyDraft(project))}>
-          <Plus className="size-3.5" />
-          New automation
-        </Button>
-      </div>
-
-      {view !== null && !view.timer.active && <TimerBanner command={view.timer.installCommand} />}
-      {view !== null && view.problem !== null && <p className="text-sm text-status-bad">{view.problem}</p>}
-      {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); this is the list from the read before it.</p>}
-      {said !== null && <AnswerLine answer={said} className={cn("text-sm", said.ok ? "text-muted-foreground" : "text-status-bad")}>{said.text}</AnswerLine>}
-
-      <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
-        <div className="flex flex-wrap items-center gap-2">
-          <TabsList className="max-md:group-data-horizontal/tabs:h-10">
-            <TabsTrigger value="automations">Automations</TabsTrigger>
-            <TabsTrigger value="runs">Runs</TabsTrigger>
-          </TabsList>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Select value={scopeFilterValue(filter)} onValueChange={(value) => setFilter(scopeFilterOf(value))}>
-              <SelectTrigger size="sm" className="w-48" aria-label="Show automations of">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="every">Every automation</SelectItem>
-                <SelectItem value="global">{ALL_PROJECTS_LABEL} only</SelectItem>
-                {[...new Set([project, ...projects])].map((id) => (
-                  <SelectItem key={id} value={scopeFilterValue({ kind: "project", project: id })}>
-                    {id}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={tab === "runs" ? "Search runs…" : "Search…"}
-                className="h-8 w-48 pl-7"
-                aria-label="Search"
-              />
-            </div>
+      {phone ? (
+        <AutomationsOnPhone
+          view={view}
+          unread={unread}
+          stale={stale}
+          said={said}
+          projects={projectIds}
+          shown={shown}
+          onShow={show}
+          busy={busy}
+          onRefresh={refresh}
+          onNew={onNew}
+          sheets={sheets}
+        />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <PageProse className="mr-auto max-w-prose text-xs text-muted-foreground" text="They run on this machine whether or not this page is open." />
+            <Button size="sm" variant="outline" disabled={busy || loading} onClick={refresh} aria-label="Refresh">
+              <RotateCw className={cn("size-3.5", busy && "animate-spin")} />
+            </Button>
+            {/* Not before the list lands: a draft started blind could duplicate
+                one the page has not drawn yet, and its project picker would
+                offer only this project. */}
+            <Button size="sm" disabled={loading} onClick={onNew}>
+              <Plus className="size-3.5" />
+              New automation
+            </Button>
           </div>
-        </div>
-        <TabsContent value="automations" className="mt-3">
-          {view === null ? (
-            <SkeletonTable columns={AUTOMATION_COLUMNS} rows={4} className="rounded-none border-0" />
-          ) : (
-            <AutomationsTable
-              automations={filterAutomations(view.automations, filter, query)}
-              nowMs={nowMs}
-              onEdit={(automation) => setEditing(draftOf(automation))}
-              onSaid={(next) => {
-                setSaid(next);
-                refresh();
-              }}
-            />
-          )}
-        </TabsContent>
-        <TabsContent value="runs" className="mt-3 space-y-3">
-          <RunStatsCards runs={view === null ? null : filterRuns(view.runs, view.automations, filter, "")} nowMs={nowMs} />
-          {view === null ? (
-            <SkeletonTable columns={RUN_COLUMNS} rows={4} className="rounded-none border-0" />
-          ) : (
-            <RunsTable runs={filterRuns(view.runs, view.automations, filter, query)} />
-          )}
-        </TabsContent>
-      </Tabs>
+
+          {view !== null && !view.timer.active && <TimerBanner command={view.timer.installCommand} />}
+          {view !== null && view.problem !== null && <p className="text-sm text-status-bad">{view.problem}</p>}
+          {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); this is the list from the read before it.</p>}
+          {said !== null && <AnswerLine answer={said} className={cn("text-sm", said.ok ? "text-muted-foreground" : "text-status-bad")}>{said.text}</AnswerLine>}
+
+          <Tabs value={tab} onValueChange={(value) => show({ tab: value as AutomationsTab })}>
+            <div className="flex flex-wrap items-center gap-2">
+              <TabsList>
+                <TabsTrigger value="automations">Automations</TabsTrigger>
+                <TabsTrigger value="runs">Runs</TabsTrigger>
+              </TabsList>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <Select value={scopeFilterValue(filter)} onValueChange={(value) => show({ filter: scopeFilterOf(value) })}>
+                  <SelectTrigger size="sm" className="w-48" aria-label="Show automations of">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="every">Every automation</SelectItem>
+                    <SelectItem value="global">{ALL_PROJECTS_LABEL} only</SelectItem>
+                    {projectIds.map((id) => (
+                      <SelectItem key={id} value={scopeFilterValue({ kind: "project", project: id })}>
+                        {id}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={query}
+                    onChange={(event) => show({ query: event.target.value })}
+                    placeholder={tab === "runs" ? "Search runs…" : "Search…"}
+                    className="h-8 w-48 pl-7"
+                    aria-label="Search"
+                  />
+                </div>
+              </div>
+            </div>
+            <TabsContent value="automations" className="mt-3">
+              {view === null ? (
+                <SkeletonTable columns={AUTOMATION_COLUMNS} rows={4} className="rounded-none border-0" />
+              ) : (
+                <AutomationsTable
+                  automations={filterAutomations(view.automations, filter, query)}
+                  nowMs={nowMs}
+                  onEdit={(automation) => setEditing(draftOf(automation))}
+                  onSaid={(next) => {
+                    setSaid(next);
+                    refresh();
+                  }}
+                />
+              )}
+            </TabsContent>
+            <TabsContent value="runs" className="mt-3 space-y-3">
+              <RunStatsCards runs={view === null ? null : filterRuns(view.runs, view.automations, filter, "")} nowMs={nowMs} />
+              {view === null ? (
+                <SkeletonTable columns={RUN_COLUMNS} rows={4} className="rounded-none border-0" />
+              ) : (
+                <RunsTable runs={filterRuns(view.runs, view.automations, filter, query)} />
+              )}
+            </TabsContent>
+          </Tabs>
+        </>
+      )}
+      <AutomationSheets view={view} unread={unread} control={sheets} onEdit={(automation) => setEditing(draftOf(automation))} />
 
       {editing !== null && (
         <AutomationDialog
           draft={editing}
           phone={phone}
-          projects={[...new Set([project, ...projects])]}
+          projects={projectIds}
           onClose={() => setEditing(null)}
           onSaved={(name, created) => {
+            const { id } = editing;
             setEditing(null);
-            setSaid({ ok: true, text: created ? `Created “${name}”. It runs automatically until paused.` : `Saved “${name}”.` });
+            const answer = { ok: true, text: created ? `Created “${name}”. It runs automatically until paused.` : `Saved “${name}”.` };
+            // Saved from its sheet, it is answered there; a new one has none yet, nor has the desktop's.
+            if (id !== null && sheets.automation.isOpen) sheets.tell({ id, name }, answer);
+            else setSaid(answer);
             refresh();
           }}
         />
@@ -264,7 +295,7 @@ function TimerBanner({ command }: { command: string }) {
       <Button
         size="sm"
         variant="ghost"
-        className="h-7 max-md:h-8"
+        className="h-7"
         onClick={() => void copyText(command).then(setCopied)}
       >
         <Copy className="size-3.5" />
@@ -504,7 +535,7 @@ function RunsTable({ runs }: { runs: AutomationRunView[] }) {
             </TableCell>
             <TableCell className="max-w-md align-top">
               <div>{run.automationName}</div>
-              <div className="truncate text-xs text-muted-foreground max-md:min-w-56 max-md:break-words max-md:whitespace-normal" title={`${run.summary}\n${run.logPath}`}>
+              <div className="truncate text-xs text-muted-foreground" title={`${run.summary}\n${run.logPath}`}>
                 {run.summary}
               </div>
             </TableCell>

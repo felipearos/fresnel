@@ -20,6 +20,7 @@ import {
   type AutomationRunnerView,
   type AutomationSpecView,
   type AutomationView,
+  type AutomationsView,
 } from "../contracts";
 import { browserTimeZone } from "./host-settings-model";
 
@@ -262,11 +263,12 @@ export function filterRuns(
   filter: ScopeFilter,
   query: string,
 ): AutomationRunView[] {
-  const projectOf = new Map(automations.map((automation) => [automation.id, automation.project]));
+  const automationOf = new Map(automations.map((automation) => [automation.id, automation]));
   return runs.filter((run) => {
-    const known = projectOf.has(run.automationId);
-    if (known && !inScope(projectOf.get(run.automationId) ?? null, filter)) return false;
-    return matches(query, run.automationName, run.summary, `#${run.number}`, RUN_STATUS_LABELS[run.status]);
+    const known = automationOf.get(run.automationId);
+    if (known !== undefined && !inScope(known.project, filter)) return false;
+    // A run keeps the name its automation had then; after a rename the new one finds it too.
+    return matches(query, run.automationName, known?.name ?? "", run.summary, `#${run.number}`, RUN_STATUS_LABELS[run.status]);
   });
 }
 
@@ -275,13 +277,16 @@ export interface AutomationGroup {
   automations: AutomationView[];
 }
 
+const byName = (a: AutomationView, b: AutomationView): number => a.name.localeCompare(b.name);
+
+/** Unscheduled ones last; two of those subtract to NaN, which falls through to the name. */
+const soonest = (a: AutomationView, b: AutomationView): number =>
+  (a.nextRunAt === null ? Infinity : Date.parse(a.nextRunAt)) - (b.nextRunAt === null ? Infinity : Date.parse(b.nextRunAt)) || byName(a, b);
+
 /** Active before Paused, each soonest-next-run first (paused: by name); an empty group is left out. */
 export function groupAutomations(automations: readonly AutomationView[]): AutomationGroup[] {
-  const soonest = (a: AutomationView, b: AutomationView): number =>
-    (a.nextRunAt === null ? Infinity : Date.parse(a.nextRunAt)) - (b.nextRunAt === null ? Infinity : Date.parse(b.nextRunAt)) ||
-    a.name.localeCompare(b.name);
   const active = automations.filter((automation) => automation.enabled).sort(soonest);
-  const paused = automations.filter((automation) => !automation.enabled).sort((a, b) => a.name.localeCompare(b.name));
+  const paused = automations.filter((automation) => !automation.enabled).sort(byName);
   const groups: AutomationGroup[] = [];
   if (active.length > 0) groups.push({ title: "Active", automations: active });
   if (paused.length > 0) groups.push({ title: "Paused", automations: paused });
@@ -295,25 +300,111 @@ export interface RunStats {
   failed7d: number;
 }
 
-/** The Runs tab's four cards. A run is dated by when it ended, else its slot; only done and failed count. */
+/** The Runs tab's four cards, counted by the phone's rule (`inRunCounter`) so the two never disagree. */
 export function runStats(runs: readonly AutomationRunView[], nowMs: number): RunStats {
-  const stats: RunStats = { done24h: 0, failed24h: 0, done7d: 0, failed7d: 0 };
-  for (const run of runs) {
-    if (run.status !== "done" && run.status !== "failed") continue;
-    const at = Date.parse(run.endedAt ?? run.scheduledFor);
-    if (Number.isNaN(at)) continue;
-    const age = nowMs - at;
-    if (age > 7 * DAY) continue;
-    if (run.status === "done") {
-      stats.done7d += 1;
-      if (age <= DAY) stats.done24h += 1;
-    } else {
-      stats.failed7d += 1;
-      if (age <= DAY) stats.failed24h += 1;
-    }
-  }
-  return stats;
+  const count = (id: RunCounterId): number => runs.filter((run) => inRunCounter(run, id, nowMs)).length;
+  return { done24h: count("done24h"), failed24h: count("failed24h"), done7d: count("done7d"), failed7d: count("failed7d") };
 }
+
+/* --- the phone's lists (#1047) */
+
+/** The host could not list its automations: it then answers with a problem and nothing else, which is not "there are none". */
+export const listUnread = (view: AutomationsView): boolean => view.problem !== null && view.automations.length === 0 && view.runs.length === 0;
+
+export type AutomationCounterId = "failed" | "running" | "missed" | "active" | "paused";
+
+const AUTOMATION_COUNTERS: readonly { id: AutomationCounterId; label: string }[] = [
+  { id: "failed", label: "failed" },
+  { id: "running", label: "running" },
+  { id: "missed", label: "missed" },
+  { id: "active", label: "active" },
+  { id: "paused", label: "paused" },
+];
+
+/** Whether a counter counts this automation: the one rule for its number and for what choosing it leaves. */
+export function inAutomationCounter(automation: AutomationView, id: AutomationCounterId): boolean {
+  switch (id) {
+    // A paused automation has nothing to fix now.
+    case "failed":
+    case "missed":
+      return automation.enabled && automation.lastRun?.status === id;
+    // Run now works on a paused one too.
+    case "running":
+      return automation.lastRun?.status === "running";
+    case "active":
+      return automation.enabled;
+    case "paused":
+      return !automation.enabled;
+  }
+}
+
+/** The strip over the phone's automations; zeros stay in, the strip drops them. */
+export function automationCounters(automations: readonly AutomationView[]): { id: AutomationCounterId; count: number; label: string }[] {
+  return AUTOMATION_COUNTERS.map(({ id, label }) => ({
+    id,
+    count: automations.filter((automation) => inAutomationCounter(automation, id)).length,
+    label,
+  }));
+}
+
+const urgency = ({ lastRun }: AutomationView): number => (lastRun?.status === "failed" ? 0 : lastRun?.status === "missed" ? 1 : 2);
+
+/** What the chosen counter counts, or all: active ones that need a look first, then soonest; paused by name. */
+export function phoneAutomations(
+  automations: readonly AutomationView[],
+  chosen: AutomationCounterId | null,
+): { active: AutomationView[]; paused: AutomationView[] } {
+  const shown = automations.filter((automation) => chosen === null || inAutomationCounter(automation, chosen));
+  return {
+    active: shown.filter((automation) => automation.enabled).sort((a, b) => urgency(a) - urgency(b) || soonest(a, b)),
+    paused: shown.filter((automation) => !automation.enabled).sort(byName),
+  };
+}
+
+export type RunCounterId = "failed24h" | "failed7d" | "done24h" | "done7d";
+
+const RUN_COUNTERS: Record<RunCounterId, { status: AutomationRunStatusView; within: number; label: string }> = {
+  failed24h: { status: "failed", within: DAY, label: "failed in 24h" },
+  failed7d: { status: "failed", within: 7 * DAY, label: "failed in 7d" },
+  done24h: { status: "done", within: DAY, label: "done in 24h" },
+  done7d: { status: "done", within: 7 * DAY, label: "done in 7d" },
+};
+const RUN_COUNTER_IDS: readonly RunCounterId[] = ["failed24h", "failed7d", "done24h", "done7d"];
+
+/** Whether a counter counts this run. A run is dated by when it ended, else its slot; an unreadable date counts nowhere. */
+export function inRunCounter(run: AutomationRunView, id: RunCounterId, nowMs: number): boolean {
+  const { status, within } = RUN_COUNTERS[id];
+  return run.status === status && nowMs - Date.parse(run.endedAt ?? run.scheduledFor) <= within;
+}
+
+export function runCounters(runs: readonly AutomationRunView[], nowMs: number): { id: RunCounterId; count: number; label: string }[] {
+  const stats = runStats(runs, nowMs);
+  return RUN_COUNTER_IDS.map((id) => ({ id, count: stats[id], label: RUN_COUNTERS[id].label }));
+}
+
+/** The runs the chosen counter counts, or all, in the order given (newest first). */
+export function phoneRuns(runs: readonly AutomationRunView[], chosen: RunCounterId | null, nowMs: number): AutomationRunView[] {
+  return runs.filter((run) => chosen === null || inRunCounter(run, chosen, nowMs));
+}
+
+/** A status mark's colour, in the phone's tone names (`quiet` where the desktop's `RunTone` says `neutral`). */
+export type MarkTone = "good" | "warn" | "bad" | "info" | "quiet";
+
+export const RUN_STATUS_MARKS: Record<AutomationRunStatusView, MarkTone> = {
+  running: "info",
+  done: "good",
+  failed: "bad",
+  skipped: "quiet",
+  missed: "warn",
+};
+
+/** An automation's last run as a mark; one that never ran is quiet. */
+export function lastRunMark(run: AutomationRunView | null, nowMs: number): { tone: MarkTone; label: string } {
+  return { tone: run === null ? "quiet" : RUN_STATUS_MARKS[run.status], label: lastRunLabel(run, nowMs) };
+}
+
+/** The time a run is listed under, the one the desktop's table shows: its start, or its slot if it never started. */
+export const runTime = (run: AutomationRunView): string => run.startedAt ?? run.scheduledFor;
 
 /* ------------------------------------------------------------ the dialog */
 
