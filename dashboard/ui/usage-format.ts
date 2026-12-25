@@ -1,3 +1,5 @@
+import type { UsageBarView } from "../contracts";
+
 // Built once: Intl.NumberFormat rather than Number#toLocaleString, so the
 // time-format guard can ban toLocaleString outright (syntax cannot tell a
 // Date receiver from a number).
@@ -41,3 +43,41 @@ export function compactTokens(value: number, { exact = false }: { exact?: boolea
   }
   return `${scaled.toFixed(decimals(scaled)).replace(/\.0$/, "")}${unit[1]}`;
 }
+
+/** How long, in words: `under a minute`, `14m`, `3h 20m`, `2d 4h`. */
+export function span(ms: number): string {
+  const minutes = Math.max(0, Math.round(ms / 60_000));
+  if (minutes < 1) return "under a minute";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return minutes % 60 === 0 ? `${hours}h` : `${hours}h ${minutes % 60}m`;
+  const days = Math.floor(hours / 24);
+  return hours % 24 === 0 ? `${days}d` : `${days}d ${hours % 24}h`;
+}
+
+/** How long before `nowMs`: `just now`, `14m ago`. */
+export const ago = (iso: string, nowMs: number): string => {
+  const ms = nowMs - Date.parse(iso);
+  return ms < 60_000 ? "just now" : `${span(ms)} ago`;
+};
+
+/* The sentences the Limits card and the phone's section and sheet (#1034) both say: one source, so the two never drift. */
+
+/** Whose logs the account's Claude reading was looked for in. */
+export const newestAcross = (projects: readonly string[]): string =>
+  `Claude's reading is the newest across ${projects.length} project${projects.length === 1 ? "" : "s"}: ${projects.join(", ") || "none"}`;
+
+/** Why UsageBar adds no rows; null when it does, or is still reading. */
+export function usagebarSentence(usagebar: UsageBarView | undefined): string | null {
+  if (usagebar?.state === "unavailable") {
+    return `UsageBar is not available: ${usagebar.why}. Install UsageBar and enable providers to see every provider's limits here.`;
+  }
+  if (usagebar?.state === "read" && usagebar.providers.length === 0) {
+    return "UsageBar has no provider enabled; enable one there to see its limits here.";
+  }
+  return null;
+}
+
+/** What projects whose logs could not be read mean for the Claude reading. */
+export const unreadSentence = (count: number): string =>
+  `Not read: ${count === 1 ? "1 project's logs" : `${count} projects' logs`}, so the Claude reading may be older than the newest one.`;
