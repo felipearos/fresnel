@@ -14,6 +14,7 @@ how learnings are split.
 - **Verify:** in a full run on GitHub Actions no shard takes more than about 10 minutes, and every test name of the old file still runs.
 - **Seen again:** 2026-12-25
 - **Seen again:** 2026-12-25
+- **Seen again:** 2026-12-25
 
 ### Phone pull requests knock each other out of the merge queue over one test file (2026-12-25)
 <!-- learning: phone-suite-one-file-conflicts -->
