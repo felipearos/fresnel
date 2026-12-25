@@ -3098,7 +3098,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
         // Handed off, so "Needs you" has a row for it too.
         const plan = rows.filter({ hasText: "upgrades a plan" });
-        await plan.focus();
         await plan.tap();
         await still(page);
         expect(await sheet.locator("dt").allInnerTexts()).toEqual(expect.arrayContaining(["Reds", "Reds on main", "Dequeues"]));

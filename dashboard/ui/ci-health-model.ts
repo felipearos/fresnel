@@ -25,6 +25,7 @@ import {
   type Dashboard,
   type DashboardLoop,
 } from "../contracts";
+import { matchesQuery } from "./pager-model";
 
 /**
  * How many case rows a page of the flake table draws.
@@ -722,6 +723,12 @@ export function needText(row: NeedRow): NeedText {
       };
   }
 }
+
+/** The cases of a kind that a search finds, for the desktop's table and the phone's fold alike. */
+export const matchingCases = (cases: readonly CiCaseView[], kind: string, query: string): CiCaseView[] =>
+  cases.filter(
+    (entry) => (kind === "all" || entry.kind === kind) && matchesQuery(query, entry.subject, entry.issue, entry.pr, entry.heldBy, stateWord(entry.state)),
+  );
 
 /** The "Tests" fold closed. The kind is the doctor's own word, so it takes no plural; empty when there is no case. */
 export const testsSummary = (cases: readonly CiCaseView[]): string =>

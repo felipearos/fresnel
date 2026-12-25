@@ -181,7 +181,11 @@ export function RecordRow({ title, strong = false, facts, firstGives = false, st
       data-slot="record-row"
       data-record={record}
       aria-haspopup="dialog"
-      onClick={onOpen}
+      onClick={(event) => {
+        // Safari gives a tapped button no focus, and the sheet gives the focus back to what had it.
+        event.currentTarget.focus({ preventScroll: true });
+        onOpen();
+      }}
       className={pressLook}
     >
       {content}

@@ -36,6 +36,7 @@ import {
   mainBlock,
   mainTone,
   mainWord,
+  matchingCases,
   needsYou,
   needText,
   parkedFacts,
@@ -836,6 +837,18 @@ describe("the Tests and Parked tickets folds (#1031)", () => {
     expect(parkedSummary([fixing, fixing])).toBe("2 fixing");
     expect(parkedSummary([handedOff, parkedOn(3)])).toBe("1 handed off");
     expect(parkedSummary([parkedOn(3)])).toBe("waiting for a fix");
+  });
+
+  it("finds a test by its kind and by what its row says", () => {
+    const held = kase({ key: "a", subject: "a.test.ts > one", state: "handed-off", heldBy: "doc" });
+    const filed = kase({ key: "b", subject: "b.test.ts > two", kind: "regression", issue: 4095 });
+    const found = (kind: string, query: string) => matchingCases([held, filed], kind, query).map((entry) => entry.key);
+    expect(found("all", "")).toEqual(["a", "b"]);
+    expect(found("regression", "")).toEqual(["b"]);
+    expect(found("all", "handed off")).toEqual(["a"]);
+    expect(found("all", "doc")).toEqual(["a"]);
+    expect(found("all", "4095")).toEqual(["b"]);
+    expect(found("flake", "two")).toEqual([]);
   });
 
   it("names a test's holder before its ticket, and neither when it has neither", () => {

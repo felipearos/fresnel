@@ -20,6 +20,7 @@ import {
   caseTone,
   ciCounters,
   mainBlock,
+  matchingCases,
   needsYou,
   needText,
   parkedFacts,
@@ -42,7 +43,6 @@ import { Fold, useFold, type FoldHandle } from "./fold";
 import { issueHref, issueRef } from "./issue-link";
 import { Loading } from "./loading";
 import { SearchBox } from "./pager";
-import { matchesQuery } from "./pager-model";
 import { PanelLink } from "./panel-link";
 import { RecordList, RecordRow } from "./record-row";
 import { pullHref, pullTab } from "./repositories";
@@ -254,47 +254,41 @@ function TestsFold({
   if (cases.length === 0) return null;
 
   const kinds = [...new Set(cases.map((entry) => entry.kind))];
-  const matching = cases.filter(
-    (entry) => (kind === "all" || entry.kind === kind) && matchesQuery(query, entry.subject, entry.issue, entry.pr, entry.heldBy, stateWord(entry.state)),
-  );
+  const matching = matchingCases(cases, kind, query);
   // As in the desktop's table: a control stays while its filter is on, so a refresh never hides the way to clear it.
   const long = cases.length > CASE_ROW_LIMIT || query !== "";
-  const byKind = kinds.length > 1 || kind !== "all";
   const clear = () => {
     setKind("all");
     setQuery("");
   };
   return (
     <Fold fold={fold} memory={memory} title="Tests" count={cases.length} summary={testsSummary(cases)} className={FOLD}>
-      {(long || byKind) && (
-        <div className="flex items-center gap-2 px-4 pb-2">
-          {long && (
-            // As high as the Filter button beside it.
-            <SearchBox value={query} onChange={setQuery} placeholder="Test, ticket or holder" label="Search flakes" className="min-w-0 flex-1 [&_input]:h-11" />
-          )}
-          {byKind && (
-            <FilterSheet
-              id={filterId}
-              count={matching.length}
-              onClear={clear}
-              groups={[
-                {
-                  id: "kind",
-                  label: "Kind",
-                  kind: "one",
-                  rest: "all",
-                  value: kind,
-                  onChange: setKind,
-                  choices: [
-                    { value: "all", label: "All", count: cases.length },
-                    ...kinds.map((value) => ({ value, label: value, count: cases.filter((entry) => entry.kind === value).length })),
-                  ],
-                },
-              ]}
-            />
-          )}
-        </div>
-      )}
+      <div className="flex items-center gap-2 px-4 pb-2">
+        {long && (
+          // As high as the Filter button beside it.
+          <SearchBox value={query} onChange={setQuery} placeholder="Test, ticket or holder" label="Search flakes" className="min-w-0 flex-1 [&_input]:h-11" />
+        )}
+        {/* Even with one kind left: taken away while its sheet is open, it would leave a dead step in the history. */}
+        <FilterSheet
+          id={filterId}
+          count={matching.length}
+          onClear={clear}
+          groups={[
+            {
+              id: "kind",
+              label: "Kind",
+              kind: "one",
+              rest: "all",
+              value: kind,
+              onChange: setKind,
+              choices: [
+                { value: "all", label: "All", count: cases.length },
+                ...kinds.map((value) => ({ value, label: value, count: cases.filter((entry) => entry.kind === value).length })),
+              ],
+            },
+          ]}
+        />
+      </div>
       <div ref={results} tabIndex={-1} className="outline-none">
         {matching.length > 0 ? (
           <RecordList groups={[{ items: matching }]} first={TESTS_FIRST} itemKey={(entry) => entry.key} render={(entry) => <TestRecord entry={entry} sheet={sheet} />} />

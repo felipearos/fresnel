@@ -28,6 +28,7 @@ import {
   ciTrend,
   costParts,
   incidentTone,
+  matchingCases,
   repoMains,
   retryLine,
   stateWord,
@@ -42,7 +43,7 @@ import {
 import { CI_PLACES, CiPhoneTop, CiPhoneTopLoading, CiRecordSheet, RepoPicker } from "./ci-health-phone";
 import { IssueLink, PullLink, Quiet } from "./label";
 import { Loading, SkeletonLines, SkeletonRows } from "./loading";
-import { matchesQuery, paginate } from "./pager-model";
+import { paginate } from "./pager-model";
 import { FilterChips, Pager, SearchBox } from "./pager";
 import { useDetailSheet } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
@@ -122,11 +123,7 @@ function Cases({ cases, repoUrl, repo }: { cases: CiCaseView[]; repoUrl: string 
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
   const kinds = [...new Set(cases.map((entry) => entry.kind))];
-  const matching = cases.filter(
-    (entry) =>
-      (kind === "all" || entry.kind === kind) &&
-      matchesQuery(query, entry.subject, entry.issue, entry.pr, entry.heldBy, stateWord(entry.state)),
-  );
+  const matching = matchingCases(cases, kind, query);
   const shown = paginate(matching, at, CASE_ROW_LIMIT);
   // A control stays while its filter is on, so a refresh that shrinks the
   // list never hides the way to clear it.
