@@ -267,8 +267,8 @@ describe("an agent's word", () => {
 });
 
 describe("the phone's view", () => {
-  it("offers four, in order", () => {
-    expect(PHONE_VIEWS).toEqual([["overview", "Overview"], ["agents", "Agents"], ["pipeline", "Pipeline"], ["timeline", "Timeline"]]);
+  it("offers three, in order", () => {
+    expect(PHONE_VIEWS).toEqual([["overview", "Overview"], ["agents", "Agents"], ["pipeline", "Pipeline"]]);
   });
 
   it.each([
@@ -278,7 +278,7 @@ describe("the phone's view", () => {
     ["matrix", "agents"],
     ["lanes", "agents"],
     ["pipeline", "pipeline"],
-    ["timeline", "timeline"],
+    ["timeline", "agents"],
     ["", "overview"],
     ["Agents", "overview"],
     ["constructor", "overview"],
