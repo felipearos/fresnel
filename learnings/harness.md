@@ -7,10 +7,10 @@ how learnings are split.
 
 ### Shard 4 of the full suite runs close to its 20 minute limit (2026-12-25)
 <!-- learning: phone-suite-near-shard-limit -->
-- **Seen:** 2026-12-25, merge queue run 51829124084 (PR #1156): `suite 4/4` was cancelled with "exceeded the maximum execution time of 20m0s" while `dashboard/demo/phone-width.e2e.test.ts` had not finished. That runner was up to twice as slow as usual; `dashboard/command-answer-guard.test.ts` also timed out there (5.8 s against 1.2 s in two green runs). The margin is thin on a normal runner too: the phone file took 875 s of shard 4's 15.5 min in green queue run 51827051895, and shard 4 took 18.8 min in green queue run 51824618116. `SECONDS` in `test-support/test-shards.ts` still counts the file as 100 s.
-- **Workaround:** `ci-log.ts` names only the guard, so read the job's annotations for the time limit. If the guard's failure is a timeout and the `phone-width` blocks the change can reach pass locally on main plus the change, re-queue the unchanged head once.
+- **Seen:** 2026-12-25, merge queue run 51829124084 (PR #1156) and run 51854405605 (PR #1181): `suite 4/4` was cancelled with "exceeded the maximum execution time of 20m0s" while `dashboard/demo/phone-width.e2e.test.ts` had not finished, with no failed test in the second. By #1181 that file alone took 18 to 19 minutes on CI. Since #1181 merged, a suite part has 30 minutes (`timeout-minutes` in `.github/workflows/ci.yml`), so the limit is no longer that close, but the file still grows with every phone ticket. `SECONDS` in `test-support/test-shards.ts` still counts the file as 100 s.
+- **Workaround:** a branch cut before #1181 still has the 20 minute limit: rebase it on `main` to get 30. `ci-log.ts` does not name the time limit, so read the job's annotations. The supervisor's CI wait is 25 minutes, less than a part may now take: if it ends by time with the check still running, hand the wait back.
 - **Fix:** https://github.com/felipearos/fresnel/issues/1155
-- **Change:** split `dashboard/demo/phone-width.e2e.test.ts` by screen (#1155), and give each new file its measured CI seconds in `SECONDS`, so the parts spread over the four shards. One file cannot be spread, so a new figure alone does not shorten it.
+- **Change:** split `dashboard/demo/phone-width.e2e.test.ts` by screen (#1155), and give each new file its measured CI seconds in `SECONDS`, so the parts spread over the four shards. One file cannot be spread, so a new figure alone does not shorten it. Then put `timeout-minutes` of the suite job back to 20.
 - **Verify:** in a full run on GitHub Actions no shard takes more than about 10 minutes, and every test name of the old file still runs.
 - **Seen again:** 2026-12-25
 - **Seen again:** 2026-12-25
