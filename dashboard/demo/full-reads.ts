@@ -909,8 +909,8 @@ Press \`g\`, then \`r\`: the reports open. Type the same letters in a text field
   };
 }
 
-/** #7107: a big deletion, held as a draft until the operator decides, and its review comments could not be read. */
-function dropV1({ at, checks, comment, commit, committed, event, reviewer, said }: Parts): WrittenPull {
+/** #7107: a big deletion, held as a draft until the operator decides, and neither its review comments nor its timeline could be read. */
+function dropV1({ at, checks, comment, commit, reviewer }: Parts): WrittenPull {
   const commits = [commit(1, 88, "Answer 410 on the v1 export endpoint"), commit(2, 74, "Delete the v1 export and its fixture")];
   const held = comment(9_107_001, 48, BOT, "`gus` waits here for a decision.\n\nThis removes a public endpoint two partners still call. Ship it now, or wait for the deprecation window?\n\nThe code is ready and the checks are green. Nothing merges until somebody answers.");
   return {
@@ -939,10 +939,10 @@ Two partners still call the endpoint. A person has to say whether they get more 
     ]),
     commits,
     comments: [held],
-    // The one whose review comments GitHub did not give, which must not look like none.
+    // The one whose review comments and timeline GitHub did not give, which must not look like none.
     threads: null,
-    problems: { timeline: null, threads: "gh api comments: HTTP 502: Bad Gateway" },
-    timeline: [...commits.map(committed), event("review-requested", 69, BOT, { subject: NOOR.login }), event("assigned", 69, BOT, { subject: BOT.login }), said(held)],
+    timeline: null,
+    problems: { timeline: "gh api timeline: HTTP 502: Bad Gateway", threads: "gh api comments: HTTP 502: Bad Gateway" },
   };
 }
 
