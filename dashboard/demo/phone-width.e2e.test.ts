@@ -173,7 +173,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/loops/ada": 1.5,
   "/notifications": 1.3,
   "/backlog": 5,
-  "/ci": 2.5,
+  "/ci": 1.3,
   "/usage": 4.5,
   "/learnings": 1,
   "/evals": 10.3,
@@ -6842,7 +6842,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
-  describe("the top of CI health (#1030, #1031)", () => {
+  describe("CI health (#1030, #1031, #1032)", () => {
     const CI = ofProject("/ci");
     const place = (page: Page, id: string): Locator => page.locator(`#${id}`);
     const strip = (page: Page): Locator => page.getByRole("list", { name: "CI in numbers" });
@@ -6871,8 +6871,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           expect(await page.evaluate(() => window.scrollY)).toBe(0);
         }
         // Only a wider screen draws these.
-        for (const gone of ["Infra incidents", "open infra incidents"]) expect(await page.getByText(gone, { exact: true }).isVisible(), gone).toBe(false);
-        expect(await page.getByText("6 of 6 retries spent today").isVisible()).toBe(true);
+        for (const gone of ["Infra incidents", "open infra incidents", "What it costs", "14 days"]) expect(await page.getByText(gone, { exact: true }).filter({ visible: true }).count(), gone).toBe(0);
       });
     });
 
@@ -6905,8 +6904,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         for (const [counter, id] of [
           ["1 incident", "ci-needs-you"],
           ["2 handed off", "ci-needs-you"],
-          ["Retries 6/6", "ci-doctors"],
-          ["66 min lost", "ci-cost"],
         ] as const) {
           await page.evaluate(() => window.scrollTo(0, 0));
           await strip(page).getByRole("button", { name: counter }).tap();
@@ -6929,22 +6926,30 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await block.getByRole("button").count()).toBe(0);
         expect(await strip(page).count()).toBe(0);
         expect(await place(page, "ci-needs-you").count()).toBe(0);
-        expect(await words(place(page, "ci-doctors"))).toMatch(/^Retries /);
+        // Its doctors are not known here, so the last fold is the retries alone.
+        expect(await foldHead(page, "The doctors").count()).toBe(0);
+        const retries = foldHead(page, "Retries");
+        const said = (await words(retries)).replace(/^Retries /, "");
+        await retries.tap();
+        expect(await words(foldOf(page, "Retries"))).toBe(`Retries ${said} ${said}`);
+        await forgetFolds(page);
       });
     });
 
-    const foldHead = (page: Page, title: "Tests" | "Parked tickets"): Locator => page.getByRole("button", { name: new RegExp(`^${title} \\d`) });
-    const foldRows = (page: Page, title: "Tests" | "Parked tickets"): Locator =>
-      page.locator('[data-slot="fold"]').filter({ has: foldHead(page, title) }).locator('button[data-slot="record-row"]');
+    type FoldTitle = "Tests" | "Parked tickets" | "Cost" | "History" | "The doctors" | "Retries";
+    const foldOf = (page: Page, title: FoldTitle): Locator => page.locator('[data-slot="fold"]').filter({ has: foldHead(page, title) });
+    // The strip has a button that starts with "Retries" too, and it has no state to tell.
+    const foldHead = (page: Page, title: FoldTitle): Locator => page.locator("button[aria-expanded]").and(page.getByRole("button", { name: new RegExp(`^${title} `) }));
+    const foldRows = (page: Page, title: FoldTitle): Locator => foldOf(page, title).locator('button[data-slot="record-row"]');
     /** The next screen loads the same tab, which remembers how a fold was left. */
     const forgetFolds = (page: Page): Promise<void> => page.evaluate(() => sessionStorage.clear());
     const hideDemoBar = (page: Page) => page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
 
-    it("folds the tests and the parked tickets, and opens each from its counter", async () => {
+    it("folds the lists, the cost and the doctors, and opens each from its counter", async () => {
       await onEachScreen(CI, async (page) => {
         expect(await words(foldHead(page, "Tests"))).toBe("Tests 10 6 flake, 2 regression, 2 pr-specific");
         expect(await words(foldHead(page, "Parked tickets"))).toBe("Parked tickets 3 1 fixing, 1 handed off");
-        for (const [counter, title, rows] of [["10 tests", "Tests", 8], ["3 parked", "Parked tickets", 3]] as const) {
+        for (const [counter, title, rows] of [["10 tests", "Tests", 8], ["3 parked", "Parked tickets", 3], ["66 min lost", "Cost", 0], ["Retries 6/6", "The doctors", 0]] as const) {
           const head = foldHead(page, title);
           expect(await head.getAttribute("aria-expanded"), title).toBe("false");
           await page.evaluate(() => window.scrollTo(0, 0));
@@ -6957,7 +6962,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           expect(await foldRows(page, title).count(), title).toBe(rows);
         }
         expect(await page.locator("table").filter({ visible: true }).count()).toBe(0);
-        // Both open, the page has no fault either.
+        // All open, the page has no fault either.
         expect(await page.evaluate(auditPage)).toEqual([]);
         expect(await foldRows(page, "Parked tickets").evaluateAll((rows) => rows.map((row) => (row as HTMLElement).innerText.replace(/\s+/g, " ").trim()))).toEqual(
           expect.arrayContaining([
@@ -7083,7 +7088,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await words(page.locator("[data-main-block]"))).toMatch(/^CI health is unknown .*could not read \/w\/doc\/\.git$/);
         expect(await strip(page).count()).toBe(0);
         expect(await place(page, "ci-needs-you").count()).toBe(0);
-        expect(await place(page, "ci-doctors").isVisible()).toBe(true);
+        expect(await page.locator('[data-slot="fold"]').count()).toBe(1);
+        await foldHead(page, "The doctors").waitFor();
+        expect(await words(foldHead(page, "The doctors"))).toBe("The doctors 1 doc: exports a month");
         expect((await page.evaluate(auditPage)).filter(({ region }) => region === "page")).toEqual([]);
       });
     });
@@ -7097,7 +7104,104 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await loading.waitFor();
         expect(await loading.locator('[data-slot="skeleton"]').count()).toBeGreaterThanOrEqual(4);
         expect(await page.locator("[data-page-body]").getByText("Needs you").count()).toBe(0);
-        expect(await page.getByText("The doctors", { exact: true }).isVisible()).toBe(true);
+        for (const title of ["Cost", "History", "The doctors"]) expect(await page.getByText(title, { exact: true }).filter({ visible: true }).count(), title).toBe(1);
+      });
+    });
+
+    it("closes the cost, the history and the doctors to a line each, and opens them to all the cards say", async () => {
+      await onEachScreen(CI, async (page) => {
+        for (const [title, line] of [
+          ["Cost", "Cost 66 min lost, 11.5 min CI wait"],
+          ["History", "History 55 flake reds in 14 days, 1 revert abandoned"],
+          ["The doctors", "The doctors 1 doc: exports a month"],
+        ] as const) {
+          const head = foldHead(page, title);
+          expect(await head.getAttribute("aria-expanded"), title).toBe("false");
+          expect(await words(head)).toBe(line);
+          await head.tap();
+        }
+        const cost = await words(foldOf(page, "Cost"));
+        for (const said of ["CI time lost · 24h 66 min estimated lost to 6 known-flake reds in 24 h", "Loops waiting on CI 11.5 min", "Waiting on the queue", "1 worktree could not be read"]) expect(cost).toContain(said);
+        const history = await words(foldOf(page, "History"));
+        for (const said of ["Known-flake reds", "Tickets parked on a flake", "55 Reds · 14 d", "Parked · worst day", "Reds · today"]) expect(history).toContain(said);
+        const doctors = await words(foldOf(page, "The doctors"));
+        expect(doctors).toMatch(/doc \w+ regression · e2e\/report\.spec\.ts > exports a month 6 of 6 retries spent today$/);
+        expect(await page.evaluate(auditPage)).toEqual([]);
+        await forgetFolds(page);
+      });
+    });
+
+    it("reads any day of the chart by a touch, a slide or a key, and lets a swipe up scroll the page", async () => {
+      await onEachScreen(CI, async (page) => {
+        await hideDemoBar(page);
+        await foldHead(page, "History").tap();
+        const chart = page.getByRole("slider", { name: "Day of the chart" });
+        await chart.scrollIntoViewIfNeeded();
+        const line = page.locator("[data-trend-day]");
+        const day = async (): Promise<number> => {
+          // The line over the plot and what a screen reader hears are one text.
+          expect(await line.innerText()).toBe(await chart.getAttribute("aria-valuetext"));
+          expect(await line.innerText()).toMatch(/^\w{3} \d+ \w{3}: \d+ known-flake reds?, \d+ parked$/);
+          return Number(await chart.getAttribute("aria-valuenow"));
+        };
+        expect(await day()).toBe(13);
+        const today = await line.innerText();
+        const { x, y, width, height } = await boxOf(chart);
+        // The whole width of the page but its gutters.
+        expect(width).toBeGreaterThanOrEqual(page.viewportSize()!.width - 32);
+        const column = (index: number) => x + ((index + 0.5) * width) / 14;
+        await page.touchscreen.tap(column(5), y + 10);
+        expect(await day()).toBe(5);
+        expect(await line.innerText()).not.toBe(today);
+        await page.touchscreen.tap(x + 1, y + height / 2);
+        expect(await day()).toBe(0);
+
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type: "touchStart" | "touchMove" | "touchEnd", points: { x: number; y: number }[]) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+        const middle = y + height / 2;
+        await touch("touchStart", [{ x: column(3), y: middle }]);
+        for (const index of [4, 6, 8, 9]) await touch("touchMove", [{ x: column(index), y: middle }]);
+        await touch("touchEnd", []);
+        await expect.poll(day).toBe(9);
+
+        // The swipe is the page's: it scrolls, and the day stays the one picked before.
+        const top = await page.evaluate(() => window.scrollY);
+        await touch("touchStart", [{ x: column(2), y: middle }]);
+        for (const step of [20, 50, 90, 130]) await touch("touchMove", [{ x: column(2), y: middle + step }]);
+        await touch("touchEnd", []);
+        await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(top);
+        await expect.poll(day).toBe(9);
+
+        await chart.focus();
+        for (const [key, index] of [["ArrowLeft", 8], ["ArrowRight", 9], ["Home", 0], ["ArrowLeft", 0], ["End", 13], ["ArrowRight", 13]] as const) {
+          await page.keyboard.press(key);
+          expect(await day(), key).toBe(index);
+        }
+        await forgetFolds(page);
+      });
+    });
+
+    it("opens a revert with its whole commit and a button for each of its links", async () => {
+      await onEachScreen(CI, async (page) => {
+        await hideDemoBar(page);
+        await foldHead(page, "History").tap();
+        const rows = foldRows(page, "History");
+        expect(await rows.evaluateAll((all) => all.map((row) => (row as HTMLElement).innerText.replace(/\s+/g, " ").trim()))).toEqual(
+          expect.arrayContaining([
+            expect.stringMatching(/^[0-9a-f]{7} open #4147 · forward fix #4148$/),
+            expect.stringMatching(/^[0-9a-f]{7} merged #4091$/),
+            expect.stringMatching(/^[0-9a-f]{7} abandoned #4071 · forward fix #4072$/),
+          ]),
+        );
+        await rows.filter({ hasText: "#4147" }).tap();
+        await still(page);
+        const sheet = page.locator("[data-detail-sheet]");
+        expect(await sheet.locator("dt").allInnerTexts()).toEqual(["Commit", "State", "Answers", "Ticket", "Pull request", "Forward fix"]);
+        expect(await words(sheet)).toMatch(/Commit [0-9a-f]{40} State open/);
+        for (const name of ["Open ticket #4147", "Open PR #7148", "Open forward fix #4148"]) expect((await boxOf(sheet.getByRole("link", { name }))).height, name).toBeGreaterThanOrEqual(44);
+        await sheet.getByRole("button", { name: "Close" }).tap();
+        await sheet.waitFor({ state: "detached" });
+        await forgetFolds(page);
       });
     });
 
@@ -7109,7 +7213,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.goto(`${demo!.origin}${CI}`, { timeout: RENDER_TIMEOUT_MS });
         expect(await rendered(page)).toBe(true);
         for (const text of ["Infra incidents", "open infra incidents", "1 incident · 10 tests · 3 parked"]) expect(await page.getByText(text, { exact: true }).isVisible(), text).toBe(true);
-        for (const piece of [page.locator("[data-main-block]"), strip(page), place(page, "ci-needs-you"), foldHead(page, "Tests"), foldHead(page, "Parked tickets"), page.getByText("6 of 6 retries spent today")]) expect(await piece.isVisible()).toBe(false);
+        for (const piece of [page.locator("[data-main-block]"), strip(page), place(page, "ci-needs-you"), foldHead(page, "Tests"), foldHead(page, "Parked tickets"), foldHead(page, "Cost"), page.getByText("6 of 6 retries spent today")]) expect(await piece.isVisible()).toBe(false);
+        for (const card of ["What it costs", "History", "The doctors"]) expect(await page.getByText(card, { exact: true }).filter({ visible: true }).count(), card).toBe(1);
+        // The chart keeps the box a hover opens.
+        const column = page.locator('[aria-label$=" parked"][tabindex="0"]').filter({ visible: true }).nth(5);
+        await column.hover();
+        expect(await column.getByText(/^\d+ known-flake reds?$/).isVisible()).toBe(true);
       } finally {
         await context.close();
       }
@@ -8325,6 +8434,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "ci case", path: ofProject("/ci"), open: [press(/is on it: exports a month/)], save: null },
       { sheet: "ci incident", path: ofProject("/ci"), open: [press(/^the CI agents are not picking up/)], save: null },
       { sheet: "ci parked ticket", path: ofProject("/ci"), open: [press(/^Parked tickets 3/), press(/^#4138/)], save: null },
+      { sheet: "ci revert", path: ofProject("/ci"), open: [press(/^History/), press(/^[0-9a-f]{7} open/)], save: null },
       { sheet: "ci test filters", path: ofProject("/ci"), open: [press(/^Tests 10/), press("Filter")], save: /^Show 10$/ },
       { sheet: "gallery form", path: ofProject("/states"), open: [press(/^Nightly review/)], save: /^Save$/ },
       { sheet: "gallery filters", path: ofProject("/states"), open: [press("Filter, 3 active")], save: /^Show 2$/ },

@@ -21,6 +21,7 @@ import {
   type CiMetricsView,
   type CiParkedView,
   type CiRetriesView,
+  type CiRevertView,
   type CiWaitsView,
   type Dashboard,
   type DashboardLoop,
@@ -763,6 +764,76 @@ export const parkedFacts = (entry: CiParkedView): string[] => [
   stateWord(entry.state),
   ...(entry.heldBy === null ? [] : [entry.heldBy]),
   entry.unparks.length === 0 ? "never unparked" : `unparked ${plural(entry.unparks.length, "time")}`,
+];
+
+/** The "Cost" fold closed: the day's time lost to flakes, and the median CI wait. */
+export function costSummary({ lostTime, waits }: CiHealthView): string {
+  const { reds, minutes } = lostTime;
+  // As in `ciCounters`: reds that could not be timed still cost something.
+  const lost = reds === 0 ? "no flake reds in 24 h" : minutes === null || minutes === 0 ? plural(reds, "flake red") : `${minutes} min lost`;
+  const { ciMinutes } = waits.day;
+  // A worktree nobody could read may hold the wait, so only a full read may say there was none.
+  const wait = ciMinutes !== null ? `${ciMinutes} min CI wait` : waits.unreadable.length > 0 ? "CI wait unknown" : "no CI wait";
+  return `${lost}, ${wait}`;
+}
+
+/** The "History" fold closed. An abandoned revert is the only one named: nobody is working on it any more. */
+export function historySummary({ metrics, reverts }: CiHealthView): string {
+  const reds = metrics.reds === 0 ? "no flake reds" : plural(metrics.reds, "flake red");
+  const days = trendState(ciTrend(metrics)) === "unrecorded" ? "no days recorded yet" : `${reds} in ${plural(metrics.days.length, "day")}`;
+  const abandoned = reverts.filter((entry) => entry.state === "abandoned").length;
+  return abandoned === 0 ? days : `${days}, ${plural(abandoned, "revert")} abandoned`;
+}
+
+/** "The doctors" fold closed. `ref` is passed in because the tracker spells the number. */
+export function doctorsSummary(rows: readonly CiHealthDoctorRow[], healthKnown: boolean, ref: (issue: number) => string): string {
+  const held = (entry: CiCaseView | null): string => {
+    if (entry === null) return healthKnown ? "no case" : "case unknown";
+    if (entry.kind !== "parked") return testName(entry.subject).name;
+    // A parked case's subject is only the ticket's number, which says nothing alone.
+    return `parked ticket ${/^\d+$/.test(entry.subject) ? ref(Number(entry.subject)) : entry.subject}`;
+  };
+  return rows.map((row) => `${row.loop}: ${held(row.case)}`).join(", ");
+}
+
+const clampDay = (index: number, count: number): number => Math.max(0, Math.min(index, count - 1));
+
+/** The day column under a touch `x` px from the plot's left edge. A plot with no width yet gives today, the last one. */
+export function nearestDay(x: number, width: number, count: number): number {
+  const index = width > 0 ? Math.floor((x / width) * count) : count - 1;
+  return clampDay(Number.isNaN(index) ? count - 1 : index, count);
+}
+
+/** The day a key moves the chart to from the day `at`; null for a key that is not the chart's, so the page keeps it. */
+export function dayAfterKey(key: string, at: number, count: number): number | null {
+  switch (key) {
+    case "ArrowLeft":
+    case "ArrowDown":
+      return clampDay(at - 1, count);
+    case "ArrowRight":
+    case "ArrowUp":
+      return clampDay(at + 1, count);
+    case "Home":
+      return 0;
+    case "End":
+      return clampDay(count - 1, count);
+    default:
+      return null;
+  }
+}
+
+/** The record key of a revert, which the store keys by its commit. */
+export const revertKey = (entry: CiRevertView): string => `revert:${entry.culprit}`;
+
+export const shortCommit = (entry: CiRevertView): string => entry.culprit.slice(0, 7);
+
+/** An abandoned revert left its commit on main, with nobody to take it off. */
+export const revertTone = (entry: CiRevertView): "warn" | "neutral" => (entry.state === "abandoned" ? "warn" : "neutral");
+
+/** A revert row's second line. */
+export const revertFacts = (entry: CiRevertView, ref: (issue: number) => string): string[] => [
+  ref(entry.issue),
+  ...(entry.forwardIssue === null ? [] : [`forward fix ${ref(entry.forwardIssue)}`]),
 ];
 
 /** The first thing on the phone page: main's colour, and who is on it. */
