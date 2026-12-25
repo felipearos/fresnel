@@ -1,7 +1,6 @@
 import { type Dispatch, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useGaze } from "@blobatar/react/gaze";
 import {
-  Activity,
   Ban,
   Check,
   ChevronDown,
@@ -10,7 +9,6 @@ import {
   CircleStop,
   CircleX,
   Clock,
-  FolderPlus,
   LockOpen,
   Pause,
   Play,
@@ -53,7 +51,7 @@ import {
   scoped,
   settledBy,
 } from "./control-model";
-import { type MenuEntry, type MenuIcon, type MenuItem, CONTROLS_TO_COME, mainAction, menuOf, phoneMenu } from "./agent-actions-model";
+import { type MenuEntry, type MenuIcon, type MenuItem, answerSettled, CONTROLS_TO_COME, mainAction, menuOf, phoneMenu, wordFor } from "./agent-actions-model";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
@@ -84,7 +82,10 @@ import { lazyNamed } from "./lazy";
 import { keepLineupRestart, useLineupDraftCount, useLineupRestart } from "./lineup-drafts";
 import { HelpTip } from "./help-tip";
 import { leftBehind, loopNotices, type NoticeKind, shownStatus } from "./loop-notices-model";
+import { type BarAnswer, LoopActionBar } from "./loop-bar";
+import { loopAnswer } from "./loop-bar-model";
 import { LoopNotices, type NoticeParts } from "./loop-phone";
+import { MenuGlyph, sends, Unsaved } from "./menu-glyph";
 import { expiry, RunnerFailure } from "./records";
 import { api } from "./api";
 // Aliased: this file already has its own `CommandNotice`, the answered-command panel.
@@ -364,6 +365,25 @@ function stopNowLook(result: StopNowResult): { tone: Tone; icon: Icon; label: st
     case "not-for-this-loop":
       return { tone: "bad", icon: CircleX, label: "Stop now went to the wrong loop" };
   }
+}
+
+/** One line for any command's answer. */
+function answerLine(last: Answer | null, lastBody: Record<string, unknown> | null): Omit<BarAnswer, "whole"> | null {
+  if (last === null) return null;
+  const said = loopAnswer(last, lastBody);
+  if ("failed" in last) return said && { ...said, why: noticeText(last.failed) };
+  if (said !== null) return { ...said, why: last.why };
+  const look =
+    last.action === "start"
+      ? START_LOOK[last.outcome]
+      : last.action === "restart-to-apply"
+        ? RESTART_LOOK[last.outcome]
+        : last.action === "resume-work"
+          ? RESUME_LOOK[last.outcome]
+          : last.action === "stop-now"
+            ? stopNowLook(last)
+            : null;
+  return look && { tone: look.tone, title: look.label, why: last.why };
 }
 
 /** The checks Stop now ran before any signal, each passed or failed with its detail. */
@@ -726,33 +746,6 @@ function SplitButton({
   );
 }
 
-const MENU_ICON: Record<MenuIcon, Icon> = {
-  retry: RotateCw,
-  play: Play,
-  undo: Undo2,
-  check: Check,
-  x: X,
-  pause: Pause,
-  stop: CircleStop,
-  zap: Zap,
-  restart: RotateCcw,
-  activity: Activity,
-  settings: Settings,
-  folder: FolderPlus,
-};
-
-function MenuGlyph({ icon }: { icon: MenuIcon }) {
-  const Glyph = MENU_ICON[icon];
-  return <Glyph />;
-}
-
-/** The page and Models open without a command, so nothing on its way turns them off. */
-const sends = ({ run }: MenuItem): boolean => run.kind !== "page" && run.kind !== "models";
-
-function Unsaved({ count }: { count: number }) {
-  return count > 0 ? <span className="ml-auto text-xs text-status-info">{count} unsaved</span> : null;
-}
-
 /** One entry of the long-press menu, as `menuOf` lists them. */
 function LongPressEntry({
   entry,
@@ -892,7 +885,7 @@ export function Controls({
    * with its long press, `foot` the actions at the foot of the sheet the row
    * opens. Each shows the answers to its own, and both ask before Stop loop.
    * `page` is the loop's own page there (#1009): its notices, `now` under
-   * them, then the buttons.
+   * them, and the bar with its Controls sheet (#1010).
    */
   part?: "menu" | "foot" | "page";
   /** With `page`: what the loop is doing now. */
@@ -1104,6 +1097,13 @@ export function Controls({
   };
 
   const inFoot = part === "foot";
+  const onPage = part === "page";
+  // The sheet a phone's page shows an answer in has a Dismiss of its own.
+  const dismiss = onPage ? undefined : () => dispatch({ type: "dismiss" });
+  // There the answer lies over the page's end, so one that came true goes; a refused or failed one stays.
+  useEffect(() => {
+    if (onPage && answerSettled(last, lastBody, entry, status)) dispatch({ type: "dismiss" });
+  }, [onPage, last, lastBody, entry, status, dispatch]);
   useEffect(() => {
     if (inFoot && shown && last !== null && !state.seen) dispatch({ type: "seen" });
   }, [inFoot, shown, last, state.seen, dispatch]);
@@ -1119,7 +1119,7 @@ export function Controls({
   const models = (
     <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
       <SheetTrigger asChild>
-        <Button size="sm" variant="outline" className={contextMenu ? "hidden" : undefined}>
+        <Button size="sm" variant="outline" className={contextMenu || onPage ? "hidden" : undefined}>
           <Settings className="size-3.5" />
           Models
           {draftChanges > 0 && (
@@ -1132,9 +1132,10 @@ export function Controls({
       </SheetTrigger>
       <SheetContent
         className="w-full gap-0 overflow-y-auto sm:max-w-2xl"
-        onCloseAutoFocus={contextMenu ? (event) => {
+        onCloseAutoFocus={contextMenu || onPage ? (event) => {
           event.preventDefault();
-          (inFoot ? more : menuTrigger).current?.focus();
+          if (onPage) document.querySelector<HTMLElement>("[data-action-bar] [data-record$=':controls']")?.focus({ preventScroll: true });
+          else (inFoot ? more : menuTrigger).current?.focus();
         } : undefined}
       >
         <SheetHeader className="border-b pr-12">
@@ -1199,7 +1200,7 @@ export function Controls({
   const answer = (
     <>
       {last && "failed" in last && (
-        <Notice tone="bad" icon={CircleAlert} title="The command could not be sent" onDismiss={() => dispatch({ type: "dismiss" })}>
+        <Notice tone="bad" icon={CircleAlert} title="The command could not be sent" onDismiss={dismiss}>
           <CommandErrorNotice error={last.failed} />
         </Notice>
       )}
@@ -1214,7 +1215,7 @@ export function Controls({
               <Age iso={last.at} />
             </>
           }
-          onDismiss={() => dispatch({ type: "dismiss" })}
+          onDismiss={dismiss}
         >
           {last.why}
         </Notice>
@@ -1232,7 +1233,7 @@ export function Controls({
               <Age iso={last.at} />
             </>
           }
-          onDismiss={() => dispatch({ type: "dismiss" })}
+          onDismiss={dismiss}
           hint={
             last.stop?.outcome === "needs-reconfirmation"
               ? "Nothing was stopped: the loop restarted since this page loaded. Restart again to restart the new run."
@@ -1266,7 +1267,7 @@ export function Controls({
             </>
           }
           hint={`Recorded in ${last.audit}.`}
-          onDismiss={() => dispatch({ type: "dismiss" })}
+          onDismiss={dismiss}
         >
           <p>{last.why}</p>
           {last.checks.length > 0 && <SignalChecks checks={last.checks} />}
@@ -1283,7 +1284,7 @@ export function Controls({
               <Age iso={last.at} />
             </>
           }
-          onDismiss={() => dispatch({ type: "dismiss" })}
+          onDismiss={dismiss}
         >
           {last.why}
         </Notice>
@@ -1300,7 +1301,7 @@ export function Controls({
           // Until the page has read the run that replaced the named one, a
           // re-issue would name the replaced run again.
           busy={busy || !canReissue || (last.outcome === "needs-reconfirmation" && entry.run === last.run)}
-          onDismiss={() => dispatch({ type: "dismiss" })}
+          onDismiss={dismiss}
           onReissue={() => {
             // Re-issued against the run the loop holds now, from a fresh read,
             // and only when the operator asks. The destructive ones still ask
@@ -1308,7 +1309,7 @@ export function Controls({
             // is sent from here, since the reducer cannot send).
             const next = reissueOf(state.last, state.lastBody);
             const tail = next?.kind === "send" && chainTail.current?.answer === state.last ? chainTail.current.steps : [];
-            if (contextMenu && next?.kind === "send" && next.action === "deny") {
+            if ((contextMenu || onPage) && next?.kind === "send" && next.action === "deny") {
               // On a phone Stop loop asks first, the second time too.
               dispatch({ type: "dismiss" });
               open({ kind: "deny" });
@@ -1322,12 +1323,19 @@ export function Controls({
     </>
   );
 
+  /** Whether what `item` sends is on its way: a retry's start is the second half of its button. */
+  const isOut = ({ run: what }: MenuItem): boolean =>
+    pending !== null &&
+    (what.kind === "send"
+      ? what.action === pending.action
+      : what.kind === "retry-start" && (pending.action === "retry" || (pending.action === "start" && last !== null && "action" in last && last.action === "retry")));
+  // Said in words: a phone has no hover, and a control that is off without a reason reads as broken.
+  const lockWords = lock.disabled ? lock.why : null;
+
   if (inFoot) {
     const main = mainAction(entry, controls);
     const { items, last: ending } = phoneMenu(controls);
-    const isOut = pending !== null && main !== null && (main.run.kind === "send" ? main.run.action === pending.action : pending.action === "retry" || (pending.action === "start" && last !== null && "action" in last && last.action === "retry"));
-    // Said in words: a phone has no hover, and a control that is off without a reason reads as broken.
-    const off = lock.disabled ? lock.why : unavailable ? CONTROLS_TO_COME : null;
+    const off = lockWords ?? (unavailable ? CONTROLS_TO_COME : null);
     const itemOf = (item: MenuItem) => (
       <DropdownMenuItem key={item.id} className="min-h-11" variant={item.red ? "destructive" : "default"} disabled={busy && sends(item)} onSelect={() => run(item)}>
         <MenuGlyph icon={item.icon} />
@@ -1357,7 +1365,7 @@ export function Controls({
             )}
             <Button className={cn("h-11", canDecide ? "min-w-28" : "flex-1")} disabled={busy} onClick={() => run(main)}>
               <MenuGlyph icon={main.icon} />
-              {isOut ? `${main.label}…` : main.label}
+              {isOut(main) ? `${main.label}…` : main.label}
             </Button>
           </div>
         )}
@@ -1453,7 +1461,7 @@ export function Controls({
       {models}
       {nothingApplies && (
         <span className="text-sm text-muted-foreground">
-          {entry.present ? "No action applies to this loop right now." : `No checkout yet: create one ${part === "page" ? "above" : "below"} to run this loop.`}
+          {entry.present ? "No action applies to this loop right now." : `No checkout yet: create one below to run this loop.`}
         </span>
       )}
     </>
@@ -1556,9 +1564,10 @@ export function Controls({
       {canDecide && (
         <>
           <DisabledTip why={lockTitle} disabled={busy}>
-            <Button size={holdSize} variant="outline" className={TONE_TEXT.bad} disabled={busy} onClick={() => void send("deny")}>
+            <Button size={holdSize} variant="outline" className={TONE_TEXT.bad} disabled={busy} onClick={() => (onPage ? open({ kind: "deny" }) : void send("deny"))}>
               <CircleStop className="size-3.5" />
-              {label("deny")}
+              {/* On a phone it asks first. */}
+              {onPage ? "Stop loop…" : label("deny")}
             </Button>
           </DisabledTip>
           {stopAsking ? (
@@ -1599,12 +1608,24 @@ export function Controls({
       />
     );
 
-  if (part === "page") {
+  if (onPage) {
+    const line = answerLine(last, lastBody);
+    const progress =
+      pending === null
+        ? null
+        : queued
+          ? `${RELAY_QUEUED}…`
+          : pending.action === "stop-now"
+            ? "Stopping now: waiting for the loop's process group to exit…"
+            : pending.action === "restart"
+              ? "Restarting: waiting for the stop to be confirmed and the supervisor to exit…"
+              : `${wordFor(pending.action)} sent…`;
     const parts: Partial<Record<NoticeKind, NoticeParts>> = {
-      waiting: { actions: holdButtons },
-      paused: { actions: holdButtons },
+      waiting: { actions: holdButtons, inBar: true },
+      paused: { actions: holdButtons, inBar: true },
       failed: {
         actions: canRetry && retryButtons,
+        inBar: true,
         ...(entry.runnerFailure.current &&
           entry.runnerFailure.reason !== null && {
             link: "What the runner said",
@@ -1614,6 +1635,7 @@ export function Controls({
       interrupted: interrupted
         ? {
             actions: pickUp,
+            inBar: true,
             link: leftBehind(recovery),
             detail: recovery !== null && !("failed" in recovery) && <InterruptedWork checkout={recovery} whole />,
           }
@@ -1629,14 +1651,23 @@ export function Controls({
         {children}
         <LoopNotices entry={entry} notices={loopNotices({ entry, status, staleLineup: stale })} parts={parts} reading={status === null} acting={pending !== null || confirm !== null} />
         {now}
-        <div data-loop-buttons className="flex flex-wrap items-center gap-2">
-          {buttons}
-        </div>
-        {gates}
         {dialog}
-        {waiting}
-        {restarting}
-        {answer}
+        {models}
+        <LoopActionBar
+          entry={entry}
+          status={status}
+          controls={controls}
+          busy={busy}
+          off={lockWords}
+          isOut={isOut}
+          progress={progress}
+          answer={line && { ...line, whole: answer }}
+          onDismiss={() => dispatch({ type: "dismiss" })}
+          onRun={run}
+          onGate={(phase, armed) => void send(armed ? "disarm-gate" : "arm-gate", { phase })}
+          onModels={() => setSettingsOpen(true)}
+          drafts={draftChanges}
+        />
       </div>
     );
   }
@@ -1817,7 +1848,7 @@ function CommandNotice({
   result: ControlResult;
   body: Record<string, unknown> | null;
   busy: boolean;
-  onDismiss: () => void;
+  onDismiss?: () => void;
   onReissue: () => void;
 }) {
   const look = resultLook(result);

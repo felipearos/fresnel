@@ -120,6 +120,7 @@ import { type DetailSheetControl, useDetailSheet } from "./use-detail-sheet";
 import { copyText } from "./copy-text";
 import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
+import { LoopBarWaiting } from "./loop-bar";
 import { LoopHead, LoopNow } from "./loop-phone";
 import { CardStopReason, Fact, Iteration, Label, RetryState, StageText, StateProblem, StopReason, Toned } from "./loop-parts";
 import { BridgeBanner, BridgeContext, SessionEndedStrip } from "./remote";
@@ -1382,6 +1383,7 @@ function LoopDetailLoading({ project, name, phone }: { project: string; name: st
 
       {phone ? (
         <>
+          <LoopBarWaiting />
           <SkeletonLines count={3} />
           <LoopFoldsLoading project={project} loop={name} bodies={LOOP_BODIES_LOADING} />
         </>
