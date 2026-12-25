@@ -330,8 +330,8 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
     folds.get(stateGroupId(group))?.reveal();
   };
   /** From a counter, which leaves the page with its view: the focus goes to the tab of the new one. */
-  const jumpToPipeline = () => {
-    flushSync(() => choose("pipeline"));
+  const jumpTo = (next: "overview" | "pipeline") => {
+    flushSync(() => choose(next));
     section.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   };
@@ -346,7 +346,7 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
     return { marks: projectMarks(ids === "" ? [] : ids.split("\n")), names, loops };
   }, [reads, ids, names]);
 
-  const counts = loaded ? <Counts reads={reads} nowMs={nowMs} onInbox={() => choose(phone ? "overview" : "inbox")} /> : <CountsLoading />;
+  const counts = loaded ? <Counts reads={reads} nowMs={nowMs} onInbox={() => (phone ? jumpTo("overview") : choose("inbox"))} /> : <CountsLoading />;
 
   return (
     <FloorContext.Provider value={look}>
@@ -397,7 +397,7 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
           {phone && (view === "pipeline" || view === "timeline") && counts}
           <TabsContent value="overview">
             {phone ? (
-              <PhoneOverview reads={reads} failed={failed} loaded={loaded} ids={projectIds} nowMs={nowMs} onAgents={jumpToAgents} onPipeline={jumpToPipeline} />
+              <PhoneOverview reads={reads} failed={failed} loaded={loaded} ids={projectIds} nowMs={nowMs} onAgents={jumpToAgents} onPipeline={() => jumpTo("pipeline")} />
             ) : loaded ? (
               <Overview reads={reads} nowMs={nowMs} />
             ) : (

@@ -214,6 +214,11 @@ describe("the agents by role", () => {
     expect(by([busy], "role").map(({ summary }) => summary)).toEqual(["1 of 2 working · 2 queued · 1 in work", "0 of 1 working"]);
   });
 
+  it("counts a paused agent as its row does, not as working, and does not open for it", () => {
+    const [group] = by([read("loggd", [paused("a"), loop("b")])], "role");
+    expect([group!.summary, group!.startsOpen]).toEqual(["1 of 2 working", false]);
+  });
+
   it("leaves out a lane that has tasks but no agent", () => {
     const reads = [read("loggd", [loop("medi", {}, "pr-medic")], { nodes: [node(1)] })];
     expect(factoryFloor(reads, NOW).lanes.map(({ role }) => role)).toEqual(["coder", "pr-medic"]);

@@ -722,7 +722,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       const names = await tabs.allTextContents();
       expect(names).toEqual(FACTORY_PHONE_VIEWS);
       // All of them at once, with nothing to swipe.
-      expect(await page.getByRole("tablist", { name: "View the factory" }).evaluate((strip) => strip.scrollLeft)).toBe(0);
+      expect(await page.getByRole("tablist", { name: "View the factory" }).evaluate((strip) => strip.scrollWidth - strip.clientWidth)).toBeLessThanOrEqual(0);
       for (const [at, name] of names.entries()) {
         const { x, width: wide } = await boxOf(tabs.nth(at));
         if (x < 0 || x + wide > width) problems.push(`${name} at ${width}px: the tab does not fit beside the others`);
@@ -1160,6 +1160,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             [expect.stringMatching(/^Down [1-9]\d*$/), false],
           ]);
           expect(byState[0]!.rows).toHaveLength(stopped);
+          expect(byState[0]!.rows[0]!.text).toContain("#4106 Move the settings page to tabs");
           expect(byState[1]!.rows).toHaveLength(8);
           expect(byState[1]!.more).toBe(`Show all ${working}`);
           problems.push(...(await faultsOf(page, "by state", width)));
@@ -1205,6 +1206,14 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await page.locator(PANEL).waitFor({ state: "detached" });
           expect(await rendered(page)).toBe(true);
           expect(await page.locator("[data-page-body]").innerText()).toContain(decodeURIComponent(href.split("/").at(-1)!));
+          // Back finds the list as it was left: the grouping, the folds and every "Show all".
+          await page.goBack();
+          await grouping(page, "Role", true).waitFor();
+          expect((await groupsOn(page)).flatMap(({ rows }) => rows)).toHaveLength(56);
+          // From a counter that goes with its view, the focus goes to the new view's tab.
+          await page.getByRole("tab", { name: "Pipeline" }).tap();
+          await page.getByRole("button", { name: /need you$/ }).tap();
+          await waitFocus(page.getByRole("tab", { name: "Overview", selected: true }), "the Overview tab");
           await forget(page);
           expect(problems, problems.join("\n")).toEqual([]);
         }, phoneWithOneOnCi);

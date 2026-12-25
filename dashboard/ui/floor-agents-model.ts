@@ -9,6 +9,7 @@
  * component: a project's and a role's name is the component's to write.
  */
 import { type AgentState, factoryFloor, type Lane, type ProjectRead, type ReadOutcome } from "./factory-model";
+import { stoppedMs } from "./floor-phone-model";
 import { type AgentLine, byAgentOrder, type ProjectSummary, projectSummaries } from "./factory-views-model";
 
 /* ------------------------------------------------------------------- views */
@@ -91,15 +92,11 @@ type Order = (a: AgentLine, b: AgentLine) => number;
 
 const byName: Order = (a, b) => a.project.localeCompare(b.project) || a.loop.localeCompare(b.loop);
 
-/** When an agent last did anything; `unread` stands for a time nobody can read. */
-function lastMs({ lastAt }: AgentLine, unread: number): number {
-  const ms = Date.parse(lastAt ?? "");
-  return Number.isNaN(ms) ? unread : ms;
-}
-
-/** The longest stopped has cost the most. */
-const longestFirst: Order = (a, b) => lastMs(a, Number.MAX_SAFE_INTEGER) - lastMs(b, Number.MAX_SAFE_INTEGER) || byName(a, b);
-const freshestFirst: Order = (a, b) => lastMs(b, 0) - lastMs(a, 0) || byName(a, b);
+/** As the Overview's Needs you orders the same agents. */
+const longestFirst: Order = (a, b) => stoppedMs(a.lastAt) - stoppedMs(b.lastAt) || byName(a, b);
+/** 0 for a time nobody can read, which sorts last. */
+const lastMs = ({ lastAt }: AgentLine): number => Date.parse(lastAt ?? "") || 0;
+const freshestFirst: Order = (a, b) => lastMs(b) - lastMs(a) || byName(a, b);
 
 export type StateGroup = "stopped" | "working" | "waiting" | "idle" | "down";
 
@@ -147,11 +144,13 @@ const projectGroup = (project: ProjectSummary): AgentGroup => ({
   outcome: project.outcome,
 });
 
-function laneLine({ running, agents, cells }: Lane): string {
+/** Its agents are counted from their own lines, as a project's are: the lane's own figure takes a paused one for working. */
+function laneLine({ cells }: Lane, agents: readonly AgentLine[]): string {
+  const busy = agents.filter(({ state }) => state === "working" || state === "waiting").length;
   const queued = cells.filter(({ state }) => state === "queued").length;
   const inWork = cells.filter(({ state }) => state === "working").length;
   return [
-    `${running} of ${agents} working`,
+    `${busy} of ${agents.length} working`,
     ...(queued > 0 ? [`${queued} queued`] : []),
     ...(inWork > 0 ? [`${inWork} in work`] : []),
   ].join(" · ");
@@ -170,7 +169,7 @@ function roleGroups(lanes: readonly Lane[], agents: readonly AgentLine[]): Agent
         id: `role:${lane.role}`,
         key: lane.role,
         title: null,
-        summary: laneLine(lane),
+        summary: laneLine(lane, own),
         agents: own,
         startsOpen: holdsStopped(own),
         outcome: { state: "read" },

@@ -97,12 +97,37 @@ function emptyLine({ outcome }: AgentGroup): string {
   return "No agent runs here.";
 }
 
+/** Whether all of a group shows, kept like its fold for the way back from an agent's page. */
+function useShowAll(id: string): [boolean, (all: boolean) => void] {
+  const key = `ralph.factory.all.${id}`;
+  const [all, setAll] = useState(() => {
+    try {
+      return sessionStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  });
+  return [
+    all,
+    (next) => {
+      setAll(next);
+      try {
+        if (next) sessionStorage.setItem(key, "1");
+        else sessionStorage.removeItem(key);
+      } catch {
+        // A blocked store only folds the list again on the way back.
+      }
+    },
+  ];
+}
+
 function GroupFold({ group, title, folds, nowMs }: { group: AgentGroup; title: string; folds: GroupFolds; nowMs: number }) {
   const fold = useFold();
   useLayoutEffect(() => {
     folds.set(group.id, fold);
     return () => void folds.delete(group.id);
   }, [folds, group.id, fold]);
+  const [all, setAll] = useShowAll(group.id);
   const read = group.outcome.state === "read";
   return (
     <Fold
@@ -125,6 +150,8 @@ function GroupFold({ group, title, folds, nowMs }: { group: AgentGroup; title: s
           groups={[{ items: group.agents }]}
           itemKey={(agent) => agent.key}
           first={GROUP_FIRST}
+          all={all}
+          onAll={setAll}
           render={(agent) => <AgentRecord agent={agent} nowMs={nowMs} />}
         />
       )}
