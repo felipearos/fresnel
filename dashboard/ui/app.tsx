@@ -2326,7 +2326,6 @@ function AppSidebar({
   // project's own pages sit beside it, and collapsing the sidebar leaves the rail.
   return (
     <>
-    {/* One sidebar for both, so the sheet stays open while the menu turns into the Settings one. */}
     <Sidebar collapsible="icon" className="overflow-hidden">
       {floorMenu ? (
         <FloorMenu
