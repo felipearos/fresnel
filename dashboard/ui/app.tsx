@@ -890,13 +890,19 @@ function UsagePage({ repoUrls, navigate }: { repoUrls: Record<string, string | n
   }
   if (usage.state !== "error") return null;
   return (
-    <Alert variant="destructive" className="bg-transparent">
-      <CircleAlert />
-      <AlertTitle>Usage could not be read</AlertTitle>
-      <AlertDescription>
-        <p>{usage.message}</p>
-      </AlertDescription>
-    </Alert>
+    <div className="space-y-3">
+      <Alert variant="destructive" className="bg-transparent">
+        <CircleAlert />
+        <AlertTitle>Usage could not be read</AlertTitle>
+        <AlertDescription>
+          <p>{usage.message}</p>
+        </AlertDescription>
+      </Alert>
+      {/* A phone has no reload button in sight, and the page's own Refresh comes only with a report. */}
+      <Button type="button" variant="outline" className="h-11 w-full md:hidden" onClick={refresh}>
+        Try again
+      </Button>
+    </div>
   );
 }
 
