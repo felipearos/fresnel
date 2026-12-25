@@ -7400,6 +7400,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
       it("lists each agent with its next step after Needs you, and its sheet has that step in the foot", async () => {
         await withSetup({}, async (page) => {
+          // The rows come with a chunk of their own, and reading them all does not wait for one.
+          await setting(page).locator("[data-record]").first().waitFor();
           const rows = await setting(page).locator("[data-record]").allInnerTexts();
           expect(rows.map((text) => text.replace(/\s+/g, " ").trim())).toEqual([
             "kip coder Merge PR #31, checks passed",
@@ -7549,6 +7551,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           expect(await faults(page, "the fold", null)).toEqual([]);
           await list.getByRole("button", { name: "Update", exact: true }).first().tap();
           await page.getByRole("list", { name: "Waiting for the next start" }).getByText(/^ada: moved 1 stage/).waitFor();
+          // Its row stays until the list is read again, and the next tap is for the one after it.
+          await expect.poll(() => fold.innerText(), { timeout: RENDER_TIMEOUT_MS }).toMatch(/2 agents run an older model, 1 not asking$/);
           await page.getByRole("button", { name: "Update", exact: true }).first().tap();
           // Everybody moved or stays by choice: the count is down to the pinned one.
           await expect.poll(() => fold.innerText(), { timeout: RENDER_TIMEOUT_MS }).toMatch(/1 agent runs an older model, not asking$/);
@@ -7626,7 +7630,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           async (page) => {
             await page.getByRole("region", { name: /^Needs you/ }).waitFor();
             await page.getByRole("region", { name: /^Running/ }).waitFor();
-            expect(held).toBeGreaterThan(0);
+            await expect.poll(() => held, { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(0);
             expect(await setting(page).count()).toBe(0);
           },
           context,
@@ -7650,7 +7654,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             await cards.waitFor();
             expect(await setting(page).count()).toBe(0);
             for (const name of ["Merge PR #31…", "Start vela", "Refresh"]) await button(cards, name).waitFor();
-            expect(await page.locator('[data-slot="card-title"]').getByText("Model updates", { exact: true }).count()).toBe(1);
+            await page.locator('[data-slot="card-title"]').getByText("Model updates", { exact: true }).waitFor();
             await page.getByRole("button", { name: "Add agent" }).click();
             await dialog(page).getByText(/Taken: /).waitFor();
             expect(await page.evaluate(() => document.activeElement?.id)).toBe("new-agent-name");
