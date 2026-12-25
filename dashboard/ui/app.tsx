@@ -89,6 +89,7 @@ import { ActivityFeed } from "./activity";
 import { LabelsPage } from "./labels";
 import { Backlog, BacklogLoading } from "./backlog";
 import { Factory } from "./factory";
+import { FloorMenu } from "./floor-menu";
 import { TriagePanel } from "./triage";
 import { stuckGroups } from "./blocked-model";
 import { cardLead } from "./ci-health-model";
@@ -2082,7 +2083,7 @@ function usePhoneMarks(loops: readonly DashboardLoop[], wanted: boolean): PhoneM
   return { unread, needsYou: wanted && loops.some((entry) => needsOperator(entry, holds.get(entry.loop))) };
 }
 
-/** The bottom bar of a project's pages. All projects has none until it gives its own places. */
+/** The bottom bar of a project's pages. None on All projects, which gives its own places (`factory.tsx`). */
 function ProjectDock({ project, screen, marks, children }: { project: string; screen: Screen; marks: PhoneMarks; children: React.ReactNode }) {
   const { openMobile } = useSidebar();
   const { openPages } = useContext(PhoneMenuContext);
@@ -2179,8 +2180,8 @@ function SettingsLink({ project, children, ...props }: Omit<React.ComponentProps
 }
 
 /**
- * The way into Settings from All projects, whose sidebar is the rail alone. On
- * a phone the rail is not drawn there either, so without this there is none.
+ * The way into Settings from the header of All projects, whose sidebar is the
+ * rail alone. On a phone its menu has one too (`floor-menu.tsx`).
  */
 function FloorSettingsLink() {
   const { isMobile } = useSidebar();
@@ -2292,7 +2293,7 @@ function AppSidebar({
   /** The unread alerts, on a phone; null elsewhere, and while unknown. */
   unread: number | null;
 }) {
-  const { isMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebar();
   const menu = useContext(PhoneMenuContext);
   const view = overviewView(feed, setup);
   const data = view.kind === "data" ? view.data : null;
@@ -2308,13 +2309,34 @@ function AppSidebar({
     : {};
   if (unread !== null && unread > 0) badges.notifications = badgeCount(unread);
   const onFloor = screen.page === "factory";
+  // Held here, not in the menu: the sheet's content is not mounted while it is closed.
+  const [adding, setAdding] = useState(false);
+  // Left open by the browser's Back, it would open again on the next visit.
+  if (adding && !onFloor) setAdding(false);
   const settingsMode = isSettingsScreen(screen) && !(isMobile && menu.pages);
   const sectionChanges = useSectionChanges();
   const path = projects?.find((entry) => entry.id === project)?.path ?? null;
+  // On a phone All projects has a menu of its own, with the projects by name (#1028).
+  const floorMenu = isMobile && onFloor;
   // shadcn's nested-sidebar layout: the project rail is a fixed column, the
   // project's own pages sit beside it, and collapsing the sidebar leaves the rail.
   return (
+    <>
+    {/* One sidebar for both, so the sheet stays open while the menu turns into the Settings one. */}
     <Sidebar collapsible="icon" className="overflow-hidden">
+      {floorMenu ? (
+        <FloorMenu
+          rail={rail}
+          floorPath={FACTORY_PATH}
+          onClose={() => setOpenMobile(false)}
+          onAdd={() => {
+            setOpenMobile(false);
+            setAdding(true);
+          }}
+          onSettings={menu.openSections}
+        />
+      ) : (
+      <>
       <div className="flex size-full">
         <div className="w-(--sidebar-width-icon) shrink-0 border-r border-sidebar-border group-data-[collapsible=icon]:border-r-0">
           <ProjectRail view={rail} onFloor={onFloor} floorPath={FACTORY_PATH} go={go} pages={RAIL_PAGES} />
@@ -2412,7 +2434,21 @@ function AppSidebar({
         </div>
       </div>
       <SidebarRail />
+      </>
+      )}
     </Sidebar>
+    {/* Beside the sheet, which takes what is in it along when it closes. Once open it stays if the screen turns wide. */}
+    {onFloor && (isMobile || adding) && (
+      <AddProjectDialog
+        open={adding}
+        onOpenChange={setAdding}
+        onAdded={(result) => {
+          setAdding(false);
+          go(pagePath(result.project.id, "/"));
+        }}
+      />
+    )}
+    </>
   );
 }
 
@@ -3161,7 +3197,9 @@ export function HostSettingsPage(): React.ReactNode {
 /** `/factory`: every project, drawn in the chrome of the project used last. */
 export function FloorPage(): React.ReactNode {
   const { projects } = useProjectPage();
-  return <Factory projects={projects} />;
+  const { openMobile } = useSidebar();
+  const { openPages } = useContext(PhoneMenuContext);
+  return <Factory projects={projects} more={{ open: openMobile, onOpen: openPages }} />;
 }
 
 /** `/p/$project/intake`: the intake surface, outside the project chrome (App draws none around it). */

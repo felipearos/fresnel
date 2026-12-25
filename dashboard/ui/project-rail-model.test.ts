@@ -122,6 +122,21 @@ describe("the project rail", () => {
     expect(withAgents(20)).toMatchObject({ more: 9 });
   });
 
+  it("counts every stopped agent, the ones past the dots too, and none before they are read", () => {
+    const blocked = Array.from({ length: RAIL_AGENTS + 2 }, (_, index) => agent(`b${index}`, { loopStatus: "failed" }));
+    const rail = railView({
+      projects,
+      selected: "loggd",
+      rest: "/",
+      health: [health("acme", [...blocked, agent("rafa")]), health("dormant", [agent("ralph", dead)])],
+      selectedLoops: [loop({ loopStatus: "failed" }), loop({})],
+      onFloor: true,
+      formatInstant,
+    });
+    const stopped = Object.fromEntries([...rail.live, ...rail.dormant].map((tile) => [tile.id, tile.stopped]));
+    expect(stopped).toEqual({ acme: RAIL_AGENTS + 2, loggd: 1, dormant: 0, fresh: null });
+  });
+
   it("wears a moon on an asleep project, says since when and why, and calls a working agent still finishing", () => {
     const since = "2026-10-28T14:02:00Z";
     const rail = railView({

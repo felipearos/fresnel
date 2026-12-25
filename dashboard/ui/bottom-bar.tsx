@@ -25,8 +25,8 @@ export type BarPlace = {
   label: string;
   icon: LucideIcon;
   current: boolean;
-  /** A number over the icon, or a dot; `says` is what a screen reader hears of it. Zero draws nothing. */
-  mark?: { count: number; says: string } | { dot: boolean; says: string };
+  /** A number over the icon, or a dot, amber unless its tone is bad; `says` is what a screen reader hears of it. Zero draws nothing. */
+  mark?: { count: number; says: string } | { dot: boolean; tone?: "bad"; says: string };
 } & (
   | { href: string }
   /** `expanded` only for one that opens a sheet: whether it is open. */
@@ -181,7 +181,7 @@ function Place({ place, onLeave }: { place: BarPlace; onLeave: (href: string) =>
         <Icon aria-hidden className="size-5" />
         {marked &&
           ("dot" in mark ? (
-            <span data-bar-dot aria-hidden className="absolute -top-0.5 -right-1 size-2.5 rounded-full border-2 border-background bg-status-warn" />
+            <span data-bar-dot aria-hidden className={cn("absolute -top-0.5 -right-1 size-2.5 rounded-full border-2 border-background", mark.tone === "bad" ? "bg-status-bad" : "bg-status-warn")} />
           ) : (
             <span
               data-bar-count

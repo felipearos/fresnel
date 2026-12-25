@@ -45,6 +45,8 @@ export interface RailTile {
   agents: AgentState[];
   /** Agents past the ones drawn; above zero, the tile draws a "+" in the last dot slot. */
   more: number;
+  /** How many of all its agents are blocked, the ones past the dots too; null while they have not been read. */
+  stopped: number | null;
   /** Dot slots in a row (the "+" takes one): fewer than a full row stays one narrow row, more wrap to a second. */
   columns: number;
   /** Hover text, line by line. */
@@ -220,6 +222,7 @@ export function railView({
       tone,
       agents: drawn,
       more,
+      stopped: states?.filter((state) => state === "blocked").length ?? null,
       columns: Math.min(drawn.length + (more > 0 ? 1 : 0), RAIL_AGENTS_PER_ROW),
       lines: [
         item.label,
