@@ -106,6 +106,10 @@ export interface LimitRow {
   windows: LimitWindow[];
   /** A read problem to show under the row. */
   note: { tone: Tone; text: string } | null;
+  /** The provider's latest read failed, whatever the figures shown instead. */
+  readFailed: boolean;
+  /** The window a loop was refused by, when it named one of these: the reason for the state whatever the percentages say. */
+  refusedBy: LimitWindow | null;
   /** Where the figures came from, for the row's footnote. */
   source:
     | { kind: "usagebar"; updatedAt: string | null; account: string | null }
@@ -241,9 +245,13 @@ function usagebarRow(provider: UsageBarProviderView, providerName: string, nowMs
     state: rowState(windows, { stale: provider.stale }),
     windows,
     note,
+    readFailed: provider.error !== null,
+    refusedBy: null,
     source: { kind: "usagebar", updatedAt: provider.updatedAt, account: provider.account },
   };
 }
+
+const WINDOW_MINUTES: Record<string, number> = { five_hour: 300, seven_day: 10_080 };
 
 /** The harness status's say in a row's state: a rejection, a warning, or a status this page does not know. */
 function harnessStatus(plan: PlanUsageView): { rejected?: string; warning?: string; unknown?: string } {
@@ -262,6 +270,8 @@ function harnessRow(plan: PlanUsageView & { project?: string }, nowMs: number): 
     state: rowState(windows, { ...harnessStatus(plan), overage: plan.usingOverage }),
     windows,
     note: null,
+    readFailed: false,
+    refusedBy: plan.status !== "rejected" ? null : plan.limitingWindow === "five_hour" ? windows[0]! : plan.limitingWindow === "seven_day" ? windows[1]! : null,
     source: {
       kind: "harness",
       at: plan.at,
@@ -314,21 +324,34 @@ export function limitRows({
             state: { tone: "neutral", text: "No reading" },
             windows: [],
             note: null,
+            readFailed: false,
+            refusedBy: null,
             source: { kind: "none", text: `No rate-limit reading in any ${across}'s logs yet. Claude reports one as a loop runs.` },
           }
         : harnessRow(harnessPlan, nowMs);
     if (claude === undefined) rows.unshift(row);
     // UsageBar knows the plan's name and why its read failed; the harness knows the windows.
-    else rows[rows.indexOf(claude)] = { ...row, plan: claude.plan, note: claudeRead?.error ? { tone: "warn", text: `UsageBar: ${claudeRead.error}` } : row.note };
+    else {
+      rows[rows.indexOf(claude)] = {
+        ...row,
+        plan: claude.plan,
+        note: claudeRead?.error ? { tone: "warn", text: `UsageBar: ${claudeRead.error}` } : row.note,
+        readFailed: claude.readFailed,
+      };
+    }
   } else if (claudeRead !== undefined && harnessPlan !== null && harnessPlan.status !== "allowed" && after(harnessPlan.at, claudeRead.updatedAt)) {
     // UsageBar's figures stay, but a loop's newer rate-limit status (a model-specific or
     // overage limit UsageBar's windows may not show) must not hide behind them.
     const status = harnessStatus(harnessPlan);
     const state = rowState(claude.windows, { ...status, stale: claudeRead.stale });
     const said = status.rejected ?? status.warning ?? status.unknown ?? harnessPlan.status;
+    // UsageBar names its windows for people, so the refusal's one is found by its length.
+    const minutes = harnessPlan.status !== "rejected" ? null : (WINDOW_MINUTES[harnessPlan.limitingWindow ?? ""] ?? null);
+    const refused = minutes === null ? -1 : claudeRead.windows.findIndex((window) => window.windowMinutes === minutes);
     rows[rows.indexOf(claude)] = {
       ...claude,
       state,
+      refusedBy: claude.windows[refused] ?? null,
       note: claude.note ?? { tone: state.tone === "bad" ? "bad" : "warn", text: `${harnessPlan.loop} reported "${said}" after UsageBar's reading.` },
     };
   }
@@ -340,6 +363,8 @@ export function limitRows({
       state: { tone: "neutral", text: "No reading" },
       windows: [],
       note: null,
+      readFailed: false,
+      refusedBy: null,
       source: { kind: "none", text: "The harness records Codex tokens, not Codex plan limits. Enable Codex in UsageBar to see them here." },
     });
   }
