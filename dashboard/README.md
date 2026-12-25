@@ -2428,7 +2428,13 @@ how many are high priority. On a phone an alert is a row of two lines (#1020):
 its subject, then the loop, the ticket, a short age and "not delivered" when a
 channel failed. A tap opens a sheet with the whole alert, where it was sent, and
 buttons to its pull request (the one a push about it opens), its ticket and its
-loop. With no records, each panel says so; a record that
+loop. There the **Notifications** page has no pager (#1021): it opens on the
+unread alerts of high priority, with the other unread ones and those already read
+folded under them, 8 of each until **Show all** (50 more at a time in a long
+feed). A new alert of high priority opens its section again if it was closed. A search, or a loop, a kind or
+"Unread" picked under **Filter**, gives one flat list instead, built from the
+loops' feeds the page already has; the mark button is hidden meanwhile, since it
+marks every alert. With no records, each panel says so; a record that
 cannot be read is a sentence in its panel, never a failed page.
 
 When a plugin is enabled for the project or the host, the loop page shows a **Fix** panel
@@ -4255,8 +4261,9 @@ measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab; the loop page's Pause, Stop,
 their menus and Models; its Details, each row opened; the Notifications
-page's confirmation before marking every alert read, opened at both widths, and
-an alert's sheet, its actions and the way back to the list (#1020); and
+page's confirmation before marking every alert read, opened at both widths,
+an alert's sheet, its actions and the way back to the list (#1020), and its
+sections, search and filters, with the page loading, failing and empty (#1021); and
 the Intake page's tab rows, swiped with touch events (#1075).
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
@@ -4287,8 +4294,9 @@ one, by its name in `SHEETS` (`"/ sheet verifier"`,
 `"/backlog?pull=7102 sheet pull request, Code"`), measured on its own scroll. A missing line fails the
 suite, and so does one for something that is gone. The first numbers are the
 lengths of the day the check was added, rounded up to the next half screen. A
-line only goes down: the ticket that shortens a page lowers it, and none is
-raised to let a page grow.
+line only goes down: the ticket that shortens a page lowers it, to a tenth of a
+screen at the finest (`"/notifications"` is 1.3), and none is raised to let a
+page grow.
 
 The pages come from `PHONE_PAGES`, compared with `ui/route-tree.ts`: a new
 route goes there, with a line in `PHONE_BUDGET`, or in `NOT_AUDITED` with the
@@ -4296,7 +4304,7 @@ reason. The demo's own banner is hidden while measuring, and the suite brings
 its own fonts, so the letters do not depend on the host's. Those fonts are
 latin only: an arrow (`→`) still comes from the host, and a line that wraps for
 it makes a page a few px longer there. So a page within a few px of its number
-takes the next half screen (`"/evals tab Proposals"` was 5888 px with one host's
+takes the next number up, as one did when they were all halves (`"/evals tab Proposals"` was 5888 px with one host's
 fonts and 5920 px with Liberation alone, around a budget of 5908; CI was over).
 
 `ui/phone.css` holds the phone rules of the frame, of the controls in its

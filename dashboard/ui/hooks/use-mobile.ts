@@ -17,3 +17,17 @@ export function useIsMobile() {
 
   return !!isMobile
 }
+
+/**
+ * `useIsMobile`, right from the first frame, where that one always says no.
+ * For a page whose phone view is another one altogether: the wide one would be
+ * drawn first, with its own read and another height under a restored scroll.
+ */
+export function usePhone(): boolean {
+  const mobile = useIsMobile()
+  const [first] = React.useState(() => window.innerWidth < MOBILE_BREAKPOINT)
+  const [answered, setAnswered] = React.useState(false)
+  // Runs with the hook's own effect, so its answer is in the same render.
+  React.useEffect(() => setAnswered(true), [])
+  return answered ? mobile : first
+}

@@ -17,6 +17,7 @@ import type {
 import { alertFacet, filterAlerts, NO_ALERT_FILTER, type AlertFilter, type AlertPageQuery } from "../alert-filter";
 import { paginate, type Page } from "./pager-model";
 import type { Repositories } from "./repositories";
+import { shortAge } from "./side-panel-model";
 
 export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
 
@@ -299,4 +300,66 @@ export function alertListView(
     kinds: alertFacet(alerts, "kind"),
     narrowed: matching.length !== alerts.length,
   };
+}
+
+/** Whether any filter or search is on, even one that hides nothing: the reader set it, so the page must show it. */
+export const filterOn = ({ unreadOnly, loop, kind, query }: AlertFilter): boolean =>
+  unreadOnly || loop !== null || kind !== null || query.trim() !== "";
+
+/* --------------------------------------------------- the phone's sections */
+
+/** Every loop's alerts as one list, newest first. One whose time cannot be read goes last, where it cannot pass for new. */
+export function everyAlert(feeds: readonly NotificationFeed[]): NotificationView[] {
+  const time = ({ at }: NotificationView): number => {
+    const parsed = Date.parse(at);
+    // A finite number: two infinities subtract to NaN, which is no order.
+    return Number.isNaN(parsed) ? Number.MIN_SAFE_INTEGER : parsed;
+  };
+  return feeds.flatMap((feed) => feed.notifications).sort((a, b) => time(b) - time(a));
+}
+
+/** One section of the phone's Notifications page. */
+export interface AlertSection {
+  id: "high" | "other" | "read";
+  title: string;
+  alerts: NotificationView[];
+  startsOpen: boolean;
+  /** The newest alert in a line, for when the section is closed. High priority has none. */
+  summary?: string;
+}
+
+/** The sections `alerts` (newest first) fall into, most pressing first. Only the first starts open, so the page never opens on closed sections alone. */
+export function alertSections(alerts: readonly NotificationView[], nowMs: number): AlertSection[] {
+  const summaryOf = ({ at, subject }: NotificationView): string => {
+    const age = shortAge(at, nowMs);
+    return age === null ? subject : `${age}: ${subject}`;
+  };
+  const sections: Pick<AlertSection, "id" | "title" | "alerts">[] = [
+    { id: "high", title: "High priority", alerts: alerts.filter((alert) => !alert.read && alert.priority === "high") },
+    { id: "other", title: "Other alerts", alerts: alerts.filter((alert) => !alert.read && alert.priority !== "high") },
+    { id: "read", title: "Read", alerts: alerts.filter((alert) => alert.read) },
+  ];
+  return sections
+    .filter((section) => section.alerts.length > 0)
+    .map((section, index) => ({
+      ...section,
+      startsOpen: index === 0,
+      ...(section.id === "high" ? {} : { summary: summaryOf(section.alerts[0]!) }),
+    }));
+}
+
+/** Alerts a section draws before its "show more" button. */
+export const SECTION_FIRST = 8;
+
+/** Alerts the list without sections draws before its "show more" button. */
+export const FLAT_FIRST = 15;
+
+/** Alerts one press adds: a phone should not draw hundreds of rows at once. */
+const MORE_STEP = 50;
+
+/** The "show more" button below `shown` of `total` alerts, and how many it shows next; null when all are shown. */
+export function moreOf(total: number, shown: number): { label: string; next: number } | null {
+  const left = total - shown;
+  if (left <= 0) return null;
+  return left <= MORE_STEP ? { label: `Show all ${total}`, next: total } : { label: `Show ${MORE_STEP} more of ${total}`, next: shown + MORE_STEP };
 }

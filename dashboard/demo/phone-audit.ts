@@ -574,7 +574,8 @@ export function budgetFaults(
   const missing = lines.required.filter((line) => !Object.hasOwn(budget, line)).map((line) => `${line}: has no line in PHONE_BUDGET`);
   const wrong = Object.entries(budget).flatMap(([line, screens]) => [
     ...(lines.possible.includes(line) ? [] : [`${line}: names a page, a tab or a sheet that is gone`]),
-    ...(screens > 0 && Number.isInteger(screens * 2) ? [] : [`${line}: ${screens} is not a positive multiple of 0.5`]),
+    // Tenths, as the page tickets give them: finer than that, the fonts of two hosts would decide.
+    ...(screens > 0 && Number.isFinite(screens) && Number(screens.toFixed(1)) === screens ? [] : [`${line}: ${screens} is not a positive multiple of 0.1`]),
   ]);
   return [...missing, ...wrong];
 }
