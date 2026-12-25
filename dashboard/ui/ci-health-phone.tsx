@@ -6,7 +6,7 @@
  * all the page knows of it, laid out here. `ci-health.tsx` draws the rest of
  * the page, and all of it on a wider screen.
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 import { ChevronRight, CircleDashed, OctagonX, TriangleAlert } from "lucide-react";
 
@@ -40,13 +40,12 @@ import {
 import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
 import { FilterSheet } from "./filter-sheet";
 import { Fold, useFold, type FoldHandle } from "./fold";
-import { issueHref, issueRef } from "./issue-link";
+import { issueRef } from "./issue-link";
 import { Loading } from "./loading";
 import { SearchBox } from "./pager";
-import { PanelLink } from "./panel-link";
 import { RecordList, RecordRow } from "./record-row";
-import { pullHref, pullTab } from "./repositories";
 import { goToPlace } from "./scroll-to-place";
+import { ticketAndPull } from "./sheet-links";
 import { TONE_DOT, TONE_TEXT } from "./shell-parts";
 import { SummaryStrip } from "./summary-strip";
 import { useTimeFormat } from "./use-reads";
@@ -394,31 +393,6 @@ function findRecord(health: CiHealthView | null, key: string): Found | null | un
   return parked === undefined ? null : { type: "parked", entry: parked };
 }
 
-/** The sheet's buttons; one that has nowhere to go is not drawn. */
-function footOf(issue: number | null, pr: number | null, repoUrl: string | null, repo?: string): ReactNode {
-  const ticketUrl = issue === null ? null : issueHref(repoUrl, issue);
-  const pullUrl = pr === null ? null : pullHref(repoUrl, pr, repo);
-  if (ticketUrl === null && pullUrl === null) return null;
-  return (
-    <>
-      {issue !== null && ticketUrl !== null && (
-        <Button asChild className="flex-1">
-          <PanelLink href={ticketUrl} tab={{ kind: "ticket", number: issue }}>
-            Open ticket {issueRef(issue)}
-          </PanelLink>
-        </Button>
-      )}
-      {pr !== null && pullUrl !== null && (
-        <Button asChild variant={ticketUrl === null ? "default" : "outline"} className="flex-1">
-          <PanelLink href={pullUrl} tab={pullTab(pr, repo)}>
-            Open PR #{pr}
-          </PanelLink>
-        </Button>
-      )}
-    </>
-  );
-}
-
 const QUIET = "text-muted-foreground";
 
 function caseRecord(entry: CiCaseView, repoUrl: string | null, repo?: string): SheetRecord {
@@ -443,7 +417,7 @@ function caseRecord(entry: CiCaseView, repoUrl: string | null, repo?: string): S
         ]}
       />
     ),
-    foot: footOf(entry.issue, entry.pr, repoUrl, repo),
+    foot: ticketAndPull(entry.issue, entry.pr, repoUrl, repo),
   };
 }
 
@@ -493,7 +467,7 @@ export function CiRecordSheet({
       {(found) =>
         found.type === "case"
           ? caseRecord(found.entry, repoUrl, repo)
-          : { title: `Parked ticket ${issueRef(found.entry.issue)}`, body: <ParkedBody entry={found.entry} />, foot: footOf(found.entry.issue, null, repoUrl) }
+          : { title: `Parked ticket ${issueRef(found.entry.issue)}`, body: <ParkedBody entry={found.entry} />, foot: ticketAndPull(found.entry.issue, null, repoUrl) }
       }
     </DetailSheet>
   );

@@ -822,6 +822,8 @@ function journalOf(ago: (ms: number) => string): JournalEntryView[] {
     [70, 4099, "ada", "Show the row count under the table", "merged"],
     [88, 4124, "senti", "Production error: TypeError reading 'rows' of undefined", "filed"],
     [110, 4098, "cleo", "Let a filter be saved under a name", "merged"],
+    [130, 4113, "tria", "Add an 'undo' toast after archiving", "staffed (2 groups over 5 tickets, one of them shared with the import form)"],
+    [140, 4114, "tria", "Show who last edited a record", "routed (3 tickets)"],
     [150, 4086, "veri", "Speed up the export for large workspaces", "regressed (ticket filed)"],
     [170, 4100, "veri", "Draw the report's first chart", "verified"],
     [205, 4095, "hal", "Sync the billing plan from the provider", "blocked"],

@@ -12,6 +12,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SentinelFold, SupportFoldLoading } from "./support-folds";
+import { usePhone } from "./hooks/use-mobile";
 import { Quiet } from "./label";
 import { Loading } from "./loading";
 import { PanelLink } from "./panel-link";
@@ -101,6 +103,7 @@ function SentinelLoading() {
 
 export function SentinelPanel({ repoUrls }: { repoUrls: Record<string, string | null> }) {
   const { read } = useSentinelPanel();
+  const phone = usePhone();
   // The Agents page reads the roster anyway (Add agent's), and it usually
   // answers first: it tells a project with no sentinel, whose card would only
   // flash, from one whose card is on its way.
@@ -116,7 +119,7 @@ export function SentinelPanel({ repoUrls }: { repoUrls: Record<string, string | 
       roster.data.problem === null &&
       roster.data.roster.length > 0 &&
       roster.data.roster.every((entry) => entry.role !== null && entry.role !== "sentinel");
-    return sentinelless ? null : <SentinelLoading />;
+    return sentinelless ? null : phone ? <SupportFoldLoading title="Sentinel" /> : <SentinelLoading />;
   }
   // Nothing on a first failure: the read is asked on every project, and with
   // no answer nobody knows whether this one has a sentinel at all. A failure
@@ -126,6 +129,7 @@ export function SentinelPanel({ repoUrls }: { repoUrls: Record<string, string | 
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
   const panel = sentinelPanel(data, new Date(), repoUrl);
   if (panel === null) return null;
+  if (phone) return <SentinelFold view={data} panel={panel} />;
   return (
     <Card className="gap-4 py-5 shadow-none">
       <CardHeader className="px-5">

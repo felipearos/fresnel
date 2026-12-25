@@ -3663,7 +3663,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   or `/api/agents/verifier?pending=skip`, the base branch's rules the gate
   re-reads, without the open-PR lookup (#65)). Off, the gate keeps polling and
   does nothing else until it is switched on again. `useSwitchedOff` gives the
-  same line to the phone's rows (#996).
+  same line to the phone's rows (#996) and to its Following fold (#998).
 - `ui/settings.tsx`, `ui/settings-model.ts`, `ui/settings-form-model.ts` —
   a project's Settings pages (`/p/<project>/settings/<section>`), its own
   module so each section is added here rather than in the app shell. One
@@ -4464,10 +4464,13 @@ measures and drives them there.
   page. A row whose text may be cut must have one of them: there is no `CutText`
   in a row, the sheet or the page shows the whole. `strong` is for a title
   that is a name, or a record nobody has read; with `firstGives` the first fact is the one cut, so the ones
-  after it stay whole, and `factLines={2}` gives line two a second line.
+  after it stay whole, and `factLines={2}` gives line two a second line; `"all"` never cuts
+  it, for a row with no sheet that shows the rest.
 - `RecordList` (same file): rows under small group headings, the `first` few and
   a "Show all N" button. A page that opens the list from elsewhere holds its
   state with `all` and `onAll`.
+- `ticketAndPull` (`ui/sheet-links.tsx`): the buttons at a sheet's foot that
+  open its ticket and its pull request.
 - `DetailSheet` (`ui/detail-sheet.tsx`) with `useDetailSheet(id)`
   (`ui/use-detail-sheet.ts`): the bottom sheet a row opens.
 - `FilterSheet` (`ui/filter-sheet.tsx`): one Filter button that says how many
@@ -4602,6 +4605,17 @@ What must outlive a row or the sheet is kept by the page, by agent: the state of
 its controls (`useControlsMemories`), since a command often moves its agent to
 another group while its answer is still out, and its chat (`KeptTalk`), since
 closing the sheet is not the end of a conversation.
+
+Under the agents, `ui/support-folds.tsx` draws Triage, Following, Sentinel and
+Reviewer as closed folds (#998). What each closed line says is decided in the
+panel's own model (`triageLine`, `followingLine`, `sentinelLine`,
+`reviewerLine`): a full cap, an overdue check-in or a failure is in amber, and a
+panel whose read failed opens by itself and says why. A list shows five rows
+before "Show all N", and a row opens a sheet with every field of the wide
+screen's row; a triage unit opens its ticket. The panels' own files
+(`ui/triage.tsx`, `ui/following.tsx`, `ui/sentinel-panel.tsx`,
+`ui/reviewer-panel.tsx`) keep the wide cards and decide when a panel is absent,
+so a field added to a card goes into the fold's sheet too.
 
 ### All projects on a phone
 

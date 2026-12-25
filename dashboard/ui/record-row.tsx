@@ -38,6 +38,8 @@ export function StatusMark({ status }: { status: RecordStatus }) {
   );
 }
 
+const FACT_LINES = { 1: "truncate", 2: "line-clamp-2 [overflow-wrap:anywhere]", all: "[overflow-wrap:anywhere]" } as const;
+
 /** Between two facts; the spaces stay outside the hidden dot, so a screen reader does not join the words. */
 function Dot() {
   return (
@@ -86,8 +88,8 @@ interface RecordRowBase {
   strong?: boolean;
   /** Line two, cut to one line; empty entries are left out. */
   facts?: readonly ReactNode[];
-  /** Line two may take two lines before it is cut, for a text that says too little in one. */
-  factLines?: 1 | 2;
+  /** Line two may take two lines before it is cut, for a text that says too little in one; or all it needs, where nothing else shows the rest. */
+  factLines?: 1 | 2 | "all";
   /** The first fact is the one cut when line two is too long; those after it stay whole, so keep them short. */
   firstGives?: boolean;
   status?: RecordStatus;
@@ -149,7 +151,7 @@ export function RecordRow({ title, strong = false, facts, factLines = 1, firstGi
                 <span className="shrink-0 whitespace-pre">{dotted.slice(1)}</span>
               </span>
             ) : (
-              dotted.length > 0 && <span className={cn("min-w-0 flex-1", factLines === 2 ? "line-clamp-2 [overflow-wrap:anywhere]" : "truncate")}>{dotted}</span>
+              dotted.length > 0 && <span className={cn("min-w-0 flex-1", FACT_LINES[factLines])}>{dotted}</span>
             )}
           </span>
         )}

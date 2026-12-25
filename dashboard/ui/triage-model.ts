@@ -7,7 +7,8 @@
  * honest shape, which is what lives here — `.tsx` has no tests, so every
  * decision this panel makes is made in this file.
  */
-import { TRIAGE_BUCKETS, triagers, type DashboardOverview, type TriageBucket, type TriageUnitView } from "../contracts";
+import { REPO_NOT_SET_UP, TRIAGE_BUCKETS, triagers, type DashboardOverview, type TriageBucket, type TriageUnitView } from "../contracts";
+import type { FoldLine } from "./fold-model";
 
 /** One intake bucket on the panel. */
 export interface TriageBucketRow {
@@ -40,10 +41,24 @@ export interface TriagerRow {
 export interface TriagePanelView {
   /** Null when the frontier could not be read: the intake is unknown, not empty. */
   buckets: TriageBucketRow[] | null;
+  /** Why the latest read of the intake failed; the buckets are then missing, or from an older read. */
+  problem: string | null;
+  /** The project's repositories whose tickets the buckets lack, each with its reason. No failure of the read, which has the others. */
+  unread: string | null;
   /** Ready tickets no loop can take for want of a difficulty label; null is unknown. */
   untriaged: number | null;
   /** One row per triager on the roster, in roster order. */
   triagers: TriagerRow[];
+}
+
+function intakeProblem(frontier: DashboardOverview["frontier"]): string | null {
+  return frontier?.view != null && frontier.failedAt == null ? null : (frontier?.problem ?? "no reason was reported");
+}
+
+/** A repository with no config yet is left out: there is nothing of it to read. */
+function unreadRepositories(frontier: DashboardOverview["frontier"]): string | null {
+  const unread = (frontier?.repos ?? []).filter(({ problem }) => problem !== null && problem !== REPO_NOT_SET_UP);
+  return unread.length === 0 ? null : unread.map(({ key, problem }) => `${key}: ${problem}`).join("; ");
 }
 
 /**
@@ -63,6 +78,8 @@ export function triagePanel(data: DashboardOverview): TriagePanelView | null {
       view === null
         ? null
         : TRIAGE_BUCKETS.map((bucket) => ({ bucket, count: view.triage[bucket], next: bucket === leading })),
+    problem: intakeProblem(data.frontier),
+    unread: unreadRepositories(data.frontier),
     untriaged: view === null ? null : view.untriaged.length,
     triagers: rows.map((entry) => ({
       loop: entry.loop,
@@ -86,3 +103,13 @@ export const triageWaiting = (panel: TriagePanelView): number | null =>
  * cleared backlog look like an alert.
  */
 export const bucketTone = (row: TriageBucketRow): "neutral" | "info" => (row.next ? "info" : "neutral");
+
+/** The closed panel's line. It names the next bucket, since only that one is work anybody is about to do. */
+export function triageLine(panel: TriagePanelView): FoldLine {
+  const waiting = triageWaiting(panel);
+  if (waiting === null) return { summary: "The intake could not be read", tone: "warn", failed: true };
+  const next = panel.buckets?.find((row) => row.next);
+  const summary = next === undefined ? "Nothing waiting" : `${waiting} waiting, ${next.bucket} next`;
+  // A kept census must not read as current.
+  return panel.problem === null ? { summary, failed: false } : { summary: `${summary}, the latest read failed`, tone: "warn", failed: true };
+}

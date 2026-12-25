@@ -8,6 +8,7 @@
  */
 import type { SentinelIssueRow, SentinelIssueState, SentinelPanelView } from "../contracts";
 import { since } from "./backlog-model";
+import type { FoldLine } from "./fold-model";
 import { issueHref, issueRef } from "./issue-link";
 import { OFF_CARD } from "./rules-save-model";
 
@@ -157,4 +158,53 @@ export function sentinelPanel(view: SentinelPanelView, now: Date, repoUrl: strin
       .filter((issue) => issue.mode === "observe" && issue.draftTitle !== null)
       .map((issue) => ({ key: issue.key, text: `would have filed: ${issue.draftTitle}`, sentryUrl: issue.permalink })),
   };
+}
+
+/** The closed panel's line: today's count, and the one trouble that matters most. */
+export function sentinelLine(view: SentinelPanelView, panel: SentinelPanel): FoldLine {
+  if (panel.problem !== null) return { summary: "Could not be read", tone: "warn", failed: true };
+  const rules = view.rules;
+  if (rules?.enabled === false) return { summary: OFF_CARD, failed: false };
+  const issues = view.issues?.issues ?? [];
+  const today = view.issues?.today ?? null;
+  const observing = rules?.mode === "observe";
+  // Observe mode files nothing, so its count never moves and its cap holds nothing back.
+  const base = (observing ? panel.headline : panel.cap) ?? panel.empty ?? `${issues.length} seen`;
+  const full = rules !== null && !observing && today !== null && today.filed >= rules.maxPerDay;
+  // By the count: the day's alert stays marked after the cap is raised, when filing goes on.
+  // The cap alone: it is what stops the filing, and a phone has room for one trouble.
+  if (full) return { summary: `${base}, cap reached`, tone: "warn", failed: false };
+  const failed = issues.filter((issue) => issue.state === "failed").length;
+  return failed > 0 ? { summary: `${base}, ${failed} failed to file`, tone: "warn", failed: false } : { summary: base, failed: false };
+}
+
+/** One chip a phone picks a group with. */
+export interface SentinelChip {
+  id: SentinelIssueState | "would-have-filed";
+  label: string;
+  /** What the label leaves out to fit a chip, for the list under it; null when it leaves nothing out. */
+  note: string | null;
+  count: number;
+}
+
+/** The chips, in the panel's order. "Would have filed" is there only with rows, as on the desktop. */
+export function sentinelChips(panel: SentinelPanel): SentinelChip[] {
+  const chips: SentinelChip[] = panel.groups.map(({ state, label, rows }) =>
+    state === "observed"
+      ? { id: state, label: "Observed", note: "Over the bar, not drafted yet", count: rows.length }
+      : { id: state, label, note: null, count: rows.length },
+  );
+  if (panel.wouldHaveFiled.length > 0) {
+    chips.push({ id: "would-have-filed", label: "Would have filed", note: null, count: panel.wouldHaveFiled.length });
+  }
+  return chips;
+}
+
+/**
+ * The chip picked before the operator picks one: failures first, since they
+ * are what needs a person. Null only without chips, when the store did not read.
+ */
+export function firstSentinelChip(chips: readonly SentinelChip[]): SentinelChip["id"] | null {
+  const withRows = chips.filter((chip) => chip.count > 0);
+  return (withRows.find((chip) => chip.id === "failed") ?? withRows[0] ?? chips[0])?.id ?? null;
 }

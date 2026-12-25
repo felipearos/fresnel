@@ -14,9 +14,11 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { followingPanel } from "./following-model";
+import { usePhone } from "./hooks/use-mobile";
 import { issueHref } from "./issue-link";
 import { PullLink, Quiet } from "./label";
 import { PanelLink } from "./panel-link";
+import { FollowingFold } from "./support-folds";
 import { useTimeFormat } from "./use-reads";
 import { Tip } from "./tip";
 
@@ -52,9 +54,11 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
   // read rather than drifting with however long the tab has been open.
   const panel = followingPanel(data, new Date(data.generatedAt));
   const tf = useTimeFormat();
+  const phone = usePhone();
   if (panel === null) return null;
   // Every loop works one repo; any loop's link is the ticket's.
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
+  if (phone) return <FollowingFold panel={panel} repoUrl={repoUrl} />;
   return (
     <Card className="gap-4 py-5 shadow-none">
       <CardHeader className="px-5">

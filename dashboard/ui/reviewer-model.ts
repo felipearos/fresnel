@@ -8,6 +8,7 @@
  */
 import type { REVIEWER_PULL_STATES, ReviewerPanelView, ReviewerPullRow, ReviewerPullState, ReviewerRunView } from "../contracts";
 import { since } from "./backlog-model";
+import type { FoldLine } from "./fold-model";
 import { OFF_CARD } from "./rules-save-model";
 
 /**
@@ -166,4 +167,22 @@ export function reviewerPanel(view: ReviewerPanelView, now: Date, repoUrl: strin
     // The CLI already lists them newest first.
     rows: pulls.map((pull) => row(pull, now, repoUrl)),
   };
+}
+
+/** The closed panel's line: today's reviews against the cap, then what went wrong. */
+export function reviewerLine(view: ReviewerPanelView, panel: ReviewerPanel): FoldLine {
+  // A null store always comes with a problem; asking for both keeps an unread count from reading as zero.
+  if (panel.problem !== null || view.pulls === null) return { summary: "Could not be read", tone: "warn", failed: true };
+  const rules = view.rules;
+  if (rules?.enabled === false) return { summary: OFF_CARD, failed: false };
+  const { pulls, today } = view.pulls;
+  const troubles: string[] = [];
+  if (rules !== null && today.reviews >= rules.maxPerDay) troubles.push("cap reached");
+  const failed = pulls.filter((pull) => pull.state === "failed").length;
+  if (failed > 0) troubles.push(`${failed} failed`);
+  // Not `panel.today`: its "(UTC)" is a detail a closed line has no room for.
+  const base =
+    rules !== null ? `${today.reviews} of ${rules.maxPerDay} reviews today` : (panel.empty ?? plural(pulls.length, "pull request", "pull requests"));
+  const summary = [base, ...troubles].join(", ");
+  return troubles.length > 0 ? { summary, tone: "warn", failed: false } : { summary, failed: false };
 }
