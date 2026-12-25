@@ -6,10 +6,11 @@
  * row or the per-ticket status until that read arrives.
  */
 import { discountLeftoverRules, isQueueCheck } from "../check-reading";
-import type { PullCheckView, PullDetailView, PullRowView, PullState, PullStatusView } from "../contracts";
+import type { PullCheckView, PullCommentView, PullDetailView, PullRowView, PullState, PullStatusView, PullThreadView } from "../contracts";
 import type { NextActor } from "./blocked-model";
-import { checksLine, type CheckTally, displayLogin, tallyChecks } from "./pull-detail-model";
+import { checksLine, type CheckTally, displayLogin, tallyChecks, visibleText } from "./pull-detail-model";
 import { shortAge, type TicketRow } from "./side-panel-model";
+import { splitComments } from "./ticket-phone-model";
 
 /** One pull request, from whichever reads know it: `detail` wins over `row`, and `row` over `status`. */
 export interface KnownPull {
@@ -152,6 +153,135 @@ export function checksSummary(tally: CheckTally): string {
 export function restWord(tally: CheckTally, open: boolean): string {
   const kinds = [tally.pass > 0 ? "passed" : null, tally.other > 0 ? "skipped" : null].filter((kind) => kind !== null);
   return `${open ? "Hide" : "Show"} ${tally.pass + tally.other} ${kinds.join(" and ")}`;
+}
+
+/* ---------------------------------------------------------------- comments */
+
+/** The threads as given, those whose line is no longer in the diff last. */
+export function orderThreads(threads: readonly PullThreadView[]): PullThreadView[] {
+  return [...threads.filter((thread) => !thread.outdated), ...threads.filter((thread) => thread.outdated)];
+}
+
+/** How many answered a thread: its first comment is the one they answer. */
+export function repliesWord(thread: Pick<PullThreadView, "comments">): string {
+  const replies = Math.max(0, thread.comments.length - 1);
+  if (replies === 0) return "No replies";
+  return `${replies} ${replies === 1 ? "reply" : "replies"}`;
+}
+
+/** More than any row shows, and little enough that a huge comment costs nothing. */
+const FIRST_WORDS_CHARS = 1000;
+
+/** Quote and list marks, nested or not, with a task's box. */
+const BLOCK_MARKS = /^(?:\s*(?:>|(?:[-*+]|\d{1,9}[.)])(?:\s+\[[ xX]\])?(?=\s|$)))+\s*/;
+const RULE = /^([-*_=])(?:[ \t]*\1){2,}[ \t]*$/;
+/** An escaped mark, a code span, or a bare link in angle brackets: what no later rule may read as marks. */
+const LITERAL = /\\([!-/:-@[-`{-~])|(?<!`)(`+)(?!`)([\s\S]*?[^`])\2(?!`)|<(https?:\/\/[^\s<>]+)>/g;
+/** Images and links: the text may hold one pair of brackets, the address one pair of parentheses. */
+const IMAGE = /!\[((?:[^[\]]|\[[^[\]]*\])*)\]\((?:[^()]|\([^()]*\))*\)/g;
+const LINK = /\[((?:[^[\]]|\[[^[\]]*\])*)\]\((?:[^()]|\([^()]*\))*\)/g;
+
+/**
+ * Drops the marks of bold, italic and strike that pair up. Stricter than
+ * GitHub on purpose: a mark against a letter or a slash on its outer side
+ * (`snake_case_name`, `2*3*4`, a glob) is text, since eating it changes what is said.
+ */
+function dropEmphasis(text: string): string {
+  const runs = [...text.matchAll(/\*+|_+|~~+/g)].map((match) => ({ char: match[0][0]!, at: match.index, size: match[0].length, left: match[0].length }));
+  const outside = (char: string): boolean => !/[\p{Script=Latin}\p{N}/]/u.test(char);
+  const inside = (char: string): boolean => /[^\s/]/.test(char);
+  let open: typeof runs = [];
+  for (const run of runs) {
+    const before = text.charAt(run.at - 1);
+    const after = text.charAt(run.at + run.size);
+    if (inside(before) && outside(after)) {
+      while (run.left > 0) {
+        const at = open.map((opener) => opener.char).lastIndexOf(run.char);
+        if (at === -1) break;
+        const opener = open[at]!;
+        const paired = Math.min(opener.left, run.left);
+        opener.left -= paired;
+        run.left -= paired;
+        // Marks opened inside a pair and never closed there are text.
+        open = open.slice(0, opener.left > 0 ? at + 1 : at);
+      }
+    }
+    if (run.left > 0 && outside(before) && inside(after)) open.push(run);
+  }
+  let plain = "";
+  let from = 0;
+  for (const run of runs) {
+    plain += text.slice(from, run.at) + run.char.repeat(run.left);
+    from = run.at + run.size;
+  }
+  return plain + text.slice(from);
+}
+
+/** A comment as one line of plain text, for a row that CSS cuts: its Markdown marks go, their words and all code stay. */
+export function firstWords(body: string): string {
+  // Code waits outside the text, behind two private-use characters, while the marks around it are dropped.
+  const literals: string[] = [];
+  const keep = (literal: string): string => `\uE000${literals.push(literal) - 1}\uE001`;
+
+  const lines: string[] = [];
+  let fence: { mark: string; quoted: boolean } | null = null;
+  // Cut after the hidden markers are gone: one can be longer than the cut and stand before the words.
+  for (const line of visibleText(body).slice(0, FIRST_WORDS_CHARS).replace(/[\uE000\uE001]/g, "").split(/\r?\n/)) {
+    if (fence !== null) {
+      const code: string = fence.quoted ? line.replace(/^[\s>]*>/, "") : line;
+      const mark = code.trim();
+      if (mark.startsWith(fence.mark) && mark === fence.mark.charAt(0).repeat(mark.length)) fence = null;
+      else lines.push("", keep(code), "");
+      continue;
+    }
+    const marks = BLOCK_MARKS.exec(line)?.[0] ?? "";
+    const text = line.slice(marks.length).trim();
+    const opened = /^(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(text);
+    if (opened !== null) fence = { mark: (opened[1] ?? opened[2])!, quoted: marks.includes(">") };
+    else if (!RULE.test(text)) lines.push(/^#{1,6}(?:\s|$)/.test(text) ? text.replace(/^#+\s*/, "").replace(/(?:^|\s)#+$/, "") : text);
+  }
+
+  return lines
+    .join("\n")
+    // A paragraph at a time: a mark never pairs with one in another.
+    .split(/\n{2,}/)
+    .map((paragraph) =>
+      dropEmphasis(
+        paragraph
+          .replace(LITERAL, (_, escaped?: string, _ticks?: string, code?: string, link?: string) => keep(escaped ?? code ?? link ?? ""))
+          .replace(IMAGE, "$1")
+          .replace(LINK, "$1"),
+      ),
+    )
+    .join(" ")
+    .replace(/\uE000(\d+)\uE001/g, (_, at: string) => literals[Number(at)] ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The folded comments: how many, who spoke last, and whether they start open. */
+export function commentsFold(
+  detail: Pick<PullDetailView, "comments" | "threads" | "review">,
+  nowMs: number,
+): { count: number | undefined; summary: string; startsOpen: boolean; tone: "warn" | undefined } {
+  // Open, so that what is missing is seen: a count without the threads would read as all there is.
+  if (detail.threads === null) return { count: undefined, summary: "Review comments could not be read", startsOpen: true, tone: "warn" };
+
+  const { latest, earlier, markers } = splitComments(detail.comments);
+  const shown = latest === null ? [] : [latest, ...earlier];
+  const count = shown.length + detail.threads.length;
+  const startsOpen = detail.review === "changes-requested";
+  if (count === 0) return { count, summary: markers > 0 ? "Only hidden markers" : "No comments yet", startsOpen, tone: undefined };
+
+  const timeOf = (comment: PullCommentView): number => {
+    const at = Date.parse(comment.at ?? "");
+    return Number.isNaN(at) ? -Infinity : at;
+  };
+  const all = [...shown, ...detail.threads.flatMap((thread) => thread.comments)];
+  const newest = all.reduce<PullCommentView | null>((best, comment) => (best === null || timeOf(comment) > timeOf(best) ? comment : best), null);
+  const author = newest?.author ? displayLogin(newest.author.login) : "someone";
+  const age = shortAge(newest?.at ?? null, nowMs);
+  return { count, summary: age === null ? author : `${author} · ${age}`, startsOpen, tone: undefined };
 }
 
 /* ----------------------------------------------------------------- details */
