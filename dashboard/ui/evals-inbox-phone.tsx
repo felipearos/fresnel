@@ -37,16 +37,18 @@ export function InboxPhone({ phone, rows, history, onChanged, onOpenRun }: {
     dismissals.forget(id);
     const result = await starts.send(id, { entry: id });
     if (result === null) return;
-    if (!result.ok || result.value?.ok === false) return refused(id, startNotice(result));
+    const line = <AnswerLine>{startNotice(result)}</AnswerLine>;
+    if (!result.ok || result.value?.ok === false) return refused(id, line);
     const run = result.value?.run;
-    settled(id, startNotice(result), run === undefined ? undefined : () => onOpenRun(run));
+    settled(id, line, run === undefined ? undefined : () => onOpenRun(run));
   };
   const dismiss = async (id: string): Promise<void> => {
     starts.forget(id);
     const result = await dismissals.send(id, { entry: id });
     if (result === null) return;
-    if (!result.ok || result.value?.ok === false) refused(id, dismissNotice(result));
-    else settled(id, dismissNotice(result));
+    const line = <AnswerLine>{dismissNotice(result)}</AnswerLine>;
+    if (!result.ok || result.value?.ok === false) refused(id, line);
+    else settled(id, line);
   };
 
   return (

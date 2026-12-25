@@ -7,7 +7,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import type { EvalInboxWriteResult, EvalOpenPrResult } from "../contracts";
-import { AnswerLine, CommandNotice } from "./command";
+import { CommandNotice } from "./command";
 import type { CommandError, Result } from "./command-model";
 import { scrollToPlace } from "./scroll-to-place";
 import { useDetailSheet } from "./use-detail-sheet";
@@ -54,12 +54,14 @@ export const PhoneRows = ({ children }: { children: ReactNode }) => (
 /**
  * The sheet of one of these lists, and where the answer of an action shows
  * once the action took its record away: above the list, with the sheet closed.
- * `refresh` reads the list again.
+ * `refresh` reads the list again. An answer is given as its own `AnswerLine`.
  */
 export function useListSheet(id: string, refresh: () => void) {
   const sheet = useDetailSheet(id);
   const { isOpen, record, close } = sheet;
-  const [said, setSaid] = useState<ReactNode>(null);
+  const [said, setSaid] = useState<{ line: ReactNode; turn: number } | null>(null);
+  /** A line of its own for each answer: the same words twice would change nothing on the page, and not be announced. */
+  const say = (line: ReactNode): void => setSaid((last) => ({ line, turn: (last?.turn ?? 0) + 1 }));
   const line = useRef<HTMLDivElement>(null);
   /** What to do once the sheet is closed. Not before: closing is a step back in the history, after which the router puts the page's scroll back. */
   const next = useRef<(() => void) | null>(null);
@@ -93,7 +95,7 @@ export function useListSheet(id: string, refresh: () => void) {
     const { open, mounted } = now.current;
     if (!mounted) return refresh();
     if (open === about) {
-      setSaid(answer);
+      say(answer);
       leave(() => {
         // Only now: read before, the list would drop the record under the sheet that slides out.
         refresh();
@@ -105,12 +107,12 @@ export function useListSheet(id: string, refresh: () => void) {
     refresh();
     // Under another record's sheet the page stays: the operator went on.
     if (open === null && then !== undefined) then();
-    else setSaid(answer);
+    else say(answer);
   };
   /** The record stays, and the sheet that asked says why. Closed since, it cannot, so the page does. */
   const refused = (about: string, answer: ReactNode): void => {
     refresh();
-    if (now.current.open !== about) setSaid(answer);
+    if (now.current.open !== about) say(answer);
   };
   return {
     sheet,
@@ -120,9 +122,7 @@ export function useListSheet(id: string, refresh: () => void) {
     refused,
     /** Goes above the list. */
     answer: said !== null && (
-      <div ref={line} className="outline-none">
-        <AnswerLine answer={said} className="text-xs [overflow-wrap:anywhere]">{said}</AnswerLine>
-      </div>
+      <div key={said.turn} ref={line} className="text-xs outline-none [overflow-wrap:anywhere]">{said.line}</div>
     ),
   };
 }
