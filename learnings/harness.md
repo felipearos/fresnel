@@ -5,6 +5,14 @@ how learnings are split.
 
 ## Open: fix these
 
+### Shard 4 of the full suite runs close to its 20 minute limit (2026-12-25)
+<!-- learning: phone-suite-near-shard-limit -->
+- **Seen:** 2026-12-25, merge queue run 51829124084 (PR #1156): `suite 4/4` was cancelled with "exceeded the maximum execution time of 20m0s" while `dashboard/demo/phone-width.e2e.test.ts` had not finished. That runner was up to twice as slow as usual; `dashboard/command-answer-guard.test.ts` also timed out there (5.8 s against 1.2 s in two green runs). The margin is thin on a normal runner too: the phone file took 875 s of shard 4's 15.5 min in green queue run 51827051895, and shard 4 took 18.8 min in green queue run 51824618116. `SECONDS` in `test-support/test-shards.ts` still counts the file as 100 s.
+- **Workaround:** `ci-log.ts` names only the guard, so read the job's annotations for the time limit. If the guard's failure is a timeout and the `phone-width` blocks the change can reach pass locally on main plus the change, re-queue the unchanged head once.
+- **Fix:** https://github.com/felipearos/fresnel/issues/1155
+- **Change:** split `dashboard/demo/phone-width.e2e.test.ts` by screen (#1155), and give each new file its measured CI seconds in `SECONDS`, so the parts spread over the four shards. One file cannot be spread, so a new figure alone does not shorten it.
+- **Verify:** in a full run on GitHub Actions no shard takes more than about 10 minutes, and every test name of the old file still runs.
+
 ### Phone pull requests knock each other out of the merge queue over one test file (2026-12-25)
 <!-- learning: phone-suite-one-file-conflicts -->
 - **Seen:** 2026-12-25, PR #1142 (#1052). Green three times, and three times in conflict with `main` in `dashboard/demo/phone-width.e2e.test.ts` only: after #1136, after #1132, and after #1130 with #1116 and #1117. Mergify removed it from the queue twice with `CONFLICT_WITH_BASE_BRANCH` (16:07Z, 17:31Z). Eleven phone pull requests changed that file on `main` that day; each adds its block and its rows in the same places of one file of over 7,700 lines.
