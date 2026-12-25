@@ -307,6 +307,9 @@ export function backlogNotes(frontier: FrontierRead, time: (iso: string) => stri
 export const EVERY_REPO = "*";
 export const NO_REPO = "?";
 
+/** A choice of the repository filter in words: the two that are no repository's key would read as noise. */
+export const repoWord = (choice: string): string => (choice === EVERY_REPO ? "All repositories" : choice === NO_REPO ? "No repository" : choice);
+
 /** What the repository filter offers; empty in a project of one repository, which has nothing to choose. */
 export function repoChoices(frontier: FrontierRead): string[] {
   const keys = (frontier.repos ?? []).map((repo) => repo.key);
@@ -458,6 +461,25 @@ export function drawnIssues(view: Pick<FrontierView, "tree">): Set<number> {
 export type TreeShow = "all" | "open" | "blocked" | "you";
 
 export const TREE_SHOWS: readonly TreeShow[] = ["open", "blocked", "you", "all"];
+
+export const SHOW_LABEL: Record<TreeShow, string> = { open: "Open", blocked: "Blocked", you: "For you", all: "All" };
+
+/** One filter that hides tickets now, as a phone names it beside the search. */
+export interface BacklogFilter {
+  id: "repo" | "show";
+  label: string;
+}
+
+/**
+ * The filters that are not at their default. By state does not read `show`, so
+ * there it hides nothing and is not named.
+ */
+export function activeBacklogFilters({ repo, show, mode }: { repo: string; show: TreeShow; mode: "tree" | "buckets" }): BacklogFilter[] {
+  const filters: BacklogFilter[] = [];
+  if (repo !== EVERY_REPO) filters.push({ id: "repo", label: repoWord(repo) });
+  if (show !== "open" && mode === "tree") filters.push({ id: "show", label: `Show: ${SHOW_LABEL[show]}` });
+  return filters;
+}
 
 /**
  * Whether one ticket passes the state half of the filter, on its own. `mine`
@@ -834,6 +856,32 @@ export function stateRows(view: FrontierView): StateRows {
       ...view.stuck.map((ticket) => row(ticket, "open", { stuck: ticket.label })),
     ],
   };
+}
+
+/**
+ * By state cut to the text typed. A ready group with no match goes with its
+ * heading: a heading over nothing reads as a spec with no ready ticket.
+ */
+export function searchStateRows(rows: StateRows, query: string): StateRows {
+  if (query.trim() === "") return rows;
+  const hits = (items: readonly StateRow[]): StateRow[] => items.filter(({ ticket, title }) => matchesQuery(query, ticket.number, title));
+  return {
+    ready: rows.ready.map((group) => ({ ...group, items: hits(group.items) })).filter(({ items }) => items.length > 0),
+    inFlight: hits(rows.inFlight),
+    occupied: hits(rows.occupied),
+    blocked: hits(rows.blocked),
+    gates: hits(rows.gates),
+    specsAndStuck: hits(rows.specsAndStuck),
+  };
+}
+
+/**
+ * How many tickets the lists of By state hold. A gate is often a blocked ticket
+ * or a spec too, so a ticket in two lists counts once.
+ */
+export function countStateRows({ ready, inFlight, occupied, blocked, gates, specsAndStuck }: StateRows): number {
+  const rows = [...ready.flatMap(({ items }) => items), ...inFlight, ...occupied, ...blocked, ...gates, ...specsAndStuck];
+  return new Set(rows.map(({ ticket }) => ticket.number)).size;
 }
 
 /**

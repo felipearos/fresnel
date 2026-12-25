@@ -12,14 +12,18 @@ import {
   type StuckReason,
 } from "../contracts";
 import {
+  activeBacklogFilters,
   actorWords,
   type BacklogLoop,
   backlogNotes,
+  countStateRows,
   EVERY_REPO,
   inRepository,
   NO_REPO,
   repoChoices,
   repositoryNotes,
+  repoWord,
+  searchStateRows,
   droppedByNumber,
   droppedTip,
   drawnIssues,
@@ -1106,6 +1110,99 @@ describe("the rows of By spec on a phone (#1004)", () => {
     it("lets a heading win over the node of the same ticket", () => {
       const tree = [group([], { state: "blocked" }), group([node(10, { state: "open", frees: 2 })], { number: 20 })];
       expect(stateRows(view({ tree, gates: [listed(10)] })).gates[0]!.ticket).toMatchObject({ state: "blocked", frees: 2 });
+    });
+  });
+
+  describe("the search of By state (#1006)", () => {
+    const titled = (number: number, title: string) => ({ number, title });
+    const pick = (number: number, title: string) => ({ ...titled(number, title), frees: 0, stuck: null });
+    const readyGroup = (spec: number, tickets: ReturnType<typeof pick>[]) => ({
+      spec: titled(spec, `Spec ${spec}`),
+      staffingGroup: null,
+      waiting: 0,
+      tickets,
+    });
+    /** Every list holds a ticket about billing; #5 is blocked and a gate, #9 a spec and a gate. */
+    const everyList = () =>
+      stateRows(
+        view({
+          ready: [
+            readyGroup(10, [pick(1, "Billing page"), pick(2, "Login page"), pick(11, "Export the billing")]),
+            readyGroup(20, [pick(3, "Login form")]),
+          ],
+          inFlight: [
+            { ...titled(4, "Billing table"), loop: "ada", claim: "ada-wip", queued: true },
+            { ...titled(12, "Login table"), loop: "rita", claim: "rita-wip", queued: true },
+          ],
+          occupied: [{ ...titled(6, "Billing copy"), heldBy: 4 }],
+          blocked: [{ ...titled(5, "Billing export"), blockers: [4], stuck: null }],
+          gates: [titled(5, "Billing export"), titled(9, "Billing spec")],
+          specs: [{ ...titled(9, "Billing spec"), children: 2 }],
+          stuck: [{ ...titled(7, "Billing email"), label: "ada-blocked" }],
+        }),
+      );
+    const numbers = (query: string) => {
+      const { ready, ...lists } = searchStateRows(everyList(), query);
+      const of = (items: (typeof lists)["gates"]) => items.map(({ ticket }) => ticket.number);
+      return {
+        ready: ready.map(({ heading, items }) => [heading, of(items)]),
+        ...Object.fromEntries(Object.entries(lists).map(([name, items]) => [name, of(items)])),
+      };
+    };
+
+    it("gives the same rows back for a blank query", () => {
+      const rows = everyList();
+      expect(searchStateRows(rows, "")).toBe(rows);
+      expect(searchStateRows(rows, "  ")).toBe(rows);
+    });
+
+    it("cuts every list to a word, in order, and drops a ready group with no match", () => {
+      expect(numbers("billing")).toEqual({
+        ready: [["Spec 10 · #10", [1, 11]]],
+        inFlight: [4],
+        occupied: [6],
+        blocked: [5],
+        gates: [5, 9],
+        specsAndStuck: [9, 7],
+      });
+    });
+
+    it.each(["5", "#5"])("finds a ticket by its number, typed as %s", (query) => {
+      expect(numbers(query)).toEqual({ ready: [], inFlight: [], occupied: [], blocked: [5], gates: [5], specsAndStuck: [] });
+    });
+
+    it("leaves the rows it was given as they were", () => {
+      const rows = everyList();
+      searchStateRows(rows, "billing");
+      expect(rows).toEqual(everyList());
+    });
+
+    it("counts a ticket in two lists once", () => {
+      const rows = everyList();
+      expect(countStateRows(rows)).toBe(10);
+      expect(countStateRows(searchStateRows(rows, "#5"))).toBe(1);
+      expect(countStateRows(stateRows(view({})))).toBe(0);
+    });
+  });
+
+  describe("the filters named beside the search (#1006)", () => {
+    it("says a repository choice in words", () => {
+      expect([EVERY_REPO, NO_REPO, "api"].map(repoWord)).toEqual(["All repositories", "No repository", "api"]);
+    });
+
+    it("names none at the defaults", () => {
+      expect(activeBacklogFilters({ repo: EVERY_REPO, show: "open", mode: "tree" })).toEqual([]);
+    });
+
+    it("names the repository first, then what the tree shows", () => {
+      expect(activeBacklogFilters({ repo: "api", show: "you", mode: "tree" })).toEqual([
+        { id: "repo", label: "api" },
+        { id: "show", label: "Show: For you" },
+      ]);
+    });
+
+    it("leaves out what the tree shows in By state, which does not read it", () => {
+      expect(activeBacklogFilters({ repo: NO_REPO, show: "all", mode: "buckets" })).toEqual([{ id: "repo", label: "No repository" }]);
     });
   });
 
