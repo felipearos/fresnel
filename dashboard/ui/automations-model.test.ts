@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { AutomationRunView, AutomationView } from "../contracts";
 import {
   actionLabel,
+  automationCounters,
   clockOf,
   cronOf,
   describeSchedule,
@@ -19,10 +20,15 @@ import {
   groupAutomations,
   isMoreOptionsProblem,
   lastRunLabel,
+  lastRunMark,
   moreOptionsSummary,
   nextRunLabel,
+  phoneAutomations,
+  phoneRuns,
   relativeTime,
+  runCounters,
   runStats,
+  runTime,
   scheduleFormOf,
   scopeFilterOf,
   scopeFilterValue,
@@ -193,6 +199,92 @@ describe("lists", () => {
       NOW,
     );
     expect(stats).toEqual({ done24h: 1, failed24h: 0, done7d: 2, failed7d: 1 });
+  });
+});
+
+describe("the phone's lists (#1047)", () => {
+  const ids = (items: readonly { id: string }[]): string[] => items.map((item) => item.id);
+  const list = [
+    automation({ id: "unscheduled", nextRunAt: null }),
+    automation({ id: "off-b", name: "B", enabled: false, nextRunAt: null, lastRun: run({ status: "failed" }) }),
+    automation({ id: "later", name: "Z", nextRunAt: iso(5), lastRun: run() }),
+    automation({ id: "sooner-b", name: "B", nextRunAt: iso(1) }),
+    automation({ id: "sooner-a", name: "A", nextRunAt: iso(1), lastRun: run({ status: "running", endedAt: null }) }),
+    automation({ id: "missed", nextRunAt: iso(8), lastRun: run({ status: "missed" }) }),
+    automation({ id: "failed-late", nextRunAt: iso(20), lastRun: run({ status: "failed" }) }),
+    automation({ id: "failed-soon", nextRunAt: iso(9), lastRun: run({ status: "failed" }) }),
+    automation({ id: "off-a", name: "A", enabled: false, nextRunAt: null, lastRun: run({ status: "running", endedAt: null }) }),
+  ];
+
+  it("puts failed, then missed, then the soonest first, and the paused by name", () => {
+    const given = ids(list);
+    const { active, paused } = phoneAutomations(list, null);
+    expect(ids(active)).toEqual(["failed-soon", "failed-late", "missed", "sooner-a", "sooner-b", "later", "unscheduled"]);
+    expect(ids(paused)).toEqual(["off-a", "off-b"]);
+    expect(ids(list)).toEqual(given);
+  });
+
+  it("counts a paused automation as running, never as failed", () => {
+    expect(automationCounters(list).map(({ count, label }) => `${count} ${label}`)).toEqual([
+      "2 failed",
+      "2 running",
+      "1 missed",
+      "7 active",
+      "2 paused",
+    ]);
+    expect(phoneAutomations(list, "failed").paused).toEqual([]);
+    expect(ids(phoneAutomations(list, "running").paused)).toEqual(["off-a"]);
+    expect(automationCounters([]).map(({ count }) => count)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it("counts exactly the automations that choosing a counter leaves", () => {
+    for (const { id, count } of automationCounters(list)) {
+      const { active, paused } = phoneAutomations(list, id);
+      expect(active.length + paused.length, id).toBe(count);
+    }
+  });
+
+  const runs = [
+    run({ id: "missed", status: "missed", endedAt: null, scheduledFor: iso(-1) }),
+    run({ id: "unreadable", endedAt: "soon" }),
+    run({ id: "failed-now", status: "failed", endedAt: iso(-1) }),
+    run({ id: "done-24h", endedAt: iso(-24) }),
+    run({ id: "failed-25h", status: "failed", endedAt: iso(-25) }),
+    run({ id: "failed-slot", status: "failed", endedAt: null, scheduledFor: iso(-30) }),
+    run({ id: "done-7d", endedAt: iso(-24 * 7) }),
+    run({ id: "done-over-7d", endedAt: iso(-24 * 7 - 1) }),
+  ];
+
+  it("counts done and failed runs up to and including the edge of a day and of a week", () => {
+    expect(runCounters(runs, NOW).map(({ count, label }) => `${count} ${label}`)).toEqual([
+      "1 failed in 24h",
+      "3 failed in 7d",
+      "1 done in 24h",
+      "2 done in 7d",
+    ]);
+  });
+
+  it("leaves exactly the runs a counter counts, in the order given", () => {
+    expect(ids(phoneRuns(runs, null, NOW))).toEqual(ids(runs));
+    expect(ids(phoneRuns(runs, "failed7d", NOW))).toEqual(["failed-now", "failed-25h", "failed-slot"]);
+    expect(ids(phoneRuns(runs, "done7d", NOW))).toEqual(["done-24h", "done-7d"]);
+    const stats = runStats(runs, NOW);
+    for (const { id, count } of runCounters(runs, NOW)) {
+      expect(phoneRuns(runs, id, NOW), id).toHaveLength(count);
+      expect(stats[id], id).toBe(count);
+    }
+  });
+
+  it("marks a last run by how it ended, and one that never ran quietly", () => {
+    expect(lastRunMark(null, NOW)).toEqual({ tone: "quiet", label: "Never" });
+    expect(lastRunMark(run({ status: "failed" }), NOW)).toEqual({ tone: "bad", label: "Failed 2h ago" });
+    const tones = (["done", "running", "missed", "skipped"] as const).map((status) => lastRunMark(run({ status }), NOW).tone);
+    expect(tones).toEqual(["good", "info", "warn", "quiet"]);
+  });
+
+  it("lists a run under its start, or its slot if it never started", () => {
+    expect(runTime(run({ startedAt: iso(-1), scheduledFor: iso(-3) }))).toBe(iso(-1));
+    expect(runTime(run({ startedAt: null, scheduledFor: iso(-3) }))).toBe(iso(-3));
   });
 });
 
