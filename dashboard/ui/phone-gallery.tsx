@@ -5,12 +5,13 @@
  */
 import { useParams } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { Bot, ChevronRight } from "lucide-react";
+import { Bot, ChevronRight, House, Inbox, ListFilter } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { ActionBar, BarPlaces } from "./bottom-bar";
 import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
 import { FilterSheet, type FilterSheetProps } from "./filter-sheet";
 import type { FilterGroup } from "./filter-sheet-model";
@@ -77,6 +78,7 @@ export function PhoneGallery() {
       <RowForms />
       <RunsExample />
       <FormExample />
+      <DockExample />
       <FilterExample name="filter sheet · none active" id="gallery-filters" first={NO_FILTER} />
       <FilterExample name="filter sheet · three active" id="gallery-filters-on" first={{ ...NO_FILTER, state: "failed", loops: ["ada", "bruno"], kind: "nightly" }} />
       <FilterExample name="filter sheet · a page in Spanish" id="gallery-filters-es" first={NO_FILTER} texts={SPANISH} names={SPANISH_NAMES} />
@@ -90,6 +92,43 @@ function Example({ name, id, children }: { name: string; id?: string; children: 
       <figcaption className="font-mono text-xs">{name}</figcaption>
       <div className="max-w-md overflow-hidden rounded-lg border">{children}</div>
     </figure>
+  );
+}
+
+/** What a page puts at the foot of the screen. Behind a button each, since they are drawn over the whole gallery. */
+function DockExample() {
+  const [actions, setActions] = useState(false);
+  const [places, setPlaces] = useState(false);
+  const [place, setPlace] = useState("home");
+  return (
+    <Example name="foot of the screen · on a phone" id="gallery-dock">
+      <div data-thumb className="flex flex-wrap gap-2 p-3">
+        <Button variant="outline" size="sm" aria-pressed={actions} onClick={() => setActions(!actions)}>
+          Action bar
+        </Button>
+        <Button variant="outline" size="sm" aria-pressed={places} onClick={() => setPlaces(!places)}>
+          Other places
+        </Button>
+      </div>
+      {actions && (
+        <ActionBar label="Actions of the example">
+          <Button className="flex-1">Save</Button>
+          <Button variant="outline" onClick={() => setActions(false)}>
+            Discard
+          </Button>
+        </ActionBar>
+      )}
+      {places && (
+        <BarPlaces
+          label="Places of the example"
+          places={[
+            { id: "home", label: "Home", icon: House, current: place === "home", onTap: () => setPlace("home") },
+            { id: "inbox", label: "Inbox", icon: Inbox, current: place === "inbox", onTap: () => setPlace("inbox"), mark: { count: 120, says: "120 waiting" } },
+            { id: "views", label: "Views", icon: ListFilter, current: place === "views", onTap: () => setPlace("views") },
+          ]}
+        />
+      )}
+    </Example>
   );
 }
 
