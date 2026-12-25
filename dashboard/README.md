@@ -2486,7 +2486,13 @@ how many are high priority. On a phone an alert is a row of two lines (#1020):
 its subject, then the loop, the ticket, a short age and "not delivered" when a
 channel failed. A tap opens a sheet with the whole alert, where it was sent, and
 buttons to its pull request (the one a push about it opens), its ticket and its
-loop. There the **Notifications** page has no pager (#1021): it opens on the
+loop. Under them the sheet marks the alert read and goes on (#1022). A loop has
+one read mark, a time, so the button says which older alerts go with it ("Mark
+read with 4 older from jax"), and a line above it how many of those are high
+priority. After a mark the sheet moves to the next unread alert of the list it
+was opened from, and closes when none is left; **Next** moves without marking,
+and opening an alert never marks it. A failed mark, the wait for a remote
+machine and why a button is disabled are lines above the button. There the **Notifications** page has no pager (#1021): it opens on the
 unread alerts of high priority, with the other unread ones and those already read
 folded under them, 8 of each until **Show all** (50 more at a time in a long
 feed). A new alert of high priority opens its section again if it was closed. A search, or a loop, a kind or
@@ -4355,7 +4361,9 @@ strip (#1008); the top of the Backlog
 1280 px page without them); the tickets that wait for you there, their sheet and
 the way back from a ticket opened in it (#1002); the Notifications
 page's confirmation before marking every alert read, opened at both widths,
-an alert's sheet, its actions and the way back to the list (#1020), and its
+an alert's sheet, its actions and the way back to the list (#1020), the way
+through the alerts with Next and a mark, a mark that fails, and an alert raised
+under the confirmation (#1022), and its
 sections, search and filters, with the page loading, failing and empty (#1021);
 the Intake page's tab rows, swiped with touch events (#1075); and its tickets'
 rows, their sheet, an empty search and each state of the read (#1070).

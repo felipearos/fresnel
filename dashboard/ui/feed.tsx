@@ -8,7 +8,7 @@
  * fails after a good one keeps the last data, under a line saying why it
  * failed and when the data is from (`read-note.tsx`).
  */
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Bell, CheckCheck, History, LoaderCircle, Rocket, TriangleAlert } from "lucide-react";
 
@@ -30,6 +30,7 @@ import {
   alertMark,
   alertPageQuery,
   alertPullPage,
+  alertRun,
   alertSections,
   emptyFeed,
   everyAlert,
@@ -43,8 +44,13 @@ import {
   NO_ALERT_FILTER,
   type AlertFilter,
   type AlertSection,
+  markCover,
+  markLabel,
+  markWarning,
   moreOf,
   newestAt,
+  nextAlert,
+  nextUnread,
   notDelivered,
   outcomeTone,
   refusalLine,
@@ -164,13 +170,15 @@ function useMarkRead(onDone: () => void) {
   // In an object, so a second failure in the same words is a new answer.
   const [failed, setFailed] = useState<{ error: CommandError | string } | null>(null);
   const command = useCommand("/api/notifications/read");
-  const send = async (marks: ReadMarks) => {
+  /** Answers whether every mark was taken. */
+  const send = async (marks: ReadMarks): Promise<boolean> => {
     setBusy(true);
     const error = await markRead(marks, command, () => setQueued(true));
     setFailed(error === null ? null : { error });
     setQueued(false);
     setBusy(false);
     onDone();
+    return error === null;
   };
   return { busy, queued, failed, command, send };
 }
@@ -179,11 +187,18 @@ function useMarkRead(onDone: () => void) {
 function MarkReadRow({
   failed,
   queued,
+  why = null,
   wide = false,
   children,
-}: Pick<ReturnType<typeof useMarkRead>, "failed" | "queued"> & { wide?: boolean; children: ReactNode }) {
+}: Pick<ReturnType<typeof useMarkRead>, "failed" | "queued"> & {
+  /** Why the button is disabled, for a phone: a tooltip does not open to a thumb. */
+  why?: string | null;
+  wide?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className={cn("flex gap-2", wide ? "flex-col" : "items-center")}>
+    <div className={cn("flex gap-2", wide ? "min-w-0 basis-full flex-col" : "items-center")}>
+      {why !== null && <p className="text-xs text-muted-foreground">{why}</p>}
       {failed !== null && (
         <AnswerLine answer={failed} className="text-xs text-status-bad">{typeof failed.error === "string" ? failed.error : <CommandNotice error={failed.error} />}</AnswerLine>
       )}
@@ -238,8 +253,8 @@ function MarkAllReadButton({
     >
       {/* Only the button goes when nothing is unread: a poll must not take an open dialog with it. */}
       {marks.length > 0 && (
-        <MarkReadRow failed={failed} queued={queued} wide={wide}>
-          <DisabledTip why={command.why} disabled={busy || command.disabled} className={wide ? "w-full" : undefined}>
+        <MarkReadRow failed={failed} queued={queued} why={wide ? command.why : null} wide={wide}>
+          <DisabledTip why={wide ? null : command.why} disabled={busy || command.disabled}>
             <DialogTrigger asChild>
               <Button variant="outline" size="sm" className={wide ? "h-11 w-full" : undefined} disabled={busy || command.disabled}>
                 {busy ? <LoaderCircle className="animate-spin" /> : <CheckCheck />}
@@ -255,11 +270,12 @@ function MarkAllReadButton({
             <DialogTitle>{asked.title}</DialogTitle>
             <DialogDescription>{asked.description}</DialogDescription>
           </DialogHeader>
+          {wide && command.why !== null && <p className="text-xs text-muted-foreground">{command.why}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <DisabledTip why={command.why} disabled={command.disabled} className="max-sm:w-full">
+            <DisabledTip why={wide ? null : command.why} disabled={command.disabled} className="max-sm:w-full">
               <Button
                 className="max-sm:w-full"
                 disabled={command.disabled}
@@ -423,15 +439,43 @@ function alertFoot(alert: NotificationView, repoUrl: string | null, onLoop?: () 
   return actions.length === 0 ? null : actions.map((draw, index) => draw(index === 0 ? "default" : "outline"));
 }
 
-/** The sheet a phone's row opens: the whole alert, and what it is about a tap away. */
+/** The list a sheet was opened from: its keys as they were then, since a mark moves alerts out of it. */
+type OpenedRun = readonly string[] | null;
+
+/** `sheet` whose rows also say which list, `alerts`, they were tapped in. */
+const openedFrom = (sheet: DetailSheetControl, alerts: readonly NotificationView[], onRun: (run: OpenedRun) => void): DetailSheetControl => ({
+  ...sheet,
+  row: (record) => {
+    const row = sheet.row(record);
+    return {
+      ...row,
+      onOpen: () => {
+        onRun(alerts.map(alertKey));
+        row.onOpen();
+      },
+    };
+  },
+});
+
+/** The sheet a phone's row opens: the whole alert, what it is about a tap away, and the way through the rest of its list. */
 function AlertSheet({
   sheet,
+  alerts,
+  run: opened,
+  filter,
+  onMarked,
   find,
   error,
   repoUrlOf,
   onLoop,
 }: {
   sheet: DetailSheetControl;
+  /** Every alert the page holds, newest first. */
+  alerts: readonly NotificationView[];
+  run: OpenedRun;
+  filter: AlertFilter;
+  /** After a mark, taken or not: reads the feed again. */
+  onMarked: () => void;
   /** Why the feed could not be read: a reload can open the sheet before any read, and it covers the page's own line. */
   error: string | null;
   find: (record: string) => NotificationView | null | undefined;
@@ -440,6 +484,64 @@ function AlertSheet({
   onLoop?: (alert: NotificationView) => void;
 }) {
   const tf = useTimeFormat();
+  // Here and not in the foot, which is drawn anew for each alert: a failure is still there when its alert is opened again.
+  const { busy, queued, failed, command, send } = useMarkRead(onMarked);
+  /** The alert last marked, which the failure and the wait belong to. */
+  const [about, setAbout] = useState<string | null>(null);
+  /** What was marked here: the feed can still call it unread when the sheet moves on. */
+  const taken = useRef<ReadMarks>([]);
+  // The page as it is once a mark is answered, not as it was at the tap.
+  const live = useRef({ sheet, alerts });
+  useEffect(() => {
+    live.current = { sheet, alerts };
+  });
+  const mark = async (alert: NotificationView, run: readonly string[]) => {
+    const key = alertKey(alert);
+    const made = { loop: alert.loop, through: alert.at };
+    setAbout(key);
+    if (!(await send([made]))) return;
+    taken.current.push(made);
+    const now = live.current;
+    // Closed meanwhile, or on another alert: the reader has moved on by themselves.
+    if (!now.sheet.isOpen || now.sheet.record !== key) return;
+    const next = nextUnread(key, run, now.alerts, taken.current);
+    if (next === null) now.sheet.close();
+    else now.sheet.open(alertKey(next));
+  };
+  const markFoot = (alert: NotificationView): ReactNode => {
+    const key = alertKey(alert);
+    const run = alertRun(key, opened, alerts, filter);
+    const next = nextAlert(key, run, alerts);
+    const cover = markCover(alert, alerts);
+    const mine = about === key;
+    const why = busy && !mine ? "The mark before this one is still on its way." : command.why;
+    const warning = alert.read ? null : markWarning(cover);
+    return (
+      <MarkReadRow failed={mine && !alert.read ? failed : null} queued={mine && queued} why={alert.read ? null : why} wide>
+        {next === null && <p className="text-xs text-muted-foreground">This is the last alert here.</p>}
+        {warning !== null && <p className="text-xs text-status-warn">{warning}</p>}
+        <div className="flex gap-2">
+          {!alert.read && (
+            <Button
+              type="button"
+              variant="outline"
+              // A long loop's name goes on a second line: the button has to say all it covers.
+              className="h-auto min-w-0 flex-1 py-2 whitespace-normal [overflow-wrap:anywhere]"
+              disabled={busy || command.disabled}
+              onClick={() => void mark(alert, run)}
+            >
+              {busy && mine && <LoaderCircle className="animate-spin" />}
+              {markLabel(cover.older, onLoop === undefined ? null : alert.loop)}
+            </Button>
+          )}
+          {/* Not while this alert's mark is on its way: a failure would then be told to nobody. */}
+          <Button type="button" variant="outline" className={cn("h-auto", alert.read && "flex-1")} disabled={next === null || (busy && mine)} onClick={() => next !== null && sheet.open(alertKey(next))}>
+            Next
+          </Button>
+        </div>
+      </MarkReadRow>
+    );
+  };
   const detail = (alert: NotificationView): SheetRecord => {
     const age = shortAge(alert.at, Date.now());
     return {
@@ -460,7 +562,12 @@ function AlertSheet({
           <DetailFields fields={[{ label: "Sent to", value: <SentTo alert={alert} /> }]} />
         </div>
       ),
-      foot: alertFoot(alert, repoUrlOf(alert), onLoop && (() => onLoop(alert))),
+      foot: (
+        <>
+          {alertFoot(alert, repoUrlOf(alert), onLoop && (() => onLoop(alert)))}
+          {markFoot(alert)}
+        </>
+      ),
     };
   };
   return (
@@ -554,6 +661,9 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
   // Read once for the list, not in every row.
   const phone = useIsMobile();
   const sheet = useDetailSheet("loop-alerts");
+  const [run, setRun] = useState<OpenedRun>(null);
+  // The whole list the filter leaves, not only its page: Next goes past the pager.
+  const rows = openedFrom(sheet, filterAlerts(data?.notifications ?? [], filter), setRun);
   const through = data === null ? null : newestAt(data.notifications.filter((alert) => !alert.read));
 
   return (
@@ -592,12 +702,21 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
             onAt={setAt}
             showLoop={false}
             phone={phone}
-            row={(alert) => (phone ? <AlertRecord key={alert.id} alert={alert} sheet={sheet} /> : <AlertRow key={alert.id} alert={alert} repoUrl={repoUrl} />)}
+            row={(alert) => (phone ? <AlertRecord key={alert.id} alert={alert} sheet={rows} /> : <AlertRow key={alert.id} alert={alert} repoUrl={repoUrl} />)}
           />
         )}
       </CardContent>
       {/* Outside the list, which a filter can empty under an open sheet. */}
-      <AlertSheet sheet={sheet} error={error} find={(record) => (data === null ? undefined : findAlert(record, [data], []))} repoUrlOf={() => repoUrl} />
+      <AlertSheet
+        sheet={sheet}
+        alerts={data?.notifications ?? []}
+        run={run}
+        filter={filter}
+        onMarked={reload}
+        error={error}
+        find={(record) => (data === null ? undefined : findAlert(record, [data], []))}
+        repoUrlOf={() => repoUrl}
+      />
     </Card>
   );
 }
@@ -617,12 +736,16 @@ function AlertRecords({
   shown,
   onShown,
   sheet,
+  onRun,
 }: {
   alerts: readonly NotificationView[];
   shown: number;
   onShown: (shown: number) => void;
   sheet: DetailSheetControl;
+  /** Told the whole list, also what "Show all" still hides, when one of its rows is opened. */
+  onRun: (run: OpenedRun) => void;
 }) {
+  const rows = openedFrom(sheet, alerts, onRun);
   const list = useRef<HTMLUListElement>(null);
   const more = moreOf(alerts.length, shown);
   const showMore = (next: number) => {
@@ -634,7 +757,7 @@ function AlertRecords({
     <>
       <ul ref={list} className="divide-y">
         {alerts.slice(0, shown).map((alert) => (
-          <AlertRecord key={alertKey(alert)} alert={alert} sheet={sheet} showLoop />
+          <AlertRecord key={alertKey(alert)} alert={alert} sheet={rows} showLoop />
         ))}
       </ul>
       {more !== null && (
@@ -680,6 +803,7 @@ function facetGroup(
 function PhoneAlerts({
   project,
   data,
+  alerts,
   error,
   reload,
   note,
@@ -688,9 +812,12 @@ function PhoneAlerts({
   shown,
   onShown,
   sheet,
+  onRun,
 }: {
   project: string;
   data: NotificationsView | null;
+  /** Every loop's whole feed, newest first, not the server's page: a filter then needs no read. */
+  alerts: readonly NotificationView[];
   error: string | null;
   reload: () => void;
   /** The line over data that is old. */
@@ -700,10 +827,9 @@ function PhoneAlerts({
   shown: ShownRows;
   onShown: (list: keyof ShownRows, rows: number) => void;
   sheet: DetailSheetControl;
+  onRun: (run: OpenedRun) => void;
 }) {
   const controls = useRef<HTMLDivElement>(null);
-  // The loops' whole feeds, not the server's page: a filter then needs no read.
-  const alerts = useMemo(() => everyAlert(data?.loops ?? []), [data]);
   const loading = data === null && error === null;
   const filtered = alerts.length > 0 && filterOn(filter);
   const matching = filterAlerts(alerts, filter);
@@ -789,7 +915,7 @@ function PhoneAlerts({
           <Quiet>No alert matches.</Quiet>
         ) : (
           <div data-page-bleed>
-            <AlertRecords alerts={matching} shown={shown.flat} onShown={(rows) => onShown("flat", rows)} sheet={sheet} />
+            <AlertRecords alerts={matching} shown={shown.flat} onShown={(rows) => onShown("flat", rows)} sheet={sheet} onRun={onRun} />
           </div>
         )
       ) : (
@@ -808,7 +934,7 @@ function PhoneAlerts({
                 // A new urgent alert opens the section again, also after the operator closed it over the ones they had seen.
                 needs={id === "high" ? held.map(alertKey) : undefined}
               >
-                <AlertRecords alerts={held} shown={shown[id]} onShown={(rows) => onShown(id, rows)} sheet={sheet} />
+                <AlertRecords alerts={held} shown={shown[id]} onShown={(rows) => onShown(id, rows)} sheet={sheet} onRun={onRun} />
               </Fold>
             ))}
           </div>
@@ -838,7 +964,7 @@ function UnreadableFeeds({ data }: { data: NotificationsView | null }) {
  * the entry with the sheet still open, but the overview is mounted anew, and
  * the reader would close the sheet on an unfiltered first page.
  */
-let leftFrom: { record: string; filter: AlertFilter; at: number; shown: ShownRows } | null = null;
+let leftFrom: { record: string; filter: AlertFilter; at: number; shown: ShownRows; run: OpenedRun } | null = null;
 
 /** Every loop's newest alerts, on the overview. */
 export function NotificationsOverview({
@@ -857,6 +983,7 @@ export function NotificationsOverview({
   const [filter, setFilter] = useState<AlertFilter>(start?.filter ?? NO_ALERT_FILTER);
   const [at, setAt] = useState(start?.at ?? 0);
   const [shown, setShown] = useState<ShownRows>(start?.shown ?? FIRST_ROWS);
+  const [run, setRun] = useState<OpenedRun>(start?.run ?? null);
   const openLoop = (loop: string) => navigate(`/loops/${encodeURIComponent(loop)}`);
   // A phone filters the whole feeds itself, so it stays on the one page the live stream refreshes.
   const { read, data: fresh, error, reload } = recordOf(useNotifications(phone ? FIRST_ALERT_PAGE : alertPageQuery(filter, at)));
@@ -867,6 +994,8 @@ export function NotificationsOverview({
   if (fresh !== null) last.current = read;
   const data = last.current === null ? null : dataOf(last.current);
   const note = <ReadNote read={read} last={last.current} />;
+  // The loops' whole feeds, not the server's page: a mark reaches past it.
+  const alerts = useMemo(() => everyAlert(data?.loops ?? []), [data]);
 
   return (
     <>
@@ -874,6 +1003,7 @@ export function NotificationsOverview({
         <PhoneAlerts
           project={project}
           data={data}
+          alerts={alerts}
           error={error}
           reload={reload}
           note={note}
@@ -887,6 +1017,7 @@ export function NotificationsOverview({
           shown={shown}
           onShown={(list, rows) => setShown((now) => ({ ...now, [list]: rows }))}
           sheet={sheet}
+          onRun={setRun}
         />
       ) : (
         <Card className="gap-4 py-5 shadow-none">
@@ -937,11 +1068,15 @@ export function NotificationsOverview({
       {/* Outside both views and their lists, which a filter can empty or a turned phone swap under an open sheet. */}
       <AlertSheet
         sheet={sheet}
+        alerts={alerts}
+        run={run}
+        filter={filter}
+        onMarked={reload}
         error={error}
         find={(record) => (data === null ? undefined : findAlert(record, data.loops, data.recent))}
         repoUrlOf={(alert) => repoUrls[alert.loop] ?? null}
         onLoop={(alert) => {
-          leftFrom = { record: alertKey(alert), filter, at, shown };
+          leftFrom = { record: alertKey(alert), filter, at, shown, run };
           openLoop(alert.loop);
         }}
       />
