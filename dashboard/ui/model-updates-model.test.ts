@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ModelUpdateAgentView, ModelUpdatesView } from "../../lineup/contracts";
-import { answerBody, answerMessage, blockLabel, menuAnswers, quietReason, stageChange, updatePanel } from "./model-updates-model";
+import { answerBody, answerMessage, blockLabel, menuAnswers, quietReason, stageChange, updatePanel, updatesLine } from "./model-updates-model";
 
 const NOW = Date.parse("2026-11-18T12:00:00Z");
 const opus = { stage: "orchestrator", model: "claude-opus-5", latest: "claude-opus-5-5" };
@@ -91,5 +91,24 @@ describe("a row's menu and its stages", () => {
 
   it("says a stage's change without the shared claude- prefix", () => {
     expect(stageChange({ stage: "implement", model: "claude-opus-5-1", latest: "claude-opus-5-5" })).toBe("implement: opus-5-1 → opus-5-5");
+  });
+});
+
+describe("the folded panel's line", () => {
+  it.each<[number, number, number, string | null]>([
+    [0, 0, 0, null],
+    [3, 0, 0, "3 agents run an older model"],
+    [1, 0, 0, "1 agent runs an older model"],
+    [2, 1, 0, "3 agents run an older model, 1 not asking"],
+    [1, 2, 0, "3 agents run an older model, 2 not asking"],
+    [0, 2, 0, "2 agents run an older model, not asking"],
+    [0, 1, 0, "1 agent runs an older model, not asking"],
+    [0, 0, 1, "1 waits for its next start"],
+    [0, 0, 2, "2 wait for their next start"],
+    // One that is behind outranks the ones that only wait.
+    [1, 0, 2, "1 agent runs an older model"],
+    [0, 1, 2, "1 agent runs an older model, not asking"],
+  ])("asking %i, quiet %i, moved %i", (asking, quiet, moved, line) => {
+    expect(updatesLine(asking, quiet, moved)).toBe(line);
   });
 });
