@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ProjectSettingsView, RosterPrView } from "../contracts";
 import {
+  fieldSettingsSection,
   gatesEditFromForm,
   gatesEditProblems,
   gatesFormFromView,
@@ -338,5 +339,18 @@ describe("the worktree setup form", () => {
     expect(setupFormProblems({ steps: [{ name: "a", command: "x", timeoutSeconds: "abc", installsDependencies: false }] })).toEqual([
       "'worktreeSetup[0].timeoutSeconds' must be a whole number of seconds from 1 to 150; got \"abc\"",
     ]);
+  });
+});
+
+describe("fieldSettingsSection", () => {
+  it("names the section each field is on, and none for a problem on no field", () => {
+    expect(fieldSettingsSection({ kind: "displayName" })).toBe("general");
+    expect(fieldSettingsSection({ kind: "baseBranch" })).toBe("general");
+    expect(fieldSettingsSection({ kind: "gate", index: 0, part: "name" })).toBe("gates");
+    expect(fieldSettingsSection({ kind: "requiredChecks" })).toBe("gates");
+    expect(fieldSettingsSection({ kind: "refuseFiles", index: 1 })).toBe("gates");
+    expect(fieldSettingsSection({ kind: "step", index: 0, part: "timeoutSeconds" })).toBe("worktrees");
+    expect(fieldSettingsSection({ kind: "setupTotal" })).toBe("worktrees");
+    expect(fieldSettingsSection({ kind: "other" })).toBeNull();
   });
 });
