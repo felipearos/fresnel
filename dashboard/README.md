@@ -568,8 +568,9 @@ once. The closed switcher shows the total across other projects. Each project
 has its own adapter, so its frontier cache and its `gh` reads are its own:
 switching back to a project is instant while its cache is warm.
 
-The **Usage** page opens with one header row: the spend scope (this project,
-all projects, or this machine) and Refresh. Under it, the **Limits** card lists
+On a wide screen the **Usage** page opens with one header row: the spend scope
+(this project, all projects, or this machine) and Refresh; a phone has each
+beside the section it belongs to. Under that row, the **Limits** card lists
 every provider's plan limits, a row each as the Connectors page lists a Slot:
 UsageBar's reading where it has one, else the newest rate-limit reading across
 every registered project's logs (each other project's read at most every
@@ -595,6 +596,17 @@ window, its exact reset time, the pace, the account, the plan and the note.
 Projects whose logs could not be read are an amber line under the fold, which
 opens the reasons. Refresh is an icon beside the section's title. What shows,
 and in what order, is decided in `ui/usage-limits-phone-model.ts`.
+
+The Spend card is a section too on a phone (#1035, `ui/spend-phone.tsx`). The
+scope is a menu beside the section's title, and there is no menu when only one
+scope can be read. Under it come the range, its total with the daily average,
+and the most recent figures. The machine's costs are estimates, and what their
+star means is said under the total. The chart is lower, and a tap on it opens
+the Days tab below. A provider that reports no cost says so beside its name.
+The closed fold **Tokens and providers** holds the rest: what each provider
+cost, the token split, and where the figures come from. What the section says
+is decided in `ui/spend-phone-model.ts`, from the same figures as the desktop's
+strip.
 
 A project's **status** is derived on every read, never stored: `ready` once
 `.ralph/config.json` is on `origin/<baseBranch>`, `setup-pending` while a PR
@@ -4447,7 +4459,8 @@ each opened, and its strip (#1008); its first screen in each state, with the
 sheets of its notices (#1009); the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
 1280 px page without them); the Limits of Usage, their fold, sheets and failed
-or slow read (#1034); the tickets that wait for you there, their sheet and
+or slow read (#1034); its Spend in every scope and range, with the way from the
+chart to the days, the fold, and each state of the read (#1035); the tickets that wait for you there, their sheet and
 the way back from a ticket opened in it (#1002); its By spec folds, all of them
 open, and the way from a blocker to its row (#1004); its By state folds, all of
 them open, and the way to them from a counter (#1005); the Notifications
