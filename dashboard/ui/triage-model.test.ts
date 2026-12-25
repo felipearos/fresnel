@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 
 import { overviewOf } from "../overview";
-import { bucketTone, triagePanel, triageWaiting } from "./triage-model";
+import { bucketTone, triageLine, triagePanel, triageWaiting } from "./triage-model";
 import type { Dashboard, DashboardLoop, DashboardOverview, FrontierView, LoopRole, TriageActivityView } from "../contracts";
 
 const frontier = (over: Partial<FrontierView> = {}): FrontierView => ({
@@ -178,5 +178,25 @@ describe("how a bucket's count reads", () => {
     // intake would make the good case look like an alert.
     const panel = triagePanel(dashboard([loop("tria", "triager", activity())]));
     expect(panel?.buckets?.map(bucketTone)).toEqual(["neutral", "neutral", "neutral", "neutral", "neutral"]);
+  });
+});
+
+describe("the closed triage panel's line", () => {
+  const line = (view: FrontierView | null) => triageLine(triagePanel(dashboard([loop("tria", "triager", activity())], view))!);
+
+  it("counts what waits and names the bucket taken next", () => {
+    expect(line(frontier({ triage: { staffing: 4, routing: 0, intake: 15, oversize: 0, rescue: 0 } }))).toEqual({
+      summary: "19 waiting, staffing next",
+      failed: false,
+    });
+    expect(line(frontier({ triage: { staffing: 0, routing: 3, intake: 7, oversize: 0, rescue: 0 } })).summary).toBe("10 waiting, routing next");
+  });
+
+  it("says a cleared intake has nothing waiting", () => {
+    expect(line(frontier())).toEqual({ summary: "Nothing waiting", failed: false });
+  });
+
+  it("fails, rather than reading as clear, when the frontier could not be read", () => {
+    expect(line(null)).toEqual({ summary: "The intake could not be read", tone: "warn", failed: true });
   });
 });

@@ -8,6 +8,7 @@
  * decision this panel makes is made in this file.
  */
 import { TRIAGE_BUCKETS, triagers, type DashboardOverview, type TriageBucket, type TriageUnitView } from "../contracts";
+import type { FoldLine } from "./fold-model";
 
 /** One intake bucket on the panel. */
 export interface TriageBucketRow {
@@ -86,3 +87,12 @@ export const triageWaiting = (panel: TriagePanelView): number | null =>
  * cleared backlog look like an alert.
  */
 export const bucketTone = (row: TriageBucketRow): "neutral" | "info" => (row.next ? "info" : "neutral");
+
+/** The closed panel's line. It names the next bucket, since only that one is work anybody is about to do. */
+export function triageLine(panel: TriagePanelView): FoldLine {
+  const waiting = triageWaiting(panel);
+  if (waiting === null) return { summary: "The intake could not be read", tone: "warn", failed: true };
+  const next = panel.buckets?.find((row) => row.next);
+  if (next === undefined) return { summary: "Nothing waiting", failed: false };
+  return { summary: `${waiting} waiting, ${next.bucket} next`, failed: false };
+}
