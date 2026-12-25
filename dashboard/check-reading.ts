@@ -48,6 +48,11 @@ const QUEUE_RULE = /^Rule: .+ \(queue\)$/;
 /** Mergify's check for the queue itself: running while the pull request is in it. */
 const MERGE_QUEUE = "Mergify Merge Queue";
 
+/** Whether a check is a merge queue's own. By words, not `MERGE_QUEUE`: another queue names its check its own way. */
+export function isQueueCheck(name: string): boolean {
+  return /merge queue/i.test(name);
+}
+
 export interface StandingCheck {
   name: string;
   reading: CheckReading;

@@ -748,7 +748,7 @@ function partsOf(context: DemoPageContext, number: number) {
 type Parts = ReturnType<typeof partsOf>;
 
 /** What only the full read says of a pull request; the rest is the backlog's. */
-type WrittenPull = Pick<PullDetailView, "body" | "createdAt" | "mergeState" | "assignees" | "reviewers" | "checks" | "commits" | "comments" | "threads" | "timeline">;
+type WrittenPull = Pick<PullDetailView, "body" | "createdAt" | "mergeState" | "assignees" | "reviewers" | "checks" | "commits" | "comments" | "threads" | "timeline"> & Partial<Pick<PullDetailView, "mergeable">>;
 
 /** #7102: red, asked to change, and in a medic's hands. */
 function columnWidths({ at, checks, comment, commit, committed, event, labeled, reply, reviewer, said }: Parts): WrittenPull {
@@ -926,6 +926,8 @@ function dropV1({ at, checks, comment, commit, committed, event, reviewer, said 
 
 Two partners still call the endpoint. A person has to say whether they get more time.`,
     createdAt: at(70),
+    // GitHub says "draft" over "dirty", so the conflict shows in `mergeable` alone.
+    mergeable: "conflicting",
     mergeState: "draft",
     assignees: [BOT],
     reviewers: [reviewer(NOOR, null, null)],
