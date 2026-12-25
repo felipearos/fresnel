@@ -51,6 +51,9 @@ import {
   projectSummaries,
   queueGroups,
   type Sample,
+  type Segment,
+  segmentPlace,
+  segmentWord,
   shipBuckets,
   STAGE_COLUMNS,
   type StageColumn,
@@ -65,6 +68,7 @@ import {
   ticketWrong,
   type TicketAsk,
   ticketAsks,
+  timelineAxis,
   type Track,
   tracks,
 } from "./factory-views-model";
@@ -2159,17 +2163,20 @@ const STATE_SEGMENT: Partial<Record<AgentState, string>> = {
   paused: "bg-status-warn/80",
 };
 
+/** A segment's colour class; the phone's timeline draws with the same ones. */
+export const segmentLook = ({ state, phase }: Pick<Segment, "state" | "phase">): string | undefined =>
+  state === "working" ? (phase ? PHASE_LOOK[phase] : "bg-factory") : STATE_SEGMENT[state];
+
+export const NOTHING_WATCHED = "No agent has been mid-iteration since the page started watching.";
+
 function TrackBar({ track, fromMs, toMs }: { track: Track; fromMs: number; toMs: number }) {
   const tf = useTimeFormat();
-  const span = Math.max(toMs - fromMs, 1);
   return (
     <div className="relative h-6 overflow-hidden rounded-md bg-muted/60">
       {track.segments.map((segment) => {
-        const left = ((Math.max(segment.from, fromMs) - fromMs) / span) * 100;
-        // A segment seen by one poll still gets a sliver, so a short phase is not invisible.
-        const width = Math.max(((segment.to - Math.max(segment.from, fromMs)) / span) * 100, 0.4);
-        const label = segment.state === "working" ? (segment.phase ?? "working") : AGENT_WORD[segment.state];
-        const look = segment.state === "working" ? (segment.phase ? PHASE_LOOK[segment.phase] : "bg-factory") : STATE_SEGMENT[segment.state];
+        const { left, width } = segmentPlace(segment, fromMs, toMs);
+        const label = segmentWord(segment);
+        const look = segmentLook(segment);
         return (
           <Tip
             key={segment.from}
@@ -2205,6 +2212,37 @@ function TrackBar({ track, fromMs, toMs }: { track: Track; fromMs: number; toMs:
   );
 }
 
+/** What the timeline's colours mean. */
+export function TimelineKey() {
+  const legend: [string, string][] = [
+    ...Object.entries(PHASE_LOOK),
+    ["waiting", STATE_SEGMENT.waiting!],
+    ["blocked", STATE_SEGMENT.blocked!],
+    ["paused", STATE_SEGMENT.paused!],
+  ];
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {legend.map(([label, look]) => (
+        <span key={label} className="inline-flex items-center gap-1.5">
+          <span className={cn("block size-2 rounded-full", look)} />
+          {label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Since when the page has watched, what a bar is, and how much the browser keeps. */
+export function TimelineNote({ firstMs, windowMs }: { firstMs: number; windowMs: number }) {
+  const tf = useTimeFormat();
+  return (
+    <p className="text-xs text-muted-foreground">
+      Watching since {tf.time(firstMs)}. A bar is an agent mid-iteration, coloured by its phase, as this page saw it on
+      each poll; this browser keeps the last {Math.round(windowMs / 3_600_000)} h.
+    </p>
+  );
+}
+
 export function Timeline({
   history,
   nowMs,
@@ -2221,22 +2259,13 @@ export function Timeline({
 }) {
   const tf = useTimeFormat();
   const all = tracks(history, nowMs, maxGapMs);
-  const firstMs = history[0]?.at ?? nowMs;
-  // The axis spans what the page has seen, up to the window: a fresh page is not a long empty bar.
-  const fromMs = Math.max(nowMs - windowMs, Math.min(firstMs, nowMs - 10 * 60_000));
-  const ticks = Array.from({ length: 5 }, (_, index) => fromMs + ((nowMs - fromMs) * index) / 4);
-  const legend: [string, string][] = [
-    ...Object.entries(PHASE_LOOK),
-    ["waiting", STATE_SEGMENT.waiting!],
-    ["blocked", STATE_SEGMENT.blocked!],
-    ["paused", STATE_SEGMENT.paused!],
-  ];
+  const { firstMs, fromMs, ticks } = timelineAxis(history, nowMs, windowMs);
   return (
     <div className="space-y-3">
       {all.length === 0 && loading ? (
         <TracksLoading />
       ) : all.length === 0 ? (
-        <Empty>No agent has been mid-iteration since the page started watching.</Empty>
+        <Empty>{NOTHING_WATCHED}</Empty>
       ) : (
         <div data-page-bleed className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-xl border p-4 max-md:grid-cols-1 max-md:gap-y-1">
           {all.map((track) => (
@@ -2257,18 +2286,8 @@ export function Timeline({
           </div>
         </div>
       )}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        {legend.map(([label, look]) => (
-          <span key={label} className="inline-flex items-center gap-1.5">
-            <span className={cn("block size-2 rounded-full", look)} />
-            {label}
-          </span>
-        ))}
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Watching since {tf.time(firstMs)}. A bar is an agent mid-iteration, coloured by its phase, as this page saw it on
-        each poll; this browser keeps the last {Math.round(windowMs / 3_600_000)} h.
-      </p>
+      <TimelineKey />
+      <TimelineNote firstMs={firstMs} windowMs={windowMs} />
     </div>
   );
 }

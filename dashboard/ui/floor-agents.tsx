@@ -97,8 +97,8 @@ function emptyLine({ outcome }: AgentGroup): string {
   return "No agent runs here.";
 }
 
-/** Whether all of a group shows, kept like its fold for the way back from an agent's page. */
-function useShowAll(id: string): [boolean, (all: boolean) => void] {
+/** Whether all of a group or of the timeline shows, kept like its fold for the way back from an agent's page. */
+export function useShowAll(id: string): [boolean, (all: boolean) => void] {
   const key = `ralph.factory.all.${id}`;
   const [all, setAll] = useState(() => {
     try {
