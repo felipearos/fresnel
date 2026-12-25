@@ -4722,13 +4722,17 @@ scores are a grid of the sheet's width, a line per judge and a column per axis. 
 foot and opens its form at the end of the text above it, where a keyboard leaves it room to scroll. A
 verdict half written, or on its way, is held by the page (`useVerdicts`), so it is still there after Back.
 
-Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): the missing
-labels first, then "Could not be read", "On the repository" ("Not checked" when
+Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): a
+headline that says how many labels are missing and how many loops that stops, the missing
+labels, then "Could not be read", "On the repository" ("Not checked" when
 the repository's labels could not be read) and "Other labels", all closed. The
-sheet has every loop that needs the label, by role, and one action: "Copy
+sheet has what a missing label stops, every loop that needs the label, by role, and one action: "Copy
 command" for a missing label, "Open on GitHub" for any other. It closes when a
-read no longer has its label. The lists and the words are in
-`ui/labels-model.ts`; from `md` up the page keeps its two cards.
+read no longer has its label. While a label is missing, the action bar opens a sheet with every
+create command and "Copy all" (#1059). A loop counts once in the headline, and a
+coder not for the two labels it only reads to pick work (`cannotStart`). A
+failed refresh is the page's own line, which opens the reason, not the frame's.
+The lists and the words are in `ui/labels-model.ts`; from `md` up the page keeps its two cards.
 
 Reconciliation (`ui/reconciliation-phone.tsx`) uses the rows and the sheet
 (#1067): how many leftovers there are, then Orphaned, Prunable and Unattributed,

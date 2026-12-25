@@ -8919,7 +8919,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
-  describe("Labels (#1058)", () => {
+  describe("Labels (#1058, #1059)", () => {
     const LABELS = ofProject("/labels");
     const foldOf = (page: Page, title: string): Locator => page.locator('[data-slot="fold"]').filter({ has: page.getByRole("button", { name: new RegExp(`^${title}`) }) });
     const rowsIn = (at: Page | Locator): Locator => at.locator('button[data-slot="record-row"]');
@@ -8947,8 +8947,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await rows.count()).toBe(4);
         const texts = (await rows.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
         expect(texts).toEqual(["bo-blocked Needed by bo", "bo-done Needed by bo", "inconclusive Needed by veri", "migration-applied Needed by ada, bo and 16 more"]);
+        // In sight, so over the button that is always there.
         const last = (await rows.last().boundingBox())!;
-        expect(last.y + last.height).toBeLessThanOrEqual(screen.height);
+        expect(last.y + last.height).toBeLessThanOrEqual((await page.locator("[data-action-bar]").boundingBox())!.y);
         const folds = page.locator('[data-slot="fold"]');
         expect(await folds.getByRole("button").evaluateAll((all) => all.map((one) => one.getAttribute("aria-expanded")))).toEqual(["false", "false", "false"]);
         expect(await words(folds.nth(0))).toMatch(/^Could not be read 1 .*cannot work out/);
@@ -8970,24 +8971,150 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
+    /** Keeps what is copied in `__copied`, until `__refuse` is set. */
+    async function clipboardOf(page: Page): Promise<void> {
+      await page.evaluate(() => {
+        const seen = window as Window & { __copied?: string[]; __refuse?: boolean };
+        seen.__copied = [];
+        const writeText = async (text: string) => {
+          if (seen.__refuse) throw new Error("NotAllowedError");
+          seen.__copied!.push(text);
+        };
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      });
+    }
+
+    const headOf = async (page: Page): Promise<string[]> => {
+      const title = page.locator("[data-page-body] h2").first();
+      return [(await title.innerText()).trim(), await words(title.locator("xpath=following-sibling::p"))];
+    };
+    const showCommands = (page: Page): Locator => page.locator("[data-action-bar]").getByRole("button", { name: "Show the 4 create commands" });
+
+    it.each(SCREENS)("answers in its first two lines, and keeps the fix over the bottom bar and off the last row, at $width px", async (screen) => {
+      await openLabels(screen, async (page) => {
+        expect(await headOf(page)).toEqual(["4 labels missing", "19 loops cannot start"]);
+        const refresh = await boxOf(page.getByRole("button", { name: "Refresh" }));
+        expect([refresh.width, refresh.height]).toEqual([44, 44]);
+        const [button, places] = [await boxOf(showCommands(page)), await boxOf(barOf(page))];
+        expect(button.height).toBeGreaterThanOrEqual(44);
+        expect(button.y + button.height).toBeLessThanOrEqual(places.y);
+        await foldOf(page, "Other labels").getByRole("button").first().tap();
+        await rowsIn(foldOf(page, "Other labels")).last().waitFor();
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await settled(page, screen.width);
+        const last = await boxOf(rowsIn(page).last());
+        expect(last.y + last.height).toBeLessThanOrEqual((await boxOf(page.locator("[data-action-bar]"))).y);
+      });
+    });
+
+    it("copies every create command at once, a line each in the order of the rows, and leaves them to select when it may not", async () => {
+      await openLabels(SCREENS[0], async (page) => {
+        await clipboardOf(page);
+        const names = await rowsIn(page).locator(".font-mono").allInnerTexts();
+        await showCommands(page).tap();
+        const sheet = page.locator("[data-detail-sheet]");
+        await sheet.getByText("Create 4 missing labels").waitFor();
+        await sheet.getByText("Run these where you are signed in to GitHub, then refresh.").waitFor();
+        await still(page);
+        const commands = await sheet.locator("code").allInnerTexts();
+        expect(commands.map((command) => command.replace(/^gh label create (\S+) --repo \S+$/, "$1"))).toEqual(names);
+        const copy = sheet.getByRole("button", { name: "Copy all" });
+        expect((await boxOf(copy)).height).toBeGreaterThanOrEqual(44);
+        await Promise.all([sheet.getByText("Copied", { exact: true }).waitFor(), copy.tap()]);
+        expect(await page.evaluate(() => (window as Window & { __copied?: string[] }).__copied)).toEqual([commands.join("\n")]);
+        await page.evaluate(() => {
+          (window as Window & { __refuse?: boolean }).__refuse = true;
+        });
+        await copy.tap();
+        await sheet.getByText("Copy failed. Select the text instead.").waitFor();
+        // What a person's own selection gives: the same lines.
+        const selected = await sheet.locator("code").first().evaluate((code) => {
+          getSelection()!.selectAllChildren(code.parentElement!);
+          return getSelection()!.toString();
+        });
+        expect(selected.split("\n").filter((line) => line !== "")).toEqual(commands);
+      });
+    });
+
+    it("takes the button and its open sheet away once no label is missing", async () => {
+      await openLabels(SCREENS[0], async (page) => {
+        await showCommands(page).tap();
+        const sheet = page.locator("[data-detail-sheet]");
+        await sheet.waitFor();
+        await readsAs(page, "fixed");
+        await sheet.waitFor({ state: "detached" });
+        expect(await page.locator("[data-action-bar]").count()).toBe(0);
+        // One loop's labels are still unread in this project.
+        expect(await headOf(page)).toEqual(["No missing label found", "The check is not complete"]);
+      });
+    });
+
+    it("keeps the labels when a later read fails, with one line that opens the reason", async () => {
+      await openLabels(SCREENS[0], async (page) => {
+        await readsAs(page, "failed");
+        const line = page.getByRole("button", { name: "Last refresh failed. These are the labels from before." });
+        await line.waitFor();
+        expect((await boxOf(line)).height).toBeGreaterThanOrEqual(44);
+        expect(await page.locator("[data-old-data]").count()).toBe(0);
+        expect(await rowsIn(page).count()).toBe(4);
+        const why = page.getByText("the host is away");
+        expect(await why.count()).toBe(0);
+        await line.tap();
+        await why.waitFor();
+        expect(await page.evaluate(auditPage)).toEqual([]);
+      });
+    });
+
+    it("draws placeholders and no button while it loads, then Try again when the first read fails", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${ofProject("/reconciliation")}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        await page.evaluate(() => {
+          const answered = window.fetch;
+          const seen = window as Window & { __fail?: () => void; __mend?: () => void };
+          const held = new Promise<Response>((give) => {
+            seen.__fail = () => give(Response.json({ message: "the host is away" }, { status: 500 }));
+          });
+          seen.__mend = () => void (window.fetch = answered);
+          window.fetch = ((...asked: Parameters<typeof window.fetch>) => {
+            const url = asked[0] instanceof Request ? asked[0].url : String(asked[0]);
+            return new URL(url, location.href).pathname.endsWith("/labels") ? held.then((response) => response.clone()) : answered(...asked);
+          }) as typeof window.fetch;
+        });
+        await page.locator("[data-phone-dock]").getByRole("button", { name: /^More/ }).tap();
+        await page.locator('[data-slot="sidebar"][data-mobile="true"]').getByRole("link", { name: "Labels", exact: true }).tap();
+        const refresh = page.getByRole("button", { name: "Refresh" });
+        await refresh.waitFor();
+        expect(await refresh.isDisabled()).toBe(true);
+        expect(await page.locator('[data-page-body] [data-slot="skeleton"]').count()).toBeGreaterThanOrEqual(7);
+        for (const none of ['[data-action-bar]', '[data-slot="fold"]']) expect(await page.locator(none).count(), none).toBe(0);
+        await page.evaluate(() => (window as Window & { __fail?: () => void }).__fail!());
+        const again = page.getByRole("button", { name: "Try again" });
+        await page.getByText(/^The labels could not be read \(.*the host is away/).waitFor();
+        expect((await boxOf(again)).height).toBeGreaterThanOrEqual(44);
+        expect(await page.locator("[data-action-bar]").count()).toBe(0);
+        await page.evaluate(() => (window as Window & { __mend?: () => void }).__mend!());
+        await again.tap();
+        await page.getByText("19 loops cannot start").waitFor();
+      } finally {
+        await context.close();
+      }
+    });
+
     it("opens a missing label with its loops by role, and copies exactly its command", async () => {
       await openLabels(SCREENS[0], async (page) => {
-        await page.evaluate(() => {
-          const seen = window as Window & { __copied?: string[]; __refuse?: boolean };
-          seen.__copied = [];
-          const writeText = async (text: string) => {
-            if (seen.__refuse) throw new Error("NotAllowedError");
-            seen.__copied!.push(text);
-          };
-          Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-        });
+        await clipboardOf(page);
         await rowsIn(page).filter({ hasText: "migration-applied" }).tap();
         const sheet = page.locator("[data-detail-sheet]");
         await sheet.waitFor();
         await still(page);
-        expect(await sheet.locator("dt").allInnerTexts()).toEqual(["State", "Needed by", "Create command"]);
+        expect(await sheet.locator("dt").allInnerTexts()).toEqual(["State", "What it stops", "Needed by", "Create command"]);
         expect(await words(sheet.locator("dd").nth(0))).toBe("Missing from the repository");
-        const roles = await sheet.locator("dd").nth(1).locator("li").allInnerTexts();
+        expect(await words(sheet.locator("dd").nth(1))).toBe("ada, bo and 16 more cannot start");
+        const roles = await sheet.locator("dd").nth(2).locator("li").allInnerTexts();
         const named = roles.flatMap((role) => role.replace(/^[^:]+:/, "").split(",").map((loop) => loop.trim()));
         expect(new Set(named).size).toBe(18);
         expect(roles[0]).toMatch(/^coder: ada, bo, /);
@@ -9022,18 +9149,20 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
 
     /** From here on every read of the labels is `how` it says. */
-    async function readsAs(page: Page, how: "created" | "deleted" | "unread"): Promise<void> {
+    async function readsAs(page: Page, how: "created" | "deleted" | "unread" | "fixed" | "failed"): Promise<void> {
       await page.evaluate((change) => {
         const answered = window.fetch;
         window.fetch = (async (...asked: Parameters<typeof window.fetch>) => {
           const response = await answered(...asked);
           const url = asked[0] instanceof Request ? asked[0].url : String(asked[0]);
           if (!new URL(url, location.href).pathname.endsWith("/labels")) return response;
+          if (change === "failed") return Response.json({ message: "the host is away" }, { status: 500 });
           const body = await response.json();
           type Label = { name: string; usedBy: unknown[]; onRepo: boolean | null };
           const labels = body.labels as Label[];
           if (change === "deleted") body.labels = labels.filter(({ name }) => name !== "migration-applied");
           if (change === "created") body.labels = labels.map((label) => (label.name === "migration-applied" ? { ...label, onRepo: true } : label));
+          if (change === "fixed") body.labels = labels.map((label) => ({ ...label, onRepo: true }));
           if (change === "unread") body.labels = labels.filter(({ usedBy }) => usedBy.length > 0).map((label) => ({ ...label, onRepo: null, color: null, description: null }));
           return Response.json(body);
         }) as typeof window.fetch;
@@ -9062,6 +9191,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const unchecked = foldOf(page, "Not checked");
         await unchecked.waitFor();
         expect(await words(unchecked)).toBe("Not checked 87 Needed by the loops");
+        expect(await headOf(page)).toEqual(["Labels not checked", "The repository's labels could not be read"]);
         expect(await foldOf(page, "On the repository").count()).toBe(0);
         expect(await rowsIn(page).count()).toBe(0);
         await unchecked.getByRole("button").first().tap();
@@ -9077,6 +9207,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await page.locator('[data-slot="card"] li').count()).toBe(96);
         expect(await page.getByText("Other labels on the repository, needed by no loop").isVisible()).toBe(true);
         for (const piece of ["fold", "record-row"]) expect(await page.locator(`[data-slot="${piece}"]`).count()).toBe(0);
+        expect(await page.locator("[data-action-bar]").count()).toBe(0);
+        expect(await page.getByText("loops cannot start").count()).toBe(0);
       });
     });
   });
@@ -10086,6 +10218,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // The label that every coder needs, so its list of loops is the longest; and the one with the longest name (#1058).
       { sheet: "missing label", path: ofProject("/labels"), open: [press(/migration-applied/)], save: /^Copy command$/, asksNothing: true },
       { sheet: "label on the repository", path: ofProject("/labels"), open: [press(/^Other labels/), press(/customer-reported-and/)], save: null },
+      { sheet: "create commands", path: ofProject("/labels"), open: [press("Show the 4 create commands")], save: /^Copy all$/, asksNothing: true },
       // A leftover in each state (#1067).
       { sheet: "orphaned checkout", path: ofProject("/reconciliation"), open: [press(/^nox-loop/)], save: /^Copy path$/, asksNothing: true },
       { sheet: "prunable checkout", path: ofProject("/reconciliation"), open: [press(/^tmp-bisect/)], save: /^Copy path$/, asksNothing: true },

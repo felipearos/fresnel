@@ -19,11 +19,10 @@ import { usePhone } from "@/hooks/use-mobile";
 import { isRemote } from "./api";
 import { Quiet } from "./label";
 import { SkeletonRows } from "./loading";
-import { PageProse, useOldData } from "./page-frame";
-import { oldDataOf } from "./page-frame-model";
+import { PageProse } from "./page-frame";
 import { LOCAL_ONLY } from "./remote-model";
 import { createCommand, labelHref, labelsPage } from "./labels-model";
-import { LabelSheet, LabelsOnPhone, Presence, Swatch } from "./labels-phone";
+import { CommandsSheet, LabelSheet, LabelsOnPhone, LabelsUnread, Presence, Swatch } from "./labels-phone";
 import { useDetailSheet } from "./use-detail-sheet";
 import { useLabels } from "./use-reads";
 import { Tip } from "./tip";
@@ -78,15 +77,22 @@ export function LabelsPage() {
  */
 function LabelsList() {
   const { read, refresh, busy } = useLabels();
-  useOldData(oldDataOf(read));
   const phone = usePhone();
   const sheet = useDetailSheet("labels");
+  const commands = useDetailSheet("label-commands");
   const loading = read.state === "loading";
   const view = loading ? null : read.data;
   // Not loading and no data can only be a first read that failed.
   if (!loading && view === null) {
     const why = read.state === "error" ? read.message : "no answer";
-    return <Quiet>The labels could not be read ({why}). They are read on the machine running the loops.</Quiet>;
+    const sentence = <Quiet>The labels could not be read ({why}). They are read on the machine running the loops.</Quiet>;
+    return phone ? (
+      <LabelsUnread busy={busy} onRetry={refresh}>
+        {sentence}
+      </LabelsUnread>
+    ) : (
+      sentence
+    );
   }
   // A minute between polls is long to look at stale labels without knowing.
   const stale = read.state === "error" ? read.message : null;
@@ -181,13 +187,14 @@ function LabelsList() {
       {phone ? (
         <>
           {prose}
-          <LabelsOnPhone view={view} page={page} staleLine={staleLine} refreshOff={busy || loading} onRefresh={refresh} sheet={sheet} />
+          <LabelsOnPhone view={view} stale={stale} refreshOff={busy || loading} onRefresh={refresh} sheet={sheet} commands={commands} />
         </>
       ) : (
         wide()
       )}
       {/* Beside both, so a phone turned on its side keeps the label it has open. */}
       <LabelSheet view={view} sheet={sheet} />
+      <CommandsSheet view={view} sheet={commands} />
     </>
   );
 }
