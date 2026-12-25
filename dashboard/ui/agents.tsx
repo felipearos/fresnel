@@ -1457,9 +1457,10 @@ function StartedToast({ project, name, onDismiss }: { project: string; name: str
 /**
  * The agents page's Add agent button, and a card for each agent its roster
  * does not list yet. The button opens the Add agent dialog fresh; a card's
- * Open setup opens it at the step its agent has reached.
+ * Open setup opens it at the step its agent has reached. `wide` draws the
+ * button as a phone does, as wide as the page (#996): the page's main button,
+ * or a quiet one after the agents.
  */
-/** `wide` draws Add agent as a phone does, as wide as the page (#996): the page's main button, or a quiet one after the agents. */
 export function AgentsAdmin({ onChanged, wide }: { onChanged: () => void; wide?: "main" | "quiet" }) {
   const agents = useAgents();
   // A failed read keeps the last roster on screen, and says it is stale.

@@ -13,8 +13,8 @@ import { retryLine } from "./retry-model";
 export type AgentGroup = "needs" | "running" | "off";
 export type NeedKind = "decision" | "failed" | "orphaned" | "interrupted" | "blocked" | "stale" | "unknown" | "paused";
 
-export interface AgentRow<E = DashboardLoop> {
-  entry: E;
+export interface AgentRow {
+  entry: DashboardLoop;
   group: AgentGroup;
   /** Why it needs the operator; null outside "needs". */
   need: NeedKind | null;
@@ -111,7 +111,8 @@ export function agentRow(entry: DashboardLoop, control: ControlView | null, abou
   const row = { entry, need, line: lineOf(entry, control, need, about), long: need === "decision" };
   if (need !== null) return { ...row, group: "needs", state: capitalised(need), tone: NEED_TONE[need], since: sinceOf(entry, control, need) };
   const idle = entry.loopStatus === "idle";
-  if (entry.present && entry.supervisor === "alive") {
+  // A process that cannot be read (no /proc) is not a dead one: the status then goes by the heartbeat, and says it works.
+  if (entry.present && (entry.supervisor === "alive" || (entry.supervisor === "unknown" && entry.loopStatus === "running"))) {
     return { ...row, group: "running", state: runningState(entry), tone: idle ? "info" : "good", since: null };
   }
   return { ...row, group: "off", state: entry.present ? capitalised(entry.loopStatus) : NO_CHECKOUT, tone: idle ? "info" : "neutral", since: null };

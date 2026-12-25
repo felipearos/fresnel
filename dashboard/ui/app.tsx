@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link as RouterLink, Outlet, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import { useGaze } from "@blobatar/react/gaze";
 import {
@@ -906,9 +906,16 @@ function Overview({
       if (phone) {
         return (
           <>
-            {problem ??
-              (data ? <PhoneAgents project={project} data={data} counts={countsOf(data)} navigate={navigate} onSent={refresh} /> : <PhoneAgentsLoading />)}
-            <AgentsAdmin onChanged={refresh} wide={data?.loops.length === 0 ? "main" : "quiet"} />
+            {[
+              problem !== null ? (
+                <Fragment key="problem">{problem}</Fragment>
+              ) : data ? (
+                <PhoneAgents key="agents" project={project} data={data} counts={countsOf(data)} navigate={navigate} onSent={refresh} />
+              ) : (
+                <PhoneAgentsLoading key="loading" />
+              ),
+              <AgentsAdmin key="admin" onChanged={refresh} wide={data?.loops.length === 0 ? "main" : "quiet"} />,
+            ]}
             <ModelUpdatesPanel />
             {data && <TriagePanel data={data} repoUrls={repoUrls} />}
             {data && <FollowingPanel data={data} repoUrls={repoUrls} />}
@@ -919,7 +926,8 @@ function Overview({
       }
       return (
         <>
-          <AgentsAdmin onChanged={refresh} />
+          {/* In a list and by the phone's key, so turning the device keeps an open Add agent dialog and what was typed in it. */}
+          {[<AgentsAdmin key="admin" onChanged={refresh} />]}
           <ModelUpdatesPanel />
           {problem ?? (data ? <Summary data={data} /> : <SkeletonStats labels={SUMMARY_LABELS} />)}
           {/* No placeholder for these two while the roster loads: each is

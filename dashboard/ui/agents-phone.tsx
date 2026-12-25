@@ -4,7 +4,7 @@
  * says on a wide screen. `agent-rows-model.ts` decides who goes where.
  */
 import { CircleCheck } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import type { ControlView, DashboardLoop, DashboardOverview, PullCap } from "../contracts";
@@ -19,7 +19,7 @@ import { capHeld, capParts } from "./cap-model";
 import { ChatSheet, TalkButton, useTalk } from "./chat";
 import { talkOnCard } from "./chat-model";
 import { caseLine } from "./ci-health-model";
-import { Controls } from "./controls";
+import { Controls, controlsBusy, type ControlsMemory, useControlsMemories } from "./controls";
 import { supervisorLines } from "./crew-model";
 import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
 import { rowMark } from "./detail-sheet-model";
@@ -43,6 +43,8 @@ const RUNNING_FIRST = 6;
 
 /** How long the rows wait for the control views, which only refine their order: a read that hangs must not hide the crew. */
 const CONTROLS_WAIT_MS = 4_000;
+
+type Talk = ReturnType<typeof useTalk>;
 
 const SHEET = "agent";
 const RUNNING_ID = "agents-running";
@@ -84,12 +86,20 @@ export function PhoneAgents({
   const off = useFold();
   const [allNeeds, setAllNeeds] = useState(false);
   const [allRunning, setAllRunning] = useState(false);
+  const memoryOf = useControlsMemories();
+  // Apart from the rows': each half shows the answers to its own commands.
+  const heldMemoryOf = useControlsMemories();
+  // The chats live here and not in the sheet: closing an agent's sheet must not lose what was said in it.
+  const [talks, setTalks] = useState<ReadonlyMap<string, Talk>>(new Map());
+  const keepTalk = useCallback((loop: string, talk: Talk) => setTalks((all) => new Map(all).set(loop, talk)), []);
 
   const controlOf = (loop: string): ControlView | null => controls.get(loop) ?? null;
   const rows = agentRows(loops, { controlOf, cap, offOf });
   // Without these an agent that waits for an answer would sit among the paused ones, then jump to the top.
   const settled = useWaited(CONTROLS_WAIT_MS) || (reads.length === loops.length && reads.every((read) => read.state !== "loading"));
 
+  const placeOf = (loop: string): Element | null =>
+    document.querySelector(`[data-agents-phone] [data-record="${CSS.escape(rowMark(SHEET, loop))}"]`);
   /** Goes to an agent's row, wherever it is: past "Show all", or in the closed fold. */
   const goTo = (loop: string): void => {
     if (rows.off.some((row) => row.entry.loop === loop)) off.reveal();
@@ -97,13 +107,41 @@ export function PhoneAgents({
       if (!shownFor(rows.needs, loop, NEEDS_FIRST)) setAllNeeds(true);
       if (rows.running.some((row) => row.entry.loop === loop) && !shownFor(rows.running, loop, RUNNING_FIRST)) setAllRunning(true);
     });
-    const row = document.querySelector<HTMLElement>(`[data-agents-phone] [data-record="${CSS.escape(rowMark(SHEET, loop))}"]`);
-    if (row !== null) scrollToPlace(row);
+    const row = placeOf(loop);
+    if (row instanceof HTMLElement) scrollToPlace(row);
   };
-  const jump = (what: "failing" | "attention" | "unknown") => () => {
+  type Jump = "failing" | "attention" | "unknown" | "healthy";
+  const go = (what: Jump): void => {
+    // The healthy ones that do not run are idle, in the fold.
+    if (what === "healthy") return void (goToPlace(RUNNING_ID) || off.reveal());
     const loop = firstWith(rows, what);
     if (loop !== null) goTo(loop);
   };
+  // The strip is drawn before the rows: a tap then goes once they are there.
+  const [wanted, setWanted] = useState<Jump | null>(null);
+  const jump = (what: Jump) => () => (settled ? go(what) : setWanted(what));
+
+  // What to do once the rows of this draw are on the page, always as of the last one.
+  const settle = useRef(() => {});
+  settle.current = () => {
+    if (settled && wanted !== null) {
+      setWanted(null);
+      go(wanted);
+      return;
+    }
+    // A command can move its agent into the closed fold or past "Show all", and its dialog or answer goes with the row.
+    const hidden = busy.find((loop) => placeOf(loop) === null);
+    if (settled && hidden !== undefined) goTo(hidden);
+  };
+  const busy = loops.map((entry) => entry.loop).filter((loop) => controlsBusy(memoryOf(loop)));
+  const groupOf = new Map([...rows.needs, ...rows.running, ...rows.off].map((row) => [row.entry.loop, row.group]));
+  const moved = busy.map((loop) => `${loop} ${groupOf.get(loop)}`).join();
+  useEffect(() => {
+    // After the effects: `goTo` draws at once, which React refuses inside one.
+    const timer = window.setTimeout(() => settle.current());
+    return () => window.clearTimeout(timer);
+  }, [settled, moved]);
+
   const backlog = pagePath(project, "/backlog");
   const counters: Counter[] = [
     { id: "failing", count: counts.failing, label: "failing", tone: "bad", onJump: jump("failing") },
@@ -113,20 +151,21 @@ export function PhoneAgents({
     { id: "migrations", count: counts.migrations, label: "need a migration", tone: "info", href: backlog },
     { id: "untriaged", count: counts.untriaged, label: "untriaged", tone: "info", href: backlog },
     { id: "ready", count: counts.ready, label: "ready tickets", tone: "info", href: backlog },
-    // The healthy ones that do not run are idle, in the fold.
-    { id: "healthy", count: counts.healthy, label: "healthy", tone: "good", onJump: () => void (goToPlace(RUNNING_ID) || off.reveal()) },
+    { id: "healthy", count: counts.healthy, label: "healthy", tone: "good", onJump: jump("healthy") },
   ];
 
+  const sentFor = (loop: string) => () => {
+    refresh(loop);
+    onSent();
+  };
   const draw = (row: AgentRow): ReactNode => (
     <Controls
       entry={row.entry}
       status={controlOf(row.entry.loop)}
-      onSent={() => {
-        refresh(row.entry.loop);
-        onSent();
-      }}
+      onSent={sentFor(row.entry.loop)}
       contextMenu
       part="menu"
+      memory={memoryOf(row.entry.loop)}
       navigate={navigate}
     >
       <Row row={row} control={controlOf(row.entry.loop)} sheet={sheet} />
@@ -172,6 +211,9 @@ export function PhoneAgents({
           )}
         </>
       )}
+      {loops.map((entry) => (
+        <KeptTalk key={entry.loop} loop={entry.loop} onTalk={keepTalk} />
+      ))}
       <DetailSheet sheet={sheet} find={(loop) => loops.find((entry) => entry.loop === loop) ?? null}>
         {(entry): SheetRecord => ({
           title: entry.loop,
@@ -180,10 +222,9 @@ export function PhoneAgents({
               entry={entry}
               control={controlOf(entry.loop)}
               cap={cap}
-              onSent={() => {
-                refresh(entry.loop);
-                onSent();
-              }}
+              talk={talks.get(entry.loop) ?? null}
+              memory={heldMemoryOf(entry.loop)}
+              onSent={sentFor(entry.loop)}
             />
           ),
           foot: (
@@ -196,6 +237,16 @@ export function PhoneAgents({
     </div>
   );
 }
+
+/**
+ * One agent's chat, with nothing drawn. It hands the chat up after each draw of
+ * its own; `memo` keeps the page's draw that follows from starting another.
+ */
+const KeptTalk = memo(function KeptTalk({ loop, onTalk }: { loop: string; onTalk: (loop: string, talk: Talk) => void }) {
+  const talk = useTalk(loop, null);
+  useEffect(() => onTalk(loop, talk));
+  return null;
+});
 
 /** True once `ms` have passed since the first draw. */
 function useWaited(ms: number): boolean {
@@ -253,13 +304,30 @@ function Row({ row, control, sheet }: { row: AgentRow; control: ControlView | nu
 }
 
 /** Everything the wide screen's card says of an agent, with nothing cut: what it needs first, the plain facts last. */
-function AgentDetail({ entry, control, cap, onSent }: { entry: DashboardLoop; control: ControlView | null; cap: PullCap | undefined; onSent: () => void }) {
+function AgentDetail({
+  entry,
+  control,
+  cap,
+  talk,
+  memory,
+  onSent,
+}: {
+  entry: DashboardLoop;
+  control: ControlView | null;
+  cap: PullCap | undefined;
+  /** Null for the one draw before the page has it. */
+  talk: Talk | null;
+  memory: ControlsMemory;
+  onSent: () => void;
+}) {
   const held = capHeld(entry, cap);
   const panels = ROLE_PANELS[entry.role];
-  const talk = useTalk(entry.loop, null);
+  // The chat is drawn over this sheet, so it closes with it; what was said stays.
+  const setTalkOpen = talk?.setOpen;
+  useEffect(() => () => setTalkOpen?.(false), [setTalkOpen]);
   // As on the card: a chat that was started stays on offer once the loop runs again.
-  const offerTalk = talkOnCard(entry) || talk.chat.state.chat !== null;
-  const talkButton = (label: string): ReactNode => <TalkButton className="min-h-8" label={label} status={talk.status} onClick={() => talk.setOpen(true)} />;
+  const offerTalk = talk !== null && (talkOnCard(entry) || talk.chat.state.chat !== null);
+  const talkButton = (label: string): ReactNode => <TalkButton className="min-h-8" label={label} status={talk?.status ?? "none"} onClick={() => talk?.setOpen(true)} />;
   const current = entry.claims.filter((claim) => claim.status !== "expired");
   const expired = entry.claims.filter((claim) => claim.status === "expired");
 
@@ -277,7 +345,7 @@ function AgentDetail({ entry, control, cap, onSent }: { entry: DashboardLoop; co
         <p className="text-sm text-muted-foreground">No checkout is attributed to this loop, so nothing about it is known.</p>
       ) : (
         <>
-          <Controls entry={entry} status={control} onSent={onSent} contextMenu part="hold" />
+          <Controls entry={entry} status={control} onSent={onSent} contextMenu part="hold" memory={memory} />
           {entry.stopReason && <StopReason reason={entry.stopReason} action={offerTalk && talkButton("Investigate")} />}
           {entry.runnerFailure.current && <RunnerFailure failure={entry.runnerFailure} repoUrl={entry.repoUrl} />}
           {entry.retry && <RetryState retry={entry.retry} />}
@@ -349,7 +417,7 @@ function AgentDetail({ entry, control, cap, onSent }: { entry: DashboardLoop; co
           </div>
         </>
       )}
-      {(offerTalk || talk.open) && (
+      {talk !== null && (offerTalk || talk.open) && (
         <ChatSheet chat={talk.chat} loop={entry.loop} live={entry.supervisor === "alive"} open={talk.open} onOpenChange={talk.setOpen} />
       )}
     </div>

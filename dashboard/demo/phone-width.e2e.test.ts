@@ -2976,6 +2976,33 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
+    it("keeps an agent's chat when its sheet closes, and an open Add agent dialog when the phone turns", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${AGENTS}`);
+        await openAgent(page, "ivy");
+        await sheetOf(page).getByRole("button", { name: "Investigate" }).tap();
+        await page.locator("[data-chat-panel]").waitFor();
+        await page.goBack();
+        await page.locator("[data-chat-panel]").waitFor({ state: "detached" });
+        await sheetOf(page).waitFor({ state: "detached" });
+        await openAgent(page, "ivy");
+        await sheetOf(page).getByRole("button", { name: "Continue chat" }).waitFor();
+        await closeAgent(page);
+
+        await page.getByRole("button", { name: "Add agent" }).tap();
+        const name = page.getByRole("dialog").getByRole("textbox").first();
+        await name.fill("zoe");
+        await page.setViewportSize({ width: 844, height: 390 });
+        await page.locator("main [data-link-card]").first().waitFor({ state: "attached" });
+        expect(await name.inputValue()).toBe("zoe");
+      } finally {
+        await context.close();
+      }
+    });
+
     it("keeps the menu of a long press on the row, and the press opens no sheet", async () => {
       const context = await phone();
       try {
@@ -2997,7 +3024,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
 
     describe("without the whole crew", () => {
-      type Answer = "calm" | "none" | "fails" | "hangs" | "controls hang";
+      type Answer = "calm" | "none" | "fails" | "hangs" | "controls hang" | "ada fails after a command" | "gus died";
 
       /** The page with its dashboard read answered as `answer` says; the demo puts its own `fetch` in place as it starts, so this one wraps whatever is there. */
       async function withCrew(answer: Answer, check: (page: Page) => Promise<void>): Promise<void> {
@@ -3006,14 +3033,20 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await context.addInitScript((how) => {
             let inner = window.fetch;
             const never = new Promise<Response>(() => {});
+            let sent = false;
             const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
               const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
+              if (init?.method === "POST" && pathname.endsWith("/control")) sent = true;
               if (how === "controls hang" && /\/controls?$/.test(pathname)) return never;
               if (how === "controls hang" || !pathname.endsWith("/loops")) return inner(input, init);
               if (how === "hangs") return never;
               if (how === "fails") return Response.json({ message: "the host is away" }, { status: 500 });
               const answered = await inner(input, init);
               const data = (await answered.json()) as { loops: { loop: string }[] };
+              if (how === "ada fails after a command" || how === "gus died") {
+                const change = how === "gus died" ? { gus: { loopStatus: "stale", supervisor: "dead" } } : sent ? { ada: { loopStatus: "failed" } } : {};
+                return Response.json({ ...data, loops: data.loops.map((entry) => ({ ...entry, ...(change as Record<string, object>)[entry.loop] })) });
+              }
               return Response.json({ ...data, loops: how === "none" ? [] : data.loops.filter(({ loop }) => ["ada", "quin"].includes(loop)) });
             };
             Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
@@ -3068,6 +3101,33 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await withCrew("controls hang", async (page) => {
           await rowOf(page, "gus").waitFor();
           expect(await rowOf(page, "gus").innerText()).toContain("Paused");
+        });
+      });
+
+      it("goes where a counter tapped before the rows came points", async () => {
+        await withCrew("controls hang", async (page) => {
+          await strip(page).getByRole("button", { name: /^\d+ failing$/ }).tap();
+          expect(await rowsIn(page).count(), "the rows came before the tap").toBe(0);
+          await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute("data-record")), { timeout: RENDER_TIMEOUT_MS }).toBe("agent:jax");
+        });
+      });
+
+      it("keeps a command's answer when the command moves its agent to another group", async () => {
+        await withCrew("ada fails after a command", async (page) => {
+          await rowOf(page, "ada").click({ button: "right" });
+          await page.getByRole("menu", { name: "ada actions" }).getByRole("menuitem", { name: /^Pause/ }).first().click();
+          await page.getByRole("menuitem", { name: "After this iteration" }).click();
+          await group(page, "Needs you 10").locator('[data-record="agent:ada"]').waitFor();
+          await group(page, "Needs you 10").getByRole("button", { name: "Dismiss" }).waitFor();
+        });
+      });
+
+      it("does not say that a dead agent waits for an answer", async () => {
+        await withCrew("gus died", async (page) => {
+          expect(await rowOf(page, "gus").innerText()).toContain("Stale");
+          await openAgent(page, "gus");
+          expect(await sheetOf(page).getByText("gus is waiting for you").count()).toBe(0);
+          await closeAgent(page);
         });
       });
     });

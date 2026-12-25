@@ -99,6 +99,11 @@ describe("a held agent", () => {
     expect(row(dead("blocked", { stage: "paused" }), null).need).toBe("blocked");
     expect(row(dead("completed"), held("pause")).group).toBe("off");
   });
+
+  it("runs by its heartbeat when nobody can see its supervisor", () => {
+    expect(row(agent({ supervisor: "unknown" })).group).toBe("running");
+    expect(row(agent({ supervisor: "unknown", loopStatus: "completed" })).group).toBe("off");
+  });
 });
 
 describe("what a row says", () => {

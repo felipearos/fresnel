@@ -3650,7 +3650,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   or verifier's card (local only; it reads `/api/agents/sentinel?pending=skip`
   or `/api/agents/verifier?pending=skip`, the base branch's rules the gate
   re-reads, without the open-PR lookup (#65)). Off, the gate keeps polling and
-  does nothing else until it is switched on again.
+  does nothing else until it is switched on again. `useSwitchedOff` gives the
+  same line to the phone's rows (#996).
 - `ui/settings.tsx`, `ui/settings-model.ts`, `ui/settings-form-model.ts` —
   a project's Settings pages (`/p/<project>/settings/<section>`), its own
   module so each section is added here rather than in the app shell. One
@@ -4440,8 +4441,8 @@ measures and drives them there.
   face at the left, an indent and a thin bar. With `onOpen` the whole row is one
   button, at least 44 px high, that opens a sheet; with `href` it is a link to a
   page. A row whose text may be cut must have one of them: there is no `CutText`
-  in a row, the sheet or the page shows the whole. `strong` is for a record
-  nobody has read; with `firstGives` the first fact is the one cut, so the ones
+  in a row, the sheet or the page shows the whole. `strong` is for a title
+  that is a name, or a record nobody has read; with `firstGives` the first fact is the one cut, so the ones
   after it stay whole, and `factLines={2}` gives line two a second line.
 - `RecordList` (same file): rows under small group headings, the `first` few and
   a "Show all N" button. A page that opens the list from elsewhere holds its
@@ -4567,3 +4568,8 @@ uncut (`ui/loop-parts.tsx` holds the parts both draw); a long press opens the
 card's menu. `Controls` draws the two halves of what sits on a card apart, with
 `part="menu"` on the row and `part="hold"` in the sheet. The rows wait for the
 control views for four seconds at most, so a read that hangs hides nobody.
+
+What must outlive a row or the sheet is kept by the page, by agent: the state of
+its controls (`useControlsMemories`), since a command often moves its agent to
+another group while its answer is still out, and its chat (`KeptTalk`), since
+closing the sheet is not the end of a conversation.

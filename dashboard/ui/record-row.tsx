@@ -82,7 +82,7 @@ function RowBar({ value, label, inControl }: { value: number; label: string; inC
 interface RecordRowBase {
   /** Text and inline marks only: the row is a button or a link. */
   title: ReactNode;
-  /** The title in medium weight, for a record nobody has looked at yet. */
+  /** The title in medium weight: a record nobody has looked at yet, or a title that is a name. */
   strong?: boolean;
   /** Line two, cut to one line; empty entries are left out. */
   facts?: readonly ReactNode[];
