@@ -4375,7 +4375,8 @@ opened, and ticket 4097, whose full read the demo refuses (#1015); and the same
 two for pull requests 7102 and 7096 (#1016), and 7107, whose review comments could
 not be read (#1017). Each passes the same rules at both widths, and
 at 390 by 500 px, about what an open keyboard leaves, every field and the save
-button can be scrolled clear of whatever covers them. A new sheet gets a row in
+button can be scrolled clear of whatever covers them. The New run sheet of Evals
+is held to them too (#1052). A new sheet gets a row in
 `SHEETS`. The remove button of
 a chip must work over a full 32 px square of its own.
 
@@ -4608,6 +4609,20 @@ the row says and which action the sheet offers are `phoneRow` and `sheetAction`
 in `ui/learnings-model.ts`. The outcome of a filing is kept by entry on the
 page, so it outlives the sheet; from `md` up the page draws its own list, where
 an entry opens in place.
+
+Evals (`ui/evals-run-sheet.tsx`) keeps its New run form in the sheet (#1052), behind one
+button in the `ActionBar` of the Runs tab, off until the first read answers.
+`useRunForm` in `ui/evals-run-form.tsx` is the form's state and its two sends, and the
+field groups there are drawn by the sheet and by the desktop's card alike. `NewRun`
+holds that state over both, so closing the sheet or turning the phone on its side keeps
+what was typed and the answer of a send on its way. An arm is one
+line (`armLine`, `ui/evals-model.ts`) that opens its fields, and by itself when it has a
+problem. The estimate and both buttons are in the foot, where a refusal shows too; any
+other answer closes the sheet and shows above the runs, as does a refusal that arrives
+after the sheet was closed. The page goes to that answer, or to the started run, in
+`DetailSheet`'s `onClosed`: closing is a step back in the history, after which the router
+puts the page's scroll back and the sheet its focus. The tabs have an order of their own on a phone (Runs,
+Inbox, Proposals, Test set, Suggestions), in the document too, so the focus follows it.
 
 Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): the missing
 labels first, then "Could not be read", "On the repository" ("Not checked" when

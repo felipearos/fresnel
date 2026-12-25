@@ -53,6 +53,8 @@ export interface DetailSheetProps<T> {
   /** What to draw of it. */
   children: (row: T) => SheetRecord;
   texts?: Partial<DetailSheetTexts>;
+  /** After it is gone and the focus is back on the page: the moment to go somewhere on it. */
+  onClosed?: () => void;
 }
 
 /** Follows the keyboard while `active`. */
@@ -98,7 +100,7 @@ function rowOf(sheet: string, record: string | null, opener: Element | null): HT
   return shown.find((row) => row === opener) ?? shown[0] ?? null;
 }
 
-export function DetailSheet<T>({ sheet, find, children, texts }: DetailSheetProps<T>) {
+export function DetailSheet<T>({ sheet, find, children, texts, onClosed }: DetailSheetProps<T>) {
   const words = { ...TEXTS, ...texts };
   const { record } = sheet;
   const found = record === null ? undefined : find(record);
@@ -148,6 +150,7 @@ export function DetailSheet<T>({ sheet, find, children, texts }: DetailSheetProp
           // The row by its mark: Safari gives a tapped button no focus, and after a swap it is another row.
           const target = rowOf(sheet.id, record, opener.current) ?? opener.current;
           if (target instanceof HTMLElement) target.focus({ preventScroll: true });
+          onClosed?.();
         }}
         onEscapeKeyDown={(event) => {
           if (second === undefined) return;
