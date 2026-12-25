@@ -164,7 +164,7 @@ import {
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
 import { useProjectPrompts, useProjectSettings, useSettingsSuggestions, useTimeFormat } from "./use-reads";
 import { useDetailSheet } from "./use-detail-sheet";
-import { CLEAN_UP_HASH, cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, type CleanUpOutcome } from "./worktree-cleanup-model";
+import { CLEAN_UP_HASH, cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, nextToLookIn, type CleanUpOutcome } from "./worktree-cleanup-model";
 import { Tip } from "./tip";
 
 /** The chip that says where a section's changes go: a PR to the project's config, or this machine. */
@@ -209,13 +209,36 @@ const CLEAN_UP_PLACE = "clean-up-worktrees";
 /** When the page was opened by a link to the Clean up panel; null for any other, and once that is settled. */
 interface CleanUpLinkArrival {
   at: number | null;
+  /** The other repositories looked in so far. */
+  looked: Set<string>;
 }
 
-/** Brings the Clean up panel into view for a page opened by a link to it: once, and never after a later read. */
-function useCleanUpArrival(arrival: CleanUpLinkArrival, section: ProjectSectionId, read: Read<ProjectSettingsView>): void {
+/**
+ * Brings the Clean up panel into view for a page opened by a link to it: once,
+ * and never after a later read. When this repository has nothing to clean up it
+ * looks in the project's others, and ends on the first one if none has.
+ */
+function useCleanUpArrival({
+  arrival,
+  section,
+  read,
+  repo,
+  repos: kept,
+  lookIn,
+}: {
+  arrival: CleanUpLinkArrival;
+  section: ProjectSectionId;
+  read: Read<ProjectSettingsView>;
+  repo?: string;
+  /** From the last good read: one repository that cannot be read must not end the search. */
+  repos: Repositories;
+  /** Shows another repository; null where the page keeps to this one. */
+  lookIn: ((repo: string | undefined) => void) | null;
+}): void {
   const candidates = read.state === "loading" ? 0 : cleanUpCandidates(read.data).length;
   const readAt = read.state === "loading" ? null : (read.at?.getTime() ?? null);
   const failed = read.state === "error";
+  const repos = (read.state === "loading" ? undefined : read.data?.repos) ?? kept;
   useEffect(() => {
     if (arrival.at === null) return;
     if (section !== "worktrees") {
@@ -227,11 +250,18 @@ function useCleanUpArrival(arrival: CleanUpLinkArrival, section: ProjectSectionI
     // A frame later: a cached answer is drawn once and then dropped for a
     // skeleton, and the panel would go from under the page.
     const frame = requestAnimationFrame(() => {
+      const other = next === "stay" && lookIn !== null ? nextToLookIn(repos, arrival.looked) : null;
+      if (other !== null) {
+        arrival.looked.add(other);
+        lookIn?.(other);
+        return;
+      }
       arrival.at = null;
       if (next === "go") goToPlace(CLEAN_UP_PLACE);
+      else if (repo !== undefined) lookIn?.(undefined);
     });
     return () => cancelAnimationFrame(frame);
-  }, [arrival, section, candidates, readAt, failed]);
+  }, [arrival, section, candidates, readAt, failed, repos, repo, lookIn]);
 }
 
 /** The project's settings. Another repository's are another form: nothing typed for one may be sent to the other (#928). */
@@ -241,12 +271,12 @@ export function ProjectSettings({ project, section }: { project: string; section
   const [repos, setRepos] = useState<Repositories>([]);
   const router = useRouter();
   // Here, over the form that another repository mounts anew: choosing one is no arrival.
-  const [arrival] = useState<CleanUpLinkArrival>(() => ({ at: router.history.location.hash === `#${CLEAN_UP_HASH}` ? Date.now() : null }));
+  const [arrival] = useState<CleanUpLinkArrival>(() => ({ at: router.history.location.hash === `#${CLEAN_UP_HASH}` ? Date.now() : null, looked: new Set() }));
   const chooseRepo = (next: string | undefined) => {
     arrival.at = null;
     setRepo(next);
   };
-  return <RepositorySettings key={repo ?? ""} project={project} section={section} repo={repo} onRepo={chooseRepo} repos={repos} onRepos={setRepos} arrival={arrival} />;
+  return <RepositorySettings key={repo ?? ""} project={project} section={section} repo={repo} onRepo={chooseRepo} repos={repos} onRepos={setRepos} arrival={arrival} lookIn={setRepo} />;
 }
 
 /** Which repository the page shows. Held while something typed for the one on screen is not sent. */
@@ -273,6 +303,7 @@ function RepositorySettings({
   repos,
   onRepos,
   arrival,
+  lookIn,
 }: {
   project: string;
   section: ProjectSectionId;
@@ -281,12 +312,13 @@ function RepositorySettings({
   repos: Repositories;
   onRepos: (repos: Repositories) => void;
   arrival: CleanUpLinkArrival;
+  /** `onRepo` for the arrival itself, which goes on over it. */
+  lookIn: (repo: string | undefined) => void;
 }) {
   const tf = useTimeFormat();
   const settings = useProjectSettings(project, repo);
   const read = settings.read;
   useOldData(oldDataOf(read));
-  useCleanUpArrival(arrival, section, read);
   const view = read.state === "loading" ? null : read.data;
   useEffect(() => {
     if (view !== null) onRepos(view.repos ?? []);
@@ -333,6 +365,8 @@ function RepositorySettings({
 
   const editable = view !== null && view.config !== null && draft !== null;
   const edit = editable ? settingsEditFromDraft(draft, view) : null;
+  // Another repository is another form: not over something typed, and the remote page has no way back from it.
+  useCleanUpArrival({ arrival, section, read, repo, repos, lookIn: remote || edit !== null ? null : lookIn });
   const messages = editable ? settingsEditProblems(draft, view) : [];
   const problems = editable ? fieldProblems(messages, draft) : [];
   const rows = view === null ? [] : settingsChangeRows(edit, view);

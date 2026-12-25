@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ProjectSettingsView, SettingsWorktreeView } from "../contracts";
-import { cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpHref, cleanUpOutcome, cleanUpWhy } from "./worktree-cleanup-model";
+import { cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpHref, cleanUpOutcome, cleanUpWhy, nextToLookIn } from "./worktree-cleanup-model";
 
 function worktree(path: string, reconciliation: SettingsWorktreeView["reconciliation"], branch: string | null = null): SettingsWorktreeView {
   return { path, branch, main: false, loop: null, use: "idle", reconciliation };
@@ -75,6 +75,24 @@ describe("cleanUpArrival", () => {
   it("stays when the read failed", () => {
     expect(arrival({ failed: true })).toBe("stay");
     expect(arrival({ readAt: 500, failed: true })).toBe("stay");
+  });
+});
+
+describe("nextToLookIn", () => {
+  const repos = [
+    { key: "web", home: false },
+    { key: "api", home: true },
+    { key: "docs", home: false },
+  ] as Parameters<typeof nextToLookIn>[0];
+
+  it("goes through the other repositories once each, never the one Settings opens on", () => {
+    expect(nextToLookIn(repos, new Set())).toBe("web");
+    expect(nextToLookIn(repos, new Set(["web"]))).toBe("docs");
+    expect(nextToLookIn(repos, new Set(["web", "docs"]))).toBeNull();
+  });
+
+  it("has nowhere to look in a project of one repository", () => {
+    expect(nextToLookIn([], new Set())).toBeNull();
   });
 });
 

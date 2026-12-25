@@ -3875,7 +3875,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   of the 150 s budget, and the worktree list; when a registration points at a
   folder that is gone, a warning above the list offers Clean up (#696), which
   prunes through `POST /api/settings/worktrees/cleanup` after a confirm click
-  and shows what was pruned and skipped (`ui/worktree-cleanup-model.ts`). The
+  and shows what was pruned and skipped (`ui/worktree-cleanup-model.ts`); an
+  address that ends in `#clean-up` opens the page on it. The
   Prompts band reads `GET /api/settings/prompts` (each named fragment as
   Markdown source, flagged when missing, and the rendered prompt of a role
   chosen by tab; `ui/prompts-model.ts`). The Danger zone, framed in red, holds
@@ -4751,10 +4752,12 @@ path"; nothing is removed from here. It closes when a read no longer has its
 entry. With prunable entries, an action bar ("Clean up N in Settings") and the
 main action of their sheets lead to the Clean up panel of the project's
 Worktrees settings (#1068): the address ends in `#clean-up`, and
-`useCleanUpArrival` in `ui/settings.tsx` goes to the panel once, or leaves the
-page at its top when there is nothing to clean up. The groups and the words are in `ui/reconciliation-model.ts`; from `md`
-up the page keeps its table. The copy button is `ui/copy-foot.tsx`, which the
-Labels sheet uses too.
+`useCleanUpArrival` in `ui/settings.tsx` goes to the panel once. The list has
+the entries of every repository of the project, so when the one Settings opens
+on has none it looks in the others; with nothing to clean up in any, the page
+stays at its top. The groups and the words are in `ui/reconciliation-model.ts`;
+from `md` up the page keeps its table. The copy button is `ui/copy-foot.tsx`,
+which the Labels sheet uses too.
 
 Ownership (`ui/ownership-phone.tsx`) puts the tickets in four folds (#1064):
 Contested and Unknown, open, then Expired and Active, closed (Active is open when

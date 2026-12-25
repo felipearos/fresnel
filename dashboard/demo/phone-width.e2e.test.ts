@@ -9885,7 +9885,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
   describe("Reconciliation (#1067)", () => {
     const LEFTOVERS = ofProject("/reconciliation");
-    type Answer = "as it is" | "hangs" | "fails" | "none" | "seven prunable" | "one" | "none in settings";
+    type Answer = "as it is" | "hangs" | "fails" | "none" | "seven prunable" | "one" | "none in settings" | "in another repository";
     const rowsIn = (at: Page | Locator): Locator => at.locator('button[data-slot="record-row"]');
     const groupOf = (page: Page, state: string): Locator => page.getByRole("region", { name: new RegExp(`^${state}`, "i") });
     const words = async (at: Locator): Promise<string> => (await at.innerText()).replace(/\s+/g, " ").trim();
@@ -9929,11 +9929,21 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
             const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
             const how = seen.__answer;
-            if (how === "none in settings" && pathname.endsWith("/settings")) {
-              const view = (await (await inner(input, init)).json()) as { worktrees: { reconciliation: string | null }[] };
-              return Response.json({ ...view, worktrees: view.worktrees.filter(({ reconciliation }) => reconciliation !== "prunable") });
+            const elsewhere = how === "in another repository";
+            if ((how === "none in settings" || elsewhere) && pathname.endsWith("/settings")) {
+              const { searchParams } = new URL(String(input instanceof Request ? input.url : input), location.href);
+              if (searchParams.get("repo") === "docs") performance.mark("looked-in-docs");
+              const answer = await inner(input, init);
+              // The demo has no checkout of `docs`, so that one cannot be read.
+              if (!answer.ok) return answer;
+              const view = (await answer.json()) as { worktrees: { reconciliation: string | null }[] };
+              const worktrees = view.worktrees.filter(({ reconciliation }) => reconciliation !== "prunable");
+              if (elsewhere && searchParams.get("repo") === "web") {
+                worktrees.push({ path: "/home/demo/worktrees/web/gone-loop", branch: null, main: false, loop: null, use: "unowned", reconciliation: "prunable" } as (typeof worktrees)[number]);
+              }
+              return Response.json({ ...view, worktrees });
             }
-            if (how === "as it is" || how === "none in settings" || !pathname.endsWith("/loops")) return inner(input, init);
+            if (how === "as it is" || how === "none in settings" || elsewhere || !pathname.endsWith("/loops")) return inner(input, init);
             if (how === "hangs") return new Promise<Response>(() => {});
             if (how === "fails") return Response.json({ message: "the host is away" }, { status: 500 });
             const data = (await (await inner(input, init)).json()) as object;
@@ -10006,9 +10016,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const [bar, button, places] = [await boxOf(actionBar(page)), await boxOf(link), await boxOf(page.locator("[data-bottom-bar]"))];
         expect(button.height).toBeGreaterThanOrEqual(44);
         expect(bar.y + bar.height).toBeLessThanOrEqual(places.y + 1);
-        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-        const last = await boxOf(rowsIn(page).last());
-        expect(last.y + last.height).toBeLessThanOrEqual((await boxOf(actionBar(page))).y);
         await link.tap();
         await landsOnCleanUp(page);
         await backToLeftovers(page);
@@ -10043,6 +10050,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it("opens the settings page at its top when it has nothing to clean up", async () => {
       await openLeftovers(SCREENS[0], "none in settings", async (page) => {
         await actionBar(page).getByRole("link").tap();
+        // Back on the first repository, after the others, one of which cannot be read.
+        const chooser = page.locator("[data-repository-chooser]");
+        await page.waitForFunction(() => performance.getEntriesByName("looked-in-docs").length > 0);
+        await chooser.getByRole("button", { name: "api", pressed: true }).waitFor();
         await page.getByRole("heading", { name: "Worktrees on this machine" }).waitFor();
         // Two frames on: a jump would have been made by then.
         await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -10050,6 +10061,16 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await cleanUpPanel(page).count()).toBe(0);
         expect(await page.evaluate(() => window.scrollY)).toBe(0);
         expect(await page.locator("[data-page-body]").getByText("could not be read").count()).toBe(0);
+      });
+    });
+
+    it("finds the panel in another repository of the project, and says which", async () => {
+      await openLeftovers(SCREENS[0], "in another repository", async (page) => {
+        await actionBar(page).getByRole("link").tap();
+        await landsOnCleanUp(page);
+        expect(await cleanUpPanel(page).innerText()).toContain("/home/demo/worktrees/web/gone-loop");
+        await page.locator("[data-repository-chooser]").getByRole("button", { name: "web", pressed: true }).waitFor();
+        await backToLeftovers(page);
       });
     });
 
@@ -10089,6 +10110,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await rowsIn(group).count()).toBe(5);
         await group.getByRole("button", { name: "Show all 7" }).tap();
         await expect.poll(() => rowsIn(group).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(7);
+        // On a low screen the list is under the bar, and the last row still comes clear of the bar.
+        await page.setViewportSize({ width: 390, height: 560 });
+        await settled(page, 390);
+        const bar = await boxOf(actionBar(page));
+        const under = await boxOf(rowsIn(group).last());
+        expect(under.y + under.height).toBeGreaterThan(bar.y);
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        const clear = await boxOf(rowsIn(group).last());
+        expect(clear.y + clear.height).toBeLessThanOrEqual(bar.y);
       });
     });
 

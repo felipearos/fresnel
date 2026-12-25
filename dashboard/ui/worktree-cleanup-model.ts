@@ -55,6 +55,15 @@ export function cleanUpArrival({
   return readAt === null || readAt < arrivedAt ? "wait" : "stay";
 }
 
+/**
+ * The repository to look in next, or null when all were: the Reconciliation
+ * page lists the entries of every repository of the project (#917) without
+ * saying which, and Settings shows one at a time.
+ */
+export function nextToLookIn(repos: NonNullable<ProjectSettingsView["repos"]>, looked: ReadonlySet<string>): string | null {
+  return repos.find(({ key, home }) => !home && !looked.has(key))?.key ?? null;
+}
+
 const registrations = (count: number): string => `${count} registration${count === 1 ? "" : "s"}`;
 
 /** The armed, destructive button's label. */

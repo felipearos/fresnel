@@ -93,9 +93,9 @@ export function countLine(count: number): string {
   return count === 1 ? "1 leftover, not a roster loop" : `${count} leftovers, none is a roster loop`;
 }
 
-/** How many entries Clean up in Settings can remove; none while the first read is out. */
-export function prunableCount(groups: readonly LeftoverGroup[] | null): number {
-  return groups?.find((group) => group.kind === "prunable")?.entries.length ?? 0;
+/** How many entries Clean up in Settings can remove. */
+export function prunableCount(groups: readonly LeftoverGroup[]): number {
+  return groups.find((group) => group.kind === "prunable")?.entries.length ?? 0;
 }
 
 export function whatToDo(kind: LeftoverKind): string {

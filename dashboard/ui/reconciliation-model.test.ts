@@ -124,10 +124,9 @@ describe("prunableCount", () => {
     expect(prunableCount(leftoverGroups(view(["/wt/a"], ["/wt/p", "/wt/q"], [record("/wt/u")])))).toBe(2);
   });
 
-  it("is zero with none, with nothing left over, and before the first read", () => {
+  it("is zero with none, and with nothing left over", () => {
     expect(prunableCount(leftoverGroups(view(["/wt/a"], [], [record("/wt/u")])))).toBe(0);
     expect(prunableCount([])).toBe(0);
-    expect(prunableCount(null)).toBe(0);
   });
 });
 
