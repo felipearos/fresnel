@@ -144,7 +144,7 @@ const TABBED = [
 ] as const;
 
 /** The views of All projects on a phone and on a desktop, by the names on their tabs. */
-const FACTORY_PHONE_VIEWS = ["Overview", "Agents", "Pipeline", "Timeline"] as const;
+const FACTORY_PHONE_VIEWS = ["Overview", "Agents", "Pipeline"] as const;
 const FACTORY_WIDE_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline", "Lanes"] as const;
 
 /**
@@ -196,7 +196,6 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "factory:/factory tab Overview": 1.5,
   "factory:/factory tab Agents": 2.0,
   "factory:/factory tab Pipeline": 4.5,
-  "factory:/factory tab Timeline": 4.5,
   "/loops/ada sheet models": 2.5,
   "/ sheet difficulty routing": 2.5,
   "/ sheet verifier": 2.5,
@@ -1098,7 +1097,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
       /** Every group as it is drawn, in one reading: a poll can redraw the rows between two. */
       const groupsOn = (page: Page): Promise<DrawnGroup[]> =>
-        page.locator(`${PANEL} [data-slot="fold"]`).evaluateAll((folds, rowSelector) => {
+        page.locator(`${PANEL} [data-slot="fold"]:not([data-floor-history] *)`).evaluateAll((folds, rowSelector) => {
           const plain = (element: Element | null): string => (element?.textContent ?? "").replace(/\s+/g, " ").trim();
           return folds.map((fold) => {
             const button = fold.querySelector("h3 > button")!;
@@ -1256,6 +1255,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           for (const { remembered, screens, tab } of [
             { remembered: "matrix", screens: SCREENS, tab: "Agents" },
             { remembered: "inbox", screens: SCREENS, tab: "Overview" },
+            { remembered: "timeline", screens: SCREENS, tab: "Agents" },
+            { remembered: "timeline", screens: [desktop], tab: "Timeline" },
             { remembered: "agents", screens: [desktop], tab: "Matrix" },
           ]) {
             await page.evaluate(([key, view]) => localStorage.setItem(key, view), [VIEW_KEY, remembered] as const);
@@ -1270,6 +1271,113 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
               expect(await page.evaluate((key) => localStorage.getItem(key), VIEW_KEY)).toBe(remembered);
             }
           }
+        } finally {
+          await context.close();
+        }
+      });
+    });
+
+    describe("the last two hours (#1027)", () => {
+      /** Where the page keeps what its polls saw. */
+      const HISTORY_KEY = "ralph.factory.history";
+      const HISTORY = "[data-floor-history]";
+      const LINE = `${HISTORY} [data-slot="record-list"] li button`;
+      const EMPTY = "No agent has been mid-iteration since the page started watching.";
+
+      const toggle = (page: Page): Locator => page.locator(`${HISTORY} h3 > button`);
+
+      /**
+       * Twenty minutes of polls, one a minute, of ten agents of a project that
+       * is not on the page, so no poll of the page adds to them. The first agent
+       * has three stretches, one of them without a ticket, and all have a hole
+       * where the page was closed.
+       */
+      async function seedHistory(page: Page): Promise<void> {
+        await page.evaluate((key) => {
+          const now = Date.now();
+          const samples = [];
+          for (let ago = 20; ago >= 1; ago -= 1) {
+            if (ago < 9 && ago > 4) continue;
+            const agents: Record<string, object> = {};
+            for (let at = 0; at < 10; at += 1) agents[`aaa-seeded:agent-${at}`] = { state: "working", phase: "implement", issue: 100 + at };
+            agents["aaa-seeded:agent-0"] =
+              ago > 15 ? { state: "working", phase: "select", issue: 7 } : ago > 8 ? { state: "waiting", phase: null, issue: 7 } : { state: "blocked", phase: null, issue: null };
+            samples.push({ at: now - ago * 60_000, agents });
+          }
+          localStorage.setItem(key, JSON.stringify(samples));
+        }, HISTORY_KEY);
+      }
+
+      it("closes the Agents view with one line, opens to a line per agent, and a line to its stretches", async () => {
+        const context = await stillPhone();
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          const problems: string[] = [];
+          for (const screen of SCREENS) {
+            const { width } = screen;
+            await page.setViewportSize(screen);
+            await page.goto(`${demo!.origin}/factory`, { timeout: RENDER_TIMEOUT_MS });
+            await forget(page);
+            await seedHistory(page);
+            await page.reload({ timeout: RENDER_TIMEOUT_MS });
+            expect(await rendered(page)).toBe(true);
+            await page.getByRole("tab", { name: "Agents" }).tap();
+            await grouping(page, "State", true).waitFor();
+            await settled(page, width);
+
+            expect(await toggle(page).getAttribute("aria-expanded")).toBe("false");
+            expect((await toggle(page).innerText()).replace(/\s+/g, " ")).toMatch(/^Last 2 hours Seen since \d{1,2}:\d{2}/);
+            // The end of the view: no group comes after it.
+            expect(await page.locator(`[role="tabpanel"][data-state="active"] [data-slot="fold"]`).last().evaluate((fold, inside) => fold.closest(inside) !== null, HISTORY)).toBe(true);
+
+            await toggle(page).tap();
+            const lines = page.locator(LINE);
+            await lines.first().waitFor();
+            await settled(page, width);
+            expect(await lines.count()).toBe(8);
+            for (const line of await lines.all()) expect((await boxOf(line)).height).toBe(32);
+            expect(await lines.first().innerText()).toContain("agent-0");
+            await page.locator(HISTORY).getByText("now", { exact: true }).waitFor();
+            await page.locator(HISTORY).getByText(/^Watching since /).waitFor();
+            problems.push(...(await faultsOf(page, "the last two hours", width)));
+            await page.locator(HISTORY).getByRole("button", { name: /^Show all \d+$/ }).tap();
+            // The demo's own busy agents come after the ten.
+            await expect.poll(() => lines.count(), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThanOrEqual(10);
+            await settled(page, width);
+            problems.push(...(await faultsOf(page, "all of the last two hours", width)));
+
+            const drawn = await lines.first().locator('[style*="left"]').count();
+            const sheet = await openSheet(page, lines.first());
+            const stretches = (await sheet.locator(ROW).allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
+            expect(stretches).toHaveLength(3);
+            expect(drawn).toBe(3);
+            // Newest first, each with its phase or state, its ticket, from, to and how long.
+            const clock = "\\d{1,2}:\\d{2}\\S*(?: [AP]M)?";
+            for (const [at, start] of ["blocked", "waiting #7", "select #7"].entries()) {
+              expect(stretches[at]).toMatch(new RegExp(`^${start} .*\\d+\\s?m.* ${clock} – ${clock}$`));
+            }
+            expect(await sheet.getByRole("link", { name: "Open the loop" }).getAttribute("href")).toBe("/p/aaa-seeded/loops/agent-0");
+            problems.push(...(await faultsOf(page, "an agent's stretches", width)));
+            await backOut(page);
+            await waitFocus(lines.first(), "the line that opened the sheet");
+          }
+          expect(problems, problems.join("\n")).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      });
+
+      it("says so when no agent was seen at work, and records in every view", async () => {
+        const { context, page } = await steeredPhone({ "*": "empty" });
+        try {
+          expect(await rendered(page)).toBe(true);
+          // Still on the Overview: what the page saw is kept all the same.
+          await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]").length, HISTORY_KEY), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(0);
+          await page.getByRole("tab", { name: "Agents" }).tap();
+          await toggle(page).tap();
+          await page.locator(HISTORY).getByText(EMPTY, { exact: true }).waitFor();
+          expect(await page.locator(LINE).count()).toBe(0);
         } finally {
           await context.close();
         }
@@ -1291,6 +1399,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.getByRole("button", { name: /^13\s*need you$/ }).waitFor();
         expect(await page.locator("[data-project-card]").count()).toBeGreaterThan(0);
         expect(await page.locator(`${STRIP}, ${ROW}`).count()).toBe(0);
+        await page.getByRole("tab", { name: "Timeline" }).click();
+        // The view of its own is the desktop's, and the fold the phone's.
+        await page.locator('[role="tabpanel"][data-state="active"]').getByText(/^Watching since /).waitFor();
+        expect(await page.locator("[data-floor-history]").count()).toBe(0);
       } finally {
         await context.close();
       }

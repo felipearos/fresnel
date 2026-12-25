@@ -5,10 +5,11 @@
  * timeline says how the last hours went; the lanes are the original floor, a
  * face per agent in a lane per agent type. Above them all, the page's heading
  * and the floor in six figures, as every project page opens.
- * On a phone the views are four and their tabs come first: over a strip of
+ * On a phone the views are three and their tabs come first: over a strip of
  * counters in the Overview (`floor-phone.tsx`, #1024), over one list of agents
- * in place of the inbox, the matrix and the lanes (`floor-agents.tsx`, #1025),
- * and over the figures in the other two.
+ * in place of the inbox, the matrix and the lanes (`floor-agents.tsx`, #1025)
+ * with the timeline in a fold under it (`floor-history.tsx`, #1027), and over
+ * the figures in the Pipeline.
  *
  * It reads each project's overview (`/api/p/:id/loops`) through the
  * Query read layer (`floorRead`, `useDashboards`), the same entry the project
@@ -59,6 +60,7 @@ import {
 } from "./factory-views";
 import { type GroupFolds, PhoneAgents, useGrouping } from "./floor-agents";
 import { PHONE_VIEWS, phoneView, type StateGroup, stateGroupId, WIDE_VIEWS, wideView } from "./floor-agents-model";
+import { PhoneHistory } from "./floor-history";
 import { PhoneNotes, PhoneOverview } from "./floor-phone";
 import { phoneNotes } from "./floor-phone-model";
 import { emptyFloorLine, floorNotes, NO_AGENTS, projectRead } from "./floor-reads-model";
@@ -394,7 +396,7 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
             ))}
           </TabStrip>
           {/* On a phone the tabs come first and stay where they are; the Overview has a strip of its own and Agents counts its groups. */}
-          {phone && (view === "pipeline" || view === "timeline") && counts}
+          {phone && view === "pipeline" && counts}
           <TabsContent value="overview">
             {phone ? (
               <PhoneOverview reads={reads} failed={failed} loaded={loaded} ids={projectIds} nowMs={nowMs} onAgents={jumpToAgents} onPipeline={() => jumpTo("pipeline")} />
@@ -404,8 +406,9 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
               <OverviewLoading ids={projectIds} />
             )}
           </TabsContent>
-          <TabsContent value="agents">
+          <TabsContent value="agents" className="space-y-3">
             <PhoneAgents reads={reads} loaded={loaded} ids={projectIds} nowMs={nowMs} grouping={grouping} onGrouping={setGrouping} folds={folds} />
+            {phone && <PhoneHistory history={history} nowMs={nowMs} windowMs={HISTORY_WINDOW_MS} maxGapMs={HISTORY_MAX_GAP_MS} loading={!loaded} />}
           </TabsContent>
           <TabsContent value="inbox">{loaded ? <Inbox reads={reads} nowMs={nowMs} /> : <InboxLoading />}</TabsContent>
           <TabsContent value="matrix">
