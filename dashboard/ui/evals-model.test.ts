@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { EvalArmTotalView, EvalCaseArmView, EvalCaseView, EvalNoiseStatusView, EvalRunView, EvalSetRowView, EvalSetView } from "../contracts";
 import type { EvalProposalRowView, EvalsView } from "../contracts";
 import { armLine, armProblems, attentionCount, estimateChips, judgeFamilies, judgeProblems, judgingSummary, knownJudgeModels, knownOverlays, openablePrCount, pickAgainst, pickBetter, runAnswer, runDecision, runHeadline, runMark, runProgress, setupChecklist, slugArmName, type CalibrationForm } from "./evals-model";
-import { armFacts, caseFacts, caseOrder, guardrailConditions, modelLines, plotLine, progressLabel, repoSlug, sourceTitle, type QualityCostPoint } from "./evals-model";
+import { armContested, armFacts, caseArmFacts, caseFacts, caseOrder, contestedLine, guardrailConditions, modelLines, plotLine, progressLabel, repoSlug, sourceTitle, type QualityCostPoint } from "./evals-model";
 import { proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, suggestionConfirm, suggestionLine, accuracyAxisLines, judgeAccuracyHeadline, accuracyLabel, contestedExcludedLabel, armGapLabel, calibrationBody, calibrationCaseId, calibrationCountLabel, calibrationDefaults, calibrationVerdictLabel, goalVerdictLabel, guardrailConditionLabel, defaultNoiseFloorArms, floorRunLabel, gapLabel, noiseFloorForm, noiseFloorPlan, noiseStatusLabel, missingLine, suggestionAddForm, suggestionLabel, SUGGESTION_REASON_MAX, armLabel, armResolutionFor, caseHasGrade, graderLabel, judgeScoreLabel, judgeTotalLabel, objectiveLabel, objectiveTotalLabel, runHasGrades, buildCaseAdd, buildCaseCheck, buildCaseEdit, buildPlan, caseEditForm, caseLabel, defaultCaseRepo, lastRunLabel, saturationNote, parseTags, setVersionLabel, contestedFor, defaultForm, estimate, inboxCost, restoreForm, selectSetCases, setTagsOffered, firstTrialLabel, parsePrs, spreadLabel, modelsLabel, patchOpens, qualityCostPlot, rankingLabel, runConfigLabel, runStatus, sourceLabel, type RunForm } from "./evals-model";
 
 const form = (over: Partial<RunForm> = {}): RunForm => ({ ...defaultForm(null), prs: "2731", ...over });
@@ -1202,6 +1202,23 @@ describe("a run's short labels on a phone (#1053)", () => {
     expect(caseFacts(entry({ ranking: [["a"]] }))).toEqual(["#12", "reference (person) won"]);
     expect(caseFacts(entry({ ranking: [] }))).toEqual(["#12"]);
     expect(caseFacts(entry({ prs: [], ranking: null }))).toEqual([]);
+  });
+
+  it("says where a case was contested, and by which arms", () => {
+    const contested = entry({ contested: [{ axis: "maintainability", arms: ["a", "proposal"] }, { axis: "tests", arms: ["current"] }], contestedRule: "ranking inversion" });
+    expect(contestedLine(contested)).toBe("Contested by ranking inversion — read the diffs: Fit (reference (person) vs proposal); Tests (current)");
+    expect(contestedLine(entry({ contested: [] }))).toBeNull();
+    expect(["a", "proposal", "current", "lean"].filter((arm) => armContested(contested, arm))).toEqual(["a", "proposal", "current"]);
+  });
+
+  it("puts an arm's result on a case on one line, leaving out what it has none of", () => {
+    const scores = { correctness: 5, scope: 4, tests: 3, maintainability: 4, review: null };
+    const arm = { arm: "proposal", outcome: "green-pr", gates: "6/6", heldOut: "3/4", findings: null, rounds: null, wallSeconds: null, tokens: null, costUsd: null, axes: [{ judge: "opus", scores, better: "" }], objective: null, judge: 4.1 } satisfies EvalCaseArmView;
+    expect(caseArmFacts(arm)).toBe("green-pr · gates 6/6 · held-out 3/4 · score 4.10");
+    // Off a test-set run nothing carries the mean, so it is taken from the scores.
+    expect(caseArmFacts({ ...arm, judge: null, heldOut: null })).toBe("green-pr · gates 6/6 · score 4.00");
+    expect(caseArmFacts({ ...arm, judge: null, outcome: null, axes: [] })).toBe("merged · gates 6/6 · held-out 3/4");
+    expect(caseArmFacts({ ...arm, judge: null, outcome: "not-run", gates: null, heldOut: null, axes: [] })).toBe("not-run");
   });
 
   it("puts a goal's failed conditions first", () => {

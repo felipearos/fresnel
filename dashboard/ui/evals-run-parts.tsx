@@ -1,7 +1,8 @@
 /**
- * What the desktop's run card and the phone's run sheet draw alike (#1053): a
- * case with its scores and "I disagree", the improver's two actions, and the
- * words of a stop's answer.
+ * What the desktop's run card and the phone's run sheet draw alike (#1053): the
+ * fields and the answers of "I disagree", the improver's two actions, and the
+ * words of a stop's answer. And a case as the desktop draws it; the phone's is
+ * `evals-case-phone.tsx`.
  */
 import { Flag } from "lucide-react";
 import { useState } from "react";
@@ -23,6 +24,7 @@ import {
   calibrationDefaults,
   caseHasGrade,
   contestedFor,
+  contestedLine,
   costLabel,
   durationLabel,
   EVAL_AXIS_LABELS,
@@ -41,6 +43,43 @@ import { Field } from "./evals-run-form";
 import { AddCaseCard, writeNotice } from "./evals-set";
 import { evalPatchUrl } from "./reads";
 import { DisabledTip, Tip } from "./tip";
+
+/** The sentence of "I disagree": on an axis, the better arm was one of these and, with 3+ arms, than which; and why. */
+export function VerdictFields({ entry, form, onChange, phone = false }: { entry: EvalCaseView; form: CalibrationForm; onChange: (form: CalibrationForm) => void; phone?: boolean }) {
+  const arms = entry.arms.map((arm) => arm.arm);
+  const chip = (arm: string, on: boolean, onClick: () => void) => (
+    <Button key={arm} type="button" size="xs" className={cn(phone && "h-auto min-h-11 max-w-full px-3 text-sm [overflow-wrap:anywhere] whitespace-normal")} variant={on ? "default" : "outline"} aria-pressed={on} onClick={onClick}>{armLabel(arm, entry)}</Button>
+  );
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span>On</span>
+        <Select value={form.axis} onValueChange={(axis) => onChange({ ...form, axis: axis as CalibrationForm["axis"] })}>
+          <SelectTrigger size="sm" aria-label="Axis" className={cn("w-36", phone && "min-h-11")}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {EVAL_AXES.map((axis) => <SelectItem key={axis} value={axis}>{EVAL_AXIS_LABELS[axis]}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <span>the better one was</span>
+        <span className="flex flex-wrap gap-1" role="group" aria-label="Better arm">
+          {arms.map((arm) => chip(arm, form.preferred === arm, () => onChange(pickBetter(form, arm, arms))))}
+        </span>
+      </div>
+      {/* Two arms leave nothing to choose: the other one is the comparison. */}
+      {arms.length > 2 && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>than</span>
+          <span className="flex flex-wrap gap-1" role="group" aria-label="Compared with">
+            {arms.filter((arm) => arm !== form.preferred).map((arm) => chip(arm, form.armB === arm, () => onChange(pickAgainst(form, arm))))}
+          </span>
+        </div>
+      )}
+      <Field label="Why">
+        <Textarea rows={2} value={form.reason} onChange={(event) => onChange({ ...form, reason: event.target.value })} />
+      </Field>
+    </>
+  );
+}
 
 /**
  * "I disagree" on a Results case (#876): the operator's verdict on which of
@@ -68,21 +107,11 @@ function DisagreeAction({ entry, caseId, onSetChanged }: { entry: EvalCaseView; 
           Disagree with the panel? A verdict is stored on a test-set case, and this one is not in the set ·{" "}
           <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setAdding(!adding)}>{adding ? "Close" : "Add this case to the test set"}</button>
         </p>
-        {adding && (
-          <AddCaseCard
-            view={null}
-            onChanged={onSetChanged}
-            onAdded={(id) => setAdded(`Added as case ${id}. I disagree records verdicts on it now.`)}
-            initial={{ repo: entry.repo, prs: entry.prs.join(", ") }}
-            title="Add this case to the test set"
-            done="Added. Its I disagree records verdicts once the set refreshes."
-          />
-        )}
+        {adding && <AddThisCase entry={entry} onChanged={onSetChanged} onAdded={(id) => setAdded(caseAdded(id))} />}
       </div>
     );
   }
   const built = form === null ? null : calibrationBody(caseId, form);
-  const arms = entry.arms.map((arm) => arm.arm);
 
   const submit = async (): Promise<void> => {
     if (built === null || !built.ok) return;
@@ -90,7 +119,7 @@ function DisagreeAction({ entry, caseId, onSetChanged }: { entry: EvalCaseView; 
     const result = await calibrate.send<EvalSetWriteResult>(built.body);
     const value = result.ok ? (result.value as EvalSetWriteResult | null) : null;
     if (result.ok && (value === null || value.ok)) setForm(null);
-    setNotice(writeNotice(result, "Not recorded", "Recorded. It shows on the case in the Test set."));
+    setNotice(verdictNotice(result));
   };
 
   if (form === null) {
@@ -103,36 +132,9 @@ function DisagreeAction({ entry, caseId, onSetChanged }: { entry: EvalCaseView; 
       </div>
     );
   }
-  const chip = (arm: string, on: boolean, onClick: () => void) => (
-    <Button key={arm} size="xs" variant={on ? "default" : "outline"} aria-pressed={on} onClick={onClick}>{armLabel(arm, entry)}</Button>
-  );
   return (
     <div className="space-y-2 rounded-md border p-3">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span>On</span>
-        <Select value={form.axis} onValueChange={(axis) => setForm({ ...form, axis: axis as CalibrationForm["axis"] })}>
-          <SelectTrigger size="sm" aria-label="Axis" className="w-36"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {EVAL_AXES.map((axis) => <SelectItem key={axis} value={axis}>{EVAL_AXIS_LABELS[axis]}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <span>the better one was</span>
-        <span className="flex flex-wrap gap-1" role="group" aria-label="Better arm">
-          {arms.map((arm) => chip(arm, form.preferred === arm, () => setForm(pickBetter(form, arm, arms))))}
-        </span>
-      </div>
-      {/* Two arms leave nothing to choose: the other one is the comparison. */}
-      {arms.length > 2 && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span>than</span>
-          <span className="flex flex-wrap gap-1" role="group" aria-label="Compared with">
-            {arms.filter((arm) => arm !== form.preferred).map((arm) => chip(arm, form.armB === arm, () => setForm(pickAgainst(form, arm))))}
-          </span>
-        </div>
-      )}
-      <Field label="Why">
-        <Textarea rows={2} value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} />
-      </Field>
+      <VerdictFields entry={entry} form={form} onChange={setForm} />
       {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
       <div className="flex items-center gap-2">
         <DisabledTip why={calibrate.why ?? (built !== null && !built.ok ? built.why : undefined)} disabled={built === null || !built.ok || calibrate.disabled || calibrate.pending}>
@@ -147,13 +149,43 @@ function DisagreeAction({ entry, caseId, onSetChanged }: { entry: EvalCaseView; 
   );
 }
 
-/** One case of a run as the desktop's card shows it, and a phone's sheet under the case's row. */
+/** Which test-set case a verdict on this one is stored on: null when the set has none, undefined when the set was not read. */
+export const verdictCaseId = (run: EvalRunView, entry: EvalCaseView, setRows: readonly EvalSetRowView[] | null): string | null | undefined =>
+  run.source.kind !== "set" && setRows === null ? undefined : calibrationCaseId(run, entry, setRows ?? []);
+
+/** Where an arm's patch opens; null where it does not: the merged PR has none, and a remote page only the ones a project relays. */
+export const patchHref = (run: EvalRunView, entry: EvalCaseView, arm: string, project: string | null, relayPatches: boolean): string | null =>
+  arm !== "a" && patchOpens(isRemote(), relayPatches) ? evalPatchUrl(project, run.dir, entry.key, arm) : null;
+
+/** What the page says once a verdict was sent. */
+export const verdictNotice = (result: Parameters<typeof writeNotice>[0]): React.ReactNode => writeNotice(result, "Not recorded", "Recorded. It shows on the case in the Test set.");
+
+/** What the page says once the case itself was added, which its verdict was waiting for. */
+export const caseAdded = (id: string): string => `Added as case ${id}. I disagree records verdicts on it now.`;
+
+/** The case's repo and PRs in the form that adds it to the set. */
+export function AddThisCase({ entry, onChanged, onAdded }: { entry: EvalCaseView; onChanged: () => void; onAdded: (id: string) => void }) {
+  return (
+    <AddCaseCard
+      view={null}
+      onChanged={onChanged}
+      onAdded={onAdded}
+      initial={{ repo: entry.repo, prs: entry.prs.join(", ") }}
+      title="Add this case to the test set"
+      done="Added. Its I disagree records verdicts once the set refreshes."
+    />
+  );
+}
+
+/** One case of a run as the desktop's card shows it. */
 export function CaseBlock({ run, entry, project, relayPatches, setRows, onSetChanged }: { run: EvalRunView; entry: EvalCaseView; project: string | null; relayPatches: boolean; setRows: readonly EvalSetRowView[] | null; onSetChanged: () => void }) {
   const ranking = rankingLabel(entry);
-  const patch = patchOpens(isRemote(), relayPatches);
+  const hrefOf = (arm: string): string | null => patchHref(run, entry, arm, project, relayPatches);
+  const patch = entry.arms.some((arm) => hrefOf(arm.arm) !== null);
   const scored = entry.arms.flatMap((arm) => arm.axes.map((axes) => ({ arm: arm.arm, ...axes })));
   const grader = graderLabel(entry.grade);
   const graded = caseHasGrade(entry);
+  const contested = contestedLine(entry);
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-baseline gap-x-3">
@@ -199,8 +231,8 @@ export function CaseBlock({ run, entry, project, relayPatches, setRows, onSetCha
               {graded && <TableCell className="tabular-nums">{judgeScoreLabel(arm.judge)}</TableCell>}
               {patch && (
                 <TableCell>
-                  {arm.arm !== "a" && (
-                    <a className="text-xs underline-offset-4 hover:underline" href={evalPatchUrl(project, run.dir, entry.key, arm.arm)} target="_blank" rel="noreferrer">
+                  {hrefOf(arm.arm) !== null && (
+                    <a className="text-xs underline-offset-4 hover:underline" href={hrefOf(arm.arm)!} target="_blank" rel="noreferrer">
                       Patch
                     </a>
                   )}
@@ -240,16 +272,11 @@ export function CaseBlock({ run, entry, project, relayPatches, setRows, onSetCha
       {entry.contested.length === 0 && entry.contestedRule !== null && (
         <p className="text-xs text-muted-foreground">Nothing contested by {entry.contestedRule}.</p>
       )}
-      {entry.contested.length > 0 && (
-        <p className="text-xs text-status-warn">
-          Contested by {entry.contestedRule} — read the diffs:{" "}
-          {entry.contested.map((contested) => `${EVAL_AXIS_LABELS[contested.axis]} (${contested.arms.map((arm) => armLabel(arm, entry)).join(" vs ")})`).join("; ")}
-        </p>
-      )}
+      {contested !== null && <p className="text-xs text-status-warn">{contested}</p>}
       {entry.judges.filter((judge) => judge.status === "unavailable").map((judge) => (
         <p key={judge.name} className="text-xs text-muted-foreground">{judge.name} abstained: {judge.reason}</p>
       ))}
-      {entry.arms.length >= 2 && <DisagreeAction entry={entry} caseId={run.source.kind !== "set" && setRows === null ? undefined : calibrationCaseId(run, entry, setRows ?? [])} onSetChanged={onSetChanged} />}
+      {entry.arms.length >= 2 && <DisagreeAction entry={entry} caseId={verdictCaseId(run, entry, setRows)} onSetChanged={onSetChanged} />}
     </div>
   );
 }
