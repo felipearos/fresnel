@@ -5205,8 +5205,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // The label that every coder needs, so its list of loops is the longest; and the one with the longest name (#1058).
       { sheet: "missing label", path: ofProject("/labels"), open: [press(/migration-applied/)], save: /^Copy command$/, asksNothing: true },
       { sheet: "label on the repository", path: ofProject("/labels"), open: [press(/^Other labels/), press(/customer-reported-and/)], save: null },
-      // Two claims and three buttons: the most a ticket has in the demo (#1064).
+      // Three buttons; a loop with no button, so a link in its claim; and no claim at all (#1064).
       { sheet: "contested ticket", path: ofProject("/ownership"), open: [press(/Export the monthly/)], save: null },
+      { sheet: "claimed ticket of three loops", path: ofProject("/ownership"), open: [press(/^Active 7/), press(/Move the settings page/), (page) => page.locator("[data-detail-sheet] li").getByRole("link", { name: "Open lux" }).waitFor()], save: null },
       { sheet: "claimed ticket without a claim", path: ofProject("/ownership"), open: [press(/veri, no claim found/)], save: null },
     ];
 

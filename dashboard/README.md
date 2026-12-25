@@ -2477,7 +2477,8 @@ the panel says.
 
 The overview adds claim chips and a runner-failure line to each loop card, the
 machine-wide **Ownership** table (contested tickets are also counted in the
-summary; on a phone it is groups of rows, below), and unattributed loop records under Reconciliation. The loop page is
+summary; on a phone it is groups of rows, below), and unattributed loop records
+under Reconciliation. The loop page is
 built for a glance: its header and controls, any alert that needs the
 operator (stop reason, runner failure, state problem), the current phase, four
 numbers (iteration, this ticket's cost, the last 7 days' cost, context used)
@@ -4561,9 +4562,11 @@ Ownership (`ui/ownership-phone.tsx`) puts the tickets in four folds (#1064):
 Contested and Unknown, open, then Expired and Active, closed (Active is open when
 it is the only one). A row is the ticket's title, then who has it in words. Its
 sheet has every claim with its times and evidence, a button to each of two loops
-at most, the contending ones first (the others are links in their claims), and
+at most, the contending ones first (another is a link in its claim, or under
+Working when it has none; a loop the project does not list is only text), and
 "Open ticket". It follows its ticket at each read and keeps the last facts of
-one that left the list. The groups and the words are in `ui/ownership-model.ts`;
+one that left the list, where its links still work. While a source cannot be read
+it calls no ticket gone. The groups and the words are in `ui/ownership-model.ts`;
 from `md` up `ui/ownership.tsx` draws the table.
 
 ### The Agents page on a phone

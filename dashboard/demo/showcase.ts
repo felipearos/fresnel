@@ -206,6 +206,23 @@ export function showcaseFacts(nowMs: number): DemoProjectFacts {
   github.push({ issue: 4101, title: "Export the monthly report as CSV", loop: "nox" });
   // A label with no lease behind it: nobody can say when quin claimed it, or whether it still does.
   github.push({ issue: 4111, title: "Let an admin rename a workspace", loop: "quin" });
+  // Two loops that let fay's ticket lapse and left their labels on it: three on one ticket, more than its sheet has buttons for.
+  for (const [loop, taken] of [["ivy", 420], ["lux", 300]] as const) {
+    const spec = LOOPS.find(({ name }) => name === loop)!;
+    leases.push({
+      issue: 4106,
+      run: runOf(loop),
+      loop,
+      owner: `${loop}@${HOST}`,
+      host: HOST,
+      worktree: worktreeOf(loop, spec.repo),
+      branch: branchOf(spec),
+      claimedAt: minutesAgo(taken),
+      heartbeatAt: minutesAgo(taken - 10),
+      expiresAt: minutesAgo(taken - 60),
+    });
+    github.push({ issue: 4106, title: "Move the settings page to tabs", loop });
+  }
 
   const snapshot: RuntimeSnapshot = {
     roster: SHOWCASE_ROSTER,

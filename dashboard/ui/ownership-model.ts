@@ -3,7 +3,7 @@
  * has it in a few words, and which loops its sheet offers. `.tsx` has no
  * tests, so what the page shows is pinned in `ownership-model.test.ts`.
  */
-import type { ClaimView, OwnershipEntry, OwnershipStatus } from "../contracts";
+import type { ClaimView, Ownership, OwnershipEntry, OwnershipStatus } from "../contracts";
 import { issueRef } from "./issue-link";
 
 export interface OwnershipGroup {
@@ -146,7 +146,13 @@ export function claimTimes(claim: ClaimView, stamp: (iso: string) => string): Cl
   };
 }
 
-/** The ticket a key names, whichever group it is in now, or null when it is gone. */
-export function findTicket(issues: readonly OwnershipEntry[], key: string): OwnershipEntry | null {
-  return issues.find((entry) => String(entry.issue) === key) ?? null;
+/**
+ * The ticket a key names, whichever group it is in now, or null when it is
+ * gone. Undefined when it is not there but a source could not be read: its
+ * claim may only be out of sight, so nobody can say that it was let go.
+ */
+export function findTicket({ issues, sources }: Ownership, key: string): OwnershipEntry | null | undefined {
+  const found = issues.find((entry) => String(entry.issue) === key);
+  if (found !== undefined) return found;
+  return sources.leases === "ok" && sources.github === "ok" ? null : undefined;
 }
