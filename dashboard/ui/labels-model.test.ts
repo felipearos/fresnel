@@ -6,8 +6,21 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { LabelsView, ProjectLabelView } from "../contracts";
-import { createCommand, labelHref, labelsPage, swatch } from "./labels-model";
+import type { LabelsView, LabelUserView, LoopRole, ProjectLabelView } from "../contracts";
+import {
+  createCommand,
+  findLabel,
+  labelHref,
+  labelKey,
+  labelsPage,
+  labelState,
+  loopsByRole,
+  loopsText,
+  neededBy,
+  phoneLabels,
+  rowFact,
+  swatch,
+} from "./labels-model";
 
 const label = (name: string, fields: Partial<ProjectLabelView> = {}): ProjectLabelView => ({
   name,
@@ -19,6 +32,11 @@ const label = (name: string, fields: Partial<ProjectLabelView> = {}): ProjectLab
 });
 
 const view = (labels: ProjectLabelView[]): LabelsView => ({ project: "p", repo: "o/r", labels, problems: [] });
+
+const users = (loops: string[], role: LoopRole = "coder"): LabelUserView[] => loops.map((loop) => ({ loop, role }));
+
+/** A roster too long to name on a phone: ada, bo and sixteen others. */
+const EIGHTEEN = ["ada", "bo", ...Array.from({ length: 16 }, (_, index) => `loop${index}`)];
 
 describe("labelsPage", () => {
   it("splits needed labels from the repository's others and puts missing ones first", () => {
@@ -67,5 +85,95 @@ describe("createCommand", () => {
     expect(createCommand("o/r", "ralph-wip")).toBe("gh label create ralph-wip --repo o/r");
     expect(createCommand("o/r", "priority:urgent")).toBe("gh label create priority:urgent --repo o/r");
     expect(createCommand("o/r", "it's ok")).toBe("gh label create 'it'\\''s ok' --repo o/r");
+  });
+});
+
+describe("phoneLabels", () => {
+  const names = (labels: ProjectLabelView[]): string[] => labels.map((entry) => entry.name);
+
+  it("puts every label in one of four lists, each by name", () => {
+    const page = phoneLabels(
+      view([
+        label("ralph-wip"),
+        label("ralph-done", { onRepo: false }),
+        label("bug", { usedBy: [] }),
+        label("ralph-new", { onRepo: null }),
+        label("ralph-blocked"),
+        label("ralph-asks", { onRepo: false }),
+        label("automerge", { usedBy: [] }),
+        label("ralph-hold", { onRepo: null }),
+      ]),
+    );
+    expect(names(page.missing)).toEqual(["ralph-asks", "ralph-done"]);
+    expect(names(page.unchecked)).toEqual(["ralph-hold", "ralph-new"]);
+    expect(names(page.present)).toEqual(["ralph-blocked", "ralph-wip"]);
+    expect(names(page.other)).toEqual(["automerge", "bug"]);
+  });
+
+  it("calls no label missing or present when the repository could not be read", () => {
+    const page = phoneLabels(view([label("ralph-wip", { onRepo: null }), label("ralph-done", { onRepo: null })]));
+    expect(page.missing).toEqual([]);
+    expect(page.present).toEqual([]);
+    expect(names(page.unchecked)).toEqual(["ralph-done", "ralph-wip"]);
+  });
+});
+
+describe("neededBy", () => {
+  it("names up to three loops and counts the rest", () => {
+    const text = (loops: string[]) => neededBy(label("x", { usedBy: users(loops) }));
+    expect(text(["bo"])).toBe("Needed by bo");
+    expect(text(["ada", "bo"])).toBe("Needed by ada and bo");
+    expect(text(["ada", "bo", "veri"])).toBe("Needed by ada, bo and veri");
+    expect(text(["ada", "bo", "veri", "tria"])).toBe("Needed by ada, bo and 2 more");
+    expect(text(EIGHTEEN)).toBe("Needed by ada, bo and 16 more");
+  });
+
+  it("says nothing for a label no loop needs", () => {
+    expect(neededBy(label("bug", { usedBy: [] }))).toBeNull();
+    expect(loopsText([])).toBe("");
+  });
+});
+
+describe("rowFact", () => {
+  it("gives the description, else who needs it, else nothing", () => {
+    expect(rowFact(label("ralph-wip", { description: "Claimed by ralph" }))).toBe("Claimed by ralph");
+    expect(rowFact(label("ralph-wip"))).toBe("Needed by ralph");
+    expect(rowFact(label("bug", { usedBy: [] }))).toBeNull();
+  });
+
+  it("counts an empty or blank description as none", () => {
+    expect(rowFact(label("ralph-wip", { description: "" }))).toBe("Needed by ralph");
+    expect(rowFact(label("ralph-wip", { description: "  " }))).toBe("Needed by ralph");
+  });
+});
+
+describe("labelState", () => {
+  it("keeps an unread repository apart from a missing label", () => {
+    expect(labelState(label("x", { onRepo: false }))).toBe("Missing from the repository");
+    expect(labelState(label("x", { onRepo: true }))).toBe("On the repository");
+    expect(labelState(label("x", { onRepo: null }))).toBe("Not checked");
+  });
+});
+
+describe("loopsByRole", () => {
+  it("groups by role in order of first appearance", () => {
+    const mixed = [...users(["bo"]), ...users(["tria"], "triager"), ...users(["ada"])];
+    expect(loopsByRole(mixed)).toEqual([
+      { role: "coder", loops: ["bo", "ada"] },
+      { role: "triager", loops: ["tria"] },
+    ]);
+    expect(loopsByRole([])).toEqual([]);
+  });
+});
+
+describe("findLabel", () => {
+  it("finds a label whose case changed since the last read", () => {
+    const now = view([label("bug"), label("Ralph-WIP")]);
+    expect(findLabel(now, labelKey("ralph-wip"))?.name).toBe("Ralph-WIP");
+    expect(findLabel(now, "RALPH-wip")?.name).toBe("Ralph-WIP");
+  });
+
+  it("gives null for a label that is gone", () => {
+    expect(findLabel(view([label("bug")]), labelKey("ralph-wip"))).toBeNull();
   });
 });
