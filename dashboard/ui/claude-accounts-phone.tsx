@@ -24,7 +24,6 @@ import {
   normalizeName,
   removalGroups,
   removalLine,
-  timeLeft,
   unregistered,
   waitingOn,
 } from "./claude-accounts-model";
@@ -249,7 +248,7 @@ export function AccountsOnPhone({
     ];
     if (state === "limited") {
       fields.push(
-        { label: "Resets", value: `${tf.stamp(account.limitedUntil!)}, in ${timeLeft(account.limitedUntil!, now)}` },
+        { label: "Resets", value: `${tf.stamp(account.limitedUntil!)}, ${accountMark(account, now).label.replace("Resets ", "")}` },
         { label: "Waiting for it", value: waiting.length === 0 ? "No agent" : <span className="font-mono">{waiting.join(", ")}</span> },
       );
     }
