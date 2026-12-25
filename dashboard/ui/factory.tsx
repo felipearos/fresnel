@@ -5,6 +5,8 @@
  * timeline says how the last hours went; the lanes are the original floor, a
  * face per agent in a lane per agent type. Above them all, the page's heading
  * and the floor in six figures, as every project page opens.
+ * On a phone the tabs come first, over a strip of counters in the Overview
+ * (`floor-phone.tsx`, #1024) and over the figures in the other views.
  *
  * It reads each project's overview (`/api/p/:id/loops`) through the
  * Query read layer (`floorRead`, `useDashboards`), the same entry the project
@@ -17,10 +19,12 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TriangleAlert } from "lucide-react";
+import { flushSync } from "react-dom";
 
 import type { DashboardLoop, ProjectView } from "../contracts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import {
   type AgentCell,
@@ -51,6 +55,8 @@ import {
   StateLegend,
   Timeline,
 } from "./factory-views";
+import { PhoneNotes, PhoneOverview } from "./floor-phone";
+import { phoneNotes } from "./floor-phone-model";
 import { emptyFloorLine, floorNotes, NO_AGENTS, projectRead } from "./floor-reads-model";
 import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
@@ -309,11 +315,21 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
   useEffect(() => setNowMs(Date.now()), [reads]);
   const history = useHistory(reads, loaded, nowMs);
   const notes = floorNotes(reads, failed);
+  // Another tree on a phone, not another layout of this one, so `max-md:` cannot say it.
+  const phone = useIsMobile();
+  const said = phoneNotes(reads, failed);
+  const section = useRef<HTMLElement>(null);
   const [view, setView] = useState<View>(() => stored(VIEW_KEY, (raw) => (isView(raw) ? raw : "overview"), "overview"));
   const choose = (next: string) => {
     if (!isView(next)) return;
     setView(next);
     store(VIEW_KEY, next);
+  };
+  /** From a counter, which leaves the page with its view: the focus goes to the tab of the new one. */
+  const jump = (next: View) => {
+    flushSync(() => choose(next));
+    section.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
   };
   const agents = useMemo(() => reads.reduce((sum, read) => sum + (read.dashboard?.loops.length ?? 0), 0), [reads]);
   // What every view draws a project and an agent from: the rail's letters, and the loop record behind each face.
@@ -326,10 +342,12 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
     return { marks: projectMarks(ids === "" ? [] : ids.split("\n")), names, loops };
   }, [reads, ids, names]);
 
+  const counts = loaded ? <Counts reads={reads} nowMs={nowMs} onInbox={() => choose("inbox")} /> : <CountsLoading />;
+
   return (
     <FloorContext.Provider value={look}>
-      <section data-thumb data-thumb-links className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
+      <section ref={section} data-thumb data-thumb-links className="space-y-4 max-md:space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-2 max-md:contents">
           <div className="max-md:contents">
             <h2 className="text-sm font-medium max-md:sr-only">All projects</h2>
             <PageProse
@@ -337,7 +355,8 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
               text="Every project's agents on one page: what needs you, who is on what and where each ticket stands."
             />
           </div>
-          {loaded ? (
+          {/* On a phone each list says its own count. */}
+          {phone ? null : loaded ? (
             <p className="text-xs text-muted-foreground tabular-nums">
               {reads.length} project{reads.length === 1 ? "" : "s"} · {agents} agent{agents === 1 ? "" : "s"}
             </p>
@@ -349,7 +368,8 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
             tabs and each view's frame draw at once and only what the reads
             fill waits, so the page opens at its own shape and never says "no
             agents" or a zero before it has read any. */}
-        {loaded && notes.length > 0 && (
+        {loaded && phone && said !== null && <PhoneNotes {...said} />}
+        {loaded && !phone && notes.length > 0 && (
           <div data-floor-notes className="flex items-start gap-2 text-xs text-status-warn">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
             {/* A reason can hold a long path, which must wrap rather than widen the page. */}
@@ -360,7 +380,7 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
             </div>
           </div>
         )}
-        {loaded ? <Counts reads={reads} nowMs={nowMs} onInbox={() => choose("inbox")} /> : <CountsLoading />}
+        {!phone && counts}
         <Tabs value={view} onValueChange={choose} className="gap-4">
           <TabStrip chosen={view} aria-label="View the factory">
             {VIEWS.map(([id, title]) => (
@@ -369,8 +389,16 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
               </TabsTrigger>
             ))}
           </TabStrip>
+          {/* On a phone the tabs come first and stay where they are: the Overview opens with a strip, and each other view with the figures. */}
+          {phone && view !== "overview" && counts}
           <TabsContent value="overview">
-            {loaded ? <Overview reads={reads} nowMs={nowMs} /> : <OverviewLoading ids={projectIds} />}
+            {phone ? (
+              <PhoneOverview reads={reads} failed={failed} loaded={loaded} ids={projectIds} nowMs={nowMs} onView={jump} />
+            ) : loaded ? (
+              <Overview reads={reads} nowMs={nowMs} />
+            ) : (
+              <OverviewLoading ids={projectIds} />
+            )}
           </TabsContent>
           <TabsContent value="inbox">{loaded ? <Inbox reads={reads} nowMs={nowMs} /> : <InboxLoading />}</TabsContent>
           <TabsContent value="matrix">

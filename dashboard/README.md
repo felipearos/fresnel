@@ -4259,7 +4259,8 @@ frame's dialogs it opens Sleep project, and it checks the automation editor's
 sheet under the same notch. It also
 measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
-of All projects, each opened by a tap on its tab; the loop page's Pause, Stop,
+of All projects, each opened by a tap on its tab, and its Overview's counters,
+sheets and failed reads (#1024); the loop page's Pause, Stop,
 their menus and Models; its Details, each row opened; the Notifications
 page's confirmation before marking every alert read, opened at both widths,
 an alert's sheet, its actions and the way back to the list (#1020), and its
@@ -4386,12 +4387,14 @@ measures and drives them there.
 - `RecordRow` (`ui/record-row.tsx`): a title of up to two lines, one line of
   facts, and optionally a status (an icon and its word), a value at the right, a
   face at the left, an indent and a thin bar. With `onOpen` the whole row is one
-  button, at least 44 px high. A row whose text may be cut must have it: there
-  is no `CutText` in a row, the sheet shows the whole. `strong` is for a record
+  button, at least 44 px high, that opens a sheet; with `href` it is a link to a
+  page. A row whose text may be cut must have one of them: there is no `CutText`
+  in a row, the sheet or the page shows the whole. `strong` is for a record
   nobody has read; with `firstGives` the first fact is the one cut, so the ones
   after it stay whole.
 - `RecordList` (same file): rows under small group headings, the `first` few and
-  a "Show all N" button.
+  a "Show all N" button. A page that opens the list from elsewhere holds its
+  state with `all` and `onAll`.
 - `DetailSheet` (`ui/detail-sheet.tsx`) with `useDetailSheet(id)`
   (`ui/use-detail-sheet.ts`): the bottom sheet a row opens.
 - `FilterSheet` (`ui/filter-sheet.tsx`): one Filter button that says how many
@@ -4472,3 +4475,17 @@ the row says and which action the sheet offers are `phoneRow` and `sheetAction`
 in `ui/learnings-model.ts`. The outcome of a filing is kept by entry on the
 page, so it outlives the sheet; from `md` up the page draws its own list, where
 an entry opens in place.
+
+### All projects on a phone
+
+Under 768 px the Overview of `/factory` is `ui/floor-phone.tsx`, with its rules
+in `ui/floor-phone-model.ts` (#1024): the strip of counters; **Needs you**, the
+stopped agents of every project with the longest stopped first, then the tickets
+that wait on a person, by reason; one row per project with one status; and the
+projects with no agent running, folded. A stopped agent's row opens its loop
+page. A reason's row opens a sheet with its tickets, and a project's a sheet with
+what its desktop card shows, Open project, and Sleep or Wake. The tabs come above
+all of it, and the other views keep their figures, under the tabs. A failed read
+is one amber line that opens to the reasons. A project's tickets are a read of
+their own (`tickets` of `ProjectRead`): while they are unread the page neither
+counts them nor says that nothing waits.

@@ -25,6 +25,14 @@ function outcomeOf(read: Read<DashboardOverview> | undefined, dashboard: Dashboa
   return { state: "loading" };
 }
 
+/** The same for the tickets. A frontier with no view is unknown, never an empty backlog, however well the request went. */
+function ticketsOf(read: Read<FrontierRead | null> | undefined, answered: boolean, frontier: FrontierRead | null, kept: ReadOutcome | undefined): ReadOutcome {
+  if (answered) return frontier !== null && frontier.view === null ? { state: "failed", message: frontier.problem ?? "no reason given" } : { state: "read" };
+  if (kept?.state === "read") return kept;
+  if (read?.state === "error") return { state: "failed", message: read.message };
+  return kept ?? { state: "loading" };
+}
+
 /**
  * One project's read as the views take it. A failed or rebound read keeps what
  * the page last held: the Query layer forgets an entry nobody has held for a
@@ -42,11 +50,13 @@ export function projectRead(
   // A ready null is an answer (a project with no frontier) and replaces the
   // kept one; an error's null only says nothing was ever read.
   const frontierAnswered = frontierRead?.state === "ready" || (frontierRead?.state === "error" && frontierRead.data !== null);
+  const frontier = frontierAnswered ? frontierRead.data : (kept?.frontier ?? null);
   return {
     id,
     outcome: outcomeOf(read, dashboard, kept?.outcome),
     dashboard,
-    frontier: frontierAnswered ? frontierRead.data : (kept?.frontier ?? null),
+    frontier,
+    tickets: ticketsOf(frontierRead, frontierAnswered, frontier, kept?.tickets),
   };
 }
 

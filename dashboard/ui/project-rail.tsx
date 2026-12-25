@@ -63,9 +63,10 @@ export function AddProjectButton({ go }: { go: (path: string) => void }) {
   return (
     <>
       <DisabledTip why={addLock.why} disabled={addLock.disabled}>
-        <Button size="sm" variant="outline" disabled={addLock.disabled} onClick={() => setAdding(true)}>
+        <Button size="sm" variant="outline" className="max-md:size-8 max-md:p-0" disabled={addLock.disabled} onClick={() => setAdding(true)}>
           <Plus className="size-3.5" />
-          Add project
+          {/* On a phone the plus alone: the header has the page's name to hold. */}
+          <span className="max-md:sr-only">Add project</span>
         </Button>
       </DisabledTip>
       <AddProjectDialog

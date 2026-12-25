@@ -211,6 +211,9 @@ const ASK_ORDER = [
   HUMAN_WHY.untriaged,
 ];
 
+/** Where a reason stands in that order, for a list that mixes the asks of several projects. */
+export const askRank = (why: string): number => ASK_ORDER.indexOf(why);
+
 /**
  * Who acts next on every open ticket of one project; empty until both of its
  * reads are in. Its PRs count only where the tickets are GitHub issues: they
@@ -252,7 +255,7 @@ export function ticketAsks(reads: readonly ProjectRead[], nowMs: number): Ticket
       ask.tickets.push({ number: ticket.number, title: ticket.title, url: issueHref(repoUrl, ticket.number), detail });
       byWhy.set(why, ask);
     }
-    asks.push(...[...byWhy.values()].sort((x, y) => ASK_ORDER.indexOf(x.why) - ASK_ORDER.indexOf(y.why)));
+    asks.push(...[...byWhy.values()].sort((x, y) => askRank(x.why) - askRank(y.why)));
   }
   return asks;
 }

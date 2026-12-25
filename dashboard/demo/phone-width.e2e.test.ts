@@ -176,7 +176,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/settings/connectors": 2.5,
   "/settings/prompts": 1,
   "/settings/danger": 1,
-  "factory:/factory": 7,
+  "factory:/factory": 1.5,
   "factory:/settings/general": 1,
   "factory:/settings/accounts": 2,
   "factory:/settings/automations": 1.5,
@@ -191,7 +191,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/usage tab Loops": 4.5,
   "/usage tab Models": 4,
   "/usage tab Days": 4,
-  "factory:/factory tab Overview": 7,
+  "factory:/factory tab Overview": 1.5,
   "factory:/factory tab Inbox": 5.5,
   "factory:/factory tab Matrix": 2.5,
   "factory:/factory tab Pipeline": 4.5,
@@ -424,8 +424,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
    * ten times real time, and All projects draws its busy projects: with the
    * clock on, a page's length would depend on how slow the host is.
    */
-  const stillPhone = async (): Promise<BrowserContext> => {
-    const context = await phone();
+  const stillPhone = async (): Promise<BrowserContext> => stoodStill(await phone());
+
+  /** The same for a context of any other screen. */
+  const stoodStill = async (context: BrowserContext): Promise<BrowserContext> => {
     await context.addInitScript(
       ({ seed, speed }) => {
         // `STORAGE_KEY` of `boot.ts`, which only runs in a browser. Kept over the pages of one context, as a visitor's is.
@@ -742,6 +744,308 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       }
     }, stillPhone);
     expect(problems, problems.join("\n")).toEqual([]);
+  });
+
+  describe("All projects on a phone (#1024)", () => {
+    const STRIP = '[data-slot="summary-strip"]';
+    const ROW = '[data-slot="record-row"]';
+    /** The header's height: a place that was jumped to starts right under it. */
+    const HEADER = 48;
+
+    const sheetOn = (page: Page): Locator => page.locator("[data-detail-sheet]");
+    /** By its mark: what needs you names the project in its rows too. */
+    const projectRow = (page: Page, id: string): Locator => page.locator(`[data-record="floor-project:${id}"]`);
+    const counter = (page: Page, label: string): Locator => page.locator(STRIP).getByRole("button", { name: label });
+    const heading = (page: Page, name: string | RegExp): Locator => page.getByRole("heading", { level: 3, name });
+
+    async function waitFocus(place: Locator, what: string): Promise<void> {
+      await expect.poll(() => place.evaluate((element) => element === document.activeElement), { timeout: RENDER_TIMEOUT_MS, message: `the focus is on ${what}` }).toBe(true);
+    }
+
+    /** Where a jump leaves its place: under the header with 8px of room, and not further down. */
+    async function expectUnderHeader(place: Locator): Promise<void> {
+      const { y } = await boxOf(place);
+      expect(y).toBeGreaterThanOrEqual(HEADER);
+      expect(y).toBeLessThanOrEqual(HEADER + 16);
+    }
+
+    async function openSheet(page: Page, row: Locator): Promise<Locator> {
+      await row.tap();
+      await sheetOn(page).waitFor();
+      await still(page);
+      return sheetOn(page);
+    }
+
+    /** As the phone's own Back. */
+    async function backOut(page: Page): Promise<void> {
+      await page.evaluate(() => history.back());
+      await sheetOn(page).waitFor({ state: "detached" });
+    }
+
+    const faultsOf = async (page: Page, what: string, width: number): Promise<string[]> =>
+      (await page.evaluate(auditPage)).map(({ rule, element, detail }) => `${what} at ${width}px: ${rule}: ${element} (${detail})`);
+
+    /** How a project's reads are answered, by project id or "*" for all of them; the demo's own answer when it has no line. */
+    type Reads = Record<string, "fail" | "never" | "empty" | "no tickets" | "tickets pending">;
+    type Steered = Window & { __reads: Reads; __sent: string[] };
+
+    /**
+     * A phone at All projects whose project reads answer as `reads` says from
+     * the very first. The demo puts its own `fetch` on the window when it
+     * boots, so what it puts there is wrapped, not what was there before.
+     */
+    async function steeredPhone(reads: Reads): Promise<{ context: BrowserContext; page: Page }> {
+      const context = await stillPhone();
+      await context.addInitScript((first) => {
+        const seen = window as unknown as Steered;
+        seen.__reads = first;
+        seen.__sent = [];
+        let real = window.fetch;
+        const steered = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+          const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
+          const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+          if (method !== "GET") seen.__sent.push(`${method} ${pathname}`);
+          const [, project, read] = /^\/api\/p\/([^/]+)\/(loops|frontier)$/.exec(pathname) ?? [];
+          const how = project === undefined ? undefined : (seen.__reads[project] ?? seen.__reads["*"]);
+          if (how === "never") return new Promise(() => {});
+          if (how === "fail" && read === "loops") return Response.json({ message: "the host is away" }, { status: 500 });
+          if (how === "empty" && read === "frontier") return Response.json(null);
+          if (how === "tickets pending" && read === "frontier") return new Promise(() => {});
+          // As the server answers a census it could not take: a good response that holds none.
+          if (how === "no tickets" && read === "frontier") return Response.json({ readAt: new Date().toISOString(), view: null, problem: "the quota is spent" });
+          const response = await real.call(window, input, init);
+          return how === "empty" ? Response.json({ ...(await response.json()), loops: [], frontier: null }) : response;
+        };
+        Object.defineProperty(window, "fetch", { configurable: true, get: () => steered, set: (next: typeof window.fetch) => { real = next; } });
+      }, reads);
+      const page = await context.newPage();
+      page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+      await page.goto(`${demo!.origin}/factory`, { timeout: RENDER_TIMEOUT_MS });
+      return { context, page };
+    }
+
+    it("opens on the counters, what needs you and the first project, and its counters go to what they count", async () => {
+      await onEachScreen("/factory", async (page, width) => {
+        const counters = await page.locator(`${STRIP} button`).allInnerTexts();
+        expect(counters.slice(0, 2)).toEqual(["3 agents stopped", "19 tickets need you"]);
+        for (const text of counters) expect(text).toMatch(/^[1-9]\d* \S/);
+
+        const needs = page.locator("section").filter({ has: heading(page, "Needs you") }).last();
+        const rows = needs.locator(ROW);
+        expect(await rows.count()).toBe(5);
+        const showAll = needs.getByRole("button", { name: "Show all 13" });
+        if (width === SCREENS[0].width) {
+          const ends = async (part: Locator): Promise<number> => {
+            const { y, height } = await boxOf(part);
+            return y + height;
+          };
+          for (const part of [page.locator(STRIP), rows.nth(4), showAll, heading(page, /^Projects/), projectRow(page, SHOWCASE_ID)]) {
+            expect(await ends(part), `${part} ends on the first screen`).toBeLessThanOrEqual(SCREENS[0].height);
+          }
+          const intro = page.getByText("Every project's agents on one page").filter({ visible: true });
+          expect(await intro.count()).toBe(0);
+          await page.getByRole("button", { name: "About this page" }).tap();
+          await intro.waitFor();
+          await page.keyboard.press("Escape");
+          await intro.waitFor({ state: "detached" });
+        }
+
+        // The stopped agents are the links, the tickets under them open a sheet.
+        expect(await rows.evaluateAll((all) => all.map((row) => row.tagName))).toEqual(["A", "A", "A", "BUTTON", "BUTTON"]);
+        expect(await rows.first().getAttribute("href")).toBe(ofProject("/loops/fay"));
+        const minutes = (await rows.allInnerTexts()).slice(0, 3).map((text) => {
+          const [, count, unit] = /stopped for\s+(\d+)\s*([mhd])/.exec(text) ?? [];
+          return Number(count) * { m: 1, h: 60, d: 1440 }[unit as "m" | "h" | "d"];
+        });
+        expect(minutes.every((value) => value > 0), String(minutes)).toBe(true);
+        expect(minutes).toEqual([...minutes].sort((a, b) => b - a));
+
+        // From the bottom of the page, so that the jump has somewhere to go.
+        await counter(page, "agents stopped").evaluate((button) => {
+          window.scrollTo(0, document.documentElement.scrollHeight);
+          (button as HTMLElement).click();
+        });
+        await waitFocus(heading(page, "Needs you"), "Needs you");
+        await expectUnderHeader(heading(page, "Needs you"));
+
+        await counter(page, "tickets need you").tap();
+        await needs.getByRole("button", { name: "Show fewer" }).waitFor();
+        expect(await rows.count()).toBe(13);
+        const firstTicket = needs.locator("li > div").filter({ has: page.locator(`button${ROW}`) }).first();
+        await waitFocus(firstTicket, "the first ticket");
+        await expectUnderHeader(firstTicket);
+        const problems = await faultsOf(page, "the whole list", width);
+
+        for (const [label, tab] of [["working", "Inbox"], ["queued", "Pipeline"]] as const) {
+          await counter(page, label).tap();
+          const chosen = page.getByRole("tab", { name: tab, selected: true });
+          await chosen.waitFor();
+          await waitFocus(chosen, `the ${tab} tab`);
+          await page.getByRole("tab", { name: "Overview" }).tap();
+          await page.locator(STRIP).waitFor();
+        }
+        expect(problems, problems.join("\n")).toEqual([]);
+      }, stillPhone);
+    });
+
+    it("opens a project's card and a reason's tickets in a sheet, and Back closes it", async () => {
+      const { context, page } = await steeredPhone({});
+      try {
+        const problems: string[] = [];
+        for (const screen of SCREENS) {
+          await page.setViewportSize(screen);
+          expect(await rendered(page)).toBe(true);
+          await settled(page, screen.width);
+
+          const project = await openSheet(page, projectRow(page, SHOWCASE_ID));
+          await project.getByText("14 of 25 agents mid-iteration", { exact: true }).waitFor();
+          expect(await project.getByRole("link", { name: /\bfay\b/ }).count()).toBeGreaterThan(0);
+          expect(await project.innerText()).toMatch(/[1-9]\d* queued/);
+          expect(await project.getByRole("link", { name: "Open project" }).getAttribute("href")).toBe(`/p/${SHOWCASE_ID}`);
+          const sleep = project.getByRole("button", { name: "Sleep…" });
+          await sleep.waitFor();
+          expect((await boxOf(sleep)).height).toBeGreaterThanOrEqual(44);
+          problems.push(...(await faultsOf(page, "a project's sheet", screen.width)));
+
+          await still(page);
+          await sleep.tap();
+          const dialog = page.getByRole("dialog", { name: `Put ${SHOWCASE_ID} to sleep?` });
+          await dialog.waitFor();
+          await page.keyboard.press("Escape");
+          await dialog.waitFor({ state: "detached" });
+          // The tap only asks: nothing went out before it was confirmed.
+          expect(await page.evaluate(() => (window as unknown as Steered).__sent)).toEqual([]);
+          await backOut(page);
+
+          const showAll = page.getByRole("button", { name: "Show all 13" });
+          if (await showAll.isVisible()) await showAll.tap();
+          const reason = await openSheet(page, page.locator(ROW).filter({ hasText: "5 tickets stuck on a blocked label" }));
+          const tickets = await reason.locator("li").evaluateAll((all) => all.map((ticket) => ticket.querySelector("p")?.textContent ?? ""));
+          expect(tickets).toHaveLength(5);
+          expect(tickets.filter((why) => why.trim() === "")).toEqual([]);
+          expect(await reason.getByRole("link", { name: "Open backlog" }).getAttribute("href")).toBe(ofProject("/backlog"));
+          problems.push(...(await faultsOf(page, "a reason's sheet", screen.width)));
+          await backOut(page);
+        }
+
+        const asleep = page.locator(ROW).filter({ hasText: "Asleep" });
+        await asleep.waitFor();
+        const sheet = await openSheet(page, asleep);
+        expect(await sheet.getByRole("link", { name: "Open project" }).getAttribute("href")).toBe("/p/night-batch");
+        await sheet.getByRole("button", { name: "Wake" }).waitFor();
+        expect(problems, problems.join("\n")).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("names the projects and claims no figure while their reads are pending", async () => {
+      const { context, page } = await steeredPhone({ "*": "never" });
+      try {
+        await page.getByText("Kitchen sink", { exact: true }).filter({ visible: true }).waitFor();
+        expect(await page.locator(STRIP).count()).toBe(0);
+        expect(await page.locator("[data-page-body]").innerText()).not.toContain("0");
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("says which project was not read, and why", async () => {
+      const { context, page } = await steeredPhone({ storefront: "fail" });
+      try {
+        expect(await rendered(page)).toBe(true);
+        const row = page.locator(ROW).filter({ hasText: "Not read" });
+        await row.waitFor();
+        expect(await row.innerText()).toContain("storefront");
+        // Its zeros would be a claim nobody checked.
+        expect(await row.innerText()).not.toMatch(/\d/);
+        const notes = page.locator("[data-floor-notes]");
+        const line = notes.getByRole("button", { name: "1 project not read" });
+        expect(await notes.innerText()).toBe("1 project not read");
+        await line.tap();
+        await notes.getByText(/^storefront could not be read: .*the host is away/).waitFor();
+        const sheet = await openSheet(page, row);
+        await sheet.getByText("Could not be read", { exact: true }).waitFor();
+        await sheet.getByText(/the host is away/).waitFor();
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("keeps a project's facts under Old read when a read fails after a good one", async () => {
+      const { context, page } = await steeredPhone({});
+      try {
+        expect(await rendered(page)).toBe(true);
+        const row = projectRow(page, "storefront");
+        const before = await row.innerText();
+        expect(before).toMatch(/\d+ of \d+ working/);
+        await page.evaluate(() => void ((window as unknown as Steered).__reads = { storefront: "fail" }));
+        // All projects polls every 15 seconds and a loaded host reads slowly: two polls and some.
+        await row.filter({ hasText: "Old read" }).waitFor({ timeout: 60_000 });
+        expect(await row.innerText()).toContain(/\d+ of \d+ working.*/.exec(before)![0]);
+        await page.locator("[data-floor-notes]").getByRole("button", { name: "1 project not read" }).waitFor();
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("says so when nothing is waiting", async () => {
+      const { context, page } = await steeredPhone({ "*": "empty" });
+      try {
+        await page.getByText("Nothing is waiting on you.", { exact: true }).waitFor();
+        expect(await heading(page, "Needs you").count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("does not take tickets it could not read for none", async () => {
+      const { context, page } = await steeredPhone({ "*": "empty", storefront: "no tickets" });
+      try {
+        await page.getByText("Nothing is waiting on you on the projects that were read.", { exact: true }).waitFor();
+        await page.locator("[data-floor-notes]").getByRole("button", { name: "1 project not read" }).tap();
+        await page.getByText("The tickets of storefront could not be read: the quota is spent", { exact: true }).waitFor();
+        const row = projectRow(page, "storefront");
+        expect(await row.innerText()).toContain("Tickets not read");
+        const sheet = await openSheet(page, row);
+        await sheet.getByText("The tickets could not be read: the quota is spent", { exact: true }).waitFor();
+        expect(await sheet.getByText("No tickets.").count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("claims no count and no empty list while tickets are pending", async () => {
+      const { context, page } = await steeredPhone({ "*": "tickets pending" });
+      try {
+        // The stopped agents are known, how many tickets join them is not.
+        await heading(page, "Needs you").waitFor();
+        expect((await heading(page, "Needs you").innerText()).trim()).toBe("Needs you");
+        expect(await page.getByText(/^Nothing is waiting on you/).count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("is as it was on a desktop: six tabs, six figures and the project cards", async () => {
+      const context = await stoodStill(await browser!.newContext({ viewport: { width: 1280, height: 900 } }));
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}/factory`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        expect(await page.getByRole("tablist", { name: "View the factory" }).getByRole("tab").allTextContents()).toEqual(FACTORY_VIEWS);
+        await page.getByText("10 projects · 56 agents", { exact: true }).waitFor();
+        // The figures stand over the tabs, each a number and its label.
+        const figures = page.locator("[data-page-body] .text-2xl + span");
+        expect(await figures.allTextContents()).toEqual(["working", "waiting on CI", "idle", "need you", "queued", "shipped 24h"]);
+        await page.getByRole("button", { name: /^13\s*need you$/ }).waitFor();
+        expect(await page.locator("[data-project-card]").count()).toBeGreaterThan(0);
+        expect(await page.locator(`${STRIP}, ${ROW}`).count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
   });
 
   it("has no fault in the loop page's Details, each row opened by a tap", async () => {
@@ -3005,6 +3309,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // The alert with the most to open: a pull request, a ticket and its loop.
       { sheet: "alert", path: ofProject("/notifications"), open: [press(/CI is red on PR #7102/)], save: null },
       { sheet: "alert filters", path: ofProject("/notifications"), open: [press("Filter")], save: /^Show 45$/ },
+      // The longest project, and a reason's tickets behind "Show all" (#1024).
+      { sheet: "floor project", path: "/factory", open: [(page) => page.locator(`[data-record="floor-project:${SHOWCASE_ID}"]`).click()], save: null },
+      { sheet: "floor tickets", path: "/factory", open: [press(/^Show all \d+$/), press(/^5 tickets stuck on a blocked label/)], save: null },
       { sheet: "gallery record", path: ofProject("/states"), open: [press(/^Keep the streaming region/)], save: null },
       { sheet: "gallery second view", path: ofProject("/states"), open: [press(/^Keep the streaming region/), press("Read the log")], save: null },
       { sheet: "gallery without a foot", path: ofProject("/states"), open: [press(/^Nightly backup/)], save: null },

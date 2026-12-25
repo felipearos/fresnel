@@ -1,13 +1,14 @@
 /**
  * The phone form of a table row or a list item (#993): a title, one line of
  * facts under it and a value at the right. A row that opens something is one
- * button as wide as the screen, so there is no small target to hit.
+ * button or link as wide as the screen, so there is no small target to hit.
  */
 import { CheckCheck, CircleCheck, CircleDashed, Info, type LucideIcon, OctagonX, TriangleAlert } from "lucide-react";
 import { Fragment, type ReactNode, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { InAppLink } from "./in-app-link";
 import { barShare, presentFacts, RECORD_LIST_TEXTS, type RecordGroup, type RecordListTexts, shownGroups } from "./record-list-model";
 
 export type RecordTone = "good" | "warn" | "bad" | "info" | "done" | "quiet";
@@ -27,7 +28,7 @@ const STATUS_LOOK: Record<RecordTone, { icon: LucideIcon; color: string }> = {
   quiet: { icon: CircleDashed, color: "text-muted-foreground" },
 };
 
-function StatusMark({ status }: { status: RecordStatus }) {
+export function StatusMark({ status }: { status: RecordStatus }) {
   const { icon: Icon, color } = STATUS_LOOK[status.tone];
   return (
     <span className={cn("inline-flex max-w-full shrink-0 items-center gap-1", color)}>
@@ -47,12 +48,13 @@ function Dot() {
   );
 }
 
-function RowBar({ value, label, inButton }: { value: number; label: string; inButton: boolean }) {
+function RowBar({ value, label, inControl }: { value: number; label: string; inControl: boolean }) {
   const percent = Math.round(barShare(value) * 100);
   const track = "mt-1.5 block h-[3px] w-full overflow-hidden rounded-full bg-muted";
   const fill = <span className="block h-full rounded-full bg-foreground/60" style={{ width: `${percent}%` }} />;
   // A button's children are presentational: a meter in one is never announced, but its text is.
-  if (inButton) {
+  // A link is named by its text, so the share goes in the same way.
+  if (inControl) {
     return (
       <>
         <span className="sr-only">{`${label} ${percent}%`}</span>
@@ -77,8 +79,8 @@ function RowBar({ value, label, inButton }: { value: number; label: string; inBu
   );
 }
 
-export interface RecordRowProps {
-  /** Text and inline marks only: the row is a button. */
+interface RecordRowBase {
+  /** Text and inline marks only: the row is a button or a link. */
   title: ReactNode;
   /** The title in medium weight, for a record nobody has looked at yet. */
   strong?: boolean;
@@ -94,17 +96,24 @@ export interface RecordRowProps {
   indent?: number;
   /** How far along the record is, 0 to 1. */
   bar?: { value: number; label: string };
-  /**
-   * With it the whole row is a button that opens a dialog, the detail sheet.
-   * A row whose text may be cut needs one: nothing else shows the rest.
-   */
-  onOpen?: () => void;
   /** Names the row, so the sheet it opened can give the focus back to it. */
   record?: string;
   className?: string;
 }
 
-export function RecordRow({ title, strong = false, facts, firstGives = false, status, value, leading, indent = 0, bar, onOpen, record, className }: RecordRowProps) {
+/**
+ * A row does one thing when pressed, so it takes one of these at most. A row
+ * whose text may be cut needs one: nothing else shows the rest.
+ */
+type RecordRowPress =
+  /** The whole row is a button that opens a dialog, the detail sheet. */
+  | { onOpen?: () => void; href?: undefined }
+  /** The whole row is a link to a page of this app. */
+  | { href?: string; onOpen?: undefined };
+
+export type RecordRowProps = RecordRowBase & RecordRowPress;
+
+export function RecordRow({ title, strong = false, facts, firstGives = false, status, value, leading, indent = 0, bar, onOpen, href, record, className }: RecordRowProps) {
   const shownFacts = presentFacts(facts);
   const dotted = shownFacts.map((fact, index) => (
     <Fragment key={index}>
@@ -142,11 +151,23 @@ export function RecordRow({ title, strong = false, facts, firstGives = false, st
             )}
           </span>
         )}
-        {bar && <RowBar value={bar.value} label={bar.label} inButton={onOpen !== undefined} />}
+        {bar && <RowBar value={bar.value} label={bar.label} inControl={onOpen !== undefined || href !== undefined} />}
       </span>
     </span>
   );
 
+  const pressLook = cn(
+    // The ring is inset: a row reaches the edge of the screen, which would cut one drawn outside it.
+    "cursor-pointer transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted",
+    look,
+  );
+  if (href !== undefined) {
+    return (
+      <InAppLink href={href} data-slot="record-row" data-record={record} className={pressLook}>
+        {content}
+      </InAppLink>
+    );
+  }
   if (!onOpen) {
     return (
       <div data-slot="record-row" data-record={record} className={look}>
@@ -161,11 +182,7 @@ export function RecordRow({ title, strong = false, facts, firstGives = false, st
       data-record={record}
       aria-haspopup="dialog"
       onClick={onOpen}
-      className={cn(
-        // The ring is inset: a row reaches the edge of the screen, which would cut one drawn outside it.
-        "cursor-pointer transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted",
-        look,
-      )}
+      className={pressLook}
     >
       {content}
     </button>
@@ -179,10 +196,15 @@ export interface RecordListProps<T> {
   /** How many items show before the button, across the groups; all of them when absent. */
   first?: number;
   texts?: Partial<RecordListTexts>;
+  /** Whether all of it shows, for a page that opens the list from elsewhere; the list keeps its own when absent. */
+  all?: boolean;
+  /** Called with what the button asks for. */
+  onAll?: (all: boolean) => void;
 }
 
-export function RecordList<T>({ groups, render, itemKey, first, texts }: RecordListProps<T>) {
-  const [all, setAll] = useState(false);
+export function RecordList<T>({ groups, render, itemKey, first, texts, all: given, onAll }: RecordListProps<T>) {
+  const [own, setOwn] = useState(false);
+  const all = given ?? own;
   const id = useId();
   const shown = shownGroups(groups, first, all);
   const words = { ...RECORD_LIST_TEXTS, ...texts };
@@ -211,7 +233,10 @@ export function RecordList<T>({ groups, render, itemKey, first, texts }: RecordL
           type="button"
           variant="link"
           aria-expanded={all}
-          onClick={() => setAll(!all)}
+          onClick={() => {
+            setOwn(!all);
+            onAll?.(!all);
+          }}
           className="h-auto min-h-11 w-full whitespace-normal"
         >
           {all ? words.showFewer : words.showAll(shown.total)}
