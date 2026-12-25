@@ -27,7 +27,7 @@ import {
   type ReadOutcome,
   SHIPPED_WINDOW_MS,
 } from "./factory-model";
-import { issueHref } from "./issue-link";
+import { hrefOn, issueHref } from "./issue-link";
 import { pullHref } from "./repositories";
 
 /** An agent with what it is doing spelled out, for the views that write it instead of hovering it. */
@@ -595,7 +595,8 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         key: `${id}:${number}`,
         number,
         title,
-        url: issueHref(repoUrl, number),
+        // This project's own tracker: the page draws several, and the shell knows one.
+        url: hrefOn(dashboard.tracker, repoUrl, number),
         agent,
         pr: pull === undefined ? null : { number: pull.pr, state: pull.state, url: pullUrl(pull) },
         held,
@@ -658,7 +659,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         key: `${id}:${pull.issue}`,
         number: pull.issue,
         title: titles.get(pull.issue) ?? `PR #${pull.pr}`,
-        url: issueHref(repoUrl, pull.issue),
+        url: hrefOn(dashboard.tracker, repoUrl, pull.issue),
         agent: null,
         pr: { number: pull.pr, state: "merged", url: pullUrl(pull) },
         held: null,

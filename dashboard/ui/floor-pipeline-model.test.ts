@@ -9,10 +9,13 @@ import {
   FIRST_STAGE,
   healthLine,
   offTicket,
+  readRows,
   sheetTab,
   STAGES,
+  stageLine,
   stageProjects,
   standsLine,
+  ticketsRead,
 } from "./floor-pipeline-model";
 import { tabKey } from "./side-panel-model";
 
@@ -307,8 +310,35 @@ describe("an empty stage", () => {
   });
 });
 
+describe("a stage read in part", () => {
+  const read = (id: string, tickets: ReadOutcome): ProjectRead => ({ id, outcome: { state: "read" }, dashboard: null, frontier: null, tickets });
+  const good: ReadOutcome = { state: "read" };
+  const bad: ReadOutcome = { state: "failed", message: "no answer" };
+  const wait: ReadOutcome = { state: "loading" };
+  const rows = [row("a", { review: [card(1, { pr: pull("green") })] }), row("b", { coding: [card(2)] })];
+  const line = (...reads: ProjectRead[]) => stageLine("review", stageHealth(rows), reads, NOW);
+
+  it("gives no all-clear before every project's tickets were read", () => {
+    expect(line(read("a", good), read("b", good))).toEqual({ text: "none failing", tone: "good" });
+    expect(line(read("a", good), read("b", wait))).toEqual({ text: "Reading the tickets…", tone: "muted" });
+    expect(line(read("a", good), read("b", bad))).toEqual({ text: "none failing on the projects that were read", tone: "muted" });
+  });
+
+  it("stages no project whose tickets are still being read, and opens none for being first", () => {
+    expect(readRows(rows, [read("a", good), read("b", wait)]).map(({ id }) => id)).toEqual(["a"]);
+    expect(readRows(rows, [read("a", good), read("b", bad)]).map(({ id }) => id)).toEqual(["a", "b"]);
+    expect(stageProjects(rows, "review", NOW, true).map(({ startsOpen }) => startsOpen)).toEqual([false]);
+    expect(stageProjects([row("a", { review: [failing(1)] })], "review", NOW, true)[0]!.startsOpen).toBe(true);
+  });
+
+  it("takes a ticket for gone only when its project's tickets were read", () => {
+    const reads = [read("a", good), read("b", wait), read("c", bad)];
+    expect(["a:1", "b:1", "c:1", "d:1"].map((key) => ticketsRead(reads, key))).toEqual([true, false, false, false]);
+  });
+});
+
 it("names the agents on no ticket and counts the ones that are down", () => {
-  const benched = (loop: string, state: AgentState): AgentLine => ({
+  const benched = (loop: string, state: AgentState, issue: number | null = null): AgentLine => ({
     key: `acme:${loop}`,
     project: "acme",
     loop,
@@ -317,7 +347,7 @@ it("names the agents on no ticket and counts the ones that are down", () => {
     hover: { role: "coder", ticket: null, case: null, phase: null, last: null, age: null, stop: null },
     href: `/p/acme/loops/${loop}`,
     role: "coder",
-    issue: null,
+    issue,
     title: null,
     issueUrl: null,
     phase: null,
@@ -326,9 +356,10 @@ it("names the agents on no ticket and counts the ones that are down", () => {
   });
   expect(
     offTicket([
-      row("a", {}, [benched("tria", "idle"), benched("remo", "down"), benched("medi", "paused"), benched("doc", "down")]),
+      row("a", {}, [benched("tria", "idle"), benched("remo", "down"), benched("medi", "paused"), benched("doc", "down"), benched("rita", "working", 50)]),
       row("b", { coding: [card(1)] }),
       row("c", {}, [benched("rulo", "down")]),
+      row("d", {}, [benched("clara", "working", 7)]),
     ]),
   ).toEqual([
     { project: "a", awake: ["tria", "medi"], down: 2 },

@@ -26,7 +26,7 @@ import {
   ticketVerdict,
   ticketWrong,
 } from "./factory-views-model";
-import { ticketsOutcome } from "./floor-phone-model";
+import { ticketsOutcome, ticketsPending } from "./floor-phone-model";
 import { emptyFloorLine } from "./floor-reads-model";
 import type { AddressTab } from "./panel-address";
 
@@ -155,8 +155,13 @@ function shipped(chips: readonly TicketChip[], nowMs: number): Pick<StageProject
   return { summary: last === null ? null : `last ${last} ago`, groups: [{ key: "all", title: null, chips: [...chips] }] };
 }
 
-/** The stage's folds: the projects with trouble first and open, or the first one open when nothing is wrong. */
-export function stageProjects(rows: readonly PipelineRow[], stage: StageColumn, nowMs: number): StageProject[] {
+/**
+ * The stage's folds: the projects with trouble first and open, or the first
+ * one open when nothing is wrong. `pending` while some project's tickets are
+ * still being read: nobody knows yet that nothing is wrong, and a fold opened
+ * for that stays open.
+ */
+export function stageProjects(rows: readonly PipelineRow[], stage: StageColumn, nowMs: number, pending = false): StageProject[] {
   const projects = rows
     .filter((row) => row.columns[stage].length > 0)
     .map((row) => {
@@ -170,7 +175,7 @@ export function stageProjects(rows: readonly PipelineRow[], stage: StageColumn, 
     });
   const wrong = projects.filter((project) => project.troubled.length > 0);
   const fine = projects.filter((project) => project.troubled.length === 0);
-  return [...wrong, ...fine].map((project, index) => ({ ...project, startsOpen: wrong.length > 0 ? project.troubled.length > 0 : index === 0 }));
+  return [...wrong, ...fine].map((project, index) => ({ ...project, startsOpen: wrong.length > 0 ? project.troubled.length > 0 : index === 0 && !pending }));
 }
 
 /* ------------------------------------------------------------------- stage */
@@ -200,6 +205,30 @@ export function healthLine(stage: StageColumn, health: StageHealth, nowMs: numbe
   }
 }
 
+/** The rows worth staging: until a project's tickets are read, its agents on CI would pass for coding. */
+export function readRows(rows: readonly PipelineRow[], reads: readonly ProjectRead[]): PipelineRow[] {
+  const waits = new Set(reads.filter((read) => ticketsOutcome(read).state === "loading").map(({ id }) => id));
+  return rows.filter(({ id }) => !waits.has(id));
+}
+
+/** The health line, or what keeps it from being one: a figure of a part of the projects is not the stage's. */
+export function stageLine(stage: StageColumn, health: StageHealth, reads: readonly ProjectRead[], nowMs: number): StatusPart {
+  if (ticketsPending(reads)) return { text: "Reading the tickets…", tone: "muted" };
+  const line = healthLine(stage, health, nowMs);
+  if (wholeReads(reads).every(({ outcome }) => outcome.state === "read")) return line;
+  return { text: `${line.text} on the projects that were read`, tone: line.tone === "good" ? "muted" : line.tone };
+}
+
+/** Whether a ticket missing from the rows has really left them, by its key: its project's tickets were read. */
+export function ticketsRead(reads: readonly ProjectRead[], key: string): boolean {
+  const project = key.slice(0, key.lastIndexOf(":"));
+  return wholeReads(reads).some(({ id, outcome }) => id === project && outcome.state === "read");
+}
+
+/** Each read with its tickets' outcome for its own: they may be what the stage lacks. */
+const wholeReads = (reads: readonly ProjectRead[]): ProjectRead[] =>
+  reads.map((read) => (read.outcome.state === "read" ? { ...read, outcome: ticketsOutcome(read) } : read));
+
 const EMPTY_STAGE: Record<StageColumn, string> = {
   queued: "Nothing queued",
   coding: "Nothing in hand",
@@ -209,17 +238,21 @@ const EMPTY_STAGE: Record<StageColumn, string> = {
 
 /** What stands for an empty stage. A project whose tickets were not read counts as not read: they may be in it. */
 export function emptyStageLine(stage: StageColumn, reads: readonly ProjectRead[]): string {
-  const whole = reads.map((read) => (read.outcome.state === "read" ? { ...read, outcome: ticketsOutcome(read) } : read));
-  return emptyFloorLine(whole, { all: `${EMPTY_STAGE[stage]}.`, some: `${EMPTY_STAGE[stage]} on the projects that were read.` });
+  return emptyFloorLine(wholeReads(reads), { all: `${EMPTY_STAGE[stage]}.`, some: `${EMPTY_STAGE[stage]} on the projects that were read.` });
 }
 
-/** The agents on no ticket, per project that has one: the ones that are up by name, the rest as a count. */
+/**
+ * The agents on no ticket, per project that has one: the ones that are up by
+ * name, the rest as a count. The bench also has those on a ticket the row
+ * shows under another agent, or in the queue: they hold one.
+ */
 export function offTicket(rows: readonly PipelineRow[]): { project: string; awake: string[]; down: number }[] {
   return rows
-    .filter((row) => row.bench.length > 0)
-    .map((row) => {
-      const awake = row.bench.filter((agent) => agent.state !== "down").map((agent) => agent.loop);
-      return { project: row.id, awake, down: row.bench.length - awake.length };
+    .map((row) => ({ project: row.id, free: row.bench.filter((agent) => agent.issue === null) }))
+    .filter(({ free }) => free.length > 0)
+    .map(({ project, free }) => {
+      const awake = free.filter((agent) => agent.state !== "down").map((agent) => agent.loop);
+      return { project, awake, down: free.length - awake.length };
     });
 }
 

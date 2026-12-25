@@ -835,22 +835,6 @@ const PR_DOT: Record<PullState, string> = {
 /** How many chips a column shows before it says "+n". */
 const COLUMN_LIMIT = 6;
 
-/**
- * The pipeline's table on a phone, where five columns do not fit: the stage
- * figures sit two by two on top, and each project is a block with its stages
- * under each other, every one under its own name.
- */
-const STACK = {
-  table: "max-md:block",
-  heads: "max-md:grid max-md:grid-cols-2 max-md:px-2",
-  projectHead: "max-md:hidden",
-  head: "max-md:flex max-md:items-center",
-  row: "max-md:block max-md:py-1.5",
-  project: "max-md:block max-md:py-1.5",
-  cell: "max-md:block max-md:px-4 max-md:py-1.5",
-  label: "mb-1 block text-xs text-muted-foreground md:hidden",
-} as const;
-
 const CHIP = "inline-flex h-6 items-center gap-1.5 rounded-md border px-1.5 text-xs";
 
 const PR_WORD: Record<PullState, string> = {
@@ -2043,18 +2027,18 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
     <DrawerContext.Provider value={openDrawer}>
       <div className="space-y-3">
         <Framed>
-          <Table className={cn("table-fixed", STACK.table)}>
-            <TableHeader className={STACK.table}>
-              <TableRow className={cn("hover:bg-transparent", STACK.heads)}>
-                <TableHead className={cn(HEAD, "w-56 pl-4", STACK.projectHead)}>Project</TableHead>
+          <Table className="table-fixed">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
                 {STAGE_COLUMNS.map((column) => (
-                  <TableHead key={column} className={cn(HEAD, "h-auto", STACK.head)}>
+                  <TableHead key={column} className={cn(HEAD, "h-auto")}>
                     <StageHead column={column} health={health} nowMs={nowMs} />
                   </TableHead>
                 ))}
               </TableRow>
             </TableHeader>
-            <TableBody className={STACK.table}>
+            <TableBody>
               {rows.map((row) => {
                 const awake = row.bench.filter((agent) => agent.state !== "down");
                 const down = row.bench.length - awake.length;
@@ -2063,14 +2047,14 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
                   <TableRow
                   key={row.id}
                   data-pipeline-row={row.id}
-                  className={cn("scroll-mt-16", STACK.row, open ? "hover:bg-transparent" : "cursor-pointer")}
+                  className={cn("scroll-mt-16", open ? "hover:bg-transparent" : "cursor-pointer")}
                   onClick={(event) => {
                     // A chip, a card, a link or the toggle keeps its own click; the rest of a folded row opens it.
                     if (open || (event.target as Element).closest("a, button, [data-chip]")) return;
                     expand(row.id);
                   }}
                 >
-                    <TableCell className={cn("py-3 pl-4 align-top whitespace-normal", STACK.project)}>
+                    <TableCell className="py-3 pl-4 align-top whitespace-normal">
                       <div className="flex items-center gap-1">
                         <ProjectName id={row.id} />
                         <Button
@@ -2094,8 +2078,7 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
                       )}
                     </TableCell>
                     {STAGE_COLUMNS.map((column) => (
-                      <TableCell key={column} className={cn("py-3 align-top whitespace-normal", STACK.cell)}>
-                        <span className={STACK.label}>{COLUMN_TITLE[column]}</span>
+                      <TableCell key={column} className="py-3 align-top whitespace-normal">
                         {open ? (
                           <ExpandedCell chips={row.columns[column]} project={row.id} column={column} nowMs={nowMs} />
                         ) : (
@@ -2448,27 +2431,26 @@ export function PipelineLoading({ ids }: { ids: readonly string[] }) {
     <div className="space-y-3">
       <Loading label={LOADING_LABEL}>
         <Framed>
-          <Table className={cn("table-fixed", STACK.table)}>
-            <TableHeader className={STACK.table}>
-              <TableRow className={cn("hover:bg-transparent", STACK.heads)}>
-                <TableHead className={cn(HEAD, "w-56 pl-4", STACK.projectHead)}>Project</TableHead>
+          <Table className="table-fixed">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
                 {STAGE_COLUMNS.map((column) => (
-                  <TableHead key={column} className={cn(HEAD, STACK.head)}>
+                  <TableHead key={column} className={HEAD}>
                     {COLUMN_TITLE[column]}
                   </TableHead>
                 ))}
               </TableRow>
             </TableHeader>
-            <TableBody className={STACK.table}>
+            <TableBody>
               {placeholderIds(ids).map((id, index) => (
-                <TableRow key={id ?? index} className={cn("hover:bg-transparent", STACK.row)}>
-                  <TableCell className={cn("py-3 pl-4 align-top whitespace-normal", STACK.project)}>
+                <TableRow key={id ?? index} className="hover:bg-transparent">
+                  <TableCell className="py-3 pl-4 align-top whitespace-normal">
                     <PlaceholderName id={id} />
                     <Skeleton className="mt-2 h-3 w-24" />
                   </TableCell>
                   {STAGE_COLUMNS.map((column) => (
-                    <TableCell key={column} className={cn("py-3 align-top whitespace-normal", STACK.cell)}>
-                      <span className={STACK.label}>{COLUMN_TITLE[column]}</span>
+                    <TableCell key={column} className="py-3 align-top whitespace-normal">
                       <div className="flex flex-wrap gap-1">
                         <Skeleton className="h-6 w-12 rounded-md" />
                         <Skeleton className="h-6 w-10 rounded-md" />

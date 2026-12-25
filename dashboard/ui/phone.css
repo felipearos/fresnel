@@ -107,7 +107,7 @@
   [data-slot="sheet-content"][data-panel-sheet] {
     border-color: var(--background);
   }
-  /* Its bars hold the small buttons of the desktop's panel. A row as tall as a thumb already keeps its own height. */
+  /* Its bars hold the small buttons of the desktop's panel, and so do the same views in a detail sheet, `data-ticket-view` (#1026). A row as tall as a thumb already keeps its own height. */
   :is([data-panel-sheet], [data-ticket-view]) :is(button, a[aria-label]):not([class~="min-h-11"]) {
     min-width: 2rem;
     min-height: 2rem;

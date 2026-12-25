@@ -20,10 +20,11 @@ import { type PipelineRow, pipeline, STAGE_COLUMNS, type StageColumn, type Stage
 import { copy, LOADING_LABEL, PipelineTrail, placeholderIds, ProjectMark, ShipSpark, STATUS_TONE } from "./factory-views";
 import { useShowAll } from "./floor-agents";
 import { ROW, RowPlaceholder, useProjectName } from "./floor-phone";
-import { emptyStageLine, FIRST_STAGE, healthLine, offTicket, sheetTab, type StageProject, stageProjects, STAGES, standsLine } from "./floor-pipeline-model";
+import { ticketsPending } from "./floor-phone-model";
+import { emptyStageLine, FIRST_STAGE, offTicket, readRows, sheetTab, stageLine, type StageProject, stageProjects, STAGES, standsLine, ticketsRead } from "./floor-pipeline-model";
 import { Fold } from "./fold";
 import { InAppLink } from "./in-app-link";
-import { issueRef, trackerKind } from "./issue-link";
+import { refOn } from "./issue-link";
 import { Loading } from "./loading";
 import type { AddressTab } from "./panel-address";
 import { RecordList, RecordRow } from "./record-row";
@@ -87,7 +88,7 @@ function StageChoice({ stage, health, onStage }: { stage: StageColumn; health: S
   );
 }
 
-function TicketRecord({ chip, nowMs, press }: { chip: TicketChip; nowMs: number; press: { onOpen: () => void; record: string } }) {
+function TicketRecord({ chip, refOf, nowMs, press }: { chip: TicketChip; refOf: (number: number) => string; nowMs: number; press: { onOpen: () => void; record: string } }) {
   const stands = standsLine(chip, nowMs);
   return (
     <RecordRow
@@ -95,13 +96,13 @@ function TicketRecord({ chip, nowMs, press }: { chip: TicketChip; nowMs: number;
       title={chip.title}
       // Two lines: who acts and why is the longest of them, and what the row is for.
       factLines={2}
-      facts={[issueRef(chip.number), chip.agent?.loop ?? "no agent", <span className={STATUS_TONE[stands.tone]}>{stands.text}</span>]}
+      facts={[refOf(chip.number), chip.agent?.loop ?? "no agent", <span className={STATUS_TONE[stands.tone]}>{stands.text}</span>]}
       {...press}
     />
   );
 }
 
-function ProjectFold({ project, stage, nowMs, row }: { project: StageProject; stage: StageColumn; nowMs: number; row: (key: string) => { onOpen: () => void; record: string } }) {
+function ProjectFold({ project, refOf, stage, nowMs, row }: { project: StageProject; refOf: (number: number) => string; stage: StageColumn; nowMs: number; row: (key: string) => { onOpen: () => void; record: string } }) {
   const nameOf = useProjectName();
   const id = `pipeline:${stage}:${project.id}`;
   const [all, setAll] = useShowAll(id);
@@ -124,7 +125,7 @@ function ProjectFold({ project, stage, nowMs, row }: { project: StageProject; st
         first={PROJECT_FIRST}
         all={all}
         onAll={setAll}
-        render={(chip) => <TicketRecord chip={chip} nowMs={nowMs} press={row(chip.key)} />}
+        render={(chip) => <TicketRecord chip={chip} refOf={refOf} nowMs={nowMs} press={row(chip.key)} />}
       />
     </Fold>
   );
@@ -158,10 +159,9 @@ function shownTicket(rows: readonly PipelineRow[], key: string): Shown | null {
 }
 
 /** What the desktop's right click on a ticket offers, as buttons. */
-function TicketActions({ chip, project }: { chip: TicketChip; project: string }) {
+function TicketActions({ chip, ticket, project }: { chip: TicketChip; /** As its tracker writes it. */ ticket: string; project: string }) {
   const nameOf = useProjectName();
   const build = chip.trail?.failedBuild ?? null;
-  const ref = issueRef(chip.number);
   const pull = chip.pr?.url ? { number: chip.pr.number, url: chip.pr.url } : null;
   return (
     <>
@@ -169,7 +169,7 @@ function TicketActions({ chip, project }: { chip: TicketChip; project: string })
         <Button asChild>
           <a href={chip.url} target="_blank" rel="noreferrer">
             <ExternalLink aria-hidden />
-            Open {ref}
+            Open {ticket}
           </a>
         </Button>
       )}
@@ -212,12 +212,12 @@ function TicketActions({ chip, project }: { chip: TicketChip; project: string })
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-44">
-          <DropdownMenuItem className="min-h-11" onSelect={() => copy(ref, ref)}>
-            {ref}
+          <DropdownMenuItem className="min-h-11" onSelect={() => copy(ticket, ticket)}>
+            {ticket}
           </DropdownMenuItem>
           {chip.url !== null && (
             <DropdownMenuItem className="min-h-11" onSelect={() => copy(chip.url!, "the ticket link")}>
-              {ref} link
+              {ticket} link
             </DropdownMenuItem>
           )}
           {pull !== null && (
@@ -248,17 +248,22 @@ export interface PhonePipelineProps {
 export function PhonePipeline({ reads, loaded, ids, nowMs, stage, onStage }: PhonePipelineProps) {
   const nameOf = useProjectName();
   const tickets = useDetailSheet("floor-ticket");
-  const rows = useMemo(() => pipeline(reads, nowMs), [reads, nowMs]);
+  const rows = useMemo(() => readRows(pipeline(reads, nowMs), reads), [reads, nowMs]);
+  const pending = ticketsPending(reads);
   const health = useMemo(() => stageHealth(rows), [rows]);
-  const projects = useMemo(() => stageProjects(rows, stage, nowMs), [rows, stage, nowMs]);
-  const line = healthLine(stage, health, nowMs);
+  const projects = useMemo(() => stageProjects(rows, stage, nowMs, pending), [rows, stage, nowMs, pending]);
+  const line = stageLine(stage, health, reads, nowMs);
+  /** By each project's own tracker: the shell's is the one of the project last opened. */
+  const trackerOf = (project: string) => reads.find(({ id }) => id === project)?.dashboard?.tracker;
+  const refIn = (project: string) => (number: number) => refOn(trackerOf(project), number);
 
   /** The ticket on show, with what it links to as a second view over it: another ticket, or a pull request. */
   const ticketSheet = ({ chip, column, project }: Shown): SheetRecord => {
     const read = reads.find(({ id }) => id === project);
     const frontier = read?.frontier ?? null;
     const loops = read?.dashboard?.loops ?? [];
-    const linked = trackerKind() === "github";
+    const linked = (trackerOf(project)?.kind ?? "github") === "github";
+    const refOf = refIn(project);
     const own: AddressTab = { kind: "ticket", number: chip.number };
     const open = (tab: PanelTab) => {
       // The panel's lists are not in a sheet: what would open one goes back to the ticket.
@@ -277,7 +282,7 @@ export function PhonePipeline({ reads, loaded, ids, nowMs, stage, onStage }: Pho
     };
     const over = sheetTab(tickets.view);
     return {
-      title: `${issueRef(chip.number)} · ${nameOf(project)}`,
+      title: `${refOf(chip.number)} · ${nameOf(project)}`,
       whole: true,
       body: (
         <Tabs defaultValue="ticket" className="min-h-0 min-w-0 flex-1 gap-0">
@@ -297,11 +302,11 @@ export function PhonePipeline({ reads, loaded, ids, nowMs, stage, onStage }: Pho
           </TabsContent>
         </Tabs>
       ),
-      foot: <TicketActions chip={chip} project={project} />,
+      foot: <TicketActions chip={chip} ticket={refOf(chip.number)} project={project} />,
       ...(over !== null && {
         views: {
           [tabKey(over)]: {
-            title: over.kind === "pull" ? `PR #${over.number}` : issueRef(over.number),
+            title: over.kind === "pull" ? `PR #${over.number}` : refOf(over.number),
             whole: true,
             body: (
               <div data-ticket-view className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -316,7 +321,7 @@ export function PhonePipeline({ reads, loaded, ids, nowMs, stage, onStage }: Pho
 
   return (
     <div className="space-y-3">
-      <StageChoice stage={stage} health={loaded ? health : null} onStage={onStage} />
+      <StageChoice stage={stage} health={loaded && !pending ? health : null} onStage={onStage} />
       {!loaded ? (
         <PipelineLoading ids={ids} nameOf={nameOf} />
       ) : (
@@ -331,7 +336,7 @@ export function PhonePipeline({ reads, loaded, ids, nowMs, stage, onStage }: Pho
               {stage === "shipped" && <ShipSpark chips={rows.flatMap((row) => row.columns.shipped)} nowMs={nowMs} />}
               <div data-page-bleed className="divide-y border-y">
                 {projects.map((project) => (
-                  <ProjectFold key={`${stage}:${project.id}`} project={project} stage={stage} nowMs={nowMs} row={tickets.row} />
+                  <ProjectFold key={`${stage}:${project.id}`} project={project} refOf={refIn(project.id)} stage={stage} nowMs={nowMs} row={tickets.row} />
                 ))}
               </div>
             </>
@@ -339,7 +344,7 @@ export function PhonePipeline({ reads, loaded, ids, nowMs, stage, onStage }: Pho
           {stage === "coding" && <OffTicket rows={rows} />}
         </>
       )}
-      <DetailSheet sheet={tickets} find={(key) => (loaded ? shownTicket(rows, key) : undefined)}>
+      <DetailSheet sheet={tickets} find={(key) => shownTicket(rows, key) ?? (loaded && ticketsRead(reads, key) ? null : undefined)}>
         {ticketSheet}
       </DetailSheet>
     </div>

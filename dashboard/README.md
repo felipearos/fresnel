@@ -4342,9 +4342,10 @@ measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab, and its Overview's counters,
 sheets and failed reads (#1024), and its Agents view in each grouping, folded and
-all open (#1025), with its last two hours and an agent's stretches (#1027); the
-loop page's Pause, Stop, their menus and Models; its folds, each opened, and its
-strip (#1008); the top of the Backlog
+all open (#1025), with its last two hours and an agent's stretches (#1027), and
+its Pipeline in every stage, folded and all open, with a ticket and its pull
+request (#1026); the loop page's Pause, Stop, their menus and Models; its folds,
+each opened, and its strip (#1008); the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
 1280 px page without them); the tickets that wait for you there, their sheet and
 the way back from a ticket opened in it (#1002); the Notifications

@@ -1373,7 +1373,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             const rows = projects.flatMap((project) => project.rows);
             expect(rows, stage).toHaveLength(count);
             for (const { title, facts } of rows) {
-              if (title === "" || !/^#\d+ ?· ?\S.*? ?· ?\S/.test(facts)) problems.push(`${stage} at ${width}px: "${title}" says "${facts}"`);
+              if (title === "" || !/^(#|[A-Z]+-)\d+ ?· ?\S.*? ?· ?\S/.test(facts)) problems.push(`${stage} at ${width}px: "${title}" says "${facts}"`);
             }
             if (stage === "Queued") {
               const showcase = projects.find(({ headings }) => headings.length > 2);
@@ -1409,7 +1409,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           const actions = (await foot.locator("a, button").allInnerTexts()).map((text) => text.trim());
           expect(actions[0]).toBe(`Open #${number}`);
           expect(actions[1]).toMatch(/^Open PR #\d+$/);
-          expect(actions).toEqual(expect.arrayContaining([expect.stringMatching(/^Go to \S/), "Copy"]));
+          expect(actions).toEqual([`Open #${number}`, expect.any(String), "Go to bo", "Go to Kitchen sink", "Copy"]);
           await foot.getByRole("button", { name: "Copy" }).tap();
           expect(await page.getByRole("menuitem").allInnerTexts()).toEqual([`#${number}`, `#${number} link`, expect.stringMatching(/^PR #\d+ link$/)]);
           await page.keyboard.press("Escape");
@@ -1470,6 +1470,28 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           } finally {
             await context.close();
           }
+        }
+      });
+
+      it("counts nothing before the tickets are read, and does not call a ticket gone", async () => {
+        const { context, page } = await steeredPhone({});
+        try {
+          expect(await rendered(page)).toBe(true);
+          await toPipeline(page, SCREENS[0].width);
+          const sheet = await openSheet(page, page.locator(`${PANEL} ${ROW}`).first());
+          // Reloaded with the sheet open, while no project's tickets answer.
+          await context.addInitScript(() => {
+            (window as unknown as Steered).__reads = { "*": "tickets pending" };
+          });
+          await page.reload({ timeout: RENDER_TIMEOUT_MS });
+          await sheet.getByText("Loading…").first().waitFor();
+          expect(await sheet.getByText("This is no longer in the list").count()).toBe(0);
+          await sheet.getByRole("button", { name: "Close" }).tap();
+          await sheet.waitFor({ state: "detached" });
+          await page.locator(PANEL).getByText("Reading every project…").first().waitFor();
+          expect(await page.getByRole("radiogroup", { name: "Stage" }).innerText()).not.toMatch(/\d/);
+        } finally {
+          await context.close();
         }
       });
 
@@ -7505,6 +7527,18 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "floor tickets", path: "/factory", open: [press(/^Show all \d+$/), press(/^5 tickets stuck on a blocked label/)], save: null },
       // One agent's stretches, from the demo's own first poll (#1027).
       { sheet: "floor history", path: "/factory", open: [(page) => page.getByRole("tab", { name: "Agents" }).click(), press(/^Last 2 hours/), (page) => page.locator("[data-floor-history] li button").first().click()], save: null },
+      // A ticket with every action it can have in the demo, and its pull request over it (#1026).
+      { sheet: "floor ticket", path: "/factory", open: [(page) => page.getByRole("tab", { name: "Pipeline" }).click(), (page) => page.locator('[data-record="floor-ticket:kitchen-sink:4102"]').click()], save: null },
+      {
+        sheet: "floor ticket's pull request",
+        path: "/factory",
+        open: [
+          (page) => page.getByRole("tab", { name: "Pipeline" }).click(),
+          (page) => page.locator('[data-record="floor-ticket:kitchen-sink:4102"]').click(),
+          (page) => page.locator('[data-detail-sheet] [data-slot="record-row"]').first().click(),
+        ],
+        save: null,
+      },
       // The agent held for a decision has the most in its sheet; the failed one has every notice.
       { sheet: "agent held for a decision", path: ofProject("/"), open: [press(/^gus Decision/)], save: null },
       { sheet: "agent that failed", path: ofProject("/"), open: [press(/^ivy Failed/)], save: null },
