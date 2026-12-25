@@ -64,7 +64,6 @@ import type {
   GateRunStopAnswer,
   GateRunView,
   ProjectSettingsView,
-  RestartResult,
   SettingsSuggestionsView,
   SetWorktreesResult,
   WorktreesFolderCheck,
@@ -86,13 +85,14 @@ import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
 import { isRemote } from "./api";
 import { AnswerLine, CommandNotice, useCommand, useCommandAvailability, type SendOptions } from "./command";
-import { noticeText, type CommandError, type CommandPath } from "./command-model";
+import { type CommandError, type CommandPath } from "./command-model";
 import { ConnectorsPage } from "./connectors";
 import { useFormDraft } from "./form-draft";
-import { readAnswer, settleResult, settleWrite } from "./form-draft-session";
+import { readAnswer, settleWrite } from "./form-draft-session";
 import { FormSection, SettingsHeading } from "./form-section";
 import { ProjectRepositories } from "./project-repos";
 import { reportSectionChanges } from "./settings-changes";
+import { SettingsPrsPhone, useLoopRestart } from "./settings-prs-phone";
 import { projectSection, type ProjectSectionId } from "./settings-sections";
 import {
   formatGateElapsed,
@@ -107,6 +107,7 @@ import {
   type GateRunResult,
 } from "./gate-run-model";
 import { HelpTip } from "./help-tip";
+import { usePhone } from "./hooks/use-mobile";
 import { InAppLink } from "./in-app-link";
 import { Loading, SkeletonFields } from "./loading";
 import { useOldData } from "./page-frame";
@@ -147,7 +148,6 @@ import {
   copyConflicts,
   gateOffers,
   listOffers,
-  restartLine,
   runningLoops,
   settingsPrStrip,
   setupPresets,
@@ -286,6 +286,9 @@ function RepositorySettings({
   const model = view === null ? null : settingsModel(view, tf.stamp);
   const prunable = cleanUpCandidates(view).length;
   const strip = settingsPrStrip(view?.settingsPrs, dismissedPrs);
+  const phone = usePhone();
+  // Here rather than in the phone's sheet, whose content goes when it closes: a restart and its answers outlive that.
+  const phoneRestart = useLoopRestart(settings.reload);
 
   const discard = () => session.reset();
 
@@ -326,7 +329,17 @@ function RepositorySettings({
           )}
         </Alert>
       )}
-      {draftSection && <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} reload={settings.reload} onDismiss={readOnly ? null : dismissPr} />}
+      {draftSection && (
+        <SettingsPrsPhone
+          project={project}
+          phone={phone}
+          items={view === null ? null : strip}
+          loops={runningLoops(view)}
+          restart={phoneRestart}
+          onDismiss={readOnly ? null : dismissPr}
+        />
+      )}
+      {draftSection && !phone && <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} reload={settings.reload} onDismiss={readOnly ? null : dismissPr} />}
       <div className="min-w-0 space-y-8 pb-4">
         {/* The section's heading is the page's own and draws at once; only its fields wait on the read. */}
         {draftSection &&
@@ -545,12 +558,10 @@ function SettingsPrStrip({
  * agents page, which restarts each loop, is a link away.
  */
 function RestartLoops({ project, loops, reload }: { project: string; loops: string[]; reload: () => void }) {
-  const restart = useCommand("/api/restart");
+  const { disabled, busy, lines, run } = useLoopRestart(reload);
   const [armed, setArmed] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [lines, setLines] = useState<ReturnType<typeof restartLine>[]>([]);
 
-  if (restart.disabled) {
+  if (disabled) {
     return (
       <Button size="sm" variant="outline" asChild>
         <InAppLink href={`/p/${encodeURIComponent(project)}/`}>
@@ -563,24 +574,6 @@ function RestartLoops({ project, loops, reload }: { project: string; loops: stri
   if (loops.length === 0 && lines.length === 0) {
     return <p className="text-xs text-muted-foreground">No loop is running: each reads the new config when it next starts.</p>;
   }
-
-  const run = async () => {
-    setArmed(false);
-    setLines([]);
-    // One at a time, in order: each restart reads its own loop's checkout, and a stack of them at once is load nobody asked for.
-    for (const loop of loops) {
-      setBusy(loop);
-      const result = await restart.send<unknown>({ loop, why: "restarted from Settings to apply a merged settings PR", confirm: true });
-      const settled = settleResult(result, readAnswer<RestartResult>);
-      // A cancelled send shows nothing; the loops after it are still asked.
-      if (settled === null) continue;
-      const line: ReturnType<typeof restartLine> = settled.ok ? restartLine(settled.answer) : { loop, tone: "bad", text: noticeText(settled.error) };
-      setLines((current) => [...current, line]);
-    }
-    setBusy(null);
-    // Re-read whatever the answers (#336): a refused or cancelled restart may still have landed.
-    reload();
-  };
 
   return (
     <div className="space-y-1.5 sm:pl-7">
@@ -595,7 +588,14 @@ function RestartLoops({ project, loops, reload }: { project: string; loops: stri
             Restart {loops.join(", ")}? Each stops at its next iteration boundary and starts again on the merged config.
           </p>
           <span className="flex flex-wrap gap-2">
-            <Button size="sm" variant="destructive" onClick={() => void run()}>
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => {
+                setArmed(false);
+                void run(loops);
+              }}
+            >
               <RotateCcw />
               Confirm restart
             </Button>

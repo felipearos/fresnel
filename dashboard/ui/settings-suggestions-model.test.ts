@@ -11,8 +11,12 @@ import {
   listOffers,
   restartLine,
   runningLoops,
+  settingsPrsRow,
+  settingsPrsSheetOrder,
   settingsPrStrip,
   setupPresets,
+  type SettingsPrItem,
+  type SettingsPrStage,
 } from "./settings-suggestions-model";
 
 const SUGGESTIONS: SettingsSuggestionsView = {
@@ -76,6 +80,34 @@ describe("settingsPrStrip", () => {
   it("draws nothing when the PRs could not be listed or an older bridge sent none", () => {
     expect(settingsPrStrip(null, [])).toEqual([]);
     expect(settingsPrStrip(undefined, [])).toEqual([]);
+  });
+});
+
+describe("the settings PRs on a phone", () => {
+  const items = (...stages: SettingsPrStage[]): SettingsPrItem[] =>
+    stages.map((stage, index) => ({ number: index + 1, title: `PR ${index + 1}`, url: `https://github.com/example-org/acme-app/pull/${index + 1}`, stage }));
+
+  it("asks for the restart first, and counts the open ones beside it", () => {
+    expect(settingsPrsRow(items("open", "open", "merged", "merged"))).toEqual({ tone: "warn", title: "2 merged changes wait for a restart", detail: "2 more open" });
+    expect(settingsPrsRow(items("open", "merged"))).toEqual({ tone: "warn", title: "1 merged change waits for a restart", detail: "1 more open" });
+  });
+
+  it("has no second line when only merged ones are left", () => {
+    expect(settingsPrsRow(items("merged", "merged"))).toEqual({ tone: "warn", title: "2 merged changes wait for a restart", detail: null });
+    expect(settingsPrsRow(items("merged"))).toEqual({ tone: "warn", title: "1 merged change waits for a restart", detail: null });
+  });
+
+  it("is never amber for open ones alone", () => {
+    expect(settingsPrsRow(items("open", "open"))).toEqual({ tone: "info", title: "2 settings PRs are open", detail: "They apply once merged and the loops restart" });
+    expect(settingsPrsRow(items("open"))).toEqual({ tone: "info", title: "1 settings PR is open", detail: "It applies once merged and the loops restart" });
+  });
+
+  it("draws no row when there is none", () => {
+    expect(settingsPrsRow([])).toBeNull();
+  });
+
+  it("lists the merged ones first in the sheet, each group in the order it came", () => {
+    expect(settingsPrsSheetOrder(items("open", "merged", "open", "merged")).map((item) => item.number)).toEqual([2, 4, 1, 3]);
   });
 });
 

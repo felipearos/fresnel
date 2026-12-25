@@ -264,6 +264,36 @@ export function settingsPrStrip(prs: readonly SettingsPrView[] | null | undefine
   ];
 }
 
+/** The strip as one row on a phone (#1039). */
+export interface SettingsPrsRow {
+  /** Amber only when a merged change waits for the operator; an open PR waits for its review. */
+  tone: "warn" | "info";
+  title: string;
+  detail: string | null;
+}
+
+/** What the phone's row says of the strip's items; null when there is nothing to open. */
+export function settingsPrsRow(items: readonly SettingsPrItem[]): SettingsPrsRow | null {
+  const merged = items.filter((item) => item.stage === "merged").length;
+  const open = items.length - merged;
+  if (merged > 0) {
+    return {
+      tone: "warn",
+      title: merged === 1 ? "1 merged change waits for a restart" : `${merged} merged changes wait for a restart`,
+      detail: open > 0 ? `${open} more open` : null,
+    };
+  }
+  if (open === 0) return null;
+  return open === 1
+    ? { tone: "info", title: "1 settings PR is open", detail: "It applies once merged and the loops restart" }
+    : { tone: "info", title: `${open} settings PRs are open`, detail: "They apply once merged and the loops restart" };
+}
+
+/** The phone sheet's order: the merged ones first, since they are what its button is for. */
+export function settingsPrsSheetOrder(items: readonly SettingsPrItem[]): SettingsPrItem[] {
+  return [...items.filter((item) => item.stage === "merged"), ...items.filter((item) => item.stage === "open")];
+}
+
 /**
  * The loops a merged settings PR's restart is for: each roster loop whose
  * worktree is in use (its supervisor alive, or not seen dead), once each, in
