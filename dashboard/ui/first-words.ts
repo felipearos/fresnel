@@ -10,6 +10,16 @@ const FIRST_WORDS_CHARS = 1000;
 /** Quote and list marks, nested or not, with a task's box. */
 const BLOCK_MARKS = /^(?:\s*(?:>|(?:[-*+]|\d{1,9}[.)])(?:\s+\[[ xX]\])?(?=\s|$)))+\s*/;
 const RULE = /^([-*_=])(?:[ \t]*\1){2,}[ \t]*$/;
+/** The line under a table's head, and a row of it: the cells are words, the bars are not. */
+const TABLE_RULE = /^\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?)?$/;
+const TABLE_ROW = /^\|.*[^\\|]\s*\|$/;
+const cellsOf = (row: string): string =>
+  row
+    .slice(1, -1)
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim())
+    .filter((cell) => cell !== "")
+    .join(" · ");
 /** An escaped mark, a code span, or a bare link in angle brackets: what no later rule may read as marks. */
 const LITERAL = /\\([!-/:-@[-`{-~])|(?<!`)(`+)(?!`)([\s\S]*?[^`])\2(?!`)|<(https?:\/\/[^\s<>]+)>/g;
 /** Images and links: the text may hold one pair of brackets, the address one pair of parentheses. */
@@ -82,7 +92,8 @@ export function firstWords(body: string): string {
     const text = line.slice(marks.length).trim();
     const opened = /^(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(text);
     if (opened !== null) fence = { mark: (opened[1] ?? opened[2])!, quoted: marks.includes(">") };
-    else if (!RULE.test(text)) lines.push(/^#{1,6}(?:\s|$)/.test(text) ? text.replace(/^#+\s*/, "").replace(/(?:^|\s)#+$/, "") : text);
+    else if (TABLE_ROW.test(text) && !TABLE_RULE.test(text)) lines.push(cellsOf(text));
+    else if (!RULE.test(text) && !TABLE_RULE.test(text)) lines.push(/^#{1,6}(?:\s|$)/.test(text) ? text.replace(/^#+\s*/, "").replace(/(?:^|\s)#+$/, "") : text);
   }
 
   return lines
