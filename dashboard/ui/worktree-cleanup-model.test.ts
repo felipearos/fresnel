@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ProjectSettingsView, SettingsWorktreeView } from "../contracts";
-import { cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpHref, cleanUpOutcome, cleanUpWhy, nextToLookIn } from "./worktree-cleanup-model";
+import { cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpHref, cleanUpLink, cleanUpOutcome, cleanUpWhy, nextToLookIn } from "./worktree-cleanup-model";
 
 function worktree(path: string, reconciliation: SettingsWorktreeView["reconciliation"], branch: string | null = null): SettingsWorktreeView {
   return { path, branch, main: false, loop: null, use: "idle", reconciliation };
@@ -49,6 +49,23 @@ describe("cleanUpHref", () => {
   it("names the panel in the project's Settings, with the project encoded", () => {
     expect(cleanUpHref("loggd")).toBe("/p/loggd/settings/worktrees#clean-up");
     expect(cleanUpHref("acme/web #1")).toBe("/p/acme%2Fweb%20%231/settings/worktrees#clean-up");
+  });
+});
+
+describe("cleanUpLink", () => {
+  it("reads back the path a link names", () => {
+    const { hash } = new URL(cleanUpHref("loggd", "/wt/a b#1/ñ%"), "http://localhost");
+    expect(cleanUpLink(hash)).toEqual({ path: "/wt/a b#1/ñ%" });
+  });
+
+  it("asks for any entry without a path, or with one that cannot be read", () => {
+    expect(cleanUpLink("#clean-up")).toEqual({ path: null });
+    expect(cleanUpLink("#clean-up=%E0%A4%A")).toEqual({ path: null });
+  });
+
+  it("is null for any other address", () => {
+    expect(cleanUpLink("")).toBeNull();
+    expect(cleanUpLink("#clean-up-worktrees")).toBeNull();
   });
 });
 

@@ -4755,7 +4755,8 @@ Worktrees settings (#1068): the address ends in `#clean-up`, and
 `useCleanUpArrival` in `ui/settings.tsx` goes to the panel once. The list has
 the entries of every repository of the project, so when the one Settings opens
 on has none it looks in the others; with nothing to clean up in any, the page
-stays at its top. The groups and the words are in `ui/reconciliation-model.ts`;
+stays at its top. A sheet's link names its path (`#clean-up=<path>`) and lands on
+the repository that lists it. The groups and the words are in `ui/reconciliation-model.ts`;
 from `md` up the page keeps its table. The copy button is `ui/copy-foot.tsx`,
 which the Labels sheet uses too.
 

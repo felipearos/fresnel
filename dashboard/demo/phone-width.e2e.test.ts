@@ -9885,7 +9885,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
   describe("Reconciliation (#1067)", () => {
     const LEFTOVERS = ofProject("/reconciliation");
-    type Answer = "as it is" | "hangs" | "fails" | "none" | "seven prunable" | "one" | "none in settings" | "in another repository";
+    type Answer = "as it is" | "hangs" | "fails" | "none" | "seven prunable" | "one" | "none in settings" | "in another repository" | "in two repositories";
     const rowsIn = (at: Page | Locator): Locator => at.locator('button[data-slot="record-row"]');
     const groupOf = (page: Page, state: string): Locator => page.getByRole("region", { name: new RegExp(`^${state}`, "i") });
     const words = async (at: Locator): Promise<string> => (await at.innerText()).replace(/\s+/g, " ").trim();
@@ -9929,7 +9929,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
             const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
             const how = seen.__answer;
-            const elsewhere = how === "in another repository";
+            const elsewhere = how === "in another repository" || how === "in two repositories";
             if ((how === "none in settings" || elsewhere) && pathname.endsWith("/settings")) {
               const { searchParams } = new URL(String(input instanceof Request ? input.url : input), location.href);
               if (searchParams.get("repo") === "docs") performance.mark("looked-in-docs");
@@ -9937,9 +9937,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
               // The demo has no checkout of `docs`, so that one cannot be read.
               if (!answer.ok) return answer;
               const view = (await answer.json()) as { worktrees: { reconciliation: string | null }[] };
-              const worktrees = view.worktrees.filter(({ reconciliation }) => reconciliation !== "prunable");
+              // `/loops` lists tmp-bisect; here it is an entry of `web`, beside one of the first repository's own.
+              const worktrees = view.worktrees.filter(({ reconciliation }) => how === "in two repositories" || reconciliation !== "prunable");
               if (elsewhere && searchParams.get("repo") === "web") {
-                worktrees.push({ path: "/home/demo/worktrees/web/gone-loop", branch: null, main: false, loop: null, use: "unowned", reconciliation: "prunable" } as (typeof worktrees)[number]);
+                worktrees.push({ path: `/home/demo/worktrees/${how === "in two repositories" ? "kitchen-sink/tmp-bisect" : "web/gone-loop"}`, branch: null, main: false, loop: null, use: "unowned", reconciliation: "prunable" } as (typeof worktrees)[number]);
               }
               return Response.json({ ...view, worktrees });
             }
@@ -10071,6 +10072,16 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await cleanUpPanel(page).innerText()).toContain("/home/demo/worktrees/web/gone-loop");
         await page.locator("[data-repository-chooser]").getByRole("button", { name: "web", pressed: true }).waitFor();
         await backToLeftovers(page);
+      });
+    });
+
+    it("lands on the repository that lists the entry of the sheet, not on the first with something to clean up", async () => {
+      await openLeftovers(SCREENS[0], "in two repositories", async (page) => {
+        await rowsIn(page).filter({ hasText: "tmp-bisect" }).tap();
+        await sheetOf(page).getByRole("link", { name: "Clean up in Settings", exact: true }).tap();
+        await page.locator("[data-repository-chooser]").getByRole("button", { name: "web", pressed: true }).waitFor();
+        await landsOnCleanUp(page);
+        expect(await cleanUpPanel(page).innerText()).toContain("/tmp-bisect");
       });
     });
 

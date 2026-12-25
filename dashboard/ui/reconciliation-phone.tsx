@@ -113,16 +113,16 @@ export function LeftoverSheet({ project, view, sheet }: { project: string; view:
       {(entry) => ({
         title: <span className="font-mono">{entry.name}</span>,
         body: <LeftoverBody entry={entry} />,
-        foot: <CopyFoot text={entry.path} label="Copy path" main={entry.kind === "prunable" ? <CleanUpLink project={project} /> : undefined} />,
+        foot: <CopyFoot text={entry.path} label="Copy path" main={entry.kind === "prunable" ? <CleanUpLink project={project} path={entry.path} /> : undefined} />,
       })}
     </DetailSheet>
   );
 }
 
 /** As wide as its words and then some: half of a 360 px row is too narrow for them. */
-const CleanUpLink = ({ project }: { project: string }) => (
+const CleanUpLink = ({ project, path }: { project: string; path: string }) => (
   <Button asChild className="h-11 flex-auto">
-    <InAppLink href={cleanUpHref(project)}>Clean up in Settings</InAppLink>
+    <InAppLink href={cleanUpHref(project, path)}>Clean up in Settings</InAppLink>
   </Button>
 );
 

@@ -25,11 +25,23 @@ export function cleanUpCandidates(view: ProjectSettingsView | null): CleanUpCand
     .map((worktree) => ({ path: worktree.path, branch: worktree.branch }));
 }
 
-/** What the address of a link to the Clean up panel ends in, without the `#`. */
-export const CLEAN_UP_HASH = "clean-up";
+const CLEAN_UP_HASH = "#clean-up";
 
-/** The Clean up panel of a project's Settings. */
-export const cleanUpHref = (project: string): string => pagePath(project, `/settings/worktrees#${CLEAN_UP_HASH}`);
+/** The Clean up panel of a project's Settings; with a path, the one that lists it, since each repository of the project has its own. */
+export const cleanUpHref = (project: string, path?: string): string =>
+  pagePath(project, `/settings/worktrees${CLEAN_UP_HASH}${path === undefined ? "" : `=${encodeURIComponent(path)}`}`);
+
+/** What an address's hash asks for: null when it is no link to the panel, and a null path for any entry. */
+export function cleanUpLink(hash: string): { path: string | null } | null {
+  if (hash === CLEAN_UP_HASH) return { path: null };
+  if (!hash.startsWith(`${CLEAN_UP_HASH}=`)) return null;
+  try {
+    return { path: decodeURIComponent(hash.slice(CLEAN_UP_HASH.length + 1)) };
+  } catch {
+    // Cut or typed by hand: still a link to the panel.
+    return { path: null };
+  }
+}
 
 /**
  * What a page opened by that link does now: "go" to the panel, "wait" for a

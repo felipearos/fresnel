@@ -164,7 +164,7 @@ import {
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
 import { useProjectPrompts, useProjectSettings, useSettingsSuggestions, useTimeFormat } from "./use-reads";
 import { useDetailSheet } from "./use-detail-sheet";
-import { CLEAN_UP_HASH, cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, nextToLookIn, type CleanUpOutcome } from "./worktree-cleanup-model";
+import { cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpLink, cleanUpOutcome, cleanUpWhy, nextToLookIn, type CleanUpOutcome } from "./worktree-cleanup-model";
 import { Tip } from "./tip";
 
 /** The chip that says where a section's changes go: a PR to the project's config, or this machine. */
@@ -209,6 +209,8 @@ const CLEAN_UP_PLACE = "clean-up-worktrees";
 /** When the page was opened by a link to the Clean up panel; null for any other, and once that is settled. */
 interface CleanUpLinkArrival {
   at: number | null;
+  /** The entry it was for; null for any, also once no repository has that one. */
+  path: string | null;
   /** The other repositories looked in so far. */
   looked: Set<string>;
 }
@@ -235,7 +237,7 @@ function useCleanUpArrival({
   /** Shows another repository; null where the page keeps to this one. */
   lookIn: ((repo: string | undefined) => void) | null;
 }): void {
-  const candidates = read.state === "loading" ? 0 : cleanUpCandidates(read.data).length;
+  const view = read.state === "loading" ? null : read.data;
   const readAt = read.state === "loading" ? null : (read.at?.getTime() ?? null);
   const failed = read.state === "error";
   const repos = (read.state === "loading" ? undefined : read.data?.repos) ?? kept;
@@ -243,9 +245,13 @@ function useCleanUpArrival({
     if (arrival.at === null) return;
     if (section !== "worktrees") {
       arrival.at = null;
+      // Left in the middle of the search: nobody chose this repository.
+      if (repo !== undefined) lookIn?.(undefined);
       return;
     }
-    const next = cleanUpArrival({ candidates, readAt, arrivedAt: arrival.at, failed });
+    const listed = cleanUpCandidates(view);
+    const wanted = arrival.path === null ? listed : listed.filter(({ path }) => path === arrival.path);
+    const next = cleanUpArrival({ candidates: wanted.length, readAt, arrivedAt: arrival.at, failed });
     if (next === "wait") return;
     // A frame later: a cached answer is drawn once and then dropped for a
     // skeleton, and the panel would go from under the page.
@@ -256,12 +262,18 @@ function useCleanUpArrival({
         lookIn?.(other);
         return;
       }
+      if (next === "stay" && arrival.path !== null && repo !== undefined && lookIn !== null) {
+        // The entry is gone everywhere: the first repository's others will do, if it has any.
+        arrival.path = null;
+        lookIn(undefined);
+        return;
+      }
       arrival.at = null;
-      if (next === "go") goToPlace(CLEAN_UP_PLACE);
+      if (next === "go" || (arrival.path !== null && listed.length > 0)) goToPlace(CLEAN_UP_PLACE);
       else if (repo !== undefined) lookIn?.(undefined);
     });
     return () => cancelAnimationFrame(frame);
-  }, [arrival, section, candidates, readAt, failed, repos, repo, lookIn]);
+  }, [arrival, section, view, readAt, failed, repos, repo, lookIn]);
 }
 
 /** The project's settings. Another repository's are another form: nothing typed for one may be sent to the other (#928). */
@@ -271,7 +283,10 @@ export function ProjectSettings({ project, section }: { project: string; section
   const [repos, setRepos] = useState<Repositories>([]);
   const router = useRouter();
   // Here, over the form that another repository mounts anew: choosing one is no arrival.
-  const [arrival] = useState<CleanUpLinkArrival>(() => ({ at: router.history.location.hash === `#${CLEAN_UP_HASH}` ? Date.now() : null, looked: new Set() }));
+  const [arrival] = useState<CleanUpLinkArrival>(() => {
+    const link = cleanUpLink(router.history.location.hash);
+    return { at: link === null ? null : Date.now(), path: link?.path ?? null, looked: new Set() };
+  });
   const chooseRepo = (next: string | undefined) => {
     arrival.at = null;
     setRepo(next);
