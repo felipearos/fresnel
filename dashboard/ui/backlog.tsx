@@ -68,6 +68,7 @@ import { blockingLoop } from "./chat-model";
 import {
   type BacklogLoop,
   type BacklogNote,
+  type DrawnNode,
   type ForYouGroup,
   backlogNotes,
   EVERY_REPO,
@@ -86,6 +87,7 @@ import {
   drawnIssues,
   filterTree,
   matchCount,
+  nestHeld,
   rootIndexOf,
   STANDALONE_PER_PAGE,
   STATE_WORD,
@@ -1131,35 +1133,6 @@ function BlockerLink({ issue, repoUrl }: { issue: number; repoUrl: string | null
       </a>
     </Tip>
   );
-}
-
-/**
- * Hang each occupied ticket under the ticket holding its staffing group,
- * when that holder is a root of the same spec. The script nests by
- * dependency only; on a page, "behind #1095" reads better as a subtree than
- * as eight repeated notes. The relation is carried on the node (`held`), so
- * the row can draw it differently from a blocking edge.
- */
-type DrawnNode = Omit<FrontierTreeNode, "children"> & { held: boolean; children: DrawnNode[] };
-
-function nestHeld(roots: FrontierTreeNode[]): DrawnNode[] {
-  const drawn = new Map<number, DrawnNode>();
-  const asDrawn = (node: FrontierTreeNode): DrawnNode => {
-    const copy: DrawnNode = { ...node, held: false, children: node.children.map(asDrawn) };
-    drawn.set(copy.number, copy);
-    return copy;
-  };
-  const top = roots.map(asDrawn);
-  const kept: DrawnNode[] = [];
-  for (const node of top) {
-    const holder = node.heldBy === null ? undefined : drawn.get(node.heldBy);
-    if (holder !== undefined && holder !== node && top.includes(holder)) {
-      holder.children.push({ ...node, held: true });
-    } else {
-      kept.push(node);
-    }
-  }
-  return kept;
 }
 
 /**
