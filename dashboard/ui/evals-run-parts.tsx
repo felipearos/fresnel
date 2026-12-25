@@ -180,8 +180,8 @@ export function AddThisCase({ entry, onChanged, onAdded }: { entry: EvalCaseView
 /** One case of a run as the desktop's card shows it. */
 export function CaseBlock({ run, entry, project, relayPatches, setRows, onSetChanged }: { run: EvalRunView; entry: EvalCaseView; project: string | null; relayPatches: boolean; setRows: readonly EvalSetRowView[] | null; onSetChanged: () => void }) {
   const ranking = rankingLabel(entry);
-  const hrefOf = (arm: string): string | null => patchHref(run, entry, arm, project, relayPatches);
-  const patch = entry.arms.some((arm) => hrefOf(arm.arm) !== null);
+  const patches = new Map(entry.arms.map((arm) => [arm.arm, patchHref(run, entry, arm.arm, project, relayPatches) ?? undefined]));
+  const patch = [...patches.values()].some((href) => href !== undefined);
   const scored = entry.arms.flatMap((arm) => arm.axes.map((axes) => ({ arm: arm.arm, ...axes })));
   const grader = graderLabel(entry.grade);
   const graded = caseHasGrade(entry);
@@ -231,8 +231,8 @@ export function CaseBlock({ run, entry, project, relayPatches, setRows, onSetCha
               {graded && <TableCell className="tabular-nums">{judgeScoreLabel(arm.judge)}</TableCell>}
               {patch && (
                 <TableCell>
-                  {hrefOf(arm.arm) !== null && (
-                    <a className="text-xs underline-offset-4 hover:underline" href={hrefOf(arm.arm)!} target="_blank" rel="noreferrer">
+                  {patches.get(arm.arm) !== undefined && (
+                    <a className="text-xs underline-offset-4 hover:underline" href={patches.get(arm.arm)} target="_blank" rel="noreferrer">
                       Patch
                     </a>
                   )}

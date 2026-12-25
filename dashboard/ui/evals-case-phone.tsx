@@ -98,8 +98,11 @@ export function caseView(props: CaseViewProps): SheetView {
     body: (
       <CaseBody {...props}>
         {form !== null && (
-          <section aria-label="I disagree" data-case-form className="scroll-mb-3 space-y-3 rounded-md border p-3">
-            <VerdictFields phone entry={entry} form={form} onChange={(next) => verdicts.put(id, next)} />
+          <section aria-label="I disagree" data-case-form className="scroll-mb-3 rounded-md border p-3">
+            {/* What is on its way is what will be recorded: a change made now would be lost with the form. */}
+            <fieldset disabled={verdicts.sends.of(id).state !== "idle"} className="min-w-0 space-y-3">
+              <VerdictFields phone entry={entry} form={form} onChange={(next) => verdicts.put(id, next)} />
+            </fieldset>
           </section>
         )}
         {adding && (
@@ -275,7 +278,6 @@ function CaseFoot({ id, entry, caseId, form, adding, verdicts }: { id: string; e
     <div ref={foot} className="flex w-full min-w-0 flex-col gap-2">
       {notice}
       {!built.ok && <p className="text-xs text-muted-foreground">{built.why}</p>}
-      {sends.why !== null && <p className="text-xs text-muted-foreground">{sends.why}</p>}
       <div className="flex gap-2">
         <Button type="button" className="h-11 flex-1" disabled={!built.ok || sends.disabled || busy} onClick={() => built.ok && void verdicts.record(id, built.body)}>
           {state === "queued" ? "Waiting for the machine…" : busy ? "Recording…" : "Record verdict"}
@@ -295,6 +297,7 @@ function CaseFoot({ id, entry, caseId, form, adding, verdicts }: { id: string; e
           Cancel
         </Button>
       </div>
+      {sends.why !== null && <p className="text-xs text-muted-foreground">{sends.why}</p>}
     </div>
   );
 }

@@ -32,7 +32,7 @@ export function useRunSends<T>(route: CommandPath, onAnswer?: () => void) {
     onAnswer?.();
     return answer;
   };
-  /** Once an answer was read: the run can be resumed, and "Stopped" would then stand under a run that goes. */
+  /** Once an answer was read: kept, it would stand under what came after it, a "Stopped" under a run that goes again. */
   const forget = (key: string): void => {
     if (!inFlight.current.has(key)) put(key, IDLE);
   };

@@ -4428,7 +4428,8 @@ open (#1018). Each passes the same rules at both widths, and
 at 390 by 500 px, about what an open keyboard leaves, every field and the save
 button can be scrolled clear of whatever covers them. The New run sheet of Evals
 is held to them too (#1052), and so are a run that is going, one asked to stop, and two that ended, one with
-every fold open (#1053). A new sheet gets a row in
+every fold open (#1053), and a case of a run: a contested one, one with the `I disagree` form open, and one
+with the form that adds it to the test set (#1054). A new sheet gets a row in
 `SHEETS`. The remove button of
 a chip must work over a full 32 px square of its own.
 

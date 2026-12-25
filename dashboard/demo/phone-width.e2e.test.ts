@@ -1270,25 +1270,29 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     const sideways = (page: Page): Promise<number> => boxIn(page).evaluate((box) => box.scrollWidth - box.clientWidth);
 
     /** Answers one of the page's writes, which the demo refuses, and keeps what was sent. */
-    async function answerWrite(page: Page, path: string, answer: unknown): Promise<void> {
+    async function answerWrite(page: Page, path: string, answer: unknown, held = false): Promise<void> {
       await page.evaluate(
-        ([end, given]) => {
-          const seen = window as Window & { __sent?: unknown[] };
+        ([end, given, waits]) => {
+          const seen = window as Window & { __sent?: unknown[]; __answer?: () => void };
           seen.__sent = [];
+          const asked = waits ? new Promise<void>((resolve) => (seen.__answer = resolve)) : null;
           const real = window.fetch;
           window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
             if (!pathname.endsWith(end)) return real(input, init);
             seen.__sent!.push(JSON.parse(String(init?.body)));
+            await asked;
             return Response.json(given);
           }) as typeof window.fetch;
         },
-        [path, answer] as const,
+        [path, answer, held] as const,
       );
     }
+    /** Lets a `held` answer go. */
+    const letAnswer = (page: Page): Promise<void> => page.evaluate(() => (window as Window & { __answer?: () => void }).__answer!());
     const sent = (page: Page): Promise<unknown[]> => page.evaluate(() => (window as Window & { __sent?: unknown[] }).__sent ?? []);
 
-    return { EVALS, rows, rowOf, sheetOf, footOf, foldOf, headerOf, showAll, said, onRuns, openRun, closeRun, boxIn, sideways, answerWrite, sent };
+    return { EVALS, rows, rowOf, sheetOf, footOf, foldOf, headerOf, showAll, said, onRuns, openRun, closeRun, boxIn, sideways, answerWrite, letAnswer, sent };
   }
 
   describe("the eval runs (#1053)", () => {
@@ -1501,7 +1505,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   });
 
   describe("a case of an eval run (#1054)", () => {
-    const { sheetOf, foldOf, headerOf, said, onRuns, openRun, boxIn, sideways, answerWrite, sent } = evalRuns();
+    const { sheetOf, foldOf, headerOf, said, onRuns, openRun, closeRun, boxIn, sideways, answerWrite, letAnswer, sent } = evalRuns();
     /** The foot of the view in sight: the run's own stays in the document under a case. */
     const footOf = (page: Page): Locator => sheetOf(page).locator("[data-sheet-foot]:not([hidden])");
     const titleOf = (page: Page): Locator => sheetOf(page).locator('[data-slot="sheet-title"]');
@@ -1614,6 +1618,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             );
           }
           expect(new Set(arms.map(({ open }) => open)).size, `${title} has arms of both kinds`).toBe(2);
+          // The score is last on the line, so a cut takes it first.
+          expect(await armFolds(page).evaluateAll((all) => all.flatMap((fold) => [...fold.querySelectorAll<HTMLElement>(".truncate")]).filter((line) => line.scrollWidth > line.clientWidth).map((line) => line.innerText))).toEqual([]);
           await back(page).tap();
           await back(page).waitFor({ state: "detached" });
         }
@@ -1706,6 +1712,28 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await back(page).waitFor({ state: "detached" });
         await openCase(page, caseRow(page, FIRST_CASE.title));
         expect(await why(page).inputValue()).toBe("It kept the index.");
+        await footOf(page).getByText("Not recorded: The set is being changed.", { exact: true }).waitFor();
+        expect(await sent(page)).toHaveLength(1);
+      });
+    });
+
+    it("locks a verdict on its way, and has its answer after the sheet was closed", async () => {
+      await onRuns(SCREENS[1], async (page) => {
+        await answerWrite(page, "/evals/set/calibrate", { ok: true, id: FIRST_CASE.id, sha: "0000000" }, true);
+        await openRun(page, "eval-56");
+        await openCase(page, caseRow(page, FIRST_CASE.title));
+        await disagree(page).tap();
+        await why(page).fill("It kept the index.");
+        await record(page).tap();
+        await footOf(page).getByRole("button", { name: "Recording…" }).waitFor();
+        expect(await why(page).isDisabled()).toBe(true);
+        expect(await chip(page, "Better arm", "proposal").isDisabled()).toBe(true);
+        await closeRun(page);
+        await letAnswer(page);
+        await openRun(page, "eval-56");
+        await openCase(page, caseRow(page, FIRST_CASE.title));
+        await footOf(page).getByText(RECORDED, { exact: true }).waitFor();
+        expect(await formOf(page).count()).toBe(0);
         expect(await sent(page)).toHaveLength(1);
       });
     });
@@ -9492,7 +9520,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         sheet: "eval case, not in the test set",
         path: ofProject("/evals"),
         open: [...evalCase("eval-55", /this one is not in the set\.$/), press("Add this case to the test set"), (page) => page.locator("[data-case-form]").getByPlaceholder("2731, 2740").waitFor()],
-        save: null,
+        save: /^Add$/,
       },
       { sheet: "new eval run", path: ofProject("/evals"), open: [press("New run")], save: /^Start$/ },
       { sheet: "new eval run, all of it open", path: ofProject("/evals"), open: [press("New run"), press("Set them"), press(/^live, /), press(/^candidate, /), press(/^Judging & limits/)], save: /^Start$/ },
