@@ -24,6 +24,9 @@ export function holdDraft(): () => void {
   return () => void drafts.delete(draft);
 }
 
+/** Whether a form holds unsent changes that go with its page: leaving it loses them. */
+export const draftHeld = (): boolean => drafts.size > 0;
+
 /** The inputs that hold no text of the operator's. */
 const NOT_TEXT = new Set(["search", "checkbox", "radio", "button", "submit", "reset", "range", "color", "file", "image", "hidden"]);
 

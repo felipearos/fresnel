@@ -28,6 +28,11 @@ describe("an agent needs the operator", () => {
     expect(needsOperator({ ...alive, loopStatus: "blocked" }, "pause")).toBe(false);
   });
 
+  it("not by a block whose hold is not read yet, which may be the operator's own pause", () => {
+    expect(needsOperator({ ...alive, loopStatus: "blocked" }, undefined)).toBe(false);
+    expect(needsOperator({ ...alive, loopStatus: "failed" }, undefined)).toBe(true);
+  });
+
   it("not while it works, idles or is paused", () => {
     expect(needsOperator(alive, null)).toBe(false);
     expect(needsOperator({ ...alive, loopStatus: "idle" }, null)).toBe(false);

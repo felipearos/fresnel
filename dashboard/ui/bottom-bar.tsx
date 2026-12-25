@@ -12,9 +12,12 @@ import type { LucideIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { badgeCount, keyboardOpen } from "./bottom-bar-model";
 import { InAppLink, isPlainClick } from "./in-app-link";
+import { draftHeld } from "./unsaved-text";
 
 /** One place of the bar: a page it opens, or something it does, such as opening a sheet. */
 export type BarPlace = {
@@ -131,16 +134,39 @@ export function PhoneDock({ places, children }: { places: readonly BarPlace[] | 
 }
 
 function Bar({ places, label = "Main pages" }: { places: readonly BarPlace[]; label?: string }) {
+  const [leaving, setLeaving] = useState<string | null>(null);
   return (
-    <nav data-bottom-bar aria-label={label} className="grid h-14 auto-cols-fr grid-flow-col border-t">
-      {places.map((place) => (
-        <Place key={place.id} place={place} />
-      ))}
-    </nav>
+    <>
+      <nav data-bottom-bar aria-label={label} className="grid h-14 auto-cols-fr grid-flow-col border-t">
+        {places.map((place) => (
+          <Place key={place.id} place={place} onLeave={setLeaving} />
+        ))}
+      </nav>
+      {/* The bar is right under a save bar, and a tap that lands low would lose what is in it. */}
+      <Dialog open={leaving !== null} onOpenChange={(open) => !open && setLeaving(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Leave without sending your changes?</DialogTitle>
+            <DialogDescription>What you changed on this page has not been sent. Leaving discards it.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="outline">Stay</Button>
+            </DialogClose>
+            <Button asChild variant="destructive">
+              <InAppLink href={leaving ?? ""} onClick={() => setLeaving(null)}>
+                Leave
+              </InAppLink>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
-function Place({ place }: { place: BarPlace }) {
+/** `onLeave` is told the address of a tap that would lose the page's unsent changes, instead of following it. */
+function Place({ place, onLeave }: { place: BarPlace; onLeave: (href: string) => void }) {
   const { icon: Icon, label, current, mark } = place;
   const marked = mark !== undefined && ("dot" in mark ? mark.dot : mark.count > 0);
   const className = cn(
@@ -177,9 +203,14 @@ function Place({ place }: { place: BarPlace }) {
         aria-current={current ? "page" : undefined}
         className={className}
         onClick={(event) => {
-          if (!current || !isPlainClick(event)) return;
-          event.preventDefault();
-          window.scrollTo(0, 0);
+          if (!isPlainClick(event)) return;
+          if (current) {
+            event.preventDefault();
+            window.scrollTo(0, 0);
+          } else if (draftHeld()) {
+            event.preventDefault();
+            onLeave(place.href);
+          }
         }}
       >
         {inside}

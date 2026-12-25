@@ -81,7 +81,7 @@ export interface Keyboard {
 }
 
 /** Below this it is a browser bar coming or going, which the page's own units already follow. */
-const LEAST_KEYBOARD = 100;
+export const LEAST_KEYBOARD = 100;
 
 /**
  * The keyboard, read off the visual viewport: a phone draws it over the page

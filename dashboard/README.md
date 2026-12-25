@@ -4379,12 +4379,15 @@ project's pages, and the header's title the sections. Alerts carries the unread
 count, which the sheet shows too, and Agents a dot while a loop awaits an
 approval, stopped on an error or is blocked (`needsOperator`,
 `ui/bottom-bar-model.ts`). Neither is read on a wider screen. All projects and
-Intake have no bar, and it is not drawn while a field has the keyboard open.
+Intake have no bar, and it is not drawn while a field has the keyboard open. While
+a form holds unsent changes (`draftHeld`, `ui/unsaved-text.ts`) a tap that would
+lose them asks first.
 
 A page adds to it from anywhere in its tree:
 
 - `<ActionBar label="…">`: the page's own buttons, 44 px high, above the bar and
-  always in sight. On a phone only, so a page draws its wider form itself.
+  always in sight; it stays while the bar gives way to the keyboard. On a phone
+  only, so a page draws its wider form itself. The gallery at `/states` has one.
 - `<BarPlaces places={…} />`: other places than the five, for as long as it is
   mounted, also on a page that has no bar.
 

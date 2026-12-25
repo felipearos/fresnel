@@ -2031,7 +2031,7 @@ interface PhoneMarks {
 function usePhoneMarks(loops: readonly DashboardLoop[], wanted: boolean): PhoneMarks {
   const unread = useUnreadAlerts(wanted);
   const holds = useLoopHolds(wanted ? loops.map((entry) => entry.loop) : []);
-  return { unread, needsYou: wanted && loops.some((entry) => needsOperator(entry, holds.get(entry.loop) ?? null)) };
+  return { unread, needsYou: wanted && loops.some((entry) => needsOperator(entry, holds.get(entry.loop))) };
 }
 
 /** The bottom bar of a project's pages. All projects has none until it gives its own places. */

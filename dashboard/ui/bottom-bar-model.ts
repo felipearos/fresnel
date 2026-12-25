@@ -3,7 +3,7 @@
  * a mark says, when an agent needs the operator and when the keyboard is open.
  */
 import type { ControlView, DashboardLoop } from "../contracts";
-import { keyboardOver } from "./detail-sheet-model";
+import { keyboardOver, LEAST_KEYBOARD } from "./detail-sheet-model";
 
 /** The pages of a project the bar opens by itself, in its order. Any other is behind More. */
 export const BAR_PAGES = [
@@ -29,20 +29,22 @@ export const awaitsApproval = (loop: Pick<DashboardLoop, "supervisor">, hold: Ho
 
 /**
  * Whether a loop waits on the operator, by what its row in the sidebar shows:
- * an approval, a failed stop or a block. The rule the other projects' "needs
- * you" follows (`needsYouFor`, `dashboard/health.ts`): a pause the operator
- * placed is theirs already.
+ * an approval, a failed stop or a block. A pause the operator placed is
+ * theirs already, and reads as blocked too: so while the hold is not known
+ * (`undefined`) a block says nothing yet.
+ *
+ * Like the "needs you" of the other projects (`needsYouFor`,
+ * `dashboard/health.ts`), but for what the row does not show: an approval
+ * asked by a loop that is no longer alive, and a second supervisor of a loop.
  */
-export function needsOperator(loop: Pick<DashboardLoop, "supervisor" | "loopStatus">, hold: HoldKind | null): boolean {
-  if (awaitsApproval(loop, hold)) return true;
+export function needsOperator(loop: Pick<DashboardLoop, "supervisor" | "loopStatus">, hold: HoldKind | null | undefined): boolean {
+  if (awaitsApproval(loop, hold ?? null)) return true;
   if (loop.loopStatus === "failed") return true;
-  return loop.loopStatus === "blocked" && hold !== "pause";
+  return loop.loopStatus === "blocked" && hold !== undefined && hold !== "pause";
 }
 
 /** A screen this low has room for the field and what is typed, not for a bar too. */
 const LOW_SCREEN = 500;
-/** Less than this is a browser's own bar coming or going. */
-const LEAST_LOSS = 100;
 
 /**
  * Whether a keyboard is over the page, or has taken its room: some phones draw
@@ -63,5 +65,5 @@ export function keyboardOpen({
   seen: { height: number; offsetTop: number; scale: number } | null;
 }): boolean {
   if (!typing) return false;
-  return frame <= LOW_SCREEN || tallest - frame >= LEAST_LOSS || (seen !== null && keyboardOver(frame, seen) !== null);
+  return frame <= LOW_SCREEN || tallest - frame >= LEAST_KEYBOARD || (seen !== null && keyboardOver(frame, seen) !== null);
 }

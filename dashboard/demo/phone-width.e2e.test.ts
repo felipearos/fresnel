@@ -1157,6 +1157,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     const placeOf = (page: Page, label: string): Locator => barOf(page).getByRole("link", { name: new RegExp(`^${label}`) });
     const toggleOf = (page: Page): Locator => page.locator("[data-frame-header]").getByRole("button", { name: "Toggle Sidebar" });
 
+    /** Takes the demo's banner away with its rules, which lift the dock and the notes by themselves: what is measured is then the page's own CSS. */
+    const withoutBanner = (page: Page): Promise<void> =>
+      page.evaluate(() => {
+        document.querySelector<HTMLElement>("[data-demo-banner]")!.style.display = "none";
+        document.querySelector<HTMLStyleElement>("#demo-banner-css")!.disabled = true;
+      });
+
     /** Runs `check` on a phone of its own, whose factory stands still: no count changes between two readings. */
     async function onStillPhone(check: (page: Page) => Promise<void>): Promise<void> {
       const context = await stillPhone();
@@ -1325,13 +1332,14 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
-    it("leaves the end of every page of a project in sight, with a home bar and without", async () => {
+    it("leaves the end of every page in sight, with a home bar and without", async () => {
       const deadline = Date.now() + WALK_DEADLINE_MS;
       const problems: string[] = [];
-      const waiting = PHONE_PAGES.filter((path) => path.startsWith(ofProject("/")));
+      const waiting = PHONE_PAGES.filter((path) => path !== "/factory");
       const measure = async (page: Page, path: string): Promise<void> => {
         await page.setViewportSize(SCREENS[0]);
         await open(page, path);
+        await withoutBanner(page);
         for (const { width, height } of SCREENS) {
           await page.setViewportSize({ width, height });
           for (const insets of [NONE, UPRIGHT]) {
@@ -1367,6 +1375,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         }, TOAST_MS * 2);
         const measure = async (what: string, note: Locator): Promise<void> => {
           await note.waitFor();
+          await withoutBanner(page);
           for (const screen of SCREENS) {
             await page.setViewportSize(screen);
             for (const insets of [NONE, UPRIGHT]) {
@@ -1402,6 +1411,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await actions.waitFor();
         await settled(page, width);
         const [above, bar] = [await boxOf(actions), await boxOf(barOf(page))];
+        expect(bar.height).toBe(56);
         expect(above.y + above.height).toBeLessThanOrEqual(bar.y);
         expect(bar.y - (above.y + above.height)).toBeLessThanOrEqual(1);
         const buttons = await actions.getByRole("button").evaluateAll((all) => all.map((button) => button.getBoundingClientRect().height));
@@ -1463,6 +1473,26 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.setViewportSize(SCREENS[0]);
         await settled(page, SCREENS[0].width);
         await barOf(page).waitFor({ state: "visible" });
+      });
+    });
+
+    it("asks before a tap on it loses unsent settings", async () => {
+      await onStillPhone(async (page) => {
+        await open(page, ofProject("/settings/gates"));
+        await page.getByRole("button", { name: "Add gate lint-css" }).tap();
+        await page.locator("[data-save-bar]").waitFor();
+        const question = page.getByRole("dialog", { name: "Leave without sending your changes?" });
+        await placeOf(page, "Alerts").tap();
+        await question.getByRole("button", { name: "Stay" }).tap();
+        await question.waitFor({ state: "detached" });
+        expect(new URL(page.url()).pathname).toBe(ofProject("/settings/gates"));
+        await page.locator("[data-save-bar]").waitFor();
+        await placeOf(page, "Alerts").tap();
+        await question.getByRole("link", { name: "Leave" }).tap();
+        await page.waitForURL(`**${ofProject("/notifications")}`);
+        // Nothing is held any more, so the next tap goes at once.
+        await placeOf(page, "Backlog").tap();
+        await page.waitForURL(`**${ofProject("/backlog")}`);
       });
     });
 
@@ -3156,12 +3186,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it("draws placeholders for the block and the counters while it loads, and promises no list", async () => {
       await onEachScreen(ofProject("/labels"), async (page) => {
         await answerWith(page, "never");
-        await page.locator('[data-sidebar="trigger"]').tap();
+        await moreOf(page).tap();
         await page.locator('[data-slot="sidebar"][data-mobile="true"]').getByRole("link", { name: /^CI health/ }).tap();
         const loading = page.getByRole("status").filter({ hasText: "Loading CI health…", visible: true });
         await loading.waitFor();
         expect(await loading.locator('[data-slot="skeleton"]').count()).toBeGreaterThanOrEqual(4);
-        expect(await page.getByText("Needs you").count()).toBe(0);
+        expect(await page.locator("[data-page-body]").getByText("Needs you").count()).toBe(0);
         expect(await page.getByText("The doctors", { exact: true }).isVisible()).toBe(true);
       });
     });

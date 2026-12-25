@@ -573,10 +573,10 @@ export function useLoopControl(loop: string): Polled<ControlView> {
   return { read, refresh: binding.refresh };
 }
 /**
- * What each of `loops` is held for, by the same binding as `useLoopControl`,
+ * What each of `loops` is held for, null for nothing and absent while not known, by the same binding as `useLoopControl`,
  * so it adds no request where a loop's row is drawn too.
  */
-export function useLoopHolds(loops: readonly string[]): ReadonlyMap<string, HoldKind> {
+export function useLoopHolds(loops: readonly string[]): ReadonlyMap<string, HoldKind | null> {
   const supplied = useContext(ReadStoreContext);
   const project = shellProject();
   // The names, not the array: callers build a fresh one each render.
@@ -595,14 +595,14 @@ export function useLoopHolds(loops: readonly string[]): ReadonlyMap<string, Hold
         JSON.stringify(
           bindings.flatMap(([loop, binding]) => {
             const read = binding.getSnapshot();
-            const hold = read.state === "loading" ? null : (read.data?.hold ?? null);
-            return hold === null ? [] : [[loop, hold.kind]];
+            const control = read.state === "loading" ? null : read.data;
+            return control === null ? [] : [[loop, control.hold?.kind ?? null]];
           }),
         ),
     };
   }, [supplied, project, names]);
   const holds = useSyncExternalStore(bound.subscribe, bound.getSnapshot, () => "[]");
-  return useMemo(() => new Map(JSON.parse(holds) as [string, HoldKind][]), [holds]);
+  return useMemo(() => new Map(JSON.parse(holds) as [string, HoldKind | null][]), [holds]);
 }
 /** How many alerts of the project are unread, by the read its Notifications page opens with; null while unknown, or not `wanted`. */
 export function useUnreadAlerts(wanted: boolean): number | null {
