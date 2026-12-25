@@ -1,8 +1,9 @@
 /**
  * The eval runs on a phone (#1053): a row per run, the ones that go first, and
  * the sheet a row opens with all the desktop's card has. The answer, the mark
- * and what a row says are decided in `evals-model.ts`; a case and the
- * improver's actions are drawn by `evals-run-parts.tsx`, as on the desktop.
+ * and what a row says are decided in `evals-model.ts`; a case is the sheet's
+ * second view (`evals-case-phone.tsx`), and the improver's actions are drawn
+ * by `evals-run-parts.tsx`, as on the desktop.
  */
 import { ChevronRight } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -14,9 +15,9 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { EVAL_AXES, type EvalArmTotalView, type EvalCaseView, type EvalImproveResult, type EvalRepeatView, type EvalRunView, type EvalSetRowView, type EvalStopResult } from "../contracts";
-import { AnswerLine, useCommand } from "./command";
-import type { CommandError, CommandPath, Result } from "./command-model";
+import { AnswerLine } from "./command";
 import { DetailFields, DetailSheet } from "./detail-sheet";
+import { caseView, caseViewName, useVerdicts } from "./evals-case-phone";
 import {
   accuracyAxisLines,
   armFacts,
@@ -53,12 +54,13 @@ import {
   sourceLabel,
 } from "./evals-model";
 import { PhoneQualityCostChart } from "./evals-plot";
-import { CaseBlock, ProposeImprovement, StopWords, type ProposeAnswer, type ProposeGoal, type StopAnswer } from "./evals-run-parts";
+import { ProposeImprovement, StopWords, type ProposeAnswer, type ProposeGoal, type StopAnswer } from "./evals-run-parts";
 import { Fold } from "./fold";
 import { Quiet } from "./label";
 import { PRESS } from "./phone-parts";
 import { RecordList, RecordRow, StatusMark } from "./record-row";
 import type { DetailSheetControl } from "./use-detail-sheet";
+import { type HeldSend, useRunSends } from "./use-run-sends";
 import { useTimeFormat } from "./use-reads";
 
 /** How many ended runs, and cases of a run, show before "Show all". */
@@ -99,38 +101,6 @@ export function PhoneRuns({ runs, ownRepo, row }: {
   );
 }
 
-/* ------------------------------------------------------------------ sends */
-
-interface HeldSend<T> {
-  state: "idle" | "pending" | "queued";
-  answer: Result<T | null, CommandError> | null;
-}
-
-const IDLE = { state: "idle", answer: null } as const;
-
-/** One command's send per run, kept by the page: the sheet can be closed, or on another run, when the answer comes. */
-function useRunSends<T>(route: CommandPath, onAnswer?: () => void) {
-  const { disabled, why, send: post } = useCommand(route);
-  const [held, setHeld] = useState<ReadonlyMap<string, HeldSend<T>>>(new Map());
-  /** Off the state: a second tap comes before the page has drawn the first. */
-  const inFlight = useRef(new Set<string>());
-  const put = (dir: string, next: HeldSend<T>) => setHeld((last) => new Map(last).set(dir, next));
-  const send = async (dir: string, body: unknown): Promise<void> => {
-    if (inFlight.current.has(dir)) return;
-    inFlight.current.add(dir);
-    put(dir, { state: "pending", answer: null });
-    const answer = await post<T>(body, { onQueued: () => put(dir, { state: "queued", answer: null }) });
-    inFlight.current.delete(dir);
-    put(dir, { state: "idle", answer });
-    onAnswer?.();
-  };
-  /** Once an answer was read: the run can be resumed, and "Stopped" would then stand under a run that goes. */
-  const forget = (dir: string): void => {
-    if (!inFlight.current.has(dir)) put(dir, IDLE);
-  };
-  return { disabled, why, of: (dir: string): HeldSend<T> => held.get(dir) ?? IDLE, send, forget };
-}
-
 /* ------------------------------------------------------------------ sheet */
 
 export interface RunSheetProps {
@@ -150,12 +120,14 @@ export interface RunSheetProps {
 export function RunSheet({ sheet, runs, ownRepo, project, relayPatches, setRows, onChanged, onSetChanged, onOpenInbox }: RunSheetProps) {
   const stops = useRunSends<EvalStopResult>("/api/evals/stop", onChanged);
   const proposals = useRunSends<EvalImproveResult>("/api/evals/improve/propose");
+  const verdicts = useVerdicts();
   /** The Inbox is another tab, which takes this sheet off the page: the sheet closes first, or its history entry would open it again. */
   const toInbox = useRef(false);
   const onClosed = (): void => {
     if (sheet.record !== null) {
       stops.forget(sheet.record);
       proposals.forget(sheet.record);
+      verdicts.forget(sheet.record);
     }
     if (!toInbox.current) return;
     toInbox.current = false;
@@ -171,7 +143,7 @@ export function RunSheet({ sheet, runs, ownRepo, project, relayPatches, setRows,
           body: (
             <RunBody
               run={run}
-              drawCase={(entry) => <CaseBlock run={run} entry={entry} project={project} relayPatches={relayPatches} setRows={setRows} onSetChanged={onSetChanged} />}
+              onCase={(entry) => sheet.show(caseViewName(entry))}
               propose={
                 <ProposeImprovement
                   phone
@@ -192,6 +164,7 @@ export function RunSheet({ sheet, runs, ownRepo, project, relayPatches, setRows,
           foot: (run.running || stop.answer !== null) && (
             <StopFoot key={run.dir} running={run.running} send={stop} disabled={stops.disabled} why={stops.why} onStop={() => void stops.send(run.dir, { run: run.dir })} />
           ),
+          views: Object.fromEntries(run.cases.map((entry) => [caseViewName(entry), caseView({ run, entry, verdicts, project, relayPatches, setRows, onSetChanged })])),
         };
       }}
     </DetailSheet>
@@ -256,7 +229,7 @@ const TONE = { ok: "border-status-good/40", warn: "border-status-warn/40", muted
 /** Text and lists inside a fold, whose own rows reach both edges of the sheet. */
 const Inside = ({ className, children }: { className?: string; children: ReactNode }) => <div className={cn("space-y-2 px-4 pb-4 text-xs [overflow-wrap:anywhere]", className)}>{children}</div>;
 
-function RunBody({ run, drawCase, propose }: { run: EvalRunView; drawCase: (entry: EvalCaseView) => ReactNode; propose: ReactNode }) {
+function RunBody({ run, onCase, propose }: { run: EvalRunView; onCase: (entry: EvalCaseView) => void; propose: ReactNode }) {
   const tf = useTimeFormat();
   const progress = runProgress(run);
   // With a failed guardrail the sentence says it itself, but its green frame would still say win.
@@ -322,7 +295,7 @@ function RunBody({ run, drawCase, propose }: { run: EvalRunView; drawCase: (entr
         )}
         {run.cases.length > 0 && (
           <Fold {...fold} title="Cases" count={run.cases.length} summary={contested > 0 ? `${contested} contested` : undefined} tone={contested > 0 ? "warn" : undefined} startsOpen>
-            <RecordList groups={[{ items: caseOrder(run.cases) }]} first={FIRST} itemKey={(entry) => entry.key} render={(entry) => <CaseRow entry={entry}><div data-thumb-links>{drawCase(entry)}</div></CaseRow>} />
+            <RecordList groups={[{ items: caseOrder(run.cases) }]} first={FIRST} itemKey={(entry) => entry.key} render={(entry) => <CaseRow entry={entry} onOpen={() => onCase(entry)} />} />
           </Fold>
         )}
         {run.analysis !== null && (
@@ -460,15 +433,16 @@ function ArmRow({ run, total }: { run: EvalRunView; total: EvalArmTotalView }) {
   );
 }
 
-function CaseRow({ entry, children }: { entry: EvalCaseView; children: ReactNode }) {
+function CaseRow({ entry, onOpen }: { entry: EvalCaseView; onOpen: () => void }) {
   return (
-    <OpenRow
+    <RecordRow
+      className="px-4"
       title={entry.title}
-      value={entry.contested.length > 0 && <span className="shrink-0 text-xs leading-5"><StatusMark status={{ tone: "warn", label: "Contested" }} /></span>}
-      facts={caseFacts(entry).join(" · ")}
-    >
-      {children}
-    </OpenRow>
+      value={entry.contested.length > 0 && <StatusMark status={{ tone: "warn", label: "Contested" }} />}
+      facts={caseFacts(entry)}
+      factLines={2}
+      onOpen={onOpen}
+    />
   );
 }
 

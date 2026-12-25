@@ -500,6 +500,28 @@ export function caseFacts(entry: EvalCaseView): string[] {
   return facts;
 }
 
+/** Where the panel contested the case, in words; null where it did not. */
+export function contestedLine(entry: EvalCaseView): string | null {
+  if (entry.contested.length === 0) return null;
+  const where = entry.contested.map((contested) => `${EVAL_AXIS_LABELS[contested.axis]} (${contested.arms.map((arm) => armLabel(arm, entry)).join(" vs ")})`);
+  return `Contested by ${entry.contestedRule} — read the diffs: ${where.join("; ")}`;
+}
+
+/** Whether the panel contested a score of this arm: the ones to read first. */
+export const armContested = (entry: Pick<EvalCaseView, "contested">, arm: string): boolean =>
+  entry.contested.some((contested) => contested.arms.includes(arm));
+
+/** What an arm came to on a case, on one line; an old run or one off the test set has no judge score, so its mean is taken here the same way. */
+export function caseArmFacts(arm: EvalCaseArmView): string {
+  const facts = [arm.outcome ?? "merged"];
+  if (arm.gates !== null) facts.push(`gates ${arm.gates}`);
+  if (arm.heldOut !== null) facts.push(`held-out ${arm.heldOut}`);
+  const scores = arm.axes.flatMap((judge) => EVAL_AXES.map((axis) => judge.scores[axis])).filter((score): score is number => score !== null);
+  const score = arm.judge ?? (scores.length === 0 ? null : scores.reduce((sum, each) => sum + each, 0) / scores.length);
+  if (score !== null) facts.push(`score ${judgeScoreLabel(score)}`);
+  return facts.join(" · ");
+}
+
 /** An arm's totals on one line: `10/10 green, 3/10 panel wins, 1h 32m`. */
 export function armFacts(total: EvalArmTotalView): string {
   const facts = [`${total.green}/${total.ran} green`];
