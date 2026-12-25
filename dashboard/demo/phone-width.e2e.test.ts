@@ -5341,7 +5341,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await onPhone("/notifications", screen, async (page) => {
         const { at } = await openAlert(page, alertRows(page).filter({ hasText: RED }));
         const actions = alertSheet(page).locator("[data-sheet-foot] :is(a, button)");
-        expect(await actions.allInnerTexts()).toEqual(["Open PR #7102", "Open #4102", "Open bo"]);
+        expect(await actions.allInnerTexts()).toEqual(["Open PR #7102", "Open #4102", "Open bo", expect.stringMatching(/^Mark read/), "Next"]);
         for (const action of await actions.all()) expect((await boxOf(action)).height).toBeGreaterThanOrEqual(44);
 
         const panel = page.locator("[data-panel-sheet]");
@@ -5444,7 +5444,19 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await page.locator("[data-alert-subject]").count()).toBe(0);
         await openAlert(page, row);
         expect(Object.keys(await fieldsOf(page))).toEqual(["Kind", "Priority", "Ticket", "Iteration", "Raised", "Sent to"]);
-        expect(await alertSheet(page).locator("[data-sheet-foot] :is(a, button)").allInnerTexts()).toEqual(["Open PR #7102", "Open #4102"]);
+        expect(await alertSheet(page).locator("[data-sheet-foot] :is(a, button)").allInnerTexts()).toEqual([
+          "Open PR #7102",
+          "Open #4102",
+          // Its page does not name the loop, and neither does the button.
+          expect.stringMatching(/^Mark read( with \d+ older)?$/),
+          "Next",
+        ]);
+        // The page is one list, so Next takes the next row, also after a reload, when no row was tapped.
+        const subjects = await alertRows(page).locator(".line-clamp-2").allInnerTexts();
+        await page.reload();
+        await sheetOpen(page, RED);
+        await nextButton(page).tap();
+        await sheetOpen(page, subjects[subjects.indexOf(RED) + 1]!);
       });
     });
 
@@ -5581,8 +5593,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       try {
         // The demo answers `fetch` inside the page, and puts its own in place: this goes around that one.
         await context.addInitScript((start) => {
-          const seen = window as Window & { __answer?: string };
+          const seen = window as Window & { __answer?: string; __marks?: unknown[] };
           seen.__answer = start;
+          seen.__marks = [];
           let inner = window.fetch;
           let around = inner;
           Object.defineProperty(window, "fetch", {
@@ -5592,6 +5605,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
               inner = next;
               around = (async (input: RequestInfo | URL, init?: RequestInit) => {
                 const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
+                if (pathname.endsWith("/notifications/read")) seen.__marks!.push(JSON.parse(String(init!.body)));
                 if (!/^\/api\/p\/[^/]+\/notifications$/.test(pathname)) return inner(input, init);
                 while (seen.__answer === "hold") await new Promise((resolve) => requestAnimationFrame(resolve));
                 if (seen.__answer === "fail") return Response.json({ message: "the host is away" }, { status: 500 });
@@ -5692,6 +5706,146 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await numberIn(section(page, "Read"))).toBe(45);
         expect(await alertRows(page).count()).toBe(8);
         expect(await page.getByRole("button", { name: MARK_ALL }).count()).toBe(0);
+      });
+    });
+
+    const markButton = (page: Page): Locator => alertSheet(page).getByRole("button", { name: /^Mark read/ });
+    const nextButton = (page: Page): Locator => alertSheet(page).getByRole("button", { name: "Next", exact: true });
+    const subjectOf = (row: Locator): Promise<string> => row.locator(".line-clamp-2").innerText();
+
+    /** What the mark button and the line above it must say of the alert `subject`, worked out from the feed itself. */
+    async function coverOf(page: Page, subject: string): Promise<{ label: string; high: number; loop: string }> {
+      const loops = await page.evaluate(async (project) => {
+        const answer = await fetch(`/api/p/${project}/notifications?offset=0&limit=15`);
+        return ((await answer.json()) as { loops: { loop: string; notifications: { subject: string; at: string; read: boolean; priority: string }[] }[] }).loops;
+      }, SHOWCASE_ID);
+      const feed = loops.find(({ notifications }) => notifications.some((alert) => alert.subject === subject))!;
+      const alert = feed.notifications.find((one) => one.subject === subject)!;
+      const older = feed.notifications.filter((one) => one !== alert && !one.read && Date.parse(one.at) <= Date.parse(alert.at));
+      return {
+        label: older.length === 0 ? "Mark read" : `Mark read with ${older.length} older from ${feed.loop}`,
+        high: older.filter(({ priority }) => priority === "high").length,
+        loop: feed.loop,
+      };
+    }
+
+    it.each(SCREENS)("go through the alerts and mark them from the sheet at $width px, without going back to the list", async (screen) => {
+      await onPhone("/notifications", screen, async (page) => {
+        // The whole section, also what "Show all" hides: Next goes past it.
+        await page.getByRole("button", { name: "Show all 24" }).tap();
+        await expect.poll(() => alertRows(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(24);
+        const subjects = await alertRows(page).locator(".line-clamp-2").allInnerTexts();
+        const loops = await alertRows(page).evaluateAll((rows) => rows.map((row) => row.getAttribute("data-record")!.split(":")[1]!));
+        await page.reload();
+        await expect.poll(() => alertRows(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(8);
+        const before = await unreadOn(page);
+
+        await openAlert(page, alertRows(page).first());
+        const warned: number[] = [];
+        for (let at = 0; at < 9; at += 1) {
+          await sheetOpen(page, subjects[at]!);
+          const { label, high } = await coverOf(page, subjects[at]!);
+          expect(await markButton(page).innerText()).toBe(label);
+          const warning = alertSheet(page).getByText(/high priority\.$/);
+          expect(await warning.count()).toBe(high === 0 ? 0 : 1);
+          if (high > 0) warned.push(high);
+          for (const button of [markButton(page), nextButton(page)]) expect((await boxOf(button)).height).toBeGreaterThanOrEqual(44);
+          if (at < 8) await nextButton(page).tap();
+        }
+        // The walk met both forms of the button.
+        expect(warned.length).toBeGreaterThan(0);
+        expect(warned.length).toBeLessThan(9);
+        // Opening marked nothing.
+        expect(await unreadOn(page)).toBe(before);
+
+        const { label } = await coverOf(page, subjects[8]!);
+        const covered = 1 + Number(/\d+/.exec(label)?.[0] ?? 0);
+        await markButton(page).tap();
+        // The next one of another loop: the mark took this loop's older ones along.
+        await sheetOpen(page, subjects.find((_, at) => at > 8 && loops[at] !== loops[8])!);
+        await expect.poll(() => unreadOn(page), { timeout: RENDER_TIMEOUT_MS }).toBe(before - covered);
+
+        // It stays read when the feed is read again.
+        await page.reload();
+        expect(await rendered(page)).toBe(true);
+        await expect.poll(() => unreadOn(page), { timeout: RENDER_TIMEOUT_MS }).toBe(before - covered);
+        expect(await numberIn(section(page, "Read"))).toBe(covered);
+      });
+    });
+
+    it("stop at the last alert, close after its mark, and offer no mark for one already read", async () => {
+      await onPhone("/notifications", SCREENS[0], async (page) => {
+        await search(page, "529", 1);
+        await openAlert(page, alertRows(page).first());
+        expect(await nextButton(page).isDisabled()).toBe(true);
+        await alertSheet(page).getByText("This is the last alert here.", { exact: true }).waitFor();
+        await markButton(page).tap();
+        await alertSheet(page).waitFor({ state: "detached" });
+        await expect.poll(() => alertRows(page).first().innerText(), { timeout: RENDER_TIMEOUT_MS }).toMatch(/^high priority, read/);
+        await openAlert(page, alertRows(page).first());
+        expect(await markButton(page).count()).toBe(0);
+      });
+    });
+
+    it("say above the button why a mark failed, on the same alert, and let it be tried again", async () => {
+      await onPhone("/notifications", SCREENS[0], async (page) => {
+        await openAlert(page, alertRows(page).first());
+        const subject = await subjectOf(alertRows(page).first());
+        await page.evaluate(() => {
+          const real = window.fetch;
+          const seen = window as Window & { __refuse?: boolean; __hold?: boolean };
+          seen.__refuse = true;
+          window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
+            while (seen.__hold && pathname.endsWith("/notifications/read")) await new Promise((resolve) => requestAnimationFrame(resolve));
+            if (seen.__refuse && pathname.endsWith("/notifications/read")) return Response.json({ error: "WriteFailed", message: "the mark could not be written" }, { status: 500 });
+            return real(input, init);
+          }) as typeof window.fetch;
+        });
+        await markButton(page).tap();
+        const reason = alertSheet(page).getByRole("status").filter({ hasText: "the mark could not be written" });
+        const told = await boxOf(reason);
+        expect(told.y + told.height).toBeLessThanOrEqual((await boxOf(markButton(page))).y);
+        await sheetOpen(page, subject);
+
+        // It belongs to its alert: the next one says nothing of it.
+        await nextButton(page).tap();
+        await alertSheet(page).getByRole("heading", { name: subject, exact: true }).waitFor({ state: "detached" });
+        expect(await reason.count()).toBe(0);
+        // Nor while its own mark is on the way, which moves on once it is taken.
+        await page.evaluate(() => void Object.assign(window, { __refuse: false, __hold: true }));
+        const second = await alertSheet(page).getByRole("heading").first().innerText();
+        await markButton(page).tap();
+        await expect.poll(() => nextButton(page).isDisabled(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+        expect(await reason.count()).toBe(0);
+        await page.evaluate(() => void Object.assign(window, { __hold: false }));
+        await alertSheet(page).getByRole("heading", { name: second, exact: true }).waitFor({ state: "detached" });
+        await page.goBack();
+        await alertSheet(page).waitFor({ state: "detached" });
+
+        await openAlert(page, alertRows(page).first());
+        await reason.waitFor();
+        await markButton(page).tap();
+        await alertSheet(page).getByRole("heading", { name: subject, exact: true }).waitFor({ state: "detached" });
+        expect(await alertSheet(page).count()).toBe(1);
+      });
+    });
+
+    it("leave an alert unread that is raised while the confirmation is open", async () => {
+      await onAnswer("real", async (page, answer) => {
+        await page.getByRole("button", { name: MARK_ALL }).tap();
+        const dialog = page.locator('[data-slot="dialog-content"]');
+        await dialog.waitFor();
+        const asked = await dialog.innerText();
+        const raisedAfter = await page.evaluate(() => Date.now());
+        await answer("more");
+        await alertRows(page).filter({ hasText: "A late alarm" }).waitFor({ state: "attached", timeout: 60_000 });
+        expect(await dialog.innerText()).toBe(asked);
+        await dialog.getByRole("button", { name: "Mark all read" }).tap();
+        await expect.poll(() => numberIn(section(page, "High priority")), { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+        const marks = await page.evaluate(() => (window as Window & { __marks?: { loop: string; through: string }[] }).__marks!);
+        expect(marks.length).toBeGreaterThan(1);
+        for (const { through } of marks) expect(Date.parse(through)).toBeLessThan(raisedAfter);
       });
     });
 
