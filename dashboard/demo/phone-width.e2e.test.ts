@@ -7765,8 +7765,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await toStates(page);
           const fold = await openState(page, "Ready now");
           expect(await fold.locator('[data-slot="record-list"] > p').allInnerTexts()).toEqual([
-            "Reports: the whole feature · #4140 · 2 behind this one",
-            "Roles and permissions · #4144",
+            "Reports: the whole feature · #4140 · reports · 2 behind this one",
+            "Roles and permissions · #4144 · roles",
             "Standalone",
           ]);
           expect(await ticketRows(fold).count()).toBe(8);
@@ -7780,7 +7780,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           expect(await fold.locator("table").count()).toBe(0);
           expect(await factsOf(fold.locator('[data-record="backlog-ticket:4102"]'))).toBe("#4102 · api · medi works on PR #7102, failing");
           const row = fold.locator('[data-record="backlog-ticket:4103"]');
-          expect(await factsOf(row)).toBe("#4103 · api · cleo works on it, PR #7103 merging");
+          expect(await factsOf(row)).toBe("#4103 · api · cleo, PR #7103 merging");
           await openAlert(page, row);
           const fields = await fieldsOf(page);
           expect(fields.State).toBe("in flight");

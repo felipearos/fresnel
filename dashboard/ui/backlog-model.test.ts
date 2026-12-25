@@ -954,13 +954,19 @@ describe("the rows of By spec on a phone (#1004)", () => {
       inFlightFact(node(1, { state: "in-flight", ...ticket }), from(known));
 
     it("adds where the PR stands to who works on the ticket", () => {
-      expect(flying({ actor: works, pr: pull("green") })).toBe("ada works on it, PR #7 ready to merge");
+      expect(flying({ actor: works, pr: pull("green") })).toBe("ada, PR #7 ready to merge");
       expect(flying({ pr: pull("open") }, { detail: "branch ada/1-thing" })).toBe("branch ada/1-thing, PR #7 no checks");
     });
 
     it("puts who works on it before a PR's standing that stood alone", () => {
-      expect(flying({ actor: works, pr: pull("testing") })).toBe("ada works on it, PR #7 testing");
-      expect(flying({ actor: actor("person", "works on it", { name: "grace" }), pr: pull("failing") })).toBe("grace works on it, PR #7 failing");
+      expect(flying({ actor: works, pr: pull("testing") })).toBe("ada, PR #7 testing");
+      expect(flying({ actor: actor("person", "works on it", { name: "grace" }), pr: pull("failing") })).toBe("grace, PR #7 failing");
+    });
+
+    it("says who works on it before what blocks it, and what blocks one that nobody claimed", () => {
+      expect(flying({ actor: works, blockers: [3] })).toBe("ada works on it");
+      expect(flying({ actor: works, blockers: [3], pr: pull("testing") })).toBe("ada, PR #7 testing");
+      expect(flying({ blockers: [3], pr: pull("testing") })).toBe("blocked by #3, PR #7 testing");
     });
 
     it("names a medic that works on it", () => {
@@ -980,7 +986,7 @@ describe("the rows of By spec on a phone (#1004)", () => {
     });
 
     it("does not take a longer number for the PR's own", () => {
-      expect(flying({ actor: actor("wait", "waits on PR #71"), pr: pull("green") })).toBe("waits on PR #71, PR #7 ready to merge");
+      expect(flying({ actor: actor("wait", "waits on PR #71", { because: "pull" }), pr: pull("green") })).toBe("waits on PR #71, PR #7 ready to merge");
     });
 
     it("returns what the operator has to do as it is", () => {
@@ -1016,6 +1022,15 @@ describe("the rows of By spec on a phone (#1004)", () => {
         ["Spec 10 · #10", [1]],
         ["Spec 20 · #20 · 2 behind this one", [3, 2]],
       ]);
+    });
+
+    it("names a group's staffing group in its heading", () => {
+      expect(heads([{ ...readyGroup(10, [1], 1), staffingGroup: "reports" }])).toEqual([["Spec 10 · #10 · reports · 1 behind this one", [1]]]);
+    });
+
+    it("has a claimed spec in flight whatever its heading says", () => {
+      const inFlight = [{ ...listed(10), loop: "ada", claim: "ada-wip", queued: true }];
+      expect(stateRows(view({ tree: [group([], { state: "open" })], inFlight })).inFlight[0]!.ticket).toMatchObject({ state: "in-flight", detail: "ada-wip" });
     });
 
     it("merges the groups of no spec that follow each other, and heads them only after a spec's", () => {
