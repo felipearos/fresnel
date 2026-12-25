@@ -2,7 +2,7 @@
  * The Danger zone on a phone (#1038): what removing the project does, and the
  * button whose sheet asks before anything is sent.
  */
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect } from "react";
 import { Loader2, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -30,17 +30,11 @@ export function DangerPhone({ project, phone, removal }: DangerPhoneProps) {
   const { isOpen } = sheet;
   const { busy, disabled, why, notice, forget, run } = removal;
 
-  /** The last answer the open sheet showed. One that came after it closed is still news when it opens again. */
-  const seen = useRef<Said | null>(null);
-  const wasOpen = useRef(false);
+  // An answer that came after the sheet closed is on the page, so none is news when the sheet opens.
   // Off `isOpen` and not the button: the browser's Forward opens the sheet too.
   useLayoutEffect(() => {
-    const opens = isOpen && !wasOpen.current;
-    wasOpen.current = isOpen;
-    if (!isOpen || notice === null) return;
-    if (opens && seen.current === notice) forget();
-    else seen.current = notice;
-  }, [isOpen, notice, forget]);
+    if (isOpen) forget();
+  }, [isOpen, forget]);
 
   const { onOpen, record } = sheet.row("project");
   return (
@@ -52,8 +46,12 @@ export function DangerPhone({ project, phone, removal }: DangerPhoneProps) {
           </p>
           <Button type="button" variant="destructive" className="h-11 w-full" aria-haspopup="dialog" aria-expanded={isOpen} data-record={record} onClick={onOpen}>
             <Trash2 aria-hidden />
-            Remove project
+            {busy ? "Removing…" : "Remove project"}
           </Button>
+          {/* The sheet can be closed in the middle of a send, and its answer must not go unseen. */}
+          <div role="status" data-removal-answer className="space-y-1 text-sm [overflow-wrap:anywhere] empty:hidden">
+            {!isOpen && <RemovalAnswer notice={notice} />}
+          </div>
         </div>
       )}
       <DetailSheet sheet={sheet} find={() => project}>
@@ -66,18 +64,7 @@ export function DangerPhone({ project, phone, removal }: DangerPhoneProps) {
               {/* Always there: a screen reader speaks what changes in it, not what arrives with it. */}
               <div role="status" className="space-y-3">
                 {disabled && why !== null && <p className={TONE_TEXT.warn}>{why}</p>}
-                {/* Not `Answer`, a status region itself: one in another speaks twice. */}
-                {notice !== null &&
-                  ("failure" in notice ? (
-                    <div className={TONE_TEXT.bad}>
-                      <CommandNotice error={notice.failure} />
-                    </div>
-                  ) : (
-                    <div className="space-y-1">
-                      <p className={cn("font-medium", TONE_TEXT[notice.tone])}>{notice.title}</p>
-                      <p className="whitespace-pre-wrap">{notice.detail}</p>
-                    </div>
-                  ))}
+                <RemovalAnswer notice={notice} />
               </div>
             </div>
           ),
@@ -96,8 +83,8 @@ export function DangerPhone({ project, phone, removal }: DangerPhoneProps) {
                 {busy ? <Loader2 aria-hidden className="animate-spin" /> : <Trash2 aria-hidden />}
                 {busy ? `Removing ${name}…` : `Remove ${name}`}
               </Button>
-              {/* Last, under the thumb: a second tap by accident then removes nothing. */}
-              <Button type="button" variant="outline" className={FOOT_BUTTON} onClick={sheet.close}>
+              {/* Last, under the thumb: a second tap by accident then removes nothing. It waits during a send, which it could not call off. */}
+              <Button type="button" variant="outline" className={FOOT_BUTTON} disabled={busy} onClick={sheet.close}>
                 Cancel
               </Button>
             </>
@@ -105,5 +92,23 @@ export function DangerPhone({ project, phone, removal }: DangerPhoneProps) {
         })}
       </DetailSheet>
     </>
+  );
+}
+
+/** Not `Answer`, a status region itself: one in another speaks twice. */
+function RemovalAnswer({ notice }: { notice: Said | null }) {
+  if (notice === null) return null;
+  if ("failure" in notice) {
+    return (
+      <div className={TONE_TEXT.bad}>
+        <CommandNotice error={notice.failure} />
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-1">
+      <p className={cn("font-medium", TONE_TEXT[notice.tone])}>{notice.title}</p>
+      <p className="whitespace-pre-wrap">{notice.detail}</p>
+    </div>
   );
 }

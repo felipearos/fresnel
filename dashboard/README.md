@@ -662,7 +662,8 @@ chip: the repositories to choose from, where there are several and the section
 is of one, and where changes go (Changes open a PR, Saved on this machine, or
 Read only). In the Danger zone **Remove project** opens a sheet
 (`ui/danger-phone.tsx`): nothing is sent before its red button, and a refusal
-shows in the sheet, which stays open.
+shows in the sheet, which stays open; one that comes after it was closed is
+under the button.
 
 Factory General's first setting is **Time zone**: Automatic (each viewer's browser
 zone, the default) or a named IANA zone picked from a searchable list, with
@@ -3893,7 +3894,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   project execute on the host: they are left out rather than drawn disabled,
   with a small lock ("Run is local only") where the action would be. While the
   machine is not taking commands the banner reads "Read only here" with the
-  bridge's reason, and values show as text.
+  bridge's reason, and values show as text. On a phone the banner is one line
+  that a tap opens (#1038).
 
 ### Agent dispatch: add, delete, and remove a project
 

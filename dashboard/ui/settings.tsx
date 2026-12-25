@@ -301,7 +301,7 @@ function RepositorySettings({
         scope={phone ? undefined : <ProjectScope project={project} repo={draftSection ? view?.repo : undefined} via={SECTION_VIA[section]} />}
       />
       {phone ? (
-        <SettingsTopLine via={SECTION_VIA[section]} chooser={chooser} />
+        <SettingsTopLine via={draftSection && readOnly ? "read" : SECTION_VIA[section]} chooser={chooser} />
       ) : (
         chooser !== null && <RepositoryChooser {...chooser} />
       )}
@@ -500,7 +500,7 @@ const NOT_TAKING = "The machine is not taking commands.";
 /** The remote page's notice on a phone: one line, and a tap shows the rest. `why` is null while config changes can be proposed. */
 function RemoteLine({ why }: { why: string | null }) {
   return (
-    // 44px high where a finger presses it.
+    // 44px and not the 32 of the notices under the header: it stands among the page's own controls.
     <div role="status" data-remote-line className="flex rounded-md border px-3 text-xs [&>button]:min-h-11">
       <NoticeWords>
         <Monitor aria-hidden className={cn("mr-2 inline size-3.5", TONE_TEXT.info)} />

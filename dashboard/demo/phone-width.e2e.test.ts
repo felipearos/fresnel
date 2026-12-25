@@ -9217,6 +9217,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await onStill(GATES, async (page) => {
         await page.getByRole("button", { name: "Add gate lint-css" }).tap();
         await saveBar(page).getByText("1 change").waitFor();
+        for (const screen of SCREENS) {
+          await page.setViewportSize(screen);
+          // The reason the repository cannot be changed now, in one line.
+          expect((await boxOf(topLine(page).locator("[data-held]"))).height, `at ${screen.width}px`).toBeLessThan(20);
+        }
         await openSections(page);
         expect(await rowTo(page, GATES).textContent()).toBe("Gates1 unsent");
         expect(await sheetOf(page).getByText("unsent").count()).toBe(1);
@@ -9247,6 +9252,14 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await question(page).getByRole("button", { name: "Stay" }).tap();
         await question(page).waitFor({ state: "detached" });
         await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await isAt(page, GATES, "Gates");
+        await saveBar(page).getByText("1 change").waitFor();
+
+        await pick();
+        // Back is a Stay too: the question goes with the sheet under it.
+        await page.evaluate(() => history.back());
+        await question(page).waitFor({ state: "detached" });
+        if (more) await sheetOf(page).getByRole("button", { name: "Close" }).tap();
         await isAt(page, GATES, "Gates");
         await saveBar(page).getByText("1 change").waitFor();
 
@@ -9339,6 +9352,14 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           expect(await sheetOf(page).getAttribute("data-state")).toBe("open");
           expect(await red.isEnabled()).toBe(true);
           expect(new URL(page.url()).pathname).toBe(DANGER);
+
+          // Closed, the answer is still on the page; opened again, the sheet starts afresh.
+          await sheetOf(page).getByRole("button", { name: "Cancel" }).tap();
+          await sheetOf(page).waitFor({ state: "detached" });
+          await page.locator("[data-removal-answer]").getByText(/It would unregister a project from the machine/).waitFor();
+          await opener.tap();
+          await still(page);
+          expect(await refusal.count()).toBe(0);
         },
         // The demo answers inside the page, so no request of the browser's shows a command.
         (page) =>
