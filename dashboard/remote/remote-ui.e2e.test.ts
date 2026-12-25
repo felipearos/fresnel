@@ -294,6 +294,24 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await page.context().close();
   });
 
+  it("says in words, above a loop page's action bar on a phone, why its commands are off (#1010)", async () => {
+    await drive("bridge", { controls: "disabled" });
+    const page = await openPage("/p/preview/loops/rafa", 390, 844);
+    try {
+      const bar = page.locator("[data-action-bar]");
+      await bar.getByText(KILL_SWITCH).waitFor();
+      expect(await bar.getByRole("button", { name: /^(Pause|Resume)$/ }).isDisabled()).toBe(true);
+      await bar.getByRole("button", { name: "Controls", exact: true }).click();
+      const rows = page.locator("[data-loop-controls]");
+      await rows.getByText(KILL_SWITCH).waitFor();
+      expect(await rows.getByRole("button", { name: "Right now (cut it short)…" }).isDisabled()).toBe(true);
+      // It sends nothing, so it stays on.
+      expect(await rows.getByRole("button", { name: "Models" }).isEnabled()).toBe(true);
+    } finally {
+      await page.context().close();
+    }
+  });
+
   it("says in words, in an agent's sheet on a phone, why its commands are off (#997)", async () => {
     await drive("bridge", { controls: "disabled" });
     const page = await openPage("/p/preview/", 390, 844);
