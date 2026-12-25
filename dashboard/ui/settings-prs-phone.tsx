@@ -17,7 +17,7 @@ import { InAppLink } from "./in-app-link";
 import { RecordRow } from "./record-row";
 import { restartLine, settingsPrsRow, settingsPrsSheetOrder, type SettingsPrItem } from "./settings-suggestions-model";
 import { TONE_TEXT } from "./shell-parts";
-import { useDetailSheet } from "./use-detail-sheet";
+import type { DetailSheetControl } from "./use-detail-sheet";
 
 export interface LoopRestart {
   /** The restart command is not offered here. */
@@ -63,6 +63,8 @@ interface SettingsPrsPhoneProps {
   project: string;
   /** Whether the row shows. The sheet stays either way, so a phone turned on its side keeps an open one. */
   phone: boolean;
+  /** Held by the page, whose save bar makes way for it. */
+  sheet: DetailSheetControl;
   /** Null while the settings are not read yet. */
   items: readonly SettingsPrItem[] | null;
   loops: readonly string[];
@@ -72,8 +74,7 @@ interface SettingsPrsPhoneProps {
   onDismiss: ((url: string) => void) | null;
 }
 
-export function SettingsPrsPhone({ project, phone, items, loops, restart, onDismiss }: SettingsPrsPhoneProps) {
-  const sheet = useDetailSheet("settings-prs");
+export function SettingsPrsPhone({ project, phone, sheet, items, loops, restart, onDismiss }: SettingsPrsPhoneProps) {
   const row = phone && items !== null ? settingsPrsRow(items) : null;
   return (
     <>

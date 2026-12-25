@@ -93,6 +93,8 @@ import { FormSection, SettingsHeading } from "./form-section";
 import { ProjectRepositories } from "./project-repos";
 import { reportSectionChanges } from "./settings-changes";
 import { SettingsPrsPhone, useLoopRestart } from "./settings-prs-phone";
+import { ChangeLines, FieldError, SentText, TooLongNote, type Sent } from "./settings-save-parts";
+import { SettingsReviewSheet, SettingsSaveBar } from "./settings-save-phone";
 import { projectSection, type ProjectSectionId } from "./settings-sections";
 import {
   formatGateElapsed,
@@ -155,6 +157,7 @@ import {
 } from "./settings-suggestions-model";
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
 import { useProjectPrompts, useProjectSettings, useSettingsSuggestions, useTimeFormat } from "./use-reads";
+import { useDetailSheet } from "./use-detail-sheet";
 import { cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, type CleanUpOutcome } from "./worktree-cleanup-model";
 import { Tip } from "./tip";
 
@@ -185,9 +188,6 @@ const SECTION_VIA: Record<ProjectSectionId, "pr" | "machine" | "read"> = {
   prompts: "read",
   danger: "machine",
 };
-
-/** A proposal's answer, as the PendingBar shows it. */
-type Sent = { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError };
 
 /** A command about one of the project's other repositories; absent, the first (#928). */
 const ofCommand = (repo: string | undefined): SendOptions => (repo === undefined ? {} : { params: { repo } });
@@ -274,6 +274,9 @@ function RepositorySettings({
         ? { kind: "refused", error: state.outcome.error }
         : { kind: "done", notice: state.outcome.notice };
   const [reviewing, setReviewing] = useState(false);
+  // The phone's sheets, held here: the save bar makes way for either one.
+  const reviewSheet = useDetailSheet("settings-review");
+  const prsSheet = useDetailSheet("settings-prs");
 
   const editable = view !== null && view.config !== null && draft !== null;
   const edit = editable ? settingsEditFromDraft(draft, view) : null;
@@ -295,6 +298,11 @@ function RepositorySettings({
   const propose = async () => {
     await session.save();
     setReviewing(false);
+  };
+  const proposeFromSheet = async () => {
+    await session.save();
+    // Whatever the answer: the bar shows it, and the sheet lies over the bar.
+    reviewSheet.close();
   };
 
   // The sidebar flags the sections the unsent draft touches; cleared when the page goes.
@@ -333,6 +341,7 @@ function RepositorySettings({
         <SettingsPrsPhone
           project={project}
           phone={phone}
+          sheet={prsSheet}
           items={view === null ? null : strip}
           loops={runningLoops(view)}
           restart={phoneRestart}
@@ -429,7 +438,20 @@ function RepositorySettings({
               <RemoveProject project={project} />
             </FormSection>
           ))}
-        {!readOnly && (
+        {!readOnly && phone && !reviewSheet.isOpen && !prsSheet.isOpen && (
+          <SettingsSaveBar
+            project={project}
+            section={section}
+            sheet={reviewSheet}
+            edit={edit !== null}
+            count={settingsChangeTotal(rows)}
+            problems={problems}
+            tooLong={tooLong}
+            sent={sent}
+            onDismiss={() => session.dismiss()}
+          />
+        )}
+        {!readOnly && !phone && (
           <PendingBar
             edit={edit !== null}
             count={settingsChangeTotal(rows)}
@@ -455,6 +477,17 @@ function RepositorySettings({
           onConfirm={() => void propose()}
         />
       )}
+      {/* At any width, so a phone turned on its side keeps an open one. */}
+      <SettingsReviewSheet
+        sheet={reviewSheet}
+        rows={view === null ? null : rows}
+        count={settingsChangeTotal(rows)}
+        base={view?.config?.baseBranch ?? "the base branch"}
+        pending={proposing.pending}
+        queued={proposing.queued}
+        onDiscard={discard}
+        onConfirm={() => void proposeFromSheet()}
+      />
     </section>
   );
 }
@@ -641,17 +674,6 @@ function FieldLabel({ htmlFor, aside, children }: { htmlFor: string | null; asid
 /** The id for an input's `aria-describedby`: none while `FieldError` draws nothing, so it never dangles. */
 const drawnErrorId = (id: string, problems: string[]): string | undefined => (problems.length > 0 ? id : undefined);
 
-function FieldError({ id, problems, tone = "bad" }: { id?: string; problems: string[]; tone?: "bad" | "warn" }) {
-  if (problems.length === 0) return null;
-  return (
-    <ul id={id} className={cn("mt-1 space-y-0.5 text-xs", TONE_TEXT[tone])}>
-      {[...new Set(problems)].map((problem) => (
-        <li key={problem}>{problem}</li>
-      ))}
-    </ul>
-  );
-}
-
 const ROW_TINT: Record<RowState, string> = {
   same: "",
   changed: "border-status-warn/50 bg-status-warn/[0.04]",
@@ -723,7 +745,7 @@ function ProjectBand({
         </Alert>
       )}
       {view.config !== null && draft !== null && (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div data-draft-fields className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <FieldLabel htmlFor={readOnly ? null : "settings-display-name"}>Display name</FieldLabel>
             {readOnly ? (
@@ -919,7 +941,7 @@ function GatesBand({
     change((current) => ({ ...current, gates: { ...current.gates, [key]: values.join("\n") } }));
 
   return (
-    <div className="space-y-5">
+    <div data-draft-fields className="space-y-5">
       <div className="space-y-2">
         {canRun && seed.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
@@ -1234,7 +1256,7 @@ function ListField({
           ))}
         </p>
       )}
-      <FieldError problems={problems} />
+      <FieldError field={id} problems={problems} />
     </div>
   );
 }
@@ -1319,7 +1341,7 @@ function SetupSteps({
     problemsFor(problems, (field) => field.kind === "step" && field.index === index && field.part === part);
 
   return (
-    <div className="space-y-2">
+    <div data-draft-fields className="space-y-2">
       <h4 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
         Setup steps
         <HelpTip label="About setup steps">
@@ -1511,7 +1533,8 @@ function SetupBudget({ form, problems }: { form: SetupForm; problems: string[] }
           </Tip>
         ))}
       </div>
-      <p className={cn("text-xs", budget.over ? TONE_TEXT.bad : "text-muted-foreground")}>
+      {/* Over the limit this line is the problem, so it carries the mark of one. */}
+      <p data-field-error={problems.length > 0 && budget.over ? "" : undefined} className={cn("text-xs", budget.over ? TONE_TEXT.bad : "text-muted-foreground")}>
         {budget.segments.map((segment, index) => `${segment.name || `step ${index + 1}`} ${segment.seconds} s`).join(" · ")}
         {" · "}
         {budget.over ? `${budget.total - budget.max} s over the ${budget.max} s limit` : `${budget.max - budget.total} s left of ${budget.max} s`}
@@ -1998,21 +2021,7 @@ function PendingBar({
           )}
         >
           <div className="min-w-0 flex-1">
-            {sent.kind === "refused" ? (
-              <div className={TONE_TEXT.bad}>
-                Not proposed: <CommandNotice error={sent.error} />
-              </div>
-            ) : (
-              <span className={cn("whitespace-pre-line", TONE_TEXT[sent.notice.tone])}>
-                {sent.notice.text}{" "}
-                {sent.notice.url && (
-                  <a className="inline-flex items-center gap-1 underline" href={sent.notice.url} target="_blank" rel="noreferrer">
-                    Open the PR
-                    <ExternalLink className="size-3" />
-                  </a>
-                )}
-              </span>
-            )}
+            <SentText sent={sent} />
           </div>
           <Button size="icon-xs" variant="ghost" className="max-md:size-8" aria-label="Dismiss" onClick={onDismiss}>
             <X />
@@ -2035,11 +2044,7 @@ function PendingBar({
               Review and open PR
             </Button>
           </div>
-          {tooLong && (
-            <p className={cn("mt-1.5 text-xs", TONE_TEXT.warn)}>
-              Too long to send from the remote page (4 KB at most). Propose fewer changes at a time, or this edit from the local dashboard.
-            </p>
-          )}
+          {tooLong && <TooLongNote />}
           {loose.length > 0 && <FieldError problems={loose.map((problem) => problem.text)} />}
         </div>
       )}
@@ -2076,45 +2081,7 @@ function ReviewDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="max-h-[50vh] space-y-3 overflow-auto">
-          {rows.map((row) => (
-            <div key={row.key} className="space-y-1">
-              <p className="text-sm font-medium">{row.label}</p>
-              {(row.removed.length > 0 || row.added.length > 0) && (
-                <ul className="space-y-0.5 font-mono text-xs">
-                  {row.removed.map((line, index) => (
-                    <li key={`-${index}`} className={cn("break-all", TONE_TEXT.bad)}>
-                      - {line}
-                    </li>
-                  ))}
-                  {row.added.map((line, index) => (
-                    <li key={`+${index}`} className={cn("break-all", TONE_TEXT.good)}>
-                      + {line}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {row.reordered && (
-                // The order is part of the change (gates and steps run in it), so both orders show whole.
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {[
-                    { title: "Order before", lines: row.before },
-                    { title: "Order after", lines: row.after },
-                  ].map(({ title, lines }) => (
-                    <div key={title} className="space-y-0.5">
-                      <p className="text-xs text-muted-foreground">{title}</p>
-                      <ol className="list-decimal space-y-0.5 pl-5 font-mono text-xs">
-                        {lines.map((line, index) => (
-                          <li key={index} className="break-all">
-                            {line}
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
+          <ChangeLines rows={rows} />
         </div>
         {queued && (
           <p role="status" className={cn("flex items-center gap-1.5 text-xs", TONE_TEXT.warn)}>
