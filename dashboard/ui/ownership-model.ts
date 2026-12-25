@@ -1,8 +1,8 @@
 /**
  * The Ownership page's decisions on a phone: which group a ticket sits in, what
  * the counters and lines above the groups say, who has a ticket in a few words,
- * and which loops its sheet offers. `.tsx` has no
- * tests, so what the page shows is pinned in `ownership-model.test.ts`.
+ * and which loops its sheet offers. `.tsx` has no tests, so what the page shows
+ * is pinned in `ownership-model.test.ts`.
  */
 import type { ClaimView, Ownership, OwnershipEntry, OwnershipStatus } from "../contracts";
 import { issueRef } from "./issue-link";

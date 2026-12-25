@@ -4750,8 +4750,9 @@ Working when it has none; a loop the project does not list is only text), and
 one that left the list, where its links still work. While a source cannot be read
 it calls no ticket gone. Above the folds a strip counts the tickets of each status,
 and a tap opens that fold (#1065). A source that could not be read is named in one
-line over the strip; only when both were read does the page say "No contested
-tickets." How a fold was left is kept for the browser's session, but a new contested
+line over the strip. "No contested tickets." is said only when both were read and
+there are tickets; with none, the page says so, and that this may be incomplete
+when a source is down. How a fold was left is kept for the browser's session, but a new contested
 ticket opens Contested again. The groups and the words are in `ui/ownership-model.ts`;
 from `md` up `ui/ownership.tsx` draws the table.
 

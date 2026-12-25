@@ -1,7 +1,8 @@
 /**
  * The Ownership page on a phone (#1064, #1065): what could not be read, the
  * counters, the claimed tickets in groups, the contested ones first, and the
- * sheet a row opens with every claim on its ticket. What the words say is decided in `ownership-model.ts`.
+ * sheet a row opens with every claim on its ticket. What the words say is
+ * decided in `ownership-model.ts`.
  */
 import type { ReactNode } from "react";
 import { CircleCheck, CircleDashed, CircleHelp, type LucideIcon, OctagonX, TriangleAlert } from "lucide-react";

@@ -9592,8 +9592,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
-    /** From here on the tickets of every read are changed by `how`. */
     type Change = "settled" | "gone" | "renamed" | "clash" | "github down" | "nothing, github down";
+
+    /** From here on every read is changed by `how`. */
     async function readsAs(page: Page, how: Change): Promise<void> {
       await page.evaluate((change) => {
         const answered = window.fetch;
@@ -9637,6 +9638,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await strip.getByRole("button", { name: "7 active" }).tap();
         const header = foldOf(page, "Active").getByRole("button").first();
         await expect.poll(() => header.getAttribute("aria-expanded"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+        // The heading was on the screen before the tap too, so its place alone would not show that the page went there.
+        await expect.poll(() => header.evaluate((button) => button === document.activeElement && window.scrollY > 0), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
         const box = (await header.boundingBox())!;
         const frame = (await page.locator("[data-frame-header]").boundingBox())!;
         expect(box.y).toBeGreaterThanOrEqual(frame.y + frame.height);
