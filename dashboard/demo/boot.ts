@@ -316,8 +316,9 @@ function addBanner(): void {
   document.body.append(banner);
   // On a phone it wraps to two lines, and lay over the foot of the shell's own bar (#991).
   new ResizeObserver(() => {
-    // Hidden by a test, it has none.
-    if (banner.offsetHeight > 0) document.documentElement.style.setProperty("--demo-banner-height", `${banner.offsetHeight}px`);
+    // Not rounded, or a hair of the page shows between the two. Hidden by a test, it has none.
+    const { height } = banner.getBoundingClientRect();
+    if (height > 0) document.documentElement.style.setProperty("--demo-banner-height", `${height}px`);
     // The border box: the room for the home bar is padding, which the default does not watch.
   }).observe(banner, { box: "border-box" });
 }
