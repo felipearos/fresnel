@@ -684,7 +684,8 @@ plan on screen is the answer to what is typed, and a refusal is shown in the
 harness's words. A repository that is not set up has its setup form in its row,
 without the tracker, which is the project's. Where the project's agents have no
 worktree yet, the row has **Create their worktrees** (#927). In the backlog, a ticket in For you
-because no repository is clear has **Send to…**, which labels it.
+because no repository is clear has **Send to…**, which labels it; on a phone its
+sheet has a button for each repository.
 
 Every absolute time a page shows (loop panes, trails, notifications,
 settings, gate runs, the project rail and the rest) goes through one
@@ -2110,7 +2111,8 @@ them, and refuses the writes.
   key, and without `repo` it is the home one's. Where the panel does not fit, as
   on a phone, it is a full-screen sheet with a Close button instead, and the
   numbers on the page open that sheet too. A tapped number adds a history entry,
-  so Back closes the sheet; what the sheet itself links to takes its place. On
+  so Back closes the sheet; what the sheet itself links to takes its place, and
+  so does a ticket opened with `leavesSheet` from a detail sheet (Phone pieces). On
   the hosted dashboard the details are not relayed (the reads answer 403), so
   the tab or sheet shows what the snapshot holds (title, state, loop, checks,
   the PRs or tickets tied to it) and a link to the tracker or GitHub.
@@ -2151,6 +2153,13 @@ them, and refuses the writes.
   `SummaryStrip`, what waits for the operator first. A count opens the section
   it goes to. The key to the marks is behind the header's `?`, and "Read 1m
   ago" is the last line of the page.
+  Below them (#1002, `ui/backlog-phone.tsx`) **For you** takes the place of the
+  stuck panels: record rows under Needs a migration, Stuck, Pull requests and To
+  decide (`forYouGroups`), five at first. The stuck tickets somebody else moves
+  on are in the closed **Waiting, not on you** (`waitingRows`), so each stuck
+  ticket is in one of the two. A row opens a sheet with all the page knows of
+  the ticket (`ticketFacts` in `ui/backlog-facts.ts`), what a desktop keeps in
+  hover text included, and with Open ticket, Open PR, Ask and Send to.
 - **Who acts next** (#942). One pure function, `whoActs` in
   `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,
   and `ui/actor-line.tsx` draws it.
@@ -3392,7 +3401,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   ever answered (a remote whose bridge has not pushed `controls`), switches the
   project to the per-loop route for the rest of the session.
 - `ui/chat.tsx` — the **Talk** button on halted or stopped loop cards and on
-  the backlog's stuck-ticket rows (targeting the loop whose `<loop>-blocked`
+  the backlog's stuck-ticket rows, on a phone in their sheet (targeting the loop whose `<loop>-blocked`
   label the ticket wears), and the chat's state (`useTalk`). Its `ChatSheet`
   loads `ui/chat-sheet.tsx` on demand, the first time a sheet opens (#119).
 - `ui/chat-sheet.tsx` — the chat sheet: source header, Stop & fix, the
@@ -4303,7 +4312,8 @@ sheets and failed reads (#1024), and its Agents view in each grouping, folded an
 all open (#1025); the loop page's Pause, Stop,
 their menus and Models; its Details, each row opened; the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
-1280 px page without them); the Notifications
+1280 px page without them); the tickets that wait for you there, their sheet and
+the way back from a ticket opened in it (#1002); the Notifications
 page's confirmation before marking every alert read, opened at both widths,
 an alert's sheet, its actions and the way back to the list (#1020), and its
 sections, search and filters, with the page loading, failing and empty (#1021); and
@@ -4467,7 +4477,7 @@ measures and drives them there.
   after it stay whole, and `factLines={2}` gives line two a second line.
 - `RecordList` (same file): rows under small group headings, the `first` few and
   a "Show all N" button. A page that opens the list from elsewhere holds its
-  state with `all` and `onAll`.
+  state with `all` and `onAll`, and a group's `id` is on its heading, to jump to.
 - `DetailSheet` (`ui/detail-sheet.tsx`) with `useDetailSheet(id)`
   (`ui/use-detail-sheet.ts`): the bottom sheet a row opens.
 - `FilterSheet` (`ui/filter-sheet.tsx`): one Filter button that says how many
@@ -4515,8 +4525,9 @@ to the panel, behind it.
 
 What is open is in the history entry (`ui/detail-sheet-model.ts`), not in the
 address: Back closes the second view, then the sheet, and a ticket opened from
-the sheet lies over it. What else rewrites the entry while a sheet may be open
-must carry `keptSheetState`, or the sheet closes.
+the sheet lies over it. A `PanelLink` with `leavesSheet` takes the sheet's place
+instead, so that closing the ticket shows the list. What else rewrites the entry
+while a sheet may be open must carry `keptSheetState`, or the sheet closes.
 
 `SHEETS` in the phone suite has a row for each form of the sheet.
 
