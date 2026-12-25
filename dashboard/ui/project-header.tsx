@@ -23,7 +23,7 @@ import { Dot, TONE_DOT, toneOf } from "./shell-parts";
 import { Tip } from "./tip";
 
 /** A rail tile's letters at header size, in the same hue as on the rail. */
-function Mark({ tile }: { tile: Pick<RailTile, "mark" | "hue"> }) {
+export function Mark({ tile }: { tile: Pick<RailTile, "mark" | "hue"> }) {
   return (
     <span
       aria-hidden

@@ -45,6 +45,10 @@ export interface RailTile {
   agents: AgentState[];
   /** Agents past the ones drawn; above zero, the tile draws a "+" in the last dot slot. */
   more: number;
+  /** How many of all its agents are blocked, the ones past the dots too; null while they have not been read. */
+  stopped: number | null;
+  /** Why nothing is said of its agents, in words, when its read failed; null when it did not, or is still to come. */
+  unread: "Not set up" | "Not read" | null;
   /** Dot slots in a row (the "+" takes one): fewer than a full row stays one narrow row, more wrap to a second. */
   columns: number;
   /** Hover text, line by line. */
@@ -210,6 +214,7 @@ export function railView({
     const known = item.id === selected ? selectedSleep : (read?.sleep ?? null);
     // Past its wake time the next read says awake; the tile need not wait for it.
     const asleep = known !== null && known.until != null && Date.parse(known.until) <= (now ?? new Date()).getTime() ? null : known;
+    const failed = item.id !== selected && read?.health === "unknown";
     const tile: RailTile = {
       id: item.id,
       name: item.label,
@@ -220,6 +225,8 @@ export function railView({
       tone,
       agents: drawn,
       more,
+      stopped: states?.filter((state) => state === "blocked").length ?? null,
+      unread: failed ? (read.problemKind === "not-set-up" ? "Not set up" : "Not read") : null,
       columns: Math.min(drawn.length + (more > 0 ? 1 : 0), RAIL_AGENTS_PER_ROW),
       lines: [
         item.label,
