@@ -1,9 +1,10 @@
 /**
  * The demo's pages the simulation does not drive: usage, Jav,
- * settings, labels, the Claude accounts, evals, intake and the plugin doctor.
+ * settings, labels, the Claude accounts, evals, intake, the plugin doctor and
+ * the full reads of a ticket or a pull request.
  * Each is fixed facts laid out beside the clock by its own module
  * (`models-pages.ts`, `settings-pages.ts`, `evals-pages.ts`,
- * `intake-pages.ts`, `doctor.ts`), and this is the one place that turns a
+ * `intake-pages.ts`, `doctor.ts`, `full-reads.ts`), and this is the one place that turns a
  * request into a call to one of them: one handler per route-table row, typed
  * by that row (`DemoHandlers`, from `decisions.ts`), so a page that drifts from
  * the live route's contract fails to compile. Each checks the query its route
@@ -29,6 +30,7 @@ import type { DemoHandlers } from "./decisions";
 import { demoDoctor } from "./doctor";
 import { demoEvalInbox, demoEvalPatches, demoEvalProposals, demoEvals, demoEvalSet, demoEvalSetCase, demoEvalSuggestions } from "./evals-pages";
 import type { DemoPageContext } from "./page-context";
+import { demoPull, demoPullDiff, demoTicket } from "./full-reads";
 import { demoIntake, demoIntakeMetrics, demoIntakeSession } from "./intake-pages";
 import { demoJav, demoUsage } from "./models-pages";
 import {
@@ -49,6 +51,35 @@ import {
 
 /** A doctor repair or Fix all: the one write on the pages this module answers. */
 export const DOCTOR_REPAIR_REFUSED = "A repair would change the project's plugins, and the demo only diagnoses them.";
+
+/** The full reads, on a number the demo has nothing written for: each says why its live read has no match here. */
+const TICKET_REFUSED = "A ticket's full view is read from the project's tracker on the machine, and the demo's tickets are simulated.";
+const PULL_REFUSED = "A pull request's full view is read from GitHub on the machine, and the demo's pull requests are simulated.";
+const PULL_DIFF_REFUSED = "A pull request's patch is read from GitHub on the machine, and the demo's pull requests have no code behind them.";
+
+/** A ticket's or a pull request's number, as the live groups take one. */
+const NUMBER = /^[1-9][0-9]{0,8}$/;
+
+/** What a malformed request is answered, in the live routes' words. */
+type Refusal = { status: 400 | 404; error: string };
+
+/** A pull request's full read: as the live route, a `repo` the project does not have is a 404. */
+function pullRead<T>(context: DemoPageContext, search: URLSearchParams, read: (context: DemoPageContext, number: number) => T | null, reason: string): { body: T } | Refusal {
+  const repository = demoRepository(context, search.get("repo"));
+  if (repository === null && NUMBER.test(search.get("number") ?? "")) return { status: 404, error: "this project has no such repository" };
+  // Another repository can have a pull request of the same number, and it is not this one.
+  const isHome = repository?.repo === context.repo;
+  return fullRead(context, search, (home, number) => (isHome ? read(home, number) : null), "pull request", reason);
+}
+
+/** One full read, by its `number`. */
+function fullRead<T>(context: DemoPageContext, search: URLSearchParams, read: (context: DemoPageContext, number: number) => T | null, what: string, reason: string): { body: T } | Refusal {
+  const raw = search.get("number") ?? "";
+  if (!NUMBER.test(raw)) return { status: 400, error: `number must be a ${what} number` };
+  const body = read(context, Number(raw));
+  if (body === null) throw new ControlRouteError(501, "NotInDemo", reason);
+  return { body };
+}
 
 /** A case id as the live `GET /api/evals/set/case` takes one. */
 const CASE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -135,6 +166,9 @@ export const DEMO_PAGE_READS = {
   "GET /api/intake": ({ context }) => ({ body: demoIntake(context.page()) }),
   "GET /api/intake/metrics": ({ context }) => ({ body: demoIntakeMetrics(context.page()) }),
   "GET /api/intake/session": ({ context }) => ({ body: demoIntakeSession(context.page()) }),
+  "GET /api/ticket": ({ context, search }) => fullRead(context.page(), search, demoTicket, "ticket", TICKET_REFUSED),
+  "GET /api/pull": ({ context, search }) => pullRead(context.page(), search, demoPull, PULL_REFUSED),
+  "GET /api/pull/diff": ({ context, search }) => pullRead(context.page(), search, demoPullDiff, PULL_DIFF_REFUSED),
   "POST /api/doctor": async ({ context }) => {
     const body = await readBody(context.request);
     const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
