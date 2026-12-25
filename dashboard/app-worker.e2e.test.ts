@@ -162,7 +162,8 @@ describe.skipIf(CHROMIUM === null)("the installed app's service worker", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(async () => (await reload.boundingBox())?.height, { message: "a thumb's height on a phone" }).toBeGreaterThanOrEqual(44);
     await Promise.all([page.waitForEvent("load"), reload.click()]);
-    await displayName.waitFor();
+    // On a phone a setting is a row that opens its field (#1040).
+    await page.getByRole("button", { name: /^Display name/ }).waitFor();
     expect(await buildOf(page)).toBe(next);
     expect(await page.getByText(NOTICE).count()).toBe(0);
     await page.context().close();
