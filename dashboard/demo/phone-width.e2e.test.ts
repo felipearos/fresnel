@@ -169,9 +169,9 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/ownership": 1,
   "/reconciliation": 1,
   "/labels": 1.2,
-  "/settings/general": 3,
-  "/settings/gates": 4.5,
-  "/settings/worktrees": 4.5,
+  "/settings/general": 2.1,
+  "/settings/gates": 2.9,
+  "/settings/worktrees": 4,
   "/settings/agents": 5,
   "/settings/connectors": 2.5,
   "/settings/prompts": 1,
@@ -1525,10 +1525,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       return { room: dock.top - end, last, dock: dock.height };
     }
 
-    /** How far above the dock `note` ends, once it stands still: a toast slides in. NaN if it never does. */
-    const gapUnder = (note: Locator): Promise<number> =>
+    /** How far above `under` `note` ends, once it stands still: a toast slides in. NaN if it never does. */
+    const gapUnder = (note: Locator, under: string): Promise<number> =>
       note.evaluate(
-        (element) =>
+        (element, below) =>
           new Promise<number>((done) => {
             let [last, same, left] = [NaN, 0, 600];
             const look = (): void => {
@@ -1536,12 +1536,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
               same = bottom === last ? same + 1 : 0;
               last = bottom;
               left -= 1;
-              if (same >= 5) done(document.querySelector("[data-phone-dock]")!.getBoundingClientRect().top - bottom);
+              if (same >= 5) done(document.querySelector(below)!.getBoundingClientRect().top - bottom);
               else if (left === 0) done(NaN);
               else requestAnimationFrame(look);
             };
             look();
           }),
+        under,
       );
 
     it("opens each of its pages in one tap, and any other through More", async () => {
@@ -1678,7 +1679,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) =>
             later(run, ms === life ? 2 ** 30 : ms, ...rest)) as typeof window.setTimeout;
         }, TOAST_MS * 2);
-        const measure = async (what: string, note: Locator): Promise<void> => {
+        const measure = async (what: string, note: Locator, under: string): Promise<void> => {
           await note.waitFor();
           await withoutBanner(page);
           for (const screen of SCREENS) {
@@ -1686,7 +1687,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             for (const insets of [NONE, UPRIGHT]) {
               await withInsets(page, insets);
               await settled(page, screen.width);
-              const gap = await gapUnder(note);
+              const gap = await gapUnder(note, under);
               const where = `${what} at ${screen.width}px, home bar of ${insets.bottom}px`;
               expect(gap, where).toBeGreaterThanOrEqual(0);
               // Right above it: one that is far up is not where the dock could cover it.
@@ -1698,11 +1699,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         };
         await open(page, "/p/night-batch/");
         await page.locator("[data-frame-header]").getByRole("button", { name: "Wake project" }).tap();
-        await measure("the toast", page.locator('ol[aria-label="Notifications"] li').first());
+        await measure("the toast", page.locator('ol[aria-label="Notifications"] li').first(), "[data-phone-dock]");
 
         await open(page, ofProject("/settings/gates"));
         await page.getByRole("button", { name: "Add gate lint-css" }).tap();
-        await measure("the save bar", page.locator("[data-save-bar]"));
+        // In the dock itself, so measured against the bar of places (#1039).
+        await measure("the save bar", page.locator("[data-save-bar]"), "[data-bottom-bar]");
       });
     });
 
@@ -4329,6 +4331,221 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
+  describe("a project's settings changes (#1039)", () => {
+    const GATES = ofProject("/settings/gates");
+    const DRAFT_SECTIONS = ["general", "gates", "worktrees"] as const;
+    const row = (page: Page): Locator => page.getByRole("button", { name: /wait for a restart|waits for a restart|settings PRs are open/ });
+    const saveBar = (page: Page): Locator => page.locator("[data-save-bar]");
+    const sheetOf = (page: Page): Locator => page.locator("[data-detail-sheet]");
+    const review = (page: Page): Locator => saveBar(page).getByRole("button", { name: "Review and open PR" });
+    const withoutBanner = (page: Page): Promise<unknown> =>
+      page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+
+    async function openReview(page: Page): Promise<void> {
+      await page.getByRole("button", { name: "Add gate lint-css" }).tap();
+      await review(page).tap();
+      await sheetOf(page).waitFor();
+      await still(page);
+    }
+
+    it("say what waits in one amber row on each of the three sections", async () => {
+      for (const section of DRAFT_SECTIONS) {
+        await onEachScreen(ofProject(`/settings/${section}`), async (page, width) => {
+          await row(page).waitFor();
+          expect(await row(page).innerText(), section).toMatch(/^2 merged changes wait for a restart\s+2 more open$/);
+          expect((await boxOf(row(page))).height, `${section} at ${width}px`).toBeLessThanOrEqual(64);
+          expect(await page.getByRole("list", { name: "Settings PRs" }).count()).toBe(0);
+        });
+      }
+    });
+
+    it("list all four, merged first, and Done takes one off the sheet and the row", async () => {
+      await onStill(GATES, async (page) => {
+        await row(page).tap();
+        await still(page);
+        const links = sheetOf(page).getByRole("list", { name: "Settings PRs" }).getByRole("listitem");
+        const states = async (): Promise<string[]> => (await links.allInnerTexts()).map((text) => /Merged|Open/.exec(text)![0]);
+        expect(await states()).toEqual(["Merged", "Merged", "Open", "Open"]);
+        for (const link of await links.getByRole("link").all()) expect(await link.getAttribute("href")).toMatch(/\/pull\/\d+$/);
+
+        const done = sheetOf(page).getByRole("button", { name: "Done" });
+        expect((await boxOf(done.first())).height).toBeGreaterThanOrEqual(44);
+        await done.first().tap();
+        await page.waitForFunction(() => document.querySelectorAll('[aria-label="Settings PRs"] > li').length === 3);
+        expect(await states()).toEqual(["Merged", "Open", "Open"]);
+        // The last merged one takes the restart with it, and the row stops being amber.
+        await done.first().tap();
+        await done.first().waitFor({ state: "detached" });
+        expect(await sheetOf(page).getByRole("button", { name: /^Restart/ }).count()).toBe(0);
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await sheetOf(page).waitFor({ state: "detached" });
+        expect(await row(page).innerText()).toMatch(/^2 settings PRs are open\s+They apply once merged and the loops restart$/);
+        expect(await row(page).getAttribute("class")).not.toContain("status-warn");
+      });
+    });
+
+    it("restart every loop from one button that names them first, and keep the answers when the sheet closes", async () => {
+      await onStill(GATES, async (page) => {
+        await row(page).tap();
+        await still(page);
+        const restart = sheetOf(page).getByRole("button", { name: /^Restart \d+ loops$/ });
+        const count = Number(/\d+/.exec(await restart.innerText())![0]);
+        await restart.tap();
+        const asked = await sheetOf(page).getByText(/^Restart .*\? Each stops/).innerText();
+        const names = asked.slice("Restart ".length, asked.indexOf("?")).split(", ");
+        expect(names).toHaveLength(count);
+        await sheetOf(page).getByRole("button", { name: "Cancel" }).tap();
+        expect(await page.getByRole("list", { name: "Restart results" }).count()).toBe(0);
+
+        await restart.tap();
+        await sheetOf(page).getByRole("button", { name: "Confirm restart" }).tap();
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await sheetOf(page).waitFor({ state: "detached" });
+        await row(page).tap();
+        await page.waitForFunction((all) => document.querySelectorAll('[aria-label="Restart results"] > li').length === all, count);
+        const answers = await page.getByRole("list", { name: "Restart results" }).getByRole("listitem").allInnerTexts();
+        expect(answers.map((answer) => answer.split(":")[0])).toEqual(names);
+      });
+    });
+
+    it("count in one row above the bottom bar, which goes while a sheet is open", async () => {
+      await onEachScreen(GATES, async (page, width) => {
+        await withoutBanner(page);
+        await page.getByRole("button", { name: "Add gate lint-css" }).tap();
+        await review(page).waitFor();
+        await settled(page, width);
+        expect(await saveBar(page).innerText()).toMatch(/^1 change\s+Review and open PR$/);
+        const [bar, button, places] = [await boxOf(page.locator("[data-action-bar]")), await boxOf(review(page)), await boxOf(barOf(page))];
+        expect(button.height).toBeGreaterThanOrEqual(44);
+        expect(bar.height).toBeLessThanOrEqual(64);
+        expect(bar.y + bar.height).toBeLessThanOrEqual(places.y + 1);
+
+        // Every field of the page, scrolled to the foot of the screen, stands clear of the bar.
+        const covered = await page.evaluate(() => {
+          const top = document.querySelector("[data-action-bar]")!.getBoundingClientRect().top;
+          return [...document.querySelectorAll<HTMLElement>("[data-draft-fields] input")].flatMap((field) => {
+            field.scrollIntoView({ block: "end", behavior: "instant" });
+            return field.getBoundingClientRect().bottom > top + 1 ? [field.id || field.getAttribute("aria-label")] : [];
+          });
+        });
+        expect(covered).toEqual([]);
+
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await row(page).tap();
+        await sheetOf(page).waitFor();
+        await saveBar(page).waitFor({ state: "detached" });
+        await still(page);
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await review(page).waitFor();
+      });
+    });
+
+    it("lead to the first problem, also from another section", async () => {
+      await onStill(GATES, async (page) => {
+        await withoutBanner(page);
+        const command = page.locator('[data-draft-fields] input[aria-label*="ommand"]').first();
+        await command.fill("");
+        const fix = saveBar(page).getByRole("button", { name: "Fix 1 problem" });
+        await fix.waitFor();
+        expect(await review(page).isDisabled()).toBe(true);
+        expect((await boxOf(fix)).height).toBeGreaterThanOrEqual(44);
+        const atProblem = (): Promise<unknown> =>
+          page.waitForFunction(() => {
+            const field = document.activeElement;
+            if (field?.getAttribute("aria-invalid") !== "true") return false;
+            const { top, bottom } = field.getBoundingClientRect();
+            return top >= 56 && bottom <= document.querySelector("[data-action-bar]")!.getBoundingClientRect().top;
+          });
+        await page.evaluate(() => {
+          (document.activeElement as HTMLElement).blur();
+          window.scrollTo(0, document.body.scrollHeight);
+        });
+        await fix.tap();
+        await atProblem();
+
+        await page.locator("[data-frame-header] h1").getByRole("button").tap();
+        await page.locator(`[data-sidebar="sidebar"][data-mobile="true"] a[href$="${ofProject("/settings/general")}"]`).tap();
+        await page.waitForURL(`**${ofProject("/settings/general")}`);
+        await page.locator('[data-slot="sidebar"][data-mobile="true"]').waitFor({ state: "detached" });
+        await fix.tap();
+        await page.waitForURL(`**${GATES}`);
+        await atProblem();
+      });
+    });
+
+    it("are reviewed in a sheet, where a refused proposal keeps them and says why", async () => {
+      await onStill(GATES, async (page) => {
+        await openReview(page);
+        expect(await sheetOf(page).innerText()).toContain("lint-css");
+        await sheetOf(page).getByRole("button", { name: "Open PR against main" }).tap();
+        await sheetOf(page).waitFor({ state: "detached" });
+        await saveBar(page).getByText(/^Not proposed:/).waitFor();
+        expect(await review(page).count()).toBe(0);
+        await saveBar(page).getByRole("button", { name: "Dismiss" }).tap();
+        await review(page).waitFor();
+        expect(await saveBar(page).innerText()).toContain("1 change");
+      });
+    });
+
+    it("are discarded only after a question, and the phone's Back keeps them", async () => {
+      await onStill(GATES, async (page) => {
+        await openReview(page);
+        await page.evaluate(() => history.back());
+        await sheetOf(page).waitFor({ state: "detached" });
+        await review(page).tap();
+        await still(page);
+        const discard = sheetOf(page).getByRole("button", { name: "Discard all" });
+        await discard.tap();
+        await sheetOf(page).getByText("Discard 1 change? It was not sent.").waitFor();
+        await sheetOf(page).getByRole("button", { name: "Keep them" }).tap();
+        expect(await sheetOf(page).innerText()).toContain("lint-css");
+        await discard.tap();
+        await discard.tap();
+        await sheetOf(page).waitFor({ state: "detached" });
+        await page.getByRole("button", { name: "Add gate lint-css" }).waitFor();
+        expect(await saveBar(page).count()).toBe(0);
+      });
+    });
+
+    it("keep the cards, the bar and the dialog on a desktop", async () => {
+      const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        for (const section of DRAFT_SECTIONS) {
+          await page.goto(`${demo!.origin}${ofProject(`/settings/${section}`)}`, { timeout: RENDER_TIMEOUT_MS });
+          expect(await rendered(page)).toBe(true);
+          const cards = page.getByRole("list", { name: "Settings PRs" }).locator("> li");
+          await cards.first().waitFor();
+          expect(await cards.count(), section).toBe(4);
+          expect(await row(page).count(), section).toBe(0);
+        }
+        await page.goto(`${demo!.origin}${GATES}`, { timeout: RENDER_TIMEOUT_MS });
+        await page.getByRole("button", { name: "Add gate lint-css" }).click();
+        expect(await page.locator("[data-action-bar]").count()).toBe(0);
+        await saveBar(page).getByRole("button", { name: "Discard" }).waitFor();
+        await review(page).click();
+        await page.getByRole("dialog", { name: "Open one config PR" }).waitFor();
+        expect(await sheetOf(page).count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+
+    /** Runs `check` on `path`, on a phone whose factory stands still. */
+    async function onStill(path: string, check: (page: Page) => Promise<void>): Promise<void> {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await open(page, path);
+        await check(page);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
   describe("the sheets", () => {
     type Opener = (page: Page) => Promise<void>;
     const press = (name: string | RegExp): Opener => (page) => page.getByRole("button", { name }).first().click();
@@ -4376,6 +4593,14 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       },
       { sheet: "add project, cloned", path: "/factory", open: [press("Add project"), press(/^Clone from GitHub/)], save: /^Clone and add$/ },
       { sheet: "a settings change", path: ofProject("/settings/gates"), open: [press("Add gate lint-css"), press("Review and open PR")], save: /^Open PR against /, asksNothing: true },
+      { sheet: "settings PRs", path: ofProject("/settings/gates"), open: [press(/merged changes wait for a restart/)], save: /^Restart \d+ loops$/, asksNothing: true },
+      {
+        sheet: "settings PRs, asked to restart",
+        path: ofProject("/settings/gates"),
+        open: [press(/merged changes wait for a restart/), press(/^Restart \d+ loops$/)],
+        save: /^Confirm restart$/,
+        asksNothing: true,
+      },
       { sheet: "add connector", path: ofProject("/settings/connectors"), open: [press("Add connector")], save: null },
       {
         sheet: "add connector, its form",

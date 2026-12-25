@@ -3705,7 +3705,13 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   names them, and lists each answer (where that command is not offered, it is
   a link, Restart from Agents); Done, remembered by the browser, takes the
   PR off the strip (`ui/settings-suggestions-model.ts`); a merged one flags the
-  Project band. On the local page the suggestions read
+  Project band. On a phone (#1039) the strip is one row, amber only when a
+  merged one waits, and a sheet with every PR and one Restart
+  (`ui/settings-prs-phone.tsx`); a restart goes on, and keeps its answers, when
+  the sheet closes. The save bar is one row in the dock
+  (`ui/settings-save-phone.tsx`), whose count of problems leads to the first
+  one, and the review is a sheet that holds Discard all, which asks first.
+  What both widths draw of a proposal is in `ui/settings-save-parts.tsx`. On the local page the suggestions read
   (`GET /api/settings/suggestions`) offers, in a click, the gates
   `package.json` defines, the check names recent PRs reported, the usual
   files that block startup, and Add step presets (copy each untracked env
@@ -4416,7 +4422,7 @@ A page adds to it from anywhere in its tree:
   mounted, also on a page that has no bar.
 
 `PhoneDock` measures both into `--dock`, and `ui/phone.css` keeps that much free
-at the page's end, and under toasts, corner notes and the save bar. A new
+at the page's end, and under toasts and corner notes. A new
 element that sticks to the foot of the screen adds `var(--dock, 0px)` to its
 `bottom`. The length check leaves that room out, since it is the frame's.
 
