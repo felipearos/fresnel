@@ -64,7 +64,6 @@ import type {
   GateRunStopAnswer,
   GateRunView,
   ProjectSettingsView,
-  RestartResult,
   SettingsSuggestionsView,
   SetWorktreesResult,
   WorktreesFolderCheck,
@@ -86,13 +85,16 @@ import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
 import { isRemote } from "./api";
 import { AnswerLine, CommandNotice, useCommand, useCommandAvailability, type SendOptions } from "./command";
-import { noticeText, type CommandError, type CommandPath } from "./command-model";
+import type { CommandError, CommandPath } from "./command-model";
 import { ConnectorsPage } from "./connectors";
 import { useFormDraft } from "./form-draft";
-import { readAnswer, settleResult, settleWrite } from "./form-draft-session";
+import { readAnswer, settleWrite } from "./form-draft-session";
 import { FormSection, SettingsHeading } from "./form-section";
 import { ProjectRepositories } from "./project-repos";
 import { reportSectionChanges } from "./settings-changes";
+import { SettingsPrsPhone, useLoopRestart } from "./settings-prs-phone";
+import { ChangeLines, FieldError, SentText, TooLongNote, type Sent } from "./settings-save-parts";
+import { SettingsReviewSheet, SettingsSaveBar } from "./settings-save-phone";
 import { projectSection, type ProjectSectionId } from "./settings-sections";
 import {
   formatGateElapsed,
@@ -107,6 +109,7 @@ import {
   type GateRunResult,
 } from "./gate-run-model";
 import { HelpTip } from "./help-tip";
+import { usePhone } from "./hooks/use-mobile";
 import { InAppLink } from "./in-app-link";
 import { Loading, SkeletonFields } from "./loading";
 import { useOldData } from "./page-frame";
@@ -147,7 +150,6 @@ import {
   copyConflicts,
   gateOffers,
   listOffers,
-  restartLine,
   runningLoops,
   settingsPrStrip,
   setupPresets,
@@ -155,6 +157,7 @@ import {
 } from "./settings-suggestions-model";
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
 import { useProjectPrompts, useProjectSettings, useSettingsSuggestions, useTimeFormat } from "./use-reads";
+import { useDetailSheet } from "./use-detail-sheet";
 import { cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, type CleanUpOutcome } from "./worktree-cleanup-model";
 import { Tip } from "./tip";
 
@@ -185,9 +188,6 @@ const SECTION_VIA: Record<ProjectSectionId, "pr" | "machine" | "read"> = {
   prompts: "read",
   danger: "machine",
 };
-
-/** A proposal's answer, as the PendingBar shows it. */
-type Sent = { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError };
 
 /** A command about one of the project's other repositories; absent, the first (#928). */
 const ofCommand = (repo: string | undefined): SendOptions => (repo === undefined ? {} : { params: { repo } });
@@ -274,6 +274,9 @@ function RepositorySettings({
         ? { kind: "refused", error: state.outcome.error }
         : { kind: "done", notice: state.outcome.notice };
   const [reviewing, setReviewing] = useState(false);
+  // The phone's sheets, held here: the save bar makes way for either one.
+  const reviewSheet = useDetailSheet("settings-review");
+  const prsSheet = useDetailSheet("settings-prs");
 
   const editable = view !== null && view.config !== null && draft !== null;
   const edit = editable ? settingsEditFromDraft(draft, view) : null;
@@ -286,12 +289,20 @@ function RepositorySettings({
   const model = view === null ? null : settingsModel(view, tf.stamp);
   const prunable = cleanUpCandidates(view).length;
   const strip = settingsPrStrip(view?.settingsPrs, dismissedPrs);
+  const phone = usePhone();
+  // Here rather than in the phone's sheet, whose content goes when it closes: a restart and its answers outlive that.
+  const phoneRestart = useLoopRestart(project, settings.reload);
 
   const discard = () => session.reset();
 
   const propose = async () => {
     await session.save();
     setReviewing(false);
+  };
+  const proposeFromSheet = async () => {
+    await session.save();
+    // Whatever the answer: the bar shows it, and the sheet lies over the bar.
+    reviewSheet.close();
   };
 
   // The sidebar flags the sections the unsent draft touches; cleared when the page goes.
@@ -326,7 +337,18 @@ function RepositorySettings({
           )}
         </Alert>
       )}
-      {draftSection && <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} reload={settings.reload} onDismiss={readOnly ? null : dismissPr} />}
+      {draftSection && (
+        <SettingsPrsPhone
+          project={project}
+          phone={phone}
+          sheet={prsSheet}
+          items={view === null ? null : strip}
+          loops={runningLoops(view)}
+          restart={phoneRestart}
+          onDismiss={readOnly ? null : dismissPr}
+        />
+      )}
+      {draftSection && !phone && <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} elsewhere={phoneRestart.busy} reload={settings.reload} onDismiss={readOnly ? null : dismissPr} />}
       <div className="min-w-0 space-y-8 pb-4">
         {/* The section's heading is the page's own and draws at once; only its fields wait on the read. */}
         {draftSection &&
@@ -416,7 +438,20 @@ function RepositorySettings({
               <RemoveProject project={project} />
             </FormSection>
           ))}
-        {!readOnly && (
+        {!readOnly && phone && !reviewSheet.isOpen && !prsSheet.isOpen && (
+          <SettingsSaveBar
+            project={project}
+            section={section}
+            sheet={reviewSheet}
+            edit={edit !== null}
+            count={settingsChangeTotal(rows)}
+            problems={problems}
+            tooLong={tooLong}
+            sent={sent}
+            onDismiss={() => session.dismiss()}
+          />
+        )}
+        {!readOnly && !phone && (
           <PendingBar
             edit={edit !== null}
             count={settingsChangeTotal(rows)}
@@ -442,6 +477,18 @@ function RepositorySettings({
           onConfirm={() => void propose()}
         />
       )}
+      {/* At any width, so a phone turned on its side keeps an open one. */}
+      <SettingsReviewSheet
+        sheet={reviewSheet}
+        rows={view === null ? null : rows}
+        count={settingsChangeTotal(rows)}
+        base={view?.config?.baseBranch ?? "the base branch"}
+        pending={proposing.pending}
+        blocked={problems.length > 0 || tooLong}
+        queued={proposing.queued}
+        onDiscard={discard}
+        onConfirm={() => void proposeFromSheet()}
+      />
     </section>
   );
 }
@@ -490,12 +537,15 @@ function SettingsPrStrip({
   project,
   items,
   loops,
+  elsewhere,
   reload,
   onDismiss,
 }: {
   project: string;
   items: SettingsPrItem[];
   loops: string[];
+  /** The loop a restart begun in the phone's sheet is at, before the phone was turned: no second run beside it. */
+  elsewhere: string | null;
   /** Re-reads the settings, whose running loops a restart changes. */
   reload: () => void;
   onDismiss: ((url: string) => void) | null;
@@ -514,7 +564,7 @@ function SettingsPrStrip({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <GitPullRequest className={cn("size-4 shrink-0", item.stage === "open" ? TONE_TEXT.info : TONE_TEXT.warn)} aria-hidden />
             <span className="min-w-0 flex-1">
-              <a className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline max-md:min-h-8" href={item.url} target="_blank" rel="noreferrer">
+              <a className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline" href={item.url} target="_blank" rel="noreferrer">
                 #{item.number} {item.title}
                 <ExternalLink className="size-3" aria-hidden />
               </a>
@@ -531,7 +581,7 @@ function SettingsPrStrip({
               </Button>
             )}
           </div>
-          {item.stage === "merged" && <RestartLoops project={project} loops={loops} reload={reload} />}
+          {item.stage === "merged" && <RestartLoops project={project} loops={loops} elsewhere={elsewhere} reload={reload} />}
         </li>
       ))}
     </ul>
@@ -544,13 +594,12 @@ function SettingsPrStrip({
  * after a confirm that names them. Where that command is not offered, the
  * agents page, which restarts each loop, is a link away.
  */
-function RestartLoops({ project, loops, reload }: { project: string; loops: string[]; reload: () => void }) {
-  const restart = useCommand("/api/restart");
+function RestartLoops({ project, loops, elsewhere, reload }: { project: string; loops: string[]; elsewhere: string | null; reload: () => void }) {
+  const { disabled, busy: own, lines, run } = useLoopRestart(project, reload);
+  const busy = own ?? elsewhere;
   const [armed, setArmed] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [lines, setLines] = useState<ReturnType<typeof restartLine>[]>([]);
 
-  if (restart.disabled) {
+  if (disabled) {
     return (
       <Button size="sm" variant="outline" asChild>
         <InAppLink href={`/p/${encodeURIComponent(project)}/`}>
@@ -563,24 +612,6 @@ function RestartLoops({ project, loops, reload }: { project: string; loops: stri
   if (loops.length === 0 && lines.length === 0) {
     return <p className="text-xs text-muted-foreground">No loop is running: each reads the new config when it next starts.</p>;
   }
-
-  const run = async () => {
-    setArmed(false);
-    setLines([]);
-    // One at a time, in order: each restart reads its own loop's checkout, and a stack of them at once is load nobody asked for.
-    for (const loop of loops) {
-      setBusy(loop);
-      const result = await restart.send<unknown>({ loop, why: "restarted from Settings to apply a merged settings PR", confirm: true });
-      const settled = settleResult(result, readAnswer<RestartResult>);
-      // A cancelled send shows nothing; the loops after it are still asked.
-      if (settled === null) continue;
-      const line: ReturnType<typeof restartLine> = settled.ok ? restartLine(settled.answer) : { loop, tone: "bad", text: noticeText(settled.error) };
-      setLines((current) => [...current, line]);
-    }
-    setBusy(null);
-    // Re-read whatever the answers (#336): a refused or cancelled restart may still have landed.
-    reload();
-  };
 
   return (
     <div className="space-y-1.5 sm:pl-7">
@@ -595,7 +626,14 @@ function RestartLoops({ project, loops, reload }: { project: string; loops: stri
             Restart {loops.join(", ")}? Each stops at its next iteration boundary and starts again on the merged config.
           </p>
           <span className="flex flex-wrap gap-2">
-            <Button size="sm" variant="destructive" onClick={() => void run()}>
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => {
+                setArmed(false);
+                void run(loops);
+              }}
+            >
               <RotateCcw />
               Confirm restart
             </Button>
@@ -640,17 +678,6 @@ function FieldLabel({ htmlFor, aside, children }: { htmlFor: string | null; asid
 
 /** The id for an input's `aria-describedby`: none while `FieldError` draws nothing, so it never dangles. */
 const drawnErrorId = (id: string, problems: string[]): string | undefined => (problems.length > 0 ? id : undefined);
-
-function FieldError({ id, problems, tone = "bad" }: { id?: string; problems: string[]; tone?: "bad" | "warn" }) {
-  if (problems.length === 0) return null;
-  return (
-    <ul id={id} className={cn("mt-1 space-y-0.5 text-xs", TONE_TEXT[tone])}>
-      {[...new Set(problems)].map((problem) => (
-        <li key={problem}>{problem}</li>
-      ))}
-    </ul>
-  );
-}
 
 const ROW_TINT: Record<RowState, string> = {
   same: "",
@@ -723,7 +750,7 @@ function ProjectBand({
         </Alert>
       )}
       {view.config !== null && draft !== null && (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div data-draft-fields className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <FieldLabel htmlFor={readOnly ? null : "settings-display-name"}>Display name</FieldLabel>
             {readOnly ? (
@@ -919,7 +946,7 @@ function GatesBand({
     change((current) => ({ ...current, gates: { ...current.gates, [key]: values.join("\n") } }));
 
   return (
-    <div className="space-y-5">
+    <div data-draft-fields className="space-y-5">
       <div className="space-y-2">
         {canRun && seed.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
@@ -1234,7 +1261,7 @@ function ListField({
           ))}
         </p>
       )}
-      <FieldError problems={problems} />
+      <FieldError field={id} problems={problems} />
     </div>
   );
 }
@@ -1319,7 +1346,7 @@ function SetupSteps({
     problemsFor(problems, (field) => field.kind === "step" && field.index === index && field.part === part);
 
   return (
-    <div className="space-y-2">
+    <div data-draft-fields className="space-y-2">
       <h4 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
         Setup steps
         <HelpTip label="About setup steps">
@@ -1511,7 +1538,8 @@ function SetupBudget({ form, problems }: { form: SetupForm; problems: string[] }
           </Tip>
         ))}
       </div>
-      <p className={cn("text-xs", budget.over ? TONE_TEXT.bad : "text-muted-foreground")}>
+      {/* Over the limit this line is the problem, so it carries the mark of one. */}
+      <p data-field-error={problems.length > 0 && budget.over ? "" : undefined} className={cn("text-xs", budget.over ? TONE_TEXT.bad : "text-muted-foreground")}>
         {budget.segments.map((segment, index) => `${segment.name || `step ${index + 1}`} ${segment.seconds} s`).join(" · ")}
         {" · "}
         {budget.over ? `${budget.total - budget.max} s over the ${budget.max} s limit` : `${budget.max - budget.total} s left of ${budget.max} s`}
@@ -1998,23 +2026,9 @@ function PendingBar({
           )}
         >
           <div className="min-w-0 flex-1">
-            {sent.kind === "refused" ? (
-              <div className={TONE_TEXT.bad}>
-                Not proposed: <CommandNotice error={sent.error} />
-              </div>
-            ) : (
-              <span className={cn("whitespace-pre-line", TONE_TEXT[sent.notice.tone])}>
-                {sent.notice.text}{" "}
-                {sent.notice.url && (
-                  <a className="inline-flex items-center gap-1 underline" href={sent.notice.url} target="_blank" rel="noreferrer">
-                    Open the PR
-                    <ExternalLink className="size-3" />
-                  </a>
-                )}
-              </span>
-            )}
+            <SentText sent={sent} />
           </div>
-          <Button size="icon-xs" variant="ghost" className="max-md:size-8" aria-label="Dismiss" onClick={onDismiss}>
+          <Button size="icon-xs" variant="ghost" aria-label="Dismiss" onClick={onDismiss}>
             <X />
           </Button>
         </div>
@@ -2025,7 +2039,7 @@ function PendingBar({
             <span className="rounded-sm border border-status-warn/50 px-1.5 py-0.5 font-medium text-status-warn">
               {count === 1 ? "1 change" : `${count} changes`}
             </span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground max-md:basis-full max-md:whitespace-normal">{labels.join(" · ")}</span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">{labels.join(" · ")}</span>
             {problems > 0 && <span className={TONE_TEXT.bad}>{problems === 1 ? "Fix 1 problem first" : `Fix ${problems} problems first`}</span>}
             <Button size="sm" variant="ghost" onClick={onDiscard}>
               Discard
@@ -2035,11 +2049,7 @@ function PendingBar({
               Review and open PR
             </Button>
           </div>
-          {tooLong && (
-            <p className={cn("mt-1.5 text-xs", TONE_TEXT.warn)}>
-              Too long to send from the remote page (4 KB at most). Propose fewer changes at a time, or this edit from the local dashboard.
-            </p>
-          )}
+          {tooLong && <TooLongNote />}
           {loose.length > 0 && <FieldError problems={loose.map((problem) => problem.text)} />}
         </div>
       )}
@@ -2076,45 +2086,7 @@ function ReviewDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="max-h-[50vh] space-y-3 overflow-auto">
-          {rows.map((row) => (
-            <div key={row.key} className="space-y-1">
-              <p className="text-sm font-medium">{row.label}</p>
-              {(row.removed.length > 0 || row.added.length > 0) && (
-                <ul className="space-y-0.5 font-mono text-xs">
-                  {row.removed.map((line, index) => (
-                    <li key={`-${index}`} className={cn("break-all", TONE_TEXT.bad)}>
-                      - {line}
-                    </li>
-                  ))}
-                  {row.added.map((line, index) => (
-                    <li key={`+${index}`} className={cn("break-all", TONE_TEXT.good)}>
-                      + {line}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {row.reordered && (
-                // The order is part of the change (gates and steps run in it), so both orders show whole.
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {[
-                    { title: "Order before", lines: row.before },
-                    { title: "Order after", lines: row.after },
-                  ].map(({ title, lines }) => (
-                    <div key={title} className="space-y-0.5">
-                      <p className="text-xs text-muted-foreground">{title}</p>
-                      <ol className="list-decimal space-y-0.5 pl-5 font-mono text-xs">
-                        {lines.map((line, index) => (
-                          <li key={index} className="break-all">
-                            {line}
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
+          <ChangeLines rows={rows} />
         </div>
         {queued && (
           <p role="status" className={cn("flex items-center gap-1.5 text-xs", TONE_TEXT.warn)}>
