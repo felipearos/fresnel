@@ -52,14 +52,13 @@ import { CommandNotice, useCommand } from "./command";
 import type { CommandError } from "./command-model";
 import { settleCommand } from "./form-draft-session";
 import { ForeignBlockers } from "./foreign-blockers";
-import { CutText, IssueLink, PullLink, RepoChip } from "./label";
+import { IssueLink, PullLink, RepoChip } from "./label";
 import { SkeletonRows, SkeletonStats, SkeletonStrip } from "./loading";
 import { issueHref, issueRef, trackerKind } from "./issue-link";
 import { isPlainClick } from "./in-app-link";
 import { PageHelp, PageProse } from "./page-frame";
 import { PanelLink } from "./panel-link";
 import { awayRepo, pullHref, pullTab, repositories, ticketRepo } from "./repositories";
-import { scrollToPlace } from "./scroll-to-place";
 import { type Counter, SummaryStrip } from "./summary-strip";
 import { Tip } from "./tip";
 import { useTimeFormat } from "./use-reads";
@@ -110,6 +109,7 @@ import {
 } from "./backlog-model";
 import { closedFacts, ticketFacts } from "./backlog-facts";
 import { PhoneWaits, TicketSheet, useForYouJump } from "./backlog-phone";
+import { PhoneStates, type StateList, useStateJump } from "./backlog-state-phone";
 import { PHONE_MARK_HELP, PhoneTree, type TreeJump, useTreeJump } from "./backlog-tree-phone";
 import { flashRow } from "./flash-row";
 import { type DetailSheetControl, useDetailSheet } from "./use-detail-sheet";
@@ -120,23 +120,15 @@ import { FilterChips, Pager, SearchBox } from "./pager";
 
 /* ------------------------------------------------------------- primitives */
 
-/** A row on a phone: its number, chips and note wrap over the first lines, and its `RowTitle` goes below them. */
-const PHONE_ROW = "max-md:flex-wrap max-md:gap-y-0";
-
 /** The note at the right-hand end of a row of the tree. */
 const ROW_NOTE = "ml-auto shrink-0 pl-3 text-xs whitespace-nowrap text-muted-foreground";
 
-/** A row's title: one line and its hover text, or on a phone two full-width lines that a tap opens. */
+/** A row's title: one line, and the rest as its hover text. */
 function RowTitle({ title, className, children = title }: { title: string; className?: string; children?: React.ReactNode }) {
   return (
-    <CutText
-      data-row-title=""
-      cut="max-md:line-clamp-2"
-      title={title}
-      className={cn("truncate max-md:order-last max-md:basis-full max-md:leading-5 max-md:break-words max-md:whitespace-normal", className)}
-    >
+    <span title={title} className={cn("truncate", className)}>
       {children}
-    </CutText>
+    </span>
   );
 }
 
@@ -197,14 +189,13 @@ const Clock = createContext<BacklogClock>({
 /**
  * A line under a row's first one, starting where the title does: past the
  * state mark, when the row has one, and the number, which is monospace and so
- * as wide as its characters. A phone's title has its own full-width line, and
- * there this one starts at the edge with it.
+ * as wide as its characters.
  */
 function UnderTitle({ issue, mark = false, className, children }: { issue: number; mark?: boolean; className?: string; children: React.ReactNode }) {
   return (
     <span className={cn("flex gap-2", className)}>
-      {mark && <span className="w-3 shrink-0 max-md:hidden" aria-hidden />}
-      <span className="shrink-0 font-mono text-xs max-md:hidden" style={{ width: `${issueRef(issue).length}ch` }} aria-hidden />
+      {mark && <span className="w-3 shrink-0" aria-hidden />}
+      <span className="shrink-0 font-mono text-xs" style={{ width: `${issueRef(issue).length}ch` }} aria-hidden />
       <span className="min-w-0 flex-1">{children}</span>
     </span>
   );
@@ -481,7 +472,7 @@ function Count({
 
 /**
  * A phone's counters, what waits for the operator first. `at` is where a tap
- * goes: For you, above the lists, or a bucket of the By state view.
+ * goes: For you, above the lists, or a list of the By state view.
  */
 const STRIP = [
   { id: "for-you", label: "for you", at: "panel" },
@@ -522,9 +513,9 @@ function Section({
     if (jumpedTo) setShown(true);
   }, [jumpedTo]);
   return (
-    <Collapsible data-page-bleed id={id} open={shown || jumpedTo} onOpenChange={setShown} className="group scroll-mt-4 rounded-xl border">
+    <Collapsible id={id} open={shown || jumpedTo} onOpenChange={setShown} className="group scroll-mt-4 rounded-xl border">
       <CollapsibleTrigger className="flex w-full cursor-pointer items-baseline gap-3 px-4 py-3 text-left select-none">
-        <span className="text-sm font-medium max-md:shrink-0">{title}</span>
+        <span className="text-sm font-medium">{title}</span>
         <span className="text-xs tabular-nums text-muted-foreground">{count}</span>
         <span className="text-xs text-muted-foreground">{detail}</span>
         <span className="ml-auto text-xs text-muted-foreground group-data-[state=open]:hidden">show</span>
@@ -579,7 +570,7 @@ function Ready({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }
           )}
           {group.tickets.map((ticket) => (
             <div key={ticket.number} className={cn(group.spec && "pl-4")}>
-              <p className={cn("flex items-baseline gap-2 text-sm", PHONE_ROW)}>
+              <p className="flex items-baseline gap-2 text-sm">
                 <span className="font-mono text-xs text-status-good">
                   <IssueLink repoUrl={repoUrl} issue={ticket.number} />
                 </span>
@@ -625,30 +616,26 @@ function InFlightRow({
   return (
     <>
       <TableRow
-        className={cn(
-          "max-md:flex max-md:flex-wrap max-md:items-baseline max-md:gap-x-3 max-md:px-4 max-md:py-2",
-          // The two rows are one ticket: no line between them, and no hover on half of it.
-          actor !== null && "border-b-0 hover:bg-transparent max-md:pb-0",
-        )}
+        // The two rows are one ticket: no line between them, and no hover on half of it.
+        className={cn(actor !== null && "border-b-0 hover:bg-transparent")}
       >
-        <TableCell className="font-mono text-xs max-md:p-0">
+        <TableCell className="font-mono text-xs">
           <span className="inline-flex items-center gap-1.5">
             <InFlightMark ticket={ticket.number} />
             <IssueLink repoUrl={repoUrl} issue={ticket.number} />
             <RepoChip repo={ticketRepo(ticket.repo)} />
           </span>
         </TableCell>
-        <TableCell className="max-md:p-0">{ticket.loop ?? <span className="text-muted-foreground">—</span>}</TableCell>
-        <TableCell className="text-xs whitespace-nowrap text-muted-foreground max-md:p-0">
+        <TableCell>{ticket.loop ?? <span className="text-muted-foreground">—</span>}</TableCell>
+        <TableCell className="text-xs whitespace-nowrap text-muted-foreground">
           {ticket.claim}
           {!ticket.queued && " · off queue"}
         </TableCell>
-        <TableCell className="max-md:p-0">
+        <TableCell>
           <TicketPull ticket={ticket.number} repoUrl={repoUrl} />
         </TableCell>
-        {/* No boxes of their own on a phone, so the chip joins the first line and the title fills its own. */}
-        <TableCell className="max-w-0 max-md:contents" title={ticket.title}>
-          <span className="flex items-baseline gap-2 max-md:contents">
+        <TableCell className="max-w-0" title={ticket.title}>
+          <span className="flex items-baseline gap-2">
             <RowTitle title={ticket.title} />
             {dropped !== undefined && <DroppedChip references={dropped} />}
           </span>
@@ -656,9 +643,9 @@ function InFlightRow({
       </TableRow>
       {actor !== null && (
         // Across the columns, not in the title's: beside four fixed columns that one can be a few characters wide.
-        <TableRow className="hover:bg-transparent max-md:block max-md:px-4 max-md:pb-2">
-          <TableCell className="p-0 max-md:hidden" />
-          <TableCell colSpan={4} className="pt-0 whitespace-normal max-md:block max-md:p-0">
+        <TableRow className="hover:bg-transparent">
+          <TableCell className="p-0" />
+          <TableCell colSpan={4} className="pt-0 whitespace-normal">
             <ActorLine actor={actor} full />
           </TableCell>
         </TableRow>
@@ -677,10 +664,8 @@ function InFlight({ view, repoUrl }: { view: FrontierView; repoUrl: string | nul
     );
   }
   return (
-    // Five columns leave a phone's title no width, so there each row stacks:
-    // the cells wrap on the first lines and the title goes below them.
-    <Table className="max-md:block">
-      <TableHeader className="max-md:sr-only">
+    <Table>
+      <TableHeader>
         <TableRow className="hover:bg-transparent">
           <TableHead className="w-20">Issue</TableHead>
           <TableHead className="w-24">Loop</TableHead>
@@ -689,7 +674,7 @@ function InFlight({ view, repoUrl }: { view: FrontierView; repoUrl: string | nul
           <TableHead className="w-full">Title</TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody className="max-md:block">
+      <TableBody>
         {view.inFlight.map((ticket) => (
           <InFlightRow key={ticket.number} ticket={ticket} repoUrl={repoUrl} dropped={dropped.get(ticket.number)} />
         ))}
@@ -726,16 +711,16 @@ function TicketRows({
     <ul className="divide-y">
       {rows.map((ticket) => (
         <li key={ticket.number} className={cn("px-4 py-2 text-sm", tone === "bad" && "bg-status-bad/[0.06]")}>
-          <div className={cn("flex items-baseline gap-2", PHONE_ROW)}>
+          <div className="flex items-baseline gap-2">
             <span className={cn("font-mono text-xs", tone === "bad" ? "font-bold text-status-bad" : "text-status-warn")}>
               <IssueLink repoUrl={repoUrl} issue={ticket.number} />
             </span>
             <RepoChip repo={ticketRepo(ticket.repo)} />
             <RowTitle title={ticket.title} />
             {dropped.has(ticket.number) && <DroppedChip references={dropped.get(ticket.number)!} />}
-            <span className="ml-auto inline-flex items-baseline gap-2 max-md:min-w-0 max-md:flex-wrap max-md:justify-end max-md:gap-y-0">
+            <span className="ml-auto inline-flex items-baseline gap-2">
               <TicketPull ticket={ticket.number} repoUrl={repoUrl} />
-              <span className="text-xs whitespace-nowrap text-muted-foreground max-md:min-w-0 max-md:break-words max-md:whitespace-normal">{note(ticket)}</span>
+              <span className="text-xs whitespace-nowrap text-muted-foreground">{note(ticket)}</span>
             </span>
           </div>
           <RowActor issue={ticket.number} />
@@ -1354,8 +1339,8 @@ const FINISHED_PER_PAGE = 15;
 
 const SHOW_LABEL: Record<TreeShow, string> = { open: "Open", blocked: "Blocked", you: "For you", all: "All" };
 
-interface PhoneFolds {
-  jump: TreeJump;
+/** What both views of a phone draw their rows from. */
+interface PhoneRows {
   sheet: DetailSheetControl;
   named: boolean;
   /** Off the whole backlog, as a ticket's sheet is: the repository filter keeps a blocker of another repository, but not what is known of it. */
@@ -1385,7 +1370,7 @@ function Tree({
   standaloneAt: number;
   onStandaloneAt: (page: number) => void;
   /** What a phone's folds need besides; null on a wide screen, which draws the tree. */
-  phone: PhoneFolds | null;
+  phone: (PhoneRows & { jump: TreeJump }) | null;
 }) {
   const reasons = stuckReasonsByNumber(view);
   const dropped = droppedByNumber(view);
@@ -1647,8 +1632,9 @@ export function Backlog({
     actors,
     foreign: view === null ? new Map() : foreignByNumber(view),
   };
-  // A count jumps to its rows. The state buckets exist only in the By state
-  // view, so a jump there switches to it first and scrolls once it has drawn.
+  // A wide screen's count jumps to its rows. The state buckets exist only in
+  // the By state view, so a jump there switches to it first and scrolls once it
+  // has drawn. A phone's folds go to their own place (`toList`).
   const ids = useId();
   const anchor = (target: string) => `${ids}-${target}`;
   const [jump, setJump] = useState<string | null>(null);
@@ -1657,10 +1643,7 @@ export function Backlog({
   clock.jump = jump === null ? null : anchor(jump);
   useEffect(() => {
     if (jump === null) return;
-    const element = document.getElementById(anchor(jump));
-    // A phone's header sticks to the top and would cover the section's own.
-    if (element !== null && phone) scrollToPlace(element);
-    else element?.scrollIntoView({ behavior: "smooth", block: "start" });
+    document.getElementById(anchor(jump))?.scrollIntoView({ behavior: "smooth", block: "start" });
     setJump(null);
   });
   const [mode, setMode] = useState<"tree" | "buckets">(() => {
@@ -1683,6 +1666,12 @@ export function Backlog({
     setJump(target);
   };
   const toPanel = (target: string) => () => setJump(target);
+  const stateJump = useStateJump();
+  const toList = (list: StateList) => () => {
+    // Drawn before the jump: the other view has no list to open.
+    if (mode !== "buckets") flushSync(() => choose("buckets"));
+    stateJump[list].reveal();
+  };
   const inGroup = (id: ForYouGroup["id"]): number => groups.find((group) => group.id === id)?.items.length ?? 0;
   const counts: Record<(typeof STRIP)[number]["id"], number> = {
     "for-you": forYou.length,
@@ -1693,10 +1682,10 @@ export function Backlog({
     blocked: view?.blocked.length ?? 0,
     occupied: view?.occupied.length ?? 0,
   };
-  const counters = STRIP.map(({ at, ...counter }): Counter => ({
+  const counters = STRIP.map((counter): Counter => ({
     ...counter,
     count: counts[counter.id],
-    onJump: at === "panel" ? () => forYouJump.to(FOR_YOU_GROUP[counter.id]) : toBucket(counter.id),
+    onJump: counter.at === "panel" ? () => forYouJump.to(FOR_YOU_GROUP[counter.id]) : toList(counter.id),
   }));
   const [firstNote, ...moreNotes] = frontier === null ? [] : backlogNotes(frontier, (iso) => tf.time(iso));
   // What the By spec tree draws: closed tickets hidden by default, since they
@@ -1742,10 +1731,9 @@ export function Backlog({
     });
     treeJump.to(issue);
   };
-  const phoneFolds: PhoneFolds | null =
+  const phoneRows: PhoneRows | null =
     phone && whole !== null
       ? {
-          jump: treeJump,
           sheet,
           named: repo === EVERY_REPO,
           sources: {
@@ -1915,8 +1903,10 @@ export function Backlog({
                   onQuery={setQuery}
                   standaloneAt={standaloneAt}
                   onStandaloneAt={setStandaloneAt}
-                  phone={phoneFolds}
+                  phone={phoneRows && { ...phoneRows, jump: treeJump }}
                 />
+              ) : phoneRows !== null ? (
+                <PhoneStates {...phoneRows} jump={stateJump} project={screenProject() ?? ""} view={view} />
               ) : (
                 <div className="space-y-3">
                   <Section id={anchor("ready")} title="Ready now" detail="one agent per group, in parallel" count={readyCount} open>
@@ -1968,7 +1958,7 @@ export function Backlog({
                         <p className="text-xs text-muted-foreground">Gates work but are not queued for an agent:</p>
                         <ul className="mt-1 space-y-1">
                           {view.gates.map((gate) => (
-                            <li key={gate.number} className={cn("flex items-baseline gap-2 text-sm", PHONE_ROW)}>
+                            <li key={gate.number} className="flex items-baseline gap-2 text-sm">
                               <span className="font-mono text-xs text-status-warn">
                                 ⚠ <IssueLink repoUrl={repoUrl} issue={gate.number} />
                               </span>
