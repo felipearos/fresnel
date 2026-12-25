@@ -586,6 +586,16 @@ bar) and Loops (with cost per run), or Projects on all projects, then Models
 and Days over the Spend range. A column every row leaves empty (Codex tokens,
 unpriced tokens) is hidden. The decisions live in `ui/usage-limits-model.ts`.
 
+On a phone the Limits card is a section of short rows (#1034,
+`ui/usage-limits-phone.tsx`): only the providers whose state is red or amber,
+worst first, each with the window that explains its state and when that
+resets; with none in trouble, the one nearest its limit. The others are in one
+closed fold that counts the failed reads first. A row opens a sheet with every
+window, its exact reset time, the pace, the account, the plan and the note.
+Projects whose logs could not be read are an amber line under the fold, which
+opens the reasons. Refresh is an icon beside the section's title. What shows,
+and in what order, is decided in `ui/usage-limits-phone-model.ts`.
+
 A project's **status** is derived on every read, never stored: `ready` once
 `.ralph/config.json` is on `origin/<baseBranch>`, `setup-pending` while a PR
 from `ralph-setup` is open, `needs-setup` when that PR list reads and finds
@@ -4417,9 +4427,10 @@ request (#1026); the loop page's Pause, Stop, their menus and Models; its folds,
 each opened, and its strip (#1008); its first screen in each state, with the
 sheets of its notices (#1009); the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
-1280 px page without them); the tickets that wait for you there, their sheet and
-the way back from a ticket opened in it (#1002); its By spec folds, all of them
-open, and the way from a blocker to its row (#1004); the Notifications
+ 1280 px page without them); the Limits of Usage, their fold, sheets and failed
+ or slow read (#1034); the tickets that wait for you there, their sheet and
+ the way back from a ticket opened in it (#1002); its By spec folds, all of them
+ open, and the way from a blocker to its row (#1004); the Notifications
 page's confirmation before marking every alert read, opened at both widths,
 an alert's sheet, its actions and the way back to the list (#1020), the way
 through the alerts with Next and a mark, a mark that fails, and an alert raised

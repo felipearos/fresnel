@@ -59,6 +59,8 @@ export interface FoldProps extends FoldPage {
   count?: number;
   /** Line two, cut to one line. */
   summary?: string;
+  /** The summary takes a second line before it is cut, for one whose end says as much as its start. */
+  summaryWraps?: boolean;
   /** Colours and marks the summary while the fold is closed; open, what it warns of is in view. */
   tone?: FoldTone;
   /** The heading's level. */
@@ -92,7 +94,7 @@ export function Fold(props: FoldProps) {
   return <FoldSection key={props.memory} {...props} />;
 }
 
-function FoldSection({ fold, memory, title, count, summary, tone, startsOpen, needs, level = 2, texts, className, children }: FoldProps) {
+function FoldSection({ fold, memory, title, count, summary, summaryWraps = false, tone, startsOpen, needs, level = 2, texts, className, children }: FoldProps) {
   const page: FoldPage = { startsOpen, needs };
   const [kept, setKept] = useState(() => firstFold(recall(memory), page));
   // The same object when the page said nothing new, so this ends after one more render.
@@ -125,7 +127,10 @@ function FoldSection({ fold, memory, title, count, summary, tone, startsOpen, ne
       <Heading className="min-w-0">
         <CollapsibleTrigger
           ref={header}
-          className="relative flex h-12 w-full min-w-0 cursor-pointer items-center gap-3 px-3 text-left transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted"
+          className={cn(
+            "relative flex w-full min-w-0 cursor-pointer items-center gap-3 px-3 text-left transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted",
+            summaryWraps ? "min-h-12 py-1.5" : "h-12",
+          )}
         >
           <span className="block min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-1.5 text-sm leading-5">
@@ -149,7 +154,7 @@ function FoldSection({ fold, memory, title, count, summary, tone, startsOpen, ne
                 >
                   {ToneIcon && <ToneIcon className="size-3.5 shrink-0" aria-hidden />}
                   {shownTone && <span className="sr-only">{texts?.[shownTone] ?? FOLD_TEXTS[shownTone]}</span>}{" "}
-                  <span className="truncate">{summary}</span>
+                  <span className={summaryWraps ? "line-clamp-2" : "truncate"}>{summary}</span>
                 </span>
               </>
             )}
