@@ -102,7 +102,8 @@ function UnreadButton({ line, sheet }: { line: string; sheet: DetailSheetControl
       data-record={record}
       onClick={onOpen}
       // The ring is inset: the row reaches the edge of the screen, which would cut one drawn outside it.
-      className="flex min-h-11 w-full cursor-pointer items-center gap-2 px-4 py-2 text-left text-xs text-status-warn outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted"
+      // 44px by its padding: a report page sets the least height of its buttons to 32px, over a class that says more.
+      className="flex w-full cursor-pointer items-center gap-2 px-4 py-3.5 text-left text-xs text-status-warn outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted"
     >
       <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{line}</span>
