@@ -153,7 +153,7 @@ const TABBED = [
 /** The rows a loop's page folds its sections into on a phone, in order (#1008). */
 const LOOP_ROWS = ["Activity", "Issues", "Repositories", "Plugins", "Notifications", "Raw log", "Cost", "Runs", "Control history", "Run"] as const;
 
-/** The views of All projects on a phone and on a desktop, by the names on their tabs. */
+/** The views of All projects, by their names in a phone's bottom bar and on a desktop's tabs. */
 const FACTORY_PHONE_VIEWS = ["Overview", "Agents", "Pipeline"] as const;
 const FACTORY_WIDE_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline", "Lanes"] as const;
 
@@ -737,33 +737,30 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     return box!;
   }
 
-  it("has no fault in any view of All projects, each opened by a tap on its tab", async () => {
+  it("has no fault in any view of All projects, each opened from the bottom bar, nor in the menu behind More", async () => {
     const problems: string[] = [];
     await onEachScreen("/factory", async (page, width) => {
-      const tabs = page.getByRole("tablist", { name: "View the factory" }).getByRole("tab");
-      const names = await tabs.allTextContents();
-      expect(names).toEqual(FACTORY_PHONE_VIEWS);
-      // All of them at once, with nothing to swipe.
-      expect(await page.getByRole("tablist", { name: "View the factory" }).evaluate((strip) => strip.scrollWidth - strip.clientWidth)).toBeLessThanOrEqual(0);
-      for (const [at, name] of names.entries()) {
-        const { x, width: wide } = await boxOf(tabs.nth(at));
-        if (x < 0 || x + wide > width) problems.push(`${name} at ${width}px: the tab does not fit beside the others`);
-      }
+      const audit = async (what: string): Promise<void> => {
+        const findings = await page.evaluate(auditPage);
+        problems.push(...verdict("/factory", findings.map((finding) => ({ ...finding, width })), KNOWN_FAULTS).map((problem) => `${what}: ${problem}`));
+      };
+      expect(await labelsOf(placesOf(page))).toEqual([...FACTORY_PHONE_VIEWS, "More"]);
       // A stored world the demo no longer reads would run, and the lengths with it.
       expect(await page.evaluate(async (path) => (await fetch(path)).json(), DEMO_CLOCK_PATH)).toMatchObject({ paused: true, elapsedMs: 0 });
-      // Backwards too: the strip then has to scroll both ways to show the chosen tab.
-      for (const [at, name] of [...names, "Overview"].entries()) {
-        const tab = tabs.filter({ hasText: name });
-        await tab.tap();
-        await page.locator(`[role="tab"][aria-selected="true"]`, { hasText: name }).waitFor();
+      for (const [at, name] of [...FACTORY_PHONE_VIEWS, "Overview"].entries()) {
+        await viewOf(page, name).tap();
+        await page.locator(`[data-floor-view="${name.toLowerCase()}"]`).waitFor();
+        expect(await labelsOf(chosenOf(page))).toEqual([name]);
+        expect(await page.getByRole("tablist").count(), `${name} has tabs`).toBe(0);
         expect(await rendered(page)).toBe(true);
         await settled(page, width);
-        const { x, width: wide } = await boxOf(tab);
-        if (x < 0 || x + wide > width) problems.push(`${name} at ${width}px: the chosen tab is out of view`);
-        if (width === SCREENS[0].width && at < names.length) problems.push(...(await lengthOf(page, budgetLine("/factory", { tab: name }))));
-        const findings = await page.evaluate(auditPage);
-        problems.push(...verdict("/factory", findings.map((finding) => ({ ...finding, width })), KNOWN_FAULTS).map((problem) => `${name}: ${problem}`));
+        if (width === SCREENS[0].width && at < FACTORY_PHONE_VIEWS.length) problems.push(...(await lengthOf(page, budgetLine("/factory", { tab: name }))));
+        await audit(name);
       }
+      await moreOf(page).tap();
+      await menuOf(page).waitFor();
+      await panelsStill(page);
+      await audit("the menu");
     }, stillPhone);
     expect(problems, problems.join("\n")).toEqual([]);
   });
@@ -1656,13 +1653,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const problems = await faultsOf(page, "the whole list", width);
 
         const toOverview = async (): Promise<void> => {
-          await page.getByRole("tab", { name: "Overview" }).tap();
+          await viewOf(page, "Overview").tap();
           await page.locator(STRIP).waitFor();
         };
         const groups = [["working", "Working"], ["waiting on CI", "Waiting on CI or merge"], ["idle", "Idle"]] as const;
         for (const [at, [label, title]] of groups.entries()) {
           await counter(page, label).tap();
-          await page.getByRole("tab", { name: "Agents", selected: true }).waitFor();
+          await page.locator('[data-floor-view="agents"]').waitFor();
           await grouping(page, "State", true).waitFor();
           const header = groupHeader(page, title);
           await waitFocus(header, `the ${title} group`);
@@ -1678,8 +1675,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         }
         for (const [label, stage] of [["queued", "Queued"], ["shipped 24h", "Shipped"]] as const) {
           await counter(page, label).tap();
-          // The counter leaves the page with its view, so the focus goes to the new view's tab.
-          await waitFocus(page.getByRole("tab", { name: "Pipeline", selected: true }), "the Pipeline tab");
+          // The counter leaves the page with its view, so the focus goes to the new one.
+          await waitFocus(page.locator('[data-floor-view="pipeline"]'), "the Pipeline view");
           await stageOf(page, stage, true).waitFor();
           await toOverview();
         }
@@ -1828,7 +1825,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
 
     describe("the Agents view (#1025)", () => {
-      const PANEL = '[role="tabpanel"][data-state="active"]';
+      const PANEL = '[data-floor-view="agents"]';
 
       interface DrawnGroup {
         /** The header's text: the title, then a count or a summary. */
@@ -1891,7 +1888,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           const [stopped, working, waiting, idle] = [await counted("agents stopped"), await counted("working"), await counted("waiting on CI"), await counted("idle")];
           expect([stopped, waiting]).toEqual([3, 1]);
 
-          await page.getByRole("tab", { name: "Agents" }).tap();
+          await viewOf(page, "Agents").tap();
           await grouping(page, "State", true).waitFor();
           await settled(page, width);
 
@@ -1963,7 +1960,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const { context, page } = await steeredPhone({ storefront: "fail" });
         try {
           expect(await rendered(page)).toBe(true);
-          await page.getByRole("tab", { name: "Agents" }).tap();
+          await viewOf(page, "Agents").tap();
           await grouping(page, "Project").tap();
           const group = page.locator(`${PANEL} [data-slot="fold"]`).filter({ has: heading(page, /storefront/) });
           const header = group.getByRole("button");
@@ -1992,12 +1989,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           page.setDefaultTimeout(RENDER_TIMEOUT_MS);
           await page.goto(`${demo!.origin}/factory`, { timeout: RENDER_TIMEOUT_MS });
           const desktop = { width: 1280, height: 900 };
-          for (const { remembered, screens, tab } of [
-            { remembered: "matrix", screens: SCREENS, tab: "Agents" },
-            { remembered: "inbox", screens: SCREENS, tab: "Overview" },
-            { remembered: "timeline", screens: SCREENS, tab: "Agents" },
-            { remembered: "timeline", screens: [desktop], tab: "Timeline" },
-            { remembered: "agents", screens: [desktop], tab: "Matrix" },
+          for (const { remembered, screens, view } of [
+            { remembered: "matrix", screens: SCREENS, view: "Agents" },
+            { remembered: "inbox", screens: SCREENS, view: "Overview" },
+            { remembered: "timeline", screens: SCREENS, view: "Agents" },
+            { remembered: "timeline", screens: [desktop], view: "Timeline" },
+            { remembered: "agents", screens: [desktop], view: "Matrix" },
           ]) {
             await page.evaluate(([key, view]) => localStorage.setItem(key, view), [VIEW_KEY, remembered] as const);
             await page.setViewportSize(screens[0]!);
@@ -2006,8 +2003,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
               await page.setViewportSize(screen);
               expect(await rendered(page)).toBe(true);
               await settled(page, screen.width);
-              const chosen = page.getByRole("tablist", { name: "View the factory" }).getByRole("tab", { selected: true });
-              expect(await chosen.allTextContents(), `${remembered} at ${screen.width}px`).toEqual([tab]);
+              const tabs = page.getByRole("tablist", { name: "View the factory" }).getByRole("tab", { selected: true });
+              const chosen = screen === desktop ? await tabs.allTextContents() : await labelsOf(chosenOf(page));
+              expect(chosen, `${remembered} at ${screen.width}px`).toEqual([view]);
               expect(await page.evaluate((key) => localStorage.getItem(key), VIEW_KEY)).toBe(remembered);
             }
           }
@@ -2018,7 +2016,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
 
     describe("the Pipeline, a stage at a time (#1026)", () => {
-      const PANEL = '[role="tabpanel"][data-state="active"]';
+      const PANEL = '[data-floor-view="pipeline"]';
       const STAGES = ["Queued", "Coding", "PR and CI", "Shipped"] as const;
       const WRONG = /\d+ (failing|stopped|stuck)/;
 
@@ -2055,7 +2053,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         );
 
       async function toPipeline(page: Page, width: number): Promise<void> {
-        await page.getByRole("tab", { name: "Pipeline" }).tap();
+        await viewOf(page, "Pipeline").tap();
         await stageOf(page, "PR and CI", true).waitFor();
         await settled(page, width);
       }
@@ -2180,8 +2178,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           expect(await sheet.getByRole("heading").first().innerText()).toBe(title);
           await backOut(page);
           await stageOf(page, "Coding", true).waitFor();
-          // By its tab it opens where work jams again.
-          await page.getByRole("tab", { name: "Agents" }).tap();
+          // From the bar it opens where work jams again.
+          await viewOf(page, "Agents").tap();
           await toPipeline(page, width);
           await forget(page);
         }, stillPhone);
@@ -2232,11 +2230,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           page.setDefaultTimeout(RENDER_TIMEOUT_MS);
           await open(page, "/factory");
           await page.getByRole("tab", { name: "Pipeline" }).click();
-          const heads = await page.locator(PANEL).getByRole("columnheader").allInnerTexts();
+          const panel = page.locator('[role="tabpanel"][data-state="active"]');
+          const heads = await panel.getByRole("columnheader").allInnerTexts();
           expect(heads.map((head) => head.split("\n")[0]!.trim())).toEqual(["Project", ...["Queued", "Coding", "PR and CI", "Shipped 24h"].map((title) => expect.stringMatching(new RegExp(`^${title} \\d+$`)))]);
           await page.getByText("an agent is on it").waitFor();
           expect(await page.getByRole("radiogroup", { name: "Stage" }).count()).toBe(0);
-          await page.locator(`${PANEL} [data-chip]`).first().click();
+          await panel.locator("[data-chip]").first().click();
           await page.getByRole("dialog").getByRole("tab", { name: /^Ticket #\d+$/ }).waitFor();
           expect(await sheetOn(page).count()).toBe(0);
         } finally {
@@ -2297,14 +2296,14 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             await seedHistory(page);
             await page.reload({ timeout: RENDER_TIMEOUT_MS });
             expect(await rendered(page)).toBe(true);
-            await page.getByRole("tab", { name: "Agents" }).tap();
+            await viewOf(page, "Agents").tap();
             await grouping(page, "State", true).waitFor();
             await settled(page, width);
 
             expect(await toggle(page).getAttribute("aria-expanded")).toBe("false");
             expect((await toggle(page).innerText()).replace(/\s+/g, " ")).toMatch(/^Last 2 hours Seen since \d{1,2}:\d{2}/);
             // The end of the view: no group comes after it.
-            expect(await page.locator(`[role="tabpanel"][data-state="active"] [data-slot="fold"]`).last().evaluate((fold, inside) => fold.closest(inside) !== null, HISTORY)).toBe(true);
+            expect(await page.locator('[data-floor-view] [data-slot="fold"]').last().evaluate((fold, inside) => fold.closest(inside) !== null, HISTORY)).toBe(true);
 
             await toggle(page).tap();
             const lines = page.locator(LINE);
@@ -2360,13 +2359,183 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           expect(await rendered(page)).toBe(true);
           // Still on the Overview: what the page saw is kept all the same.
           await firstPollKept(page);
-          await page.getByRole("tab", { name: "Agents" }).tap();
+          await viewOf(page, "Agents").tap();
           await toggle(page).tap();
           await page.locator(HISTORY).getByText(EMPTY, { exact: true }).waitFor();
           expect(await page.locator(LINE).count()).toBe(0);
         } finally {
           await context.close();
         }
+      });
+    });
+
+    describe("its bottom bar and its menu (#1028)", () => {
+      const PROJECT_PLACES = ["Agents", "Backlog", "Alerts", "CI", "More"];
+      const chosenView = (page: Page, view: string): Locator => page.locator(`[data-floor-view="${view}"]`);
+      const dotOf = (page: Page): Locator => barOf(page).locator("[data-bar-dot]");
+
+      async function openMenu(page: Page): Promise<void> {
+        await moreOf(page).tap();
+        await menuOf(page).waitFor();
+        await panelsStill(page);
+      }
+
+      it("stands where a project's bar does, which keeps its five places and its amber dot", async () => {
+        await onEachScreen("/factory", async (page, width) => {
+          const own = await boxOf(barOf(page));
+          await open(page, ofProject("/backlog"));
+          await settled(page, width);
+          const { y, height } = await boxOf(barOf(page));
+          expect({ y: own.y, height: own.height }, `at ${width}px`).toEqual({ y, height });
+          expect(await labelsOf(placesOf(page))).toEqual(PROJECT_PLACES);
+          await dotOf(page).waitFor();
+          expect(await dotOf(page).count()).toBe(1);
+          expect(await dotOf(page).getAttribute("class")).toContain("bg-status-warn");
+        }, stillPhone);
+      });
+
+      it("goes to the top of the chosen view, which keeps its stage, and opens another at its top", async () => {
+        await onEachScreen("/factory", async (page, width) => {
+          const scrollDown = async (what: string): Promise<void> => {
+            await settled(page, width);
+            expect(await page.evaluate(() => (window.scrollTo({ top: 200, behavior: "instant" }), window.scrollY)), `${what} has nothing to scroll`).toBeGreaterThan(0);
+          };
+          const atTop = (what: string): Promise<void> =>
+            expect.poll(() => page.evaluate(() => window.scrollY), { timeout: RENDER_TIMEOUT_MS, message: `${what} is at its top` }).toBe(0);
+          for (const name of FACTORY_PHONE_VIEWS) {
+            // From the view before it, left scrolled.
+            await viewOf(page, name).tap();
+            await chosenView(page, name.toLowerCase()).waitFor();
+            await atTop(name);
+            if (name === "Pipeline") {
+              await stageOf(page, "PR and CI", true).waitFor();
+              await stageOf(page, "Queued").tap();
+              await stageOf(page, "Queued", true).waitFor();
+            }
+            await scrollDown(name);
+            await viewOf(page, name).tap();
+            await atTop(name);
+            expect(await labelsOf(chosenOf(page))).toEqual([name]);
+            if (name === "Pipeline") expect(await stageOf(page, "Queued", true).count(), "the chosen stage").toBe(1);
+            await scrollDown(name);
+          }
+          await forget(page);
+        }, stillPhone);
+      });
+
+      it("has a red dot on Overview while something needs you, in every view", async () => {
+        const { context, page } = await steeredPhone({});
+        try {
+          await heading(page, "Needs you").waitFor();
+          await dotOf(page).waitFor();
+          expect(await dotOf(page).count()).toBe(1);
+          expect(await dotOf(page).getAttribute("class")).toContain("bg-status-bad");
+          expect(await viewOf(page, "Overview").textContent()).toBe("Overview, something needs you");
+          await viewOf(page, "Agents").tap();
+          await chosenView(page, "agents").waitFor();
+          expect(await viewOf(page, "Overview").textContent()).toBe("Overview, something needs you");
+        } finally {
+          await context.close();
+        }
+      });
+
+      it("has no dot when nothing waits, nor before the reads are in", async () => {
+        for (const { how, said } of [
+          { how: "empty", said: "Nothing is waiting on you." },
+          { how: "never", said: "Kitchen sink" },
+        ] as const) {
+          const { context, page } = await steeredPhone({ "*": how });
+          try {
+            await page.getByText(said, { exact: true }).filter({ visible: true }).first().waitFor();
+            await settled(page, SCREENS[0].width);
+            expect(await dotOf(page).count(), how).toBe(0);
+            expect(await viewOf(page, "Overview").textContent(), how).toBe("Overview");
+          } finally {
+            await context.close();
+          }
+        }
+      });
+
+      it("lists every project by its full name, with what the Overview says of it, and opens one", async () => {
+        await onEachScreen("/factory", async (page, width) => {
+          const known = await page.evaluate(async () => ((await (await fetch("/api/projects")).json()) as { projects: { id: string; name?: string }[] }).projects.map(({ id, name }) => ({ id, name: name ?? id })));
+          expect(known.length).toBeGreaterThan(1);
+          // The projects with no agent running are in a fold.
+          const fold = heading(page, /^Not running/).getByRole("button");
+          if ((await fold.getAttribute("aria-expanded")) === "false") await fold.tap();
+          const overview: Record<string, string | null> = {};
+          for (const { id } of known) overview[`/p/${id}/`] = /\d+ stopped/.exec(await projectRow(page, id).innerText())?.[0] ?? null;
+          expect(Object.values(overview).filter((said) => said !== null)).not.toEqual([]);
+
+          await openMenu(page);
+          const rows = (): Promise<{ href: string; name: string; cut: boolean; text: string }[]> =>
+            menuOf(page).locator("li > a").evaluateAll((links) =>
+              links.map((link) => {
+                const name = link.querySelector<HTMLElement>(":scope > span:not([aria-hidden])")!;
+                return {
+                  href: link.getAttribute("href")!,
+                  name: name.innerText,
+                  cut: name.scrollWidth > name.clientWidth || name.scrollHeight > name.clientHeight + 1,
+                  text: (link as HTMLElement).innerText,
+                };
+              }),
+            );
+          // The menu has a read of its own, which can be in after the sheet is.
+          await expect
+            .poll(async () => Object.fromEntries((await rows()).map(({ href, text }) => [href, /\d+ stopped/.exec(text)?.[0] ?? null])), { timeout: RENDER_TIMEOUT_MS })
+            .toEqual(overview);
+          const drawn = await rows();
+          const byAddress = (a: { href: string }, b: { href: string }): number => a.href.localeCompare(b.href);
+          expect(drawn.map(({ href, name }) => ({ href, name })).sort(byAddress)).toEqual(known.map(({ id, name }) => ({ href: `/p/${id}/`, name })).sort(byAddress));
+          expect(drawn.filter(({ cut }) => cut), `cut at ${width}px`).toEqual([]);
+          expect(drawn.filter(({ text }) => text.includes("Not set up")).map(({ href }) => href)).toContain("/p/status-page/");
+          expect(drawn.filter(({ text }) => text.includes("Asleep")).map(({ href }) => href)).toEqual(["/p/night-batch/"]);
+
+          await menuOf(page).locator('a[href="/p/storefront/"]').tap();
+          await page.waitForURL(`${demo!.origin}/p/storefront/`);
+          await menuOf(page).waitFor({ state: "detached" });
+          await page.locator("[data-frame-header] h1", { hasText: "Agents" }).waitFor();
+          await expect.poll(() => labelsOf(placesOf(page)), { timeout: RENDER_TIMEOUT_MS }).toEqual(PROJECT_PLACES);
+          expect(await labelsOf(chosenOf(page))).toEqual(["Agents"]);
+        }, stillPhone);
+      });
+
+      it("adds a project from its menu, in a dialog that outlives the menu", async () => {
+        await onEachScreen("/factory", async (page, width) => {
+          await openMenu(page);
+          await menuOf(page).getByRole("button", { name: "Add project" }).tap();
+          const dialog = page.getByRole("dialog", { name: "Add project" });
+          const field = dialog.getByLabel("Checkout path", { exact: true });
+          await field.fill("~/code/acme-shop");
+          await menuOf(page).waitFor({ state: "detached" });
+          await panelsStill(page);
+          // Another width draws the page again, and the dialog has to be the same one.
+          await page.setViewportSize({ width: width - 20, height: 700 });
+          await settled(page, width - 20);
+          expect(await field.inputValue()).toBe("~/code/acme-shop");
+          // Turned on its side a large phone is wide enough for the desktop's page, which has no such menu.
+          await page.setViewportSize({ width: 900, height: 430 });
+          await settled(page, 900);
+          expect(await field.inputValue()).toBe("~/code/acme-shop");
+          await page.setViewportSize({ width, height: 700 });
+          await settled(page, width);
+
+          await page.keyboard.press("Escape");
+          await dialog.waitFor({ state: "detached" });
+          expect(new URL(page.url()).pathname).toBe("/factory");
+          expect(await chosenView(page, "overview").isVisible()).toBe(true);
+          expect(await menuOf(page).count()).toBe(0);
+        }, stillPhone);
+      });
+
+      it("opens Settings from its menu, which turns into the menu of Settings", async () => {
+        await onEachScreen("/factory", async (page) => {
+          await openMenu(page);
+          await menuOf(page).getByRole("link", { name: "Settings", exact: true }).tap();
+          await page.waitForURL(`${demo!.origin}/settings/general`);
+          await menuOf(page).getByRole("link", { name: "Claude accounts" }).waitFor();
+          expect(await menuOf(page).isVisible()).toBe(true);
+        }, stillPhone);
       });
     });
 
@@ -2378,6 +2547,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.goto(`${demo!.origin}/factory`, { timeout: RENDER_TIMEOUT_MS });
         expect(await rendered(page)).toBe(true);
         expect(await page.getByRole("tablist", { name: "View the factory" }).getByRole("tab").allTextContents()).toEqual(FACTORY_WIDE_VIEWS);
+        // The sidebar is the rail alone: its tiles, by their letters, and not the phone's menu of names.
+        const rail = page.locator('[data-slot="sidebar"]').getByRole("navigation", { name: "Projects" });
+        expect((await boxOf(rail)).width).toBeLessThan(80);
+        expect(await rail.locator("li").count()).toBe(0);
+        expect(await rail.locator('a[href^="/p/"]').count()).toBe(10);
         await page.getByText("10 projects · 56 agents", { exact: true }).waitFor();
         // The figures stand over the tabs, each a number and its label.
         const figures = page.locator("[data-page-body] .text-2xl + span");
@@ -2830,9 +3004,17 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     expect(await rendered(page)).toBe(true);
   }
 
-  /** The bottom bar of a project's pages, and its last place, which opens the sidebar's sheet. */
+  /** The bottom bar, and its last place, which opens the sidebar's sheet. */
   const barOf = (page: Page): Locator => page.locator("[data-bottom-bar]");
   const moreOf = (page: Page): Locator => barOf(page).getByRole("button", { name: "More" });
+  const menuOf = (page: Page): Locator => page.locator('[data-slot="sidebar"][data-mobile="true"]');
+  /** A view of All projects in the bar, by the start of its name: Overview's goes on while something needs you. */
+  const viewOf = (page: Page, name: string): Locator => barOf(page).getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  const placesOf = (page: Page): Locator => barOf(page).locator("> *");
+  const chosenOf = (page: Page): Locator => barOf(page).locator("[aria-current]");
+  /** What is written under the icons of `places`, without what a screen reader hears of a mark. */
+  const labelsOf = (places: Locator): Promise<string[]> =>
+    places.evaluateAll((all) => all.map((place) => place.querySelector(":scope > span:not([aria-hidden]):not(:has(svg))")!.textContent!));
 
   describe("the frame", () => {
     /** What is wrong with the frame as it stands: the seven rules, then its controls under a notch. */
@@ -3153,8 +3335,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { label: "CI", path: "/ci", title: "CI health" },
     ] as const;
 
-    /** The sidebar's sheet, which More opens. */
-    const sheetOf = (page: Page): Locator => page.locator('[data-slot="sidebar"][data-mobile="true"]');
     const placeOf = (page: Page, label: string): Locator => barOf(page).getByRole("link", { name: new RegExp(`^${label}`) });
     const toggleOf = (page: Page): Locator => page.locator("[data-frame-header]").getByRole("button", { name: "Toggle Sidebar" });
 
@@ -3181,7 +3361,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     async function closeSheet(page: Page): Promise<void> {
       const { width, height } = page.viewportSize()!;
       await page.touchscreen.tap(width - 15, height / 2);
-      await sheetOf(page).waitFor({ state: "detached" });
+      await menuOf(page).waitFor({ state: "detached" });
     }
 
     /**
@@ -3252,10 +3432,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           expect(await rendered(page)).toBe(true);
         }
         await moreOf(page).tap();
-        await sheetOf(page).getByRole("link", { name: "Labels", exact: true }).tap();
+        await menuOf(page).getByRole("link", { name: "Labels", exact: true }).tap();
         await page.locator("[data-frame-header] h1", { hasText: "Labels" }).waitFor();
         expect(new URL(page.url()).pathname).toBe(ofProject("/labels"));
-        await sheetOf(page).waitFor({ state: "detached" });
+        await menuOf(page).waitFor({ state: "detached" });
       });
     });
 
@@ -3298,7 +3478,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await count.waitFor();
         expect(`${await count.innerText()} unread`).toBe(said);
         await moreOf(page).tap();
-        const row = sheetOf(page).locator('[data-sidebar="menu-item"]').filter({ has: page.getByRole("link", { name: "Notifications", exact: true }) });
+        const row = menuOf(page).locator('[data-sidebar="menu-item"]').filter({ has: page.getByRole("link", { name: "Notifications", exact: true }) });
         expect(`${await row.locator('[data-sidebar="menu-badge"]').innerText()} unread`).toBe(said);
       });
     });
@@ -3337,8 +3517,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it("leaves the end of every page in sight, with a home bar and without", async () => {
       const deadline = Date.now() + WALK_DEADLINE_MS;
       const problems: string[] = [];
-      // The two that have no bar.
-      const waiting = PHONE_PAGES.filter((path) => path !== "/factory" && path !== INTAKE);
+      // The one that has no bar.
+      const waiting = PHONE_PAGES.filter((path) => path !== INTAKE);
       const measure = async (page: Page, path: string): Promise<void> => {
         await page.setViewportSize(SCREENS[0]);
         await open(page, path);
@@ -3450,7 +3630,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await onStillPhone(async (page) => {
         await open(page, ofProject("/states"));
         const toggle = page.locator("#gallery-dock").getByRole("button", { name: "Other places" });
-        const names = (): Promise<string[]> => barOf(page).locator("> *").evaluateAll((places) => places.map((place) => place.querySelector(":scope > span:not([aria-hidden]):not(:has(svg))")!.textContent!));
+        const names = (): Promise<string[]> => labelsOf(placesOf(page));
         const four = [...PLACES.map(({ label }) => label), "More"];
         expect(await names()).toEqual(four);
         await toggle.tap();
@@ -3500,13 +3680,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
-    it("is not on All projects or the intake", async () => {
+    it("is not on the intake", async () => {
       await onStillPhone(async (page) => {
-        for (const path of ["/factory", ofProject("/intake")]) {
-          await open(page, path);
-          await settled(page, SCREENS[0].width);
-          expect(await barOf(page).count(), path).toBe(0);
-        }
+        await open(page, INTAKE);
+        await settled(page, SCREENS[0].width);
+        expect(await barOf(page).count()).toBe(0);
       });
     });
 
@@ -3527,7 +3705,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
     it("opens the project's pages in Settings, where the title opens the sections", async () => {
       await onStillPhone(async (page) => {
-        const link = (name: string): Locator => sheetOf(page).getByRole("link", { name, exact: true });
+        const link = (name: string): Locator => menuOf(page).getByRole("link", { name, exact: true });
         await open(page, ofProject("/settings/gates"));
         await moreOf(page).tap();
         await link("Backlog").waitFor();
@@ -3542,7 +3720,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await link("Settings").tap();
         await page.waitForURL(`**${ofProject("/settings/general")}`);
         await link("Claude accounts").waitFor();
-        expect(await sheetOf(page).isVisible()).toBe(true);
+        expect(await menuOf(page).isVisible()).toBe(true);
       });
     });
   });
@@ -9080,6 +9258,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         ],
         save: /^Add project$/,
       },
+      {
+        // From a menu that is gone once the dialog is open (#1028).
+        sheet: "add project, from All projects' More",
+        path: "/factory",
+        open: [(page) => moreOf(page).click(), (page) => menuOf(page).getByRole("button", { name: "Add project" }).click(), (page) => menuOf(page).waitFor({ state: "detached" })],
+        save: /^Add project$/,
+      },
       { sheet: "add project, cloned", path: "/factory", open: [press("Add project"), press(/^Clone from GitHub/)], save: /^Clone and add$/ },
       { sheet: "a settings change", path: ofProject("/settings/gates"), open: [press("Add gate lint-css"), press("Review and open PR")], save: /^Open PR against /, asksNothing: true },
       {
@@ -9175,14 +9360,14 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "floor project", path: "/factory", open: [(page) => page.locator(`[data-record="floor-project:${SHOWCASE_ID}"]`).click()], save: null },
       { sheet: "floor tickets", path: "/factory", open: [press(/^Show all \d+$/), press(/^5 tickets stuck on a blocked label/)], save: null },
       // One agent's stretches, from the demo's own first poll (#1027).
-      { sheet: "floor history", path: "/factory", open: [(page) => page.getByRole("tab", { name: "Agents" }).click(), press(/^Last 2 hours/), (page) => page.locator("[data-floor-history] li button").first().click()], save: null },
+      { sheet: "floor history", path: "/factory", open: [(page) => viewOf(page, "Agents").click(), press(/^Last 2 hours/), (page) => page.locator("[data-floor-history] li button").first().click()], save: null },
       // A ticket with every action it can have in the demo, and its pull request over it (#1026).
-      { sheet: "floor ticket", path: "/factory", open: [(page) => page.getByRole("tab", { name: "Pipeline" }).click(), (page) => page.locator('[data-record="floor-ticket:kitchen-sink:4102"]').click()], save: null },
+      { sheet: "floor ticket", path: "/factory", open: [(page) => viewOf(page, "Pipeline").click(), (page) => page.locator('[data-record="floor-ticket:kitchen-sink:4102"]').click()], save: null },
       {
         sheet: "floor ticket's pull request",
         path: "/factory",
         open: [
-          (page) => page.getByRole("tab", { name: "Pipeline" }).click(),
+          (page) => viewOf(page, "Pipeline").click(),
           (page) => page.locator('[data-record="floor-ticket:kitchen-sink:4102"]').click(),
           (page) => page.locator('[data-detail-sheet] [data-slot="record-row"]').first().click(),
         ],
@@ -9530,7 +9715,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
     // An installed app has no address bar: a page no tap leads to is a page the phone does not have.
     it.each([
-      { from: "All projects", path: "/factory" },
+      { from: "the header of All projects", path: "/factory" },
+      { from: "the menu of All projects", path: "/factory" },
       { from: "a project's page", path: ofProject("/backlog") },
     ])("the alerts of this device are reached by taps alone from $from", async ({ from, path }) => {
       const context = await phone();
@@ -9540,7 +9726,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.goto(`${demo!.origin}${path}`, { timeout: RENDER_TIMEOUT_MS });
         expect(await rendered(page)).toBe(true);
         const menu = page.locator('[data-sidebar="sidebar"][data-mobile="true"]');
-        if (from === "All projects") {
+        if (from === "the header of All projects") {
           await page.locator("[data-frame-header]").getByRole("link", { name: "Settings" }).tap();
         } else {
           await moreOf(page).tap();

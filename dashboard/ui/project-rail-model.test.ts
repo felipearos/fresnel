@@ -122,6 +122,21 @@ describe("the project rail", () => {
     expect(withAgents(20)).toMatchObject({ more: 9 });
   });
 
+  it("counts every stopped agent, the ones past the dots too, and none before they are read", () => {
+    const blocked = Array.from({ length: RAIL_AGENTS + 2 }, (_, index) => agent(`b${index}`, { loopStatus: "failed" }));
+    const rail = railView({
+      projects,
+      selected: "loggd",
+      rest: "/",
+      health: [health("acme", [...blocked, agent("rafa")]), health("dormant", [agent("ralph", dead)])],
+      selectedLoops: [loop({ loopStatus: "failed" }), loop({})],
+      onFloor: true,
+      formatInstant,
+    });
+    const stopped = Object.fromEntries([...rail.live, ...rail.dormant].map((tile) => [tile.id, tile.stopped]));
+    expect(stopped).toEqual({ acme: RAIL_AGENTS + 2, loggd: 1, dormant: 0, fresh: null });
+  });
+
   it("wears a moon on an asleep project, says since when and why, and calls a working agent still finishing", () => {
     const since = "2026-10-28T14:02:00Z";
     const rail = railView({
@@ -199,5 +214,23 @@ describe("the project rail", () => {
     const rail = railView({ projects, selected: "loggd", rest: "/", health: [notSetUp], selectedLoops: [loop({})], onFloor: false, formatInstant });
     const tile = rail.dormant.find((entry) => entry.id === "fresh");
     expect(tile).toMatchObject({ tone: "neutral", lines: ["fresh", "Not a Ralph project yet: it has no .ralph/config.json"] });
+  });
+
+  it("says of a failed read why it counts no agents, and nothing of one still to come", () => {
+    const failed = (project: string, problemKind: "not-set-up" | "missing") => {
+      const { agents: _agents, ...view } = health(project, [], { health: "unknown", loops: 0, problem: "gone", problemKind });
+      return view;
+    };
+    const rail = railView({
+      projects,
+      selected: "loggd",
+      rest: "/",
+      health: [failed("acme", "missing"), failed("fresh", "not-set-up")],
+      selectedLoops: [loop({})],
+      onFloor: true,
+      formatInstant,
+    });
+    const unread = Object.fromEntries([...rail.live, ...rail.dormant].map((tile) => [tile.id, tile.unread]));
+    expect(unread).toEqual({ acme: "Not read", fresh: "Not set up", loggd: null, dormant: null });
   });
 });

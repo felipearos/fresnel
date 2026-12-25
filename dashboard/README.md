@@ -534,8 +534,8 @@ Both this redirect and `/`'s keep the query, so `/?ticket=5` opens that ticket.
 `/` opens the project last used in this browser; with none
 registered it asks where the first one is (on this machine or on GitHub) and
 opens the dialog on that tab. **Add project** — the dashed tile right after
-the projects in the rail, the floor's header button, or the `a` key — opens a
-dialog with two tabs:
+the projects in the rail, the floor's header button, More on All projects on a phone, or the `a` key —
+opens a dialog with two tabs:
 
 - **Local** lists the git checkouts found on this host (a bounded scan of
   `~`, `~/Projects` and the folders registered projects sit in, three levels
@@ -644,7 +644,7 @@ opening to its own pages at `/p/:project/settings/<section>`: General, Gates,
 Worktrees, Agents (which account each agent runs on, tagged Factory default,
 Project default or Override), Connectors, Prompts and the Danger zone. The
 sidebar footer's **Settings** opens the project's General page, and the gear in
-the header of All projects opens the Factory's; with no
+the header of All projects opens the Factory's, as More does there on a phone; with no
 project registered yet the Factory pages draw in a bare shell. On a phone both
 show the list of sections right away, and on a Settings page a tap on the title
 opens it again. `/settings`,
@@ -4389,7 +4389,9 @@ frame's dialogs it opens Sleep project, and it checks the automation editor's
 sheet under the same notch. It also
 measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
-of All projects, each opened by a tap on its tab, and its Overview's counters,
+of All projects, each opened from the bottom bar, with the bar's place, its red
+dot and the menu behind More, from which it opens a project, Add project and
+Settings (#1028); its Overview's counters,
 sheets and failed reads (#1024), and its Agents view in each grouping, folded and
 all open (#1025), with its last two hours and an agent's stretches (#1027), and
 its Pipeline in every stage, folded and all open, with a ticket and its pull
@@ -4436,7 +4438,8 @@ length and its budget. A page is measured as it opens, with no fold opened, and
 what a box that scrolls inside it hides is added (boxes side by side count as
 the longest one), so moving a list into a box does not make a page shorter.
 Every page has a line (`"/backlog"`, `"factory:/factory"`), and so has every tab
-of Evals, Usage and the All projects page (`"/evals tab Proposals"`); Usage's
+of Evals and Usage and every view of All projects (`"/evals tab Proposals"`,
+`"factory:/factory tab Agents"`); Usage's
 other spend scopes and the tabs of other pages are not measured. The simulated
 factory stands still meanwhile, so a slow host measures the same page. A sheet may have
 one, by its name in `SHEETS` (`"/ sheet verifier"`,
@@ -4528,8 +4531,9 @@ there. A tap on the current page goes to its top. In Settings More opens the
 project's pages, and the header's title the sections. Alerts carries the unread
 count, which the sheet shows too, and Agents a dot while a loop awaits an
 approval, stopped on an error or is blocked (`needsOperator`,
-`ui/bottom-bar-model.ts`). Neither is read on a wider screen. All projects and
-Intake have no bar, and it is not drawn while a field has the keyboard open. While
+`ui/bottom-bar-model.ts`). Neither is read on a wider screen. All projects has
+the same bar with places of its own (#1028, "All projects on a phone" below).
+Intake has no bar, and none is drawn while a field has the keyboard open. While
 a form holds unsent changes (`draftHeld`, `ui/unsaved-text.ts`) a tap that would
 lose them asks first.
 
@@ -4539,7 +4543,8 @@ A page adds to it from anywhere in its tree:
   always in sight; it stays while the bar gives way to the keyboard. On a phone
   only, so a page draws its wider form itself. The gallery at `/states` has one.
 - `<BarPlaces places={…} />`: other places than the five, for as long as it is
-  mounted, also on a page that has no bar.
+  mounted, also on a page that has no bar. All projects gives its views this way.
+  A place can carry a count or a dot; the dot is amber, or red with `tone: "bad"`.
 
 `PhoneDock` measures both into `--dock`, and `ui/phone.css` keeps that much free
 at the page's end, and under toasts and corner notes. A new
@@ -4780,15 +4785,29 @@ reads itself (`withSetup`). Model updates is a closed fold, whose line is
 
 ### All projects on a phone
 
-Under 768 px `/factory` has three tabs that fit side by side: Overview, Agents
-and Pipeline. The Overview is `ui/floor-phone.tsx`, with its rules
+Under 768 px `/factory` has no tabs. Its bottom bar holds its three views and a
+menu (#1028): **Overview, Agents, Pipeline, More**. A tap on another view opens it
+at its top. A tap on the chosen one goes back to its top and changes nothing else,
+so Pipeline keeps its stage. Overview has a red dot while its Needs you list has
+rows, and none before the projects are read.
+
+**More** opens the sidebar's sheet with a menu of its own (`ui/floor-menu.tsx`):
+All projects, every project by its full name, Add project and Settings. A project
+says in words how many of its agents are stopped, whether it is asleep, and when it
+could not be read or is not set up. A tap
+on one opens its Agents page, with the usual five places in the bar. Settings
+keeps the sheet open and turns it into the Settings menu. Add project closes the
+sheet and opens its dialog. `AppSidebar` (`ui/app.tsx`) holds that dialog beside
+the sheet, not in it: what is in the sheet is unmounted when it closes, and the
+dialog would go with it.
+
+The Overview is `ui/floor-phone.tsx`, with its rules
 in `ui/floor-phone-model.ts` (#1024): the strip of counters; **Needs you**, the
 stopped agents of every project with the longest stopped first, then the tickets
 that wait on a person, by reason; one row per project with one status; and the
 projects with no agent running, folded. A stopped agent's row opens its loop
 page. A reason's row opens a sheet with its tickets, and a project's a sheet with
-what its desktop card shows, Open project, and Sleep or Wake. The tabs come above
-all of it. A failed read
+what its desktop card shows, Open project, and Sleep or Wake. A failed read
 is one amber line that opens to the reasons. A project's tickets are a read of
 their own (`tickets` of `ProjectRead`): while they are unread the page neither
 counts them nor says that nothing waits.
@@ -4817,7 +4836,7 @@ view is open.
 **Pipeline** is `ui/floor-pipeline.tsx`, with its rules in
 `ui/floor-pipeline-model.ts` (#1026), over the same rows as the desktop's table.
 Four choices on top, Queued, Coding, PR and CI and Shipped, each with its count;
-its tab opens it on PR and CI, the strip's queued and shipped counters on theirs.
+the bar opens it on PR and CI, the strip's queued and shipped counters on theirs.
 Under them the stage's line of health, then a fold per project with tickets there.
 A project with a failing or stuck ticket, or a stopped agent on one, comes first
 and starts open; with none, the first project does. A row says the ticket's title,
