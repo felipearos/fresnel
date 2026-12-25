@@ -1555,6 +1555,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       const faults = (await page.evaluate(auditPage)).filter(({ region }) => region === "frame");
       const problems = faults.map(({ rule, element, detail }) => `${what} at ${width}px: ${rule}: ${element} (${detail})`);
       await withInsets(page, UPRIGHT);
+      // `auditPage` stops every animation, so an open dialog grows in again after it, and is moving to its place between the insets.
+      await page.waitForFunction(
+        () =>
+          [...document.querySelectorAll('[data-slot="sheet-content"], [data-slot="dialog-content"]')].every((box) =>
+            box.getAnimations().every(({ playState }) => playState === "finished"),
+          ),
+        undefined,
+        { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+      );
       for (const name of await page.evaluate(controlsUnderInsets, UPRIGHT)) problems.push(`${what} at ${width}px: under the notch or the home bar: ${name}`);
       await withInsets(page, NONE);
       return problems;
@@ -1583,6 +1592,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.locator("[data-frame-header]").getByRole("button", { name: "Wake project" }).click();
         const toast = page.locator('ol[aria-label="Notifications"] li').first();
         await toast.waitFor();
+        // The press can leave the button's tooltip open, over the sleep banner: that is the tooltip's place, not a fault of the frame.
+        await page.mouse.move(0, screen.height - 1);
+        await page.keyboard.press("Escape");
+        await page.locator('[data-slot="tooltip-content"]').waitFor({ state: "detached" });
         problems.push(...(await frameProblems(page, "toast", screen.width)));
         expect(await toast.isVisible(), "the toast left before it was measured").toBe(true);
 
