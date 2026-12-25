@@ -23,6 +23,7 @@ import {
   attentionSummary,
   CASE_ROW_LIMIT,
   cardLead,
+  caseFacts,
   caseLine,
   caseTone,
   caseWord,
@@ -35,8 +36,12 @@ import {
   mainBlock,
   mainTone,
   mainWord,
+  matchingCases,
   needsYou,
   needText,
+  parkedFacts,
+  parkedSummary,
+  parkedTitle,
   repoMains,
   retryLine,
   retryTone,
@@ -45,6 +50,7 @@ import {
   stateWord,
   subjectOf,
   testName,
+  testsSummary,
   trendDetail,
   trendState,
   trendTicks,
@@ -811,6 +817,57 @@ describe("what needs you, on a phone (#1030)", () => {
   it("cuts a rule at its kind, not at a colon in its prose", () => {
     expect(ruleText("flake:a.test.ts > one")).toBe("a.test.ts > one");
     expect(ruleText("out of budget: a person's now")).toBe("out of budget: a person's now");
+  });
+});
+
+describe("the Tests and Parked tickets folds (#1031)", () => {
+  const ref = (issue: number): string => `#${issue}`;
+
+  it("counts the tests of each kind, most first, a tie in the order of the kinds", () => {
+    const of = (kind: CiCaseView["kind"], count: number) => Array.from({ length: count }, () => kase({ kind }));
+    expect(testsSummary([...of("pr-specific", 2), ...of("regression", 2), ...of("flake", 6)])).toBe("6 flake, 2 regression, 2 pr-specific");
+    expect(testsSummary([...of("flake", 1), ...of("pr-specific", 3)])).toBe("3 pr-specific, 1 flake");
+    expect(testsSummary([])).toBe("");
+  });
+
+  it("counts the parked tickets somebody is on, and says they wait when nobody is", () => {
+    const fixing = parkedOn(1, { state: "fixing" });
+    const handedOff = parkedOn(2, { state: "handed-off" });
+    expect(parkedSummary([handedOff, parkedOn(3), fixing])).toBe("1 fixing, 1 handed off");
+    expect(parkedSummary([fixing, fixing])).toBe("2 fixing");
+    expect(parkedSummary([handedOff, parkedOn(3)])).toBe("1 handed off");
+    expect(parkedSummary([parkedOn(3)])).toBe("waiting for a fix");
+  });
+
+  it("finds a test by its kind and by what its row says", () => {
+    const held = kase({ key: "a", subject: "a.test.ts > one", state: "handed-off", heldBy: "doc" });
+    const filed = kase({ key: "b", subject: "b.test.ts > two", kind: "regression", issue: 4095 });
+    const found = (kind: string, query: string) => matchingCases([held, filed], kind, query).map((entry) => entry.key);
+    expect(found("all", "")).toEqual(["a", "b"]);
+    expect(found("regression", "")).toEqual(["b"]);
+    expect(found("all", "handed off")).toEqual(["a"]);
+    expect(found("all", "doc")).toEqual(["a"]);
+    expect(found("all", "4095")).toEqual(["b"]);
+    expect(found("flake", "two")).toEqual([]);
+  });
+
+  it("names a test's holder before its ticket, and neither when it has neither", () => {
+    expect(caseFacts(kase({ state: "fixing", heldBy: "doc", issue: 12 }), ref)).toEqual(["flake", "fixing", "doc"]);
+    expect(caseFacts(kase({ kind: "pr-specific", state: "handed-off", issue: 12 }), ref)).toEqual(["pr-specific", "handed off", "#12"]);
+    expect(caseFacts(kase(), ref)).toEqual(["flake", "confirmed"]);
+  });
+
+  it("titles a parked ticket with what it waits for", () => {
+    expect(parkedTitle(parkedOn(4097, { rule: "out of budget: a person's now" }), ref)).toBe("#4097 out of budget: a person's now");
+    expect(parkedTitle(parkedOn(4097, { rule: "flake:a.test.ts > one" }), ref)).toBe("#4097 a.test.ts > one");
+    expect(parkedTitle(parkedOn(4097), ref)).toBe("#4097 no reason recorded");
+  });
+
+  it("says a parked ticket's state, its holder and how often it was unparked", () => {
+    const unpark = { diagnosis: "flake:a.test.ts > one", at: "2026-10-05T09:00:00.000Z" };
+    expect(parkedFacts(parkedOn(1))).toEqual(["confirmed", "never unparked"]);
+    expect(parkedFacts(parkedOn(1, { state: "fixing", heldBy: "doc", unparks: [unpark] }))).toEqual(["fixing", "doc", "unparked 1 time"]);
+    expect(parkedFacts(parkedOn(1, { state: "handed-off", unparks: [unpark, unpark] }))).toEqual(["handed off", "unparked 2 times"]);
   });
 });
 

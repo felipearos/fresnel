@@ -5,7 +5,9 @@
  * Read-only, absent entirely on a project with no ci-doctor, and no network
  * call of any kind — the read is already on the `Dashboard` by the time this
  * draws. Every decision it makes is in `ci-health-model.ts`; this file only
- * draws. On a phone the top of the page is `ci-health-phone.tsx`'s (#1030).
+ * draws. On a phone the top of the page is `ci-health-phone.tsx`'s (#1030),
+ * with the tests and the parked tickets in folds (#1031), so the "Needs
+ * attention" card is a wider screen's only.
  */
 import { useState } from "react";
 
@@ -26,6 +28,7 @@ import {
   ciTrend,
   costParts,
   incidentTone,
+  matchingCases,
   repoMains,
   retryLine,
   stateWord,
@@ -40,7 +43,7 @@ import {
 import { CI_PLACES, CiPhoneTop, CiPhoneTopLoading, CiRecordSheet, RepoPicker } from "./ci-health-phone";
 import { IssueLink, PullLink, Quiet } from "./label";
 import { Loading, SkeletonLines, SkeletonRows } from "./loading";
-import { matchesQuery, paginate } from "./pager-model";
+import { paginate } from "./pager-model";
 import { FilterChips, Pager, SearchBox } from "./pager";
 import { useDetailSheet } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
@@ -57,8 +60,8 @@ const TONE_TEXT = {
 } as const;
 
 /** A section heading, in the weight the other panels use for one. */
-const Section = ({ title, id, className, children }: { title: string; id?: string; className?: string; children: React.ReactNode }) => (
-  <div id={id} className={cn("space-y-2 outline-none", className)}>
+const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
+  <div className="space-y-2">
     <p className="text-xs font-medium text-muted-foreground">{title}</p>
     {children}
   </div>
@@ -120,11 +123,7 @@ function Cases({ cases, repoUrl, repo }: { cases: CiCaseView[]; repoUrl: string 
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
   const kinds = [...new Set(cases.map((entry) => entry.kind))];
-  const matching = cases.filter(
-    (entry) =>
-      (kind === "all" || entry.kind === kind) &&
-      matchesQuery(query, entry.subject, entry.issue, entry.pr, entry.heldBy, stateWord(entry.state)),
-  );
+  const matching = matchingCases(cases, kind, query);
   const shown = paginate(matching, at, CASE_ROW_LIMIT);
   // A control stays while its filter is on, so a refresh that shrinks the
   // list never hides the way to clear it.
@@ -190,15 +189,13 @@ function Cases({ cases, repoUrl, repo }: { cases: CiCaseView[]; repoUrl: string 
               <TableRow key={entry.key}>
                 <TableCell
                   className={cn(
-                    "max-w-[24rem] max-md:min-w-48",
+                    "max-w-[24rem]",
                     caseTone(entry) === "bad" && "shadow-[inset_2px_0_0_var(--status-bad)]",
                   )}
                   title={entry.subject}
                 >
-                  <p className={cn("truncate text-sm font-medium", WHOLE_ON_PHONE)}>{test.name}</p>
-                  {test.path !== null && (
-                    <p className={cn("truncate font-mono text-xs text-muted-foreground", WHOLE_ON_PHONE)}>{test.path}</p>
-                  )}
+                  <p className="truncate text-sm font-medium">{test.name}</p>
+                  {test.path !== null && <p className="truncate font-mono text-xs text-muted-foreground">{test.path}</p>}
                 </TableCell>
                 <TableCell>
                   <Badge
@@ -265,7 +262,7 @@ function Parked({ entry, repoUrl }: { entry: CiParkedView; repoUrl: string | nul
       </span>
       <span className="text-muted-foreground">{stateWord(entry.state)}</span>
       {entry.rule !== null && (
-        <span className={cn("max-w-[20rem] truncate font-mono text-xs", WHOLE_ON_PHONE)} title={entry.rule}>
+        <span className="max-w-[20rem] truncate font-mono text-xs" title={entry.rule}>
           {subjectOf(entry.rule)}
         </span>
       )}
@@ -457,7 +454,7 @@ function Unparks({ entry }: { entry: CiParkedView }) {
       {entry.unparks.map((unpark, index) => (
         <li key={`${unpark.at}-${index}`} className="flex flex-wrap items-baseline gap-x-2">
           <When at={unpark.at} />
-          <span className={cn("max-w-[20rem] truncate font-mono", WHOLE_ON_PHONE)} title={unpark.diagnosis}>
+          <span className="max-w-[20rem] truncate font-mono" title={unpark.diagnosis}>
             {subjectOf(unpark.diagnosis)}
           </span>
         </li>
@@ -521,10 +518,8 @@ export function CiHealthPanel({
   // Every loop works one repo; any loop's link is the ticket's.
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
   const health = panel.health;
-  const counts = health === null ? null : { incidents: health.incidents.length, cases: health.cases.length, parked: health.parked.length };
-  const attention = counts === null ? null : attentionSummary(counts);
-  // On a phone the incidents are in "Needs you".
-  const phoneAttention = counts === null ? null : attentionSummary({ ...counts, incidents: 0 });
+  const attention =
+    health === null ? null : attentionSummary({ incidents: health.incidents.length, cases: health.cases.length, parked: health.parked.length });
   const retries = health === null ? null : retryLine(health.retries);
   const retriesToday = retries === null ? null : <p className={cn("text-sm md:hidden", retries.tone === "warn" ? TONE_TEXT.warn : "text-muted-foreground")}>{retries.text}</p>;
   return (
@@ -543,7 +538,7 @@ export function CiHealthPanel({
         )}
       </div>
 
-      <CiPhoneTop panel={panel} sheet={sheet} />
+      <CiPhoneTop panel={panel} sheet={sheet} repo={repo} />
       <CiRecordSheet health={health} sheet={sheet} repoUrl={repoUrl} repo={repo} />
 
       {health === null ? (
@@ -560,20 +555,12 @@ export function CiHealthPanel({
 
           {/* Absent rather than empty when there is nothing to act on: a card
               titled "Needs attention" with nothing in it would ask for
-              attention anyway. `attentionSummary` is null exactly then. */}
+              attention anyway. `attentionSummary` is null exactly then.
+              A phone has "Needs you" and the folds instead. */}
           {attention !== null && (
-            <PanelCard
-              title="Needs attention"
-              className={cn(phoneAttention === null && "max-md:hidden")}
-              action={
-                <>
-                  <span className="max-md:hidden">{attention}</span>
-                  <span className="md:hidden">{phoneAttention}</span>
-                </>
-              }
-            >
+            <PanelCard title="Needs attention" className="max-md:hidden" action={attention}>
               {health.incidents.length > 0 && (
-                <Section title="open infra incidents" className="max-md:hidden">
+                <Section title="open infra incidents">
                   <ul className="divide-y">
                     {health.incidents.map((entry) => (
                       <li key={entry.key} className="flex flex-wrap items-baseline gap-x-3 py-2 text-sm first:pt-0 last:pb-0">
@@ -595,13 +582,13 @@ export function CiHealthPanel({
               )}
 
               {health.cases.length > 0 && (
-                <Section title="flakes and regressions" id={CI_PLACES.tests}>
+                <Section title="flakes and regressions">
                   <Cases cases={health.cases} repoUrl={repoUrl} repo={repo} />
                 </Section>
               )}
 
               {health.parked.length > 0 && (
-                <Section title="tickets parked on a flake" id={CI_PLACES.parked}>
+                <Section title="tickets parked on a flake">
                   <ul className="divide-y">
                     {health.parked.map((entry) => (
                       <li key={entry.issue} className="py-2 first:pt-0 last:pb-0">

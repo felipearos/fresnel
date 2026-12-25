@@ -90,11 +90,12 @@ function placeOf(form: boolean, keyboard: Keyboard | null): CSSProperties {
   return form ? { height: whole } : { maxHeight: `min(90dvh, ${whole})` };
 }
 
-/** The row on the page that opens `record`. The hidden ones are a wider screen's. */
-function rowOf(sheet: string, record: string | null): HTMLElement | null {
+/** The row on the page that opens `record`: of several, the one that did. The hidden ones are a wider screen's. */
+function rowOf(sheet: string, record: string | null, opener: Element | null): HTMLElement | null {
   if (record === null) return null;
   const rows = document.querySelectorAll<HTMLElement>(`[data-record="${CSS.escape(rowMark(sheet, record))}"]`);
-  return [...rows].find((row) => row.getClientRects().length > 0) ?? null;
+  const shown = [...rows].filter((row) => row.getClientRects().length > 0);
+  return shown.find((row) => row === opener) ?? shown[0] ?? null;
 }
 
 export function DetailSheet<T>({ sheet, find, children, texts }: DetailSheetProps<T>) {
@@ -145,7 +146,7 @@ export function DetailSheet<T>({ sheet, find, children, texts }: DetailSheetProp
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           // The row by its mark: Safari gives a tapped button no focus, and after a swap it is another row.
-          const target = rowOf(sheet.id, record) ?? opener.current;
+          const target = rowOf(sheet.id, record, opener.current) ?? opener.current;
           if (target instanceof HTMLElement) target.focus({ preventScroll: true });
         }}
         onEscapeKeyDown={(event) => {

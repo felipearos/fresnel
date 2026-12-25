@@ -25,6 +25,7 @@ import {
   type Dashboard,
   type DashboardLoop,
 } from "../contracts";
+import { matchesQuery } from "./pager-model";
 
 /**
  * How many case rows a page of the flake table draws.
@@ -722,6 +723,47 @@ export function needText(row: NeedRow): NeedText {
       };
   }
 }
+
+/** The cases of a kind that a search finds, for the desktop's table and the phone's fold alike. */
+export const matchingCases = (cases: readonly CiCaseView[], kind: string, query: string): CiCaseView[] =>
+  cases.filter(
+    (entry) => (kind === "all" || entry.kind === kind) && matchesQuery(query, entry.subject, entry.issue, entry.pr, entry.heldBy, stateWord(entry.state)),
+  );
+
+/** The "Tests" fold closed. The kind is the doctor's own word, so it takes no plural; empty when there is no case. */
+export const testsSummary = (cases: readonly CiCaseView[]): string =>
+  CI_CASE_KINDS.map((kind) => ({ kind, count: cases.filter((entry) => entry.kind === kind).length }))
+    .filter(({ count }) => count > 0)
+    // The sort is stable, so a tie stays in the order of `CI_CASE_KINDS`.
+    .sort((a, b) => b.count - a.count)
+    .map(({ kind, count }) => `${count} ${kind}`)
+    .join(", ");
+
+/** The "Parked tickets" fold closed. Only the states in which somebody has the fix: the rest are all waiting for one. */
+export const parkedSummary = (parked: readonly CiParkedView[]): string =>
+  (["fixing", "handed-off"] as const)
+    .map((state) => ({ state, count: parked.filter((entry) => entry.state === state).length }))
+    .filter(({ count }) => count > 0)
+    .map(({ state, count }) => `${count} ${stateWord(state)}`)
+    .join(", ") || "waiting for a fix";
+
+/** A test row's second line. The holder wins over the ticket: who is on it now says more than where it was filed. */
+export function caseFacts(entry: CiCaseView, ref: (issue: number) => string): string[] {
+  const facts = [entry.kind, stateWord(entry.state)];
+  if (entry.heldBy !== null) return [...facts, entry.heldBy];
+  return entry.issue === null ? facts : [...facts, ref(entry.issue)];
+}
+
+/** A parked ticket and what it waits for. `ref` is passed in because the tracker spells the number. */
+export const parkedTitle = (entry: CiParkedView, ref: (issue: number) => string): string =>
+  `${ref(entry.issue)} ${entry.rule === null ? "no reason recorded" : ruleText(entry.rule)}`;
+
+/** A parked row's second line. */
+export const parkedFacts = (entry: CiParkedView): string[] => [
+  stateWord(entry.state),
+  ...(entry.heldBy === null ? [] : [entry.heldBy]),
+  entry.unparks.length === 0 ? "never unparked" : `unparked ${plural(entry.unparks.length, "time")}`,
+];
 
 /** The first thing on the phone page: main's colour, and who is on it. */
 export interface MainBlockView {
