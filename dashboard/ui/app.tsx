@@ -103,7 +103,8 @@ import { AuditHistory, NotificationsOverview, NotificationsPanel, RunHistory } f
 import { LiveOutput } from "./output";
 import { ChatSheet, TalkButton, useTalk } from "./chat";
 import { talkOnCard } from "./chat-model";
-import { ClaimsList, JournalList, Ownership, RunnerFailure, TokenUsage, unattributedRows } from "./records";
+import { OwnershipPage } from "./ownership";
+import { ClaimsList, JournalList, RunnerFailure, TokenUsage, unattributedRows } from "./records";
 import { LoopUsage, UsageLoading, UsageOverview } from "./usage";
 import { Loading, SkeletonCard, SkeletonLines, SkeletonRows, SkeletonStats, SkeletonTable } from "./loading";
 import { compactTokens, usd } from "./usage-format";
@@ -1001,7 +1002,7 @@ function Overview({
       return <EvalsPage />;
     case "ownership":
       if (problem !== null) return problem;
-      return <Ownership ownership={data?.ownership ?? null} repoUrls={repoUrls} />;
+      return <OwnershipPage project={project} ownership={data?.ownership ?? null} repoUrls={repoUrls} />;
     case "reconciliation":
       if (problem !== null) return problem;
       return <Reconciliation data={data} />;
