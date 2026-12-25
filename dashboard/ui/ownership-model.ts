@@ -1,6 +1,7 @@
 /**
- * The Ownership page's decisions on a phone: which group a ticket sits in, who
- * has it in a few words, and which loops its sheet offers. `.tsx` has no
+ * The Ownership page's decisions on a phone: which group a ticket sits in, what
+ * the counters and lines above the groups say, who has a ticket in a few words,
+ * and which loops its sheet offers. `.tsx` has no
  * tests, so what the page shows is pinned in `ownership-model.test.ts`.
  */
 import type { ClaimView, Ownership, OwnershipEntry, OwnershipStatus } from "../contracts";
@@ -12,6 +13,8 @@ export interface OwnershipGroup {
   /** What the group's closed row says about the tickets in it. */
   summary: string;
   startsOpen: boolean;
+  /** The ids that reopen a closed fold when a new one comes: only a clash is worth that. */
+  needs?: string[];
   entries: OwnershipEntry[];
 }
 
@@ -58,8 +61,47 @@ export function ownershipGroups(issues: readonly OwnershipEntry[]): OwnershipGro
     summary: summaryOf(status, entries),
     // Healthy tickets stay folded, unless that would leave a page of one closed row.
     startsOpen: status === "contested" || status === "unknown" || (status === "active" && filled.length === 1),
+    ...(status === "contested" && { needs: entries.map((entry) => String(entry.issue)) }),
     entries,
   }));
+}
+
+/** The name a group's fold is remembered under: each project keeps its own. */
+export const ownershipFoldMemory = (project: string, status: OwnershipStatus): string => `${project}-ownership-${status}`;
+
+export interface OwnershipCounter {
+  id: OwnershipStatus;
+  count: number;
+  label: string;
+  tone?: "warn" | "bad";
+}
+
+const COUNTER_TONES: Partial<Record<OwnershipStatus, "warn" | "bad">> = { contested: "bad", unknown: "warn" };
+
+/** The strip's counters, made from the groups so that a count cannot disagree with its fold. */
+export function ownershipCounters(groups: readonly OwnershipGroup[]): OwnershipCounter[] {
+  return groups.map(({ status, entries }) => {
+    const tone = COUNTER_TONES[status];
+    return { id: status, count: entries.length, label: status, ...(tone && { tone }) };
+  });
+}
+
+/** What could not be read, or null when everything was. */
+export function sourceLine({ github, leases }: Ownership["sources"]): string | null {
+  const down = [...(github === "ok" ? [] : ["GitHub"]), ...(leases === "ok" ? [] : ["the claim records"])];
+  return down.length === 0 ? null : `Could not read ${down.join(" or ")}. Some claims show as unknown.`;
+}
+
+/** Says that nothing clashes, or null: with a source down a clash may only be out of sight. */
+export function noContestedLine({ issues, sources }: Ownership): string | null {
+  if (issues.length === 0 || sourceLine(sources) !== null) return null;
+  return issues.some((entry) => entry.status === "contested") ? null : "No contested tickets.";
+}
+
+/** What stands in for the groups when there is no ticket, or null when there is one. */
+export function noTicketsLine({ issues, sources }: Ownership): string | null {
+  if (issues.length > 0) return null;
+  return sourceLine(sources) === null ? "No claimed or in-flight tickets." : "No tickets to show. This may be incomplete.";
 }
 
 /**
