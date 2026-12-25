@@ -30,7 +30,7 @@ const NOTICE = "command#CommandNotice";
 const LINE = "command#AnswerLine";
 
 /** The shared regions, as `module#name`, and the role that earns each its place (pinned below). */
-const REGIONS: Record<string, string> = { [LINE]: "status", "agents#Answer": "status", "rules-ui#SaveBanner": "status", "components/ui/alert#Alert": "alert" };
+const REGIONS: Record<string, string> = { [LINE]: "status", "agent-setup#Answer": "status", "rules-ui#SaveBanner": "status", "components/ui/alert#Alert": "alert" };
 
 type Fn = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction;
 const isFn = (node: ts.Node): node is Fn => ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node);
