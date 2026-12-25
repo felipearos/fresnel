@@ -4568,6 +4568,17 @@ its controls (`useControlsMemories`), since a command often moves its agent to
 another group while its answer is still out, and its chat (`KeptTalk`), since
 closing the sheet is not the end of a conversation.
 
+Under the agents, `ui/support-folds.tsx` draws Triage, Following, Sentinel and
+Reviewer as closed folds (#998). What each closed line says is decided in the
+panel's own model (`triageLine`, `followingLine`, `sentinelLine`,
+`reviewerLine`): a full cap, an overdue check-in or a failure is in amber, and a
+panel whose read failed opens by itself and says why. A list shows five rows
+before "Show all N", and a row opens a sheet with every field of the wide
+screen's row; a triage unit opens its ticket. The panels' own files
+(`ui/triage.tsx`, `ui/following.tsx`, `ui/sentinel-panel.tsx`,
+`ui/reviewer-panel.tsx`) keep the wide cards and decide when a panel is absent,
+so a field added to a card goes into the fold's sheet too.
+
 ### All projects on a phone
 
 Under 768 px `/factory` has four tabs that fit side by side: Overview, Agents,

@@ -159,7 +159,7 @@ const FACTORY_WIDE_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline
  * may wrap for it. A page that close under a number takes the next one.
  */
 const PHONE_BUDGET: Readonly<Record<string, number>> = {
-  "/": 9,
+  "/": 2.5,
   "/loops/ada": 3.5,
   "/notifications": 1.3,
   "/backlog": 8.5,
@@ -2808,12 +2808,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       expect(crashes).toEqual([]);
     });
 
-    it("opens from a number tapped on the Agents page; Back closes it, and Close leaves nothing for Back to undo", async () => {
-      const number = page.locator("main").getByRole("link", { name: /^#\d+$/ }).first();
+    it("opens from a triage unit tapped on the Agents page; Back closes it, and Close leaves nothing for Back to undo", async () => {
+      const triage = page.locator('[data-support-fold="triage"]');
+      await triage.getByRole("button", { name: /^Triage/ }).tap();
+      const number = triage.locator('[data-slot="record-row"]').first();
       const before = await page.evaluate(() => history.length);
-      await number.scrollIntoViewIfNeeded();
+      // Clear of the bottom bar, or the tap itself would scroll the page.
+      await number.evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }));
       const at = await page.evaluate(() => window.scrollY);
-      const named = `?ticket=${(await number.innerText()).slice(1)}`;
+      const named = `?ticket=${/^#(\d+)/.exec(await number.innerText())![1]}`;
 
       await number.tap();
       await sheet().waitFor();
@@ -2823,7 +2826,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       expect(new URL(page.url()).pathname).toBe(AGENTS);
       expect(query()).toBe("");
       await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: RENDER_TIMEOUT_MS }).toBe(at);
-      // Focus is back on the number, not at the top of the page.
+      // Focus is back on the row, not at the top of the page.
       await expect.poll(() => number.evaluate((element) => element === document.activeElement), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
 
       await number.tap();
@@ -2858,7 +2861,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it.each([SCREENS[0], DESKTOP])("opens the page at $width px whatever the number is", async (screen) => {
       for (const bad of ["?ticket=abc", "?pull=0"]) {
         await open(`${AGENTS}${bad}`, screen);
-        await page.locator("main").getByRole("link", { name: /^#\d+$/ }).first().waitFor();
+        // A phone draws no number before a fold is opened, so its rows say that the page is there.
+        await page.locator("main").locator(screen === DESKTOP ? 'a:text-matches("^#[0-9]+$")' : '[data-record^="agent:"]').first().waitFor();
         expect(await sheet().count()).toBe(0);
         expect(await page.getByRole("complementary", { name: "Side panel" }).count()).toBe(0);
       }
@@ -3397,6 +3401,195 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const triage = await top(page.locator("[data-page-body]").getByText("Triage", { exact: true }).first());
         expect(await top(page.getByRole("button", { name: "Add agent" }))).toBeLessThan(triage);
         expect(triage).toBeLessThan(await top(cards.first()));
+      } finally {
+        await context.close();
+      }
+    });
+  });
+
+  describe("the support agents (#998)", () => {
+    const AGENTS = ofProject("/");
+    const PANELS = ["Triage", "Following", "Sentinel", "Reviewer"] as const;
+    type Panel = (typeof PANELS)[number];
+
+    const foldOf = (page: Page, panel: Panel): Locator => page.locator(`[data-support-fold="${panel.toLowerCase()}"]`);
+    const headOf = (page: Page, panel: Panel): Locator => foldOf(page, panel).getByRole("button", { name: new RegExp(`^${panel}`) });
+    const rowsOf = (page: Page, panel: Panel): Locator => foldOf(page, panel).locator('[data-slot="record-row"]');
+    const sheetOf = (page: Page): Locator => page.locator("[data-detail-sheet]");
+    const said = async (locator: Locator): Promise<string> => (await locator.innerText()).replace(/\s+/g, " ").trim();
+    const faultsOf = async (page: Page, what: string): Promise<string[]> => (await page.evaluate(auditPage)).map(({ rule, element, detail }) => `${what}: ${rule}: ${element} (${detail})`);
+
+    /** Opens the fold unless this visit remembers it open. */
+    async function unfold(page: Page, panel: Panel): Promise<void> {
+      if ((await headOf(page, panel).getAttribute("aria-expanded")) === "false") await headOf(page, panel).tap();
+    }
+
+    /** The words of the sheet that `row` opens; Back closes it again. */
+    async function sheetWords(page: Page, row: Locator): Promise<string> {
+      await row.tap();
+      await still(page);
+      const words = await said(sheetOf(page));
+      await page.goBack();
+      await sheetOf(page).waitFor({ state: "detached" });
+      return words;
+    }
+
+    it("are four closed lines in less than half a screen, trouble in amber", async () => {
+      await onEachScreen(AGENTS, async (page, width) => {
+        const lines: Record<Panel, [string, boolean]> = {
+          Triage: ["Triage 19 waiting, staffing next", false],
+          Following: ["Following Warning: 6 in progress, 1 overdue", true],
+          Sentinel: ["Sentinel Warning: 50 of 50 filed today, cap reached", true],
+          Reviewer: ["Reviewer Warning: 6 of 25 reviews today, 1 failed", true],
+        };
+        for (const panel of PANELS) {
+          const head = headOf(page, panel);
+          expect(await head.getAttribute("aria-expanded"), panel).toBe("false");
+          const [words, amber] = lines[panel];
+          expect((await head.textContent())!.replace(/\s+/g, " ").trim()).toBe(words);
+          expect(await head.locator(".text-status-warn").count(), panel).toBe(amber ? 1 : 0);
+        }
+        const [first, last] = [await boxOf(foldOf(page, "Triage")), await boxOf(foldOf(page, "Reviewer"))];
+        expect(last.y + last.height - first.y, `at ${width}px`).toBeLessThan(SCREENS[0].height / 2);
+        expect(await page.locator("main [data-slot=card]").count()).toBe(0);
+      });
+    });
+
+    it("have no fault with every fold open, each group in turn", async () => {
+      const problems: string[] = [];
+      await onEachScreen(AGENTS, async (page, width) => {
+        for (const panel of PANELS) await unfold(page, panel);
+        problems.push(...(await faultsOf(page, `all open at ${width}px`)));
+        for (const panel of ["Following", "Sentinel"] as const) {
+          const chips = foldOf(page, panel).getByRole("group").getByRole("button");
+          for (const chip of await chips.all()) {
+            await chip.tap();
+            expect(await chip.getAttribute("aria-pressed")).toBe("true");
+            const { x, width: wide } = await boxOf(chip);
+            // A strip scrolls by whole pixels.
+            if (x < -1 || x + wide > width + 1) problems.push(`${await said(chip)} at ${width}px: the picked chip is out of view`);
+            const count = Number(/\d+$/.exec(await said(chip))![0]);
+            expect(await rowsOf(page, panel).count()).toBe(Math.min(count, 5));
+            problems.push(...(await faultsOf(page, `${panel}, ${await said(chip)} at ${width}px`)));
+          }
+        }
+        for (const panel of PANELS) expect((await foldOf(page, panel).getByRole("button", { name: /^Show all/ }).count()) <= 1, panel).toBe(true);
+      });
+      expect(problems, problems.join("\n")).toEqual([]);
+    });
+
+    it("start on what needs a person, and show five rows until the rest is asked for", async () => {
+      await onEachScreen(AGENTS, async (page) => {
+        for (const panel of PANELS) await unfold(page, panel);
+        const picked = (panel: Panel): Promise<string> => said(foldOf(page, panel).locator('[aria-pressed="true"]'));
+        expect(await picked("Following")).toBe("In progress 6");
+        expect(await picked("Sentinel")).toBe("Failed to file 2");
+        expect(await foldOf(page, "Following").getByText(/overdue by/).evaluate((element) => element.className)).toContain("text-status-warn");
+
+        for (const [panel, all] of [["Triage", 6], ["Following", 6], ["Reviewer", 8]] as const) {
+          expect(await rowsOf(page, panel).count(), panel).toBe(5);
+          await foldOf(page, panel).getByRole("button", { name: `Show all ${all}` }).tap();
+          expect(await rowsOf(page, panel).count(), panel).toBe(all);
+        }
+      });
+    });
+
+    it("lose no field of the wide screen's rows, in the folds or in their sheets", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${AGENTS}`);
+        for (const panel of PANELS) {
+          await headOf(page, panel).waitFor();
+          await unfold(page, panel);
+        }
+        const holds = (text: string, words: readonly string[], what: string): void => expect(words.filter((word) => !text.includes(word)), what).toEqual([]);
+        const row = (panel: Panel, name: RegExp): Locator => foldOf(page, panel).getByRole("button", { name }).first();
+        const chip = (panel: Panel, name: RegExp): Promise<void> => foldOf(page, panel).getByRole("group").getByRole("button", { name }).tap();
+
+        holds(await said(foldOf(page, "Triage")), ["2 staffing, next", "3 routing", "9 intake", "1 oversize", "4 rescue", "19 waiting in the intake", "3 untriaged", "tria", "17 writes in the last hour", "20 mutations is the cap", "split into #4141, #4142, #4143", "gave up"], "triage");
+        holds(await said(foldOf(page, "Following")), ["read "], "following");
+        holds(await sheetWords(page, row("Following", /^#4098/)), ["#4098", "#7098", "Mode act", "Round 1", "Check-ins 1/4", "+6 h", "Open ticket #4098", "Open PR #7098"], "a watch");
+        await chip("Following", /^Finished/);
+        await foldOf(page, "Following").getByRole("button", { name: "Show all 9" }).tap();
+        holds(await sheetWords(page, row("Following", /^#4081/)), ["Verdict verified", "observe mode records the verdict and writes nothing.", "observe mode: would have been revert"], "a judged watch");
+        await chip("Following", /^Would have acted/);
+        holds(await sheetWords(page, row("Following", /^#4092/)), ["Would have been ticket", "the widths reset on the smallest breakpoint", "at +6 h check-in"], "an action held back");
+        await chip("Following", /^Not verifiable/);
+        holds(await sheetWords(page, row("Following", /^The sort order/)), ["The sort order survives a reload", "needs a signed-in session", "#4093"], "a criterion");
+
+        holds(await said(foldOf(page, "Sentinel")), ["50 of 50 filed today", "cap reached, alert sent"], "sentinel");
+        const failed = await sheetWords(page, row("Sentinel", /^Payment webhook/));
+        holds(failed, ["Failed to file", "52 events · 11 users", "3 attempts to file", "updated", "Open error report"], "a failed issue");
+        await chip("Sentinel", /^Filed/);
+        await row("Sentinel", /^Login redirect/).tap();
+        await still(page);
+        holds(await said(sheetOf(page)), ["regressed after #3977 (recurrence 2)", "Open ticket #4125"], "a filed issue");
+        expect(await sheetOf(page).getByRole("link", { name: "Open error report" }).getAttribute("href")).toBe("https://sentry.example.org/issues/9120");
+        // The ticket lies over the sheet, and Back returns to it.
+        await sheetOf(page).getByRole("link", { name: "Open ticket #4125" }).tap();
+        await page.locator("[data-panel-sheet]").waitFor();
+        await page.goBack();
+        await page.locator("[data-panel-sheet]").waitFor({ state: "detached" });
+        await page.goBack();
+        await sheetOf(page).waitFor({ state: "detached" });
+        await chip("Sentinel", /^Would have filed/);
+        holds(await sheetWords(page, row("Sentinel", /^would have filed: Production error: the export/)), ["Export worker killed: out of memory", "would have filed: Production error: the export worker runs out of memory on large workspaces"], "a draft held back");
+
+        holds(await said(foldOf(page, "Reviewer")), ["Comment mode: reviews are posted to the pull request", "6 of 25 reviews today (UTC)"], "reviewer");
+        await foldOf(page, "Reviewer").getByRole("button", { name: "Show all 8" }).tap();
+        holds(await sheetWords(page, row("Reviewer", /^Move the billing/)), ["#7115", "State failed", "Head 0", "3 attempts", "claude/claude-opus-5-5", "answered: 2 findings", "no answer: runner timed out after 900s", "updated", "Open PR #7115"], "a failed review");
+        holds(await sheetWords(page, row("Reviewer", /^Cache the workspace/)), ["3 inline · 1 outside the diff · review 880412"], "a posted review");
+        holds(await sheetWords(page, row("Reviewer", /^Bump the lockfile/)), ["Why skipped lockfile-only diff"], "a skipped review");
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("open by themselves when their read failed and say why, and stay absent without their agent", async () => {
+      const context = await phone();
+      try {
+        await context.addInitScript(() => {
+          let inner = window.fetch;
+          const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+            const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
+            const answered = await inner(input, init);
+            if (pathname.endsWith("/sentinel")) return Response.json({ rostered: true, rules: null, issues: null, problem: "the store is locked" });
+            if (pathname.endsWith("/reviewer")) return Response.json({ rostered: false, rules: null, pulls: null, problem: null });
+            if (!pathname.endsWith("/loops")) return answered;
+            const data = (await answered.json()) as { frontier: object };
+            return Response.json({ ...data, frontier: { ...data.frontier, view: null, problem: "the tracker timed out" }, following: { readAt: new Date().toISOString(), view: null, problem: "the watch store is torn" } });
+          };
+          Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
+        });
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${AGENTS}`);
+        for (const [panel, why] of [["Triage", "the tracker timed out"], ["Following", "the watch store is torn"], ["Sentinel", "the store is locked"]] as const) {
+          await foldOf(page, panel).getByText(why).waitFor();
+          expect(await headOf(page, panel).getAttribute("aria-expanded"), panel).toBe("true");
+        }
+        await settled(page, SCREENS[0].width);
+        expect(await faultsOf(page, "failed reads")).toEqual([]);
+        expect(await foldOf(page, "Reviewer").count()).toBe(0);
+        // Closed by the operator, it stays closed and still says so.
+        await headOf(page, "Following").tap();
+        expect(await said(headOf(page, "Following"))).toContain("Could not be read");
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("stay four open cards on a wide screen", async () => {
+      const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${AGENTS}`);
+        for (const panel of PANELS) await page.locator("[data-page-body] [data-slot=card-title]").getByText(panel, { exact: true }).waitFor();
+        for (const text of ["not verifiable live", "Observed (over the bar, not drafted yet)", "runner timed out after 900s"]) await page.getByText(text).first().waitFor();
+        expect(await page.locator("[data-support-fold]").count()).toBe(0);
       } finally {
         await context.close();
       }
@@ -5278,6 +5471,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // The agent held for a decision has the most in its sheet; the failed one has every notice.
       { sheet: "agent held for a decision", path: ofProject("/"), open: [press(/^gus Decision/)], save: null },
       { sheet: "agent that failed", path: ofProject("/"), open: [press(/^ivy Failed/)], save: null },
+      // One of each kind of row the support agents' folds hold (#998), the fullest there is.
+      { sheet: "followed watch", path: ofProject("/"), open: [press(/^Following/), press(/^#4098/)], save: null },
+      { sheet: "judged watch", path: ofProject("/"), open: [press(/^Following/), press(/^Finished/), press("Show all 9"), press(/^#4081/)], save: null },
+      { sheet: "action held back", path: ofProject("/"), open: [press(/^Following/), press(/^Would have acted/), press(/^#4081/)], save: null },
+      { sheet: "criterion not verifiable", path: ofProject("/"), open: [press(/^Following/), press(/^Not verifiable live/), press(/^The sort order/)], save: null },
+      { sheet: "sentinel issue", path: ofProject("/"), open: [press(/^Sentinel/), press(/^Filed/), press(/^Login redirect loop/)], save: null },
+      { sheet: "reviewed pull request", path: ofProject("/"), open: [press(/^Reviewer/), press("Show all 8"), press(/^Move the billing job/)], save: null },
       { sheet: "gallery record", path: ofProject("/states"), open: [press(/^Keep the streaming region/)], save: null },
       { sheet: "gallery second view", path: ofProject("/states"), open: [press(/^Keep the streaming region/), press("Read the log")], save: null },
       { sheet: "gallery without a foot", path: ofProject("/states"), open: [press(/^Nightly backup/)], save: null },

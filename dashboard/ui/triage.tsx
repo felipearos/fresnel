@@ -9,7 +9,9 @@ import type { DashboardOverview } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { usePhone } from "./hooks/use-mobile";
 import { IssueLink, Quiet } from "./label";
+import { TriageFold } from "./support-folds";
 import { bucketTone, triagePanel, triageWaiting, type TriagerRow } from "./triage-model";
 import { useTimeFormat } from "./use-reads";
 import { Tip } from "./tip";
@@ -61,8 +63,10 @@ function Writes({ row }: { row: TriagerRow }) {
 }
 
 export function TriagePanel({ data, repoUrls }: { data: DashboardOverview; repoUrls: Record<string, string | null> }) {
+  const phone = usePhone();
   const panel = triagePanel(data);
   if (panel === null) return null;
+  if (phone) return <TriageFold panel={panel} problem={data.frontier?.problem ?? null} writes={(row) => <Writes row={row} />} />;
   const waiting = triageWaiting(panel);
   return (
     <Card className="gap-4 py-5 shadow-none">
