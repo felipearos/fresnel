@@ -2532,8 +2532,22 @@ identity, live presence, claims, journal, worktree actions, raw record) and
 **Cost**. The page falls back to the run's `timeline` when observe's presence
 cannot be attributed to the loop.
 
-On a phone the same page has another order (#1008): the header and alerts, what
-the loop is doing now, a summary strip in place of the four numbers, and then
+On a phone the first screen answers for the loop (#1009). Its head is a small
+face, the status, the role and the ticket; the name is in the frame's header, the
+harness version is the summary of Runs and the branch is in Run. Under it is one
+notice in full, the first that applies: it waits for you, failed, was
+interrupted, is paused, has no checkout, then what the control record and the
+observer say, and last how it ended. A failure is told once, with the retry
+schedule in one line and the runner's record behind **What the runner said**. The
+other notices are one line each. A tap on a line, or on **More**, opens the
+detail sheet with the full text and the notice's buttons. Then comes **Now**, or
+**Last seen** when the loop is not running: the phase, its segments and the last
+action. The command buttons follow it. Data whose last read failed is said by the
+frame's one line, the controls' read included.
+`ui/loop-notices-model.ts` decides the order and the words, and
+`ui/loop-phone.tsx` draws them.
+
+The rest of the page has another order there too (#1008): a summary strip in place of the four numbers, and then
 every section as a closed fold with one line of its state: Activity, Issues,
 Repositories, Plugins, Notifications, Raw log, Cost, Runs, Control history, Run.
 A section that does not apply to the loop has no row. The strip counts the
