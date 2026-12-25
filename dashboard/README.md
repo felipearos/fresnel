@@ -4565,9 +4565,19 @@ and its two lines, from the overview, its control view and the cap:
 A counter of the strip goes to the first agent it counts, or to the page that
 lists its tickets. A tap on a row opens a sheet with every fact of the card,
 uncut (`ui/loop-parts.tsx` holds the parts both draw); a long press opens the
-card's menu. `Controls` draws the two halves of what sits on a card apart, with
-`part="menu"` on the row and `part="hold"` in the sheet. The rows wait for the
-control views for four seconds at most, so a read that hangs hides nobody.
+card's menu. The rows wait for the control views for four seconds at most, so a
+read that hangs hides nobody.
+
+The sheet ends in a foot under the thumb (#997): the one main action of the
+agent's state, "More" and "Open page". `ui/agent-actions-model.ts` decides all of
+it. `menuOf` is the long-press menu as data, which the card, the row and "More"
+all draw, so none can offer what another does not; "More" lists it flat, with
+what ends or gives up something last. `Controls` draws the two apart, with
+`part="menu"` on the row and `part="foot"` in the sheet, and both ask before
+Stop loop, which a card sends at once. A command's answer shows above the
+buttons. When the sheet is closed before it is read, the row's second line says
+so (`waitingLine`) until the sheet is opened or the agent shows what the command
+promised. When commands are off, the foot says why in words.
 
 What must outlive a row or the sheet is kept by the page, by agent: the state of
 its controls (`useControlsMemories`), since a command often moves its agent to

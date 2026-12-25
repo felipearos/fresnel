@@ -3023,6 +3023,172 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       }
     });
 
+    describe("the foot of an agent's sheet (#997)", () => {
+      const footOf = (page: Page): Locator => page.locator("[data-agent-foot]");
+      const inFoot = (page: Page, name: string): Locator => footOf(page).getByRole("button", { name, exact: true });
+      const pressedMenu = (page: Page, loop: string): Locator => page.getByRole("menu", { name: `${loop} actions` });
+      const moreMenu = (page: Page): Locator => page.getByRole("menu", { name: "More" });
+      const dialogOf = (page: Page): Locator => page.locator('[data-slot="dialog-content"]');
+
+      /** The commands the page sent; while `__hold` is set, their answers wait for `__release`. */
+      async function onCommands(check: (page: Page, sent: () => Promise<number>) => Promise<void>): Promise<void> {
+        const context = await phone();
+        try {
+          await context.addInitScript(() => {
+            const at = window as unknown as { __commands: number; __hold: boolean; __release: () => void };
+            let release = (): void => {};
+            const released = new Promise<void>((resolve) => (release = resolve));
+            Object.assign(at, { __commands: 0, __hold: false, __release: release });
+            let inner = window.fetch;
+            const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+              if (init?.method === "POST") {
+                at.__commands += 1;
+                if (at.__hold) await released;
+              }
+              return inner(input, init);
+            };
+            Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
+          });
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await page.goto(`${demo!.origin}${AGENTS}`);
+          await rowOf(page, "gus").waitFor();
+          await check(page, () => page.evaluate(() => (window as unknown as { __commands: number }).__commands));
+        } finally {
+          await context.close();
+        }
+      }
+
+      it("leads with the action of the agent's state, 44 px high, and More opens inside the screen", async () => {
+        const MAIN = { gus: "Continue", fay: "Resume", jax: "Retry & start", lux: "Pick up where it left off", quin: "Start", ada: null, pia: null, kai: "Start" };
+        await onEachScreen(AGENTS, async (page, width) => {
+          await page.getByRole("button", { name: "Show all 14" }).tap();
+          if ((await notRunning(page).getAttribute("aria-expanded")) === "false") await notRunning(page).tap();
+          for (const [loop, main] of Object.entries(MAIN)) {
+            await openAgent(page, loop);
+            const names = [...(loop === "gus" ? ["Stop loop"] : []), ...(main === null ? [] : [main]), "More", "Open page"];
+            expect(await footOf(page).getByRole("button").allInnerTexts(), loop).toEqual(names);
+            for (const name of names) expect((await boxOf(inFoot(page, name))).height, `${loop}: ${name}`).toBeGreaterThanOrEqual(44);
+            if (loop === "gus") {
+              const stop = await boxOf(inFoot(page, "Stop loop"));
+              expect((await boxOf(inFoot(page, "Continue"))).x - (stop.x + stop.width), "between Stop loop and Continue").toBeGreaterThanOrEqual(44);
+            }
+            await inFoot(page, "More").tap();
+            await moreMenu(page).getByRole("menuitem", { name: "Models" }).waitFor();
+            await still(page);
+            // An open menu is modal, so what is under it is meant to be out of reach.
+            const faults = (await page.evaluate(auditPage)).filter(({ rule }) => rule !== "covered");
+            expect(faults.map(({ rule, element, detail }) => `${loop} at ${width}px: ${rule}: ${element} (${detail})`)).toEqual([]);
+            const menu = await boxOf(moreMenu(page));
+            expect([menu.x >= 0, menu.x + menu.width <= width, menu.y >= 0], `${loop}: the menu at ${width}px`).toEqual([true, true, true]);
+            await page.keyboard.press("Escape");
+            await moreMenu(page).waitFor({ state: "detached" });
+            await closeAgent(page);
+          }
+        });
+      });
+
+      it("offers under More what a long press on the row does, with what ends the run last", async () => {
+        await onCommands(async (page) => {
+          for (const loop of ["gus", "lux", "jax"]) {
+            await rowOf(page, loop).click({ button: "right" });
+            // A submenu is flat under More, so its own line stands for its items.
+            const pressed = (await pressedMenu(page, loop).getByRole("menuitem").allInnerTexts()).map((text) => text.trim()).filter((text) => text !== "Stop");
+            await page.keyboard.press("Escape");
+            await pressedMenu(page, loop).waitFor({ state: "detached" });
+            await openAgent(page, loop);
+            await inFoot(page, "More").tap();
+            await moreMenu(page).waitFor();
+            const offered = (await moreMenu(page).getByRole("menuitem").allInnerTexts()).map((text) => text.trim());
+            expect(offered, loop).toEqual(expect.arrayContaining(pressed));
+            if (loop === "gus") expect(offered.slice(-5)).toEqual(["Stop loop", "Stop after this iteration…", "Stop after this phase…", "Stop right now…", "Restart with current lineup…"]);
+            await page.keyboard.press("Escape");
+            await moreMenu(page).waitFor({ state: "detached" });
+            await closeAgent(page);
+          }
+          await openAgent(page, "gus");
+          await inFoot(page, "More").tap();
+          await moreMenu(page).getByRole("menuitem", { name: "Models" }).tap();
+          await page.getByRole("dialog", { name: /Model lineup/ }).waitFor();
+          // Back leaves the sheet and what was over it, and neither is there when it opens next.
+          await page.goBack();
+          await page.getByRole("dialog").waitFor({ state: "detached" });
+          await openAgent(page, "gus");
+          expect(await page.getByRole("dialog", { name: /Model lineup/ }).count()).toBe(0);
+        });
+      });
+
+      it("continues a held agent in two taps, with the whole question on the screen", async () => {
+        await onCommands(async (page, sent) => {
+          await rowOf(page, "gus").tap();
+          const question = sheetOf(page).getByText("this removes a public endpoint two partners still call; ship it now or wait for the deprecation window?");
+          await question.waitFor();
+          await still(page);
+          const { y, height } = await boxOf(question);
+          expect(y + height).toBeLessThanOrEqual((await boxOf(footOf(page))).y);
+          expect(await sent()).toBe(0);
+          await inFoot(page, "Continue").tap();
+          await expect.poll(sent, { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+        });
+      });
+
+      it("asks before Stop loop, a stop and a give back, from the sheet and from the long press", async () => {
+        await onCommands(async (page, sent) => {
+          const asks = async (title: RegExp): Promise<void> => {
+            await dialogOf(page).getByRole("heading", { name: title }).waitFor();
+            await still(page);
+            const faults = await page.evaluate(auditPage);
+            expect(faults.map(({ rule, element, detail }) => `${title}: ${rule}: ${element} (${detail})`)).toEqual([]);
+            expect(await sent(), String(title)).toBe(0);
+            await dialogOf(page).getByRole("button", { name: "Cancel" }).tap();
+            await dialogOf(page).waitFor({ state: "detached" });
+          };
+          await rowOf(page, "gus").click({ button: "right" });
+          await pressedMenu(page, "gus").getByRole("menuitem", { name: "Stop loop" }).click();
+          await asks(/^Stop gus instead of continuing\?$/);
+
+          await openAgent(page, "gus");
+          await inFoot(page, "Stop loop").tap();
+          await asks(/^Stop gus instead of continuing\?$/);
+          await inFoot(page, "More").tap();
+          await moreMenu(page).getByRole("menuitem", { name: "Stop after this iteration…" }).tap();
+          await asks(/^Stop gus after this iteration\?$/);
+          await closeAgent(page);
+
+          await openAgent(page, "lux");
+          await inFoot(page, "More").tap();
+          await moreMenu(page).getByRole("menuitem", { name: /^Give #\d+ back…$/ }).first().tap();
+          await asks(/^Give #\d+ back\?$/);
+          await closeAgent(page);
+
+          await openAgent(page, "gus");
+          await inFoot(page, "Stop loop").tap();
+          await dialogOf(page).getByRole("button", { name: "Stop loop" }).tap();
+          await expect.poll(sent, { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+        });
+      });
+
+      it("says on the row that an answer waits when the sheet closed before it, until it is read", async () => {
+        await onCommands(async (page) => {
+          await page.evaluate(() => void ((window as unknown as { __hold: boolean }).__hold = true));
+          await openAgent(page, "gus");
+          await inFoot(page, "Continue").tap();
+          await footOf(page).getByRole("button", { name: "Continue…" }).waitFor();
+          await closeAgent(page);
+          await rowOf(page, "gus").getByText("Continue sent", { exact: true }).waitFor();
+          await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
+          // The showcase stands still, so the demo refuses it.
+          await rowOf(page, "gus").getByText("tap to see why").waitFor();
+          await openAgent(page, "gus");
+          await footOf(page).getByRole("button", { name: "Dismiss" }).waitFor();
+          const faults = await page.evaluate(auditPage);
+          expect(faults.map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
+          await closeAgent(page);
+          await rowOf(page, "gus").getByText("this removes a public endpoint").waitFor();
+        });
+      });
+    });
+
     describe("without the whole crew", () => {
       type Answer = "calm" | "none" | "fails" | "hangs" | "controls hang" | "ada fails after a command" | "gus died";
 
