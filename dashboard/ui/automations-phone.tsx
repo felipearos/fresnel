@@ -21,6 +21,7 @@ import {
   filterAutomations,
   filterRuns,
   lastRunMark,
+  listUnread,
   nextRunLabel,
   phoneAutomations,
   phoneRuns,
@@ -48,6 +49,7 @@ import { SearchBox } from "./pager";
 import { RecordList, RecordRow, StatusMark } from "./record-row";
 import { goToPlace } from "./scroll-to-place";
 import { SummaryStrip } from "./summary-strip";
+import { toast } from "./toast";
 import { type DetailSheetControl, useDetailSheet } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
 
@@ -99,6 +101,7 @@ export function AutomationsOnPhone({
   const nowMs = Date.now();
   const controls = useRef<HTMLDivElement>(null);
   const loading = view === null && unread === null;
+  const nothingRead = view === null || listUnread(view);
 
   // Counted after the filter and the search, so a tap on a counter leaves just what it counts.
   const automations = view === null ? [] : filterAutomations(view.automations, filter, query);
@@ -107,8 +110,9 @@ export function AutomationsOnPhone({
   const keptRuns = phoneRuns(runs, chosen.runs, nowMs);
   const count = tab === "runs" ? keptRuns.length : kept.active.length + kept.paused.length;
 
+  const showAll = () => onShow({ filter: { kind: "every" }, query: "", chosen: { ...chosen, [tab]: null } });
   const clear = () => {
-    onShow({ filter: { kind: "every" }, query: "", chosen: { ...chosen, [tab]: null } });
+    showAll();
     // The button that asked goes with the empty list. Not to the search box: that would open the keyboard.
     controls.current?.querySelector<HTMLElement>('[data-slot="filter-button"]')?.focus({ preventScroll: true });
   };
@@ -116,7 +120,7 @@ export function AutomationsOnPhone({
   return (
     <div className="space-y-3">
       <PageProse text="They run on this machine whether or not this page is open." />
-      {view !== null && !view.timer.active && <TimerLine command={view.timer.installCommand} />}
+      {view !== null && !nothingRead && !view.timer.active && <TimerLine command={view.timer.installCommand} />}
       {view !== null && view.problem !== null && <p className="text-sm text-status-bad [overflow-wrap:anywhere]">{view.problem}</p>}
       {stale !== null && <p className="text-xs text-status-warn [overflow-wrap:anywhere]">The last refresh failed ({stale}); this is the list from the read before it.</p>}
       {said !== null && (
@@ -165,7 +169,7 @@ export function AutomationsOnPhone({
                 onChange: (value) => onShow({ filter: scopeFilterOf(value) }),
               },
             ]}
-            onClear={() => onShow({ filter: { kind: "every" } })}
+            onClear={showAll}
           />
           <Button variant="outline" className="size-11 shrink-0" aria-label="Refresh" disabled={busy || loading} onClick={onRefresh}>
             <RotateCw aria-hidden className={cn(busy && "animate-spin")} />
@@ -176,7 +180,7 @@ export function AutomationsOnPhone({
         <TabsContent value="automations" className="space-y-3">
           {loading ? (
             <ListLoading labels={automationCounters([]).map(({ label }) => label)} />
-          ) : view === null ? null : view.automations.length === 0 ? (
+          ) : nothingRead ? null : view.automations.length === 0 ? (
             <div className="space-y-3">
               <Quiet>No automations yet.</Quiet>
               <Button variant="outline" className="h-11 w-full" onClick={onNew}>
@@ -194,7 +198,10 @@ export function AutomationsOnPhone({
               {count === 0 ? (
                 <NothingMatches onClear={clear} />
               ) : (
-                <AutomationRows {...kept} narrowed={chosen.automations !== null || query.trim() !== ""} nowMs={nowMs} sheet={sheets.automation} />
+                <AutomationRows
+                  // By counter: a list opened to its end under one starts cut again under the next.
+                  key={chosen.automations}
+                  {...kept} narrowed={chosen.automations !== null || query.trim() !== ""} nowMs={nowMs} sheet={sheets.automation} />
               )}
             </>
           )}
@@ -202,7 +209,7 @@ export function AutomationsOnPhone({
         <TabsContent value="runs" className="space-y-3">
           {loading ? (
             <ListLoading labels={runCounters([], nowMs).map(({ label }) => label)} />
-          ) : view === null ? null : view.runs.length === 0 ? (
+          ) : nothingRead ? null : view.runs.length === 0 ? (
             <Quiet>No runs yet.</Quiet>
           ) : (
             <>
@@ -212,7 +219,6 @@ export function AutomationsOnPhone({
                 chosen={chosen.runs}
                 onChoose={(id) => onShow({ chosen: { ...chosen, runs: id as RunCounterId | null } })}
               />
-              {/* By counter: a list opened to its end under one starts cut again under the next. */}
               {count === 0 ? <NothingMatches onClear={clear} /> : <RunRows key={chosen.runs} runs={keptRuns} sheet={sheets.run} />}
             </>
           )}
@@ -304,14 +310,14 @@ function AutomationRows({
   const key = (automation: AutomationView) => automation.id;
   return (
     // Out to the screen's edges, with the fold's text where a row's starts.
-    <div data-page-bleed className="divide-y border-y [&_[data-slot=collapsible-trigger]]:px-4">
+    <div data-page-bleed className="divide-y border-y [&_[data-slot=collapsible-trigger]]:px-4 [&_[data-slot=record-list]>p]:px-4">
       {narrowed ? (
         <RecordList first={FIRST} itemKey={key} render={row} groups={[{ items: active }, { heading: `Paused · ${paused.length}`, items: paused }]} />
       ) : (
         <>
           {active.length > 0 && <RecordList first={FIRST} itemKey={key} render={row} groups={[{ items: active }]} />}
           {paused.length > 0 && (
-            <Fold memory="factory-automations-paused" title="Paused" count={paused.length} startsOpen={active.length === 0}>
+            <Fold memory="factory-automations-paused" title="Paused" count={paused.length}>
               <RecordList first={FIRST} itemKey={key} render={row} groups={[{ items: paused }]} />
             </Fold>
           )}
@@ -358,8 +364,8 @@ export interface AutomationSheetsControl {
   answer: Said;
   act: (path: CommandPath, automation: AutomationView, body: object, done: string) => Promise<void>;
   remove: (automation: AutomationView) => Promise<void>;
-  /** Says what came of an action: in its automation's sheet, or on the page when that is not open. */
-  tell: (id: string, said: Said) => void;
+  /** Says what came of an action: in its automation's sheet, or in a toast when that is closed, since the page may be scrolled anywhere. */
+  tell: (automation: { id: string; name: string }, said: NonNullable<Said>) => void;
   /** Leaves the sheet for this automation's runs. */
   seeRuns: (automation: AutomationView) => void;
   /** For the automation's sheet alone. */
@@ -389,9 +395,10 @@ export function useAutomationSheets({ onSaid, onSent, onRuns }: { onSaid: (said:
   /** Where to go once the sheet is closed: closing is a step back in the history, after which the page's scroll and focus are put back. */
   const goTo = useRef<{ runsOf: string } | "answer" | null>(null);
 
-  const tell = (id: string, said: Said) => {
+  const tell: AutomationSheetsControl["tell"] = ({ id, name }, said) => {
     if (now.current === id) setHeld({ id, said });
-    else onSaid(said);
+    else if (said.ok) toast({ tone: "success", title: said.text });
+    else toast({ tone: "error", title: name, description: said.text });
   };
   const post = async (path: CommandPath, body: object): Promise<Awaited<ReturnType<typeof send>> | null> => {
     if (sending.current) return null;
@@ -413,16 +420,16 @@ export function useAutomationSheets({ onSaid, onSent, onRuns }: { onSaid: (said:
     disabled,
     answer: held !== null && held.id === automation.record ? held.said : null,
     tell,
-    act: async (path, { id }, body, done) => {
-      const result = await post(path, { id, ...body });
-      if (result !== null) tell(id, result.ok ? { ok: true, text: done } : { ok: false, text: noticeText(result.error) });
+    act: async (path, target, body, done) => {
+      const result = await post(path, { id: target.id, ...body });
+      if (result !== null) tell(target, result.ok ? { ok: true, text: done } : { ok: false, text: noticeText(result.error) });
     },
-    remove: async ({ id, name }) => {
-      const result = await post(REMOVE, { id });
+    remove: async (target) => {
+      const result = await post(REMOVE, { id: target.id });
       if (result === null) return;
-      if (!result.ok) return tell(id, { ok: false, text: noticeText(result.error) });
-      onSaid({ ok: true, text: `Deleted “${name}”.` });
-      if (now.current !== id) return;
+      const said = result.ok ? { ok: true, text: `Deleted “${target.name}”.` } : { ok: false, text: noticeText(result.error) };
+      if (!result.ok || now.current !== target.id) return tell(target, said);
+      onSaid(said);
       goTo.current = "answer";
       automation.close();
     },
@@ -439,6 +446,11 @@ export function useAutomationSheets({ onSaid, onSent, onRuns }: { onSaid: (said:
         // Drawn first: the list that comes is shorter, and the place moves with it.
         flushSync(() => onRuns(to.runsOf));
         goToPlace(TOP);
+      } else if (document.activeElement === document.body) {
+        // The row went into the closed fold with a pause, so there was none to give the focus back to.
+        const top = document.getElementById(TOP);
+        top?.setAttribute("tabindex", "-1");
+        top?.focus({ preventScroll: true });
       }
     },
   };
@@ -452,14 +464,29 @@ function useLeaves(sheet: DetailSheetControl, gone: boolean): void {
   }, [isOpen, gone, close]);
 }
 
-export function AutomationSheets({ view, control, onEdit }: { view: AutomationsView | null; control: AutomationSheetsControl; onEdit: (automation: AutomationView) => void }) {
+export function AutomationSheets({
+  view: read,
+  unread,
+  control,
+  onEdit,
+}: {
+  view: AutomationsView | null;
+  /** Why the first read failed. */
+  unread: string | null;
+  control: AutomationSheetsControl;
+  onEdit: (automation: AutomationView) => void;
+}) {
   const { automation: sheet, run: runSheet } = control;
+  // Not read is not gone: the sheet then stays as it was last seen.
+  const view = read === null || listUnread(read) ? null : read;
+  const why = unread ?? read?.problem ?? null;
+  const texts = why === null ? undefined : { loading: `This could not be read (${why}).` };
   const findIn = useCallback(<T extends { id: string }>(items: readonly T[] | undefined, id: string) => (items === undefined ? undefined : (items.find((item) => item.id === id) ?? null)), []);
   useLeaves(sheet, sheet.record !== null && findIn(view?.automations, sheet.record) === null);
   useLeaves(runSheet, runSheet.record !== null && findIn(view?.runs, runSheet.record) === null);
   return (
     <>
-      <DetailSheet sheet={sheet} find={(id) => findIn(view?.automations, id)} onClosed={control.onClosed}>
+      <DetailSheet sheet={sheet} texts={texts} find={(id) => findIn(view?.automations, id)} onClosed={control.onClosed}>
         {(automation) => ({
           title: automation.name,
           body: <AutomationBody automation={automation} control={control} />,
@@ -467,7 +494,7 @@ export function AutomationSheets({ view, control, onEdit }: { view: AutomationsV
           views: { [DELETE]: deleteView(automation, control) },
         })}
       </DetailSheet>
-      <DetailSheet sheet={runSheet} find={(id) => findIn(view?.runs, id)}>
+      <DetailSheet sheet={runSheet} texts={texts} find={(id) => findIn(view?.runs, id)}>
         {(run) => ({ title: run.automationName, body: <RunBody run={run} /> })}
       </DetailSheet>
     </>

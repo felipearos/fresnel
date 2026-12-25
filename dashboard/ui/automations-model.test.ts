@@ -21,6 +21,7 @@ import {
   isMoreOptionsProblem,
   lastRunLabel,
   lastRunMark,
+  listUnread,
   moreOptionsSummary,
   nextRunLabel,
   phoneAutomations,
@@ -173,6 +174,15 @@ describe("lists", () => {
     expect(filterRuns(runs, list, { kind: "project", project: "acme-shop" }, "").map((r) => r.id)).toEqual(["1", "3"]);
   });
 
+  it("finds a run by the name its automation has now, and by the one it had", () => {
+    const runs = [run({ id: "1", automationId: "shop", automationName: "The old name" }), run({ id: "2", automationId: "gone", automationName: "Gone" })];
+    const renamed = [automation({ id: "shop", name: "The new name" })];
+    const found = (query: string): string[] => filterRuns(runs, renamed, { kind: "every" }, query).map((r) => r.id);
+    expect(found("new name")).toEqual(["1"]);
+    expect(found("old name")).toEqual(["1"]);
+    expect(found("gone")).toEqual(["2"]);
+  });
+
   it("groups Active before Paused, soonest first", () => {
     const groups = groupAutomations([
       automation({ id: "late", nextRunAt: iso(10) }),
@@ -215,6 +225,13 @@ describe("the phone's lists (#1047)", () => {
     automation({ id: "failed-soon", nextRunAt: iso(9), lastRun: run({ status: "failed" }) }),
     automation({ id: "off-a", name: "A", enabled: false, nextRunAt: null, lastRun: run({ status: "running", endedAt: null }) }),
   ];
+
+  it("tells a list the host could not read from an empty one", () => {
+    const view = { automations: [], runs: [], timer: { active: true, lastTickAt: null, installCommand: "" }, problem: null };
+    expect(listUnread(view)).toBe(false);
+    expect(listUnread({ ...view, problem: "automations.ts list timed out" })).toBe(true);
+    expect(listUnread({ ...view, automations: list, problem: "one was skipped" })).toBe(false);
+  });
 
   it("puts failed, then missed, then the soonest first, and the paused by name", () => {
     const given = ids(list);

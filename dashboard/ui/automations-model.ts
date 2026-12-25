@@ -20,6 +20,7 @@ import {
   type AutomationRunnerView,
   type AutomationSpecView,
   type AutomationView,
+  type AutomationsView,
 } from "../contracts";
 import { browserTimeZone } from "./host-settings-model";
 
@@ -262,11 +263,12 @@ export function filterRuns(
   filter: ScopeFilter,
   query: string,
 ): AutomationRunView[] {
-  const projectOf = new Map(automations.map((automation) => [automation.id, automation.project]));
+  const automationOf = new Map(automations.map((automation) => [automation.id, automation]));
   return runs.filter((run) => {
-    const known = projectOf.has(run.automationId);
-    if (known && !inScope(projectOf.get(run.automationId) ?? null, filter)) return false;
-    return matches(query, run.automationName, run.summary, `#${run.number}`, RUN_STATUS_LABELS[run.status]);
+    const known = automationOf.get(run.automationId);
+    if (known !== undefined && !inScope(known.project, filter)) return false;
+    // A run keeps the name its automation had then; after a rename the new one finds it too.
+    return matches(query, run.automationName, known?.name ?? "", run.summary, `#${run.number}`, RUN_STATUS_LABELS[run.status]);
   });
 }
 
@@ -305,6 +307,9 @@ export function runStats(runs: readonly AutomationRunView[], nowMs: number): Run
 }
 
 /* --- the phone's lists (#1047) */
+
+/** The host could not list its automations: it then answers with a problem and nothing else, which is not "there are none". */
+export const listUnread = (view: AutomationsView): boolean => view.problem !== null && view.automations.length === 0 && view.runs.length === 0;
 
 export type AutomationCounterId = "failed" | "running" | "missed" | "active" | "paused";
 

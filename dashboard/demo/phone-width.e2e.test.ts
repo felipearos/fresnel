@@ -2109,19 +2109,19 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
-    it("says on the page what came of an action whose sheet was closed first", async () => {
+    it("says in a toast what came of an action whose sheet was closed first, wherever the page is scrolled", async () => {
       await onAutomations(
         SCREENS[0],
         async (page) => {
           await rows(page).first().waitFor();
-          await openRow(page, rowOf(page, "Nightly loop stop"));
+          await openRow(page, rowOf(page, "Resume them after the deploy window"));
           await act(page, "Run now");
           await expect.poll(() => sentBy(page), { timeout: RENDER_TIMEOUT_MS }).toHaveLength(1);
           await closeSheet(page);
-          const answer = bodyOf(page).getByRole("status").getByText("Started a run of “Nightly loop stop”.", { exact: true });
+          const answer = page.getByRole("list", { name: "Notifications" }).getByText("Started a run of “Resume them after the deploy window”.", { exact: true });
           expect(await answer.count()).toBe(0);
           await meet(page, { writes: "real" });
-          await answer.waitFor();
+          await inSight(answer);
           expect(await sheetOf(page).count()).toBe(0);
         },
         { writes: "hold" },
@@ -2152,6 +2152,57 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       );
     });
 
+    it("finds the runs of an automation under the name it had before", async () => {
+      await onAutomations(SCREENS[0], async (page) => {
+        await rows(page).first().waitFor();
+        await openRow(page, rowOf(page, "Nightly loop stop"));
+        await act(page, "Edit");
+        await page.locator("#automation-name").fill("Evening halt");
+        await page.getByRole("button", { name: "Save", exact: true }).tap();
+        await sheetOf(page).getByRole("heading", { name: "Evening halt", exact: true }).waitFor();
+        await sheetOf(page).getByRole("button", { name: "See its runs" }).tap();
+        await sheetOf(page).waitFor({ state: "detached" });
+        await runRows(page).first().waitFor();
+        expect(await searchOf(page).inputValue()).toBe("Evening halt");
+        expect(await marksOf(runRows(page))).toEqual(["automation-run:nightly-stop-2", "automation-run:nightly-stop-1"]);
+      });
+    });
+
+    it("keeps an open sheet, and claims no empty list, when the host cannot list its automations", async () => {
+      await onAutomations(SCREENS[0], async (page) => {
+        const problem = "automations.ts list timed out";
+        await rows(page).first().waitFor();
+        await openRow(page, rowOf(page, "Nightly loop stop"));
+        // The host's answer then: a good status, with a problem and nothing else.
+        await page.evaluate((said) => {
+          const state = (window as unknown as AutomationsWindow).__automations;
+          state.given = { automations: [], runs: [], timer: { active: false, lastTickAt: null, installCommand: "" }, problem: said };
+        }, problem);
+        await bodyOf(page).getByText(problem, { exact: true }).waitFor({ state: "attached" });
+        expect(await sheetOf(page).getAttribute("data-state")).toBe("open");
+        expect((await fieldsOf(page))["Project"]).toBe("storefront");
+        await closeSheet(page);
+        for (const text of ["No automations yet.", "The scheduler is not running, so nothing fires."]) expect(await bodyOf(page).getByText(text).count(), text).toBe(0);
+        await tabOf(page, "Runs").tap();
+        expect(await bodyOf(page).getByText("No runs yet.").count()).toBe(0);
+      });
+    });
+
+    it("cuts a long prompt at six lines until it is asked for, and names the repository", async () => {
+      await onAutomations(SCREENS[1], async (page) => {
+        await rows(page).first().waitFor();
+        await pausedFold(page).tap();
+        await openRow(page, rowOf(page, "Draft the release notes"));
+        const prompt = sheetOf(page).locator("p", { hasText: /^Draft release notes from/ });
+        const cut = (): Promise<boolean> => prompt.evaluate((text) => text.scrollHeight > text.clientHeight + 1);
+        expect(await cut()).toBe(true);
+        await sheetOf(page).getByRole("button", { name: "Show the whole prompt" }).tap();
+        await sheetOf(page).getByRole("button", { name: "Show less" }).waitFor();
+        expect(await cut()).toBe(false);
+        expect(await fieldsOf(page)).toMatchObject({ Project: SHOWCASE_ID, Repository: "web", "Last run": "Never" });
+      });
+    });
+
     it("searches and filters both tabs, and Clear brings all of a list back", async () => {
       await onAutomations(SCREENS[0], async (page) => {
         const { automations, runs } = await givenTo(page);
@@ -2163,6 +2214,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await bodyOf(page).getByRole("button", { name: "Clear", exact: true }).tap();
         await expect.poll(() => marksOf(rows(page)), { timeout: RENDER_TIMEOUT_MS }).toEqual(before);
         expect(await searchOf(page).inputValue()).toBe("");
+
+        // The sheet's own Clear too: a search left on would still leave nothing.
+        await searchOf(page).fill("no such automation");
+        await countOf(rows(page), 0);
+        await page.getByRole("button", { name: "Filter", exact: true }).tap();
+        await footOf(page).getByRole("button", { name: "Clear", exact: true }).tap();
+        await footOf(page).getByRole("button", { name: `Show ${automations.length}`, exact: true }).tap();
+        await sheetOf(page).waitFor({ state: "detached" });
+        expect(await marksOf(rows(page))).toEqual(before);
 
         // One project's, and those of every project, since they reach it too.
         const { project } = automations.find(({ id }) => id === "flake-hunt")!;

@@ -198,7 +198,7 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
 
           <Tabs value={tab} onValueChange={(value) => show({ tab: value as AutomationsTab })}>
             <div className="flex flex-wrap items-center gap-2">
-              <TabsList className="max-md:group-data-horizontal/tabs:h-10">
+              <TabsList>
                 <TabsTrigger value="automations">Automations</TabsTrigger>
                 <TabsTrigger value="runs">Runs</TabsTrigger>
               </TabsList>
@@ -255,7 +255,7 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
           </Tabs>
         </>
       )}
-      <AutomationSheets view={view} control={sheets} onEdit={(automation) => setEditing(draftOf(automation))} />
+      <AutomationSheets view={view} unread={unread} control={sheets} onEdit={(automation) => setEditing(draftOf(automation))} />
 
       {editing !== null && (
         <AutomationDialog
@@ -266,9 +266,10 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
           onSaved={(name, created) => {
             const { id } = editing;
             setEditing(null);
-            // Saved from its sheet, it is answered there; a new one has none yet.
-            if (created || id === null) setSaid({ ok: true, text: `Created “${name}”. It runs automatically until paused.` });
-            else sheets.tell(id, { ok: true, text: `Saved “${name}”.` });
+            const answer = { ok: true, text: created ? `Created “${name}”. It runs automatically until paused.` : `Saved “${name}”.` };
+            // Saved from its sheet, it is answered there; a new one has none yet, nor has the desktop's.
+            if (id !== null && sheets.automation.isOpen) sheets.tell({ id, name }, answer);
+            else setSaid(answer);
             refresh();
           }}
         />
@@ -294,7 +295,7 @@ function TimerBanner({ command }: { command: string }) {
       <Button
         size="sm"
         variant="ghost"
-        className="h-7 max-md:h-8"
+        className="h-7"
         onClick={() => void copyText(command).then(setCopied)}
       >
         <Copy className="size-3.5" />
@@ -534,7 +535,7 @@ function RunsTable({ runs }: { runs: AutomationRunView[] }) {
             </TableCell>
             <TableCell className="max-w-md align-top">
               <div>{run.automationName}</div>
-              <div className="truncate text-xs text-muted-foreground max-md:min-w-56 max-md:break-words max-md:whitespace-normal" title={`${run.summary}\n${run.logPath}`}>
+              <div className="truncate text-xs text-muted-foreground" title={`${run.summary}\n${run.logPath}`}>
                 {run.summary}
               </div>
             </TableCell>

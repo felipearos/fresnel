@@ -8,6 +8,7 @@
  * Shaped like the harness's `automations.ts list --json`, over the demo's own
  * project ids (the first two stand in for the operator's main projects).
  */
+import { SHOWCASE_ID } from "./page-context";
 import type { AutomationRunView, AutomationView, AutomationsView } from "../contracts";
 
 const HOUR = 3_600_000;
@@ -26,6 +27,7 @@ export function demoAutomations(projectIds: readonly string[], nowMs: number): A
   const main = projectIds[0] ?? "tiny-cli";
   const second = projectIds[1] ?? main;
   const third = projectIds[2] ?? second;
+  const several = projectIds.find((id) => id === SHOWCASE_ID);
   const fixtures: Fixture[] = [
     {
       id: "weekday-start",
@@ -167,11 +169,19 @@ export function demoAutomations(projectIds: readonly string[], nowMs: number): A
       nextInHours: 85,
     },
     {
-      // Added and never run: no last run, and a schedule in another timezone.
+      // Added and never run: no last run, a schedule in another timezone, a repository of its project's, and the one prompt too long for a phone's six lines.
       id: "release-notes",
       name: "Draft the release notes",
-      project: second,
-      action: { kind: "prompt", prompt: "Draft release notes from the PRs merged since the last tag, grouped by area, in plain language.", runner: "claude", base: "release", keepWorkspace: true },
+      project: several ?? second,
+      action: {
+        kind: "prompt",
+        prompt:
+          "Draft release notes from the PRs merged since the last tag, grouped by area, in plain language.\n\nFor each area:\n- say what a user can do now that they could not before\n- name what changed under their hands, and what they have to do about it\n- leave out refactors, tests and tooling\n\nEnd with the known problems, each with the issue that tracks it. Write to RELEASE-NOTES.md and open no PR.",
+        runner: "claude",
+        base: "release",
+        keepWorkspace: true,
+        ...(several !== undefined && { repo: "web" }),
+      },
       schedule: "0 16 * * 4",
       timezone: "Europe/Madrid",
       graceMinutes: 60,

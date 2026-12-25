@@ -1113,7 +1113,9 @@ search, and a tap on one keeps just the rows it counts; failed and missed count
 active automations only. A row opens a sheet with all its table shows. An
 automation's sheet has Run now, Pause or Resume, and Edit in its foot, and
 Delete apart, which asks in the sheet's second view. The answer shows in the
-sheet, or over the list when the sheet is closed. The demo answers
+sheet, or in a toast when the sheet is closed; a deleted one is named over the
+list. On a phone the "Factory · applies to every project" chip of all four
+Factory sections is behind the header's help button. The demo answers
 the read with a fixed fortnight of automations, a run in every status among
 them, and refuses the writes.
 
@@ -4469,7 +4471,8 @@ the longest one), so moving a list into a box does not make a page shorter.
 Every page has a line (`"/backlog"`, `"factory:/factory"`), and so has every tab
 of Evals and Usage and every view of All projects (`"/evals tab Proposals"`,
 `"factory:/factory tab Agents"`); Usage's
-other spend scopes and the tabs of other pages are not measured. The simulated
+other spend scopes and the tabs of other pages are not measured here (the Runs
+tab of Automations is, in its own test). The simulated
 factory stands still meanwhile, so a slow host measures the same page. A sheet may have
 one, by its name in `SHEETS` (`"/ sheet verifier"`,
 `"/backlog?pull=7102 sheet pull request, Code"`), measured on its own scroll. A missing line fails the
