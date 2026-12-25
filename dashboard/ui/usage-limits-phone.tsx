@@ -137,7 +137,7 @@ export function PhoneLimits({
       <div data-page-bleed className="divide-y border-t">
         <LimitRecords rows={shown} sheet={sheet} />
         {rest.length > 0 && (
-          <Fold memory="usage-limits" title={foldTitle(rest.length)} summary={foldSummary(rest)} level={3} className={FOLD}>
+          <Fold memory="usage-limits" title={foldTitle(rest.length)} summary={foldSummary(rest)} summaryWraps level={3} className={FOLD}>
             <LimitRecords rows={rest} sheet={sheet} />
           </Fold>
         )}
