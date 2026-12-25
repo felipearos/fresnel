@@ -21,7 +21,7 @@ import { usePhone } from "@/hooks/use-mobile";
 import type { EvalSuggestionView } from "../contracts";
 import { AnswerLine } from "./command";
 import { missingLine, suggestionAddForm, suggestionLabel } from "./evals-model";
-import { evalsScreen } from "./evals-screen-model";
+import { evalsScreen, knownRows } from "./evals-screen-model";
 import { AddCaseCard } from "./evals-set";
 import { SuggestionsPhone } from "./evals-suggestions-phone";
 import { Quiet } from "./label";
@@ -111,7 +111,7 @@ export function EvalSuggestionsScreen() {
         <Quiet>No merged PR shows the loops struggling, or every one that does is already in the set.</Quiet>
       )}
       {/* Beside a problem too: the first failed refresh on the machine keeps its last good list. */}
-      <SuggestionsPhone phone={phone} rows={screen.show === "loading" ? undefined : (screen.view?.suggestions ?? [])} onChanged={refresh} />
+      <SuggestionsPhone phone={phone} rows={knownRows(screen, (view) => view.suggestions)} onChanged={refresh} />
       {!phone && screen.view?.suggestions.map((suggestion) => (
         <SuggestionRow key={`${suggestion.repo}#${suggestion.pr}`} suggestion={suggestion} onChanged={refresh} onAdded={setAdded} />
       ))}

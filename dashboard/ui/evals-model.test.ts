@@ -4,7 +4,7 @@ import type { EvalArmTotalView, EvalCaseArmView, EvalCaseView, EvalNoiseStatusVi
 import type { EvalProposalRowView, EvalsView } from "../contracts";
 import { armLine, armProblems, attentionCount, estimateChips, judgeFamilies, judgeProblems, judgingSummary, knownJudgeModels, knownOverlays, openablePrCount, pickAgainst, pickBetter, runAnswer, runDecision, runHeadline, runMark, runProgress, setupChecklist, slugArmName, type CalibrationForm } from "./evals-model";
 import { armContested, armFacts, caseArmFacts, caseFacts, caseOrder, contestedLine, guardrailConditions, modelLines, plotLine, progressLabel, repoSlug, sourceTitle, type QualityCostPoint } from "./evals-model";
-import { conditionsMet, inboxShortCost, proposalGroups, proposalMark, proposalNextTab, proposalTitle, settledSummary, signalsLine, signalWord, verdictConditions } from "./evals-model";
+import { conditionsMet, inboxShortCost, proposalGroups, proposalMark, proposalNextTab, proposalStanding, proposalTitle, settledSummary, signalsLine, signalWord, verdictConditions } from "./evals-model";
 import { proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, suggestionConfirm, suggestionLine, accuracyAxisLines, judgeAccuracyHeadline, accuracyLabel, contestedExcludedLabel, armGapLabel, calibrationBody, calibrationCaseId, calibrationCountLabel, calibrationDefaults, calibrationVerdictLabel, goalVerdictLabel, guardrailConditionLabel, defaultNoiseFloorArms, floorRunLabel, gapLabel, noiseFloorForm, noiseFloorPlan, noiseStatusLabel, missingLine, suggestionAddForm, suggestionLabel, SUGGESTION_REASON_MAX, armLabel, armResolutionFor, caseHasGrade, graderLabel, judgeScoreLabel, judgeTotalLabel, objectiveLabel, objectiveTotalLabel, runHasGrades, buildCaseAdd, buildCaseCheck, buildCaseEdit, buildPlan, caseEditForm, caseLabel, defaultCaseRepo, lastRunLabel, saturationNote, parseTags, setVersionLabel, contestedFor, defaultForm, estimate, inboxCost, restoreForm, selectSetCases, setTagsOffered, firstTrialLabel, parsePrs, spreadLabel, modelsLabel, patchOpens, qualityCostPlot, rankingLabel, runConfigLabel, runStatus, sourceLabel, type RunForm } from "./evals-model";
 
 const form = (over: Partial<RunForm> = {}): RunForm => ({ ...defaultForm(null), prs: "2731", ...over });
@@ -814,7 +814,7 @@ describe("a proposal's place on a phone (#1055)", () => {
   const STATUSES = ["proposed", "subset-run", "full-run", "passed", "failed", "suggested", "confirmed"] as const;
   const SET_KINDS: readonly string[] = ["case", "check", "retire-suggestion"];
   const PROMPT_KINDS: readonly string[] = ["judge-prompt", "analyst-prompt"];
-  const every = STATUSES.flatMap((status) => KINDS.map((kind) => ({ id: `${status}/${kind}`, status, kind })));
+  const every = STATUSES.flatMap((status) => KINDS.map((kind) => ({ id: `${status}/${kind}`, status, kind, reason: null, runs: { subset: "eval-1", full: "eval-2" } })));
 
   it("sends a proposed one to the Inbox and a suggested set change to the Test set, nothing else anywhere", () => {
     for (const row of every) {
@@ -851,9 +851,9 @@ describe("a proposal's place on a phone (#1055)", () => {
   });
 
   it("counts the settled ones by outcome, zeros left out", () => {
-    const rows = (["failed", "passed", "confirmed", "failed", "passed", "failed"] as const).map((status) => ({ status }));
+    const rows = (["failed", "passed", "confirmed", "failed", "passed", "failed"] as const).map((status) => ({ ...every[0]!, status }));
     expect(settledSummary(rows)).toBe("2 passed, 3 failed, 1 confirmed");
-    expect(settledSummary([{ status: "failed" }])).toBe("1 failed");
+    expect(settledSummary([{ ...every[0]!, status: "failed" }])).toBe("1 failed");
     expect(settledSummary([])).toBe("");
   });
 
@@ -870,6 +870,25 @@ describe("a proposal's place on a phone (#1055)", () => {
     for (const row of every) {
       const rejudge = row.status === "proposed" && PROMPT_KINDS.includes(row.kind);
       expect(proposalMark(row), row.id).toEqual(rejudge ? { label: "Re-judge", tone: "info" } : marks[row.status]);
+    }
+  });
+
+  it("tells a run that waits in the Inbox, and one dismissed from it, from one that goes", () => {
+    const lineup = { status: "full-run", kind: "lineup", reason: null, runs: { subset: "eval-1", full: null } } as const;
+    expect(proposalNextTab(lineup)).toBe("inbox");
+    expect(proposalMark(lineup).label).toBe("In Inbox");
+    expect(proposalStanding(lineup)).toBe("Full-set run waiting in the Inbox");
+    expect(proposalStanding({ ...lineup, runs: { subset: "eval-1", full: "eval-2" } })).toBe("Full-set run");
+    // As `evals/eval-proposals.ts` words them; its own tests pin the words.
+    for (const row of [
+      { ...lineup, reason: "its full-set run (inbox entry rec-full) was dismissed from the inbox" },
+      { ...lineup, status: "proposed", reason: "its subset run (inbox entry rec-subset) was dismissed from the inbox" },
+    ] as const) {
+      expect(proposalNextTab(row), row.status).toBeNull();
+      expect(proposalGroups([row]).settled, row.status).toEqual([row]);
+      expect(proposalMark(row), row.status).toEqual({ label: "Dismissed", tone: "quiet" });
+      expect(proposalStanding(row), row.status).toBe("Dismissed from the Inbox");
+      expect(settledSummary([row]), row.status).toBe("1 dismissed");
     }
   });
 

@@ -1653,7 +1653,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await lists.nth(1).getByRole("button", { name: "Show all 7", exact: true }).tap();
         await expect.poll(() => lists.nth(1).getByRole("listitem").count(), { timeout: RENDER_TIMEOUT_MS }).toBe(7);
         const folds = page.locator("[data-page-body] [data-slot=fold] h3 button");
-        expect((await folds.allInnerTexts()).map(said)).toEqual(["Being tested 6", "Settled 7 4 failed, 3 confirmed"]);
+        expect((await folds.allInnerTexts()).map(said)).toEqual(["Being tested 5", "Settled 8 4 failed, 3 confirmed, 1 dismissed"]);
         expect(await folds.evaluateAll((all) => all.map((fold) => fold.getAttribute("aria-expanded")))).toEqual(["false", "false"]);
       });
     });
@@ -1683,6 +1683,34 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await link.waitFor();
         expect(await link.getAttribute("href")).toBe("https://github.com/example-org/ralph/pull/77");
         expect(await sent(page)).toEqual([{ proposal }]);
+      });
+    });
+
+    it("say above the list what Open PR answered after its sheet was closed", async () => {
+      await onList(SCREENS[0], "proposals", async (page) => {
+        await answerWrite(page, "/evals/proposals/open-pr", { ok: false, why: "the proposal is failed" }, true);
+        await openRow(page, listed(page, "proposals").first());
+        await button(page, "Open PR").tap();
+        await button(page, "Opening…").waitFor();
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await closed(page);
+        await letAnswer(page);
+        await page.locator("[data-page-body]").getByText("the proposal is failed", { exact: true }).waitFor();
+      });
+    });
+
+    it("open on their own tab again after a reload, with the sheet, and lead on from there", async () => {
+      await onList(SCREENS[0], "proposals", async (page) => {
+        await openRow(page, listed(page, "proposals").first());
+        const title = await sheetOf(page).getByRole("heading").first().innerText();
+        await page.reload({ timeout: RENDER_TIMEOUT_MS });
+        await sheetOf(page).getByRole("region", { name: "Runs" }).waitFor();
+        await still(page);
+        expect(await chosen(page).textContent()).toMatch(TAB.proposals);
+        expect(await sheetOf(page).getByRole("heading").first().innerText()).toBe(title);
+        await sheetOf(page).getByRole("region", { name: "Runs" }).getByRole("button").first().tap();
+        await foldOf(page, "Run details").waitFor();
+        expect(await chosen(page).textContent()).toBe("Runs");
       });
     });
 

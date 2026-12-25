@@ -29,7 +29,7 @@ export function InboxPhone({ phone, rows, history, onChanged, onOpenRun }: {
   onOpenRun: (id: string) => void;
 }) {
   const tf = useTimeFormat();
-  const { sheet, onClosed, settled, refused, answer } = useListSheet("evals-inbox", onChanged);
+  const { sheet, onClosed, settled, stays, answer } = useListSheet("evals-inbox", onChanged);
   const starts = useRunSends<EvalInboxWriteResult>("/api/evals/inbox/start");
   const dismissals = useRunSends<EvalInboxWriteResult>("/api/evals/inbox/dismiss");
 
@@ -38,7 +38,7 @@ export function InboxPhone({ phone, rows, history, onChanged, onOpenRun }: {
     const result = await starts.send(id, { entry: id });
     if (result === null) return;
     const line = <AnswerLine>{startNotice(result)}</AnswerLine>;
-    if (!result.ok || result.value?.ok === false) return refused(id, line);
+    if (!result.ok || result.value?.ok === false) return stays(id, line);
     const run = result.value?.run;
     settled(id, line, run === undefined ? undefined : () => onOpenRun(run));
   };
@@ -47,7 +47,7 @@ export function InboxPhone({ phone, rows, history, onChanged, onOpenRun }: {
     const result = await dismissals.send(id, { entry: id });
     if (result === null) return;
     const line = <AnswerLine>{dismissNotice(result)}</AnswerLine>;
-    if (!result.ok || result.value?.ok === false) refused(id, line);
+    if (!result.ok || result.value?.ok === false) stays(id, line);
     else settled(id, line);
   };
 

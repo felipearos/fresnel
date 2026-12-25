@@ -1017,40 +1017,55 @@ export const proposalStatus = (status: EvalProposalStatus, kind?: EvalProposalKi
 export const proposalOpensPr = (row: Pick<EvalProposalRowView, "status" | "kind">): boolean =>
   row.status === "passed" && !isTestSetProposal(row.kind);
 
+/** What of a proposal says where it stands. */
+type ProposalStanding = Pick<EvalProposalRowView, "status" | "kind" | "reason" | "runs">;
+
+/**
+ * Whether the operator dismissed the proposal's run from the Inbox. Its status
+ * stays `proposed` or `full-run`, and only the reason `evals/eval-proposals.ts`
+ * words says it; reworded there, the proposal would read as waiting again.
+ */
+const wasDismissed = (row: ProposalStanding): boolean =>
+  (row.status === "proposed" || row.status === "full-run") && (row.reason ?? "").endsWith("was dismissed from the inbox");
+
+/** A run in the Inbox that nobody started: the subset run of a proposed one, or the full-set run a promising subset earned. */
+const waitsInInbox = (row: ProposalStanding): boolean =>
+  !wasDismissed(row) && ((row.status === "proposed" && !isPromptProposal(row.kind)) || (row.status === "full-run" && row.runs.full === null));
+
 /**
  * The screen where a proposal's next step waits on the operator, if one does: a
- * proposed one's subset run in the Inbox, a suggested set change on the Test
- * set. A fresh prompt has none: its re-judge is a command on the machine.
+ * run in the Inbox, a suggested set change on the Test set. A fresh prompt has
+ * none: its re-judge is a command on the machine.
  */
-export function proposalNextTab(row: Pick<EvalProposalRowView, "status" | "kind">): EvalsTab | null {
-  if (row.status === "proposed") return isPromptProposal(row.kind) ? null : "inbox";
+export function proposalNextTab(row: ProposalStanding): EvalsTab | null {
+  if (waitsInInbox(row)) return "inbox";
   return row.status === "suggested" && isTestSetProposal(row.kind) ? "set" : null;
 }
 
 export interface ProposalGroups<Row> { ready: Row[]; waiting: Row[]; testing: Row[]; settled: Row[] }
 
-const isSettled = (status: EvalProposalStatus): boolean => status === "passed" || status === "failed" || status === "confirmed";
+const isSettled = (row: ProposalStanding): boolean => row.status === "passed" || row.status === "failed" || row.status === "confirmed" || wasDismissed(row);
 
 /** The proposals by what they ask of the operator: open a PR, act on another screen, or nothing. Each row is in one group, in the read's order. */
-export function proposalGroups<Row extends Pick<EvalProposalRowView, "status" | "kind">>(rows: readonly Row[]): ProposalGroups<Row> {
+export function proposalGroups<Row extends ProposalStanding>(rows: readonly Row[]): ProposalGroups<Row> {
   const groups: ProposalGroups<Row> = { ready: [], waiting: [], testing: [], settled: [] };
   for (const row of rows) {
     // Ready is asked before settled: a passed proposal still owed its PR is not done.
-    const group = proposalOpensPr(row) ? "ready" : proposalNextTab(row) !== null ? "waiting" : isSettled(row.status) ? "settled" : "testing";
+    const group = proposalOpensPr(row) ? "ready" : proposalNextTab(row) !== null ? "waiting" : isSettled(row) ? "settled" : "testing";
     groups[group].push(row);
   }
   return groups;
 }
 
-/** The settled group's count by outcome: `2 passed, 3 failed, 1 confirmed`, zeros left out. */
-export const settledSummary = (rows: readonly Pick<EvalProposalRowView, "status">[]): string =>
-  (["passed", "failed", "confirmed"] as const)
-    .map((status) => ({ status, count: rows.filter((row) => row.status === status).length }))
+/** The settled group's count by outcome: `2 passed, 3 failed, 1 confirmed, 1 dismissed`, zeros left out. */
+export const settledSummary = (rows: readonly ProposalStanding[]): string =>
+  (["passed", "failed", "confirmed", "dismissed"] as const)
+    .map((status) => ({ status, count: rows.filter((row) => (status === "dismissed" ? wasDismissed(row) : row.status === status)).length }))
     .filter(({ count }) => count > 0)
     .map(({ status, count }) => `${count} ${status}`)
     .join(", ");
 
-export type ProposalMark = { label: string; tone: "info" | "good" | "bad" | "warn" | "done" };
+export type ProposalMark = { label: string; tone: "info" | "good" | "bad" | "warn" | "done" | "quiet" };
 
 const PROPOSAL_MARK: Record<EvalProposalStatus, ProposalMark> = {
   proposed: { label: "In Inbox", tone: "info" },
@@ -1063,8 +1078,18 @@ const PROPOSAL_MARK: Record<EvalProposalStatus, ProposalMark> = {
 };
 
 /** `proposalStatus` in one or two words, for a phone's row. */
-export const proposalMark = (row: Pick<EvalProposalRowView, "status" | "kind">): ProposalMark =>
-  row.status === "proposed" && isPromptProposal(row.kind) ? { label: "Re-judge", tone: "info" } : PROPOSAL_MARK[row.status];
+export function proposalMark(row: ProposalStanding): ProposalMark {
+  if (wasDismissed(row)) return { label: "Dismissed", tone: "quiet" };
+  if (waitsInInbox(row)) return PROPOSAL_MARK.proposed;
+  return row.status === "proposed" ? { label: "Re-judge", tone: "info" } : PROPOSAL_MARK[row.status];
+}
+
+/** The mark in full, for a phone's sheet: `proposalStatus`, told apart where one status covers a run that waits, one that goes and one that was dismissed. */
+export function proposalStanding(row: ProposalStanding): string {
+  if (wasDismissed(row)) return "Dismissed from the Inbox";
+  if (row.status === "full-run" && waitsInInbox(row)) return "Full-set run waiting in the Inbox";
+  return proposalStatus(row.status, row.kind).label;
+}
 
 const PROPOSAL_KIND_LABEL: Record<EvalProposalKind, string> = {
   "prompt-overlay": "Prompt overlay",

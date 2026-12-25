@@ -4521,7 +4521,9 @@ at 390 by 500 px, about what an open keyboard leaves, every field and the save
 button can be scrolled clear of whatever covers them. The New run sheet of Evals
 is held to them too (#1052), and so are a run that is going, one asked to stop, and two that ended, one with
 every fold open (#1053), and a case of a run: a contested one, one with the `I disagree` form open, and one
-with the form that adds it to the test set (#1054). A new sheet gets a row in
+with the form that adds it to the test set (#1054). The Evals lists add a waiting run, one asked to dismiss,
+a proposal ready for its PR and one that waits in the Inbox, and a suggested pull request with and without its
+add form (#1055). A new sheet gets a row in
 `SHEETS`. The remove button of
 a chip must work over a full 32 px square of its own.
 
@@ -4811,9 +4813,11 @@ what they need (`proposalGroups`, `ui/evals-model.ts`): Ready for a PR and Waiti
 tested and Settled, closed. The one action is in the foot: `Start` under the expected usage with `Dismiss` apart
 from it, `Open PR` or the way to the tab where the next step waits, and `Add to test set`, which opens the form as
 the sheet's second view. `useListSheet` (`ui/evals-list-parts.tsx`) is what they share: an action that takes its
-record off the list closes the sheet and its answer shows above the list, and a run link closes the sheet before
+record off the list closes the sheet and its answer shows above the list, as does any answer that comes after the
+sheet was closed, and a run link closes the sheet before
 the run's own opens, since a sheet never opens on a sheet. A fresh judge or analyst prompt is under Being tested:
-its re-judge is a command on the machine, so nothing waits in the Inbox.
+its re-judge is a command on the machine, so nothing waits in the Inbox. A proposal whose run was dismissed from
+the Inbox is under Settled; only the reason the CLI words says so (`wasDismissed`).
 
 Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): a
 headline that says how many labels are missing and how many loops that stops,
