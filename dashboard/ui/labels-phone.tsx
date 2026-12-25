@@ -3,15 +3,14 @@
  * stops a loop, the rest behind folds, and the sheet a row opens with all there
  * is to know of a label. What the words say is decided in `labels-model.ts`.
  */
-import { useEffect, useState, type ReactNode } from "react";
-import { Check, CircleAlert, CircleCheck, CircleHelp, RotateCw } from "lucide-react";
+import { useEffect, type ReactNode } from "react";
+import { CircleAlert, CircleCheck, CircleHelp, RotateCw } from "lucide-react";
 
 import type { LabelsView, ProjectLabelView } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cn } from "@/lib/utils";
-import { copyText } from "./copy-text";
+import { CopyFoot } from "./copy-foot";
 import { DetailFields, DetailSheet } from "./detail-sheet";
 import { Fold } from "./fold";
 import { Quiet } from "./label";
@@ -253,7 +252,7 @@ const FOOT_BUTTON = "min-h-11 w-full";
 
 /** A function and not a component: the sheet leaves out its foot only when it is given none. */
 function labelFoot(label: ProjectLabelView, repo: string | null): ReactNode {
-  if (label.onRepo === false) return <CopyCommand command={createCommand(repo, label.name)} />;
+  if (label.onRepo === false) return <CopyFoot text={createCommand(repo, label.name)} label="Copy command" />;
   const href = labelHref(repo, label.name);
   if (href === null) return null;
   return (
@@ -262,42 +261,5 @@ function labelFoot(label: ProjectLabelView, repo: string | null): ReactNode {
         Open on GitHub
       </a>
     </Button>
-  );
-}
-
-const COPIED_MS = 2000;
-
-function CopyCommand({ command }: { command: string }) {
-  const [tries, setTries] = useState(0);
-  const [copied, setCopied] = useState<boolean | null>(null);
-  // Only the good news goes by itself: a refusal asks for something, so it stays to be read.
-  useEffect(() => {
-    if (copied !== true) return;
-    const timer = setTimeout(() => setCopied(null), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [copied, tries]);
-
-  const copy = () => {
-    setCopied(null);
-    setTries((count) => count + 1);
-    void copyText(command).then(setCopied);
-  };
-
-  return (
-    <div className="w-full min-w-0">
-      {/* Always there, so what comes into it is announced. */}
-      <div role="status" className={cn("text-xs", copied !== null && "mb-2", copied === true ? "text-status-good" : "text-status-bad")}>
-        {copied !== null && (
-          // A new element for each try: the same words in the old one would not be spoken again.
-          <p key={tries}>
-            {copied && <Check aria-hidden className="mr-1 inline size-3.5 align-text-bottom" />}
-            {copied ? "Copied" : "Copy failed. Select the text instead."}
-          </p>
-        )}
-      </div>
-      <Button type="button" className={FOOT_BUTTON} onClick={copy}>
-        Copy command
-      </Button>
-    </div>
   );
 }
