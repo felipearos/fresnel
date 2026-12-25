@@ -7271,6 +7271,322 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       }
     });
 
+    describe("agents being set up, and older models (#999)", () => {
+      const AGENTS = ofProject("/");
+      const LONG = "the correctness reviewer needs a token that this host does not have yet";
+      const pr = (number: number, more: object) => ({ url: `https://github.com/acme/kitchen-sink/pull/${number}`, branch: "ralph-roster/add", state: "open", checks: "passing", mergeable: true, ...more });
+      const labels = { key: "labels", label: "claim labels exist", state: "fail", effect: "blocks", reason: LONG };
+      /** One for each next step a new agent can have. */
+      const PENDING = [
+        { name: "kip", role: "coder", status: "pending-merge", pr: pr(31, {}), readiness: [labels] },
+        { name: "nova", role: "ci-doctor", status: "pending-merge", pr: pr(32, { checks: "failing", mergeable: false }), readiness: [] },
+        { name: "juno", role: null, status: "pending-merge", pr: null, readiness: [] },
+        { name: "pax", role: "reviewer", status: "pending-merge", pr: pr(33, { state: "merged" }), readiness: [] },
+        { name: "vela", role: "pr-medic", status: "ready", pr: pr(34, { state: "merged" }), readiness: [{ ...labels, state: "pass" }] },
+      ].map((agent) => ({ worktree: `/work/${agent.name}`, ...agent }));
+      const outdated = (block: string, more: object = {}) => ({
+        project: SHOWCASE_ID,
+        block,
+        policy: "ask",
+        skip: [],
+        snoozedUntil: null,
+        malformed: false,
+        outdated: [{ stage: "orchestrator", model: "claude-opus-5-1", latest: "claude-opus-5-6" }, { stage: "implement", model: "claude-opus-5-1", latest: "claude-opus-5-6" }],
+        ask: true,
+        ...more,
+      });
+      const OLDER = [outdated("ada"), outdated("bo"), outdated("cleo", { policy: "pinned", ask: false })];
+
+      interface Setup {
+        pending?: readonly object[];
+        older?: readonly object[];
+      }
+      type Asked = Window & { __asked: { path: string; body: unknown }[] };
+
+      /** The two reads answered here, since the demo has neither state, and the writes about them noted and answered. */
+      async function withSetup({ pending = PENDING, older = OLDER }: Setup, use: (page: Page) => Promise<void>, context?: BrowserContext): Promise<void> {
+        const own = context ?? (await phone());
+        try {
+          await own.addInitScript(
+            ({ pending, older }) => {
+              const asked: Asked["__asked"] = [];
+              (window as unknown as Asked).__asked = asked;
+              let listed = pending as { name: string }[];
+              let behind = older as { block: string }[];
+              let inner = window.fetch;
+              const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+                const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
+                if (init?.method === "POST" && /\/(agents\/(merge|start|setup|roster-pr|delete|labels)|lineup\/updates\/answer)$/.test(pathname)) {
+                  const body = JSON.parse(String(init.body)) as { name: string; block: string; answer: string };
+                  asked.push({ path: pathname.replace(/^.*?\/(agents|lineup)\//, "$1/"), body });
+                  const { name } = body;
+                  if (pathname.endsWith("/merge")) return Response.json({ name, outcome: "refused", pr: null, why: "a check went red" });
+                  if (pathname.endsWith("/start")) return Response.json({ loop: name, outcome: "started", why: "", detail: "" });
+                  if (pathname.endsWith("/setup")) {
+                    const step = { name: "install", command: "bun install", state: "failed", durationMs: 1200, exitCode: 1, output: "no space left on device", truncated: false, limitMs: 60000, error: null };
+                    return Response.json({ name, worktree: `/work/${name}`, outcome: "failed", why: "install failed", setup: { ranAt: new Date().toISOString(), steps: [step] } });
+                  }
+                  if (pathname.endsWith("/delete")) {
+                    listed = listed.filter((agent) => agent.name !== name);
+                    return Response.json({ name, worktree: null, outcome: "deleted", pr: null, closedPr: "closed", branchLeft: false, why: "The worktree is gone." });
+                  }
+                  if (pathname.endsWith("/answer")) {
+                    behind = behind.filter((agent) => agent.block !== body.block);
+                    const change = { project: null, block: body.block, stage: "orchestrator", from: "claude-opus-5-1", to: "claude-opus-5-6" };
+                    return Response.json({ root: "/", project: "kitchen-sink", block: body.block, answer: body.answer, changes: [change], agent: null });
+                  }
+                }
+                const answered = await inner(input, init);
+                if (init?.method !== undefined && init.method !== "GET") return answered;
+                if (/\/api\/p\/[^/]+\/agents$/.test(pathname)) return Response.json({ ...((await answered.json()) as object), pending: listed });
+                if (pathname.endsWith("/lineup/updates")) return Response.json({ ...((await answered.json()) as object), agents: behind });
+                return answered;
+              };
+              Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
+            },
+            { pending, older },
+          );
+          const page = await own.newPage();
+          await openPage(page);
+          await use(page);
+        } finally {
+          await own.close();
+        }
+      }
+
+      async function openPage(page: Page): Promise<void> {
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${AGENTS}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+      }
+
+      const asked = (page: Page) => page.evaluate(() => (window as unknown as Asked).__asked);
+      const setting = (page: Page): Locator => page.getByRole("region", { name: /^Setting up/ });
+      const sheet = (page: Page): Locator => page.locator("[data-detail-sheet]");
+      const dialog = (page: Page): Locator => page.locator('[data-slot="dialog-content"]');
+      const button = (scope: Locator, name: string | RegExp): Locator => scope.getByRole("button", { name, exact: true });
+      const openRow = async (page: Page, name: string): Promise<void> => {
+        await page.locator(`[data-record="setting-up:${name}"]`).evaluate((row) => row.scrollIntoView({ block: "center", behavior: "instant" }));
+        await page.locator(`[data-record="setting-up:${name}"]`).tap();
+        await sheet(page).getByRole("heading", { name, exact: true }).waitFor();
+        await still(page);
+      };
+      const more = async (page: Page, item: string): Promise<void> => {
+        await button(sheet(page), "More").tap();
+        await page.getByRole("menuitem", { name: item, exact: true }).tap();
+      };
+      /** What the audit finds on both screens, and what a keyboard would leave out of reach. */
+      async function faults(page: Page, what: string, save: string | null): Promise<string[]> {
+        const found: string[] = [];
+        for (const screen of SCREENS) {
+          await page.setViewportSize(screen);
+          await settled(page, screen.width);
+          for (const { rule, element, detail } of await page.evaluate(auditPage)) found.push(`${what} at ${screen.width}px: ${rule}: ${element} (${detail})`);
+        }
+        if (save !== null) {
+          await page.setViewportSize({ width: 390, height: 500 });
+          await settled(page, 390);
+          await still(page);
+          found.push(...(await page.evaluate(outOfReach, save)).problems.map((problem) => `${what} at 390 by 500px: ${problem}`));
+        }
+        await page.setViewportSize(SCREENS[0]);
+        await settled(page, SCREENS[0].width);
+        return found;
+      }
+
+      it("lists each agent with its next step after Needs you, and its sheet has that step in the foot", async () => {
+        await withSetup({}, async (page) => {
+          const rows = await setting(page).locator("[data-record]").allInnerTexts();
+          expect(rows.map((text) => text.replace(/\s+/g, " ").trim())).toEqual([
+            "kip coder Merge PR #31, checks passed",
+            "nova ci-doctor Open PR #32, checks failing, has conflicts",
+            "juno role unknown Choose its role, then open the roster PR again",
+            "pax reviewer PR #33 merged, waiting for the base branch",
+            "vela pr-medic Start it",
+          ]);
+          const top = async (name: RegExp): Promise<number> => (await boxOf(page.getByRole("region", { name }))).y;
+          expect(await top(/^Needs you/)).toBeLessThan(await top(/^Setting up/));
+          expect(await top(/^Setting up/)).toBeLessThan(await top(/^Running/));
+
+          const problems = await faults(page, "the page", null);
+          for (const [name, step] of [["kip", "Merge PR #31…"], ["nova", "Open PR #32"], ["juno", "Open roster PR again"], ["pax", "Refresh"], ["vela", "Start vela"]] as const) {
+            await openRow(page, name);
+            const main = sheet(page).locator("[data-sheet-foot]").locator("button, a").filter({ hasText: step });
+            expect((await boxOf(main)).height, name).toBeGreaterThanOrEqual(44);
+            problems.push(...(await faults(page, name, null)));
+            await page.goBack();
+            await sheet(page).waitFor({ state: "detached" });
+          }
+          expect(problems, problems.join("\n")).toEqual([]);
+        });
+      });
+
+      it("asks before it merges, says why a merge was refused, and shows what a setup run printed", async () => {
+        await withSetup({}, async (page) => {
+          await openRow(page, "kip");
+          expect(await sheet(page).getByRole("link", { name: /^PR #31/ }).getAttribute("href")).toBe("https://github.com/acme/kitchen-sink/pull/31");
+          await button(sheet(page), "Merge PR #31…").tap();
+          await sheet(page).getByRole("heading", { name: "Merge PR #31?" }).waitFor();
+          expect(await faults(page, "the merge question", "^Merge into the base branch$")).toEqual([]);
+          // Back takes the question away, and nothing was sent.
+          await page.goBack();
+          await sheet(page).getByRole("heading", { name: "kip", exact: true }).waitFor();
+          expect(await asked(page)).toEqual([]);
+          await button(sheet(page), "Merge PR #31…").tap();
+          await button(sheet(page), "Merge into the base branch").tap();
+          await sheet(page).getByText("a check went red").waitFor();
+          expect(await asked(page)).toEqual([{ path: "agents/merge", body: { name: "kip", confirm: true } }]);
+
+          await more(page, "Rerun setup");
+          await sheet(page).getByRole("list", { name: "Setup steps" }).getByText("install", { exact: true }).waitFor();
+          await sheet(page).getByText("Output", { exact: true }).tap();
+          await sheet(page).getByText("no space left on device").waitFor();
+          expect(await faults(page, "a failed setup", null)).toEqual([]);
+          await button(sheet(page), "More").tap();
+          await page.getByRole("menuitem", { name: "Retry labels" }).waitFor();
+        });
+      });
+
+      it("says what Cancel removes, and keeps its answer in the sheet once the agent is gone", async () => {
+        await withSetup({}, async (page) => {
+          await openRow(page, "vela");
+          await more(page, "Retire vela…");
+          await sheet(page).getByText("open a PR taking it off the roster").waitFor();
+          expect(await sheet(page).getByRole("checkbox").count()).toBe(0);
+          await button(sheet(page), "Keep").tap();
+          await sheet(page).getByRole("heading", { name: "vela", exact: true }).waitFor();
+          await button(sheet(page), "Close").tap();
+          await sheet(page).waitFor({ state: "detached" });
+
+          await openRow(page, "kip");
+          await more(page, "Cancel kip…");
+          for (const line of ["remove its worktree", "close PR #31 and delete its branch"]) await sheet(page).getByText(line, { exact: true }).waitFor();
+          await sheet(page).getByRole("checkbox").tap();
+          expect(await faults(page, "the cancel question", "^Cancel kip$")).toEqual([]);
+          await button(sheet(page), "Cancel kip").tap();
+          await sheet(page).getByText("Cancelled kip", { exact: true }).waitFor();
+          await sheet(page).getByText("This is no longer in the list.", { exact: false }).waitFor();
+          expect(await asked(page)).toEqual([{ path: "agents/delete", body: { name: "kip", confirm: true, deleteLabels: true } }]);
+          await button(sheet(page), "Close").tap();
+          await sheet(page).waitFor({ state: "detached" });
+          expect(await setting(page).locator("[data-record]").count()).toBe(4);
+        });
+      });
+
+      it("starts an agent from its sheet, which closes, and opens the setup dialog over it", async () => {
+        await withSetup({}, async (page) => {
+          await openRow(page, "vela");
+          await button(sheet(page), "Open setup").tap();
+          await dialog(page).getByRole("heading", { name: "Setting up vela" }).waitFor();
+          await still(page);
+          expect(await faults(page, "the setup dialog", "^Start vela$")).toEqual([]);
+          await button(dialog(page), "Close").tap();
+          await dialog(page).waitFor({ state: "detached" });
+          await button(sheet(page), "Start vela").tap();
+          await sheet(page).waitFor({ state: "detached" });
+          await page.getByText("Started vela", { exact: true }).waitFor();
+        });
+      });
+
+      it("fits Add agent on one screen, with no keyboard until a field is tapped", async () => {
+        await withSetup({}, async (page) => {
+          await page.getByRole("button", { name: "Add agent" }).tap();
+          await dialog(page).waitFor();
+          await still(page);
+          expect(await page.evaluate(() => document.activeElement?.getAttribute("data-slot"))).toBe("dialog-content");
+          const roles = dialog(page).getByRole("group", { name: "New agent role" }).getByRole("button");
+          expect(await roles.count()).toBe(8);
+          const create = button(dialog(page), "Create agent");
+          const scroller = await boxOf(dialog(page).locator("form").locator(".."));
+          for (const part of [page.locator("#new-agent-name"), ...(await roles.all())]) {
+            const { y, height } = await boxOf(part);
+            expect(y).toBeGreaterThanOrEqual(scroller.y);
+            expect(y + height).toBeLessThanOrEqual(scroller.y + scroller.height);
+          }
+          const foot = await boxOf(create);
+          expect(foot.y).toBeGreaterThanOrEqual(scroller.y + scroller.height);
+          expect(foot.y + foot.height).toBeLessThanOrEqual(SCREENS[0].height);
+
+          // A role is one line until it is picked.
+          const reviewer = roles.filter({ hasText: "reviewer" });
+          const { height: line } = await boxOf(reviewer);
+          expect(line).toBeLessThanOrEqual(46);
+          await reviewer.tap();
+          expect((await boxOf(reviewer)).height).toBeGreaterThan(line);
+          await reviewer.getByText(/advisory summary comment/).waitFor();
+
+          expect(await dialog(page).getByText(/Taken:/).count()).toBe(0);
+          await page.locator("#new-agent-name").fill("ada");
+          await dialog(page).getByText(/^ada is taken\. Taken: ada, /).waitFor();
+          expect(await create.isDisabled()).toBe(true);
+          await page.locator("#new-agent-name").fill("zed");
+          expect(await dialog(page).getByText(/Taken:/).count()).toBe(0);
+
+          const makes = dialog(page).getByRole("button", { name: /^Create agent will make/ });
+          expect(await makes.getAttribute("aria-expanded")).toBe("false");
+          await makes.tap();
+          await dialog(page).getByText("zed-wip, zed-blocked, zed-done").waitFor();
+          expect(await faults(page, "add agent, all of it open", "^Create agent$")).toEqual([]);
+        });
+      });
+
+      it("counts the agents on an older model on a closed fold, and answers from it", async () => {
+        await withSetup({ pending: [] }, async (page) => {
+          expect(await setting(page).count()).toBe(0);
+          const fold = page.getByRole("button", { name: /^Model updates/ });
+          await fold.waitFor();
+          expect(await fold.getAttribute("aria-expanded")).toBe("false");
+          expect(await fold.innerText()).toMatch(/3 agents run an older model, 1 not asking$/);
+          expect((await boxOf(fold)).y).toBeGreaterThan((await boxOf(page.getByRole("button", { name: "Add agent" }))).y);
+          expect((await boxOf(fold)).y).toBeLessThan((await boxOf(page.getByText("Triage", { exact: true }).last())).y);
+          await fold.tap();
+          const list = page.getByRole("list", { name: "Agents on an older model" });
+          await list.waitFor();
+          expect(await faults(page, "the fold", null)).toEqual([]);
+          await list.getByRole("button", { name: "Update", exact: true }).first().tap();
+          await page.getByRole("list", { name: "Waiting for the next start" }).getByText(/^ada: moved 1 stage/).waitFor();
+          await page.getByRole("button", { name: "Update", exact: true }).first().tap();
+          // Everybody moved or stays by choice: the count is down to the pinned one.
+          await expect.poll(() => fold.innerText(), { timeout: RENDER_TIMEOUT_MS }).toMatch(/1 agent runs an older model, not asking$/);
+          expect((await asked(page)).map(({ body }) => body)).toEqual([{ block: "ada", answer: "update" }, { block: "bo", answer: "update" }]);
+        });
+      });
+
+      it("has no fold and no group when there is nothing to say", async () => {
+        await withSetup({ pending: [], older: [] }, async (page) => {
+          await page.getByRole("region", { name: /^Needs you/ }).waitFor();
+          expect(await setting(page).count()).toBe(0);
+          expect(await page.getByText("Model updates", { exact: true }).count()).toBe(0);
+        });
+      });
+
+      it("keeps the cards, the panel and the dialog on a wide screen, and the dialog when the screen turns", async () => {
+        const wide = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+        await withSetup(
+          {},
+          async (page) => {
+            const cards = page.locator('[aria-label="Agents being set up"]');
+            await cards.waitFor();
+            expect(await setting(page).count()).toBe(0);
+            for (const name of ["Merge PR #31…", "Start vela", "Refresh"]) await button(cards, name).waitFor();
+            expect(await page.locator('[data-slot="card-title"]').getByText("Model updates", { exact: true }).count()).toBe(1);
+            await page.getByRole("button", { name: "Add agent" }).click();
+            await dialog(page).getByText(/Taken: /).waitFor();
+            expect(await page.evaluate(() => document.activeElement?.id)).toBe("new-agent-name");
+            await dialog(page).getByText("Create agent will make", { exact: true }).waitFor();
+            await dialog(page).getByText(/^reviews open pull requests/).waitFor();
+            await page.locator("#new-agent-name").fill("zed");
+            await page.setViewportSize(SCREENS[0]);
+            // By its id: what is behind an open dialog has no role.
+            await page.locator("#agents-setting-up").waitFor({ state: "attached" });
+            expect(await page.locator("#new-agent-name").inputValue()).toBe("zed");
+          },
+          wide,
+        );
+      });
+    });
+
     it("the help of a dialog opened from the sidebar shows on a tap", async () => {
       const context = await phone();
       try {

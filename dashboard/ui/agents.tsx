@@ -52,6 +52,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { ADD_STEPS, LOOP_ROLES, ROLE_SUMMARIES, type LoopRole } from "../contracts";
 import { reposFor } from "../crew-view";
@@ -82,6 +83,7 @@ import { anyLive, downBeside, missingCheckouts, namesOf, supervisorLines } from 
 import { decodeAnswer, noticeText, type CommandError, type Result } from "./command-model";
 import { requestFor } from "./control-model";
 import { readAnswer, settleCommand, settleResult, settleWrite, type Settled } from "./form-draft-session";
+import { Fold } from "./fold";
 import { InAppLink } from "./in-app-link";
 import { pagePath } from "./project-model";
 import { RELAY_QUEUED } from "./remote-model";
@@ -126,9 +128,9 @@ import { useAgents } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
 
 /** Why a card whose role could not be read opens its setup instead of the roster PR. */
-const ROLELESS = "Its role could not be read: choose one in its setup";
+export const ROLELESS = "Its role could not be read: choose one in its setup";
 
-const TONE_TEXT: Record<Tone, string> = {
+export const TONE_TEXT: Record<Tone, string> = {
   good: "text-status-good",
   warn: "text-status-warn",
   bad: "text-status-bad",
@@ -318,7 +320,7 @@ function GroupedReadiness({ lines, action }: { lines: ReadinessLine[]; action?: 
  * A setup run's steps, each with how it ended and, behind a toggle, the tail
  * of what it printed — the part that says why a step stopped.
  */
-function SetupSteps({ record }: { record: WorktreeSetupRecord | null }) {
+export function SetupSteps({ record }: { record: WorktreeSetupRecord | null }) {
   const lines = setupLines(record);
   if (lines.length === 0) return null;
   return (
@@ -334,7 +336,7 @@ function SetupSteps({ record }: { record: WorktreeSetupRecord | null }) {
           </div>
           {line.output !== "" && (
             <details>
-              <summary className="cursor-pointer text-muted-foreground">Output</summary>
+              <summary className="cursor-pointer text-muted-foreground max-md:py-2">Output</summary>
               <pre className="mt-1 max-h-64 overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-[11px] break-words whitespace-pre-wrap text-muted-foreground">
                 {line.output}
               </pre>
@@ -422,12 +424,15 @@ function RolePicker({
   role,
   counts,
   reading = false,
+  brief = false,
   onPick,
 }: {
   role: LoopRole;
   counts: Partial<Record<LoopRole, number>>;
   /** The roster's first read is out: each count is a placeholder, not a green "none yet". */
   reading?: boolean;
+  /** On a phone: one line for each role, and the whole summary of the picked one. */
+  brief?: boolean;
   onPick: (role: LoopRole) => void;
 }) {
   return (
@@ -444,7 +449,8 @@ function RolePicker({
             title={ROLE_SUMMARIES[option]}
             onClick={() => onPick(option)}
             className={cn(
-              "-mr-px -mb-px border-r border-b px-3 py-2.5 text-left transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/40",
+              brief ? "min-h-11 py-1.5" : "py-2.5",
+              "-mr-px -mb-px border-r border-b px-3 text-left transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/40",
               picked && "bg-foreground/[0.07] shadow-[inset_2px_0_0_var(--foreground)] hover:bg-foreground/[0.07]",
             )}
           >
@@ -460,7 +466,9 @@ function RolePicker({
               )}
               {picked && <Check aria-hidden className="size-4 shrink-0" />}
             </span>
-            <span className="mt-1 line-clamp-2 block pl-6 text-xs text-muted-foreground">{ROLE_SUMMARIES[option]}</span>
+            {(!brief || picked) && (
+              <span className={cn("mt-1 pl-6 text-xs text-muted-foreground", brief ? "block" : "line-clamp-2 block")}>{ROLE_SUMMARIES[option]}</span>
+            )}
           </button>
         );
       })}
@@ -539,7 +547,7 @@ function RosterPrCard({
 }
 
 /** The flow's steps as a bar; `done` marks the ones behind `step` with a check. */
-function FlowSteps({ step, compact = false, steps = FLOW_STEPS }: { step: FlowStep; compact?: boolean; steps?: readonly FlowStep[] }) {
+export function FlowSteps({ step, compact = false, steps = FLOW_STEPS }: { step: FlowStep; compact?: boolean; steps?: readonly FlowStep[] }) {
   const at = steps.indexOf(step);
   return (
     <ol className="flex gap-1" aria-label="Steps">
@@ -622,7 +630,7 @@ function CreateChecklist({
 type FlowTarget = { kind: "new" } | { kind: "resume"; name: string };
 
 /** The roster PR as a button names it: `PR #12`, or `the PR`. */
-const prName = (card: PendingCard | null): string => card?.pr?.title ?? "the PR";
+export const prName = (card: PendingCard | null): string => card?.pr?.title ?? "the PR";
 
 /**
  * Add agent, as one dialog: Create (name, role, and what Create makes, on one
@@ -671,6 +679,7 @@ function AddAgentFlow({
   const [setup, setSetup] = useState<WorktreeSetupRecord | null>(null);
   const [progress, setProgress] = useState<AddStepView[] | null>(null);
   const [guide, setGuide] = useState(false);
+  const phone = usePhone();
   const adding = useCommand("/api/agents");
   // The repositories of a project whose roster is its own: no PR stands between Create and Start (#927).
   const crew = view?.repos ?? null;
@@ -884,11 +893,57 @@ function AddAgentFlow({
       : null);
   const startLines = card === null ? [] : [...card.readiness, ...(preflightRow === null ? [] : [preflightRow])];
   const creating = step === "create" && progress !== null;
+  const makes = (
+    <ul className="space-y-1 text-muted-foreground">
+      <li className="flex gap-2">
+        <FolderPlus aria-hidden className="mt-px size-3.5 shrink-0" />
+        <span>
+          a worktree <span className="font-mono text-foreground">{name || "<name>"}</span>{" "}
+          {crew === null ? (
+            <>
+              at <span className="font-mono text-foreground">{base}</span>, and runs the project's setup steps in it
+            </>
+          ) : (
+            <>
+              in <span className="font-mono text-foreground">{namesOf(reposFor(crew, role).map((repo) => repo.key))}</span>, at the repository's base branch
+              and with its setup steps
+            </>
+          )}
+        </span>
+      </li>
+      <li className="flex gap-2">
+        <GitPullRequest aria-hidden className="mt-px size-3.5 shrink-0" />
+        <span>
+          {crew === null ? "a PR adding" : "no PR: it puts"} <span className="font-mono text-foreground">{name || "<name>"}</span> as a{" "}
+          <span className="font-mono text-foreground">{role}</span> {crew === null ? "to the roster" : "on the project's roster"}
+        </span>
+      </li>
+      <li className="flex gap-2">
+        <Tag aria-hidden className="mt-px size-3.5 shrink-0" />
+        <span>
+          labels <span className="font-mono text-foreground">{ownLabels(name || "<name>").join(", ")}</span>, plus any its
+          role needs
+        </span>
+      </li>
+    </ul>
+  );
 
   return (
     <>
       <Dialog open onOpenChange={(open) => !open && onClose()}>
-        <DialogContent className="gap-4 sm:max-w-xl">
+        <DialogContent
+          // On a phone the middle scrolls, and the main button stays at the foot.
+          className={phone ? "flex flex-col gap-3 overflow-hidden p-4" : "gap-4 sm:max-w-xl"}
+          // The name field is the first, and its keyboard would cover the roles.
+          onOpenAutoFocus={
+            phone
+              ? (event) => {
+                  event.preventDefault();
+                  if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus();
+                }
+              : undefined
+          }
+        >
           {/* Clear of the dialog's close button, which sits over the top-right corner. */}
           <DialogHeader className="pr-10">
             <DialogTitle>{step === "create" && !creating ? `Add an agent to ${view?.project ?? "this project"}` : `Setting up ${name}`}</DialogTitle>
@@ -896,7 +951,8 @@ function AddAgentFlow({
             <FlowSteps step={step} steps={crew === null ? FLOW_STEPS : CREW_FLOW_STEPS} />
           </DialogHeader>
 
-          <div className="min-h-56 space-y-3">
+          {/* Out to the dialog's edges, so a field's focus ring is not cut. */}
+          <div className={phone ? "-mx-4 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-1" : "min-h-56 space-y-3"}>
             {step === "create" && !creating && (
               <form
                 id="add-agent-create"
@@ -911,7 +967,7 @@ function AddAgentFlow({
                   <span className="flex gap-1.5">
                     <Input
                       id="new-agent-name"
-                      autoFocus
+                      autoFocus={!phone}
                       placeholder="one lowercase word"
                       className="font-mono"
                       value={name}
@@ -939,11 +995,14 @@ function AddAgentFlow({
                     </Tip>
                   </span>
                   {name !== "" && problem !== null ? (
-                    <p id="new-agent-name-hint" className="text-xs text-status-bad">{problem}</p>
+                    <p id="new-agent-name-hint" className="text-xs text-status-bad">
+                      {problem}
+                      {phone && taken.has(name) && <> Taken: {[...taken].sort().join(", ")}.</>}
+                    </p>
                   ) : (
                     <p id="new-agent-name-hint" className="text-xs text-muted-foreground">
                       One lowercase word: the agent, its worktree and its claim labels.
-                      {taken.size > 0 && <> Taken: {[...taken].sort().join(", ")}.</>}
+                      {!phone && taken.size > 0 && <> Taken: {[...taken].sort().join(", ")}.</>}
                     </p>
                   )}
                 </div>
@@ -952,43 +1011,24 @@ function AddAgentFlow({
                   <p className="text-xs text-muted-foreground">
                     {crew === null ? "Hard to undo once the roster PR merges, so each role says what it does." : "An agent keeps its role, so each one says what it does."}
                   </p>
-                  <RolePicker role={role} counts={counts} reading={reading} onPick={setRole} />
+                  <RolePicker role={role} counts={counts} reading={reading} brief={phone} onPick={setRole} />
                 </div>
-                <div className="border px-3 py-2.5 text-xs">
-                  <p className="mb-1.5 text-xs font-semibold text-muted-foreground">Create agent will make</p>
-                  <ul className="space-y-1 text-muted-foreground">
-                    <li className="flex gap-2">
-                      <FolderPlus aria-hidden className="mt-px size-3.5 shrink-0" />
-                      <span>
-                        a worktree <span className="font-mono text-foreground">{name || "<name>"}</span>{" "}
-                        {crew === null ? (
-                          <>
-                            at <span className="font-mono text-foreground">{base}</span>, and runs the project's setup steps in it
-                          </>
-                        ) : (
-                          <>
-                            in <span className="font-mono text-foreground">{namesOf(reposFor(crew, role).map((repo) => repo.key))}</span>, at the repository's base branch
-                            and with its setup steps
-                          </>
-                        )}
-                      </span>
-                    </li>
-                    <li className="flex gap-2">
-                      <GitPullRequest aria-hidden className="mt-px size-3.5 shrink-0" />
-                      <span>
-                        {crew === null ? "a PR adding" : "no PR: it puts"} <span className="font-mono text-foreground">{name || "<name>"}</span> as a{" "}
-                        <span className="font-mono text-foreground">{role}</span> {crew === null ? "to the roster" : "on the project's roster"}
-                      </span>
-                    </li>
-                    <li className="flex gap-2">
-                      <Tag aria-hidden className="mt-px size-3.5 shrink-0" />
-                      <span>
-                        labels <span className="font-mono text-foreground">{ownLabels(name || "<name>").join(", ")}</span>, plus any its
-                        role needs
-                      </span>
-                    </li>
-                  </ul>
-                </div>
+                {phone ? (
+                  <Fold
+                    memory={null}
+                    level={3}
+                    title="Create agent will make"
+                    summary={crew === null ? "a worktree, a roster PR and its labels" : "worktrees, its place on the roster and its labels"}
+                    className="border"
+                  >
+                    <div className="px-3 pb-3 text-xs">{makes}</div>
+                  </Fold>
+                ) : (
+                  <div className="border px-3 py-2.5 text-xs">
+                    <p className="mb-1.5 text-xs font-semibold text-muted-foreground">Create agent will make</p>
+                    {makes}
+                  </div>
+                )}
               </form>
             )}
 
@@ -1004,6 +1044,7 @@ function AddAgentFlow({
                   role={role}
                   counts={counts}
                   reading={reading}
+                  brief={phone}
                   onPick={(picked) => {
                     setRole(picked);
                     setRolePicked(true);
@@ -1072,7 +1113,7 @@ function AddAgentFlow({
             <SetupSteps record={setup} />
           </div>
 
-          <DialogFooter className="items-center sm:justify-between">
+          <DialogFooter className={phone ? "shrink-0 flex-row flex-wrap items-center justify-between [&_:is(button,a)]:min-h-11" : "items-center sm:justify-between"}>
             <Button variant="ghost" size="sm" onClick={() => setGuide(true)}>
               <BookOpen className="size-3.5" />
               Manual steps
@@ -1166,6 +1207,117 @@ function AddAgentFlow({
   );
 }
 
+/** What one agent being set up waits for, and what its last command answered. */
+export interface PendingSetup {
+  busy: boolean;
+  notice: Said | null;
+  /** The last setup run's steps. */
+  setup: WorktreeSetupRecord | null;
+}
+
+const NO_SETUP: PendingSetup = { busy: false, notice: null, setup: null };
+
+export type PendingSetups = ReturnType<typeof usePendingSetups>;
+
+/**
+ * The commands of agents that are being set up, and where each agent stands
+ * with its own. By name and above what draws them, so on a phone an answer
+ * outlives the sheet it was asked from.
+ */
+export function usePendingSetups(onChanged: () => void, onStarted: (name: string) => void) {
+  const [states, setStates] = useState<ReadonlyMap<string, PendingSetup>>(new Map());
+  const merging = useCommand("/api/agents/merge");
+  const starting = useCommand("/api/agents/start");
+  const rerunning = useCommand("/api/agents/setup");
+  const reopening = useCommand("/api/agents/roster-pr");
+  const deleting = useCommand("/api/agents/delete");
+  const relabelling = useCommand("/api/agents/labels");
+
+  const patch = (name: string, change: Partial<PendingSetup>) =>
+    setStates((all) => new Map(all).set(name, { ...(all.get(name) ?? NO_SETUP), ...change }));
+
+  const run = async <T,>(name: string, send: () => Promise<Result<unknown, CommandError>>, paint: (value: T) => Said | null): Promise<Settled<T>> => {
+    patch(name, { busy: true, notice: null });
+    const result = await send();
+    const settled = settleWrite(result, readAnswer<T>, onChanged);
+    patch(name, { busy: false, notice: saidOf(settled, paint) });
+    return settled;
+  };
+
+  return {
+    of: (name: string): PendingSetup => states.get(name) ?? NO_SETUP,
+    /** Drops what was said of an agent that is gone: another may take its name. */
+    forget: useCallback((gone: (name: string) => boolean) => {
+      setStates((all) => ([...all.keys()].some(gone) ? new Map([...all].filter(([name]) => !gone(name))) : all));
+    }, []),
+    merging,
+    starting,
+    rerunning,
+    reopening,
+    deleting,
+    relabelling,
+    merge: ({ name }: PendingAgentView) => run(name, () => merging.send<MergeRosterPrResult>({ name, confirm: true }), mergeNotice),
+    start: async ({ name }: PendingAgentView) => {
+      const settled = await run(name, () => starting.send<StartResult>({ name }), startNotice);
+      if (settled?.ok && settled.answer.outcome === "started") {
+        patch(name, { notice: null });
+        onStarted(name);
+      }
+    },
+    rerun: ({ name }: PendingAgentView) =>
+      run(
+        name,
+        () => rerunning.send<RerunSetupResult>({ name }),
+        (value: RerunSetupResult) => {
+          patch(name, { setup: value.setup });
+          return rerunNotice(value);
+        },
+      ),
+    reopen: ({ name, role }: PendingAgentView) => run(name, () => reopening.send<RetryRosterPrResult>({ name, role }), retryPrNotice),
+    relabel: ({ name }: PendingAgentView) => run(name, () => relabelling.send<RetryLabelsResult>({ name }), retryLabelsNotice),
+    remove: ({ name }: PendingAgentView, deleteLabels: boolean) =>
+      run(name, () => deleting.send<DeleteAgentResult>({ name, confirm: true, deleteLabels }), deleteNotice),
+  };
+}
+
+/** Create could not make every label: Start stays refused until a retry does. */
+export const labelsMissing = (agent: PendingAgentView): boolean => agent.readiness.some((item) => item.key === "labels" && item.state === "fail");
+
+/** What Cancel, or Retire for one the base branch lists already, takes away. */
+export function RemovalList({ agent, card }: { agent: PendingAgentView; card: PendingCard }) {
+  return (
+    <ul className="space-y-0.5 text-muted-foreground">
+      <li>remove its worktree</li>
+      {agent.status !== "ready" && card.pr?.state === "open" && <li>close {prName(card)} and delete its branch</li>}
+      {agent.status === "ready" && <li>open a PR taking it off the roster</li>}
+    </ul>
+  );
+}
+
+/** The roster PR, its checks and how many of the readiness checks pass. */
+export function PendingFacts({ agent, card }: { agent: PendingAgentView; card: PendingCard }) {
+  const checks = prChecksText(agent.pr);
+  return (
+    <div className="space-y-0.5 text-xs">
+      {card.pr ? (
+        <a href={card.pr.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-status-info hover:underline">
+          <GitPullRequest className="size-3.5" />
+          {card.pr.label}
+          <ExternalLink className="size-3" />
+        </a>
+      ) : (
+        <p className="text-muted-foreground">No roster PR found</p>
+      )}
+      {agent.status !== "ready" && checks !== "" && <p className="text-muted-foreground">{checks}</p>}
+      {card.readiness.length > 0 && (
+        <p className={card.outstanding === 0 ? TONE_TEXT.good : TONE_TEXT.warn}>
+          {card.outstanding === 0 ? `all ${card.readiness.length} checks pass` : `${card.outstanding} of ${card.readiness.length} checks outstanding`}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * A new agent's card: where it is (Created, Merge PR, Start), its roster PR
  * and checks, and its next step as the main button — Merge, Open on GitHub,
@@ -1185,38 +1337,12 @@ function PendingAgentCard({
 }) {
   const card = pendingCard(agent);
   const action = nextAction(agent);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<Said | null>(null);
-  const [setup, setSetup] = useState<WorktreeSetupRecord | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [mergeArmed, setMergeArmed] = useState(false);
   const [dropLabels, setDropLabels] = useState(false);
-  const merging = useCommand("/api/agents/merge");
-  const starting = useCommand("/api/agents/start");
-  const rerunning = useCommand("/api/agents/setup");
-  const reopening = useCommand("/api/agents/roster-pr");
-  const deleting = useCommand("/api/agents/delete");
-  const relabelling = useCommand("/api/agents/labels");
-  // Create could not make every label: Start stays refused until a retry does.
-  const labelsMissing = agent.readiness.some((item) => item.key === "labels" && item.state === "fail");
-
-  const run = async <T,>(send: () => Promise<Result<unknown, CommandError>>, paint: (value: T) => Said | null): Promise<Settled<T>> => {
-    setBusy(true);
-    setNotice(null);
-    const result = await send();
-    setBusy(false);
-    const settled = settleWrite(result, readAnswer<T>, onChanged);
-    setNotice(saidOf(settled, paint));
-    return settled;
-  };
-
-  const start = async () => {
-    const settled = await run(() => starting.send<StartResult>({ name: agent.name }), startNotice);
-    if (settled?.ok && settled.answer.outcome === "started") {
-      setNotice(null);
-      onStarted(agent.name);
-    }
-  };
+  const setups = usePendingSetups(onChanged, onStarted);
+  const { merging, starting, rerunning, reopening, deleting, relabelling } = setups;
+  const { busy, notice, setup } = setups.of(agent.name);
 
   const primary: ReactNode = (() => {
     switch (action) {
@@ -1229,7 +1355,7 @@ function PendingAgentCard({
               disabled={busy || merging.disabled}
               onClick={() => {
                 setMergeArmed(false);
-                void run(() => merging.send<MergeRosterPrResult>({ name: agent.name, confirm: true }), mergeNotice);
+                void setups.merge(agent);
               }}
             >
               <GitMerge className="size-3.5" />
@@ -1276,11 +1402,7 @@ function PendingAgentCard({
               <Button
                 size="sm"
                 disabled={busy || reopening.disabled}
-                onClick={() =>
-                  agent.role === null
-                    ? onOpen()
-                    : void run(() => reopening.send<RetryRosterPrResult>({ name: agent.name, role: agent.role }), retryPrNotice)
-                }
+                onClick={() => (agent.role === null ? onOpen() : void setups.reopen(agent))}
               >
                 <GitPullRequest className="size-3.5" />
                 Open roster PR again
@@ -1294,7 +1416,7 @@ function PendingAgentCard({
             <Button
               size="sm"
               disabled={busy || starting.disabled}
-              onClick={() => void start()}
+              onClick={() => void setups.start(agent)}
             >
               <Play className="size-3.5" />
               Start {agent.name}
@@ -1304,7 +1426,6 @@ function PendingAgentCard({
     }
   })();
 
-  const checks = prChecksText(agent.pr);
   // The base branch lists it already: removing it now takes it off the roster by PR.
   const retiring = agent.status === "ready";
   return (
@@ -1322,23 +1443,15 @@ function PendingAgentCard({
           <DropdownMenuContent align="end" className="w-56">
             <DropdownMenuItem
               disabled={busy || rerunning.disabled}
-              onSelect={() =>
-                void run(
-                  () => rerunning.send<RerunSetupResult>({ name: agent.name }),
-                  (value: RerunSetupResult) => {
-                    setSetup(value.setup);
-                    return rerunNotice(value);
-                  },
-                )
-              }
+              onSelect={() => void setups.rerun(agent)}
             >
               <RotateCw />
               Rerun setup
             </DropdownMenuItem>
-            {labelsMissing && (
+            {labelsMissing(agent) && (
               <DropdownMenuItem
                 disabled={busy || relabelling.disabled}
-                onSelect={() => void run(() => relabelling.send<RetryLabelsResult>({ name: agent.name }), retryLabelsNotice)}
+                onSelect={() => void setups.relabel(agent)}
               >
                 <Tag />
                 Retry labels
@@ -1352,33 +1465,13 @@ function PendingAgentCard({
         </DropdownMenu>
       </div>
       <FlowSteps step={agentStage(agent)} compact />
-      <div className="space-y-0.5 text-xs">
-        {card.pr ? (
-          <a href={card.pr.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-status-info hover:underline">
-            <GitPullRequest className="size-3.5" />
-            {card.pr.label}
-            <ExternalLink className="size-3" />
-          </a>
-        ) : (
-          <p className="text-muted-foreground">No roster PR found</p>
-        )}
-        {agent.status !== "ready" && checks !== "" && <p className="text-muted-foreground">{checks}</p>}
-        {card.readiness.length > 0 && (
-          <p className={card.outstanding === 0 ? TONE_TEXT.good : TONE_TEXT.warn}>
-            {card.outstanding === 0 ? `all ${card.readiness.length} checks pass` : `${card.outstanding} of ${card.readiness.length} checks outstanding`}
-          </p>
-        )}
-      </div>
+      <PendingFacts agent={agent} card={card} />
       {cancelling ? (
         <div className="space-y-2 border px-3 py-2.5 text-xs">
           <p className="text-xs font-semibold text-muted-foreground">
             {retiring ? "Retire" : "Cancel"} {agent.name} will
           </p>
-          <ul className="space-y-0.5 text-muted-foreground">
-            <li>remove its worktree</li>
-            {agent.status !== "ready" && card.pr?.state === "open" && <li>close {prName(card)} and delete its branch</li>}
-            {agent.status === "ready" && <li>open a PR taking it off the roster</li>}
-          </ul>
+          <RemovalList agent={agent} card={card} />
           {agent.status !== "ready" && (
             <label className="flex items-center gap-2">
               <Checkbox checked={dropLabels} onCheckedChange={(checked) => setDropLabels(checked === true)} />
@@ -1393,7 +1486,7 @@ function PendingAgentCard({
                 disabled={busy || deleting.disabled}
                 onClick={() => {
                   setCancelling(false);
-                  void run(() => deleting.send<DeleteAgentResult>({ name: agent.name, confirm: true, deleteLabels: dropLabels }), deleteNotice);
+                  void setups.remove(agent, dropLabels);
                 }}
               >
                 {retiring ? "Retire" : "Cancel"} {agent.name}
@@ -1454,14 +1547,39 @@ function StartedToast({ project, name, onDismiss }: { project: string; name: str
   );
 }
 
+/** What a phone's page draws of `AgentsAdmin`, each where it belongs. */
+export interface AdminParts {
+  setup: {
+    /** Null until the agents are read. */
+    pending: readonly PendingAgentView[] | null;
+    setups: PendingSetups;
+    onOpen: (name: string) => void;
+    onRefresh: () => void;
+    /** The agent that was started last. */
+    started: string | null;
+  };
+  add: ReactNode;
+}
+
 /**
  * The agents page's Add agent button, and a card for each agent its roster
  * does not list yet. The button opens the Add agent dialog fresh; a card's
- * Open setup opens it at the step its agent has reached. `wide` draws the
- * button as a phone does, as wide as the page (#996): the page's main button,
- * or a quiet one after the agents.
+ * Open setup opens it at the step its agent has reached.
+ *
+ * A phone puts the parts in other places of the page, so there `phone` draws
+ * them (#999). The dialog stays here either way: turning the device keeps it
+ * open, with what was typed in it.
  */
-export function AgentsAdmin({ onChanged, wide }: { onChanged: () => void; wide?: "main" | "quiet" }) {
+export function AgentsAdmin({
+  onChanged,
+  phone,
+  main = false,
+}: {
+  onChanged: () => void;
+  phone?: (parts: AdminParts) => ReactNode;
+  /** On a phone: Add agent is the page's main button, not a quiet one after the agents. */
+  main?: boolean;
+}) {
   const agents = useAgents();
   // A failed read keeps the last roster on screen, and says it is stale.
   const view = agents.read.state === "loading" ? null : agents.read.data;
@@ -1478,17 +1596,19 @@ export function AgentsAdmin({ onChanged, wide }: { onChanged: () => void; wide?:
     setFlow(null);
     setStarted(name);
   }, []);
+  const setups = usePendingSetups(changed, onStarted);
+  const wide = phone !== undefined;
 
-  return (
-    <section className="space-y-3" aria-label="Add and set up agents">
+  const add = (
+    <>
       <div className="flex flex-wrap items-center justify-end gap-2">
         <span className={cn("flex items-center gap-2", wide && "w-full flex-col items-stretch")}>
           <LocalOnlyNote route="/api/agents" />
           <DisabledTip why={adding.why} disabled={adding.disabled}>
             <Button
               size="sm"
-              variant={wide === "quiet" ? "outline" : "default"}
-              className={wide && "h-11 w-full"}
+              variant={wide && !main ? "outline" : "default"}
+              className={wide ? "h-11 w-full" : undefined}
               disabled={adding.disabled}
               onClick={() => setFlow({ kind: "new" })}
             >
@@ -1500,18 +1620,38 @@ export function AgentsAdmin({ onChanged, wide }: { onChanged: () => void; wide?:
       </div>
       {unreadable !== null && <p className="text-xs text-muted-foreground">The agents could not be read: {unreadable}</p>}
       {view?.problem && <p className="text-xs text-muted-foreground">{view.problem}</p>}
-      {view !== null && view.pending.length > 0 && (
-        <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3" aria-label="Agents being set up">
-          {view.pending.map((agent) => (
-            <PendingAgentCard
-              key={agent.name}
-              agent={agent}
-              onOpen={() => setFlow({ kind: "resume", name: agent.name })}
-              onChanged={changed}
-              onStarted={onStarted}
-            />
-          ))}
-        </div>
+    </>
+  );
+  const cards = view !== null && view.pending.length > 0 && (
+    <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3" aria-label="Agents being set up">
+      {view.pending.map((agent) => (
+        <PendingAgentCard
+          key={agent.name}
+          agent={agent}
+          onOpen={() => setFlow({ kind: "resume", name: agent.name })}
+          onChanged={changed}
+          onStarted={onStarted}
+        />
+      ))}
+    </div>
+  );
+
+  return (
+    <section className={phone ? "space-y-4" : "space-y-3"} aria-label={phone ? undefined : "Add and set up agents"}>
+      {phone ? (
+        phone({
+          setup: { pending: view?.pending ?? null, setups, onOpen: (name) => setFlow({ kind: "resume", name }), onRefresh: changed, started },
+          add: (
+            <div className="space-y-3" role="group" aria-label="Add an agent">
+              {add}
+            </div>
+          ),
+        })
+      ) : (
+        <>
+          {add}
+          {cards}
+        </>
       )}
       {flow !== null && (
         <AddAgentFlow

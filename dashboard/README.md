@@ -4655,6 +4655,18 @@ screen's row; a triage unit opens its ticket. The panels' own files
 `ui/reviewer-panel.tsx`) keep the wide cards and decide when a panel is absent,
 so a field added to a card goes into the fold's sheet too.
 
+An agent that is still being set up is a row in *Setting up*, after Needs you,
+with its next step (`nextStepLine`, #999). `ui/agents-setup-phone.tsx` draws the
+rows and their sheet: the steps, the roster PR and its checks, the setup output,
+the next step in the foot, and Cancel or Retire under "More". Merge and Cancel ask
+in the sheet's second view, so Back takes the question away. `AgentsAdmin` keeps
+the reads, the commands' state (`usePendingSetups`, by agent, which the card
+uses too) and the Add agent dialog, and hands its parts to the page through its
+`phone` prop: turning the device then keeps an open dialog. On a phone that
+dialog opens no keyboard by itself, names the taken names only on a clash, and
+scrolls between its steps and its foot. Model updates is a closed fold, whose line is
+`updatesLine`.
+
 ### All projects on a phone
 
 Under 768 px `/factory` has three tabs that fit side by side: Overview, Agents

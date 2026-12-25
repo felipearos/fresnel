@@ -84,6 +84,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useIsMobile, usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
+import { SettingUp } from "./agents-setup-phone";
 import { type AgentCounts, PhoneAgents, PhoneAgentsLoading } from "./agents-phone";
 import { ActivityFeed } from "./activity";
 import { LabelsPage } from "./labels";
@@ -943,14 +944,26 @@ function Overview({
         return (
           <>
             {[
-              problem !== null ? (
-                <Fragment key="problem">{problem}</Fragment>
-              ) : data ? (
-                <PhoneAgents key="agents" project={project} data={data} counts={countsOf(data)} navigate={navigate} onSent={refresh} />
-              ) : (
-                <PhoneAgentsLoading key="loading" />
-              ),
-              <AgentsAdmin key="admin" onChanged={refresh} wide={data?.loops.length === 0 ? "main" : "quiet"} />,
+              <AgentsAdmin
+                key="admin"
+                onChanged={refresh}
+                main={data?.loops.length === 0}
+                phone={({ setup: settingUp, add }) => (
+                  <>
+                    {problem !== null ? (
+                      <Fragment key="problem">
+                        {problem}
+                        <SettingUp {...settingUp} />
+                      </Fragment>
+                    ) : data ? (
+                      <PhoneAgents key="agents" project={project} data={data} counts={countsOf(data)} settingUp={<SettingUp {...settingUp} />} navigate={navigate} onSent={refresh} />
+                    ) : (
+                      <PhoneAgentsLoading key="loading" />
+                    )}
+                    {add}
+                  </>
+                )}
+              />,
             ]}
             <ModelUpdatesPanel />
             {data && <TriagePanel data={data} repoUrls={repoUrls} />}
