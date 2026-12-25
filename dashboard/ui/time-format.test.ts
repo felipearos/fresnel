@@ -45,6 +45,7 @@ describe("timeFormat", () => {
     const kolkata = timeFormat("Asia/Kolkata", "en-US");
     const late = new Date("2026-11-04T20:00:00Z");
     expect(kolkata.date(late)).toBe("11/5/2026");
+    expect(kolkata.day(late)).toBe("Nov 5");
     expect(plain(kolkata.dayTime(late))).toBe("Nov 5, 01:30 AM");
     expect(plain(kolkata.timeSeconds(late))).toBe("1:30:00 AM");
   });

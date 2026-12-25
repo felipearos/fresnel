@@ -176,7 +176,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/ci": 2.5,
   "/usage": 4.5,
   "/learnings": 1,
-  "/evals": 10.3,
+  "/evals": 1.5,
   "/ownership": 1,
   "/reconciliation": 1,
   "/labels": 1.2,
@@ -194,7 +194,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "factory:/settings/accounts": 2,
   "factory:/settings/automations": 1.5,
   "factory:/settings/notifications": 1.5,
-  "/evals tab Runs": 10.3,
+  "/evals tab Runs": 1.5,
   "/evals tab Test set": 15,
   "/evals tab Suggestions": 8.5,
   "/evals tab Inbox": 4.5,
@@ -1083,31 +1083,17 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
-    it.each(SCREENS)("closes on a started run and goes to its card, which stays in view, at $width px", async (screen) => {
+    it.each(SCREENS)("closes on a started run and opens that run's sheet, at $width px", async (screen) => {
       await onEvals(screen, async (page) => {
-        const cards = page.locator('[id^="eval-run-"]');
-        const id = (await cards.nth(5).getAttribute("id"))!.slice("eval-run-".length);
-        const card = page.locator(`[id="eval-run-${id}"]`);
-        /** Whether the card's head is in the part of the screen that the header and the dock leave. */
-        const inView = (): Promise<boolean> =>
-          card.evaluate((element) => {
-            const top = element.getBoundingClientRect().top;
-            const under = document.querySelector("[data-frame-header]")!.getBoundingClientRect().bottom;
-            const over = document.querySelector("[data-phone-dock]")!.getBoundingClientRect().top;
-            return top >= under - 1 && top + 44 <= over;
-          });
-        expect(await inView()).toBe(false);
+        // Behind "Show all", so its row is not on the page.
+        const id = "eval-50";
         await answerWrites(page, { start: { ok: true, id } });
         await openForm(page);
         await prsOf(page).fill("2731");
         await footOf(page).getByRole("button", { name: "Start", exact: true }).tap();
-        await sheetOf(page).waitFor({ state: "detached" });
-        await expect.poll(inView, { timeout: RENDER_TIMEOUT_MS }).toBe(true);
-        // The ring goes some seconds after the jump: by then anything that puts the old scroll back has.
-        const ring = card.locator(".ring-status-info");
-        await ring.waitFor();
-        await ring.waitFor({ state: "detached" });
-        expect(await inView()).toBe(true);
+        await sheetOf(page).getByRole("heading", { name: "PR #756", exact: true }).waitFor();
+        expect(await prsOf(page).count()).toBe(0);
+        await closeForm(page);
         expect(await page.getByText(`Started ${id}.`, { exact: true }).count()).toBe(1);
         expect(await sent(page)).toEqual([
           { path: `/api/p/${SHOWCASE_ID}/evals/start`, body: { plan: expect.objectContaining({ arms: expect.anything() }) } },
@@ -1118,6 +1104,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it("closes on a plan added to the inbox, says so over the runs, and sends the reason", async () => {
       await onEvals(SCREENS[0], async (page) => {
         await answerWrites(page, { add: { ok: true } });
+        await page.getByRole("button", { name: /^Show all \d+$/ }).tap();
         // From far down the runs, where what is said over them is out of sight.
         await page.evaluate(() => window.scrollTo({ top: 3000, behavior: "instant" }));
         await openForm(page);
@@ -1131,7 +1118,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await expect.poll(async () => (await boxOf(said)).y, { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThanOrEqual(48);
         await expectInScreen(page, said, "the answer");
         const { y, height } = await boxOf(said);
-        expect(y + height).toBeLessThanOrEqual((await boxOf(page.locator('[id^="eval-run-"]').first())).y);
+        expect(y + height).toBeLessThanOrEqual((await boxOf(page.locator('[data-record^="evals-run:"]').first())).y);
         // On the answer, and not on the button the sheet gives the focus back to.
         await expect.poll(() => page.evaluate(() => document.activeElement?.textContent ?? ""), { timeout: RENDER_TIMEOUT_MS }).toMatch(/^Added to the inbox\./);
         expect(await sent(page)).toEqual([
@@ -1187,7 +1174,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
     it("opens a run that starts after the sheet was closed, from another tab too, and leaves a sheet opened since alone", async () => {
       await onEvals(SCREENS[0], async (page) => {
-        const id = (await page.locator('[id^="eval-run-"]').nth(5).getAttribute("id"))!.slice("eval-run-".length);
+        const id = "eval-50";
         const tab = (name: RegExp): Locator => page.getByRole("tab", { name });
         const sendAndLeave = async (): Promise<void> => {
           await answerWrites(page, { start: { ok: true, id }, held: true });
@@ -1199,20 +1186,24 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await tab(/^Inbox/).tap();
           await newRun(page).waitFor({ state: "detached" });
         };
-        const ring = page.locator(`[id="eval-run-${id}"] .ring-status-info`);
         await sendAndLeave();
         await letAnswer(page);
-        await ring.waitFor();
-        expect(await tab(/^Runs/).getAttribute("aria-selected")).toBe("true");
-        await ring.waitFor({ state: "detached" });
+        const run = sheetOf(page).getByRole("heading", { name: "PR #756", exact: true });
+        await run.waitFor();
+        expect(await page.locator('[role="tab"][aria-selected="true"]').textContent()).toBe("Runs");
+        await closeForm(page);
+        // The focus goes back to the tabs, and the one that gets it is the one that shows.
+        expect(await page.locator('[role="tab"][aria-selected="true"]').textContent()).toBe("Runs");
 
         await sendAndLeave();
         await tab(/^Runs/).tap();
         await openForm(page);
         await letAnswer(page);
-        await ring.waitFor();
-        await ring.waitFor({ state: "detached" });
-        expect(await sheetOf(page).getAttribute("data-state")).toBe("open");
+        await expect.poll(async () => (await sent(page)).length, { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+        // The answer has been drawn once the form may send again; the run would have come over it by then.
+        await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        await prsOf(page).waitFor();
+        expect(await run.count()).toBe(0);
       });
     });
 
@@ -1232,6 +1223,258 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await page.locator("[data-action-bar]").count()).toBe(0);
         expect(await page.getByRole("button", { name: "New run" }).count()).toBe(0);
         expect(await sheetOf(page).count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+  });
+
+  describe("the eval runs (#1053)", () => {
+    const EVALS = ofProject("/evals");
+    const rows = (page: Page): Locator => page.locator('[data-record^="evals-run:"]');
+    const rowOf = (page: Page, dir: string): Locator => page.locator(`[data-record="evals-run:${dir}"]`);
+    const sheetOf = (page: Page): Locator => page.locator("[data-detail-sheet]");
+    const footOf = (page: Page): Locator => sheetOf(page).locator("[data-sheet-foot]");
+    const foldOf = (page: Page, title: string): Locator => sheetOf(page).locator('[data-slot="fold"]').filter({ has: page.getByRole("heading", { level: 3, name: new RegExp(`^${title}`) }) });
+    const headerOf = (page: Page, title: string): Locator => foldOf(page, title).getByRole("heading", { level: 3 }).getByRole("button");
+    const showAll = (page: Page): Locator => page.locator("[data-page-body]").getByRole("button", { name: /^Show all \d+$/ });
+    const said = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+    async function onRuns(screen: { width: number; height: number }, check: (page: Page) => Promise<void>): Promise<void> {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(screen);
+        await page.goto(`${demo!.origin}${EVALS}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        // The demo's own bar covers the foot of a sheet; no phone has it.
+        await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+        await rows(page).first().waitFor();
+        await check(page);
+      } finally {
+        await context.close();
+      }
+    }
+
+    async function openRun(page: Page, dir: string): Promise<void> {
+      if ((await rowOf(page, dir).count()) === 0) await showAll(page).tap();
+      await rowOf(page, dir).tap();
+      await sheetOf(page).waitFor();
+      await still(page);
+    }
+
+    async function closeRun(page: Page): Promise<void> {
+      await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+      await sheetOf(page).waitFor({ state: "detached" });
+    }
+
+    /** What reaches past the side of the sheet's own box, which scrolls up and down only. */
+    const sideways = (page: Page): Promise<number> =>
+      sheetOf(page).locator("[data-scroll-restoration-id]").evaluate((box) => box.scrollWidth - box.clientWidth);
+
+    /** Answers one of the page's writes, which the demo refuses, and keeps what was sent. */
+    async function answerWrite(page: Page, path: string, answer: unknown): Promise<void> {
+      await page.evaluate(
+        ([end, given]) => {
+          const seen = window as Window & { __sent?: unknown[] };
+          seen.__sent = [];
+          const real = window.fetch;
+          window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
+            if (!pathname.endsWith(end)) return real(input, init);
+            seen.__sent!.push(JSON.parse(String(init?.body)));
+            return Response.json(given);
+          }) as typeof window.fetch;
+        },
+        [path, answer] as const,
+      );
+    }
+    const sent = (page: Page): Promise<unknown[]> => page.evaluate(() => (window as Window & { __sent?: unknown[] }).__sent ?? []);
+
+    it.each(SCREENS)("open on what is going, then the last five that ended with who won, at $width px", async (screen) => {
+      await onRuns(screen, async (page) => {
+        const lists = page.locator('[data-page-body] [data-slot="record-list"]');
+        expect(await lists.locator("p").allInnerTexts()).toEqual(["Running 3", expect.stringMatching(/^Ended \d+$/)]);
+        const running = (await lists.nth(0).locator('[data-slot="record-row"]').allInnerTexts()).map(said);
+        expect(running).toEqual([
+          expect.stringMatching(/^PR #912 Starting 1 case planned · 2 arms · \w+ \d+$/),
+          expect.stringMatching(/^Test set \w{7} Running 3 of 7 cases · 2 arms · \w+ \d+$/),
+          expect.stringMatching(/^Test set \w{7} Running 2 cases reported · 3 arms · \w+ \d+$/),
+        ]);
+        const ended = lists.nth(1).locator('[data-slot="record-row"]');
+        expect(await ended.count()).toBe(5);
+        const total = Number(/\d+/.exec(await lists.nth(1).locator("p").innerText())![0]);
+        expect(await sheetOf(page).count()).toBe(0);
+        expect(await page.locator("[data-page-body] table").count()).toBe(0);
+        // Two of its guardrails failed, so the winner in its title is no Win.
+        expect(said(await rowOf(page, "eval-56").innerText())).toMatch(/^\S+ beats \S+, \d+% (lower|higher) cost Guardrails fail Test set \w{7} · 6 arms · \w+ \d+$/);
+        await showAll(page).tap();
+        expect(await ended.count()).toBe(total);
+        expect(said(await rowOf(page, "eval-52").innerText())).toMatch(/^PR #803 Stopped 2 arms/);
+        expect(said(await rowOf(page, "eval-51").innerText())).toMatch(/^Test set \w{7} Finished 2 arms/);
+      });
+    });
+
+    it.each(SCREENS)("show a finished run's arms, plot and failed guardrails with nothing past the side, at $width px", async (screen) => {
+      await onRuns(screen, async (page) => {
+        await openRun(page, "eval-56");
+        const titles = (await sheetOf(page).getByRole("heading", { level: 3 }).allInnerTexts()).map((text) => text.split("\n")[0]!.trim());
+        expect(titles.map((title) => title.replace(/ \d+$/, ""))).toEqual(["Arms", "Quality vs cost", "Guardrails", "Cases", "Analyst", "Against the noise floor", "Judge accuracy", "Run details"]);
+        for (const [title, open] of [["Arms", true], ["Quality vs cost", true], ["Guardrails", true], ["Cases", true], ["Analyst", false], ["Run details", false]] as const) {
+          expect(await headerOf(page, title).getAttribute("aria-expanded"), title).toBe(String(open));
+        }
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+
+        const arms = foldOf(page, "Arms").locator("li");
+        expect(await arms.count()).toBe(6);
+        for (const arm of await arms.allInnerTexts()) expect(said(arm)).toMatch(/^\S+ (≥ )?\$[\d.]+ \d+\/\d+ green, \d+\/\d+ panel wins, (\d+h )?\d+m$/);
+        await arms.first().getByRole("button").tap();
+        for (const label of ["Runs", "Held-out", "Tokens", "Objective", "Judge score", "Lineup", "Models"]) await arms.first().getByText(label, { exact: true }).waitFor();
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+
+        const conditions = (await foldOf(page, "Guardrails").locator("li").allInnerTexts()).map((text) => text.slice(0, 4));
+        expect(conditions[0]).toBe("fail");
+        // A case opens in place, under its row; the contested ones come first.
+        const cases = foldOf(page, "Cases").locator('[data-slot="record-list"] > ul > li');
+        expect(await cases.count()).toBe(5);
+        const marks = (await cases.allInnerTexts()).map((text) => text.includes("Contested"));
+        expect(marks).toEqual([...marks].sort((x, y) => Number(y) - Number(x)));
+        expect(marks[0]).toBe(true);
+        await cases.first().getByRole("button").first().tap();
+        await cases.first().getByRole("button", { name: "I disagree" }).waitFor();
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+      });
+    });
+
+    it.each(SCREENS)("draw the plot as wide as the sheet in letters of 12 px, each number with its line, at $width px", async (screen) => {
+      await onRuns(screen, async (page) => {
+        const plotOf = async (dir: string): Promise<{ numbers: string[]; lines: string[]; words: string }> => {
+          await openRun(page, dir);
+          const plot = foldOf(page, "Quality vs cost");
+          const svg = plot.getByRole("img");
+          const seen = await svg.evaluate((drawing) => {
+            const box = drawing.getBoundingClientRect();
+            const texts = [...drawing.querySelectorAll("text")];
+            // As drawn: a view box would scale the letters and leave their size in the styles.
+            const scale = (drawing as SVGSVGElement).getScreenCTM()!.a;
+            const outside = texts.filter((text) => {
+              const at = text.getBoundingClientRect();
+              return at.left < box.left - 1 || at.right > box.right + 1 || at.top < box.top - 1 || at.bottom > box.bottom + 1;
+            });
+            return {
+              width: box.width,
+              height: box.height,
+              smallest: Math.min(...texts.map((text) => Number.parseFloat(getComputedStyle(text).fontSize) * scale)),
+              outside: outside.map((text) => text.textContent),
+              numbers: [...drawing.querySelectorAll("g:last-of-type > text")].map((text) => text.textContent ?? ""),
+              words: drawing.textContent ?? "",
+            };
+          });
+          expect(seen.width).toBeGreaterThanOrEqual(screen.width - 34);
+          expect(seen.height).toBe(220);
+          expect(seen.smallest).toBeGreaterThanOrEqual(12);
+          expect(seen.outside).toEqual([]);
+          const lines = (await plot.locator("[data-plot-list] > li").allInnerTexts()).map(said);
+          for (const number of seen.numbers) expect(lines.some((line) => line.startsWith(`${number} `)), `${dir}: ${number}`).toBe(true);
+          await closeRun(page);
+          return { numbers: seen.numbers, lines, words: seen.words };
+        };
+        const six = await plotOf("eval-56");
+        expect(new Set(six.numbers).size).toBe(6);
+        expect(six.lines[0]).toMatch(/^1 \S+, \d\.\d of 5, held-out \d+%, \$[\d.]+$/);
+        expect(six.words).not.toContain("unknown cost");
+        // Its third arm is not metered at all.
+        const unknown = await plotOf("eval-55");
+        expect(unknown.words).toContain("unknown cost");
+        expect(unknown.lines.filter((line) => line.endsWith("cost unknown"))).toHaveLength(1);
+        const partial = await plotOf("backtest-12");
+        expect(partial.lines.filter((line) => /≥ \$[\d.]+$/.test(line))).toHaveLength(1);
+      });
+    });
+
+    it("ask once before a stop, send it once, and say what came of it", async () => {
+      await onRuns(SCREENS[1], async (page) => {
+        await answerWrite(page, "/evals/stop", { stopped: true, why: null });
+        await openRun(page, "eval-59");
+        const stop = footOf(page).getByRole("button", { name: "Stop (resumable)" });
+        expect((await boxOf(stop)).height).toBeGreaterThanOrEqual(44);
+        await stop.tap();
+        await footOf(page).getByText("Stop this run? The current trial is lost. The same plan resumes it.").waitFor();
+        await footOf(page).getByRole("button", { name: "Cancel" }).tap();
+        await stop.waitFor();
+        expect(await stop.evaluate((button) => button === document.activeElement)).toBe(true);
+        expect(await sent(page)).toEqual([]);
+
+        await stop.tap();
+        await footOf(page).getByRole("button", { name: "Stop run" }).tap();
+        await footOf(page).getByText("Stopped. Starting the same plan again resumes it.").waitFor();
+        expect(await sent(page)).toEqual([{ run: "eval-59" }]);
+        // Read once: it is not there under a run that may be going again.
+        await closeRun(page);
+        await openRun(page, "eval-59");
+        await stop.waitFor();
+        expect(await footOf(page).getByText(/^Stopped\./).count()).toBe(0);
+        await closeRun(page);
+        // An ended run has nothing to stop.
+        await openRun(page, "nightly-31");
+        expect(await footOf(page).count()).toBe(0);
+      });
+    });
+
+    it("open from another tab's run link, and leave no sheet behind on the way to the Inbox", async () => {
+      await onRuns(SCREENS[0], async (page) => {
+        const chosen = page.locator('[role="tab"][aria-selected="true"]');
+        await page.getByRole("tab", { name: /^Proposals/ }).tap();
+        await page.locator("[data-page-body]").getByRole("button", { name: "nightly-31", exact: true }).first().click();
+        await sheetOf(page).waitFor();
+        await still(page);
+        expect(await chosen.textContent()).toBe("Runs");
+        await headerOf(page, "Run details").tap();
+        await foldOf(page, "Run details").getByText("nightly-31", { exact: true }).waitFor();
+
+        await answerWrite(page, "/evals/improve/propose", { ok: true });
+        await headerOf(page, "Analyst").tap();
+        const cut = foldOf(page, "Analyst").getByRole("button", { name: "Cut cost" });
+        expect((await boxOf(cut)).height).toBeGreaterThanOrEqual(44);
+        await cut.tap();
+        await foldOf(page, "Analyst").getByRole("button", { name: "Inbox", exact: true }).tap();
+        await expect.poll(() => chosen.textContent(), { timeout: RENDER_TIMEOUT_MS }).toMatch(/^Inbox/);
+        expect(await sent(page)).toEqual([{ run: "nightly-31", goal: "cost" }]);
+        await page.getByRole("tab", { name: "Runs" }).tap();
+        await rows(page).first().waitFor();
+        expect(await sheetOf(page).count()).toBe(0);
+      });
+    });
+
+    it("say so when a run asked for is not in the list yet", async () => {
+      await onRuns(SCREENS[0], async (page) => {
+        await answerWrite(page, "/evals/start", { ok: true, id: "eval-99" });
+        await page.locator("[data-action-bar]").getByRole("button", { name: "New run" }).tap();
+        await sheetOf(page).getByPlaceholder("2731, 2740").fill("2731");
+        await footOf(page).getByRole("button", { name: "Start", exact: true }).tap();
+        await sheetOf(page).waitFor({ state: "detached" });
+        const line = page.locator("[data-page-body]").getByText("The run is not in the list yet.");
+        await line.waitFor();
+        expect(await sheetOf(page).count()).toBe(0);
+        await openRun(page, "eval-59");
+        await closeRun(page);
+        expect(await line.count()).toBe(0);
+      });
+    });
+
+    it("stay cards on a desktop, with their tables", async () => {
+      const context = await stoodStill(await browser!.newContext({ viewport: { width: 1280, height: 900 } }));
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${EVALS}`, { timeout: RENDER_TIMEOUT_MS });
+        await page.locator('[id="eval-run-eval-59"]').waitFor();
+        expect(await rows(page).count()).toBe(0);
+        const card = page.locator('[id="eval-run-eval-56"]');
+        await card.getByRole("button", { name: /^Test set/ }).click();
+        expect((await card.locator("table").first().locator("thead th").allInnerTexts()).slice(0, 4)).toEqual(["Arm", "Runs", "Green", "Panel wins"]);
+        await page.locator('[id="eval-run-eval-59"]').getByRole("button", { name: "Stop (resumable)" }).waitFor();
       } finally {
         await context.close();
       }
@@ -7781,6 +8024,25 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     const SHEETS: readonly { sheet: string; path: string; open: readonly Opener[]; save: RegExp | null; asksNothing?: true }[] = [
       { sheet: "models", path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), open: [press(/^Models/)], save: /^Save lineup$/ },
       { sheet: "difficulty routing", path: ofProject("/"), open: [fromMenu("Difficulty routing")], save: /^Save routing$/ },
+      { sheet: "running eval run", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-59"]').click()], save: /^Stop \(resumable\)$/, asksNothing: true },
+      { sheet: "running eval run, asked to stop", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-59"]').click(), press("Stop (resumable)")], save: /^Stop run$/, asksNothing: true },
+      { sheet: "finished eval run", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-56"]').click()], save: null },
+      {
+        // The one with the most in it: every fold open, an arm and a case too.
+        sheet: "finished eval run, all of it open",
+        path: ofProject("/evals"),
+        open: [
+          (page) => page.locator('[data-record="evals-run:nightly-31"]').click(),
+          (page) => page.locator("[data-detail-sheet] h3 button").first().waitFor(),
+          (page) => page.evaluate(() => {
+            for (const fold of document.querySelectorAll<HTMLElement>('[data-detail-sheet] h3 > button[aria-expanded="false"]')) fold.click();
+          }),
+          (page) => page.locator("[data-detail-sheet] li > [data-slot=collapsible] > button").first().click(),
+          (page) => page.locator("[data-detail-sheet] [data-slot=record-list] li button").first().click(),
+          (page) => page.locator("[data-detail-sheet]").getByRole("button", { name: "I disagree" }).waitFor(),
+        ],
+        save: null,
+      },
       { sheet: "new eval run", path: ofProject("/evals"), open: [press("New run")], save: /^Start$/ },
       { sheet: "new eval run, all of it open", path: ofProject("/evals"), open: [press("New run"), press("Set them"), press(/^live, /), press(/^candidate, /), press(/^Judging & limits/)], save: /^Start$/ },
       {

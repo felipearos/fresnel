@@ -387,10 +387,14 @@ export function modelsLabel(resolution: EvalArmResolutionView | undefined): stri
   return lines.length === 0 ? null : lines.join(" · ");
 }
 
+/** The run's judges, a line each: `opus (claude-opus-5-6)`, `gpt (codex gpt-5.5)`. */
+export const panelLines = (run: Pick<EvalRunView, "panel">): string[] =>
+  run.panel.map((judge) => `${judge.name} (${modelWithRunner(judge.runner, judge.model)})`);
+
 /** The run's panel and seed (#816): `Panel opus (claude-opus-5-6), gpt (codex gpt-5.5) · seed s-1`; null when it has neither. */
 export function runConfigLabel(run: Pick<EvalRunView, "panel" | "resolved">): string | null {
   const parts: string[] = [];
-  if (run.panel.length > 0) parts.push(`Panel ${run.panel.map((judge) => `${judge.name} (${modelWithRunner(judge.runner, judge.model)})`).join(", ")}`);
+  if (run.panel.length > 0) parts.push(`Panel ${panelLines(run).join(", ")}`);
   const seed = run.resolved?.seed ?? null;
   if (seed !== null) parts.push(`seed ${seed}`);
   return parts.length === 0 ? null : parts.join(" · ");
