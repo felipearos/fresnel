@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import { overviewOf } from "../overview";
 import type { Dashboard, DashboardLoop, DashboardOverview, FollowingRead, FollowingWatchView, LoopRole } from "../contracts";
-import { followingPanel } from "./following-model";
+import { followingChips, followingLine, followingPanel } from "./following-model";
 
 const NOW = new Date("2026-10-29T12:00:00.000Z");
 
@@ -229,5 +229,56 @@ describe("the Following panel", () => {
       { ticketRef: "#2790", criterion: "admin sees the export", detail: "needs an admin login" },
       { ticketRef: "#2791", criterion: "email sent", detail: null },
     ]);
+  });
+});
+
+describe("the Following panel's chips", () => {
+  it("count each group, in the panel's order, the empty ones too", () => {
+    const panel = followingPanel(dashboard(verifier, read([watch(), watch({ pr: 2803, state: "finished", nextCheckIn: null, notVerifiableLive: [{ criterion: "Stays fast", detail: null }] })])), NOW)!;
+    expect(followingChips(panel).map(({ label, count }) => `${label} ${count}`)).toEqual(["In progress 1", "Finished 1", "Would have acted 0", "Not verifiable live 1"]);
+  });
+});
+
+describe("the closed Following panel's line", () => {
+  const OFF = "Off: disabled in config";
+  const line = (following: FollowingRead | null, off: string | null = null) =>
+    followingLine(followingPanel(dashboard(verifier, following), NOW)!, off);
+  const kept = (watches: FollowingWatchView[]): FollowingRead => ({
+    ...read(watches),
+    problem: "following.ts exited 1",
+    failedAt: "2026-10-29T12:05:00.000Z",
+  });
+  const late = watch({ pr: 2802, nextCheckIn: { offsetHours: 1, dueAt: "2026-10-29T11:40:00.000Z" } });
+  const finished = watch({ pr: 2803, state: "finished", nextCheckIn: null });
+
+  it("counts the watches in progress, not the finished ones", () => {
+    expect(line(read([watch(), finished]))).toEqual({ summary: "1 in progress", failed: false });
+    expect(line(read([finished]))).toEqual({ summary: "0 in progress", failed: false });
+  });
+
+  it("warns of an overdue check-in", () => {
+    expect(line(read([watch(), late]))).toEqual({ summary: "2 in progress, 1 overdue", tone: "warn", failed: false });
+  });
+
+  it("says an empty store follows nothing", () => {
+    expect(line(read([]))).toEqual({ summary: "Nothing is being followed", failed: false });
+  });
+
+  it("says a switched-off verifier is off, over an overdue check-in and an empty store", () => {
+    expect(line(read([late]), OFF)).toEqual({ summary: OFF, failed: false });
+    expect(line(read([]), OFF)).toEqual({ summary: OFF, failed: false });
+  });
+
+  it("fails when nothing could be read, even with the verifier off", () => {
+    expect(line(null)).toEqual({ summary: "Could not be read", tone: "warn", failed: true });
+    expect(line(null, OFF)).toEqual({ summary: "Could not be read", tone: "warn", failed: true });
+  });
+
+  it("fails over a kept view, whatever that view says", () => {
+    const trouble = { tone: "warn", failed: true };
+    expect(line(kept([watch()]))).toEqual({ summary: "1 in progress, the latest read failed", ...trouble });
+    expect(line(kept([late]))).toEqual({ summary: "1 in progress, 1 overdue, the latest read failed", ...trouble });
+    expect(line(kept([]))).toEqual({ summary: "Nothing is being followed, the latest read failed", ...trouble });
+    expect(line(kept([watch()]), OFF)).toEqual({ summary: `${OFF}, the latest read failed`, ...trouble });
   });
 });

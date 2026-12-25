@@ -286,6 +286,9 @@ function RowForms() {
           facts={["a question that takes more than the one line it would have, and more than the two it gets here, so that its end is cut with dots at the second"]}
         />
       </Example>
+      <Example name="record row · all of line two">
+        <RecordRow title="A row with no sheet to show the rest" factLines="all" facts={["a text that takes more than the one line it would have, and more than two, and is still not cut, since nothing else on the page would show how it ends"]} />
+      </Example>
       <Example name="record row · every status">
         {tones.map((tone) => (
           <RecordRow key={tone} title={`A row whose status is ${tone}`} status={{ tone, label: tone }} facts={["ada"]} value="3h" />

@@ -12,6 +12,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ReviewerFold, SupportFoldLoading } from "./support-folds";
+import { usePhone } from "./hooks/use-mobile";
 import { Quiet } from "./label";
 import { Loading } from "./loading";
 import { PanelLink } from "./panel-link";
@@ -89,6 +91,7 @@ function ReviewerLoading() {
 
 export function ReviewerPanel({ repoUrls }: { repoUrls: Record<string, string | null> }) {
   const { read } = useReviewerPanel();
+  const phone = usePhone();
   // The roster usually answers first and tells a project with no reviewer,
   // whose card would only flash, from one whose card is on its way.
   const roster = useAgents().read;
@@ -99,7 +102,7 @@ export function ReviewerPanel({ repoUrls }: { repoUrls: Record<string, string | 
       roster.data.problem === null &&
       roster.data.roster.length > 0 &&
       roster.data.roster.every((entry) => entry.role !== null && entry.role !== "reviewer");
-    return reviewerless ? null : <ReviewerLoading />;
+    return reviewerless ? null : phone ? <SupportFoldLoading title="Reviewer" /> : <ReviewerLoading />;
   }
   // A failed poll after a good one keeps the last answer; a first failure has
   // nothing to draw, and nobody knows whether this project has a reviewer.
@@ -109,6 +112,7 @@ export function ReviewerPanel({ repoUrls }: { repoUrls: Record<string, string | 
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
   const panel = reviewerPanel(data, new Date(), repoUrl);
   if (panel === null) return null;
+  if (phone) return <ReviewerFold view={data} panel={panel} repoUrl={repoUrl} />;
   return (
     <Card className="gap-4 py-5 shadow-none">
       <CardHeader className="px-5">

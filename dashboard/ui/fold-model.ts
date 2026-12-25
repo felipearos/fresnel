@@ -5,6 +5,15 @@
  * closed over what they have already seen.
  */
 
+/** The one line a closed panel says on how it stands, so a phone need not open it to know. */
+export interface FoldLine {
+  summary: string;
+  /** Absent when there is no trouble, so a calm line draws like any other. */
+  tone?: "warn";
+  /** A read behind the panel failed, so the fold opens by itself: what it says may be wrong. */
+  failed: boolean;
+}
+
 export interface FoldState {
   open: boolean;
   /** Whether the operator has turned it, now or on an earlier visit. */

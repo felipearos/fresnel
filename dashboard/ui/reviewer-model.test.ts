@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import { REVIEWER_PULL_STATES, REVIEWER_RULE_DEFAULTS, type ReviewerPanelView, type ReviewerPullRow, type ReviewerRules } from "../contracts";
 import { OFF_CARD } from "./rules-save-model";
-import { COMMENT_HEADLINE, OBSERVE_HEADLINE, REVIEWER_STATE_LABELS, reviewerPanel, shortSha, stateLabel } from "./reviewer-model";
+import { COMMENT_HEADLINE, OBSERVE_HEADLINE, REVIEWER_STATE_LABELS, reviewerLine, reviewerPanel, shortSha, stateLabel } from "./reviewer-model";
 
 const NOW = new Date("2026-11-04T12:00:00.000Z");
 const REPO = "https://github.com/acme/app";
@@ -167,5 +167,44 @@ describe("state labels", () => {
   it("shortens a head to seven characters", () => {
     expect(shortSha("abcdef0123456789")).toBe("abcdef0");
     expect(shortSha("abc")).toBe("abc");
+  });
+});
+
+describe("reviewerLine", () => {
+  const line = (read: ReviewerPanelView) => reviewerLine(read, reviewerPanel(read, NOW, REPO)!);
+  const store = (pulls: ReviewerPullRow[], reviews: number): Partial<ReviewerPanelView> => ({
+    pulls: { version: 1, pulls, today: { day: "2026-11-04", reviews } },
+  });
+  const failure = pull(2, { state: "failed" });
+
+  it("counts today's reviews against the cap, over an empty store too", () => {
+    expect(line(view([pull(1)]))).toEqual({ summary: "3 of 40 reviews today", failed: false });
+    expect(line(view([], store([], 0)))).toEqual({ summary: "0 of 40 reviews today", failed: false });
+  });
+
+  it("warns of a full cap, of failed pull requests, and of both", () => {
+    expect(line(view([], store([pull(1)], 40)))).toEqual({ summary: "40 of 40 reviews today, cap reached", tone: "warn", failed: false });
+    expect(line(view([pull(1), failure]))).toEqual({ summary: "3 of 40 reviews today, 1 failed", tone: "warn", failed: false });
+    expect(line(view([], store([failure], 41)))).toEqual({
+      summary: "41 of 40 reviews today, cap reached, 1 failed",
+      tone: "warn",
+      failed: false,
+    });
+  });
+
+  it("says a switched-off reviewer is off, without its old troubles", () => {
+    expect(line(view([], { ...store([failure], 40), rules: { ...RULES, enabled: false } }))).toEqual({ summary: OFF_CARD, failed: false });
+  });
+
+  it("counts the pull requests with no rules to name a cap", () => {
+    expect(line(view([], { rules: null }))).toEqual({ summary: "No pull request reviewed yet", failed: false });
+    expect(line(view([pull(1)], { rules: null }))).toEqual({ summary: "1 pull request", failed: false });
+    expect(line(view([pull(1), failure], { rules: null }))).toEqual({ summary: "2 pull requests, 1 failed", tone: "warn", failed: false });
+  });
+
+  it("fails when the store could not be read, even with the reviewer off", () => {
+    const failed = { summary: "Could not be read", tone: "warn", failed: true };
+    expect(line(view([], { pulls: null, problem: "exit 2" }))).toEqual(failed);
+    expect(line(view([], { pulls: null, problem: "exit 2", rules: { ...RULES, enabled: false } }))).toEqual(failed);
   });
 });

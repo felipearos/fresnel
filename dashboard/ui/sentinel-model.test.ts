@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { SentinelIssueRow, SentinelPanelView, SentinelRules } from "../contracts";
 import { setTrackerLinks } from "./issue-link";
-import { sentinelPanel } from "./sentinel-model";
+import { firstSentinelChip, sentinelChips, sentinelLine, sentinelPanel } from "./sentinel-model";
 
 const NOW = new Date("2026-11-04T12:00:00.000Z");
 const REPO = "https://github.com/acme/app";
@@ -191,5 +191,88 @@ describe("sentinelPanel", () => {
     expect(panel?.empty).toBe("Nothing seen yet");
     expect(panel?.problem).toBeNull();
     expect(panel?.wouldHaveFiled).toEqual([]);
+  });
+});
+
+/** A read store with `filed` tickets today. */
+const store = (issues: SentinelIssueRow[], filed: number, alerted = false): Partial<SentinelPanelView> => ({
+  issues: { version: 1, issues, today: { day: "2026-11-04", filed, alerted } },
+});
+
+describe("sentinelLine", () => {
+  const line = (read: SentinelPanelView) => sentinelLine(read, sentinelPanel(read, NOW, REPO)!);
+  const failures = [issue("1", { state: "failed" }), issue("2", { state: "failed" }), issue("3")];
+
+  it("counts today's tickets against the cap, over an empty store too", () => {
+    expect(line(view([], store([issue("1")], 2)))).toEqual({ summary: "2 of 5 filed today", failed: false });
+    expect(line(view([]))).toEqual({ summary: "0 of 5 filed today", failed: false });
+  });
+
+  it("warns of issues that failed to file", () => {
+    expect(line(view([], store(failures, 2)))).toEqual({ summary: "2 of 5 filed today, 2 failed to file", tone: "warn", failed: false });
+  });
+
+  it("says only the cap when it is full, and not once it was raised after its alert", () => {
+    expect(line(view([], store(failures, 5)))).toEqual({ summary: "5 of 5 filed today, cap reached", tone: "warn", failed: false });
+    expect(line(view([], store([], 4, true)))).toEqual({ summary: "4 of 5 filed today", failed: false });
+  });
+
+  it("names observe mode, which no cap holds back, and still counts failures", () => {
+    const rules: SentinelRules = { ...RULES, mode: "observe" };
+    expect(line(view([], { ...store([], 5, true), rules }))).toEqual({ summary: "Observe mode: nothing is filed", failed: false });
+    expect(line(view(failures, { rules }))).toEqual({
+      summary: "Observe mode: nothing is filed, 2 failed to file",
+      tone: "warn",
+      failed: false,
+    });
+  });
+
+  it("says a switched-off sentinel is off, without its old troubles", () => {
+    expect(line(view([], { ...store(failures, 5, true), rules: { ...RULES, enabled: false } }))).toEqual({
+      summary: "Off: disabled in config",
+      failed: false,
+    });
+  });
+
+  it("counts what was seen with no rules to name a cap", () => {
+    expect(line(view([], { rules: null }))).toEqual({ summary: "Nothing seen yet", failed: false });
+    expect(line(view([issue("1"), issue("2")], { rules: null }))).toEqual({ summary: "2 seen", failed: false });
+    expect(line(view(failures, { rules: null }))).toEqual({ summary: "3 seen, 2 failed to file", tone: "warn", failed: false });
+  });
+
+  it("fails when the store could not be read, even with the sentinel off", () => {
+    const failed = { summary: "Could not be read", tone: "warn", failed: true };
+    expect(line(view([], { issues: null, problem: "exit 1" }))).toEqual(failed);
+    expect(line(view([], { issues: null, problem: "exit 1", rules: { ...RULES, enabled: false } }))).toEqual(failed);
+  });
+});
+
+describe("the sentinel's chips", () => {
+  const chips = (issues: SentinelIssueRow[]) => sentinelChips(sentinelPanel(view(issues), NOW, REPO)!);
+
+  it("lists the four groups in the panel's order, with a short label for observed", () => {
+    expect(chips([issue("1"), issue("2"), issue("3", { state: "filed" })])).toEqual([
+      { id: "filed", label: "Filed", note: null, count: 1 },
+      { id: "drafted", label: "Drafted", note: null, count: 0 },
+      { id: "failed", label: "Failed to file", note: null, count: 0 },
+      { id: "observed", label: "Observed", note: "Over the bar, not drafted yet", count: 2 },
+    ]);
+  });
+
+  it("adds what would have been filed last, only when there is some", () => {
+    const listed = chips([issue("1", { state: "drafted", mode: "observe", draftTitle: "Checkout crashes on submit" })]);
+    expect(listed).toHaveLength(5);
+    expect(listed[4]).toEqual({ id: "would-have-filed", label: "Would have filed", note: null, count: 1 });
+  });
+
+  it("starts on the failures, else the first group with rows, else the first group", () => {
+    expect(firstSentinelChip(chips([issue("1", { state: "filed" }), issue("2", { state: "failed" })]))).toBe("failed");
+    expect(firstSentinelChip(chips([issue("1"), issue("2", { state: "drafted" })]))).toBe("drafted");
+    expect(firstSentinelChip(chips([]))).toBe("filed");
+  });
+
+  it("has no chip to start on when the store could not be read", () => {
+    const panel = sentinelPanel(view([], { issues: null, problem: "exit 1" }), NOW, REPO)!;
+    expect(firstSentinelChip(sentinelChips(panel))).toBeNull();
   });
 });
