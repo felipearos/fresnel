@@ -172,7 +172,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/": 2.5,
   "/loops/ada": 1.5,
   "/notifications": 1.3,
-  "/backlog": 5,
+  "/backlog": 1.6,
   "/ci": 2.5,
   "/usage": 4.5,
   "/learnings": 1,
@@ -5915,6 +5915,19 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       return count;
     }
 
+    /** Opens every closed section of the page, and the ones inside them. Clicked in the page: one can lie under a bar. */
+    async function openFolds(page: Page): Promise<void> {
+      await page.waitForFunction(
+        () => {
+          const closed = document.querySelectorAll<HTMLElement>('[data-page-body] [data-slot="collapsible-trigger"][data-state="closed"]');
+          for (const trigger of closed) trigger.click();
+          return closed.length === 0;
+        },
+        undefined,
+        { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+      );
+    }
+
     /**
      * Whether each element is whole on the screen. Asked of the screen too,
      * which knows what the header, a bar at the bottom or the demo's banner
@@ -5965,8 +5978,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
-    it("show 30 characters of a title in By spec beside its chip, and the rest on a tap", async () => {
+    it("show 30 characters of a title in By state beside its chip, and the rest on a tap", async () => {
       await onPhone("/backlog", SCREENS[0], async (page) => {
+        await page.getByRole("button", { name: "By state" }).tap();
+        await openFolds(page);
+        await settled(page, SCREENS[0].width);
         const LONG = "Move every upload of a workspace to the new region without a pause in the service, and tell each member of it when theirs is done";
         const seen = await page.evaluate((long) => {
           const rows = [...document.querySelectorAll("[data-row-title]")].map((title) => {
@@ -5998,10 +6014,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
     /**
      * Has one of the demo's own answers replaced: the backlog's read by an
-     * unread one, by none at all, or by one with nothing for the operator; or
+     * unread one, by none at all, by one with nothing for the operator, or by
+     * one with a blocker in another repository than its ticket; or
      * the refusal of a ticket's repository by a machine that takes it.
      */
-    async function withFrontier(page: Page, answer: "unread" | "held" | "nothing for you" | "routed"): Promise<void> {
+    async function withFrontier(page: Page, answer: "unread" | "held" | "nothing for you" | "blocker in web" | "routed"): Promise<void> {
       await page.addInitScript((how) => {
         // The demo puts its `fetch` in place before the page's first read, so this waits for that one and wraps it.
         let current = window.fetch;
@@ -6021,6 +6038,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
               if (how === "nothing for you") {
                 // What only a loop can move on is left: the groups that are ready.
                 return Response.json({ ...read, prs: [], view: { ...read.view!, human: [], stuck: [], stuckReasons: [], blocked: [], inFlight: [], tree: [] } } satisfies FrontierRead);
+              }
+              if (how === "blocker in web") {
+                // 4094 holds 4123, an `api` ticket: the showcase itself has no blocker that a repository filter hides.
+                const view = JSON.parse(JSON.stringify(read.view), (_key, value: { number?: number } | null) => (value?.number === 4094 ? { ...value, repo: "web" } : value)) as FrontierRead["view"];
+                return Response.json({ ...read, view } satisfies FrontierRead);
               }
               return Response.json({ ...read, view: null, problem: "gh: the host is away" });
             }) as typeof window.fetch;
@@ -6181,8 +6203,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await page.locator("[data-frame-header]").getByRole("button", { name: "About this page" }).tap();
           const help = page.locator("[data-page-help]");
           await help.getByText(PROSE).waitFor();
-          // A mark that is a character is in the same element as its word.
-          for (const mark of ["ready", "blocked", "merged", "for you"]) {
+          // Each word is in one element with its mark, which is drawn and has no text.
+          for (const mark of ["ready", "blocked", "merged", "waits on you"]) {
             expect(await help.getByText(new RegExp(`^\\W*${mark}$`)).isVisible(), mark).toBe(true);
           }
         });
@@ -6429,6 +6451,251 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           for (const panel of ["Needs a migration", "Stuck for another reason"]) expect(await body.getByText(panel, { exact: true }).isVisible(), panel).toBe(true);
           expect(await body.locator('[id$="-for-you"]').getByText("no loop will start or finish these; they wait on you").isVisible()).toBe(true);
           expect(await page.locator('[data-record^="backlog-ticket"]').count()).toBe(0);
+        } finally {
+          await context.close();
+        }
+      });
+    });
+
+    describe("the plan spec by spec (#1004)", () => {
+      const REPORTS = "Reports: the whole feature";
+      const SCHEDULING = "Reports: scheduling";
+      const ROLES = "Roles and permissions";
+      const FINISHED = "Finished specs";
+      /** The view's folds, in the order of the showcase's tree. */
+      const FOLDS = [REPORTS, SCHEDULING, ROLES, "Standalone", FINISHED];
+
+      const headers = (page: Page): Locator => pageBody(page).locator('[data-slot="fold"] [data-slot="collapsible-trigger"]');
+      /** The fold with this title. The nearest one around its header, since a finished spec's is in another fold. */
+      const foldOf = (page: Page, title: string): Locator => headers(page).filter({ hasText: new RegExp(`^${title}`) }).locator('xpath=ancestor::*[@data-slot="fold"][1]');
+      /** A ticket's row in one fold: For you can have one of its own for the same ticket. */
+      const rowIn = (fold: Locator, issue: number): Locator => fold.locator(`#backlog-row-${issue} [data-slot="record-row"]`);
+      const searchBox = (page: Page): Locator => page.getByRole("searchbox", { name: "Search the backlog" });
+
+      /** The view's folds as they stand: title, last line of the header, whether it is open. For you and Waiting come before them. */
+      const foldsOf = async (page: Page): Promise<{ title: string; line: string; open: boolean }[]> =>
+        (
+          await headers(page).evaluateAll((all) =>
+            all.map((header) => {
+              const lines = (header as HTMLElement).innerText.trim().split("\n");
+              return { title: lines[0]!, line: lines.at(-1)!, open: header.getAttribute("data-state") === "open" };
+            }),
+          )
+        ).filter(({ title }) => title !== "For you" && title !== "Waiting, not on you");
+
+      async function openFold(page: Page, title: string): Promise<Locator> {
+        const fold = foldOf(page, title);
+        await headerOf(fold).first().tap();
+        await ticketRows(fold).first().waitFor();
+        return fold;
+      }
+
+      /** Has a fold show every row, and returns how many its button said there are. */
+      async function showAllIn(fold: Locator): Promise<number> {
+        const button = fold.getByRole("button", { name: /^Show all \d+$/ });
+        const count = await numberIn(button);
+        await button.tap();
+        await fold.getByRole("button", { name: "Show fewer" }).waitFor();
+        return count;
+      }
+
+      const chooseShow = async (page: Page, show: "Open" | "All"): Promise<void> => {
+        const chip = page.getByRole("group", { name: "Show tickets" }).getByRole("button", { name: new RegExp(`^${show}`) });
+        await chip.tap();
+        await expect.poll(() => chip.getAttribute("aria-pressed"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+      };
+
+      /** Taps the blocker `issue` in the open sheet, and checks that the page lands on its row and stays there. */
+      async function jumpTo(page: Page, issue: number, title: string): Promise<void> {
+        await alertSheet(page).getByRole("button", { name: `Show #${issue} in the backlog`, exact: true }).tap();
+        await alertSheet(page).waitFor({ state: "detached" });
+        const place = foldOf(page, title).locator(`#backlog-row-${issue}`);
+        await expect.poll(() => place.evaluateAll(inSight), { timeout: RENDER_TIMEOUT_MS, message: `#${issue} in sight` }).toEqual([true]);
+        const at = await scrollOf(page);
+        // Its flash outlasts whatever could still move the page: the focus going back, the router putting back a scroll.
+        await expect.poll(() => place.evaluate((element) => element.getAnimations().length), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+        await settled(page, SCREENS[0].width);
+        expect(await place.evaluateAll(inSight)).toEqual([true]);
+        expect(await scrollOf(page)).toBe(at);
+        expect(await place.evaluate((element) => element === document.activeElement)).toBe(true);
+        expect(await alertSheet(page).count()).toBe(0);
+      }
+
+      it.each(SCREENS)("opens as closed folds, each with its progress in one line, at $width px", async (screen) => {
+        await onPhone("/backlog", screen, async (page) => {
+          const folds = await foldsOf(page);
+          expect(folds.map(({ title }) => title)).toEqual(FOLDS);
+          expect(folds.filter(({ open }) => open)).toEqual([]);
+          const line = (title: string): string => folds.find((fold) => fold.title === title)!.line;
+          expect(line(REPORTS)).toBe("#4140 · 3 open · 3 done · 1 ready");
+          expect(line(ROLES)).toBe("#4144 · 5 open · 4 blocked · 1 ready");
+          for (const title of [REPORTS, SCHEDULING, ROLES]) expect(line(title)).toMatch(/^#\d+ · \d+ open( · \d+ (done|for you|blocked|ready))*$/);
+          expect(line("Standalone")).toMatch(/^\d+ open( · \d+ (done|for you|blocked|ready))*$/);
+          expect(line(FINISHED)).toBe("every child has closed");
+          const cut = await headers(page).locator(".truncate").evaluateAll((all) => all.filter((element) => element.scrollWidth > element.clientWidth).map((element) => element.textContent));
+          expect(cut).toEqual([]);
+        });
+      });
+
+      it.each(SCREENS)("steps a chain in by 12px and no further than twice, and says what blocks each, at $width px", async (screen) => {
+        await onPhone("/backlog", screen, async (page) => {
+          const fold = await openFold(page, ROLES);
+          const boxes = await Promise.all([4144, 4119, 4120, 4121, 4122].map((issue) => boxOf(rowIn(fold, issue).locator(".line-clamp-2"))));
+          expect(boxes.map(({ x }) => Math.round(x - boxes[0]!.x))).toEqual([0, 12, 24, 24, 24]);
+          expect(boxes[4]!.width).toBe(boxes[3]!.width);
+          expect(await factsOf(rowIn(fold, 4122))).toContain("blocked by #4120, #4121");
+          expect(await factsOf(rowIn(fold, 4123))).toContain("blocked by #4094, #4120");
+        });
+      });
+
+      it("opens a spec's own sheet from the first row of its fold", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          const first = ticketRows(await openFold(page, ROLES)).first();
+          expect(await first.getAttribute("data-record")).toBe("backlog-ticket:4144");
+          expect((await openAlert(page, first)).subject).toBe(ROLES);
+          expect((await fieldsOf(page)).Ticket).toMatch(/^#4144\b/);
+        });
+      });
+
+      it("shows as many tickets with no spec as the button under the first ones says", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          const fold = await openFold(page, "Standalone");
+          const before = await ticketRows(fold).count();
+          const count = await showAllIn(fold);
+          expect(count).toBeGreaterThan(before);
+          expect(await ticketRows(fold).count()).toBe(count);
+        });
+      });
+
+      it("goes from a blocker in the sheet to its row in a closed fold, a spec's own among them", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          const fold = await openFold(page, "Standalone");
+          await showAllIn(fold);
+          await openAlert(page, rowIn(fold, 4137));
+          expect(await headerOf(foldOf(page, ROLES)).getAttribute("data-state")).toBe("closed");
+          await jumpTo(page, 4144, ROLES);
+        });
+      });
+
+      it("goes from a blocker to its row past the first ones of an open fold", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          const standalone = await openFold(page, "Standalone");
+          const roles = await openFold(page, ROLES);
+          expect(await rowIn(standalone, 4094).count()).toBe(0);
+          await openAlert(page, rowIn(roles, 4123));
+          await jumpTo(page, 4094, "Standalone");
+        });
+      });
+
+      it("goes from a blocker to its row that the search had hidden, and clears the search", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          await searchBox(page).tap();
+          await page.keyboard.type("shared PDF");
+          await expect.poll(async () => (await foldsOf(page)).map(({ title }) => title), { timeout: RENDER_TIMEOUT_MS }).toEqual(["Standalone"]);
+          await openAlert(page, rowIn(foldOf(page, "Standalone"), 4151));
+          await jumpTo(page, 4119, ROLES);
+          expect(await searchBox(page).inputValue()).toBe("");
+        });
+      });
+
+      it("goes from a blocker to its row in another repository, and leaves a filter that still draws it", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          const repositories = page.getByRole("group", { name: "Show the tickets of" });
+          const pressed = (): Promise<string[]> => repositories.locator('[aria-pressed="true"]').allInnerTexts();
+          await repositories.getByRole("button", { name: "web", exact: true }).tap();
+          await expect.poll(pressed, { timeout: RENDER_TIMEOUT_MS }).toEqual(["web"]);
+          const fold = await openFold(page, SCHEDULING);
+          // An `api` ticket, kept as the one that holds a `web` one: the showcase has no blocker that this filter hides.
+          expect(await factsOf(rowIn(fold, 4118))).toBe("#4118 · blocked by #4115");
+          await openAlert(page, rowIn(fold, 4118));
+          await jumpTo(page, 4115, SCHEDULING);
+          expect(await pressed()).toEqual(["web"]);
+        });
+      });
+
+      it("goes from a blocker to its row that the repository filter had hidden, and clears the filter", async () => {
+        await onFrontier("blocker in web", async (page) => {
+          const choice = (name: string): Locator => page.getByRole("group", { name: "Show the tickets of" }).getByRole("button", { name, exact: true });
+          await choice("api").tap();
+          await expect.poll(() => choice("api").getAttribute("aria-pressed"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+          await openAlert(page, rowIn(await openFold(page, ROLES), 4123));
+          await jumpTo(page, 4094, "Standalone");
+          expect(await choice("All repositories").getAttribute("aria-pressed")).toBe("true");
+        });
+      });
+
+      it("does not open the sheet again on Back after such a jump", async () => {
+        // From another page, so that Back has somewhere to go.
+        await onPhone("/", SCREENS[0], async (page) => {
+          await page.getByRole("link", { name: /^Backlog/ }).last().tap();
+          await page.waitForURL(`**${ofProject("/backlog")}`);
+          await headers(page).first().waitFor();
+          await settled(page, SCREENS[0].width);
+          await openAlert(page, rowIn(await openFold(page, ROLES), 4123));
+          await jumpTo(page, 4120, ROLES);
+          await page.goBack();
+          await page.waitForURL(`**${ofProject("/")}`);
+          expect(await alertSheet(page).count()).toBe(0);
+          await page.goForward();
+          await page.waitForURL(`**${ofProject("/backlog")}`);
+          await headers(page).first().waitFor();
+          await settled(page, SCREENS[0].width);
+          expect(await alertSheet(page).count()).toBe(0);
+        });
+      });
+
+      it("says in a closed ticket's sheet that it is done, and by which pull request", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          await chooseShow(page, "All");
+          const row = rowIn(await openFold(page, REPORTS), 4100);
+          expect(await row.getAttribute("data-record")).toBe("backlog-ticket:closed-4100");
+          await openAlert(page, row);
+          expect(await fieldsOf(page)).toMatchObject({ State: "done", "Pull request": "PR #7100: merged" });
+          expect(await alertSheet(page).innerText()).not.toContain("No longer in the open backlog");
+        });
+      });
+
+      it("opens the folds that hold a match while it searches, and closes them again after", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          await searchBox(page).tap();
+          await page.keyboard.type("export");
+          const FAST = "Exports: make them fast";
+          await expect.poll(async () => (await foldsOf(page)).map(({ title, open }) => [title, open]), { timeout: RENDER_TIMEOUT_MS }).toEqual([REPORTS, "Standalone", FINISHED, FAST].map((title) => [title, true]));
+          for (const [title, issue] of [[REPORTS, 4101], ["Standalone", 4107], [FAST, 4086]] as const) expect(await rowIn(foldOf(page, title), issue).isVisible(), `#${issue}`).toBe(true);
+
+          await page.getByRole("button", { name: "Clear search" }).tap();
+          await expect.poll(async () => (await foldsOf(page)).map(({ title, open }) => [title, open]), { timeout: RENDER_TIMEOUT_MS }).toEqual(FOLDS.map((title) => [title, false]));
+        });
+      });
+
+      it.each(["Open", "All"] as const)("has no fault with every fold open and every row shown, on Show: %s", async (show) => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          await chooseShow(page, show);
+          await openFolds(page);
+          expect((await foldsOf(page)).map(({ title }) => title)).toEqual([...FOLDS, "Exports: make them fast"]);
+          const standalone = foldOf(page, "Standalone");
+          const count = await showAllIn(standalone);
+          expect(await ticketRows(standalone).count()).toBe(count);
+          const faults: string[] = [];
+          for (const screen of SCREENS) {
+            await page.setViewportSize(screen);
+            await settled(page, screen.width);
+            for (const { rule, element, detail } of await page.evaluate(auditPage)) faults.push(`${screen.width}px: ${rule}: ${element} (${detail})`);
+          }
+          expect(faults).toEqual([]);
+        });
+      });
+
+      it("stays a tree on a desktop", async () => {
+        const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await page.goto(`${demo!.origin}${ofProject("/backlog")}`);
+          expect(await rendered(page)).toBe(true);
+          await pageBody(page).locator('li[data-issue="4122"]').waitFor();
+          expect(await pageBody(page).locator("li[data-issue]").count()).toBeGreaterThan(10);
+          expect(await pageBody(page).locator('[data-slot="fold"], [data-record^="backlog-ticket"]').count()).toBe(0);
         } finally {
           await context.close();
         }

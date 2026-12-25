@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { FrontierTreeGroup, FrontierTreeNode, FrontierView, ParkReason, PullStatusView, StuckReason } from "../contracts";
-import { type FactSources, ticketFacts } from "./backlog-facts";
+import { closedFacts, type FactSources, ticketFacts } from "./backlog-facts";
 import { type BacklogLoop, HUMAN_TITLE } from "./backlog-model";
 import { ticketActors } from "./blocked-model";
 import { setTrackerLinks } from "./issue-link";
@@ -254,5 +254,36 @@ describe("a ticket's pull request", () => {
     const stuckReasons = [stuck(1, { pr: 60, repo: "api" }), stuck(2, { pr: 60, repo: "web" })];
     expect(factsOf(1, { stuckReasons }, { prs: [away, home] })?.pull).toEqual({ pr: 60, standing: home });
     expect(factsOf(2, { stuckReasons }, { prs: [home, away] })?.pull).toEqual({ pr: 60, repo: "web", standing: away });
+  });
+});
+
+describe("closedFacts", () => {
+  const closed = (issue: number, tree: FrontierTreeGroup[], prs: PullStatusView[] | null = null) => closedFacts(issue, { view: view({ tree }), prs });
+
+  it("says where a closed ticket was and which PR closed it, and nothing of who acts", () => {
+    const merged = pull(1, 7, { state: "merged" });
+    expect(closed(1, [group({}, [node(1, { state: "done", title: "Shipped", repo: "web" })])], [merged])).toMatchObject({
+      number: 1,
+      title: "Shipped",
+      repo: "web",
+      state: "done",
+      actor: null,
+      pull: { pr: 7, standing: merged },
+      spec: { number: 10, title: "The spec" },
+    });
+  });
+
+  it("knows a spec that has closed by its missing state", () => {
+    expect(closed(10, [group({ state: null }, [])])).toMatchObject({ title: "The spec", state: "done", pull: null, spec: null });
+  });
+
+  it("does not say that a spec has closed when the read only has its number", () => {
+    expect(closed(10, [group({ state: null, title: null }, [node(1)])])).toMatchObject({ number: 10, title: "", state: null });
+  });
+
+  it("is null for an open one, and for one the tree does not have", () => {
+    expect(closed(1, [group({}, [node(1)])])).toBeNull();
+    expect(closed(10, [group({ state: "open" }, [])])).toBeNull();
+    expect(closed(99, [])).toBeNull();
   });
 });
