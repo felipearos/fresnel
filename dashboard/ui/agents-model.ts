@@ -406,6 +406,33 @@ export function nextAction(agent: Pick<PendingAgentView, "status" | "pr">): Next
   return green && pr.mergeable !== false && pr.mergeable !== null ? "merge" : "open-pr";
 }
 
+/** `, checks running, has conflicts` after a PR's title; "mergeable" is left out, since the step itself says it. */
+const prChecksSuffix = (pr: RosterPrView | null): string => {
+  const checks = prChecksText(pr).replace(" · mergeable", "").replace(" · ", ", ");
+  return checks === "" ? "" : `, ${checks}`;
+};
+
+/** A new agent's next step as the one line its row on a phone has room for. */
+export function nextStepLine(agent: PendingAgentView): string {
+  const title = pendingCard(agent).pr?.title ?? "PR";
+  switch (nextAction(agent)) {
+    case "merge":
+      return `Merge ${title}${prChecksSuffix(agent.pr)}`;
+    case "open-pr":
+      return `Open ${title}${prChecksSuffix(agent.pr)}`;
+    case "wait":
+      return `${title} merged, waiting for the base branch`;
+    case "retry-pr":
+      // The roster entry carries the role, so a PR cannot be opened without one.
+      return agent.role === null ? "Choose its role, then open the roster PR again" : "Open the roster PR again";
+    case "start": {
+      // Only a fail counts: an unknown item says nothing about the agent.
+      const failing = readinessGroups(readinessLines(agent)).blocks.filter((line) => line.state === "fail").length;
+      return failing === 0 ? "Start it" : `Start it, ${failing} ${failing === 1 ? "check fails" : "checks fail"}`;
+    }
+  }
+}
+
 /** Which step of the flow a pending agent is on, for its card's progress bar. */
 export const agentStage = (agent: Pick<PendingAgentView, "status">): FlowStep => (agent.status === "ready" ? "start" : "merge");
 

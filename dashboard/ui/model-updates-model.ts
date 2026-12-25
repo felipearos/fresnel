@@ -68,6 +68,21 @@ export function updatePanel(view: ModelUpdatesView, nowMs: number, day: (iso: st
   return panel;
 }
 
+/**
+ * The panel's one line while it is folded; null when there is nothing to say.
+ * Agents that already moved are named only when no other is behind: they need
+ * no answer, just their next start.
+ */
+export function updatesLine(asking: number, quiet: number, moved: number): string | null {
+  const behind = asking + quiet;
+  if (behind > 0) {
+    const notAsking = quiet === 0 ? "" : asking === 0 ? ", not asking" : `, ${quiet} not asking`;
+    return `${behind} ${behind === 1 ? "agent runs" : "agents run"} an older model${notAsking}`;
+  }
+  if (moved === 0) return null;
+  return moved === 1 ? "1 waits for its next start" : `${moved} wait for their next start`;
+}
+
 /** The request body `POST /api/lineup/updates/answer` takes for one card. */
 export function answerBody(agent: Pick<ModelUpdateAgentView, "project" | "block">, answer: ModelUpdateAnswer): Record<string, unknown> {
   return agent.project === null ? { fileDefault: true, answer } : { block: agent.block, answer };
