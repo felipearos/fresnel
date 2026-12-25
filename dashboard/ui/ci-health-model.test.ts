@@ -14,6 +14,7 @@ import type {
   CiHealthView,
   CiMetricsView,
   CiParkedView,
+  CiRevertView,
   Dashboard,
   DashboardLoop,
   LoopRole,
@@ -32,11 +33,16 @@ import {
   ciStrip,
   ciTrend,
   costParts,
+  costSummary,
+  dayAfterKey,
+  doctorsSummary,
+  historySummary,
   incidentTone,
   mainBlock,
   mainTone,
   mainWord,
   matchingCases,
+  nearestDay,
   needsYou,
   needText,
   parkedFacts,
@@ -45,7 +51,10 @@ import {
   repoMains,
   retryLine,
   retryTone,
+  revertFacts,
+  revertKey,
   ruleText,
+  shortCommit,
   spanSince,
   stateWord,
   subjectOf,
@@ -868,6 +877,116 @@ describe("the Tests and Parked tickets folds (#1031)", () => {
     expect(parkedFacts(parkedOn(1))).toEqual(["confirmed", "never unparked"]);
     expect(parkedFacts(parkedOn(1, { state: "fixing", heldBy: "doc", unparks: [unpark] }))).toEqual(["fixing", "doc", "unparked 1 time"]);
     expect(parkedFacts(parkedOn(1, { state: "handed-off", unparks: [unpark, unpark] }))).toEqual(["handed off", "unparked 2 times"]);
+  });
+});
+
+describe("the Cost, History and Doctors folds (#1032)", () => {
+  const ref = (issue: number): string => `#${issue}`;
+  const revert = (over: Partial<CiRevertView> = {}): CiRevertView => ({
+    culprit: "0123456789abcdef",
+    case: "regression:a.test.ts > one",
+    issue: 4100,
+    pr: null,
+    forwardIssue: null,
+    state: "abandoned",
+    ...over,
+  });
+
+  const cost = (lost: { reds: number; minutes: number | null }, ciMinutes: number | null, unreadable: string[] = []): string => {
+    const { waits } = view();
+    return costSummary(view({ lostTime: { medianBuildMinutes: null, ...lost }, waits: { ...waits, day: { ...waits.day, ciMinutes }, unreadable } }));
+  };
+
+  it("sums up the cost as the time lost and the CI wait", () => {
+    expect(cost({ reds: 6, minutes: 66 }, 11.5, ["/w/gone"])).toBe("66 min lost, 11.5 min CI wait");
+  });
+
+  it("counts the flake reds that have no minutes, and says when there was none", () => {
+    expect(cost({ reds: 6, minutes: null }, 3)).toBe("6 flake reds, 3 min CI wait");
+    expect(cost({ reds: 1, minutes: 0 }, 3)).toBe("1 flake red, 3 min CI wait");
+    expect(cost({ reds: 0, minutes: null }, 3)).toBe("no flake reds in 24 h, 3 min CI wait");
+  });
+
+  it("says nobody waited only when every worktree was read", () => {
+    expect(cost({ reds: 0, minutes: null }, null)).toBe("no flake reds in 24 h, no CI wait");
+    expect(cost({ reds: 0, minutes: null }, null, ["/w/gone"])).toBe("no flake reds in 24 h, CI wait unknown");
+    expect(cost({ reds: 0, minutes: null }, 0)).toBe("no flake reds in 24 h, 0 min CI wait");
+  });
+
+  const history = (reds: number, reverts: CiRevertView[] = [], recorded = true): string => {
+    const days = Array.from({ length: 14 }, (_, index) => ({ day: `2026-10-${String(index + 1).padStart(2, "0")}`, knownFlakeReds: index === 0 ? reds : 0, parkedOnFlake: 0 }));
+    return historySummary(view({ metrics: { days, reds, parkedPeak: 0, recorded }, reverts }));
+  };
+
+  it("sums up the history as the fortnight's reds and the abandoned reverts", () => {
+    expect(history(55, [revert(), revert({ state: "open" })])).toBe("55 flake reds in 14 days, 1 revert abandoned");
+    expect(history(1, [revert(), revert()])).toBe("1 flake red in 14 days, 2 reverts abandoned");
+    expect(history(55, [revert({ state: "open" })])).toBe("55 flake reds in 14 days");
+  });
+
+  it("tells a quiet fortnight from one nobody recorded", () => {
+    expect(history(0)).toBe("no flake reds in 14 days");
+    expect(history(0, [], false)).toBe("no days recorded yet");
+    expect(history(0, [revert()], false)).toBe("no days recorded yet, 1 revert abandoned");
+  });
+
+  it("names the test each doctor is on, or that it has none", () => {
+    const rows = [{ loop: "doc", case: regression() }, { loop: "dora", case: null }];
+    expect(doctorsSummary(rows, true, ref)).toBe("doc: exports a month, dora: no case");
+    expect(doctorsSummary(rows.slice(1), false, ref)).toBe("dora: case unknown");
+    expect(doctorsSummary([], true, ref)).toBe("");
+  });
+
+  it("names a parked case by its ticket", () => {
+    const parked = (subject: string) => doctorsSummary([{ loop: "doc", case: kase({ key: `parked:${subject}`, subject, kind: "parked" }) }], true, ref);
+    expect(parked("4138")).toBe("doc: parked ticket #4138");
+    expect(parked("OPS-12")).toBe("doc: parked ticket OPS-12");
+  });
+
+  it("keys a revert by its whole commit and shows a short one", () => {
+    expect(revertKey(revert())).toBe("revert:0123456789abcdef");
+    expect(shortCommit(revert())).toBe("0123456");
+  });
+
+  it("gives a revert's ticket, and its forward fix when there is one", () => {
+    expect(revertFacts(revert(), ref)).toEqual(["#4100"]);
+    expect(revertFacts(revert({ forwardIssue: 4101 }), ref)).toEqual(["#4100", "forward fix #4101"]);
+  });
+});
+
+describe("the day the trend chart shows (#1032)", () => {
+  it("is the column under the touch", () => {
+    // 14 columns of 20 px.
+    expect([0, 19, 20, 150, 259, 260, 279].map((x) => nearestDay(x, 280, 14))).toEqual([0, 0, 1, 7, 12, 13, 13]);
+  });
+
+  it("stays on the chart when the touch leaves it", () => {
+    expect(nearestDay(-30, 280, 14)).toBe(0);
+    expect(nearestDay(280, 280, 14)).toBe(13);
+    expect(nearestDay(900, 280, 14)).toBe(13);
+  });
+
+  it("is today while the plot has no width, and the first when there are no days", () => {
+    expect(nearestDay(10, 0, 14)).toBe(13);
+    expect(nearestDay(10, Number.NaN, 14)).toBe(13);
+    expect(nearestDay(Number.NaN, 280, 14)).toBe(13);
+    expect(nearestDay(10, 280, 0)).toBe(0);
+    expect(nearestDay(10, 0, 0)).toBe(0);
+  });
+
+  it.each([
+    ["ArrowLeft", 4, 0, 12],
+    ["ArrowDown", 4, 0, 12],
+    ["ArrowRight", 6, 1, 13],
+    ["ArrowUp", 6, 1, 13],
+    ["Home", 0, 0, 0],
+    ["End", 13, 13, 13],
+  ])("moves on %s, and stops at either end", (key, fromMiddle, fromFirst, fromLast) => {
+    expect([5, 0, 13].map((at) => dayAfterKey(key, at, 14))).toEqual([fromMiddle, fromFirst, fromLast]);
+  });
+
+  it("leaves every other key to the page", () => {
+    for (const key of ["Enter", "Tab", "a", "PageUp"]) expect(dayAfterKey(key, 5, 14)).toBeNull();
   });
 });
 
