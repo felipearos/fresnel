@@ -29,6 +29,13 @@ import { RecordList, RecordRow } from "./record-row";
 import { pullHref, pullTab, repositories, ticketRepo } from "./repositories";
 import type { DetailSheetControl } from "./use-detail-sheet";
 
+/**
+ * The record of a row that shows a closed ticket. Its sheet may say so, while
+ * the sheet of a ticket that closes under it says that it left the backlog.
+ */
+export const closedRecord = (issue: number): string => `closed-${issue}`;
+const issueOf = (record: string): number => Number(record.replace(/^closed-/, ""));
+
 /** How many tickets For you shows before "Show all". */
 const FIRST = 5;
 
@@ -171,19 +178,29 @@ function HeldTalk({ loop, ticket, live, foot }: Asked & { live: boolean; foot: H
 
 export interface TicketSheetProps {
   sheet: DetailSheetControl;
-  /** The ticket as the page's last read has it: null once it left the backlog, undefined while there is no read. */
-  find: (issue: number) => TicketFacts | null | undefined;
+  /** The ticket as the page's last read has it: null once it left the backlog, undefined while there is no read. `closed` for one whose row said it is closed. */
+  find: (issue: number, closed: boolean) => TicketFacts | null | undefined;
   /** The whole backlog, whatever the page is filtered to: a ticket sent to a repository can leave the filter with its sheet open. */
   view: FrontierView | null;
   actors: ReadonlyMap<number, TicketActor>;
   loops: readonly Pick<DashboardLoop, "loop" | "supervisor">[];
   repoUrl: string | null;
+  /** The tickets with a row in By spec, which a blocker's number can lead to. */
+  drawn: ReadonlySet<number>;
+  /** Goes to a drawn ticket's row, once the sheet is away. */
+  onShow: (issue: number) => void;
 }
 
 /** The sheet of the ticket a row opened: all the page knows of it, and what can be done. */
-export function TicketSheet({ sheet, find, view, actors, loops, repoUrl }: TicketSheetProps) {
+export function TicketSheet({ sheet, find, view, actors, loops, repoUrl, drawn, onShow }: TicketSheetProps) {
   const sends = useSends();
-  const shown = sheet.record === null ? null : Number(sheet.record);
+  /** The blocker to go to when the sheet has closed: until then it holds the page's scroll and its focus. */
+  const next = useRef<number | null>(null);
+  const showBlocker = (issue: number) => {
+    next.current = issue;
+    sheet.close();
+  };
+  const shown = sheet.record === null ? null : issueOf(sheet.record);
   /** The loop that gave up on the ticket on show. */
   const loop = view === null || shown === null ? null : blockingLoop(view, shown, loops.map((entry) => entry.loop));
   const [held, setHeld] = useState<readonly Asked[]>([]);
@@ -197,12 +214,17 @@ export function TicketSheet({ sheet, find, view, actors, loops, repoUrl }: Ticke
     <>
       <DetailSheet
         sheet={sheet}
-        find={(record) => find(Number(record))}
+        find={(record) => find(issueOf(record), record !== String(issueOf(record)))}
+        onClosed={() => {
+          const issue = next.current;
+          next.current = null;
+          if (issue !== null) onShow(issue);
+        }}
         texts={{ gone: "No longer in the open backlog. Below is how it was last seen.", missing: "No longer in the open backlog." }}
       >
         {(facts) => ({
           title: facts.title || issueRef(facts.number),
-          body: <TicketBody facts={facts} repoUrl={repoUrl} />,
+          body: <TicketBody facts={facts} repoUrl={repoUrl} drawn={drawn} onBlocker={showBlocker} />,
           foot: (
             <TicketFoot
               facts={facts}
@@ -232,7 +254,12 @@ function pullWords({ pr, standing }: TicketPullFact): string {
   return `PR #${pr}${standing.draft ? ", draft" : ""}: ${word === why ? word : `${word}, ${why}`}`;
 }
 
-function TicketBody({ facts, repoUrl }: { facts: TicketFacts; repoUrl: string | null }) {
+interface TicketBodyProps extends Pick<TicketSheetProps, "repoUrl" | "drawn"> {
+  facts: TicketFacts;
+  onBlocker: (issue: number) => void;
+}
+
+function TicketBody({ facts, repoUrl, drawn, onBlocker }: TicketBodyProps) {
   const { actor } = facts;
   const repo = ticketRepo(facts.repo);
   const lines = (text: string) => <span className="whitespace-pre-line">{text}</span>;
@@ -261,9 +288,21 @@ function TicketBody({ facts, repoUrl }: { facts: TicketFacts; repoUrl: string | 
     "Blocked by",
     facts.blockers.length + facts.foreignBlockers.length === 0 ? null : (
       <span className="flex flex-wrap gap-x-3">
-        {facts.blockers.map((issue) => (
-          <IssueLink key={issue} repoUrl={repoUrl} issue={issue} />
-        ))}
+        {facts.blockers.map((issue) =>
+          drawn.has(issue) ? (
+            <button
+              key={issue}
+              type="button"
+              aria-label={`Show ${issueRef(issue)} in the backlog`}
+              className="min-h-8 min-w-8 cursor-pointer text-left underline decoration-dotted underline-offset-4"
+              onClick={() => onBlocker(issue)}
+            >
+              {issueRef(issue)}
+            </button>
+          ) : (
+            <IssueLink key={issue} repoUrl={repoUrl} issue={issue} />
+          ),
+        )}
         {facts.foreignBlockers.length > 0 && (
           <span className="min-w-0">
             <ForeignBlockers blockers={facts.foreignBlockers} />

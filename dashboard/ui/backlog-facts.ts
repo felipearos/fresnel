@@ -156,3 +156,34 @@ export function ticketFacts(issue: number, { view, actors, loops, prs, nowMs }: 
     dropped: droppedByNumber(view).get(issue) ?? [],
   };
 }
+
+/**
+ * What the read still knows of a ticket or spec that has closed, for a row
+ * that shows it: where it was, and the PR that closed it. Null when the tree
+ * has no such ticket.
+ */
+export function closedFacts(issue: number, { view, prs }: Pick<FactSources, "view" | "prs">): TicketFacts | null {
+  const { heading, node, spec } = placeOf(issue, view);
+  const closing = trackerKind() === "github" ? prs?.find((pull) => pull.issue === issue) : undefined;
+  if (heading === null && node?.state !== "done") return null;
+  return {
+    number: issue,
+    title: heading?.title ?? node?.title ?? "",
+    repo: node?.repo,
+    actor: null,
+    state: "done",
+    why: null,
+    reason: null,
+    stuckFor: null,
+    park: null,
+    migration: null,
+    pull: closing === undefined ? null : pullFact(closing.pr, closing.repo, closing),
+    claim: null,
+    blockers: [],
+    foreignBlockers: [],
+    heldBy: null,
+    frees: 0,
+    spec: heading !== null || spec === null ? null : { number: spec.number, title: spec.title },
+    dropped: [],
+  };
+}

@@ -9,6 +9,7 @@
  * showing an empty backlog.
  */
 import { createContext, Fragment, useContext, useEffect, useId, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 import { ChevronRight, CircleAlert, GitMerge, GitPullRequest, GitPullRequestDraft, Loader2, UserRound } from "lucide-react";
 
 import type {
@@ -88,6 +89,7 @@ import {
   filterTree,
   matchCount,
   nestHeld,
+  openBlockers,
   rootIndexOf,
   STANDALONE_PER_PAGE,
   STATE_WORD,
@@ -105,9 +107,11 @@ import {
   waitingRows,
   withoutBlocked,
 } from "./backlog-model";
-import { ticketFacts } from "./backlog-facts";
+import { closedFacts, ticketFacts } from "./backlog-facts";
 import { PhoneWaits, TicketSheet, useForYouJump } from "./backlog-phone";
-import { useDetailSheet } from "./use-detail-sheet";
+import { PHONE_MARK_HELP, PhoneTree, type TreeJump, useTreeJump } from "./backlog-tree-phone";
+import { flashRow } from "./flash-row";
+import { type DetailSheetControl, useDetailSheet } from "./use-detail-sheet";
 import { screenProject } from "./screen-project";
 import { matchesQuery, pageOf, paginate } from "./pager-model";
 import { capNote } from "./cap-model";
@@ -952,7 +956,7 @@ const STATE_TEXT: Record<TreeState, string> = {
   open: "text-muted-foreground",
 };
 
-/** The key to the tree's marks: a line above the tree, and on a phone part of the page's help. */
+/** The key to the tree's marks, a line above it. A phone has its own (`PHONE_MARK_HELP`). */
 function MarkKey() {
   return (
     <>
@@ -975,17 +979,6 @@ function MarkKey() {
     </>
   );
 }
-
-/** `MarkKey` for the help button. A constant, since `PageHelp` needs the same node on every render. */
-const MARK_HELP = (
-  <span className="flex flex-wrap gap-x-4 gap-y-1">
-    <MarkKey />
-    <span className="inline-flex items-center gap-1.5">
-      <Loader2 className="size-3 text-status-info motion-safe:animate-spin" aria-hidden />
-      running
-    </span>
-  </span>
-);
 
 /**
  * An in-flight ticket's mark: a spinner while its loop runs, the still dot
@@ -1025,7 +1018,7 @@ function MergingMark({ ticket }: { ticket: number }) {
  * than its line box, so `│` printed row after row leaves gaps. A border on a
  * column that stretches to the row's full height joins seamlessly with the
  * row above and below. A row can be taller than its first line (who acts
- * next, or a phone's title, goes below it), so the elbow points at that line,
+ * next goes below it), so the elbow points at that line,
  * where the number is, not at the middle.
  */
 function Guides({ guides, last, held }: { guides: boolean[]; last: boolean; held: boolean }) {
@@ -1039,8 +1032,8 @@ function Guides({ guides, last, held }: { guides: boolean[]; last: boolean; held
         <span key={index} className={cn("block w-4", open && `border-l ${line}`)} />
       ))}
       <span className="relative block w-4">
-        <span className={cn("absolute top-0 left-0 block border-l", line, edge, last ? "h-3 max-md:h-4" : "h-full")} />
-        <span className={cn("absolute top-3 left-0 block w-3 border-t max-md:top-4", line, edge)} />
+        <span className={cn("absolute top-0 left-0 block border-l", line, edge, last ? "h-3" : "h-full")} />
+        <span className={cn("absolute top-3 left-0 block w-3 border-t", line, edge)} />
       </span>
     </span>
   );
@@ -1184,14 +1177,14 @@ function TreeRow({
         data-issue={node.number}
         tabIndex={-1}
         className={cn(
-          "flex items-stretch gap-1.5 px-3 text-[13px] max-md:px-4 leading-6 hover:bg-muted/40",
+          "flex items-stretch gap-1.5 px-3 text-[13px] leading-6 hover:bg-muted/40",
           node.state === "done" && "text-muted-foreground",
           node.state === "blocked" && "bg-status-bad/[0.06]",
         )}
       >
         <Guides guides={guides} last={last} held={node.held} />
-        <span className="min-w-0 flex-1 max-md:pb-1.5">
-          <span className={cn("flex items-baseline gap-1.5", PHONE_ROW)}>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-1.5">
             {/* An in-flight mark carries its own, longer tooltip. */}
             <Tip
               content={
@@ -1228,8 +1221,7 @@ function TreeRow({
                 )}
               </span>
             </Tip>
-            {/* 32px on a phone even where the number is no link: the guides' elbow counts on it. */}
-            <span className="shrink-0 font-mono text-xs text-muted-foreground max-md:leading-8">
+            <span className="shrink-0 font-mono text-xs text-muted-foreground">
               <IssueLink repoUrl={repoUrl} issue={node.number} />
             </span>
             <RepoChip repo={ticketRepo(node.repo)} />
@@ -1311,7 +1303,7 @@ function TreeGroupView({
   if (group.complete) notes.push(group.specStillOpen ? "complete, spec still open" : "complete");
   return (
     <li className="py-1.5">
-      <p data-issue={group.spec?.number} tabIndex={-1} className={cn("flex items-baseline gap-x-2 px-3 text-[13px] max-md:px-4 leading-5", PHONE_ROW)}>
+      <p data-issue={group.spec?.number} tabIndex={-1} className="flex items-baseline gap-x-2 px-3 text-[13px] leading-5">
         {group.spec && (
           <span className="shrink-0 font-mono text-xs text-muted-foreground">
             <IssueLink repoUrl={repoUrl} issue={group.spec.number} />
@@ -1340,7 +1332,7 @@ function TreeGroupView({
           </span>
         )}
       </p>
-      {group.spec && <RowActor issue={group.spec.number} named={[group.spec.detail]} className="px-3 max-md:px-4" />}
+      {group.spec && <RowActor issue={group.spec.number} named={[group.spec.detail]} className="px-3" />}
       {group.roots.length > 0 && (
         <ul className="mt-0.5">
           {nestHeld(group.roots).map((node, index, drawn) => (
@@ -1365,6 +1357,14 @@ const FINISHED_PER_PAGE = 15;
 
 const SHOW_LABEL: Record<TreeShow, string> = { open: "Open", blocked: "Blocked", you: "For you", all: "All" };
 
+interface PhoneFolds {
+  jump: TreeJump;
+  sheet: DetailSheetControl;
+  named: boolean;
+  /** Each ticket's blockers, off the whole backlog as in its sheet: a filter must not free a ticket. */
+  blockers: ReadonlyMap<number, readonly number[]>;
+}
+
 function Tree({
   view,
   repoUrl,
@@ -1375,6 +1375,7 @@ function Tree({
   onQuery,
   standaloneAt,
   onStandaloneAt,
+  phone,
 }: {
   view: FrontierView;
   repoUrl: string | null;
@@ -1386,12 +1387,14 @@ function Tree({
   /** The standalone list's page, held by the panel so a jump to a ticket can turn it. */
   standaloneAt: number;
   onStandaloneAt: (page: number) => void;
+  /** What a phone's folds need besides; null on a wide screen, which draws the tree. */
+  phone: PhoneFolds | null;
 }) {
   const reasons = stuckReasonsByNumber(view);
   const dropped = droppedByNumber(view);
   const [finishedAt, setFinishedAt] = useState(0);
   const open = view.tree.filter((group) => !group.complete);
-  const { actors } = useContext(Clock);
+  const { actors, running, prs, foreign = new Map(), nowMs } = useContext(Clock);
   const mine = new Set(yours(actors).map((ticket) => ticket.number));
   const shown = filterTree(open, query, show, mine);
   const live = shown.filter((group) => group.spec !== null);
@@ -1423,7 +1426,21 @@ function Tree({
   const standalonePage = paginate(nestHeld(standalone), standaloneAt, STANDALONE_PER_PAGE);
   const counts = (value: TreeShow) => matchCount(open, query, value, mine);
   if (view.tree.length === 0) return <Quiet>No specs or tickets to draw.</Quiet>;
-  const nothing = live.length === 0 && standalone.length === 0;
+  const nothing = live.length === 0 && standalone.length === 0 && (
+    <p className="px-4 py-6 text-center text-xs text-muted-foreground">
+      No open ticket matches.{" "}
+      <button
+        type="button"
+        className="underline underline-offset-2 hover:text-foreground max-md:min-h-8"
+        onClick={() => {
+          onShow("all");
+          onQuery("");
+        }}
+      >
+        Show everything
+      </button>
+    </p>
+  );
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -1447,78 +1464,82 @@ function Tree({
           label="Search the backlog"
         />
       </div>
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground max-md:hidden">
-        <MarkKey />
-      </p>
-      <div data-page-bleed id={id} className="rounded-xl border">
-        {nothing && (
-          <p className="px-4 py-6 text-center text-xs text-muted-foreground">
-            No open ticket matches.{" "}
-            <button
-              type="button"
-              className="underline underline-offset-2 hover:text-foreground max-md:min-h-8"
-              onClick={() => {
-                onShow("all");
-                onQuery("");
-              }}
-            >
-              Show everything
-            </button>
+      {phone !== null ? (
+        <PhoneTree
+          {...phone}
+          sources={{ actors, running, prs: trackerKind() === "github" ? prs : null, blockers: phone.blockers, foreign, nowMs }}
+          project={screenProject() ?? ""}
+          live={live}
+          whole={whole}
+          standalone={standalone}
+          wholeStandalone={standaloneRoots(open)}
+          finished={finished}
+          mine={mine}
+          searching={query.trim() !== ""}
+          nothing={nothing}
+        />
+      ) : (
+        <>
+          <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <MarkKey />
           </p>
-        )}
-        <ul className="divide-y">
-          {live.map((group) => (
-            <TreeGroupView
-              key={group.spec!.number}
-              group={group}
-              whole={whole.get(group.spec!.number)}
-              repoUrl={repoUrl}
-              reasons={reasons}
-              dropped={dropped}
-            />
-          ))}
-          {standalone.length > 0 && (
-            <li className="py-1.5">
-              <p className={cn("flex items-baseline gap-x-2 px-3 text-[13px] max-md:px-4 leading-5", PHONE_ROW)}>
-                <span className="font-medium">Standalone</span>
-                <span className={ROW_NOTE}>
-                  {standalone.length} ticket{standalone.length === 1 ? "" : "s"} with no spec
-                </span>
-              </p>
-              <ul className="mt-0.5">
-                {standalonePage.rows.map((node, index, drawn) => (
-                  <TreeRow
-                    key={node.number}
-                    node={node}
-                    guides={[]}
-                    last={index === drawn.length - 1}
+          <div data-page-bleed id={id} className="rounded-xl border">
+            {nothing}
+            <ul className="divide-y">
+              {live.map((group) => (
+                <TreeGroupView
+                  key={group.spec!.number}
+                  group={group}
+                  whole={whole.get(group.spec!.number)}
+                  repoUrl={repoUrl}
+                  reasons={reasons}
+                  dropped={dropped}
+                />
+              ))}
+              {standalone.length > 0 && (
+                <li className="py-1.5">
+                  <p className="flex items-baseline gap-x-2 px-3 text-[13px] leading-5">
+                    <span className="font-medium">Standalone</span>
+                    <span className={ROW_NOTE}>
+                      {standalone.length} ticket{standalone.length === 1 ? "" : "s"} with no spec
+                    </span>
+                  </p>
+                  <ul className="mt-0.5">
+                    {standalonePage.rows.map((node, index, drawn) => (
+                      <TreeRow
+                        key={node.number}
+                        node={node}
+                        guides={[]}
+                        last={index === drawn.length - 1}
+                        repoUrl={repoUrl}
+                        reasons={reasons}
+                        dropped={dropped}
+                      />
+                    ))}
+                  </ul>
+                  <Pager page={standalonePage} onPage={onStandaloneAt} noun="tickets" className="mt-1 border-t px-3 pt-1.5" />
+                </li>
+              )}
+            </ul>
+          </div>
+          {finished.length > 0 && (
+            <Section title="Finished specs" detail="every child has closed" count={finished.length}>
+              <ul className="divide-y">
+                {finishedPage.rows.map((group) => (
+                  <TreeGroupView
+                    key={group.spec?.number ?? "solo"}
+                    group={group}
+                    whole={view.tree.find((full) => full.complete && full.spec?.number === group.spec?.number)}
                     repoUrl={repoUrl}
                     reasons={reasons}
                     dropped={dropped}
                   />
                 ))}
               </ul>
-              <Pager page={standalonePage} onPage={onStandaloneAt} noun="tickets" className="mt-1 border-t px-3 pt-1.5 max-md:px-4" />
-            </li>
+              <Pager page={finishedPage} onPage={setFinishedAt} noun="specs" className="border-t px-4 py-2" />
+            </Section>
           )}
-        </ul>
-      </div>
-      {finished.length > 0 && (
-        <Section title="Finished specs" detail="every child has closed" count={finished.length}>
-          <ul className="divide-y">
-            {finishedPage.rows.map((group) => (
-              <TreeGroupView
-                key={group.spec?.number ?? "solo"}
-                group={group}
-                whole={view.tree.find((full) => full.complete && full.spec?.number === group.spec?.number)}
-                repoUrl={repoUrl}
-                reasons={reasons}
-                dropped={dropped}
-              />
-            ))}
-          </ul>
-          <Pager page={finishedPage} onPage={setFinishedAt} noun="specs" className="border-t px-4 py-2" />
-        </Section>
+        </>
       )}
     </div>
   );
@@ -1707,7 +1728,25 @@ export function Backlog({
   const drawn = view === null ? new Set<number>() : drawnIssues(view);
   const [showing, setShowing] = useState<number | null>(null);
   clock.drawn = drawn;
-  clock.showIssue = (issue) => {
+  const everyDrawn = view === whole || whole === null ? drawn : drawnIssues(whole);
+  const treeJump = useTreeJump();
+  const showOnPhone = (issue: number) => {
+    if (whole === null) return;
+    // Drawn before the jump looks for the fold: a filter or the other view may have kept it off the page.
+    flushSync(() => {
+      if (mode !== "tree") choose("tree");
+      const inRepo = drawn.has(issue);
+      if (!inRepo) setChosen(EVERY_REPO);
+      const open = (inRepo && view !== null ? view : whole).tree.filter((group) => !group.complete);
+      const mine = new Set(yours(inRepo ? actors : everyActor).map((ticket) => ticket.number));
+      if (!treeNumbers(filterTree(open, query, show, mine)).has(issue)) {
+        setShow("all");
+        setQuery("");
+      }
+    });
+    treeJump.to(issue);
+  };
+  clock.showIssue = phone ? showOnPhone : (issue) => {
     if (mode !== "tree") choose("tree");
     if (view !== null) {
       const open = view.tree.filter((group) => !group.complete);
@@ -1734,10 +1773,7 @@ export function Backlog({
     // Focus follows the jump, so Tab and a screen reader carry on from the row
     // shown, not from a link the switch of view may just have unmounted.
     row.focus({ preventScroll: true });
-    row.animate(
-      [{ backgroundColor: "color-mix(in oklch, var(--status-info) 28%, transparent)" }, { backgroundColor: "transparent" }],
-      { duration: 1800, easing: "ease-out", delay: still ? 0 : 250 },
-    );
+    flashRow(row, still ? 0 : 250);
   });
   return (
     <Clock.Provider value={clock}>
@@ -1765,7 +1801,7 @@ export function Backlog({
           </Alert>
         ) : (
           <>
-            <PageHelp>{MARK_HELP}</PageHelp>
+            <PageHelp>{PHONE_MARK_HELP}</PageHelp>
             {firstNote !== undefined && <NotesLine notes={[firstNote, ...moreNotes]} />}
             <StaleNote frontier={frontier} />
             <RepositoryNotes frontier={frontier} />
@@ -1867,6 +1903,7 @@ export function Backlog({
                   onQuery={setQuery}
                   standaloneAt={standaloneAt}
                   onStandaloneAt={setStandaloneAt}
+                  phone={phone && whole !== null ? { jump: treeJump, sheet, named: repo === EVERY_REPO, blockers: openBlockers(whole) } : null}
                 />
               ) : (
                 <div className="space-y-3">
@@ -1962,11 +1999,17 @@ export function Backlog({
         )}
         <TicketSheet
           sheet={sheet}
-          find={(issue) => (whole === null ? undefined : ticketFacts(issue, { view: whole, actors: everyActor, loops, prs: frontier?.prs ?? null, nowMs }))}
+          find={(issue, closed) => {
+            if (whole === null) return undefined;
+            const sources = { view: whole, actors: everyActor, loops, prs: frontier?.prs ?? null, nowMs };
+            return ticketFacts(issue, sources) ?? (closed ? closedFacts(issue, sources) : null);
+          }}
           view={whole}
           actors={everyActor}
           loops={loops}
           repoUrl={repoUrl}
+          drawn={everyDrawn}
+          onShow={showOnPhone}
         />
       </section>
     </Clock.Provider>
