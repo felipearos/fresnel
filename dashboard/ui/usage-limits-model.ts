@@ -106,6 +106,8 @@ export interface LimitRow {
   windows: LimitWindow[];
   /** A read problem to show under the row. */
   note: { tone: Tone; text: string } | null;
+  /** The provider's latest read failed, whatever the figures shown instead. */
+  readFailed: boolean;
   /** Where the figures came from, for the row's footnote. */
   source:
     | { kind: "usagebar"; updatedAt: string | null; account: string | null }
@@ -241,6 +243,7 @@ function usagebarRow(provider: UsageBarProviderView, providerName: string, nowMs
     state: rowState(windows, { stale: provider.stale }),
     windows,
     note,
+    readFailed: provider.error !== null,
     source: { kind: "usagebar", updatedAt: provider.updatedAt, account: provider.account },
   };
 }
@@ -262,6 +265,7 @@ function harnessRow(plan: PlanUsageView & { project?: string }, nowMs: number): 
     state: rowState(windows, { ...harnessStatus(plan), overage: plan.usingOverage }),
     windows,
     note: null,
+    readFailed: false,
     source: {
       kind: "harness",
       at: plan.at,
@@ -314,12 +318,20 @@ export function limitRows({
             state: { tone: "neutral", text: "No reading" },
             windows: [],
             note: null,
+            readFailed: false,
             source: { kind: "none", text: `No rate-limit reading in any ${across}'s logs yet. Claude reports one as a loop runs.` },
           }
         : harnessRow(harnessPlan, nowMs);
     if (claude === undefined) rows.unshift(row);
     // UsageBar knows the plan's name and why its read failed; the harness knows the windows.
-    else rows[rows.indexOf(claude)] = { ...row, plan: claude.plan, note: claudeRead?.error ? { tone: "warn", text: `UsageBar: ${claudeRead.error}` } : row.note };
+    else {
+      rows[rows.indexOf(claude)] = {
+        ...row,
+        plan: claude.plan,
+        note: claudeRead?.error ? { tone: "warn", text: `UsageBar: ${claudeRead.error}` } : row.note,
+        readFailed: claude.readFailed,
+      };
+    }
   } else if (claudeRead !== undefined && harnessPlan !== null && harnessPlan.status !== "allowed" && after(harnessPlan.at, claudeRead.updatedAt)) {
     // UsageBar's figures stay, but a loop's newer rate-limit status (a model-specific or
     // overage limit UsageBar's windows may not show) must not hide behind them.
@@ -340,6 +352,7 @@ export function limitRows({
       state: { tone: "neutral", text: "No reading" },
       windows: [],
       note: null,
+      readFailed: false,
       source: { kind: "none", text: "The harness records Codex tokens, not Codex plan limits. Enable Codex in UsageBar to see them here." },
     });
   }
