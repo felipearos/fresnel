@@ -1,15 +1,16 @@
 /**
  * A pull request on a phone (#1016): what stands between it and `main`, who
- * acts next, which checks need a look, the order of its review threads, and the
- * one line each folded part says.
+ * acts next, which checks need a look, the order of its review threads, the rows
+ * of its timeline, how a line of its patch is laid out, and the one line each folded part says.
  * `.tsx` has no tests, so these decisions are here. The backlog knows less of a
  * pull request than its full read does, so the sheet says what it can from the
  * row or the per-ticket status until that read arrives.
  */
 import { discountLeftoverRules, isQueueCheck } from "../check-reading";
-import type { PullCheckView, PullCommentView, PullDetailView, PullRowView, PullState, PullStatusView, PullThreadView } from "../contracts";
+import type { PullCheckView, PullCommentView, PullDetailView, PullEventView, PullRowView, PullState, PullStatusView, PullThreadView } from "../contracts";
 import type { NextActor } from "./blocked-model";
-import { checksLine, type CheckTally, displayLogin, tallyChecks } from "./pull-detail-model";
+import { firstWords } from "./first-words";
+import { checksLine, type CheckTally, type DiffFile, type DiffLine, displayLogin, tallyChecks, visibleText } from "./pull-detail-model";
 import { shortAge, type TicketRow } from "./side-panel-model";
 import { splitComments } from "./ticket-phone-model";
 
@@ -193,6 +194,86 @@ export function commentsFold(
   const author = newest?.author ? displayLogin(newest.author.login) : "someone";
   const age = shortAge(newest?.at ?? null, nowMs);
   return { count, summary: age === null ? author : `${author} · ${age}`, startsOpen, tone: undefined };
+}
+
+/* ---------------------------------------------------------------- timeline */
+
+/** How many events the timeline starts with: what happened last is what a phone is opened for. */
+export const FIRST_EVENTS = 10;
+
+/** One row of the timeline: an event, or a run of commits, newest first. */
+export interface TimelineRow {
+  /** Its oldest event's own, so that an open row stays open wherever another event lands, and when older ones are shown. */
+  key: string;
+  events: PullEventView[];
+}
+
+/** What tells one event from the others. Two can be alike, as when one label comes and goes in a second. */
+const eventId = ({ kind, at, ref, url, actor, label, subject }: PullEventView): string => JSON.stringify([kind, at, ref, url, actor?.login, label?.name, subject]);
+
+/** The timeline's rows, newest first, out of `events`, oldest first: the last `FIRST_EVENTS` of them, or `all`. */
+export function timelineRows(events: readonly PullEventView[], all: boolean): TimelineRow[] {
+  const from = all ? 0 : Math.max(0, events.length - FIRST_EVENTS);
+  const rows: TimelineRow[] = [];
+  // Not the place in the list: a commit pushed late lands among older events, by the time it was made.
+  const seen = new Map<string, number>();
+  let key = "";
+  events.forEach((event, at) => {
+    const inRun = event.kind === "committed" && events[at - 1]?.kind === "committed";
+    const own = eventId(event);
+    const twins = seen.get(own) ?? 0;
+    seen.set(own, twins + 1);
+    // Followed before the cut too: a run cut in two keeps the key it has when it is whole.
+    if (!inRun) key = `${own} ${twins}`;
+    if (at < from) return;
+    const newest = rows[0];
+    if (inRun && newest !== undefined) newest.events.unshift(event);
+    else rows.unshift({ key, events: [event] });
+  });
+  return rows;
+}
+
+/** A body this short is drawn whole: it takes about the three lines an excerpt would. */
+const WHOLE_CHARS = 100;
+const WHOLE_LINES = 3;
+
+/** The plain text a long body is cut to three lines of, or null when it is drawn whole. */
+export function excerptOf(body: string): string | null {
+  const text = visibleText(body);
+  if (text.length <= WHOLE_CHARS && text.split("\n").filter((line) => line.trim() !== "").length <= WHOLE_LINES) return null;
+  // No words, such as an image alone: there is nothing to cut.
+  return firstWords(body) || null;
+}
+
+/* -------------------------------------------------------------------- code */
+
+/** How many review threads a file has, for a screen reader: the row shows an icon and the number. */
+export const threadsWord = (count: number): string => counted(count, "thread");
+
+/** The one number a line shows: the old file's on a removed line, else the new one's. Null on a note. */
+export const lineNumber = (line: Pick<DiffLine, "kind" | "old" | "new">): number | null => (line.kind === "del" ? line.old : line.new);
+
+/** How many digits the longest number of a file has, so that its column is no wider than that. */
+export function numberDigits({ hunks }: Pick<DiffFile, "hunks">): number {
+  let highest = 0;
+  for (const { lines } of hunks) {
+    for (const line of lines) highest = Math.max(highest, lineNumber(line) ?? 0);
+  }
+  return String(highest).length;
+}
+
+/** Columns from one tab stop to the next. The lines set the same `tab-size`. */
+const TAB = 2;
+/** A line nested deeper than this still wraps here: a phone would have no room left beside its indent. */
+const MAX_HANG = 16;
+
+/** The white space a line starts with, and how many columns in its wrapped rows go on. */
+export function lineHang(text: string): { lead: string; hang: number } {
+  const lead = /^[ \t]*/.exec(text)![0];
+  let column = 0;
+  // A tab goes to the next stop, so after a space it is worth less than a whole one.
+  for (const char of lead) column += char === "\t" ? TAB - (column % TAB) : 1;
+  return { lead, hang: Math.min(column, MAX_HANG) };
 }
 
 /* ----------------------------------------------------------------- details */

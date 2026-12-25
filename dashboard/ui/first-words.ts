@@ -1,6 +1,6 @@
 /**
- * A Markdown comment as one line of plain text (#1017), for a row that has
- * room for its first words only: the marks go, the words and all code stay.
+ * A Markdown comment as one line of plain text (#1017), for a place that
+ * has room for its first words only, a row or three lines: the marks go, the words and all code stay.
  */
 import { visibleText } from "./pull-detail-model";
 
@@ -10,6 +10,16 @@ const FIRST_WORDS_CHARS = 1000;
 /** Quote and list marks, nested or not, with a task's box. */
 const BLOCK_MARKS = /^(?:\s*(?:>|(?:[-*+]|\d{1,9}[.)])(?:\s+\[[ xX]\])?(?=\s|$)))+\s*/;
 const RULE = /^([-*_=])(?:[ \t]*\1){2,}[ \t]*$/;
+/** The line under a table's head, and a row of it: the cells are words, the bars are not. */
+const TABLE_RULE = /^\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?)?$/;
+const TABLE_ROW = /^\|.*[^\\|]\s*\|$/;
+const cellsOf = (row: string): string =>
+  row
+    .slice(1, -1)
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim())
+    .filter((cell) => cell !== "")
+    .join(" · ");
 /** An escaped mark, a code span, or a bare link in angle brackets: what no later rule may read as marks. */
 const LITERAL = /\\([!-/:-@[-`{-~])|(?<!`)(`+)(?!`)([\s\S]*?[^`])\2(?!`)|<(https?:\/\/[^\s<>]+)>/g;
 /** Images and links: the text may hold one pair of brackets, the address one pair of parentheses. */
@@ -68,7 +78,9 @@ export function firstWords(body: string): string {
   const lines: string[] = [];
   let fence: { mark: string; quoted: boolean } | null = null;
   // Cut after the hidden markers are gone: one can be longer than the cut and stand before the words.
-  for (const line of visibleText(body).slice(0, FIRST_WORDS_CHARS).replace(/[\uE000\uE001]/g, "").split(/\r?\n/)) {
+  const source = visibleText(body).slice(0, FIRST_WORDS_CHARS).replace(/[\uE000\uE001]/g, "").split(/\r?\n/);
+  let inTable = false;
+  for (const [at, line] of source.entries()) {
     // A quote that ends takes its open fence with it.
     if (fence?.quoted && !/^\s*>/.test(line)) fence = null;
     if (fence !== null) {
@@ -81,7 +93,11 @@ export function firstWords(body: string): string {
     const marks = BLOCK_MARKS.exec(line)?.[0] ?? "";
     const text = line.slice(marks.length).trim();
     const opened = /^(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(text);
+    // Only the rule under its head makes a table: `|a| > |b|` alone is text.
+    inTable = TABLE_ROW.test(text) && (inTable || TABLE_RULE.test((source[at + 1] ?? "").replace(/^[\s>]*/, "").trim()));
     if (opened !== null) fence = { mark: (opened[1] ?? opened[2])!, quoted: marks.includes(">") };
+    else if (inTable && TABLE_RULE.test(text)) continue;
+    else if (inTable) lines.push(cellsOf(text));
     else if (!RULE.test(text)) lines.push(/^#{1,6}(?:\s|$)/.test(text) ? text.replace(/^#+\s*/, "").replace(/(?:^|\s)#+$/, "") : text);
   }
 

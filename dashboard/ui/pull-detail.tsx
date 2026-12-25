@@ -14,7 +14,7 @@
  * own chunk (`side-panel.tsx` imports it lazily), since it carries the
  * Markdown renderer.
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ComponentType, type ReactNode } from "react";
 import {
   CircleAlert,
   CircleCheck,
@@ -143,7 +143,7 @@ export const MERGE_WORD: Record<string, { word: string; tone: string }> = {
   unknown: { word: "Being checked", tone: "text-muted-foreground" },
 };
 
-const FILE_LOOK: Record<DiffFileStatus, { icon: LucideIcon; tone: string; word: string }> = {
+export const FILE_LOOK: Record<DiffFileStatus, { icon: LucideIcon; tone: string; word: string }> = {
   added: { icon: FilePlus, tone: "text-status-good", word: "Added" },
   deleted: { icon: FileMinus, tone: "text-status-bad", word: "Deleted" },
   renamed: { icon: FilePen, tone: "text-status-info", word: "Renamed" },
@@ -172,12 +172,12 @@ export function Who({ actor, size = "sm", github = true, whole = false }: { acto
   );
 }
 
-export function LabelChip({ label }: { label: PullLabelView }) {
+export function LabelChip({ label, whole = false }: { label: PullLabelView; /** A long name wraps instead of being cut. */ whole?: boolean }) {
   const style = labelStyle(label.color);
   return (
     // A description says something the chip does not; without one the native title only finishes a cut name.
     <Tip content={label.description}>
-      <Badge variant="outline" className="max-w-48 truncate rounded-full font-normal" style={style ?? undefined} title={label.description ? undefined : label.name}>
+      <Badge variant="outline" className={whole ? "h-auto max-w-full rounded-xl text-left font-normal [overflow-wrap:anywhere] whitespace-normal" : "max-w-48 truncate rounded-full font-normal"} style={style ?? undefined} title={label.description ? undefined : label.name}>
         {label.name}
       </Badge>
     </Tip>
@@ -200,7 +200,7 @@ const MARKDOWN = cn(
   "[&_img]:inline-block [&_img]:max-w-full [&_table]:block [&_table]:overflow-x-auto [&_table]:text-xs",
 );
 
-function Markdown({ children, className }: { children: string; className?: string }) {
+export function Markdown({ children, className }: { children: string; className?: string }) {
   return (
     <div className={cn(MARKDOWN, className)}>
       <Streamdown mode="static" controls={false} className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
@@ -849,7 +849,7 @@ function timelineItems(events: readonly PullEventView[]): TimelineItem[] {
   return items;
 }
 
-export function Timeline({ detail }: { detail: PullDetailView }) {
+function Timeline({ detail }: { detail: PullDetailView }) {
   const now = useNow();
   const items = useMemo(() => timelineItems(detail.timeline ?? []), [detail.timeline]);
   if (detail.timeline === null) {
@@ -872,15 +872,15 @@ export function Timeline({ detail }: { detail: PullDetailView }) {
   );
 }
 
-function Marker({ icon: Icon, tone }: { icon: LucideIcon; tone?: string | undefined }) {
+export function Marker({ icon: Icon, tone, className }: { icon: LucideIcon; tone?: string | undefined; className?: string }) {
   return (
-    <span className="relative z-10 grid size-5 shrink-0 place-items-center rounded-full border bg-background">
+    <span className={cn("relative z-10 grid size-5 shrink-0 place-items-center rounded-full border bg-background", className)}>
       <Icon className={cn("size-3", tone ?? "text-muted-foreground")} aria-hidden />
     </span>
   );
 }
 
-function When({ at, now }: { at: string | null; now: number }) {
+export function When({ at, now }: { at: string | null; now: number }) {
   const age = shortAge(at, now);
   return age === null ? null : <span className="ml-auto shrink-0 pl-2 text-muted-foreground tabular-nums">{age}</span>;
 }
@@ -916,9 +916,14 @@ function CommitsItem({ events, now }: { events: PullEventView[]; now: number }) 
   );
 }
 
-function EventItem({ event, now }: { event: PullEventView; now: number }) {
-  const verdict = event.kind === "reviewed" && event.verdict ? VERDICT_LOOK[event.verdict] : null;
-  const look = verdict ? { icon: verdict.icon, tone: verdict.tone } : EVENT_LOOK[event.kind];
+const verdictOf = (event: PullEventView) => (event.kind === "reviewed" && event.verdict ? VERDICT_LOOK[event.verdict] : null);
+
+/** An event's icon and its colour: a review's are its verdict's. */
+export const eventLook = (event: PullEventView): { icon: LucideIcon; tone?: string } => verdictOf(event) ?? EVENT_LOOK[event.kind];
+
+/** What happened, in words: the same on the desktop and on a phone, where a long label name wraps (`wholeLabel`). */
+export function EventWords({ event, wholeLabel = false }: { event: PullEventView; wholeLabel?: boolean }) {
+  const verdict = verdictOf(event);
   const who = <span className="font-medium text-foreground">{event.actor ? displayLogin(event.actor.login) : "someone"}</span>;
   let line: ReactNode;
   switch (event.kind) {
@@ -928,7 +933,7 @@ function EventItem({ event, now }: { event: PullEventView; now: number }) {
     case "reviewed":
       line = (
         <>
-          {who} {verdict?.word === "Commented" ? "reviewed" : (verdict?.word.toLowerCase() ?? "reviewed")}
+          {who} {verdict === null || verdict.word === "Commented" ? "reviewed" : verdict.word.toLowerCase()}
         </>
       );
       break;
@@ -936,7 +941,7 @@ function EventItem({ event, now }: { event: PullEventView; now: number }) {
     case "unlabeled":
       line = (
         <>
-          {who} {event.kind === "labeled" ? "added" : "removed"} {event.label ? <LabelChip label={event.label} /> : "a label"}
+          {who} {event.kind === "labeled" ? "added" : "removed"} {event.label ? <LabelChip label={event.label} whole={wholeLabel} /> : "a label"}
         </>
       );
       break;
@@ -1011,13 +1016,20 @@ function EventItem({ event, now }: { event: PullEventView; now: number }) {
     default:
       line = who;
   }
+  return line;
+}
+
+function EventItem({ event, now }: { event: PullEventView; now: number }) {
+  const look = eventLook(event);
   const card = (event.kind === "commented" || event.kind === "reviewed") && event.text !== null;
   return (
     <>
       <Marker icon={look.icon} tone={look.tone} />
       <div className="min-w-0 flex-1 pt-0.5 text-xs">
         <p className="flex items-center text-muted-foreground">
-          <span className="flex min-w-0 flex-wrap items-center gap-1">{line}</span>
+          <span className="flex min-w-0 flex-wrap items-center gap-1">
+            <EventWords event={event} />
+          </span>
           <When at={event.at} now={now} />
         </p>
         {card && (
@@ -1038,6 +1050,14 @@ const OPEN_LINES = 400;
 /** One shared list, so a render without threads does not place them again on every file. */
 export const NO_THREADS: readonly PullThreadView[] = [];
 
+/** One file of the patch, however it is drawn. */
+export interface CodeFileProps {
+  file: DiffFile;
+  threads: readonly PullThreadView[];
+  folded: boolean;
+  toggle: () => void;
+}
+
 export function Code({
   project,
   number,
@@ -1045,6 +1065,7 @@ export function Code({
   threads,
   threadsProblem,
   active,
+  PhoneFile,
 }: {
   project: string;
   number: number;
@@ -1053,6 +1074,8 @@ export function Code({
   threads: readonly PullThreadView[] | null;
   threadsProblem: string | null;
   active: boolean;
+  /** Draws a file as a phone does (`pull-code-phone.tsx`): from edge to edge, and every one closed at first. */
+  PhoneFile?: ComponentType<CodeFileProps>;
 }) {
   const { read, refresh } = usePullDiff(project, number, repo, active);
   const patch = read.state === "loading" ? null : read.data;
@@ -1062,11 +1085,12 @@ export function Code({
     return <Quiet>{read.status === NOT_RELAYED ? "The patch is read on the machine's own dashboard." : `The patch could not be read: ${read.message}`}</Quiet>;
   }
   if (files === null) return <BodySkeleton />;
+  const phone = PhoneFile !== undefined;
   const unreadThreads = threads === null && <PartUnread what="The review comments" reason={threadsProblem} />;
   if (files.length === 0) {
     return (
       <>
-        <div className="space-y-3 px-3 pt-3 empty:hidden">
+        <div className={cn("space-y-3 px-3 pt-3 empty:hidden", phone && "px-4")}>
           <ReadNote read={read} />
           {unreadThreads}
         </div>
@@ -1074,23 +1098,23 @@ export function Code({
       </>
     );
   }
-  const isFolded = (file: DiffFile) => folded[file.path] ?? (file.binary || file.additions + file.deletions > OPEN_LINES);
+  const isFolded = (file: DiffFile) => folded[file.path] ?? (phone || file.binary || file.additions + file.deletions > OPEN_LINES);
   const allOpen = files.every((file) => !isFolded(file));
-  return (
-    <div className="min-w-0 space-y-3 p-3">
+  const top = (
+    <>
       <ReadNote read={read} />
       {unreadThreads}
-      <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
+      <div className={cn("flex items-center gap-2 px-1 text-xs text-muted-foreground", phone && "px-0")}>
         <span>
           {files.length} file{files.length === 1 ? "" : "s"}
         </span>
         <Diffstat pull={{ additions: files.reduce((sum, file) => sum + file.additions, 0), deletions: files.reduce((sum, file) => sum + file.deletions, 0) }} />
         <span className="flex-1" />
-        <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setFolded(Object.fromEntries(files.map((file) => [file.path, allOpen])))}>
+        <Button variant="ghost" size="sm" className={cn("h-7 text-xs", phone && "h-11")} onClick={() => setFolded(Object.fromEntries(files.map((file) => [file.path, allOpen])))}>
           {allOpen ? "Collapse all" : "Expand all"}
         </Button>
         <Tip content="Read the patch again">
-          <Button variant="ghost" size="icon" className="size-7" aria-label="Refresh the patch" onClick={refresh}>
+          <Button variant="ghost" size="icon" className={cn("size-7", phone && "size-11")} aria-label="Refresh the patch" onClick={refresh}>
             <RotateCw className="size-3.5" />
           </Button>
         </Tip>
@@ -1098,20 +1122,35 @@ export function Code({
       {patch?.truncated && (
         <p className="rounded-lg border border-status-warn/40 bg-status-warn/10 px-3 py-2 text-xs">The patch is large; it was cut, and the last files are missing.</p>
       )}
-      {files.map((file) => (
-        <FileBlock
-          key={file.path}
-          file={file}
-          threads={threads ?? NO_THREADS}
-          folded={isFolded(file)}
-          toggle={() => setFolded((current) => ({ ...current, [file.path]: !isFolded(file) }))}
-        />
-      ))}
+    </>
+  );
+  const FileView = PhoneFile ?? FileBlock;
+  const blocks = files.map((file) => (
+    <FileView
+      key={file.path}
+      file={file}
+      threads={threads ?? NO_THREADS}
+      folded={isFolded(file)}
+      toggle={() => setFolded((current) => ({ ...current, [file.path]: !isFolded(file) }))}
+    />
+  ));
+  if (phone) {
+    return (
+      <div className="min-w-0">
+        <div className="space-y-2 px-4 py-2">{top}</div>
+        <div className="divide-y divide-border border-y">{blocks}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="min-w-0 space-y-3 p-3">
+      {top}
+      {blocks}
     </div>
   );
 }
 
-function FileBlock({ file, threads, folded, toggle }: { file: DiffFile; threads: readonly PullThreadView[]; folded: boolean; toggle: () => void }) {
+function FileBlock({ file, threads, folded, toggle }: CodeFileProps) {
   const { placed, loose } = useMemo(() => threadsByLine(threads, file.path), [threads, file.path]);
   const look = FILE_LOOK[file.status];
   const { dir, name } = splitPath(file.path);

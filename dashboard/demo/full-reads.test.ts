@@ -143,7 +143,7 @@ describe("a pull request in full", () => {
     expect(placed).toHaveLength((detail.threads ?? []).filter((thread) => !thread.outdated).length);
   });
 
-  it.each(PULLS)("#%i has a history in time order, between its loop's claim and its last change", (number) => {
+  it.each(PULLS.filter((number) => pull(number).timeline !== null))("#%i has a history in time order, between its loop's claim and its last change", (number) => {
     const detail = pull(number);
     const timeline = detail.timeline!;
     ascending(timeline.map((event) => event.at));
@@ -154,6 +154,12 @@ describe("a pull request in full", () => {
     // The same commits and comments, told twice on the page.
     expect(timeline.filter((event) => event.kind === "committed").map((event) => event.ref)).toEqual(detail.commits.map((commit) => commit.oid.slice(0, 7)));
     expect(timeline.filter((event) => event.kind === "commented" || event.kind === "reviewed").map((event) => event.text)).toEqual(detail.comments.map((comment) => comment.body));
+  });
+
+  it("has one pull request whose timeline could not be read, with the reason", () => {
+    const unread = PULLS.map(pull).filter((detail) => detail.timeline === null);
+    expect(unread.map((detail) => detail.number)).toEqual([7107]);
+    expect(unread[0]!.problems.timeline).toContain("HTTP 502");
   });
 
   it("#7102 is the busy one", () => {

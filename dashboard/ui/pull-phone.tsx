@@ -35,6 +35,7 @@ import { issueRef } from "./issue-link";
 import { SkeletonLines } from "./loading";
 import { OpenBar } from "./open-bar";
 import { NumberButton, Part, PRESS, UnreadNotice } from "./phone-parts";
+import { FilePhone } from "./pull-code-phone";
 import { PullComments } from "./pull-comments-phone";
 import {
   BodySkeleton,
@@ -46,7 +47,6 @@ import {
   PullTabs,
   RESULT_LOOK,
   STATUS_LOOK,
-  Timeline,
   VERDICT_LOOK,
   Who,
   type DetailTab,
@@ -54,6 +54,7 @@ import {
 } from "./pull-detail";
 import { checkDuration, displayLogin, headerTitle, labelStyle, pullHeaderStatus, tallyChecks, type PullHeaderStatus } from "./pull-detail-model";
 import { checksSummary, commentsFold, inTheWay, pullActor, pullAge, pullDetailsSummary, restWord, splitChecks, type WayPart, type WayRow, type WayTone } from "./pull-phone-model";
+import { TimelinePhone } from "./pull-timeline-phone";
 import { ReadNote } from "./read-note";
 import { pullRead } from "./reads";
 import { pullHref, repoPage } from "./repositories";
@@ -217,11 +218,11 @@ export function PullPhone({
               )}
             </TabsContent>
             <TabsContent value="timeline" className="min-w-0">
-              {detail === null ? <BodySkeleton /> : <Timeline detail={detail} />}
+              {detail === null ? <BodySkeleton /> : <TimelinePhone detail={detail} />}
             </TabsContent>
             {/* `clip`, not `hidden`: that one would make a second scroll of it. */}
             <TabsContent value="code" className="min-w-0 overflow-x-clip">
-              <Code project={project} number={number} repo={repo} threads={detail === null ? NO_THREADS : detail.threads} threadsProblem={detail?.problems.threads ?? null} active={tab === "code"} />
+              <Code project={project} number={number} repo={repo} threads={detail === null ? NO_THREADS : detail.threads} threadsProblem={detail?.problems.threads ?? null} active={tab === "code"} PhoneFile={FilePhone} />
             </TabsContent>
           </Tabs>
         )}

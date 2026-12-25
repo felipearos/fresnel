@@ -15,6 +15,9 @@ import { earlierWord, splitComments } from "./ticket-phone-model";
 export const PRESS =
   "cursor-pointer transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted";
 
+/** On Markdown: its code and its tables wrap, so nothing in a comment is dragged sideways. */
+export const WRAPS = "[&_pre]:[overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap [&_:is(th,td)]:[overflow-wrap:anywhere] [&_:is(th,td)]:whitespace-normal";
+
 /** A number in a line of text that opens its ticket. Its underline says so: there is no hover here. */
 export function NumberButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (

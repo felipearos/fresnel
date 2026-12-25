@@ -10,7 +10,7 @@ import { useState } from "react";
 import type { PullDetailView, PullThreadView } from "../contracts";
 import { cn } from "@/lib/utils";
 import { firstWords } from "./first-words";
-import { CommentList, PRESS } from "./phone-parts";
+import { CommentList, PRESS, WRAPS } from "./phone-parts";
 import { CommentCard, PartUnread, quotedLines } from "./pull-detail";
 import { displayLogin, splitPath } from "./pull-detail-model";
 import { orderThreads, repliesWord } from "./pull-phone-model";
@@ -72,7 +72,6 @@ function ThreadRow({ thread }: { thread: PullThreadView }) {
 
 /** An open thread. Code in its comments wraps as the quoted lines do: nothing here is dragged sideways. */
 function ThreadBody({ thread }: { thread: PullThreadView }) {
-  const [root, ...replies] = thread.comments;
   const { dir } = splitPath(thread.path);
   const lines = thread.hunk ? quotedLines(thread.hunk) : [];
   return (
@@ -94,16 +93,23 @@ function ThreadBody({ thread }: { thread: PullThreadView }) {
           ))}
         </pre>
       )}
-      {root && (
-        <div className="space-y-3 px-4 [&_pre]:[overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap">
-          <CommentCard comment={root} flat />
-          {replies.length > 0 && (
-            <div className="space-y-3 border-l-2 pl-3">
-              {replies.map((reply) => (
-                <CommentCard key={reply.id} comment={reply} flat />
-              ))}
-            </div>
-          )}
+      <ThreadComments thread={thread} />
+    </div>
+  );
+}
+
+/** What was said in a thread, its replies set in. The Code tab draws it too, between the lines (`pull-code-phone.tsx`). */
+export function ThreadComments({ thread }: { thread: PullThreadView }) {
+  const [root, ...replies] = thread.comments;
+  if (root === undefined) return null;
+  return (
+    <div className={cn("space-y-3 px-4", WRAPS)}>
+      <CommentCard comment={root} flat />
+      {replies.length > 0 && (
+        <div className="space-y-3 border-l-2 pl-3">
+          {replies.map((reply) => (
+            <CommentCard key={reply.id} comment={reply} flat />
+          ))}
         </div>
       )}
     </div>

@@ -214,8 +214,8 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   // 5 px under one screen with the suite's fonts: a line that wraps on another host would be over it.
   "/backlog?ticket=4102 sheet ticket": 1.1,
   "/backlog?pull=7102 sheet pull request, Summary": 1.8,
-  "/backlog?pull=7102 sheet pull request, Timeline": 2,
-  "/backlog?pull=7102 sheet pull request, Code": 5,
+  "/backlog?pull=7102 sheet pull request, Timeline": 1.2,
+  "/backlog?pull=7102 sheet pull request, Code": 1,
 };
 
 /** The lines `PHONE_BUDGET` must have: every page, every tab. */
@@ -4316,7 +4316,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
-  describe("the ticket and the pull request on a phone (#1015, #1016)", () => {
+  describe("the ticket and the pull request on a phone (#1015, #1016, #1018)", () => {
     const sheetOf = (page: Page): Locator => page.locator("[data-panel-sheet]");
 
     /** The ticket or pull request `query` names over `screen`, at rest, without the demo's own bar, which no phone has. */
@@ -4618,11 +4618,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
-    it("wraps the code in a thread's reply too", async () => {
+    it("wraps the code and the table in a thread's reply too", async () => {
       await onPull(7103, SCREENS[1], async (_page, sheet) => {
         await sheet.getByRole("button", { name: /^Comments/ }).tap();
         await sheet.locator("[data-threads] button").first().tap();
         await sheet.locator("[data-threads] article pre").getByText("Command palette").waitFor();
+        // And a table with a cell longer than the screen.
+        await sheet.locator("[data-threads] article table").getByText(/command-palette-dialog/).waitFor();
         expect(await draggable(sheet)).toEqual([]);
       });
     });
@@ -4732,6 +4734,222 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await sheet.getByRole("button", { name: /^Details/ }).waitFor();
         expect(await sheet.getByText(/^(You|Waiting)\b/).count()).toBe(0);
       });
+    });
+
+    const openTab = (sheet: Locator, name: RegExp): Promise<void> => sheet.getByRole("tab", { name }).tap();
+    /** The bottom edge of the tabs, which stay. */
+    const tabsEnd = async (sheet: Locator): Promise<number> => {
+      const box = await boxOf(sheet.locator("[data-place-sticky]"));
+      return box.y + box.height;
+    };
+    /** What in the open tab leaves the screen, sideways, or has to be dragged to be read. */
+    const offScreen = (sheet: Locator): Promise<string[]> =>
+      sheet.getByRole("tabpanel").evaluate((panel) =>
+        [...panel.querySelectorAll("*")]
+          .filter((part) => {
+            const box = part.getBoundingClientRect();
+            if (box.width <= 1) return false;
+            return box.left < -1 || box.right > window.innerWidth + 1 || (part.scrollWidth > part.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(part).overflowX));
+          })
+          .map((part) => part.outerHTML.slice(0, 120)),
+      );
+
+    it.each(SCREENS)("opens Code on the list of files, all closed, each with its folder, size and threads, at $width px", async (screen) => {
+      await onPull(7102, screen, async (_page, sheet) => {
+        await openTab(sheet, /^Code/);
+        const files = sheet.locator("[data-file]");
+        await files.first().getByText("1 thread", { exact: true }).waitFor();
+        expect(await Promise.all((await files.all()).map(said))).toEqual([
+          expect.stringMatching(/^column-widths\.ts web\/ \+\d+ −0 1 1 thread$/),
+          expect.stringMatching(/^table\.test\.ts web\/ \+\d+ −\d+ 1 1 thread$/),
+          expect.stringMatching(/^table\.tsx web\/ \+\d+ −\d+ 1 1 thread$/),
+          expect.stringMatching(/^view-settings\.tsx web\/ \+\d+ −\d+$/),
+        ]);
+        for (const file of await files.all()) {
+          expect(await file.getByRole("button").getAttribute("aria-expanded")).toBe("false");
+          expect(await onFirstScreen(sheet, file)).toBe(true);
+          expect((await boxOf(file)).height).toBeGreaterThanOrEqual(44);
+        }
+        expect(await sheet.locator("[data-line]").count()).toBe(0);
+        await sheet.getByRole("button", { name: "Refresh the patch" }).waitFor();
+      });
+    });
+
+    it.each(SCREENS)("reads every line and thread of the patch without dragging it sideways, at $width px", async (screen) => {
+      await onPull(7102, screen, async (_page, sheet) => {
+        await openTab(sheet, /^Code/);
+        await sheet.getByText("1 thread", { exact: true }).first().waitFor();
+        await sheet.getByRole("button", { name: "Expand all" }).tap();
+        await sheet.getByRole("button", { name: "Collapse all" }).waitFor();
+        expect(await offScreen(sheet)).toEqual([]);
+
+        // Three threads, as wide as the screen; the one off the diff says so.
+        const threads = sheet.locator("[data-line-thread]");
+        expect(await threads.count()).toBe(3);
+        for (const thread of await threads.all()) expect((await boxOf(thread)).width).toBe(screen.width);
+        await sheet.locator('[data-file="web/table.test.ts"]').getByText("Comments on lines no longer in the diff").waitFor();
+        // Right under the line it is about.
+        const above = await threads.first().evaluate((thread) => thread.closest("[data-file] > * > *")!.querySelector("[data-line-thread]")!.parentElement!.parentElement!.previousElementSibling!.textContent);
+        expect(above).toContain("store.setItem(");
+
+        // One number a line: the old one on a removed line, the new one on any other.
+        const numbers = await sheet.locator('[data-file="web/table.tsx"] [data-line]').evaluateAll((lines) => lines.slice(0, 5).map((line) => `${line.getAttribute("data-line")} ${line.children[0]!.textContent}`));
+        expect(numbers).toEqual(["del 1", "add 1", "add 2", "context 3", "context 4"]);
+
+        // A wrapped line goes on under its own first character.
+        const hung = await sheet.locator("[data-line]").evaluateAll((lines) =>
+          lines.flatMap((line) => {
+            const code = line.children[2]!;
+            const text = code.firstChild;
+            if (text === null || text.nodeType !== Node.TEXT_NODE || !/^ {2,16}\S/.test(text.textContent!)) return [];
+            const range = document.createRange();
+            range.setStart(text, /\S/.exec(text.textContent!)!.index);
+            range.setEnd(text, text.textContent!.length);
+            // Where each row of it starts: a row can be in pieces, and a space at its end has a box of no width.
+            const starts = new Map<number, number>();
+            for (const { top, left, width } of range.getClientRects()) if (width > 0) starts.set(Math.round(top), Math.min(starts.get(Math.round(top)) ?? Infinity, left));
+            const lefts = [...starts.values()];
+            return lefts.length > 1 ? [Math.max(...lefts) - Math.min(...lefts)] : [];
+          }),
+        );
+        expect(hung.length).toBeGreaterThan(5);
+        expect(Math.max(...hung)).toBeLessThanOrEqual(1);
+      });
+    });
+
+    it.each(SCREENS)("keeps the name of an open file under the tabs while it is read, and its row in sight once closed, at $width px", async (screen) => {
+      await onPull(7102, screen, async (page, sheet) => {
+        await openTab(sheet, /^Code/);
+        await sheet.getByRole("button", { name: "Expand all" }).tap();
+        const file = sheet.locator('[data-file="web/table.test.ts"]');
+        const row = file.getByRole("button").first();
+        const under = await tabsEnd(sheet);
+        for (const at of [12, 30]) {
+          await file.locator("[data-line]").nth(at).evaluate((line) => line.scrollIntoView({ block: "center" }));
+          await still(page);
+          expect(Math.abs((await boxOf(row)).y - (await tabsEnd(sheet)))).toBeLessThanOrEqual(1);
+        }
+        expect(await tabsEnd(sheet)).toBeLessThanOrEqual(under);
+        // Nothing shows through it: the row itself is what a tap there meets.
+        const box = await boxOf(row);
+        expect(await row.evaluate((element, [x, y]) => element.contains(document.elementFromPoint(x!, y!)), [box.x + box.width / 2, box.y + box.height / 2])).toBe(true);
+        await row.tap();
+        await still(page);
+        expect(await row.getAttribute("aria-expanded")).toBe("false");
+        expect(await underTabs(sheet, row)).toBe(true);
+      });
+    });
+
+    it("keeps the notes of a patch: a big file opens, and the review comments could not be read", async () => {
+      await onPull(7107, SCREENS[1], async (_page, sheet) => {
+        await openTab(sheet, /^Code/);
+        await sheet.getByText("The review comments could not be read: gh api comments: HTTP 502: Bad Gateway").waitFor();
+        const file = sheet.locator('[data-file="src/export/fixtures/v1-records.json"]');
+        await file.getByRole("button").tap();
+        await expect.poll(() => file.locator('[data-line="del"]').count(), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(1_200);
+        expect(await offScreen(sheet)).toEqual([]);
+      });
+    });
+
+    it("says what a renamed file was called, and keeps the indent of a line that starts with a tab", async () => {
+      await onPull(7099, SCREENS[1], async (_page, sheet) => {
+        await openTab(sheet, /^Code/);
+        const file = sheet.locator('[data-file="web/pages.mk"]');
+        await file.getByRole("button").tap();
+        await file.getByText("Renamed from web/table.mk", { exact: true }).waitFor();
+        expect(await offScreen(sheet)).toEqual([]);
+        const { rows, indent } = await file.locator('[data-line="add"]').evaluate((line) => {
+          const code = line.children[2]!;
+          const range = document.createRange();
+          range.selectNodeContents(code.lastChild!);
+          const lefts = [...range.getClientRects()].filter(({ width }) => width > 0).map(({ left }) => Math.round(left));
+          return { rows: [...new Set(lefts)], indent: lefts[0]! - code.getBoundingClientRect().left };
+        });
+        // Every row of it starts at one place, which is not the edge.
+        expect(rows).toHaveLength(1);
+        expect(indent).toBeGreaterThan(8);
+      });
+    });
+
+    it.each(SCREENS)("starts the timeline at the newest of ten events, and shows all of them after one tap, at $width px", async (screen) => {
+      await onPull(7102, screen, async (_page, sheet) => {
+        await openTab(sheet, /^Timeline/);
+        const rows = sheet.locator('[role="tabpanel"] > ol > li');
+        await rows.first().waitFor();
+        const words = async (): Promise<string[]> => Promise.all((await rows.all()).map(said));
+        const first = await words();
+        expect(first).toHaveLength(10);
+        expect(first[0]).toMatch(/^example-bot commented 8m medi has this pull request now/);
+        expect(first[1]).toMatch(/^example-bot force-pushed the branch/);
+        expect(first[9]).toMatch(/^example-bot committed Test that the widths survive a reload/);
+
+        const all = sheet.getByRole("button", { name: "Show all 12" });
+        expect((await boxOf(all)).height).toBeGreaterThanOrEqual(44);
+        await all.tap();
+        await sheet.getByRole("button", { name: "Show fewer" }).waitFor();
+        // The three commits it began with are one line, which opens.
+        const run = rows.last().getByRole("button");
+        expect(await said(run)).toMatch(/^example-bot added 3 commits \d+m$/);
+        expect(await rows.last().getByRole("listitem").count()).toBe(0);
+        await run.tap();
+        expect((await rows.last().getByRole("listitem").allInnerTexts()).map((text) => text.split("\n")[0])).toEqual([
+          "Test that the widths survive a reload",
+          "Read the saved widths when the table opens",
+          "Keep each column's width in the view settings",
+        ]);
+        expect(await offScreen(sheet)).toEqual([]);
+      });
+    });
+
+    it.each(SCREENS)("cuts a comment in the timeline to three lines until it is opened, at $width px", async (screen) => {
+      await onPull(7102, screen, async (_page, sheet) => {
+        await openTab(sheet, /^Timeline/);
+        const review = sheet.locator('[role="tabpanel"] > ol > li').filter({ hasText: "example-noor" }).first();
+        const cut = review.getByText(/^This is close\./);
+        const lines = await cut.evaluate((text) => Math.round(text.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(text).lineHeight)));
+        expect(lines).toBe(3);
+        await review.getByRole("button", { name: "Show more" }).tap();
+        // In full it is Markdown again: its list is a list.
+        await review.getByRole("listitem").getByText(/does not wait for something/).waitFor();
+        await review.getByText("The rest reads well.", { exact: true }).waitFor();
+        expect(await offScreen(sheet)).toEqual([]);
+        await review.getByRole("button", { name: "Show less" }).tap();
+        await review.getByRole("button", { name: "Show more" }).waitFor();
+      });
+    });
+
+    it("says why the timeline could not be read", async () => {
+      await onPull(7107, SCREENS[1], async (_page, sheet) => {
+        await openTab(sheet, /^Timeline/);
+        await sheet.getByText("The timeline could not be read: gh api timeline: HTTP 502: Bad Gateway").waitFor();
+        expect(await sheet.locator('[role="tabpanel"] > ol').count()).toBe(0);
+      });
+    });
+
+    it("leaves the timeline and the patch at 1280 px as they were: oldest event first, files open", async () => {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto(`${demo!.origin}${ofProject("/backlog?pull=7102")}`);
+        await page.getByRole("tab", { name: /^Timeline/ }).last().click();
+        const rows = page.locator('[role="tabpanel"] > ol > li');
+        await expect.poll(() => rows.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(10);
+        expect(await said(rows.first())).toMatch(/^example-bot added 3 commits \d+m Keep each column's width/);
+        expect(await said(rows.last())).toContain("medi has this pull request now");
+        expect(await page.getByRole("button", { name: /^Show (all|more)/ }).filter({ visible: true }).and(page.locator('[role="tabpanel"] *')).count()).toBe(0);
+        await page.getByRole("tab", { name: /^Code/ }).click();
+        const files = page.locator('[role="tabpanel"] section');
+        await expect.poll(() => files.locator("table").count(), { timeout: RENDER_TIMEOUT_MS }).toBe(4);
+        expect(await files.locator('button[aria-expanded="true"]').count()).toBe(4);
+        await expect.poll(() => files.locator("article article").count(), { timeout: RENDER_TIMEOUT_MS }).toBe(6);
+        // Two numbers beside a line that stays.
+        expect(await files.nth(2).locator("tr").nth(4).locator("td").allInnerTexts()).toEqual(["2", "3", expect.stringContaining('import { HeaderCell }')]);
+        expect(await page.locator("[data-file]").count()).toBe(0);
+      } finally {
+        await context.close();
+      }
     });
 
     it("leaves the pull request at 1280 px as it was", async () => {
@@ -8936,10 +9154,16 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       },
       { sheet: "pull request, review comments unread", path: ofProject("/backlog?pull=7107"), open: [(page) => page.getByText(/^The review comments could not be read/).waitFor()], save: null },
       { sheet: "pull request without its full read", path: ofProject("/backlog?pull=7096"), open: [(page) => page.getByRole("button", { name: "Try again" }).waitFor(), press(/^Details/)], save: null },
-      // Three commits in a row are one event.
-      { sheet: "pull request, Timeline", path: ofProject("/backlog?pull=7102"), open: [tab(/^Timeline/), full('[role="tabpanel"] > ol > li', 10, /has this pull request now/)], save: null },
+      { sheet: "pull request, Timeline", path: ofProject("/backlog?pull=7102"), open: [tab(/^Timeline/), full('[role="tabpanel"] > ol > li', 10, /^Test that the widths/)], save: null },
+      {
+        sheet: "pull request, Timeline with its commits and a comment open",
+        path: ofProject("/backlog?pull=7102"),
+        open: [tab(/^Timeline/), press("Show all 12"), press(/added 3 commits/), press("Show more"), full('[role="tabpanel"] > ol > li', 10, /^Keep each column/)],
+        save: null,
+      },
       // The threads in the patch come with the other read, so they are waited for too.
-      { sheet: "pull request, Code", path: ofProject("/backlog?pull=7102"), open: [tab(/^Code/), full("section", 4, "Reset column widths"), full("article", 9, /^The print page used/)], save: null },
+      { sheet: "pull request, Code", path: ofProject("/backlog?pull=7102"), open: [tab(/^Code/), full("[data-file]", 4, "view-settings.tsx"), (page) => page.getByText("1 thread", { exact: true }).last().waitFor()], save: null },
+      { sheet: "pull request, Code with a file open", path: ofProject("/backlog?pull=7102"), open: [tab(/^Code/), press(/table\.tsx/), full("[data-line-thread]", 1, /^The print page used/)], save: null },
       // A ticket with a reason, a migration and a pull request, and one that no loop takes until it is sent somewhere (#1002).
       { sheet: "waiting ticket", path: ofProject("/backlog"), open: [(page) => page.locator('[data-record="backlog-ticket:4160"]').click()], save: null },
       { sheet: "ticket without a repository", path: ofProject("/backlog"), open: [press(/^Show all \d+$/), (page) => page.locator('[data-record="backlog-ticket:4153"]').click()], save: /^Send to web$/, asksNothing: true },
