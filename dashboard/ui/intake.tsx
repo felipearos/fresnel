@@ -60,6 +60,7 @@ import {
   applyFilters,
   assigneeLabel,
   changesOf,
+  DIFFICULTY_ORDER,
   difficultyLabel,
   duration,
   fieldLabel,
@@ -68,7 +69,9 @@ import {
   optionLabel,
   overridesOf,
   percent,
+  PRIORITY_ORDER,
   priorityLabel,
+  ranked,
   reporterLabel,
   modeNotice,
   overrideValue,
@@ -310,13 +313,6 @@ function TicketSummary({ ticket }: { ticket: IntakeTicketView }) {
     </Dialog>
   );
 }
-
-const PRIORITY_ORDER = ["Highest", "High", "Medium", "Low", "Lowest", "Sin Prioridad"];
-const DIFFICULTY_ORDER = ["easy", "medium", "hard"];
-const ranked = (order: string[], value: string | null): number => {
-  const at = value === null ? -1 : order.indexOf(value);
-  return at === -1 ? order.length : at;
-};
 
 /**
  * The Seguimiento cell: the furthest stage the report reached, opening a
