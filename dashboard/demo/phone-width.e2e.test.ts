@@ -4130,14 +4130,19 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.setViewportSize(screen);
         await settled(page, screen.width);
         const seen = await measure();
-        // The zero each of the first four carries is not among them.
-        expect(seen.map(({ count }) => count)).toEqual([1, 5, 12, 12, 5]);
+        // The zero each strip of filters carries is not among them.
+        expect(seen.map(({ count }) => count)).toEqual([1, 5, 12, 12, 6, 5]);
         for (const strip of seen) {
           expect(strip, `at ${screen.width}px`).toMatchObject({ height: 44, rows: 1 });
           if (strip.more && strip.start === 0) expect(strip.cut, `${strip.name} at ${screen.width}px`).toBe(true);
         }
         expect(seen[2]).toMatchObject({ more: true, start: 0 });
+        // The counter of the whole list is chosen past the edge, and the strip does not go to it.
+        expect(seen[4]).toMatchObject({ more: true, start: 0 });
       }
+      const all = strips.nth(4).getByRole("button").last();
+      expect(await all.getAttribute("aria-pressed")).toBe("true");
+      expect(await all.locator("svg").count()).toBe(0);
     }));
 
     it.concurrent("reaches every counter of a long strip by a swipe, and a tap chooses one and clears it", inGallery(async ({ expect, page, gallery }) => {
@@ -8669,7 +8674,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     const pressed = (page: Page): Promise<string[]> => stripOf(page).locator('[aria-pressed="true"]').allInnerTexts();
 
     /** From here on every answer's learnings are as `change` says; `never` keeps the reads waiting. */
-    async function answerWith(page: Page, change: "none" | "unread" | "nothing" | "no harness" | "none queued" | "never"): Promise<void> {
+    async function answerWith(page: Page, change: "none" | "empty" | "unread" | "nothing" | "no harness" | "none queued" | "many fixed" | "never"): Promise<void> {
       await page.evaluate((wanted) => {
         interface Source {
           scope: string;
@@ -8688,6 +8693,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             if (wanted === "unread") return null;
             const sources = value.sources.map((source) => {
               if (wanted === "nothing") return { ...source, present: false, entries: [], fixed: [] };
+              if (wanted === "empty") return { ...source, entries: [], fixed: [] };
+              if (wanted === "many fixed") return { ...source, fixed: [...source.fixed, ...source.fixed, ...source.fixed, ...source.fixed] };
               if (wanted === "none" || (wanted === "no harness" && source.scope === "harness")) return { ...source, entries: [] };
               return wanted === "none queued" ? { ...source, entries: source.entries.filter((entry) => !entry.fixPending) } : source;
             });
@@ -8698,7 +8705,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       }, change);
     }
 
-    it.each(SCREENS)("opens on the counts, the four rows and the closed Fixed fold, all on one screen at $width px (#1062)", async (screen) => {
+    it.each(SCREENS)("opens on the counts, the four rows and the closed Fixed fold, on one screen of the budget, at $width px (#1062)", async (screen) => {
       await openLearnings(SHOWCASE_ID, screen, async (page) => {
         expect(await stripOf(page).getByRole("button").allInnerTexts()).toEqual(["1 recurring", "1 no ticket", "2 queued", "4 open", "3 project", "1 harness", "3 fixed"]);
         expect(await pressed(page)).toEqual(["4 open"]);
@@ -8760,6 +8767,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         // It goes there and filters nothing.
         expect(await fixedHead(page).evaluate((head) => head === document.activeElement)).toBe(true);
         expect(await pressed(page)).toEqual(["1 no ticket"]);
+        // But a file shows only its own, so the counter of both takes that filter off.
+        await counter(page, "1 harness").tap();
+        await expect.poll(() => fixedRows(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+        await counter(page, "3 fixed").tap();
+        await expect.poll(() => fixedRows(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(3);
+        await counter(page, "1 no ticket").tap();
         await settled(page, screen.width);
         // A counter chosen and the fold open: the page's own rules hold.
         expect((await page.evaluate(auditPage)).filter(({ region }) => region === "page")).toEqual([]);
@@ -8784,6 +8797,16 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
+    it("shows 10 of a long Fixed list, and the rest on a tap", async () => {
+      await openLearnings(SHOWCASE_ID, SCREENS[0], async (page) => {
+        await answerWith(page, "many fixed");
+        await counter(page, "12 fixed").tap();
+        await expect.poll(() => fixedRows(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(10);
+        await page.getByRole("button", { name: "Show all 12" }).tap();
+        await expect.poll(() => fixedRows(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(12);
+      });
+    });
+
     it("tells the files apart only while both have open entries", async () => {
       await openLearnings(SHOWCASE_ID, SCREENS[0], async (page) => {
         await answerWith(page, "no harness");
@@ -8798,6 +8821,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.getByText("No open learnings.", { exact: true }).waitFor();
         expect(await stripOf(page).getByRole("button").allInnerTexts()).toEqual(["3 fixed"]);
         expect(await fixedHead(page).count()).toBe(1);
+        await answerWith(page, "empty");
+        await expect.poll(() => fixedHead(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+        // The sentence alone, with no box left under it.
+        expect(await page.getByText("No open learnings.", { exact: true }).isVisible()).toBe(true);
+        expect(await page.locator("[data-page-body] [data-page-bleed]").filter({ visible: true }).count()).toBe(0);
         await answerWith(page, "nothing");
         await page.getByText("Nothing has been learned yet. Loops write here when a block has a systemic cause.").filter({ visible: true }).waitFor();
         expect(await stripOf(page).count() + (await fixedHead(page).count())).toBe(0);

@@ -501,7 +501,7 @@ const PHONE_FILTERS: readonly { id: PhoneFilter; label: string }[] = [
 
 const isScope = (filter: PhoneCounter["id"]): filter is LearningScope => filter === "project" || filter === "harness";
 
-/** Read off the row's own mark, so a counter never disagrees with the rows it lists. */
+/** Read off the mark the row has from the file. A filing made here changes the counts once the file has it, so a row does not leave the list under the finger. */
 function phoneKeeps(item: LearningItem, filter: PhoneFilter): boolean {
   switch (filter) {
     case "recurring":

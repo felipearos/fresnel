@@ -39,6 +39,7 @@ import {
   type SheetNote,
 } from "./learnings-model";
 import { FILE_ROUTE, Inline, LINK, settleFiling } from "./learnings-shared";
+import { Quiet } from "./label";
 import { Loading } from "./loading";
 import { RecordList, RecordRow } from "./record-row";
 import { SummaryStrip, type Counter } from "./summary-strip";
@@ -138,15 +139,20 @@ export function PhoneLearnings({ panel, sheet, filings }: { panel: LearningsPane
   // Kept, not only drawn: a counter that fills again later must not narrow the list by itself.
   if (filter !== chosen) setChosen(filter);
 
-  if (panel === null) return <p className={cn(PAGE, "text-sm text-muted-foreground")}>The learnings could not be read.</p>;
-  if (nothingLearned(panel)) return <p className={cn(PAGE, "text-sm text-muted-foreground")}>{NOTHING_LEARNED}</p>;
+  if (panel === null || nothingLearned(panel)) {
+    return (
+      <div className={PAGE}>
+        <Quiet>{panel === null ? "The learnings could not be read." : NOTHING_LEARNED}</Quiet>
+      </div>
+    );
+  }
 
   const items = phoneItems(panel, filter);
   const fixed = phoneFixed(panel, filter);
   const newest = fixed[0];
   const toFixed = () => {
-    // The chosen file may have none, and then there is no fold to open.
-    if (fixed.length === 0) flushSync(() => setChosen("open"));
+    // The counter counts both files' and a chosen file shows only its own, or no fold at all.
+    if (fixed.length < phoneFixed(panel, "open").length) flushSync(() => setChosen("open"));
     fold.reveal();
   };
   const counters = phoneCounters(panel).map(({ id, count, label, bad }): Counter => {
@@ -157,9 +163,9 @@ export function PhoneLearnings({ panel, sheet, filings }: { panel: LearningsPane
     <div className={cn(PAGE, "space-y-3")}>
       {/* With none open there is no filter to be on, and a chosen counter is drawn even at zero. */}
       <SummaryStrip label="Learnings" counters={counters} chosen={panel.total === 0 ? null : filter} onChoose={(id) => setChosen((id as PhoneFilter | null) ?? "open")} />
-      {items.length === 0 && <p className="text-sm text-muted-foreground">No open learnings.</p>}
+      {items.length === 0 && <Quiet>No open learnings.</Quiet>}
       {/* Out to the screen's edges: the rows bring the page's gutter (#990). */}
-      <div data-page-bleed className="divide-y border-y">
+      <div data-page-bleed className="divide-y border-y empty:hidden">
         {items.length > 0 && (
           // By filter: another counter starts again at its first few.
           <RecordList

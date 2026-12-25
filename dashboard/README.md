@@ -4426,7 +4426,8 @@ through the alerts with Next and a mark, a mark that fails, and an alert raised
 under the confirmation (#1022), and its
 sections, search and filters, with the page loading, failing and empty (#1021);
 the Intake page's tab rows, swiped with touch events (#1075); and its tickets'
-rows, their sheet, an empty search and each state of the read (#1070).
+rows, their sheet, an empty search and each state of the read (#1070); and the
+Learnings page's counters, its Fixed fold and each state of its read (#1062).
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every
@@ -4687,9 +4688,9 @@ Learnings (`ui/learnings-phone.tsx`) opens on a summary strip (#1062): each coun
 entries it counts, `open` is the whole list, and `fixed` opens the Fixed fold, where each problem
 shows in full. `phoneCounters` and `standingFilter` in `ui/learnings-model.ts` decide the counts and
 when a filter that a refresh emptied goes back to `open`. Loading, nothing learned, none open and
-learnings that could not be read each have a shape or a sentence of their own. It
-uses the rows and the sheet (#1061): a row per open entry, 10
-and then "Show all N", and a sheet with the whole entry and its one action. What
+learnings that could not be read each have a shape or a sentence of their own. It uses the
+rows and the sheet (#1061): a row per open entry, 10 and then "Show all N", and a sheet
+with the whole entry and its one action. What
 the row says and which action the sheet offers are `phoneRow` and `sheetAction`
 in `ui/learnings-model.ts`. The outcome of a filing is kept by entry on the
 page, so it outlives the sheet; from `md` up the page draws its own list, where
