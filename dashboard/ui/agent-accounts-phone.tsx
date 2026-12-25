@@ -28,11 +28,12 @@ import {
   inheritedPolicyLine,
   isPicked,
   keptOrder,
-  limitOptions,
+  limitChoices,
   type Option,
   sourceTag,
   type SpentAlert,
   spentAlerts,
+  switchedLine,
   timeLeft,
 } from "./claude-accounts-model";
 import { AccountsLink, PATH, type Said, SaidLine, useAccountsCommand, useAssignment } from "./claude-accounts-shared";
@@ -76,6 +77,20 @@ export function AgentAccountsPhone({ project, phone, view, error, now, refresh, 
     if (next !== order) setOrder(next);
   }
 
+  /** The targets with a change on its way, whichever sheet sent it: opened again, that sheet starts anew. */
+  const [saving, setSaving] = useState<readonly string[]>([]);
+  const track = async (target: string, answer: Promise<Said>): Promise<Said> => {
+    setSaving((now) => [...now, target]);
+    try {
+      return await answer;
+    } finally {
+      setSaving((now) => now.filter((_, at) => at !== now.indexOf(target)));
+    }
+  };
+  // A switch sends one change per agent, and a later one would write over a pick made meanwhile.
+  const switching = [...spent.answers.values()].some((answer) => answer.sending === "switch");
+  const waits = switching ? "The agents are being switched. Wait a moment." : sheet.record !== null && saving.includes(sheet.record) ? "Saving…" : null;
+
   return (
     <>
       {phone && (
@@ -111,7 +126,7 @@ export function AgentAccountsPhone({ project, phone, view, error, now, refresh, 
         </section>
       )}
       {/* By record: what was picked and answered for one agent must not stay under the next. */}
-      <AssignmentSheet key={sheet.record} project={project} sheet={sheet} view={known} now={now} refresh={refresh} />
+      <AssignmentSheet key={sheet.record} project={project} sheet={sheet} view={known} now={now} refresh={refresh} waits={waits} track={track} />
     </>
   );
 }
@@ -165,6 +180,14 @@ interface Spent {
 function useSpentAnswers(project: string, refresh: () => void, view: ClaudeAccountsView | null, alerts: readonly SpentAlert[]): Spent {
   const command = useAccountsCommand(project, refresh);
   const [answers, setAnswers] = useState<SpentAnswers>(new Map());
+  /** False once the section is left. */
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const latest = useRef(view);
   useEffect(() => {
     latest.current = view;
@@ -184,15 +207,14 @@ function useSpentAnswers(project: string, refresh: () => void, view: ClaudeAccou
     const requests: readonly ClaudeAccountsRequest[] = action === "switch" ? alert.requests : [{ action: "clear-limit", name: alert.account }];
     put(alert.account, { alert, sending: action, said: null, left: false, over: null });
     void command.runAll(requests).then((said) => {
+      // The card is gone, and some of the agents were not moved.
+      if (!mounted.current && said?.ok === false) toast({ tone: "error", title: `${alert.account} is still out of usage`, description: said.text, key: `spent-account-${alert.account}` });
       const text = action === "switch" && said?.ok === true ? switchedLine(alert) : said?.text;
       put(alert.account, said === null || text === undefined ? null : { alert, sending: null, said: { ok: said.ok, text }, left: false, over: latest.current });
     });
   };
   return { answers, view, disabled: command.disabled, why: command.why, send };
 }
-
-const switchedLine = ({ loops, switchTo }: SpentAlert): string =>
-  loops.length === 1 ? `Saved · ${loops[0]} moves to ${switchTo} from its next iteration` : `Saved · ${loops.length} agents move to ${switchTo} from their next iteration`;
 
 function SpentCards({ alerts, spent, now }: { alerts: readonly SpentAlert[]; spent: Spent; now: number }) {
   const alerting = new Set(alerts.map((alert) => alert.account));
@@ -260,8 +282,8 @@ function SpentCard({ alert: read, current, spent, now }: { alert: SpentAlert; cu
               </>
             )}
             {more > 0 && !everyone && verb}
-            {alert.switchTo === null && " No other account is free."}
           </p>
+          {alert.switchTo === null && <p className="text-xs leading-5 text-muted-foreground">No other account is free.</p>}
         </div>
       ) : (
         <p className="font-medium [overflow-wrap:anywhere]">{alert.account}</p>
@@ -405,8 +427,19 @@ function assignedOf(record: string | null, view: ClaudeAccountsView): Assigned |
  * not in the sheet, whose content goes when it closes: a save answered after
  * that would be lost.
  */
-function AssignmentSheet({ project, sheet, view, now, refresh }: { project: string; sheet: DetailSheetControl; view: ClaudeAccountsView | null; now: number; refresh: () => void }) {
-  const found = view === null ? undefined : assignedOf(sheet.record, view);
+function AssignmentSheet({ project, sheet, view, now, refresh, waits, track }: {
+  project: string;
+  sheet: DetailSheetControl;
+  view: ClaudeAccountsView | null;
+  now: number;
+  refresh: () => void;
+  /** Why nothing can be picked for a moment, or null. */
+  waits: string | null;
+  track: (target: string, answer: Promise<Said>) => Promise<Said>;
+}) {
+  const at = view === null ? null : assignedOf(sheet.record, view);
+  // A read that lists nobody could not read the crew, so nobody is gone by it.
+  const found = at === null && (view === null || view.loops.length === 0) ? undefined : at;
   /** The last read that had it: an agent that leaves is still drawn, and must not turn into one with nothing set. */
   const [seen, setSeen] = useState<ClaudeAccountsView | null>(null);
   if (found != null && seen !== view) setSeen(view);
@@ -430,7 +463,8 @@ function AssignmentSheet({ project, sheet, view, now, refresh }: { project: stri
       onScreen.current = false;
     };
   }, [sheet.isOpen]);
-  const tell = (said: Said): void => {
+  const settle = async (answer: Promise<Said>): Promise<void> => {
+    const said = await track(target, answer);
     if (said === null || onScreen.current) return;
     toast({ tone: said.ok ? "success" : "error", title: said.ok ? (row?.label ?? target) : `${row?.label ?? target} was not changed`, description: said.text, key: `agent-account-${target}` });
   };
@@ -439,8 +473,8 @@ function AssignmentSheet({ project, sheet, view, now, refresh }: { project: stri
     <DetailSheet sheet={sheet} find={() => found}>
       {(shown) => ({
         title: shown.loop ? <span className="font-mono">{shown.label}</span> : shown.label,
-        body: <AssignmentBody assigned={shown} assignment={assignment} gone={found === null} now={now} tell={tell} />,
-        foot: <AssignmentFoot assignment={assignment} tell={tell} />,
+        body: <AssignmentBody assigned={shown} assignment={assignment} gone={found === null} now={now} waits={waits} settle={settle} />,
+        foot: <AssignmentFoot assignment={assignment} waits={waits} settle={settle} />,
       })}
     </DetailSheet>
   );
@@ -448,13 +482,14 @@ function AssignmentSheet({ project, sheet, view, now, refresh }: { project: stri
 
 type Assignment = ReturnType<typeof useAssignment>;
 
-function AssignmentBody({ assigned, assignment, gone, now, tell }: { assigned: Assigned; assignment: Assignment; gone: boolean; now: number; tell: (said: Said) => void }) {
+function AssignmentBody({ assigned, assignment, gone, now, waits, settle }: { assigned: Assigned; assignment: Assignment; gone: boolean; now: number; waits: string | null; settle: Settle }) {
   const tf = useTimeFormat();
   const { loop, state, view } = assigned;
   const { command, form, save } = assignment;
   const current = state === null ? null : choiceLine(state.choice, (iso) => tf.time(iso));
   const off = command.disabled || gone;
-  const pick = (next: typeof form): void => void save(next).then(tell);
+  const pick = (next: typeof form): void => void settle(save(next));
+  const pending = command.pending || waits !== null;
   return (
     <div className="space-y-5">
       {state !== null && current !== null && (
@@ -472,11 +507,11 @@ function AssignmentBody({ assigned, assignment, gone, now, tell }: { assigned: A
         options={accountOptions(view.accounts, loop, { project: view.project, self: state, detected: view.detected, now })}
         value={form.account}
         off={off}
-        pending={command.pending}
+        pending={pending}
         onPick={(account) => pick(formAfterAccountPick(form, account, view.accounts))}
       />
       {isPicked(form) ? (
-        <Choices label="If out of usage" options={limitOptions(view.accounts, form.account)} value={form.onLimit} off={off} pending={command.pending} onPick={(onLimit) => pick({ ...form, onLimit })} />
+        <Choices label="If out of usage" options={limitChoices(view.accounts, form.account)} value={form.onLimit} off={off} pending={pending} onPick={(onLimit) => pick({ ...form, onLimit })} />
       ) : (
         <div className="space-y-1 text-sm">
           <p className="font-medium">If out of usage</p>
@@ -534,22 +569,26 @@ function Choices({ label, options, value, off, pending, onPick }: {
   );
 }
 
+type Settle = (answer: Promise<Said>) => Promise<void>;
+
 /** Always there, so the choices above do not move when an answer comes. */
-function AssignmentFoot({ assignment, tell }: { assignment: Assignment; tell: (said: Said) => void }) {
+function AssignmentFoot({ assignment, waits, settle }: { assignment: Assignment; waits: string | null; settle: Settle }) {
   const { command, said, undo, undoLast } = assignment;
   return (
     <div className="flex min-h-11 w-full min-w-0 items-center gap-2">
       <div className="min-w-0 flex-1 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">
         {command.pending ? (
           <p role="status">Saving…</p>
+        ) : waits !== null ? (
+          <p role="status">{waits}</p>
         ) : said !== null ? (
           <SaidLine said={said} />
         ) : (
           <p>{command.disabled && command.why !== null ? command.why : "A change is saved at once and applies at the next iteration."}</p>
         )}
       </div>
-      {undo !== null && said?.ok === true && !command.pending && (
-        <Button type="button" variant="outline" className="h-11" disabled={command.disabled} onClick={() => void undoLast(undo).then(tell)}>
+      {undo !== null && said?.ok === true && !command.pending && waits === null && (
+        <Button type="button" variant="outline" className="h-11" disabled={command.disabled} onClick={() => void settle(undoLast(undo))}>
           <Undo2 aria-hidden />
           Undo
         </Button>

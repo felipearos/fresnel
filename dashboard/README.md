@@ -4390,7 +4390,8 @@ spend scope, and there a text that ends in an ellipsis fails too (#866).
 It also opens the sheets the settings are edited in (#867): models, difficulty
 routing, verifier, sentinel, reviewer, add agent, add project, add connector,
 the review of a settings change, the settings PRs (#1039), a setting of General, its agents without
-a worktree and a repository with its removal (#1040), and the automation editor, new and existing,
+a worktree and a repository with its removal (#1040), the account
+of an agent and of all agents (#1043), and the automation editor, new and existing,
 with a loop action and with an agent prompt (#1046). The ticket and the pull
 request open there too, by address, on the full reads of ticket 4102 and of each
 tab of pull request 7102 (#1014), the ticket once more with everything in it

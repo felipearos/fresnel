@@ -7400,6 +7400,36 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
+    it("take no other change of an agent while one is on its way, also from a sheet opened anew", async () => {
+      await withAccounts(async (page) => {
+        await hold(page);
+        await opened(page, "dex");
+        await choice(page, "Account", /^main/).tap();
+        await sheetOf(page).getByText("Saving…").waitFor();
+        await closed(page);
+        await opened(page, "bo");
+        await closed(page);
+        await opened(page, "dex");
+        await sheetOf(page).getByText("Saving…").waitFor();
+        // By force: the choices say they are off, which a plain tap waits out.
+        await choice(page, "Account", /^night/).tap({ force: true });
+        expect((await sent(page)).length).toBe(1);
+        await release(page);
+        await sheetOf(page).getByText("Runs on main", { exact: true }).waitFor();
+        await closed(page);
+
+        // Each agent is a request of its own, and one of the last would write over a pick made here.
+        await hold(page);
+        await card(page).getByRole("button", { name: "Switch them to main" }).tap();
+        await opened(page, "doc");
+        await sheetOf(page).getByText("The agents are being switched. Wait a moment.").waitFor();
+        await choice(page, "Account", /^night/).tap({ force: true });
+        await release(page);
+        await sheetOf(page).getByText("Runs on main", { exact: true }).waitFor();
+        expect((await sent(page)).filter((change) => change.target === "doc")).toEqual([{ action: "assign", target: "doc", use: expect.arrayContaining(["main"]), onLimit: "next" }]);
+      });
+    });
+
     it("lift the limit from the card", async () => {
       await withAccounts(async (page) => {
         await card(page).getByRole("button", { name: "Try again now" }).tap();

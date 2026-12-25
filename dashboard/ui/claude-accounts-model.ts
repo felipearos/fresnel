@@ -4,7 +4,8 @@
  * the request a pick sends, the line that says what a loop runs on now, and
  * the derived facts the section shows around them: which accounts need
  * attention, who waits on a spent account, what removing one would do.
- * The view (`claude-accounts.tsx`) only draws these.
+ * Also the phone's rows (#1043): their order, counts and words. The views
+ * (`claude-accounts.tsx`, `agent-accounts-phone.tsx`) only draw these.
  *
  * A row's first dropdown is the account: for the project, "not set here" (the
  * committed config's rule, else the machine login) or a registered account;
@@ -152,6 +153,12 @@ export function limitOptions(accounts: readonly ClaudeAccountView[], primary: st
     ...(others.length > 1 ? [{ value: NEXT_ANY, label: "Switch to any other account" }] : []),
     { value: "stop", label: "Stop the agent" },
   ];
+}
+
+/** The same for the phone's list, where an account that is not logged in is off, as it is among the accounts above it. */
+export function limitChoices(accounts: readonly ClaudeAccountView[], primary: string): Option[] {
+  const out = new Set(accounts.filter((account) => !account.loggedIn).map((account) => `next:${account.name}`));
+  return limitOptions(accounts, primary).map((option) => (out.has(option.value) ? { ...option, label: `${option.label} · not logged in`, disabled: true } : option));
 }
 
 /**
@@ -419,6 +426,10 @@ export function spentAlerts(view: ClaudeAccountsView, now: number): SpentAlert[]
     .filter((alert): alert is SpentAlert => alert !== null);
 }
 
+/** What "Switch them" did, short enough for a phone's card whatever the size of the crew. */
+export const switchedLine = ({ loops, switchTo }: Pick<SpentAlert, "loops" | "switchTo">): string =>
+  loops.length === 1 ? `Saved · ${loops[0]} moves to ${switchTo} from its next iteration` : `Saved · ${loops.length} agents move to ${switchTo} from their next iteration`;
+
 export interface RemovalImpact {
   /** "All agents" (with the loops that follow it) or a loop's name. */
   who: string;
@@ -512,8 +523,14 @@ export function agentOrder(loops: readonly ClaudeAccountsLoopView[], filter: Age
  * matches the filter comes last. The same object comes back when nothing
  * changed, since the view adjusts its state during render and a new object
  * each time would render forever.
+ *
+ * A read that lists nobody is mostly one that could not read the project's
+ * config: it says nothing about the crew, so the order waits for the next.
  */
 export function keptOrder(order: AgentOrder, loops: readonly ClaudeAccountsLoopView[]): AgentOrder {
+  if (loops.length === 0) return order;
+  // Opened on such a read, there is no order to keep yet.
+  if (order.filter === null && order.names.length === 0) return agentOrder(loops, null);
   const roster = new Set(loops.map((loop) => loop.loop));
   const listed = new Set(order.names);
   const kept = order.names.filter((name) => roster.has(name));
@@ -548,7 +565,7 @@ export function allAgentsRow(project: ClaudeAccountsTargetView | null, accounts:
  * many are left, so a spent account's alert stays short with a large crew.
  * Always at least one name: "12 more" alone says nobody.
  */
-export function firstWaiters(names: readonly string[], room = 72): { shown: string[]; more: number } {
+export function firstWaiters(names: readonly string[], room = 60): { shown: string[]; more: number } {
   let count = Math.min(1, names.length);
   while (count < names.length && names.slice(0, count + 1).join(", ").length <= room) count += 1;
   return { shown: names.slice(0, count), more: names.length - count };

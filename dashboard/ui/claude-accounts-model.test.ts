@@ -21,6 +21,7 @@ import {
   inheritedPolicyLine,
   INHERIT,
   keptOrder,
+  limitChoices,
   limitOptions,
   loginCommand,
   NEXT_ANY,
@@ -30,6 +31,7 @@ import {
   restoreRequest,
   savedLine,
   spentAlerts,
+  switchedLine,
   timeLeft,
   unregistered,
 } from "./claude-accounts-model";
@@ -341,6 +343,23 @@ describe("the agents on a phone", () => {
     const waiters = agentOrder(crew, "waiting");
     expect(keptOrder(waiters, [agent("sentinel", run), ...crew])).toBe(waiters);
     expect(keptOrder(waiters, [agent("sentinel", waiting("acme-a")), ...crew]).names).toEqual(["triager", "reviewer", "sentinel"]);
+  });
+
+  it("keeps the order over a read that lists nobody, and sets it when it opened on one", () => {
+    const order = agentOrder(crew, null);
+    expect(keptOrder(order, [])).toBe(order);
+    expect(keptOrder(agentOrder([], null), crew)).toEqual(order);
+  });
+
+  it("turns off a fallback that is not logged in", () => {
+    const options = limitChoices([A, { ...B, loggedIn: false }, C], "acme-a");
+    expect(options.filter((option) => option.disabled)).toEqual([{ value: "next:acme-b", label: "Switch to acme-b · not logged in", disabled: true }]);
+    expect(options.map((option) => option.value)).toEqual(limitOptions(THREE, "acme-a").map((option) => option.value));
+  });
+
+  it("says who a switch moved", () => {
+    expect(switchedLine({ loops: ["coder"], switchTo: "acme-b" })).toBe("Saved · coder moves to acme-b from its next iteration");
+    expect(switchedLine({ loops: ["coder", "medic"], switchTo: "acme-b" })).toBe("Saved · 2 agents move to acme-b from their next iteration");
   });
 
   it("names where a row's account comes from only when it is not the project's default", () => {
