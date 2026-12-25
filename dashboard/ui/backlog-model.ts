@@ -15,13 +15,68 @@ import {
   type FrontierTreeGroup,
   type FrontierTreeNode,
   type FrontierView,
+  type HumanReason,
+  type PullState,
   type StuckReason,
+  type TreeState,
 } from "../contracts";
 import { type NextActor, parkText, type TicketActor, yours } from "./blocked-model";
 import { capCount, capHolds, capNote } from "./cap-model";
 import { matchesQuery } from "./pager-model";
 
 export type BacklogLoop = Pick<DashboardLoop, "loop" | "role" | "supervisor" | "claims" | "issue" | "phase" | "lastEvent">;
+
+/**
+ * A PR's standing in the colours a reader already knows from GitHub and CI:
+ * purple merged, green ready (or merging), yellow still being tested, red
+ * failing. The word says it too, so the colour is never the only signal.
+ */
+export const PULL_LOOK: Record<PullState, { word: string; why: string; tone: string }> = {
+  merged: { word: "merged", why: "merged", tone: "border-status-done/40 bg-status-done/10 text-status-done" },
+  queued: {
+    word: "merging",
+    why: "green and in the merge queue",
+    tone: "border-status-good/40 bg-status-good/10 text-status-good",
+  },
+  green: {
+    word: "ready to merge",
+    why: "every check passed",
+    tone: "border-status-good/40 bg-status-good/10 text-status-good",
+  },
+  testing: { word: "testing", why: "checks are still running", tone: "border-status-warn/40 bg-status-warn/10 text-status-warn" },
+  failing: { word: "failing", why: "a check failed", tone: "border-status-bad/40 bg-status-bad/10 text-status-bad" },
+  open: { word: "no checks", why: "no check has reported yet", tone: "border-border text-muted-foreground" },
+};
+
+/**
+ * A ticket that waits on the operator rather than a loop. One neutral, strong
+ * chip for every reason — the point is to separate "mine" from "theirs" at a
+ * glance — with the reason in the word and the longer why on hover.
+ */
+export const HUMAN_WORD: Record<HumanReason, string> = {
+  "ready-for-human": "for you",
+  "needs-info": "needs info",
+  held: "held by plan",
+  untriaged: "to triage",
+  "no-repository": "no repository",
+};
+
+export const HUMAN_TITLE: Record<HumanReason, string> = {
+  "ready-for-human": "Labelled ready-for-human: a person's job, not a loop's.",
+  "needs-info": "Labelled needs-info: waiting on an answer before anyone can start.",
+  held: "Listed under Out of scope in plan.md: every loop skips it until the hold is lifted.",
+  untriaged: "No triage label yet, and no triager runs: label it ready-for-agent or ready-for-human.",
+  "no-repository": "No loop takes this until exactly one repository label says where it is built.",
+};
+
+export const STATE_WORD: Record<TreeState, string> = {
+  done: "done",
+  ready: "ready",
+  "in-flight": "in flight",
+  occupied: "occupied",
+  blocked: "blocked",
+  open: "open",
+};
 
 /** A span as an operator reads it: the two largest units, never seconds past a minute. */
 export function duration(ms: number): string {
@@ -111,6 +166,65 @@ export function forYouRows(actors: ReadonlyMap<number, TicketActor>): ForYouRow[
   const labelled = (row: ForYouRow): boolean => row.actor.because === "human";
   return [...rows.filter(labelled), ...rows.filter((row) => !labelled(row))];
 }
+
+/** Whether a loop put the ticket down, by its label or by the block record alone: the first thing `whoActs` asks. */
+export const underBlock = (ticket: Pick<TicketActor, "stuck" | "reason">): boolean => ticket.stuck !== null || ticket.reason !== undefined;
+
+export interface ForYouGroup {
+  id: "migration" | "stuck" | "pulls" | "decide";
+  heading: string;
+  items: ForYouRow[];
+}
+
+const FOR_YOU_HEADINGS: readonly Omit<ForYouGroup, "items">[] = [
+  { id: "migration", heading: "Needs a migration" },
+  { id: "stuck", heading: "Stuck" },
+  { id: "pulls", heading: "Pull requests" },
+  { id: "decide", heading: "To decide" },
+];
+
+/** To decide's order: first the tickets one label sets going, last the ones already put off. */
+const DECIDE_ORDER: readonly HumanReason[] = ["no-repository", "untriaged", "ready-for-human", "needs-info", "held"];
+
+const decideRank = ({ human }: ForYouRow): number => (human === null ? DECIDE_ORDER.length : DECIDE_ORDER.indexOf(human));
+
+function forYouGroupOf(row: ForYouRow): ForYouGroup["id"] {
+  if (underBlock(row)) return row.reason?.kind === "migration" ? "migration" : "stuck";
+  return row.actor.because === "pull" ? "pulls" : "decide";
+}
+
+/** The operator's tickets by what they ask for, each in exactly one group; an empty group is left out. */
+export function forYouGroups(actors: ReadonlyMap<number, TicketActor>): ForYouGroup[] {
+  const rows = yours(actors);
+  return FOR_YOU_HEADINGS.flatMap(({ id, heading }) => {
+    const items = rows.filter((row) => forYouGroupOf(row) === id);
+    // The sort is stable, so equal reasons keep the number order of `yours`.
+    if (id === "decide") items.sort((a, b) => decideRank(a) - decideRank(b));
+    return items.length === 0 ? [] : [{ id, heading, items }];
+  });
+}
+
+/** One stuck ticket that somebody other than the operator, or a probe, moves on. */
+export type WaitingRow = TicketActor & { actor: NextActor };
+
+/** The stuck tickets For you leaves out, in number order: the two together hold every ticket under a block once. */
+export const waitingRows = (actors: ReadonlyMap<number, TicketActor>): WaitingRow[] =>
+  [...actors.values()]
+    .filter((row): row is WaitingRow => underBlock(row) && row.actor !== null && row.actor.who !== "you")
+    .sort((a, b) => a.number - b.number);
+
+/** What the waiting tickets wait for, in one line: "3 parked, 1 with the ci-doctor". */
+export function waitingSummary(rows: readonly WaitingRow[]): string {
+  const doctor = rows.filter((row) => row.actor.who === "doctor").length;
+  const parked = rows.length - doctor;
+  return [...(parked > 0 ? [`${parked} parked`] : []), ...(doctor > 0 ? [`${doctor} with the ci-doctor`] : [])].join(", ");
+}
+
+/** A block's words without the `blocked:` a loop starts them with, which its heading already says. */
+export const withoutBlocked = (text: string): string => text.replace(/^blocked:\s*/i, "");
+
+/** What an actor's line says under a heading that already says the ticket is stuck. */
+export const actorWords = (actor: NextActor): string => withoutBlocked(actor.line);
 
 /**
  * How `frontier/github-rate-limit.ts:RateLimitedError` starts its message, on

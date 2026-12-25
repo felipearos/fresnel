@@ -8,9 +8,11 @@ import {
   type FrontierTreeNode,
   type FrontierView,
   type ParkReason,
+  type PullStatusView,
   type StuckReason,
 } from "../contracts";
 import {
+  actorWords,
   type BacklogLoop,
   backlogNotes,
   EVERY_REPO,
@@ -32,14 +34,18 @@ import {
   rootIndexOf,
   standaloneRoots,
   treeNumbers,
+  forYouGroups,
   forYouRows,
   inFlightTip,
   runningTickets,
   since,
   staleNote,
   stuckTip,
+  underBlock,
+  waitingRows,
+  waitingSummary,
 } from "./backlog-model";
-import { ticketActors } from "./blocked-model";
+import { ticketActors, yours } from "./blocked-model";
 import { capNote } from "./cap-model";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
@@ -246,6 +252,92 @@ describe("for you", () => {
       [3, "park"],
       [4, "park"],
     ]);
+  });
+});
+
+describe("for you in groups, and what waits on somebody else", () => {
+  const DOCTOR = { loop: "cido", role: "ci-doctor", supervisor: "alive" } as const;
+  const held = (issue: number): PullStatusView => ({ issue, pr: issue + 100, state: "green", draft: false, mergedAt: null, labels: ["hold"] });
+  const actorsOf = (patch: Partial<FrontierView>, { pulls = [] as PullStatusView[], doctor = true } = {}) =>
+    ticketActors(view(patch), pulls, doctor ? [DOCTOR] : [], NOW);
+  const drawn = (actors: ReturnType<typeof actorsOf>) => forYouGroups(actors).map(({ id, items }) => [id, items.map((row) => row.number)]);
+  const person = (number: number, reason: FrontierView["human"][number]["reason"]) => ({ number, title: `#${number}`, reason });
+  const migration = (number: number): StuckReason => ({ ...stuck(number, "needs-migration: PR #8"), kind: "migration" });
+  const flake = (number: number): StuckReason => ({ ...stuck(number, "blocked: flaky"), kind: "ci-flake" });
+
+  it("puts what a person unblocks first and what they decide last, each group in its own order", () => {
+    const actors = actorsOf(
+      {
+        stuckReasons: [stuck(8, "red twice"), stuck(3, null), migration(9), migration(2)],
+        inFlight: [inFlight(7, null, "PR #107"), inFlight(4, null, "PR #104")],
+        human: [
+          person(10, "held"),
+          person(11, "needs-info"),
+          person(12, "ready-for-human"),
+          person(13, "untriaged"),
+          person(15, "no-repository"),
+          person(14, "no-repository"),
+        ],
+      },
+      { pulls: [held(7), held(4)] },
+    );
+    expect(drawn(actors)).toEqual([
+      ["migration", [2, 9]],
+      ["stuck", [3, 8]],
+      ["pulls", [4, 7]],
+      ["decide", [14, 15, 13, 12, 11, 10]],
+    ]);
+    expect(forYouGroups(actors).map((group) => group.heading)).toEqual(["Needs a migration", "Stuck", "Pull requests", "To decide"]);
+  });
+
+  it("leaves out an empty group, and has none when nothing waits on the operator", () => {
+    expect(drawn(actorsOf({ human: [person(1, "held")] }))).toEqual([["decide", [1]]]);
+    expect(forYouGroups(actorsOf({}))).toEqual([]);
+  });
+
+  it("puts a ticket labelled for a person and stuck in Stuck, once, even by its label alone", () => {
+    expect(drawn(actorsOf({ human: [person(5, "ready-for-human")], stuckReasons: [stuck(5, "red twice")] }))).toEqual([["stuck", [5]]]);
+    expect(drawn(actorsOf({ human: [person(5, "ready-for-human")], stuck: [{ number: 5, title: "#5", label: "rita-blocked" }] }))).toEqual([["stuck", [5]]]);
+  });
+
+  const mixed: Partial<FrontierView> = {
+    stuckReasons: [
+      { ...stuck(7, null), kind: "unknown" },
+      parked(migration(6)),
+      migration(5),
+      flake(4),
+      parked(stuck(3, "red twice"), { expired: true }),
+      parked(stuck(2, "red twice"), { condition: { kind: "hold-lifted" } }),
+      parked(stuck(1, "red twice")),
+    ],
+    human: [person(8, "untriaged")],
+  };
+
+  it.each([
+    { doctor: true, waits: [1, 4, 6], summary: "2 parked, 1 with the ci-doctor", stuckRows: [2, 3, 7] },
+    { doctor: false, waits: [1, 6], summary: "2 parked", stuckRows: [2, 3, 4, 7] },
+  ])("splits every stuck ticket between the two lists (ci-doctor: $doctor)", ({ doctor, waits, summary, stuckRows }) => {
+    const actors = actorsOf(mixed, { doctor });
+    const waiting = waitingRows(actors);
+    expect(waiting.map((row) => row.number)).toEqual(waits);
+    expect(waitingSummary(waiting)).toBe(summary);
+    expect(drawn(actors)).toEqual([["migration", [5]], ["stuck", stuckRows], ["decide", [8]]]);
+
+    const grouped = forYouGroups(actors).flatMap((group) => group.items);
+    const numbers = (rows: readonly { number: number }[]) => rows.map((row) => row.number).sort((a, b) => a - b);
+    expect(numbers(grouped)).toEqual(numbers(yours(actors)));
+    expect(numbers([...grouped.filter(underBlock), ...waiting])).toEqual(numbers([...actors.values()].filter(underBlock)));
+  });
+
+  it("leaves a count of zero out of the summary", () => {
+    expect(waitingSummary(waitingRows(actorsOf({ stuckReasons: [flake(4)] })))).toBe("1 with the ci-doctor");
+    expect(waitingSummary([])).toBe("");
+  });
+
+  it("drops the `blocked:` a loop starts its reason with, and only there", () => {
+    const words = (reason: string) => actorWords(actorsOf({ stuckReasons: [stuck(1, reason)] }).get(1)!.actor!);
+    expect(words("Blocked:  red twice")).toBe("red twice");
+    expect(words("red twice, blocked: again")).toBe("red twice, blocked: again");
   });
 });
 
