@@ -206,7 +206,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/usage tab Days": 4,
   "factory:/factory tab Overview": 1.5,
   "factory:/factory tab Agents": 2.0,
-  "factory:/factory tab Pipeline": 4.5,
+  "factory:/factory tab Pipeline": 2.5,
   "/loops/ada sheet models": 2.5,
   "/ sheet difficulty routing": 2.5,
   "/ sheet verifier": 2.5,
@@ -761,12 +761,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const { x, width: wide } = await boxOf(tab);
         if (x < 0 || x + wide > width) problems.push(`${name} at ${width}px: the chosen tab is out of view`);
         if (width === SCREENS[0].width && at < names.length) problems.push(...(await lengthOf(page, budgetLine("/factory", { tab: name }))));
-        if (name === "Pipeline") {
-          // An open project draws cards where a folded one draws chips.
-          await page.getByRole("button", { name: `Expand ${SHOWCASE_ID}` }).tap();
-          await page.getByRole("button", { name: `Collapse ${SHOWCASE_ID}` }).waitFor();
-          await settled(page, width);
-        }
         const findings = await page.evaluate(auditPage);
         problems.push(...verdict("/factory", findings.map((finding) => ({ ...finding, width })), KNOWN_FAULTS).map((problem) => `${name}: ${problem}`));
       }
@@ -1255,6 +1249,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     /** One choice of what the Agents view groups by. */
     const grouping = (page: Page, name: string, checked?: boolean): Locator =>
       page.getByRole("radiogroup", { name: "Group the agents by" }).getByRole("radio", { name, exact: true, ...(checked === undefined ? {} : { checked }) });
+    /** One stage of the Pipeline view; its name ends in how many tickets are there. */
+    const stageOf = (page: Page, title: string, checked?: boolean): Locator =>
+      page.getByRole("radiogroup", { name: "Stage" }).getByRole("radio", { name: new RegExp(`^${title}\\b`), ...(checked === undefined ? {} : { checked }) });
     /** The button that folds a group by state, whose name ends in how many it holds. */
     const groupHeader = (page: Page, title: string): Locator => heading(page, new RegExp(`^${title} \\d+$`)).getByRole("button");
 
@@ -1420,11 +1417,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           for (const [, later] of groups.slice(at + 1)) expect(await groupHeader(page, later).getAttribute("aria-expanded"), later).toBe("false");
           await toOverview();
         }
-        await counter(page, "queued").tap();
-        const pipeline = page.getByRole("tab", { name: "Pipeline", selected: true });
-        await pipeline.waitFor();
-        await waitFocus(pipeline, "the Pipeline tab");
-        await toOverview();
+        for (const [label, stage] of [["queued", "Queued"], ["shipped 24h", "Shipped"]] as const) {
+          await counter(page, label).tap();
+          // The counter leaves the page with its view, so the focus goes to the new view's tab.
+          await waitFocus(page.getByRole("tab", { name: "Pipeline", selected: true }), "the Pipeline tab");
+          await stageOf(page, stage, true).waitFor();
+          await toOverview();
+        }
         await forget(page);
         expect(problems, problems.join("\n")).toEqual([]);
       }, phoneWithOneOnCi);
@@ -1696,10 +1695,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await page.goBack();
           await grouping(page, "Role", true).waitFor();
           expect((await groupsOn(page)).flatMap(({ rows }) => rows)).toHaveLength(56);
-          // From a counter that goes with its view, the focus goes to the new view's tab.
-          await page.getByRole("tab", { name: "Pipeline" }).tap();
-          await page.getByRole("button", { name: /need you$/ }).tap();
-          await waitFocus(page.getByRole("tab", { name: "Overview", selected: true }), "the Overview tab");
           await forget(page);
           expect(problems, problems.join("\n")).toEqual([]);
         }, phoneWithOneOnCi);
@@ -1757,6 +1752,234 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
               expect(await page.evaluate((key) => localStorage.getItem(key), VIEW_KEY)).toBe(remembered);
             }
           }
+        } finally {
+          await context.close();
+        }
+      });
+    });
+
+    describe("the Pipeline, a stage at a time (#1026)", () => {
+      const PANEL = '[role="tabpanel"][data-state="active"]';
+      const STAGES = ["Queued", "Coding", "PR and CI", "Shipped"] as const;
+      const WRONG = /\d+ (failing|stopped|stuck)/;
+
+      interface DrawnProject {
+        header: string;
+        open: boolean;
+        headings: string[];
+        rows: { title: string; facts: string }[];
+      }
+
+      const projectsOn = (page: Page): Promise<DrawnProject[]> =>
+        page.locator(`${PANEL} [data-slot="fold"]`).evaluateAll((folds, rowSelector) => {
+          const plain = (element: Element | null | undefined): string => (element?.textContent ?? "").replace(/\s+/g, " ").trim();
+          return folds.map((fold) => {
+            const button = fold.querySelector("h3 > button");
+            return {
+              header: plain(button),
+              open: button?.getAttribute("aria-expanded") === "true",
+              headings: [...fold.querySelectorAll('[data-slot="record-list"] > p')].map(plain),
+              rows: [...fold.querySelectorAll(rowSelector)].map((row) => {
+                const title = row.querySelector(".line-clamp-2");
+                return { title: plain(title), facts: plain(title?.parentElement?.nextElementSibling) };
+              }),
+            };
+          });
+        }, ROW);
+
+      /** Every box in `root` that scrolls up and down by itself. */
+      const scrollers = (page: Page, root: string): Promise<string[]> =>
+        page.locator(root).evaluate((within) =>
+          [within, ...within.querySelectorAll("*")]
+            .filter((element) => /auto|scroll/.test(getComputedStyle(element).overflowY) && element.scrollHeight > element.clientHeight + 1)
+            .map((element) => `${element.tagName}.${element.className}`),
+        );
+
+      async function toPipeline(page: Page, width: number): Promise<void> {
+        await page.getByRole("tab", { name: "Pipeline" }).tap();
+        await stageOf(page, "PR and CI", true).waitFor();
+        await settled(page, width);
+      }
+
+      async function chooseStage(page: Page, title: string, width: number): Promise<void> {
+        await stageOf(page, title).tap();
+        await stageOf(page, title, true).waitFor();
+        await settled(page, width);
+      }
+
+      it("opens on PR and CI, with the projects where something is wrong open", async () => {
+        await onEachScreen("/factory", async (page, width) => {
+          await toPipeline(page, width);
+          expect(await page.locator("[data-stage-health]").innerText()).toMatch(/^[1-9]\d* failing/);
+          const projects = await projectsOn(page);
+          expect(projects.filter(({ open }) => open).length).toBeGreaterThan(0);
+          for (const { header, open } of projects) expect(open, header).toBe(WRONG.test(header));
+          // What went wrong first, over the projects and in each.
+          expect(projects.map(({ open }) => open)).toEqual(projects.map(({ open }) => open).sort((a, b) => Number(b) - Number(a)));
+          expect(projects[0]!.rows[0]!.facts).toContain("Checks failing");
+          await forget(page);
+        }, stillPhone);
+      });
+
+      it("lists every ticket of every stage with its title, its agent and where it stands", async () => {
+        await onEachScreen("/factory", async (page, width) => {
+          const problems: string[] = [];
+          await toPipeline(page, width);
+          for (const stage of STAGES) {
+            await chooseStage(page, stage, width);
+            const count = Number(/\d+$/.exec((await stageOf(page, stage).innerText()).trim())?.[0]);
+            problems.push(...(await faultsOf(page, stage, width)));
+            // Clicked in the page: there are dozens.
+            await page.waitForFunction(
+              (panel) => {
+                const closed = [...document.querySelectorAll<HTMLElement>(`${panel} h3 > button[aria-expanded="false"], ${panel} [data-slot="record-list"] > button[aria-expanded="false"]`)];
+                for (const button of closed) button.click();
+                return closed.length === 0;
+              },
+              PANEL,
+              { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+            );
+            await settled(page, width);
+            const projects = await projectsOn(page);
+            const rows = projects.flatMap((project) => project.rows);
+            expect(rows, stage).toHaveLength(count);
+            for (const { title, facts } of rows) {
+              if (title === "" || !/^(#|[A-Z]+-)\d+ ?· ?\S.*? ?· ?\S/.test(facts)) problems.push(`${stage} at ${width}px: "${title}" says "${facts}"`);
+            }
+            if (stage === "Queued") {
+              const showcase = projects.find(({ headings }) => headings.length > 2);
+              expect(showcase?.headings.map((heading) => heading.replace(/ \d+$/, ""))).toEqual(expect.arrayContaining(["Ready next", "On a person", "Stuck"]));
+            }
+            expect(await page.locator(PANEL).getByText(/^On no ticket: \S/).count(), stage).toBe(stage === "Coding" ? 1 : 0);
+            expect(await page.locator(PANEL).getByRole("img", { name: /merges? over the last day$/ }).count(), stage).toBe(stage === "Shipped" ? 1 : 0);
+            problems.push(...(await scrollers(page, PANEL)).map((box) => `${stage} at ${width}px: ${box} scrolls inside the page`));
+            problems.push(...(await faultsOf(page, `${stage}, all open`, width)));
+          }
+          await forget(page);
+          expect(problems, problems.join("\n")).toEqual([]);
+        }, stillPhone);
+      });
+
+      it("opens a ticket in one sheet with one scroll, its trail, its links and its pull request", async () => {
+        await onEachScreen("/factory", async (page, width) => {
+          const problems: string[] = [];
+          await toPipeline(page, width);
+          const first = page.locator(`${PANEL} ${ROW}`).first();
+          const number = /#(\d+)/.exec(await first.innerText())![1]!;
+          const sheet = await openSheet(page, first);
+          const check = async (what: string): Promise<void> => {
+            problems.push(...(await faultsOf(page, what, width)));
+            await still(page);
+            const boxes = await scrollers(page, "[data-detail-sheet]");
+            if (boxes.length > 1) problems.push(`${what} at ${width}px: more than one scroll: ${boxes.join(", ")}`);
+          };
+          expect(await sheet.getByRole("tablist", { name: "Ticket views" }).getByRole("tab").allTextContents()).toEqual(["Ticket", "Pipeline"]);
+          await check("a ticket");
+
+          const foot = sheet.locator("[data-sheet-foot]");
+          const actions = (await foot.locator("a, button").allInnerTexts()).map((text) => text.trim());
+          expect(actions[0]).toBe(`Open #${number}`);
+          expect(actions[1]).toMatch(/^Open PR #\d+$/);
+          expect(actions).toEqual([`Open #${number}`, expect.any(String), "Go to bo", "Go to Kitchen sink", "Copy"]);
+          await foot.getByRole("button", { name: "Copy" }).tap();
+          expect(await page.getByRole("menuitem").allInnerTexts()).toEqual([`#${number}`, `#${number} link`, expect.stringMatching(/^PR #\d+ link$/)]);
+          await page.keyboard.press("Escape");
+          await page.getByRole("menu").waitFor({ state: "detached" });
+
+          await sheet.getByRole("tab", { name: "Pipeline" }).tap();
+          await sheet.getByText("PR open, on CI and merge").waitFor();
+          await check("its trail");
+          await sheet.getByRole("tab", { name: "Ticket" }).tap();
+
+          // What it links to lies over it, and Back finds the ticket again.
+          await sheet.locator(ROW).first().tap();
+          await sheet.getByRole("button", { name: "Back" }).waitFor();
+          await sheet.getByRole("tab", { name: "Summary" }).waitFor();
+          await still(page);
+          await check("its pull request");
+          await sheet.getByRole("button", { name: `Ticket #${number}` }).tap();
+          await sheet.getByRole("button", { name: "Back" }).waitFor({ state: "detached" });
+          expect(await sheet.getByRole("tab", { name: "Ticket", selected: true }).count()).toBe(1);
+          await backOut(page);
+          await waitFocus(first, "the row that opened it");
+          await forget(page);
+          expect(problems, problems.join("\n")).toEqual([]);
+        }, stillPhone);
+      });
+
+      it("finds the stage and the ticket again on the way back from a page the sheet led to", async () => {
+        await onEachScreen("/factory", async (page, width) => {
+          await toPipeline(page, width);
+          await chooseStage(page, "Coding", width);
+          const row = page.locator(`${PANEL} ${ROW}`).first();
+          const sheet = await openSheet(page, row);
+          const title = await sheet.getByRole("heading").first().innerText();
+          await sheet.getByRole("link", { name: /^Go to / }).last().tap();
+          await page.waitForURL(/\/p\/[^/]+$/);
+          await page.goBack();
+          await sheet.waitFor();
+          expect(await sheet.getByRole("heading").first().innerText()).toBe(title);
+          await backOut(page);
+          await stageOf(page, "Coding", true).waitFor();
+          // By its tab it opens where work jams again.
+          await page.getByRole("tab", { name: "Agents" }).tap();
+          await toPipeline(page, width);
+          await forget(page);
+        }, stillPhone);
+      });
+
+      it("has a line of its own for an empty stage, and claims none it did not read", async () => {
+        for (const { reads, line } of [
+          { reads: { "*": "empty" }, line: "No open PR." },
+          { reads: { "*": "empty", storefront: "no tickets" }, line: "No open PR on the projects that were read." },
+        ] satisfies { reads: Reads; line: string }[]) {
+          const { context, page } = await steeredPhone(reads);
+          try {
+            expect(await rendered(page)).toBe(true);
+            await toPipeline(page, SCREENS[0].width);
+            await page.locator(PANEL).getByText(line, { exact: true }).waitFor();
+          } finally {
+            await context.close();
+          }
+        }
+      });
+
+      it("counts nothing before the tickets are read, and does not call a ticket gone", async () => {
+        const { context, page } = await steeredPhone({});
+        try {
+          expect(await rendered(page)).toBe(true);
+          await toPipeline(page, SCREENS[0].width);
+          const sheet = await openSheet(page, page.locator(`${PANEL} ${ROW}`).first());
+          // Reloaded with the sheet open, while no project's tickets answer.
+          await context.addInitScript(() => {
+            (window as unknown as Steered).__reads = { "*": "tickets pending" };
+          });
+          await page.reload({ timeout: RENDER_TIMEOUT_MS });
+          await sheet.getByText("Loading…").first().waitFor();
+          expect(await sheet.getByText("This is no longer in the list").count()).toBe(0);
+          await sheet.getByRole("button", { name: "Close" }).tap();
+          await sheet.waitFor({ state: "detached" });
+          await page.locator(PANEL).getByText("Reading every project…").first().waitFor();
+          expect(await page.getByRole("radiogroup", { name: "Stage" }).innerText()).not.toMatch(/\d/);
+        } finally {
+          await context.close();
+        }
+      });
+
+      it("leaves the desktop its table, its drawer and its key", async () => {
+        const context = await stoodStill(await browser!.newContext({ viewport: { width: 1280, height: 900 } }));
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await open(page, "/factory");
+          await page.getByRole("tab", { name: "Pipeline" }).click();
+          const heads = await page.locator(PANEL).getByRole("columnheader").allInnerTexts();
+          expect(heads.map((head) => head.split("\n")[0]!.trim())).toEqual(["Project", ...["Queued", "Coding", "PR and CI", "Shipped 24h"].map((title) => expect.stringMatching(new RegExp(`^${title} \\d+$`)))]);
+          await page.getByText("an agent is on it").waitFor();
+          expect(await page.getByRole("radiogroup", { name: "Stage" }).count()).toBe(0);
+          await page.locator(`${PANEL} [data-chip]`).first().click();
+          await page.getByRole("dialog").getByRole("tab", { name: /^Ticket #\d+$/ }).waitFor();
+          expect(await sheetOn(page).count()).toBe(0);
         } finally {
           await context.close();
         }
@@ -7920,6 +8143,18 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "floor tickets", path: "/factory", open: [press(/^Show all \d+$/), press(/^5 tickets stuck on a blocked label/)], save: null },
       // One agent's stretches, from the demo's own first poll (#1027).
       { sheet: "floor history", path: "/factory", open: [(page) => page.getByRole("tab", { name: "Agents" }).click(), press(/^Last 2 hours/), (page) => page.locator("[data-floor-history] li button").first().click()], save: null },
+      // A ticket with every action it can have in the demo, and its pull request over it (#1026).
+      { sheet: "floor ticket", path: "/factory", open: [(page) => page.getByRole("tab", { name: "Pipeline" }).click(), (page) => page.locator('[data-record="floor-ticket:kitchen-sink:4102"]').click()], save: null },
+      {
+        sheet: "floor ticket's pull request",
+        path: "/factory",
+        open: [
+          (page) => page.getByRole("tab", { name: "Pipeline" }).click(),
+          (page) => page.locator('[data-record="floor-ticket:kitchen-sink:4102"]').click(),
+          (page) => page.locator('[data-detail-sheet] [data-slot="record-row"]').first().click(),
+        ],
+        save: null,
+      },
       // The agent held for a decision has the most in its sheet; the failed one has every notice.
       { sheet: "agent held for a decision", path: ofProject("/"), open: [press(/^gus Decision/)], save: null },
       { sheet: "agent that failed", path: ofProject("/"), open: [press(/^ivy Failed/)], save: null },

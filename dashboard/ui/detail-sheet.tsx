@@ -39,6 +39,8 @@ export interface SheetView {
   foot?: ReactNode;
   /** Holds a form: the sheet takes the full height, so it does not move as the form grows. */
   form?: boolean;
+  /** The body fills the sheet, at its full height, and brings its own scroll and padding: a scroll inside this one's would be two. */
+  whole?: boolean;
 }
 
 export interface SheetRecord extends SheetView {
@@ -141,7 +143,7 @@ export function DetailSheet<T>({ sheet, find, children, texts, onClosed }: Detai
         showCloseButton={false}
         aria-describedby={undefined}
         className="gap-0 rounded-t-xl md:mx-auto md:max-w-xl"
-        style={placeOf(front.form === true, keyboard)}
+        style={placeOf(front.form === true || front.whole === true, keyboard)}
         onOpenAutoFocus={() => {
           opener.current = document.activeElement;
         }}
@@ -186,7 +188,8 @@ export function DetailSheet<T>({ sheet, find, children, texts, onClosed }: Detai
 function SheetViews({ mark, first, second, name, gone }: { mark: string; first: SheetView | null; second: SheetView | undefined; name: string | null; gone: boolean }) {
   const body = useRef<HTMLDivElement>(null);
   const over = useRef<HTMLDivElement>(null);
-  const place = useRef(0);
+  /** Where each box in the first view is scrolled to: its own, or those a `whole` body brings. */
+  const places = useRef(new Map<Element, number>());
   const opener = useRef<HTMLElement | null>(null);
   const covered = second !== undefined;
 
@@ -201,7 +204,7 @@ function SheetViews({ mark, first, second, name, gone }: { mark: string; first: 
       over.current?.focus({ preventScroll: true });
     } else {
       // A hidden box forgets where it was scrolled to.
-      if (body.current !== null) body.current.scrollTop = place.current;
+      for (const [box, top] of places.current) box.scrollTop = top;
       opener.current?.focus({ preventScroll: true });
     }
   }, [covered]);
@@ -213,10 +216,11 @@ function SheetViews({ mark, first, second, name, gone }: { mark: string; first: 
         // The router puts back what was scrolled, by where it is in the page: without a name, the next record would get this one's place.
         data-scroll-restoration-id={mark}
         hidden={covered}
-        onScroll={(event) => {
-          if (!covered) place.current = event.currentTarget.scrollTop;
+        // Capture: a box inside does not bubble its scroll.
+        onScrollCapture={(event) => {
+          if (!covered && event.target instanceof Element) places.current.set(event.target, event.target.scrollTop);
         }}
-        className={BODY}
+        className={first?.whole === true ? WHOLE : BODY}
       >
         {first?.body}
       </div>
@@ -224,7 +228,7 @@ function SheetViews({ mark, first, second, name, gone }: { mark: string; first: 
         {first?.foot}
       </Foot>
       {second !== undefined && (
-        <div key={name} ref={over} tabIndex={-1} data-scroll-restoration-id={`${mark}/${encodeURIComponent(name ?? "")}`} className={BODY}>
+        <div key={name} ref={over} tabIndex={-1} data-scroll-restoration-id={`${mark}/${encodeURIComponent(name ?? "")}`} className={second.whole === true ? WHOLE : BODY}>
           {second.body}
         </div>
       )}
@@ -234,6 +238,8 @@ function SheetViews({ mark, first, second, name, gone }: { mark: string; first: 
 }
 
 const BODY = "min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 outline-none";
+/** `hidden` sets no display over a class that does, so it is said here too. */
+const WHOLE = "flex min-h-0 min-w-0 flex-1 flex-col outline-none [&[hidden]]:hidden";
 
 /** The actions. A record that is gone has nothing left to act on, so they stop working where they stand. */
 function Foot({ hidden, disabled, children }: { hidden?: boolean; disabled: boolean; children: ReactNode }) {

@@ -835,22 +835,6 @@ const PR_DOT: Record<PullState, string> = {
 /** How many chips a column shows before it says "+n". */
 const COLUMN_LIMIT = 6;
 
-/**
- * The pipeline's table on a phone, where five columns do not fit: the stage
- * figures sit two by two on top, and each project is a block with its stages
- * under each other, every one under its own name.
- */
-const STACK = {
-  table: "max-md:block",
-  heads: "max-md:grid max-md:grid-cols-2 max-md:px-2",
-  projectHead: "max-md:hidden",
-  head: "max-md:flex max-md:items-center",
-  row: "max-md:block max-md:py-1.5",
-  project: "max-md:block max-md:py-1.5",
-  cell: "max-md:block max-md:px-4 max-md:py-1.5",
-  label: "mb-1 block text-xs text-muted-foreground md:hidden",
-} as const;
-
 const CHIP = "inline-flex h-6 items-center gap-1.5 rounded-md border px-1.5 text-xs";
 
 const PR_WORD: Record<PullState, string> = {
@@ -961,7 +945,7 @@ function ChipCard({ chip }: { chip: TicketChip }) {
 
 const MENU_ITEM = "py-1.5 text-[13px]";
 
-function copy(text: string, what: string) {
+export function copy(text: string, what: string) {
   const done = (ok: boolean) =>
     toast(ok ? { tone: "success", title: `Copied ${what}`, key: "chip-copy" } : { tone: "error", title: `Could not copy ${what}`, key: "chip-copy" });
   void copyText(text).then(done);
@@ -1357,7 +1341,7 @@ function TrailStrip({ chip, trail }: { chip: TicketChip; trail: ChipTrail }) {
   );
 }
 
-const STATUS_TONE: Record<StatusPart["tone"], string> = {
+export const STATUS_TONE: Record<StatusPart["tone"], string> = {
   bad: "text-status-bad",
   good: "text-status-good",
   warn: "text-status-warn",
@@ -1566,7 +1550,7 @@ function ShipBarCard({ chips, from, to }: { chips: readonly TicketChip[]; from: 
   );
 }
 
-function ShipSpark({ chips, nowMs }: { chips: readonly TicketChip[]; nowMs: number }) {
+export function ShipSpark({ chips, nowMs }: { chips: readonly TicketChip[]; nowMs: number }) {
   const buckets = shipBuckets(chips, nowMs);
   const peak = Math.max(1, ...buckets);
   const total = buckets.reduce((sum, count) => sum + count, 0);
@@ -1856,8 +1840,8 @@ function LabelLine({ step }: { step: LabelStep }) {
   );
 }
 
-/** How a ticket has gone through the pipeline: stage, agent, PR, waits and every step of its trail and its label edits, with the links out. */
-function PipelineFacts({ chip, column, project }: { chip: TicketChip; column: StageColumn; project: string }) {
+/** How a ticket has gone through the pipeline: stage, agent, PR, waits and every step of its trail and its label edits. */
+export function PipelineTrail({ chip, column, project }: { chip: TicketChip; column: StageColumn; project: string }) {
   const tf = useTimeFormat();
   const trail = chip.trail;
   // The label edits come with the ticket's full read, the one the Ticket tab already made.
@@ -1875,93 +1859,100 @@ function PipelineFacts({ chip, column, project }: { chip: TicketChip; column: St
     ...(trail?.all ?? []).map((step) => ({ kind: "step" as const, at: Date.parse(step.startedAt), step })),
     ...(Array.isArray(labels) ? labels : []).map((step) => ({ kind: "label" as const, at: Date.parse(step.at), step })),
   ].sort((a, b) => a.at - b.at);
-  const build = trail?.failedBuild ?? null;
+  return (
+    <div className="flex-1 space-y-5 overflow-y-auto px-4 pt-4 pb-4 text-xs">
+      <h2 className="text-base leading-snug font-semibold">{chip.title}</h2>
+      <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2">
+        <DrawerRow label="Stage">{COLUMN_STAGE[column]}</DrawerRow>
+        {chip.agent && (
+          <DrawerRow label="Agent">
+            <InAppLink href={chip.agent.href} className="inline-flex items-center gap-1.5 hover:underline">
+              <AgentFace project={project} loop={chip.agent.loop} className="size-4" />
+              <span className="font-medium">{chip.agent.loop}</span>
+              <span className="text-muted-foreground">· {AGENT_WORD[chip.agent.state]}</span>
+            </InAppLink>
+          </DrawerRow>
+        )}
+        {chip.pr && (
+          <DrawerRow label="Pull request">
+            <span className="inline-flex items-center gap-1.5">
+              <span className={cn("block size-1.5 rounded-full", PR_DOT[chip.pr.state])} />#{chip.pr.number} · {PR_WORD[chip.pr.state]}
+            </span>
+          </DrawerRow>
+        )}
+        {chip.act !== null ? (
+          <DrawerRow label="Who acts">
+            <ActorLine actor={chip.act} full />
+          </DrawerRow>
+        ) : (
+          chip.held !== null && (
+            <DrawerRow label="Held">
+              <span className="text-status-warn">{chip.held}</span>
+            </DrawerRow>
+          )
+        )}
+        {trail !== null && trail.iterations > 0 && (
+          <DrawerRow label="Iterations">
+            {trail.iterations}
+            {trail.bounces !== null && trail.bounces > 0 && (
+              <span className={trail.bounces >= 3 ? "text-status-bad" : "text-status-warn"}> · sent back by CI {plural(trail.bounces, "time")}</span>
+            )}
+          </DrawerRow>
+        )}
+        {trail?.ms != null && (
+          <DrawerRow label="On ticket">
+            {duration(trail.ms)}
+            {trail.claimedAt && <span className="text-muted-foreground"> · since {tf.stamp(trail.claimedAt)}</span>}
+          </DrawerRow>
+        )}
+        {trail !== null && (trail.ciMs > 0 || trail.queueMs > 0) && (
+          <DrawerRow label="Waited">
+            {[trail.ciMs > 0 ? `CI ${duration(trail.ciMs)}` : null, trail.queueMs > 0 ? `merge queue ${duration(trail.queueMs)}` : null]
+              .filter(Boolean)
+              .join(" · ")}
+          </DrawerRow>
+        )}
+        {chip.shippedAt !== null && <DrawerRow label="Merged">{tf.stamp(chip.shippedAt)}</DrawerRow>}
+      </div>
+
+      {(history.length > 0 || labels === "loading" || labels === "unread") && (
+        <div>
+          <div className="mb-1.5 flex items-baseline justify-between text-[11px] text-muted-foreground">
+            <span>History</span>
+            <span className="tabular-nums">
+              {trail !== null && trail.all.length > 0 && plural(trail.all.length, "step")}
+              {trail !== null && trail.all.length > 0 && Array.isArray(labels) && labels.length > 0 && " · "}
+              {Array.isArray(labels) && labels.length > 0 && plural(labels.length, "label edit")}
+            </span>
+          </div>
+          {trail !== null && trail.all.length > 0 && <TrailStrip chip={chip} trail={trail} />}
+          <div className="mt-2">
+            {history.map((entry, index) =>
+              entry.kind === "step" ? (
+                // The order is the identity: two waits can end in the same second.
+                // oxlint-disable-next-line react/no-array-index-key
+                <TrailLine key={index} step={entry.step} />
+              ) : (
+                // oxlint-disable-next-line react/no-array-index-key
+                <LabelLine key={index} step={entry.step} />
+              ),
+            )}
+            {labels === "loading" && <Skeleton className="mt-1 h-4 w-2/3 rounded-md" />}
+          </div>
+          {labels === null && <p className="mt-2 text-[11px] text-muted-foreground">No label history: this tracker keeps none, or it could not be read.</p>}
+          {labels === "unread" && <p className="mt-2 text-[11px] text-muted-foreground">The ticket could not be read, so its label edits are missing.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The trail, with the links out under it. */
+function PipelineFacts({ chip, column, project }: { chip: TicketChip; column: StageColumn; project: string }) {
+  const build = chip.trail?.failedBuild ?? null;
   return (
     <>
-      <div className="flex-1 space-y-5 overflow-y-auto px-4 pt-4 pb-4 text-xs">
-        <h2 className="text-base leading-snug font-semibold">{chip.title}</h2>
-        <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2">
-          <DrawerRow label="Stage">{COLUMN_STAGE[column]}</DrawerRow>
-          {chip.agent && (
-            <DrawerRow label="Agent">
-              <InAppLink href={chip.agent.href} className="inline-flex items-center gap-1.5 hover:underline">
-                <AgentFace project={project} loop={chip.agent.loop} className="size-4" />
-                <span className="font-medium">{chip.agent.loop}</span>
-                <span className="text-muted-foreground">· {AGENT_WORD[chip.agent.state]}</span>
-              </InAppLink>
-            </DrawerRow>
-          )}
-          {chip.pr && (
-            <DrawerRow label="Pull request">
-              <span className="inline-flex items-center gap-1.5">
-                <span className={cn("block size-1.5 rounded-full", PR_DOT[chip.pr.state])} />#{chip.pr.number} · {PR_WORD[chip.pr.state]}
-              </span>
-            </DrawerRow>
-          )}
-          {chip.act !== null ? (
-            <DrawerRow label="Who acts">
-              <ActorLine actor={chip.act} full />
-            </DrawerRow>
-          ) : (
-            chip.held !== null && (
-              <DrawerRow label="Held">
-                <span className="text-status-warn">{chip.held}</span>
-              </DrawerRow>
-            )
-          )}
-          {trail !== null && trail.iterations > 0 && (
-            <DrawerRow label="Iterations">
-              {trail.iterations}
-              {trail.bounces !== null && trail.bounces > 0 && (
-                <span className={trail.bounces >= 3 ? "text-status-bad" : "text-status-warn"}> · sent back by CI {plural(trail.bounces, "time")}</span>
-              )}
-            </DrawerRow>
-          )}
-          {trail?.ms != null && (
-            <DrawerRow label="On ticket">
-              {duration(trail.ms)}
-              {trail.claimedAt && <span className="text-muted-foreground"> · since {tf.stamp(trail.claimedAt)}</span>}
-            </DrawerRow>
-          )}
-          {trail !== null && (trail.ciMs > 0 || trail.queueMs > 0) && (
-            <DrawerRow label="Waited">
-              {[trail.ciMs > 0 ? `CI ${duration(trail.ciMs)}` : null, trail.queueMs > 0 ? `merge queue ${duration(trail.queueMs)}` : null]
-                .filter(Boolean)
-                .join(" · ")}
-            </DrawerRow>
-          )}
-          {chip.shippedAt !== null && <DrawerRow label="Merged">{tf.stamp(chip.shippedAt)}</DrawerRow>}
-        </div>
-
-        {(history.length > 0 || labels === "loading" || labels === "unread") && (
-          <div>
-            <div className="mb-1.5 flex items-baseline justify-between text-[11px] text-muted-foreground">
-              <span>History</span>
-              <span className="tabular-nums">
-                {trail !== null && trail.all.length > 0 && plural(trail.all.length, "step")}
-                {trail !== null && trail.all.length > 0 && Array.isArray(labels) && labels.length > 0 && " · "}
-                {Array.isArray(labels) && labels.length > 0 && plural(labels.length, "label edit")}
-              </span>
-            </div>
-            {trail !== null && trail.all.length > 0 && <TrailStrip chip={chip} trail={trail} />}
-            <div className="mt-2">
-              {history.map((entry, index) =>
-                entry.kind === "step" ? (
-                  // The order is the identity: two waits can end in the same second.
-                  // oxlint-disable-next-line react/no-array-index-key
-                  <TrailLine key={index} step={entry.step} />
-                ) : (
-                  // oxlint-disable-next-line react/no-array-index-key
-                  <LabelLine key={index} step={entry.step} />
-                ),
-              )}
-              {labels === "loading" && <Skeleton className="mt-1 h-4 w-2/3 rounded-md" />}
-            </div>
-            {labels === null && <p className="mt-2 text-[11px] text-muted-foreground">No label history: this tracker keeps none, or it could not be read.</p>}
-            {labels === "unread" && <p className="mt-2 text-[11px] text-muted-foreground">The ticket could not be read, so its label edits are missing.</p>}
-          </div>
-        )}
-      </div>
+      <PipelineTrail chip={chip} column={column} project={project} />
       <SheetFooter className="flex-row flex-wrap gap-1.5 border-t">
         {chip.url !== null && (
           <Button variant="outline" size="sm" onClick={() => openOut(chip.url!)}>
@@ -2036,18 +2027,18 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
     <DrawerContext.Provider value={openDrawer}>
       <div className="space-y-3">
         <Framed>
-          <Table className={cn("table-fixed", STACK.table)}>
-            <TableHeader className={STACK.table}>
-              <TableRow className={cn("hover:bg-transparent", STACK.heads)}>
-                <TableHead className={cn(HEAD, "w-56 pl-4", STACK.projectHead)}>Project</TableHead>
+          <Table className="table-fixed">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
                 {STAGE_COLUMNS.map((column) => (
-                  <TableHead key={column} className={cn(HEAD, "h-auto", STACK.head)}>
+                  <TableHead key={column} className={cn(HEAD, "h-auto")}>
                     <StageHead column={column} health={health} nowMs={nowMs} />
                   </TableHead>
                 ))}
               </TableRow>
             </TableHeader>
-            <TableBody className={STACK.table}>
+            <TableBody>
               {rows.map((row) => {
                 const awake = row.bench.filter((agent) => agent.state !== "down");
                 const down = row.bench.length - awake.length;
@@ -2056,14 +2047,14 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
                   <TableRow
                   key={row.id}
                   data-pipeline-row={row.id}
-                  className={cn("scroll-mt-16", STACK.row, open ? "hover:bg-transparent" : "cursor-pointer")}
+                  className={cn("scroll-mt-16", open ? "hover:bg-transparent" : "cursor-pointer")}
                   onClick={(event) => {
                     // A chip, a card, a link or the toggle keeps its own click; the rest of a folded row opens it.
                     if (open || (event.target as Element).closest("a, button, [data-chip]")) return;
                     expand(row.id);
                   }}
                 >
-                    <TableCell className={cn("py-3 pl-4 align-top whitespace-normal", STACK.project)}>
+                    <TableCell className="py-3 pl-4 align-top whitespace-normal">
                       <div className="flex items-center gap-1">
                         <ProjectName id={row.id} />
                         <Button
@@ -2087,8 +2078,7 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
                       )}
                     </TableCell>
                     {STAGE_COLUMNS.map((column) => (
-                      <TableCell key={column} className={cn("py-3 align-top whitespace-normal", STACK.cell)}>
-                        <span className={STACK.label}>{COLUMN_TITLE[column]}</span>
+                      <TableCell key={column} className="py-3 align-top whitespace-normal">
                         {open ? (
                           <ExpandedCell chips={row.columns[column]} project={row.id} column={column} nowMs={nowMs} />
                         ) : (
@@ -2441,27 +2431,26 @@ export function PipelineLoading({ ids }: { ids: readonly string[] }) {
     <div className="space-y-3">
       <Loading label={LOADING_LABEL}>
         <Framed>
-          <Table className={cn("table-fixed", STACK.table)}>
-            <TableHeader className={STACK.table}>
-              <TableRow className={cn("hover:bg-transparent", STACK.heads)}>
-                <TableHead className={cn(HEAD, "w-56 pl-4", STACK.projectHead)}>Project</TableHead>
+          <Table className="table-fixed">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
                 {STAGE_COLUMNS.map((column) => (
-                  <TableHead key={column} className={cn(HEAD, STACK.head)}>
+                  <TableHead key={column} className={HEAD}>
                     {COLUMN_TITLE[column]}
                   </TableHead>
                 ))}
               </TableRow>
             </TableHeader>
-            <TableBody className={STACK.table}>
+            <TableBody>
               {placeholderIds(ids).map((id, index) => (
-                <TableRow key={id ?? index} className={cn("hover:bg-transparent", STACK.row)}>
-                  <TableCell className={cn("py-3 pl-4 align-top whitespace-normal", STACK.project)}>
+                <TableRow key={id ?? index} className="hover:bg-transparent">
+                  <TableCell className="py-3 pl-4 align-top whitespace-normal">
                     <PlaceholderName id={id} />
                     <Skeleton className="mt-2 h-3 w-24" />
                   </TableCell>
                   {STAGE_COLUMNS.map((column) => (
-                    <TableCell key={column} className={cn("py-3 align-top whitespace-normal", STACK.cell)}>
-                      <span className={STACK.label}>{COLUMN_TITLE[column]}</span>
+                    <TableCell key={column} className="py-3 align-top whitespace-normal">
                       <div className="flex flex-wrap gap-1">
                         <Skeleton className="h-6 w-12 rounded-md" />
                         <Skeleton className="h-6 w-10 rounded-md" />
