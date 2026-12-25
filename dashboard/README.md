@@ -646,10 +646,24 @@ Project default or Override), Connectors, Prompts and the Danger zone. The
 sidebar footer's **Settings** opens the project's General page, and the gear in
 the header of All projects opens the Factory's, as More does there on a phone; with no
 project registered yet the Factory pages draw in a bare shell. On a phone both
-show the list of sections right away, and on a Settings page a tap on the title
-opens it again. `/settings`,
+open the page itself, and its title opens the sections. `/settings`,
 `/p/:project/settings`, and the old `/p/:project/automations` and
 `/p/:project/connectors` redirect to their new pages.
+
+On a phone (#1038) the header's title is a button, and its sheet
+(`ui/settings-menu-phone.tsx`) lists every section, the scope of the page on
+screen first: a project's seven or the Factory's four. **Another project** is a
+second view, and opens the same section there. Unsent edits are counted beside
+their section and stay on the way to another section of the project; a move that
+would lose them asks first. What is listed, and in which order, is in
+`ui/settings-menu-model.ts`. A project's section starts with one line
+(`ui/settings-top-line.tsx`) in place of the title, the intro and the scope
+chip: the repositories to choose from, where there are several and the section
+is of one, and where changes go (Changes open a PR, Saved on this machine, or
+Read only). In the Danger zone **Remove project** opens a sheet
+(`ui/danger-phone.tsx`): nothing is sent before its red button, and a refusal
+shows in the sheet, which stays open; one that comes after it was closed is
+under the button.
 
 Factory General's first setting is **Time zone**: Automatic (each viewer's browser
 zone, the default) or a named IANA zone picked from a searchable list, with
@@ -3878,8 +3892,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   and shows what was pruned and skipped (`ui/worktree-cleanup-model.ts`). The
   Prompts band reads `GET /api/settings/prompts` (each named fragment as
   Markdown source, flagged when missing, and the rendered prompt of a role
-  chosen by tab; `ui/prompts-model.ts`). The Danger zone, framed in red, holds
-  only Remove project, and stays whatever the settings could read.
+  chosen by tab; `ui/prompts-model.ts`). The Danger zone, framed in red
+  (on a phone a button and its sheet, #1038), holds only Remove project, and
+  stays whatever the settings could read.
 
   On the remote page the config edits relay (9B): Project, Gates and
   Worktree setup are edited in place and proposed as one PR through the
@@ -3889,7 +3904,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   project execute on the host: they are left out rather than drawn disabled,
   with a small lock ("Run is local only") where the action would be. While the
   machine is not taking commands the banner reads "Read only here" with the
-  bridge's reason, and values show as text.
+  bridge's reason, and values show as text. On a phone the banner is one line
+  that a tap opens (#1038).
 
 ### Agent dispatch: add, delete, and remove a project
 
@@ -4445,7 +4461,8 @@ spend scope, and there a text that ends in an ellipsis fails too (#866).
 
 It also opens the sheets the settings are edited in (#867): models, difficulty
 routing, verifier, sentinel, reviewer, add agent, add project, add connector,
-the review of a settings change, the settings PRs (#1039), a setting of General, its agents without
+the review of a settings change, the settings PRs (#1039), the sections of
+Settings with their other projects and the removal of a project (#1038), a setting of General, its agents without
 a worktree and a repository with its removal (#1040), the account
 of an agent and of all agents (#1043), and the automation editor, new and existing,
 with a loop action and with an agent prompt (#1046), an automation, one asked to delete, and a run (#1047). The ticket and the pull
@@ -4836,7 +4853,7 @@ All projects, every project by its full name, Add project and Settings. A projec
 says in words how many of its agents are stopped, whether it is asleep, and when it
 could not be read or is not set up. A tap
 on one opens its Agents page, with the usual five places in the bar. Settings
-keeps the sheet open and turns it into the Settings menu. Add project closes the
+opens the Factory's General page. Add project closes the
 sheet and opens its dialog. `AppSidebar` (`ui/app.tsx`) holds that dialog beside
 the sheet, not in it: what is in the sheet is unmounted when it closes, and the
 dialog would go with it.

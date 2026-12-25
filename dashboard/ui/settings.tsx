@@ -81,13 +81,14 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { Answer, saidOf, type Said } from "./agent-setup";
-import { Confirming, RemoveProject } from "./agents";
+import { Confirming, RemoveProject, useRemoveProject } from "./agents";
 import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
 import { isRemote } from "./api";
 import { AnswerLine, CommandNotice, useCommand, useCommandAvailability, type SendOptions } from "./command";
 import type { CommandError, CommandPath } from "./command-model";
 import { ConnectorsPage } from "./connectors";
+import { DangerPhone } from "./danger-phone";
 import { useFormDraft } from "./form-draft";
 import { readAnswer, settleWrite } from "./form-draft-session";
 import { FormSection, SettingsHeading } from "./form-section";
@@ -97,6 +98,7 @@ import { SettingsPrsPhone, useLoopRestart } from "./settings-prs-phone";
 import { ChangeLines, FieldError, SentText, TooLongNote, type Sent } from "./settings-save-parts";
 import { SettingsReviewSheet, SettingsSaveBar } from "./settings-save-phone";
 import { projectSection, type ProjectSectionId } from "./settings-sections";
+import { RepositoryChooser, SECTION_VIA, SettingsTopLine, type Repositories, type Via } from "./settings-top-line";
 import {
   formatGateElapsed,
   gateRunAllSummary,
@@ -115,9 +117,8 @@ import { HelpTip } from "./help-tip";
 import { usePhone } from "./hooks/use-mobile";
 import { InAppLink } from "./in-app-link";
 import { Loading, SkeletonFields } from "./loading";
-import { useOldData } from "./page-frame";
+import { NoticeWords, useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
-import { FilterChips } from "./pager";
 import { gateRunUrl, ofRepo, worktreesCheckUrl } from "./reads";
 import {
   fieldProblems,
@@ -160,12 +161,12 @@ import {
 } from "./settings-suggestions-model";
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
 import { useProjectPrompts, useProjectSettings, useSettingsSuggestions, useTimeFormat } from "./use-reads";
-import { useDetailSheet } from "./use-detail-sheet";
+import { useAnySheetOpen, useDetailSheet } from "./use-detail-sheet";
 import { cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, type CleanUpOutcome } from "./worktree-cleanup-model";
 import { Tip } from "./tip";
 
 /** The chip that says where a section's changes go: a PR to the project's config, or this machine. */
-function ProjectScope({ project, repo, via }: { project: string; repo?: string; via: "pr" | "machine" | "read" }) {
+function ProjectScope({ project, repo, via }: { project: string; repo?: string; via: Via }) {
   const Icon = via === "pr" ? GitPullRequest : via === "machine" ? Monitor : FileText;
   const text = via === "pr" ? `${repo ?? project} · changes open a PR to .ralph` : via === "machine" ? `${project} · saved on this machine` : `${project} · read only`;
   return (
@@ -181,21 +182,8 @@ function ProjectScope({ project, repo, via }: { project: string; repo?: string; 
   );
 }
 
-/** Where each section's changes go, for its scope chip. */
-const SECTION_VIA: Record<ProjectSectionId, "pr" | "machine" | "read"> = {
-  general: "pr",
-  gates: "pr",
-  worktrees: "pr",
-  agents: "machine",
-  connectors: "machine",
-  prompts: "read",
-  danger: "machine",
-};
-
 /** A command about one of the project's other repositories; absent, the first (#928). */
 const ofCommand = (repo: string | undefined): SendOptions => (repo === undefined ? {} : { params: { repo } });
-
-type Repositories = NonNullable<ProjectSettingsView["repos"]>;
 
 /** The project's settings. Another repository's are another form: nothing typed for one may be sent to the other (#928). */
 export function ProjectSettings({ project, section }: { project: string; section: ProjectSectionId }) {
@@ -203,22 +191,6 @@ export function ProjectSettings({ project, section }: { project: string; section
   // Kept from the last read, so the choice stays while another repository's settings load, and when they cannot be read.
   const [repos, setRepos] = useState<Repositories>([]);
   return <RepositorySettings key={repo ?? ""} project={project} section={section} repo={repo} onRepo={setRepo} repos={repos} onRepos={setRepos} />;
-}
-
-/** Which repository the page shows. Held while something typed for the one on screen is not sent. */
-function RepositoryChooser({ repos, repo, held, onRepo }: { repos: Repositories; repo?: string; held: boolean; onRepo: (repo: string | undefined) => void }) {
-  if (repos.length < 2) return null;
-  return (
-    <div className="space-y-1" data-repository-chooser>
-      <FilterChips
-        label="Show the settings of"
-        value={repo ?? repos.find((each) => each.home)?.key ?? ""}
-        onChange={(key) => !held && onRepo(repos.find((each) => each.key === key)?.home === true ? undefined : key)}
-        options={repos.map(({ key }) => ({ value: key, label: key }))}
-      />
-      {held && <p className="text-xs text-muted-foreground">Propose or discard what you changed here to see another repository.</p>}
-    </div>
-  );
 }
 
 function RepositorySettings({
@@ -277,12 +249,12 @@ function RepositorySettings({
         ? { kind: "refused", error: state.outcome.error }
         : { kind: "done", notice: state.outcome.notice };
   const [reviewing, setReviewing] = useState(false);
-  // The phone's sheets, held here: the save bar makes way for any of them.
   const reviewSheet = useDetailSheet("settings-review");
   const prsSheet = useDetailSheet("settings-prs");
   const fieldSheet = useDetailSheet("settings-field");
   const repositorySheet = useDetailSheet("settings-repository");
-  const sheetOpen = [reviewSheet, prsSheet, fieldSheet, repositorySheet].some((sheet) => sheet.isOpen);
+  // The save bar makes way for any sheet: these, and the header's.
+  const sheetOpen = useAnySheetOpen();
 
   const editable = view !== null && view.config !== null && draft !== null;
   const edit = editable ? settingsEditFromDraft(draft, view) : null;
@@ -319,19 +291,29 @@ function RepositorySettings({
   const page = projectSection(section);
   // Gates, General and Worktrees edit the config draft; the other sections save on their own.
   const draftSection = section === "general" || section === "gates" || section === "worktrees";
+  const chooser = (draftSection || section === "prompts") && !remote ? { repos, repo, held: edit !== null || proposing.pending, onRepo } : null;
 
   return (
-    <section className="max-w-4xl space-y-8" aria-label={`Project settings: ${page.title}`}>
-      <SettingsHeading title={page.title} blurb={page.blurb} scope={<ProjectScope project={project} repo={draftSection ? view?.repo : undefined} via={SECTION_VIA[section]} />} />
-      {(draftSection || section === "prompts") && !remote && <RepositoryChooser repos={repos} repo={repo} held={edit !== null || proposing.pending} onRepo={onRepo} />}
-      {remote && (
+    <section className="max-w-4xl space-y-8 max-md:space-y-3" aria-label={`Project settings: ${page.title}`}>
+      <SettingsHeading
+        title={page.title}
+        blurb={page.blurb}
+        scope={phone ? undefined : <ProjectScope project={project} repo={draftSection ? view?.repo : undefined} via={SECTION_VIA[section]} />}
+      />
+      {phone ? (
+        <SettingsTopLine via={draftSection && readOnly ? "read" : SECTION_VIA[section]} chooser={chooser} />
+      ) : (
+        chooser !== null && <RepositoryChooser {...chooser} />
+      )}
+      {remote && phone && <RemoteLine why={readOnly ? (proposing.why ?? NOT_TAKING) : null} />}
+      {remote && !phone && (
         <Alert className="bg-transparent">
           <Monitor className={TONE_TEXT.info} />
           {readOnly ? (
             <>
               <AlertTitle>Read only here</AlertTitle>
               <AlertDescription>
-                {proposing.why ?? "The machine is not taking commands."} Config changes go to the machine as a PR once it is back; this page shows
+                {proposing.why ?? NOT_TAKING} Config changes go to the machine as a PR once it is back; this page shows
                 what the loops read.
               </AlertDescription>
             </>
@@ -456,9 +438,7 @@ function RepositorySettings({
           (remote ? (
             <p className="text-sm text-muted-foreground">Removing a project is local only.</p>
           ) : (
-            <FormSection title="Remove project" blurb="The repository and its worktrees stay on disk." icon={TriangleAlert} tone="danger">
-              <RemoveProject project={project} />
-            </FormSection>
+            <DangerZone key={project} project={project} phone={phone} />
           ))}
         {!readOnly && phone && !sheetOpen && (
           <SettingsSaveBar
@@ -512,6 +492,42 @@ function RepositorySettings({
         onConfirm={() => void proposeFromSheet()}
       />
     </section>
+  );
+}
+
+const NOT_TAKING = "The machine is not taking commands.";
+
+/** The remote page's notice on a phone: one line, and a tap shows the rest. `why` is null while config changes can be proposed. */
+function RemoteLine({ why }: { why: string | null }) {
+  return (
+    // 44px and not the 32 of the notices under the header: it stands among the page's own controls.
+    <div role="status" data-remote-line className="flex rounded-md border px-3 text-xs [&>button]:min-h-11">
+      <NoticeWords>
+        <Monitor aria-hidden className={cn("mr-2 inline size-3.5", TONE_TEXT.info)} />
+        {why === null ? (
+          "Run, the worktrees folder and cleanup are local only. Config changes go to the machine as a PR."
+        ) : (
+          <>
+            Read only here: {why} Config changes go to the machine as a PR once it is back; this page shows what the loops read.
+          </>
+        )}
+      </NoticeWords>
+    </div>
+  );
+}
+
+/** Holds the removal for both widths: a phone turned on its side in the middle of a send must not offer a second one. */
+function DangerZone({ project, phone }: { project: string; phone: boolean }) {
+  const removal = useRemoveProject(project);
+  return (
+    <>
+      <DangerPhone project={project} phone={phone} removal={removal} />
+      {!phone && (
+        <FormSection title="Remove project" blurb="The repository and its worktrees stay on disk." icon={TriangleAlert} tone="danger">
+          <RemoveProject project={project} removal={removal} />
+        </FormSection>
+      )}
+    </>
   );
 }
 

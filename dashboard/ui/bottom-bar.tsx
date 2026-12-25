@@ -9,7 +9,7 @@
  * All of it is for a phone, under 768px. Wider, nothing here draws.
  */
 import type { LucideIcon } from "lucide-react";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
@@ -143,25 +143,44 @@ function Bar({ places, label = "Main pages" }: { places: readonly BarPlace[]; la
         ))}
       </nav>
       {/* The bar is right under a save bar, and a tap that lands low would lose what is in it. */}
-      <Dialog open={leaving !== null} onOpenChange={(open) => !open && setLeaving(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Leave without sending your changes?</DialogTitle>
-            <DialogDescription>What you changed on this page has not been sent. Leaving discards it.</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline">Stay</Button>
-            </DialogClose>
-            <Button asChild variant="destructive">
-              <InAppLink href={leaving ?? ""} onClick={() => setLeaving(null)}>
-                Leave
-              </InAppLink>
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <LeaveDialog href={leaving} onStay={() => setLeaving(null)} onLeave={() => setLeaving(null)} />
     </>
+  );
+}
+
+/** Asks before a link that would lose the page's unsent changes is followed: `href`, or null while there is nothing to ask. */
+export function LeaveDialog({
+  href,
+  onStay,
+  onLeave,
+  onClosed,
+}: {
+  href: string | null;
+  onStay: () => void;
+  /** Runs before the link is followed, and can claim the click with `preventDefault`. */
+  onLeave: (event: MouseEvent<HTMLAnchorElement>) => void;
+  /** After it is gone, the moment to put the focus somewhere. */
+  onClosed?: () => void;
+}) {
+  return (
+    <Dialog open={href !== null} onOpenChange={(open) => !open && onStay()}>
+      <DialogContent onCloseAutoFocus={onClosed}>
+        <DialogHeader>
+          <DialogTitle>Leave without sending your changes?</DialogTitle>
+          <DialogDescription>What you changed on this page has not been sent. Leaving discards it.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline">Stay</Button>
+          </DialogClose>
+          <Button asChild variant="destructive">
+            <InAppLink href={href ?? ""} onClick={onLeave}>
+              Leave
+            </InAppLink>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
