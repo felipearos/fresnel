@@ -95,6 +95,12 @@ interface RecordRowBase {
   status?: RecordStatus;
   /** An age or a number, at the right of line one. */
   value?: ReactNode;
+  /**
+   * Line two as the page lays it out itself, in the place of `status` and
+   * `facts`: for one with a value of its own at the right, or a mark that is
+   * no tone. Spans only.
+   */
+  second?: ReactNode;
   leading?: ReactNode;
   /** The nesting level. */
   indent?: number;
@@ -117,7 +123,7 @@ type RecordRowPress =
 
 export type RecordRowProps = RecordRowBase & RecordRowPress;
 
-export function RecordRow({ title, strong = false, facts, factLines = 1, firstGives = false, status, value, leading, indent = 0, bar, onOpen, href, record, className }: RecordRowProps) {
+export function RecordRow({ title, strong = false, facts, factLines = 1, firstGives = false, status, value, second, leading, indent = 0, bar, onOpen, href, record, className }: RecordRowProps) {
   const shownFacts = presentFacts(facts);
   const dotted = shownFacts.map((fact, index) => (
     <Fragment key={index}>
@@ -141,7 +147,8 @@ export function RecordRow({ title, strong = false, facts, factLines = 1, firstGi
             <span className="shrink-0 text-xs leading-5 whitespace-nowrap text-muted-foreground tabular-nums">{value}</span>
           )}
         </span>
-        {(status || shownFacts.length > 0) && (
+        {second}
+        {second === undefined && (status || shownFacts.length > 0) && (
           <span className="flex min-w-0 items-center gap-1 text-xs leading-5 text-muted-foreground">
             {status && <StatusMark status={status} />}
             {firstGives && dotted.length > 1 ? (

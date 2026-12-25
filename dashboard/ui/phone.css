@@ -38,10 +38,6 @@
     height: calc(var(--frame-header) + var(--safe-top));
     padding-top: var(--safe-top);
   }
-  /* The intake's own header is a little taller. */
-  [data-frame-header="intake"] {
-    height: calc(3.5rem + var(--safe-top));
-  }
   /* Both stick right under the header. */
   [data-sleep-banner],
   [data-bridge-banner] {

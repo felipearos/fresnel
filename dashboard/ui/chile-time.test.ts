@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { chileDate, chileDateTime, chileTime, instantMs } from "./chile-time";
+import { chileDate, chileDateTime, chileDayMonth, chileTime, instantMs } from "./chile-time";
 
 describe("chileDate and chileTime", () => {
   it("read a UTC instant as day, month and year, and as 24h time, in Santiago", () => {
@@ -31,7 +31,7 @@ describe("chileDate and chileTime", () => {
   });
 
   it("show a dash for a missing or unreadable date", () => {
-    for (const format of [chileDate, chileTime, chileDateTime]) {
+    for (const format of [chileDate, chileDayMonth, chileTime, chileDateTime]) {
       expect(format(null)).toBe("-");
       expect(format(undefined)).toBe("-");
       expect(format("")).toBe("-");
@@ -39,6 +39,18 @@ describe("chileDate and chileTime", () => {
       expect(format(Number.NaN)).toBe("-");
       expect(format(new Date(Number.NaN))).toBe("-");
     }
+  });
+});
+
+describe("chileDayMonth", () => {
+  it("is the day and the month in Santiago, each of two digits", () => {
+    expect(chileDayMonth("2026-10-22T19:04:00.000Z")).toBe("22-10");
+    expect(chileDayMonth("2026-03-05T15:00:00.000Z")).toBe("05-03");
+  });
+
+  it("is the Chilean day of a late UTC evening, over the end of a month too", () => {
+    expect(chileDayMonth("2026-10-19T02:30:00.000Z")).toBe("18-10");
+    expect(chileDayMonth("2027-01-01T02:30:00.000Z")).toBe("31-12");
   });
 });
 

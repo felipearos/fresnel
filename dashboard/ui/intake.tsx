@@ -39,6 +39,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 import type {
@@ -71,6 +72,7 @@ import {
   reporterLabel,
   modeNotice,
   overrideValue,
+  ownershipLabel,
   testReports,
   TICKET_TABS,
   ticketNumbers,
@@ -91,6 +93,7 @@ import { send } from "./command";
 import type { CommandError } from "./command-model";
 import { latestRank, latestStep, stepLabel, trailEntries } from "./intake-trail";
 import { TrailEntryItem } from "./trail-entry";
+import { IntakeTicketSheet, IntakeTicketsPhone } from "./intake-phone";
 import { IntakeThemeSelector } from "./intake-theme";
 import { TabStrip } from "./tab-strip";
 import { intakeSignal } from "./intake-signal-model";
@@ -100,6 +103,7 @@ import { oldDataOf } from "./page-frame-model";
 import { SessionEndedStrip } from "./remote";
 import { useSessionEnded } from "./session";
 import { Tip } from "./tip";
+import { useDetailSheet, type DetailSheetControl } from "./use-detail-sheet";
 import type { Read } from "./query-reads";
 import { useIntake, useIntakeMetrics, useIntakeSession } from "./use-reads";
 
@@ -322,7 +326,7 @@ const ranked = (order: string[], value: string | null): number => {
 function Trail({ ticket }: { ticket: IntakeTicketView }) {
   const entries = trailEntries(ticket.trail);
   const signal = intakeSignal(ticket);
-  const ownership = ticket.assignee === null ? null : `Asignado a ${ticket.assignee === "agente" ? "un agente" : "una persona"}`;
+  const ownership = ownershipLabel(ticket.assignee);
   const hint = [signal.label, signal.detail, ownership].filter(Boolean).join("\n");
   if (entries.length === 0) {
     return (
@@ -494,9 +498,10 @@ const NO_TICKETS: IntakeTicketView[] = [];
  * read lands), the counts and rows as placeholders.
  */
 /** `shown`: it is the section on the screen. It stays mounted behind the other, and must not speak for it in the header's help. */
-function Tickets({ view, shown }: { view: IntakeView | null; shown: boolean }) {
+function Tickets({ view, shown, sheet }: { view: IntakeView | null; shown: boolean; sheet: DetailSheetControl }) {
   const [tab, setTab] = useState<IntakeTab>("recientes");
   const [filters, setFilters] = useState<IntakeFilters>(NO_FILTERS);
+  const phone = useIsMobile();
   const tickets = view?.tickets ?? NO_TICKETS;
   const options = useMemo(() => filterOptions(tickets), [tickets]);
   const set = (field: keyof IntakeFilters) => (value: string) => setFilters((current) => ({ ...current, [field]: value }));
@@ -508,11 +513,17 @@ function Tickets({ view, shown }: { view: IntakeView | null; shown: boolean }) {
   const filtered = useMemo(() => applyFilters(tickets, filters), [tickets, filters]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+    // The list's boxes end at the screen's edges on a phone, so nothing around it may clip there.
+    <div className="flex min-h-0 flex-1 flex-col gap-2 md:overflow-hidden">
       <div className="grid shrink-0 grid-cols-2 items-end gap-x-3 gap-y-2 lg:grid-cols-4 xl:grid-cols-[minmax(12rem,2fr)_repeat(4,minmax(0,1fr))_auto]">
         <label className="col-span-2 flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground xl:col-span-1 xl:flex-row xl:items-center xl:gap-2">
-          Buscar
-          <Input className="h-9 xl:h-8" value={filters.text} onChange={(event) => search(event.target.value)} placeholder="OAI, OA o PR, resumen o quien reportó" />
+          <span className="max-md:sr-only">Buscar</span>
+          <Input
+            className="h-11 md:h-9 xl:h-8"
+            value={filters.text}
+            onChange={(event) => search(event.target.value)}
+            placeholder={phone ? "Buscar número, resumen o persona" : "OAI, OA o PR, resumen o quien reportó"}
+          />
         </label>
         <FilterSelect label="Estado" field="status" value={filters.status} options={options.status} onChange={set("status")} />
         <FilterSelect label="App" field="app" value={filters.app} options={options.app} onChange={set("app")} />
@@ -522,24 +533,38 @@ function Tickets({ view, shown }: { view: IntakeView | null; shown: boolean }) {
           Limpiar filtros
         </Button>
       </div>
-      <Tabs value={tab} onValueChange={(value) => setTab(value as IntakeTab)} className="min-h-0 flex-1 overflow-hidden">
-        <TabStrip variant="default" chosen={tab}>
+      <Tabs value={tab} onValueChange={(value) => setTab(value as IntakeTab)} className="min-h-0 flex-1 md:overflow-hidden">
+        <TabStrip variant="default" chosen={tab} className="max-md:h-auto!">
           {TICKET_TABS.map((entry) => (
-            <TabsTrigger key={entry.id} value={entry.id}>
+            // As wide as its words: a thumb's minimum width would let the row squeeze it to that.
+            <TabsTrigger key={entry.id} value={entry.id} className="max-md:flex-none">
               {entry.title}{" "}
               {view === null ? <Skeleton className="inline-block h-3 w-5 align-middle" /> : `(${ticketsOf(entry.id, filtered).length})`}
             </TabsTrigger>
           ))}
         </TabStrip>
         {TICKET_TABS.map((entry) => (
-          <TabsContent key={entry.id} value={entry.id} className="flex min-h-0 flex-col gap-2 overflow-hidden">
+          <TabsContent key={entry.id} value={entry.id} className="flex min-h-0 flex-col gap-2 md:overflow-hidden">
             {shown && entry.id === "recientes" && view !== null && view.canvasRowCap !== null && (
               <PageProse
                 className="text-xs text-muted-foreground"
                 text={`Los mismos tickets que muestra el canvas del canal, que tiene un máximo de ${view.canvasRowCap} filas por sección.`}
               />
             )}
-            <DataTable columns={TICKET_COLUMNS} data={ticketsOf(entry.id, filtered)} empty={entry.empty} resetKey={JSON.stringify(filters)} loading={view === null} />
+            {phone ? (
+              <IntakeTicketsPhone
+                view={view}
+                tab={entry.id}
+                tickets={ticketsOf(entry.id, filtered)}
+                // Only a filter can have emptied a tab that holds tickets.
+                empty={ticketsOf(entry.id, tickets).length > 0 ? null : entry.empty}
+                resetKey={JSON.stringify(filters)}
+                onClear={() => setFilters(NO_FILTERS)}
+                sheet={sheet}
+              />
+            ) : (
+              <DataTable columns={TICKET_COLUMNS} data={ticketsOf(entry.id, filtered)} empty={entry.empty} resetKey={JSON.stringify(filters)} loading={view === null} />
+            )}
           </TabsContent>
         ))}
       </Tabs>
@@ -1111,14 +1136,24 @@ export function IntakePage(props: { project: string }) {
 }
 
 function Intake({ project }: { project: string }) {
-  const tickets = useIntake(project).read;
+  const { read: tickets, refresh } = useIntake(project);
   const view = shown(tickets);
   const sessionEnded = useSessionEnded();
   const [section, setSection] = useState<IntakeSection>("tickets");
   // The same read the Métricas section makes (one query per URL), for the sidebar's lock.
   const access = shown(useIntakeSession(project).read)?.access ?? null;
+  const phone = useIsMobile();
+  const sheet = useDetailSheet("intake-tickets");
+  // The browser's Forward can open a closed sheet again from Métricas: it is a ticket's, so the tickets come with it.
+  useEffect(() => {
+    if (sheet.isOpen) setSection("tickets");
+  }, [sheet.isOpen]);
+  /** The failure "Reintentar" was pressed on: the read stays that one until the new try lands. */
+  const [retried, setRetried] = useState<Read<IntakeView> | null>(null);
+  // On a phone the tickets scroll with the page; the numbers still scroll in a box of their own (#1072).
+  const inPage = section === "tickets";
   return (
-    <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
+    <SidebarProvider className={inPage ? "md:h-dvh md:min-h-0 md:overflow-hidden" : "h-dvh min-h-0 overflow-hidden"}>
       <IntakeSidebar
         section={section}
         onNavigate={setSection}
@@ -1126,10 +1161,10 @@ function Intake({ project }: { project: string }) {
         links={view?.links ?? []}
         metricsNeedPassword={metricsLocked(access)}
       />
-      <SidebarInset className="h-dvh overflow-hidden">
-        <header data-frame-header="intake" className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+      <SidebarInset className={inPage ? "min-w-0 md:h-dvh md:overflow-hidden" : "h-dvh overflow-hidden"}>
+        <header data-frame-header className="flex h-14 shrink-0 items-center gap-3 border-b px-4 max-md:sticky max-md:top-0 max-md:z-20 max-md:bg-background/80 max-md:backdrop-blur">
           <SidebarTrigger aria-label="Mostrar u ocultar menú" />
-          <Separator orientation="vertical" className="data-[orientation=vertical]:h-4" />
+          <Separator orientation="vertical" className="data-[orientation=vertical]:h-4 max-md:hidden" />
           <nav aria-label="Ubicación" className="flex min-w-0 items-center gap-2 text-sm">
             {view?.title && (
               <>
@@ -1137,33 +1172,48 @@ function Intake({ project }: { project: string }) {
                 <span aria-hidden="true" className="hidden text-muted-foreground sm:inline">/</span>
               </>
             )}
-            <h1 className="truncate font-medium">{INTAKE_TITLE}</h1>
+            <h1 className="truncate font-medium">{phone && section === "metrics" ? "Métricas" : INTAKE_TITLE}</h1>
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-3">
             <Badge variant="outline" className="hidden sm:inline-flex">{section === "tickets" ? "Tickets" : "Métricas"}</Badge>
-            <PageHelpButton label="Acerca de esta página" after={`${REFRESH_NOTE}.`} />
+            <PageHelpButton label="Acerca de esta página" after={`${CHILE_TIME_LABEL}. ${REFRESH_NOTE}.`} />
             <IntakeThemeSelector />
           </div>
         </header>
         {sessionEnded && <SessionEndedStrip text="Tu sesión terminó." action="Iniciar sesión" />}
         {!sessionEnded && <OldDataLine clock={CLOCK} words={oldDataText} />}
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-4 py-3 md:px-6">
-          <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-            <h2 className="text-base font-medium">{section === "tickets" ? "Tickets" : "Métricas"}</h2>
+        <div
+          data-page-body={inPage || undefined}
+          data-thumb={inPage || undefined}
+          className={cn("flex min-h-0 flex-1 flex-col gap-2 px-4 py-3 md:px-6", inPage ? "md:overflow-hidden" : "overflow-hidden")}
+        >
+          {/* A phone's header has the title, and its ticket list says when it was read. */}
+          <div className={cn("flex shrink-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1", inPage && "max-md:contents")}>
+            <h2 className="text-base font-medium max-md:sr-only">{section === "tickets" ? "Tickets" : "Métricas"}</h2>
             {view !== null && view.generatedAt !== null && (
-              <p className="text-xs text-muted-foreground">
+              <p className={cn("text-xs text-muted-foreground", inPage && "max-md:hidden")}>
                 Actualizado: {chileDateTime(view.generatedAt)} ({CHILE_TIME_LABEL}){modeNotice(view.mode)}
               </p>
             )}
           </div>
-          <div className={section === "tickets" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"}>
-            {section === "tickets" && <Stale read={tickets} />}
+          <div className={inPage ? "flex min-h-0 flex-1 flex-col md:overflow-hidden" : "hidden"}>
+            {inPage && <Stale read={tickets} />}
             {/* Loading and ready draw the same `Tickets` in the same slot, so
                 filters typed before the read lands survive it. */}
             {view === null && tickets.state === "error" ? (
               <Alert variant="destructive">
                 <AlertTitle>No se pudieron cargar los tickets</AlertTitle>
                 <AlertDescription>{tickets.message}</AlertDescription>
+                <Button
+                  variant="outline"
+                  className="mt-2 h-11 justify-self-start md:hidden"
+                  onClick={() => {
+                    setRetried(tickets);
+                    refresh();
+                  }}
+                >
+                  {retried === tickets ? "Reintentando…" : "Reintentar"}
+                </Button>
               </Alert>
             ) : view !== null && !view.available ? (
               <Alert>
@@ -1171,10 +1221,12 @@ function Intake({ project }: { project: string }) {
                 <AlertDescription>{view.reason ?? "Todavía no hay tickets."}</AlertDescription>
               </Alert>
             ) : (
-              <Tickets view={view} shown={section === "tickets"} />
+              <Tickets view={view} shown={inPage} sheet={sheet} />
             )}
           </div>
           {section === "metrics" && <Metrics project={project} />}
+          {/* Outside the list: a filter, or a read with no tickets to give, can take the row from under an open sheet. */}
+          <IntakeTicketSheet sheet={sheet} view={view} />
         </div>
       </SidebarInset>
     </SidebarProvider>

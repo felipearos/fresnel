@@ -7,14 +7,20 @@ import {
   changesOf,
   duration,
   filterOptions,
+  modeNote,
   modeNotice,
   NO_FILTERS,
   NONE,
   optionLabel,
   overridesOf,
+  ownershipLabel,
   percent,
   reporterLabel,
+  rowDate,
+  rowNumber,
   testReports,
+  ticketCount,
+  ticketFields,
   ticketNumbers,
   ticketsOf,
   valuableRate,
@@ -97,6 +103,79 @@ describe("a ticket's numbers", () => {
 
   it("are the intake key alone for a ticket that never left the board", () => {
     expect(ticketNumbers(TICKETS[0]!)).toEqual([{ label: "OAI-1", href: "https://x/OAI-1" }]);
+  });
+});
+
+describe("a phone's row", () => {
+  /** Confirmed for the team, whose ticket the clerk has not created yet. */
+  const held = ticket("OAI-7", { trail: [{ kind: "team", key: null, url: null, status: null, held: true, at: null }] });
+
+  it("goes by the team's key, from the move or from the trail", () => {
+    expect(rowNumber(ticket("OAI-4", { movedTo: "OA-9" }))).toBe("OA-9");
+    expect(rowNumber(ticket("OAI-4", { trail: [{ kind: "team", key: "OA-8", url: null, status: "En curso", held: false, at: null }] }))).toBe("OA-8");
+  });
+
+  it("goes by the intake key while the move is held, and with no trail", () => {
+    expect(rowNumber(held)).toBe("OAI-7");
+    expect(ticketNumbers(held)).toEqual([{ label: "OAI-7", href: "https://x/OAI-7" }]);
+    expect(rowNumber(ticket("OAI-1"))).toBe("OAI-1");
+  });
+
+  it("is dated by the report, and in Historial by the close, which it says", () => {
+    const closed = ticket("OAI-3", { stage: "cerrado", closedAt: "2026-12-22T15:00:00.000Z" });
+    expect(rowDate(closed, "todos")).toBe("20-10");
+    expect(rowDate(closed, "recientes")).toBe("20-10");
+    expect(rowDate(closed, "historial")).toBe("Cerrado 22-12");
+  });
+
+  it("has no date where nothing says it, and never the other one in its place", () => {
+    expect(rowDate(ticket("OAI-1", { created: null, closedAt: "2026-12-22T15:00:00.000Z" }), "todos")).toBeNull();
+    expect(rowDate(ticket("OAI-4", { closedAt: null }), "historial")).toBeNull();
+  });
+});
+
+describe("a ticket's sheet", () => {
+  it("lists every field in the page's words, times in Santiago", () => {
+    expect(ticketFields(ticket("OAI-3", { closedAt: "2026-12-22T15:00:00.000Z" }))).toEqual([
+      { label: "App", value: "Backoffice" },
+      { label: "Tipo", value: "Error" },
+      { label: "Prioridad", value: "Media" },
+      { label: "Dificultad", value: optionLabel("difficulty", "medium") },
+      { label: "Puntos", value: "3" },
+      { label: "Asignado a", value: "Agente" },
+      { label: "Reportado por", value: "Ana" },
+      { label: "Reportado", value: "20-10-2026 12:00" },
+      { label: "Cerrado", value: "22-12-2026" },
+    ]);
+  });
+
+  it("keeps the label of a missing field, with a dash", () => {
+    const bare = ticket("OAI-1", { app: null, type: null, priority: null, difficulty: null, storyPoints: null, assignee: null, reporter: null, created: null });
+    const fields = ticketFields(bare);
+    expect(fields).toHaveLength(9);
+    expect(fields.filter(({ value }) => value !== "-")).toEqual([]);
+  });
+
+  it("shows no points as the number they are, not as missing", () => {
+    expect(ticketFields(ticket("OAI-1", { storyPoints: 0 }))).toContainEqual({ label: "Puntos", value: "0" });
+  });
+
+  it("says who it is assigned to, and nothing when nobody is", () => {
+    expect([ownershipLabel("agente"), ownershipLabel("persona"), ownershipLabel(null)]).toEqual(["Asignado a un agente", "Asignado a una persona", null]);
+  });
+});
+
+describe("the line over the phone's rows", () => {
+  it("counts the tickets, one of them in the singular", () => {
+    expect([0, 1, 2].map(ticketCount)).toEqual(["0 tickets", "1 ticket", "2 tickets"]);
+  });
+
+  it("says the clerk's mode as the wide page does, and nothing for live", () => {
+    for (const mode of ["shadow", "quiet"] as const) {
+      expect(modeNote(mode)).toContain(`modo ${mode}`);
+      expect(modeNotice(mode)).toBe(` · ${modeNote(mode)}`);
+    }
+    expect([modeNote("live"), modeNote(null)]).toEqual([null, null]);
   });
 });
 
