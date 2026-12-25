@@ -10,6 +10,7 @@ import {
   alertMark,
   alertPull,
   alertPullPage,
+  alertRun,
   alertSections,
   deliveryLine,
   deliveryTone,
@@ -22,8 +23,13 @@ import {
   historyNotes,
   markAllLabel,
   markAllQuestion,
+  markCover,
+  markLabel,
+  markWarning,
   moreOf,
   newestAt,
+  nextAlert,
+  nextUnread,
   NO_ALERT_FILTER,
   notDelivered,
   outcomeTone,
@@ -219,6 +225,114 @@ describe("marking every loop's alerts read", () => {
       description: "It is high priority. It stays in the list, but this cannot be undone.",
     });
     expect(markAllQuestion({ total: 1, high: 0 }).description).toBe("It stays in the list, but this cannot be undone.");
+  });
+});
+
+describe("marking one alert read", () => {
+  const at = (minute: number): string => `2026-12-01T10:0${minute}:00Z`;
+  const normal = (id: string, time: string, read = false): NotificationView => ({ ...alert(id, time, read), priority: "normal" });
+  const of = (loop: string, entry: NotificationView): NotificationView => ({ ...entry, loop });
+
+  describe("what goes with it", () => {
+    const opened = alert("me", at(5));
+
+    it("is nothing when no other alert is older", () => {
+      expect(markCover(opened, [opened])).toEqual({ older: 0, high: 0 });
+      expect(markCover(opened, [])).toEqual({ older: 0, high: 0 });
+    });
+
+    it("is the loop's older unread alerts, with the high priority ones counted", () => {
+      expect(markCover(opened, [opened, normal("a", at(4)), normal("b", at(3))])).toEqual({ older: 2, high: 0 });
+      expect(markCover(opened, [opened, normal("a", at(4)), alert("b", at(3)), alert("c", at(2))])).toEqual({ older: 3, high: 2 });
+    });
+
+    it("counts an alert of the same time, which the mark covers too", () => {
+      expect(markCover(opened, [opened, normal("twin", at(5))])).toEqual({ older: 1, high: 0 });
+    });
+
+    it("leaves out newer alerts, read ones and other loops', even one with the same id", () => {
+      const others = [alert("new", at(6)), alert("read", at(4), true), of("jax", alert("a", at(4))), of("jax", alert("me", at(5)))];
+      expect(markCover(opened, [...others, opened])).toEqual({ older: 0, high: 0 });
+    });
+
+    it("takes a time that cannot be read as the oldest, as the server does", () => {
+      const broken = alert("broken", "not a time");
+      expect(markCover(opened, [opened, broken])).toEqual({ older: 1, high: 1 });
+      expect(markCover(broken, [opened, broken])).toEqual({ older: 0, high: 0 });
+      expect(markCover(broken, [broken, normal("too", "nor this")])).toEqual({ older: 1, high: 0 });
+    });
+  });
+
+  it("says on the button what goes with it", () => {
+    expect(markLabel(0, "jax")).toBe("Mark read");
+    expect(markLabel(0, null)).toBe("Mark read");
+    expect(markLabel(4, "jax")).toBe("Mark read with 4 older from jax");
+    expect(markLabel(4, null)).toBe("Mark read with 4 older");
+  });
+
+  it("warns of the high priority ones among them", () => {
+    expect(markWarning({ older: 0, high: 0 })).toBeNull();
+    expect(markWarning({ older: 4, high: 0 })).toBeNull();
+    expect(markWarning({ older: 4, high: 3 })).toBe("3 of them are high priority.");
+    expect(markWarning({ older: 4, high: 1 })).toBe("1 of them is high priority.");
+    expect(markWarning({ older: 1, high: 1 })).toBe("The older one is high priority.");
+  });
+
+  describe("the run Next goes through", () => {
+    const alerts = [alert("h1", at(6)), normal("n1", at(5)), alert("h2", at(4)), normal("n2", at(3)), normal("r1", at(2), true)];
+
+    it("is the list the row was tapped in, when it holds the alert", () => {
+      const opened = ["ralph:n1", "ralph:gone", "ralph:h1"];
+      expect(alertRun("ralph:h1", opened, alerts, { ...NO_ALERT_FILTER, unreadOnly: true })).toEqual(opened);
+      expect(alertRun("ralph:h2", opened, alerts, NO_ALERT_FILTER)).toEqual(["ralph:h1", "ralph:h2"]);
+    });
+
+    it("is the filtered list while a filter is on", () => {
+      expect(alertRun("ralph:h1", null, alerts, { ...NO_ALERT_FILTER, unreadOnly: true })).toEqual(["ralph:h1", "ralph:n1", "ralph:h2", "ralph:n2"]);
+    });
+
+    it("is the alert's own section otherwise", () => {
+      expect(alertRun("ralph:n2", null, alerts, NO_ALERT_FILTER)).toEqual(["ralph:n1", "ralph:n2"]);
+      expect(alertRun("ralph:r1", null, alerts, NO_ALERT_FILTER)).toEqual(["ralph:r1"]);
+    });
+
+    it("is empty for an alert that is nowhere", () => {
+      expect(alertRun("ralph:gone", null, alerts, NO_ALERT_FILTER)).toEqual([]);
+      expect(alertRun("ralph:gone", ["ralph:h1"], alerts, NO_ALERT_FILTER)).toEqual([]);
+    });
+  });
+
+  describe("moving on", () => {
+    const run = ["ralph:a", "ralph:b", "ralph:c", "ralph:d"];
+    const [a, b, c, d] = [alert("a", at(6)), alert("b", at(5)), alert("c", at(4)), alert("d", at(3))];
+
+    it("goes to the next alert, past one that left the feed, and stops at the last", () => {
+      expect(nextAlert("ralph:a", run, [d, c, b, a])).toBe(b);
+      expect(nextAlert("ralph:a", run, [a, c, d])).toBe(c);
+      expect(nextAlert("ralph:d", run, [a, b, c, d])).toBeNull();
+      expect(nextAlert("ralph:c", run, [a, b, c])).toBeNull();
+      expect(nextAlert("ralph:gone", run, [a, b, c, d])).toBeNull();
+    });
+
+    it("stops at a read alert, which only the next unread one skips", () => {
+      const read = { ...b, read: true };
+      expect(nextAlert("ralph:a", run, [a, read, c, d])).toBe(read);
+      expect(nextUnread("ralph:a", run, [a, read, c, d], [])).toBe(c);
+    });
+
+    it("skips what a mark just covered, in that loop only", () => {
+      const jax = of("jax", alert("j", at(2)));
+      const mixed = [...run, "jax:j"];
+      expect(nextUnread("ralph:a", mixed, [a, b, c, d, jax], [{ loop: "ralph", through: at(6) }])).toBe(jax);
+      // Listed out of time order: what is newer than the mark is still unread.
+      expect(nextUnread("ralph:d", ["ralph:d", "ralph:c", "ralph:b"], [b, c, d], [{ loop: "ralph", through: at(4) }])).toBe(b);
+    });
+
+    it("looks forward only", () => {
+      expect(nextUnread("ralph:c", run, [a, b, c, { ...d, read: true }], [])).toBeNull();
+      expect(nextUnread("ralph:d", run, [a, b, c, d], [])).toBeNull();
+      expect(nextUnread("ralph:gone", run, [a, b, c, d], [])).toBeNull();
+    });
   });
 });
 

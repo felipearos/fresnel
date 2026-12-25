@@ -145,6 +145,37 @@ export function markAllQuestion({ total, high }: { total: number; high: number }
   return { title: `Mark all ${total} alerts read?`, description: `${highLine}They stay in the list, but this cannot be undone.` };
 }
 
+/** An alert's time as the server reads it to decide "read" (`timeOf`, `dashboard/records.ts`): one that cannot be read is 0, so any mark covers it. */
+const markTime = (at: string): number => {
+  const parsed = Date.parse(at);
+  return Number.isNaN(parsed) ? 0 : parsed;
+};
+
+/**
+ * What marking `alert` read marks besides it: a loop has one read mark, a time,
+ * so its other unread alerts up to that time go with it. The button says so
+ * before it is pressed, because it cannot be undone.
+ */
+export function markCover(alert: NotificationView, alerts: readonly NotificationView[]): { older: number; high: number } {
+  const key = alertKey(alert);
+  const through = markTime(alert.at);
+  const covered = alerts.filter((other) => other.loop === alert.loop && !other.read && alertKey(other) !== key && markTime(other.at) <= through);
+  return { older: covered.length, high: covered.filter(({ priority }) => priority === "high").length };
+}
+
+/** The button on one alert: `Mark read with 4 older from jax`. `loop` is null on a loop's own page, which does not name it. */
+export function markLabel(older: number, loop: string | null): string {
+  if (older === 0) return "Mark read";
+  return `Mark read with ${older} older${loop === null ? "" : ` from ${loop}`}`;
+}
+
+/** What to warn of beside that button: high priority alerts that would be marked read unseen. Null when there are none. */
+export function markWarning({ older, high }: { older: number; high: number }): string | null {
+  if (high === 0) return null;
+  if (older === 1) return "The older one is high priority.";
+  return `${high} of them ${high === 1 ? "is" : "are"} high priority.`;
+}
+
 /** Why a feed is empty, in the operator's words. */
 export function emptyFeed(problem: RecordProblem | null): { text: string; tone: Tone } {
   if (problem === null) return { text: "No alerts in the feed.", tone: "neutral" };
@@ -347,6 +378,65 @@ export function alertSections(alerts: readonly NotificationView[], nowMs: number
       ...(section.id === "high" ? {} : { summary: summaryOf(section.alerts[0]!) }),
     }));
 }
+
+/**
+ * The keys "Next" goes through from the alert `key`: the list the reader is
+ * in. `opened` is that list as it was when the row was tapped, and comes first
+ * because marking an alert read moves it to another section. Without it (the
+ * page was reloaded under the sheet), it is the filtered list, else the alert's section.
+ */
+export function alertRun(
+  key: string,
+  opened: readonly string[] | null,
+  alerts: readonly NotificationView[],
+  filter: AlertFilter,
+): readonly string[] {
+  if (opened?.includes(key)) return opened;
+  if (filterOn(filter)) return filterAlerts(alerts, filter).map(alertKey);
+  // The time only words the sections' summaries, which are not read here.
+  const sections = alertSections(alerts, 0).map((section) => section.alerts.map(alertKey));
+  return sections.find((keys) => keys.includes(key)) ?? [];
+}
+
+/** The first alert after `key` in `run` that `wanted` takes. One that has left the feed is passed over: there is nothing to show of it. */
+function nextWhere(
+  key: string,
+  run: readonly string[],
+  alerts: readonly NotificationView[],
+  wanted: (alert: NotificationView) => boolean,
+): NotificationView | null {
+  const at = run.indexOf(key);
+  if (at === -1) return null;
+  const byKey = new Map(alerts.map((alert) => [alertKey(alert), alert]));
+  for (const later of run.slice(at + 1)) {
+    const alert = byKey.get(later);
+    if (alert !== undefined && wanted(alert)) return alert;
+  }
+  return null;
+}
+
+/** The alert "Next" opens; null after the last, or when `key` is not in the run. */
+export const nextAlert = (key: string, run: readonly string[], alerts: readonly NotificationView[]): NotificationView | null =>
+  nextWhere(key, run, alerts, () => true);
+
+/**
+ * The alert to move to once `key` is marked read. `marks` are the marks just
+ * made: the feed's refresh can land after the move, so an alert they cover
+ * still says unread. Only forward: wrapping would bring back alerts the reader
+ * chose to pass.
+ */
+export const nextUnread = (
+  key: string,
+  run: readonly string[],
+  alerts: readonly NotificationView[],
+  marks: readonly { loop: string; through: string }[],
+): NotificationView | null =>
+  nextWhere(
+    key,
+    run,
+    alerts,
+    (alert) => !alert.read && !marks.some(({ loop, through }) => loop === alert.loop && markTime(alert.at) <= markTime(through)),
+  );
 
 /** Alerts a section draws before its "show more" button. */
 export const SECTION_FIRST = 8;
