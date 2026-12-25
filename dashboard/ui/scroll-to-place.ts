@@ -1,7 +1,9 @@
 /**
  * Goes to a place on the page (#992): scrolls the window until the place is
  * just under whatever sticks to the top of the screen, and moves the focus
- * there, so the keyboard and a screen reader go on from it too.
+ * there, so the keyboard and a screen reader go on from it too. Inside a
+ * `[data-place-scroll]` (a sheet over the page, #1016) it is that box that
+ * scrolls, under its own `[data-place-sticky]`, and the page stays put.
  */
 
 /** What can stick to the top of the window and lie over the page. */
@@ -23,8 +25,15 @@ function coveredHeight(): number {
 }
 
 export function scrollToPlace(place: HTMLElement): void {
-  const top = window.scrollY + place.getBoundingClientRect().top - coveredHeight() - CLEARANCE;
-  window.scrollTo({ top, behavior: "instant" });
+  const box = place.closest<HTMLElement>("[data-place-scroll]");
+  if (box !== null) {
+    const stuck = box.querySelector<HTMLElement>("[data-place-sticky]")?.offsetHeight ?? 0;
+    const top = box.scrollTop + place.getBoundingClientRect().top - box.getBoundingClientRect().top - stuck - CLEARANCE;
+    box.scrollTo({ top, behavior: "instant" });
+  } else {
+    const top = window.scrollY + place.getBoundingClientRect().top - coveredHeight() - CLEARANCE;
+    window.scrollTo({ top, behavior: "instant" });
+  }
   place.focus({ preventScroll: true });
   if (document.activeElement === place) return;
   // A heading or a section takes no focus by itself; -1 keeps it out of the Tab order.
