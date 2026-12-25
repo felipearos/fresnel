@@ -4427,10 +4427,10 @@ request (#1026); the loop page's Pause, Stop, their menus and Models; its folds,
 each opened, and its strip (#1008); its first screen in each state, with the
 sheets of its notices (#1009); the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
- 1280 px page without them); the Limits of Usage, their fold, sheets and failed
- or slow read (#1034); the tickets that wait for you there, their sheet and
- the way back from a ticket opened in it (#1002); its By spec folds, all of them
- open, and the way from a blocker to its row (#1004); the Notifications
+1280 px page without them); the Limits of Usage, their fold, sheets and failed
+or slow read (#1034); the tickets that wait for you there, their sheet and
+the way back from a ticket opened in it (#1002); its By spec folds, all of them
+open, and the way from a blocker to its row (#1004); the Notifications
 page's confirmation before marking every alert read, opened at both widths,
 an alert's sheet, its actions and the way back to the list (#1020), the way
 through the alerts with Next and a mark, a mark that fails, and an alert raised
