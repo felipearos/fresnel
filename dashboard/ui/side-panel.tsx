@@ -375,8 +375,8 @@ export function SidePanel({
   );
 }
 
-/** One ticket or PR in full, with what the project's frontier read already knows of it. */
-function Detail({
+/** One ticket or PR in full, with what the project's frontier read already knows of it. All projects draws it in a sheet of its own (#1026). */
+export function Detail({
   project,
   tab,
   repoUrl,
@@ -386,6 +386,7 @@ function Detail({
   open,
   alone,
   phone = false,
+  bar,
 }: {
   project: string;
   tab: AddressTab;
@@ -397,6 +398,8 @@ function Detail({
   alone?: boolean;
   /** Under 768px, where the sheet has an order of its own (#1015, #1016). */
   phone?: boolean;
+  /** On a phone, whether the ticket's own foot shows. */
+  bar?: boolean;
 }) {
   const pulls = data?.pulls ?? null;
   // Each reads its PR or ticket on its own: a failed or slow project read costs it only what the lists know.
@@ -430,7 +433,7 @@ function Detail({
     status: linked ? (data?.prs?.find((pull) => pull.issue === tab.number) ?? null) : null,
     open,
   };
-  return phone ? <TicketPhone key={`ticket:${tab.number}`} {...ticket} /> : <TicketDetailPanel key={`ticket:${tab.number}`} {...ticket} alone={alone} />;
+  return phone ? <TicketPhone key={`ticket:${tab.number}`} {...ticket} bar={bar} /> : <TicketDetailPanel key={`ticket:${tab.number}`} {...ticket} alone={alone} />;
 }
 
 /** The tab is held here, above both looks: a phone turned on its side keeps the one it had. */

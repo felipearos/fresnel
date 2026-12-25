@@ -9,7 +9,7 @@
  * counters in the Overview (`floor-phone.tsx`, #1024), over one list of agents
  * in place of the inbox, the matrix and the lanes (`floor-agents.tsx`, #1025)
  * with the timeline in a fold under it (`floor-history.tsx`, #1027), and over
- * the figures in the Pipeline.
+ * one stage of the pipeline at a time (`floor-pipeline.tsx`, #1026).
  *
  * It reads each project's overview (`/api/p/:id/loops`) through the
  * Query read layer (`floorRead`, `useDashboards`), the same entry the project
@@ -36,7 +36,7 @@ import {
   factoryFloor,
   type ProjectRead,
 } from "./factory-model";
-import { remember, type Sample, sampleOf } from "./factory-views-model";
+import { remember, type Sample, sampleOf, type StageColumn } from "./factory-views-model";
 import {
   AgentCard,
   AgentDot,
@@ -63,6 +63,8 @@ import { PHONE_VIEWS, phoneView, type StateGroup, stateGroupId, WIDE_VIEWS, wide
 import { PhoneHistory } from "./floor-history";
 import { PhoneNotes, PhoneOverview } from "./floor-phone";
 import { phoneNotes } from "./floor-phone-model";
+import { PhonePipeline, useStage } from "./floor-pipeline";
+import { FIRST_STAGE } from "./floor-pipeline-model";
 import { emptyFloorLine, floorNotes, NO_AGENTS, projectRead } from "./floor-reads-model";
 import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
@@ -321,6 +323,7 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
     store(VIEW_KEY, next);
   };
   const [grouping, setGrouping] = useGrouping();
+  const [stage, setStage] = useStage();
   const [folds] = useState<GroupFolds>(() => new Map());
   /** From a counter of agents: to the group it counts, open and under the header. */
   const jumpToAgents = (group: StateGroup) => {
@@ -332,8 +335,11 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
     folds.get(stateGroupId(group))?.reveal();
   };
   /** From a counter, which leaves the page with its view: the focus goes to the tab of the new one. */
-  const jumpTo = (next: "overview" | "pipeline") => {
-    flushSync(() => choose(next));
+  const jumpToStage = (next: StageColumn) => {
+    flushSync(() => {
+      setStage(next);
+      choose("pipeline");
+    });
     section.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   };
@@ -348,7 +354,7 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
     return { marks: projectMarks(ids === "" ? [] : ids.split("\n")), names, loops };
   }, [reads, ids, names]);
 
-  const counts = loaded ? <Counts reads={reads} nowMs={nowMs} onInbox={() => (phone ? jumpTo("overview") : choose("inbox"))} /> : <CountsLoading />;
+  const counts = loaded ? <Counts reads={reads} nowMs={nowMs} onInbox={() => choose("inbox")} /> : <CountsLoading />;
 
   return (
     <FloorContext.Provider value={look}>
@@ -387,7 +393,15 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
           </div>
         )}
         {!phone && counts}
-        <Tabs value={view} onValueChange={choose} className="gap-4">
+        <Tabs
+          value={view}
+          onValueChange={(next) => {
+            // By its tab it opens where work jams; only the way back from another page finds the stage as it was.
+            if (phone && next === "pipeline") setStage(FIRST_STAGE);
+            choose(next);
+          }}
+          className="gap-4"
+        >
           <TabStrip chosen={view} aria-label="View the factory">
             {(phone ? PHONE_VIEWS : WIDE_VIEWS).map(([id, title]) => (
               <TabsTrigger key={id} value={id} className="h-7 flex-none px-2.5">
@@ -395,11 +409,9 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
               </TabsTrigger>
             ))}
           </TabStrip>
-          {/* On a phone the tabs come first and stay where they are; the Overview has a strip of its own and Agents counts its groups. */}
-          {phone && view === "pipeline" && counts}
           <TabsContent value="overview">
             {phone ? (
-              <PhoneOverview reads={reads} failed={failed} loaded={loaded} ids={projectIds} nowMs={nowMs} onAgents={jumpToAgents} onPipeline={() => jumpTo("pipeline")} />
+              <PhoneOverview reads={reads} failed={failed} loaded={loaded} ids={projectIds} nowMs={nowMs} onAgents={jumpToAgents} onStage={jumpToStage} />
             ) : loaded ? (
               <Overview reads={reads} nowMs={nowMs} />
             ) : (
@@ -415,7 +427,13 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
             {loaded ? <Matrix reads={reads} nowMs={nowMs} /> : <MatrixLoading ids={projectIds} />}
           </TabsContent>
           <TabsContent value="pipeline">
-            {loaded ? <Pipeline reads={reads} nowMs={nowMs} /> : <PipelineLoading ids={projectIds} />}
+            {phone ? (
+              <PhonePipeline reads={reads} loaded={loaded} ids={projectIds} nowMs={nowMs} stage={stage} onStage={setStage} />
+            ) : loaded ? (
+              <Pipeline reads={reads} nowMs={nowMs} />
+            ) : (
+              <PipelineLoading ids={projectIds} />
+            )}
           </TabsContent>
           <TabsContent value="timeline">
             <Timeline history={history} nowMs={nowMs} windowMs={HISTORY_WINDOW_MS} maxGapMs={HISTORY_MAX_GAP_MS} loading={!loaded} />

@@ -13,7 +13,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Skeleton } from "@/components/ui/skeleton";
 import { DetailSheet, type SheetRecord } from "./detail-sheet";
 import type { ProjectRead, ReadOutcome } from "./factory-model";
-import { age, type ProjectSummary, projectSummaries, type TicketAsk } from "./factory-views-model";
+import { age, type ProjectSummary, projectSummaries, type StageColumn, type TicketAsk } from "./factory-views-model";
 import { AgentFace, FloorContext, LOADING_LABEL, placeholderIds, plural, ProjectAgents, ProjectMark, TicketBar } from "./factory-views";
 import { askTitle, floorCounts, isAsleep, type NeedsRow, needsRows, nothingLine, projectFacts, projectStatus, ticketsOutcome, ticketsPending } from "./floor-phone-model";
 import type { StateGroup } from "./floor-agents-model";
@@ -190,10 +190,11 @@ export interface PhoneOverviewProps {
   nowMs: number;
   /** Goes to the Agents view, by state, with the group a counter counts open. */
   onAgents: (group: StateGroup) => void;
-  onPipeline: () => void;
+  /** Goes to the Pipeline view, at the stage a counter counts. */
+  onStage: (stage: StageColumn) => void;
 }
 
-export function PhoneOverview({ reads, failed, loaded, ids, nowMs, onAgents, onPipeline }: PhoneOverviewProps) {
+export function PhoneOverview({ reads, failed, loaded, ids, nowMs, onAgents, onStage }: PhoneOverviewProps) {
   const nameOf = useProjectName();
   const sleeps = useProjectSleeps();
   const tf = useTimeFormat();
@@ -242,8 +243,8 @@ export function PhoneOverview({ reads, failed, loaded, ids, nowMs, onAgents, onP
           { id: "working", count: counts.working, label: "working", onJump: () => onAgents("working") },
           { id: "waiting", count: counts.waiting, label: "waiting on CI", onJump: () => onAgents("waiting") },
           { id: "idle", count: counts.idle, label: "idle", onJump: () => onAgents("idle") },
-          { id: "queued", count: counts.queued, label: "queued", onJump: onPipeline },
-          { id: "shipped", count: counts.shipped, label: "shipped 24h", tone: "good", onJump: onPipeline },
+          { id: "queued", count: counts.queued, label: "queued", onJump: () => onStage("queued") },
+          { id: "shipped", count: counts.shipped, label: "shipped 24h", tone: "good", onJump: () => onStage("shipped") },
         ]}
       />
       {needs.length === 0 ? (
