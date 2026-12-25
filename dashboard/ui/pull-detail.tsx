@@ -85,7 +85,6 @@ import {
   labelStyle,
   parseDiff,
   pullHeaderStatus,
-  pullsNamed,
   splitPath,
   tallyChecks,
   threadsByLine,
@@ -99,6 +98,7 @@ import { pullHref, pullRepo, pullTab, repoPage, repositories, ticketRepo } from 
 import type { PanelTab, TicketRow } from "./side-panel-model";
 import { shortAge, tabKey, TICKET_GROUP_WORD } from "./side-panel-model";
 import { CHECK_LOOK, DetailHeader, Diffstat, GROUP_ICON, Quiet, REVIEW_LOOK, Sep, ticketNote, TrackerIcon, useNow } from "./side-panel";
+import { linkedPulls, type TicketPull } from "./ticket-phone-model";
 import { Tip } from "./tip";
 import { usePullDetail, usePullDiff, useTicketDetail } from "./use-reads";
 
@@ -1169,17 +1169,6 @@ function FragmentRows({ children }: { children: ReactNode }) {
 
 /* ---------------------------------------------------------------- ticket */
 
-/** A PR the ticket is tied to, from whichever read knows it, each number once. */
-interface TicketPull {
-  number: number;
-  /** The key of its repository; absent for the project's home one. */
-  repo?: string;
-  /** The open list's row, when it is open. */
-  row: PullRowView | null;
-  /** Where it stands when only the per-ticket status knows it (merged, most often). */
-  state: PullStatusView["state"] | null;
-}
-
 export function TicketDetailPanel({
   project,
   number,
@@ -1217,20 +1206,10 @@ export function TicketDetailPanel({
   const href = detail?.url ?? issueHref(repoUrl, number);
   const title = headerTitle(detail?.title || row?.title || doneTitle, pending, issueRef(number));
 
-  const linked = useMemo(() => {
-    // By tab: two repositories can each have a pull request of the same number.
-    const byTab = new Map<string, TicketPull>();
-    const add = (pull: TicketPull): void => {
-      const key = tabKey({ kind: "pull", ...pull });
-      if (!byTab.has(key)) byTab.set(key, pull);
-    };
-    for (const pull of pulls ?? []) if (pull.closes.includes(number)) add({ number: pull.number, repo: pull.repo, row: pull, state: pull.state });
-    if (status !== null) add({ number: status.pr, repo: status.repo, row: null, state: status.state });
-    for (const { number: pr, repo } of pullsNamed(detail?.pullRequests ?? [], repoUrl, repositories())) {
-      add({ number: pr, repo, row: pulls?.find((pull) => pull.number === pr && pull.repo === repo) ?? null, state: null });
-    }
-    return [...byTab.values()];
-  }, [pulls, status, detail, number, repoUrl]);
+  const linked = useMemo(
+    () => linkedPulls({ number, pulls, status, urls: detail?.pullRequests ?? [], repoUrl, repos: repositories() }),
+    [pulls, status, detail, number, repoUrl],
+  );
 
   // A comment holding only the loops' hidden markers draws as an empty card: leave it out, and say how many.
   const comments = detail === null ? null : detail.comments.filter((comment) => visibleText(comment.body) !== "");
