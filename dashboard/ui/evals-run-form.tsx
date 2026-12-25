@@ -4,9 +4,13 @@
  * figures and Start / Add to inbox. Each arm and judge field says its own
  * problem beside it; the overlay and judge model are picked from what earlier
  * runs used. Every decision is in `evals-model.ts`.
+ *
+ * `useRunForm` is the form's state and its two sends, and the field groups
+ * under it are drawn by both forms: `RunFormCard` here, and on a phone the
+ * sheet of `evals-run-sheet.tsx` (#1052).
  */
 import { ChevronRight, Plus, X } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -106,7 +110,7 @@ function SetControls({ form, setView, set }: { form: RunForm; setView: EvalSetVi
         tags.length === 0 ? <Quiet>No case carries a tag.</Quiet> : (
           <div className="flex flex-wrap gap-1.5">
             {tags.map((tag) => (
-              <Button key={tag} size="xs" variant={form.setTags.includes(tag) ? "default" : "outline"} aria-pressed={form.setTags.includes(tag)} onClick={() => set({ setTags: toggle(form.setTags, tag) })}>
+              <Button key={tag} size="xs" className="max-md:min-w-8" variant={form.setTags.includes(tag) ? "default" : "outline"} aria-pressed={form.setTags.includes(tag)} onClick={() => set({ setTags: toggle(form.setTags, tag) })}>
                 {tag}
               </Button>
             ))}
@@ -114,12 +118,12 @@ function SetControls({ form, setView, set }: { form: RunForm; setView: EvalSetVi
         )
       )}
       {setView !== null && form.setMode === "subset" && (
-        <ul className="max-h-72 space-y-1 overflow-y-auto">
+        <ul className="max-h-72 space-y-1 overflow-y-auto max-md:max-h-none max-md:overflow-visible">
           {setView.cases.map((entry) => {
             const retired = entry.status === "retired";
             return (
               <li key={entry.id}>
-                <label className={cn("flex flex-wrap items-baseline gap-x-2 text-sm", retired && "text-muted-foreground")}>
+                <label className={cn("flex flex-wrap items-baseline gap-x-2 text-sm max-md:min-h-8 max-md:content-center max-md:[overflow-wrap:anywhere]", retired && "text-muted-foreground")}>
                   <input type="checkbox" disabled={retired} checked={!retired && form.setCases.includes(entry.id)} onChange={() => set({ setCases: toggle(form.setCases, entry.id) })} />
                   <span>{entry.title}</span>
                   <span className="font-mono text-xs text-muted-foreground">{entry.id}</span>
@@ -182,22 +186,18 @@ function OverlayField({ value, known, problem, label, onChange }: {
   );
 }
 
-export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
-  view: EvalsView | null;
-  setView: EvalSetView | null;
-  project: string | null;
-  onStarted: () => void;
-  /** Scrolls to a run's card once the refreshed list draws it. */
-  onOpenRun: (id: string) => void;
-}) {
+/** What a send came back with: `run` is the started run's id, when the machine said it. */
+export interface RunAnswer { ok: boolean; notice: ReactNode; run?: string }
+
+const GOOD = "text-status-good";
+
+/** The New run form's state, what follows from it, and its two sends. What the page does with an answer is its caller's. */
+export function useRunForm({ view, setView, project }: { view: EvalsView | null; setView: EvalSetView | null; project: string | null }) {
   const start = useCommand("/api/evals/start");
   const add = useCommand("/api/evals/inbox/add");
-  const modelsId = useId();
   const [reason, setReason] = useState("");
   const [inboxOpen, setInboxOpen] = useState(false);
   const [form, setForm] = useState<RunForm>(() => loadForm(project, defaultForm(view)));
-  const [notice, setNotice] = useState<React.ReactNode>(null);
-  const [open, setOpen] = useState(true);
   // Ticket and repo are rarely set: folded unless the saved form already holds one.
   const [prDetails, setPrDetails] = useState(() => form.ticket.trim() !== "" || form.repo.trim() !== "");
   const set = (patch: Partial<RunForm>) => setForm((current) => ({ ...current, ...patch }));
@@ -208,7 +208,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
   // A form on "clerk" against a view with no clerks falls back to PRs, and an
   // unset clerk (the form was built before the view arrived) to the first
   // one: the plan is built from this resolved form, so what is shown is sent.
-  const source = form.source === "clerk" ? (clerks.length > 0 ? "clerk" : "pr") : form.source;
+  const source: RunForm["source"] = form.source === "clerk" ? (clerks.length > 0 ? "clerk" : "pr") : form.source;
   const effective: RunForm = { ...form, source, clerk: form.clerk === "" ? (clerks[0] ?? "") : form.clerk };
   const clerkRepos = view?.clerkRepos ?? [];
   const built = buildPlan(effective, clerkRepos, setView);
@@ -237,34 +237,254 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
   const blocker = ready ? null : fieldProblem ? "Fix the fields marked above." : built.ok ? null : built.why;
   const emptyPrs = source === "pr" && form.prs.trim() === "";
 
-  const submit = async (): Promise<void> => {
-    setNotice(null);
-    if (!built.ok || !ready) return;
+  /** Starts the run. Null when there was no valid plan to send. */
+  const submit = async (): Promise<RunAnswer | null> => {
+    if (!built.ok || !ready) return null;
     const result = await start.send<EvalStartResult>({ plan: built.plan });
-    onStarted();
-    if (!result.ok) setNotice(<CommandNotice error={result.error} />);
-    else if (result.value !== null && !result.value.ok) setNotice(<span>Not started: {result.value.why}</span>);
-    else if (result.value?.ok) {
-      setNotice(<span className="text-status-good">Started {result.value.id}.</span>);
-      // The form folds so the new card is what shows; the jump waits for the refreshed list to draw it.
-      setOpen(false);
-      onOpenRun(result.value.id);
-    } else setNotice(<span className="text-status-good">Sent. The run shows below once the machine takes it.</span>);
+    if (!result.ok) return { ok: false, notice: <CommandNotice error={result.error} /> };
+    if (result.value === null) return { ok: true, notice: <span className={GOOD}>Sent. The run shows below once the machine takes it.</span> };
+    if (!result.value.ok) return { ok: false, notice: <span>Not started: {result.value.why}</span> };
+    return { ok: true, notice: <span className={GOOD}>Started {result.value.id}.</span>, run: result.value.id };
   };
 
-  // Puts the plan in the Inbox (#872) for later; it starts nothing.
-  const addToInbox = async (): Promise<void> => {
-    setNotice(null);
-    if (!built.ok || !ready) return;
+  /** Puts the plan in the Inbox (#872) for later; it starts nothing. Null when there was no valid plan to send. */
+  const addToInbox = async (): Promise<RunAnswer | null> => {
+    if (!built.ok || !ready) return null;
     const why = reason.trim();
     const result = await add.send<EvalInboxWriteResult>(why === "" ? { plan: built.plan } : { plan: built.plan, reason: why });
-    if (!result.ok) setNotice(<CommandNotice error={result.error} />);
-    else if (result.value !== null && !result.value.ok) setNotice(<span>Not added: {result.value.why}</span>);
-    else {
-      setReason("");
-      setInboxOpen(false);
-      setNotice(<span className="text-status-good">Added to the inbox. It waits there until you start it.</span>);
-    }
+    if (!result.ok) return { ok: false, notice: <CommandNotice error={result.error} /> };
+    if (result.value !== null && !result.value.ok) return { ok: false, notice: <span>Not added: {result.value.why}</span> };
+    setReason("");
+    setInboxOpen(false);
+    return { ok: true, notice: <span className={GOOD}>Added to the inbox. It waits there until you start it.</span> };
+  };
+
+  return {
+    form, set, source, effective, setView, clerks, clerkRepos,
+    prDetails, setPrDetails,
+    lineups, overlays, armIssues, setArm,
+    models, judgeRunners, judgeIssues, judgeProblem, setJudge, judgingOpen, setJudgingOpen,
+    cost, chips, ready, blocker, emptyPrs,
+    start, add, submit, addToInbox,
+    startWords: start.queued ? "Waiting for the machine…" : start.pending ? "Starting…" : "Start",
+    addWords: add.queued ? "Waiting for the machine…" : add.pending ? "Adding…" : "Add",
+    reason, setReason, inboxOpen, setInboxOpen,
+  };
+}
+
+export type RunFormState = ReturnType<typeof useRunForm>;
+
+/** What the chosen source starts, and what its arms do: the card's title and the line under it. */
+export const SOURCE_WORDS: Record<RunForm["source"], { title: string; about: string }> = {
+  set: {
+    title: "New run over the test set",
+    about: "Each arm replays every selected case from its merge-base as one sandboxed coder iteration. Nothing is pushed or published.",
+  },
+  clerk: {
+    title: "New backtest on a clerk's person tickets",
+    about: "Each arm replays up to the cap of the tickets the clerk handed to a person, each from its merge-base. Nothing is pushed or published.",
+  },
+  pr: {
+    title: "New A/B on a merged PR",
+    about: "Each arm replays the PR's ticket from its merge-base as one sandboxed coder iteration, with the same simulated review rounds. Nothing is pushed or published.",
+  },
+};
+
+/** Under the estimate: what a trial waits for. */
+export const TRIALS_WAIT = "Trials wait for the live loops' host lease and a Claude window under the usage guard; the range runs to every repeat.";
+
+/** Where the cases come from. */
+export function SourceField({ run: { source, set, clerks } }: { run: RunFormState }) {
+  return (
+    <Field label="Source">
+      <Select value={source} onValueChange={(value) => set({ source: value as RunForm["source"] })}>
+        <SelectTrigger aria-label="Source"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="pr">Merged PRs</SelectItem>
+          {clerks.length > 0 && <SelectItem value="clerk">A clerk's person tickets</SelectItem>}
+          <SelectItem value="set">Test set</SelectItem>
+        </SelectContent>
+      </Select>
+    </Field>
+  );
+}
+
+/** The chosen source's own fields: the test set's cases, a clerk's tickets or merged PRs. */
+export function SourceFields({ run }: { run: RunFormState }) {
+  const { source, form, set, setView, effective, clerks, clerkRepos, prDetails, setPrDetails } = run;
+  if (source === "set") return <SetControls form={form} setView={setView} set={set} />;
+  if (source === "clerk") {
+    return (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Field label="Clerk">
+          <Select value={effective.clerk} onValueChange={(clerk) => set({ clerk })}>
+            <SelectTrigger aria-label="Clerk"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {clerks.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </Field>
+        <Field label="Tickets (cap)">
+          <Input type="number" min={1} max={MAX_CLERK_CAP} value={form.cap} onChange={(event) => set({ cap: Number(event.target.value) })} />
+        </Field>
+        <Field label="Since (optional)">
+          <Input type="date" value={form.since} onChange={(event) => set({ since: event.target.value })} />
+        </Field>
+        {clerkRepos.map((repo) => (
+          <div key={repo} className="sm:col-span-3">
+            <Field label={`Checkout of ${repo}`}>
+              <Input
+                value={form.checkouts[repo] ?? ""}
+                placeholder={`/home/…/${repo.split("/").pop() ?? repo}`}
+                onChange={(event) => set({ checkouts: { ...form.checkouts, [repo]: event.target.value } })}
+              />
+            </Field>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <Field label="Merged PRs" className="sm:w-72">
+        <Input value={form.prs} placeholder="2731, 2740" onChange={(event) => set({ prs: event.target.value })} />
+      </Field>
+      {prDetails ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Ticket (empty: the issue the PR closes)">
+            <Input value={form.ticket} placeholder="#2702 or OA-12" onChange={(event) => set({ ticket: event.target.value })} />
+          </Field>
+          <Field label="Repo (empty: the project's)">
+            <Input value={form.repo} placeholder="owner/name" onChange={(event) => set({ repo: event.target.value })} />
+          </Field>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          One ticket's PRs. The ticket and repo are read from the PR ·{" "}
+          <button type="button" className="underline underline-offset-2 hover:text-foreground max-md:relative max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2.5" onClick={() => setPrDetails(true)}>Set them</button>
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** One arm's name, lineup and overlay; the caller lays them out. */
+export function ArmFields({ run, index }: { run: RunFormState; index: number }) {
+  const { form, armIssues, lineups, overlays, setArm } = run;
+  const arm = form.arms[index];
+  if (arm === undefined) return null;
+  return (
+    <>
+      <Field label="Name" problem={armIssues[index]?.name}>
+        <Input value={arm.name} aria-invalid={armIssues[index]?.name !== undefined} onChange={(event) => setArm(index, { name: slugArmName(event.target.value) })} />
+      </Field>
+      <Field label="Lineup">
+        <Select value={arm.lineup} onValueChange={(lineup) => setArm(index, { lineup })}>
+          <SelectTrigger aria-label={`${arm.name} lineup`}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {lineups.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </Field>
+      <OverlayField
+        value={arm.overlay}
+        known={overlays}
+        problem={armIssues[index]?.overlay}
+        label={`${arm.name} prompt overlay`}
+        onChange={(overlay) => setArm(index, { overlay })}
+      />
+    </>
+  );
+}
+
+/** The arm "+ Arm" adds. */
+export const nextArm = (arms: RunForm["arms"]): RunForm["arms"][number] => ({ name: `arm-${arms.length + 1}`, lineup: "live", overlay: "" });
+
+/** The judges, the repeats and the trial cap: what "Judging & limits" folds. */
+export function JudgingFields({ run }: { run: RunFormState }) {
+  const { form, set, models, judgeRunners, judgeIssues, setJudge } = run;
+  const modelsId = useId();
+  return (
+    <>
+      <div className="space-y-2">
+        <datalist id={modelsId}>{models.map((model) => <option key={model} value={model} />)}</datalist>
+        {form.judges.map((judge, index) => (
+          <div key={index} className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[8rem_1fr_10rem_auto]">
+            <Field label="Family" problem={judgeIssues[index]?.runner}>
+              <Select value={judge.runner} onValueChange={(runner) => setJudge(index, { runner })}>
+                <SelectTrigger aria-invalid={judgeIssues[index]?.runner !== undefined}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {judgeFamilies(judgeRunners, judge.runner).map((family) => <SelectItem key={family.value} value={family.value}>{family.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label="Model" problem={judgeIssues[index]?.model}>
+              <Input list={modelsId} value={judge.model} aria-invalid={judgeIssues[index]?.model !== undefined} onChange={(event) => setJudge(index, { model: event.target.value })} />
+            </Field>
+            <Field label="Name (optional)" problem={judgeIssues[index]?.name}>
+              <Input value={judge.name} onChange={(event) => setJudge(index, { name: event.target.value })} />
+            </Field>
+            <Button variant="ghost" size="icon-sm" className="mt-5" aria-label="Remove judge" disabled={form.judges.length === 1} onClick={() => set({ judges: form.judges.filter((_, at) => at !== index) })}>
+              <X />
+            </Button>
+          </div>
+        ))}
+        <Button variant="outline" size="xs" onClick={() => set({ judges: [...form.judges, { name: "", runner: "claude", model: "" }] })}>
+          <Plus /> Judge
+        </Button>
+      </div>
+      <div className="grid grid-cols-2 gap-3 sm:w-96">
+        <Field label="Repeats when arms disagree">
+          <Select value={String(form.repeats)} onValueChange={(value) => set({ repeats: Number(value) })}>
+            <SelectTrigger aria-label="Repeats"><SelectValue /></SelectTrigger>
+            <SelectContent>{[0, 1, 2, 3].map((n) => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
+          </Select>
+        </Field>
+        <Field label="Trial cap (minutes)">
+          <Input
+            type="number"
+            min={MIN_TRIAL_MINUTES}
+            max={MAX_TRIAL_MINUTES}
+            value={Number.isNaN(form.trialMinutes) ? "" : form.trialMinutes}
+            // Clamped on blur, not per keystroke, so 120 can be typed through 1 and 12; the plan refuses what is still out of range.
+            onChange={(event) => set({ trialMinutes: event.target.value === "" ? Number.NaN : Number(event.target.value) })}
+            onBlur={() => set({ trialMinutes: Number.isNaN(form.trialMinutes) ? 90 : Math.min(MAX_TRIAL_MINUTES, Math.max(MIN_TRIAL_MINUTES, Math.round(form.trialMinutes))) })}
+          />
+        </Field>
+      </div>
+    </>
+  );
+}
+
+export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
+  view: EvalsView | null;
+  setView: EvalSetView | null;
+  project: string | null;
+  onStarted: () => void;
+  /** Scrolls to a run's card once the refreshed list draws it. */
+  onOpenRun: (id: string) => void;
+}) {
+  const run = useRunForm({ view, setView, project });
+  const { form, set, source, judgingOpen, setJudgingOpen, judgeProblem, cost, chips, ready, blocker, emptyPrs, start, add, reason, setReason, inboxOpen, setInboxOpen } = run;
+  const [notice, setNotice] = useState<ReactNode>(null);
+  const [open, setOpen] = useState(true);
+
+  const submit = async (): Promise<void> => {
+    setNotice(null);
+    const answer = await run.submit();
+    if (answer === null) return;
+    onStarted();
+    setNotice(answer.notice);
+    if (answer.run === undefined) return;
+    // The form folds so the new card is what shows; the jump waits for the refreshed list to draw it.
+    setOpen(false);
+    onOpenRun(answer.run);
+  };
+
+  const addToInbox = async (): Promise<void> => {
+    setNotice(null);
+    const answer = await run.addToInbox();
+    if (answer !== null) setNotice(answer.notice);
   };
 
   if (!open) {
@@ -281,123 +501,26 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
   return (
     <Card className="gap-4 py-5 shadow-none">
       <CardHeader className="px-5">
-        {source === "set" ? (
-          <>
-            <CardTitle className="text-sm">New run over the test set</CardTitle>
-            <p className="text-xs text-muted-foreground">
-              Each arm replays every selected case from its merge-base as one sandboxed coder iteration. Nothing is pushed or published.
-            </p>
-          </>
-        ) : source === "clerk" ? (
-          <>
-            <CardTitle className="text-sm">New backtest on a clerk's person tickets</CardTitle>
-            <p className="text-xs text-muted-foreground">
-              Each arm replays up to the cap of the tickets the clerk handed to a person, each from its merge-base. Nothing is pushed or published.
-            </p>
-          </>
-        ) : (
-          <>
-            <CardTitle className="text-sm">New A/B on a merged PR</CardTitle>
-            <p className="text-xs text-muted-foreground">
-              Each arm replays the PR's ticket from its merge-base as one sandboxed coder iteration, with the same simulated review rounds. Nothing is pushed or published.
-            </p>
-          </>
-        )}
+        <CardTitle className="text-sm">{SOURCE_WORDS[source].title}</CardTitle>
+        <p className="text-xs text-muted-foreground">{SOURCE_WORDS[source].about}</p>
       </CardHeader>
       <CardContent className="space-y-4 px-5">
         <div className="sm:w-72">
-          <Field label="Source">
-            <Select value={source} onValueChange={(value) => set({ source: value as RunForm["source"] })}>
-              <SelectTrigger aria-label="Source"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="pr">Merged PRs</SelectItem>
-                {clerks.length > 0 && <SelectItem value="clerk">A clerk's person tickets</SelectItem>}
-                <SelectItem value="set">Test set</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
+          <SourceField run={run} />
         </div>
-        {source === "set" ? (
-          <SetControls form={form} setView={setView} set={set} />
-        ) : source === "clerk" ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label="Clerk">
-              <Select value={effective.clerk} onValueChange={(clerk) => set({ clerk })}>
-                <SelectTrigger aria-label="Clerk"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {clerks.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field label="Tickets (cap)">
-              <Input type="number" min={1} max={MAX_CLERK_CAP} value={form.cap} onChange={(event) => set({ cap: Number(event.target.value) })} />
-            </Field>
-            <Field label="Since (optional)">
-              <Input type="date" value={form.since} onChange={(event) => set({ since: event.target.value })} />
-            </Field>
-            {clerkRepos.map((repo) => (
-              <div key={repo} className="sm:col-span-3">
-                <Field label={`Checkout of ${repo}`}>
-                  <Input
-                    value={form.checkouts[repo] ?? ""}
-                    placeholder={`/home/…/${repo.split("/").pop() ?? repo}`}
-                    onChange={(event) => set({ checkouts: { ...form.checkouts, [repo]: event.target.value } })}
-                  />
-                </Field>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="space-y-2">
-            <Field label="Merged PRs" className="sm:w-72">
-              <Input value={form.prs} placeholder="2731, 2740" onChange={(event) => set({ prs: event.target.value })} />
-            </Field>
-            {prDetails ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field label="Ticket (empty: the issue the PR closes)">
-                  <Input value={form.ticket} placeholder="#2702 or OA-12" onChange={(event) => set({ ticket: event.target.value })} />
-                </Field>
-                <Field label="Repo (empty: the project's)">
-                  <Input value={form.repo} placeholder="owner/name" onChange={(event) => set({ repo: event.target.value })} />
-                </Field>
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                One ticket's PRs. The ticket and repo are read from the PR ·{" "}
-                <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setPrDetails(true)}>Set them</button>
-              </p>
-            )}
-          </div>
-        )}
+        <SourceFields run={run} />
 
         <div className="space-y-2">
           <p className="text-xs font-medium text-muted-foreground">Arms</p>
           {form.arms.map((arm, index) => (
             <div key={index} className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[10rem_12rem_1fr_auto]">
-              <Field label="Name" problem={armIssues[index]?.name}>
-                <Input value={arm.name} aria-invalid={armIssues[index]?.name !== undefined} onChange={(event) => setArm(index, { name: slugArmName(event.target.value) })} />
-              </Field>
-              <Field label="Lineup">
-                <Select value={arm.lineup} onValueChange={(lineup) => setArm(index, { lineup })}>
-                  <SelectTrigger aria-label={`${arm.name} lineup`}><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {lineups.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </Field>
-              <OverlayField
-                value={arm.overlay}
-                known={overlays}
-                problem={armIssues[index]?.overlay}
-                label={`${arm.name} prompt overlay`}
-                onChange={(overlay) => setArm(index, { overlay })}
-              />
+              <ArmFields run={run} index={index} />
               <Button variant="ghost" size="icon-sm" className="mt-5" aria-label={`Remove arm ${arm.name}`} disabled={form.arms.length === 1} onClick={() => set({ arms: form.arms.filter((_, at) => at !== index) })}>
                 <X />
               </Button>
             </div>
           ))}
-          <Button variant="outline" size="xs" disabled={form.arms.length >= MAX_ARMS} onClick={() => set({ arms: [...form.arms, { name: `arm-${form.arms.length + 1}`, lineup: "live", overlay: "" }] })}>
+          <Button variant="outline" size="xs" disabled={form.arms.length >= MAX_ARMS} onClick={() => set({ arms: [...form.arms, nextArm(form.arms)] })}>
             <Plus /> Arm
           </Button>
         </div>
@@ -409,52 +532,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
             <span className="text-muted-foreground">{judgingSummary(form)}</span>
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-4 pt-3">
-            <div className="space-y-2">
-              <datalist id={modelsId}>{models.map((model) => <option key={model} value={model} />)}</datalist>
-              {form.judges.map((judge, index) => (
-                <div key={index} className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[8rem_1fr_10rem_auto]">
-                  <Field label="Family" problem={judgeIssues[index]?.runner}>
-                    <Select value={judge.runner} onValueChange={(runner) => setJudge(index, { runner })}>
-                      <SelectTrigger aria-invalid={judgeIssues[index]?.runner !== undefined}><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {judgeFamilies(judgeRunners, judge.runner).map((family) => <SelectItem key={family.value} value={family.value}>{family.label}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <Field label="Model" problem={judgeIssues[index]?.model}>
-                    <Input list={modelsId} value={judge.model} aria-invalid={judgeIssues[index]?.model !== undefined} onChange={(event) => setJudge(index, { model: event.target.value })} />
-                  </Field>
-                  <Field label="Name (optional)" problem={judgeIssues[index]?.name}>
-                    <Input value={judge.name} onChange={(event) => setJudge(index, { name: event.target.value })} />
-                  </Field>
-                  <Button variant="ghost" size="icon-sm" className="mt-5" aria-label="Remove judge" disabled={form.judges.length === 1} onClick={() => set({ judges: form.judges.filter((_, at) => at !== index) })}>
-                    <X />
-                  </Button>
-                </div>
-              ))}
-              <Button variant="outline" size="xs" onClick={() => set({ judges: [...form.judges, { name: "", runner: "claude", model: "" }] })}>
-                <Plus /> Judge
-              </Button>
-            </div>
-            <div className="grid grid-cols-2 gap-3 sm:w-96">
-              <Field label="Repeats when arms disagree">
-                <Select value={String(form.repeats)} onValueChange={(value) => set({ repeats: Number(value) })}>
-                  <SelectTrigger aria-label="Repeats"><SelectValue /></SelectTrigger>
-                  <SelectContent>{[0, 1, 2, 3].map((n) => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
-                </Select>
-              </Field>
-              <Field label="Trial cap (minutes)">
-                <Input
-                  type="number"
-                  min={MIN_TRIAL_MINUTES}
-                  max={MAX_TRIAL_MINUTES}
-                  value={Number.isNaN(form.trialMinutes) ? "" : form.trialMinutes}
-                  // Clamped on blur, not per keystroke, so 120 can be typed through 1 and 12; the plan refuses what is still out of range.
-                  onChange={(event) => set({ trialMinutes: event.target.value === "" ? Number.NaN : Number(event.target.value) })}
-                  onBlur={() => set({ trialMinutes: Number.isNaN(form.trialMinutes) ? 90 : Math.min(MAX_TRIAL_MINUTES, Math.max(MIN_TRIAL_MINUTES, Math.round(form.trialMinutes))) })}
-                />
-              </Field>
-            </div>
+            <JudgingFields run={run} />
           </CollapsibleContent>
         </Collapsible>
 
@@ -463,14 +541,14 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
             <div className="flex flex-wrap gap-1.5">
               {chips.map((chip) => <span key={chip} className="rounded-md border px-2 py-0.5 text-xs tabular-nums">{chip}</span>)}
             </div>
-            <p className="text-[11px] text-muted-foreground">Trials wait for the live loops' host lease and a Claude window under the usage guard; the range runs to every repeat.</p>
+            <p className="text-[11px] text-muted-foreground">{TRIALS_WAIT}</p>
           </div>
         </Tip>
         {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
         <div className="flex flex-wrap items-center gap-3">
           <DisabledTip why={start.why ?? blocker} disabled={!ready || start.disabled || start.pending}>
             <Button size="sm" disabled={!ready || start.disabled || start.pending} onClick={() => void submit()}>
-              {start.queued ? "Waiting for the machine…" : start.pending ? "Starting…" : "Start"}
+              {run.startWords}
             </Button>
           </DisabledTip>
           {!inboxOpen && (
@@ -489,7 +567,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
           <div className="flex flex-wrap items-center gap-2 rounded-md border p-2">
             <Input className="h-8 max-w-72 text-xs" placeholder="Why (optional)" aria-label="Why add to the inbox" value={reason} autoFocus onChange={(event) => setReason(event.target.value)} />
             <Button size="sm" variant="outline" disabled={!ready || add.disabled || add.pending} onClick={() => void addToInbox()}>
-              {add.queued ? "Waiting for the machine…" : add.pending ? "Adding…" : "Add"}
+              {run.addWords}
             </Button>
             <Button size="sm" variant="ghost" disabled={add.pending} onClick={() => setInboxOpen(false)}>Cancel</Button>
           </div>
